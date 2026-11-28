@@ -166,11 +166,21 @@ describe("parseProviderManifest", () => {
     });
   });
 
-  it("refuses a string longer than 2000 characters before the secret check", () => {
-    const long = "7".repeat(100_000);
-    expect(errorOf(manifest((m) => (m.extra = long)))).toBe(
-      "Invalid provider manifest: /extra is longer than 2000 characters",
-    );
+  it("accepts long secret-free URLs in endpoint and health.url", () => {
+    const value = manifest((m) => {
+      m.endpoint = `http://host/${"a/".repeat(1000)}`;
+      m.health.url = `http://host/${"b/".repeat(1000)}health`;
+    });
+    expect(parseProviderManifest(value)).toEqual(value);
+  });
+
+  it.each([
+    ["digits", "7".repeat(1_000_000)],
+    ["JWT headers with no dots", "eyJ".repeat(300_000)],
+  ])("refuses 1 MB of %s in notes through the schema, without the value", (_name, long) => {
+    const message = errorOf(manifest((m) => (m.notes = long)));
+    expect(message).toMatch(/^Invalid provider manifest: \/notes: /);
+    expect(message).not.toContain(long.slice(0, 50));
   });
 
   it("refuses a value nested too deep with a ValidationError", () => {

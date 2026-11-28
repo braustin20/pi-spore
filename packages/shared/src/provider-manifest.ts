@@ -61,22 +61,36 @@ export const ProviderManifest = Type.Object(
 );
 export type ProviderManifest = Static<typeof ProviderManifest>;
 
-/** No field takes more; the cap also keeps the regex work below small for any input. */
-const maxString = 2000;
 /** The manifest is 3 levels deep. The cap turns a deep value into a ValidationError, not a stack overflow. */
 const maxDepth = 8;
 
+/**
+ * The secret check runs before the schema's length limits, so every rule must take time in line with the string
+ * length. Each regex here fails within a few characters of where it starts.
+ */
 const secretPatterns = [
   /(?:sk-|ghp_|gho_|github_pat_|hf_|xox[abprs]-|glpat-|AIza)[A-Za-z0-9_-]{16,}/,
   /AKIA[0-9A-Z]{16}/,
   /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
-  /eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/,
   /Bearer\s+\S{8,}/i,
   /(?:api[_-]?key|token|secret|password)\s*[:=]\s*\S{8,}/i,
 ];
 
+/**
+ * `eyJ<part>.<part>.<part>`. A regex for it would rescan the rest of a long run from every `eyJ` in it, so the
+ * runs are split on the dots instead.
+ */
+const looksLikeJwt = (text: string) =>
+  text.split(/[^A-Za-z0-9_.-]+/).some((run) => {
+    const parts = run.split(".");
+    return parts.some(
+      (part, index) => /eyJ[A-Za-z0-9_-]/.test(part) && parts[index + 1] && parts[index + 2],
+    );
+  });
+
 const looksLikeSecret = (text: string) =>
   secretPatterns.some((pattern) => pattern.test(text)) ||
+  looksLikeJwt(text) ||
   (text.match(/[A-Za-z0-9+/=_]{32,}/g) ?? []).some((run) => /[A-Za-z]/.test(run) && /\d/.test(run));
 
 const pointerPart = (key: string | number) => String(key).replace(/~/g, "~0").replace(/\//g, "~1");
@@ -86,7 +100,6 @@ const refuse = (path: string, why: string) =>
 
 /** Throws if a string looks like a key value. The error names the path, never the string. */
 function checkString(text: string, path: string): void {
-  if (text.length > maxString) throw refuse(path, `is longer than ${maxString} characters`);
   if (looksLikeSecret(text)) {
     throw refuse(
       path,
