@@ -229,6 +229,7 @@ export {
   SettingSource,
   SettingsView,
 } from "./projects.js";
+export { ProviderManifest, parseProviderManifest } from "./provider-manifest.js";
 export {
   MergeRequest,
   OpenWorkspacePrRequest,
