@@ -54,7 +54,8 @@
    and the strings of unknown fields) is checked for things that look like a key value: known key prefixes
    (`sk-`, `ghp_`, `github_pat_`, `hf_`, `xox?-`, `glpat-`, `AKIA`, `AIza`), PEM private keys, JWTs,
    `Bearer <token>`, `key=value`-style secrets, and long opaque runs of letters and digits. A hit refuses the whole
-   manifest. The error names the JSON path, never the value.
+   manifest. Field names are checked too. The error names the JSON path, never the value. A value nested more
+   than 8 levels deep is refused, so a deep value cannot overflow the stack.
 5. **Fail loudly.** Unknown fields are refused at every level. A `manifestVersion` other than 1 is refused with
    "Unsupported provider manifest version <n>; pi-spore reads version 1".
 6. **Where it travels: a project artifact.** The manifest is the file `providers/<id>.json` in the **project**
