@@ -61,57 +61,70 @@ export const ProviderManifest = Type.Object(
 );
 export type ProviderManifest = Static<typeof ProviderManifest>;
 
+/** No field takes more; the cap also keeps the regex work below small for any input. */
+const maxString = 2000;
+/** The manifest is 3 levels deep. The cap turns a deep value into a ValidationError, not a stack overflow. */
+const maxDepth = 8;
+
 const secretPatterns = [
-  /\b(?:sk-|ghp_|gho_|github_pat_|hf_|xox[abprs]-|glpat-|AIza)[A-Za-z0-9_-]{16,}/,
-  /\bAKIA[0-9A-Z]{16}/,
+  /(?:sk-|ghp_|gho_|github_pat_|hf_|xox[abprs]-|glpat-|AIza)[A-Za-z0-9_-]{16,}/,
+  /AKIA[0-9A-Z]{16}/,
   /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
   /eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/,
   /Bearer\s+\S{8,}/i,
   /(?:api[_-]?key|token|secret|password)\s*[:=]\s*\S{8,}/i,
-  /(?=[A-Za-z0-9+/=_]*[A-Za-z])(?=[A-Za-z0-9+/=_]*\d)[A-Za-z0-9+/=_]{32,}/,
 ];
 
-const looksLikeSecret = (text: string) => secretPatterns.some((pattern) => pattern.test(text));
+const looksLikeSecret = (text: string) =>
+  secretPatterns.some((pattern) => pattern.test(text)) ||
+  (text.match(/[A-Za-z0-9+/=_]{32,}/g) ?? []).some((run) => /[A-Za-z]/.test(run) && /\d/.test(run));
 
 const pointerPart = (key: string | number) => String(key).replace(/~/g, "~0").replace(/\//g, "~1");
 
-/**
- * Returns the JSON pointer of the first string that looks like a key value, or undefined. Key names are checked
- * too, because a schema error names them in its path; a bad key name is reported at its parent's path.
- */
-function findSecret(value: unknown, path: string): string | undefined {
-  if (typeof value === "string") return looksLikeSecret(value) ? path || "/" : undefined;
-  if (Array.isArray(value)) {
-    for (const [index, item] of value.entries()) {
-      const found = findSecret(item, `${path}/${index}`);
-      if (found !== undefined) return found;
-    }
-  } else if (typeof value === "object" && value !== null) {
-    for (const [key, item] of Object.entries(value)) {
-      if (looksLikeSecret(key)) return path || "/";
-      const found = findSecret(item, `${path}/${pointerPart(key)}`);
-      if (found !== undefined) return found;
-    }
+const refuse = (path: string, why: string) =>
+  new ValidationError(`Invalid provider manifest: ${path || "/"} ${why}`);
+
+/** Throws if a string looks like a key value. The error names the path, never the string. */
+function checkString(text: string, path: string): void {
+  if (text.length > maxString) throw refuse(path, `is longer than ${maxString} characters`);
+  if (looksLikeSecret(text)) {
+    throw refuse(
+      path,
+      "looks like a secret value; put the key in a file under ~/.pi-spore/providers/ and name it in secretRef",
+    );
   }
-  return undefined;
+}
+
+/**
+ * Checks every string in the value, unknown fields too. Key names are checked as well, because a schema error names
+ * them in its path; a bad key name is reported at its parent's path.
+ */
+function checkStrings(value: unknown, path: string, depth = 0): void {
+  if (typeof value === "string") checkString(value, path);
+  if (typeof value !== "object" || value === null) return;
+  if (depth >= maxDepth) throw refuse(path, `is nested more than ${maxDepth} levels deep`);
+  if (Array.isArray(value)) {
+    for (const [index, item] of value.entries()) checkStrings(item, `${path}/${index}`, depth + 1);
+    return;
+  }
+  for (const [key, item] of Object.entries(value)) {
+    checkString(key, path);
+    checkStrings(item, `${path}/${pointerPart(key)}`, depth + 1);
+  }
 }
 
 /** Checks a provider manifest (ADR 0204). The version comes first, then the secret check, then the schema. */
 export function parseProviderManifest(value: unknown): ProviderManifest {
   if (typeof value === "object" && value !== null && "manifestVersion" in value) {
     const version = (value as { manifestVersion: unknown }).manifestVersion;
-    // A version that looks like a key falls through to the secret check, so the message never holds it.
-    if (version !== 1 && findSecret(version, "") === undefined) {
+    if (version !== 1) {
+      // The message holds the version, so the version alone is checked for a key first.
+      checkStrings(version, "/manifestVersion");
       throw new ValidationError(
         `Unsupported provider manifest version ${JSON.stringify(version)}; pi-spore reads version 1`,
       );
     }
   }
-  const secretPath = findSecret(value, "");
-  if (secretPath !== undefined) {
-    throw new ValidationError(
-      `Invalid provider manifest: ${secretPath} looks like a secret value; put the key in a file under ~/.pi-spore/providers/ and name it in secretRef`,
-    );
-  }
+  checkStrings(value, "");
   return parse(ProviderManifest, value, "provider manifest");
 }

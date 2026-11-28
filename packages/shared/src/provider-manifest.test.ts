@@ -85,17 +85,20 @@ describe("parseProviderManifest", () => {
     expect(message).not.toContain(secret);
   });
 
-  it.each([
-    fakeKey,
-    "env:STRATA2_API_KEY",
-    "file:/etc/passwd",
-    "file:~/.pi-spore/providers/../x.key",
-  ])("refuses secretRef %s", (secretRef) => {
-    expect(errorOf(manifest((m) => (m.secretRef = secretRef)))).not.toContain(fakeKey);
-    expect(errorOf(manifest((m) => (m.secretRef = secretRef)))).toMatch(
-      /secretRef|looks like a secret/,
-    );
+  it("refuses a key value in secretRef without naming it", () => {
+    const message = errorOf(manifest((m) => (m.secretRef = fakeKey)));
+    expect(message).toContain("/secretRef looks like a secret value");
+    expect(message).not.toContain(fakeKey);
   });
+
+  it.each(["env:STRATA2_API_KEY", "file:/etc/passwd", "file:~/.pi-spore/providers/../x.key"])(
+    "refuses secretRef %s",
+    (secretRef) => {
+      expect(errorOf(manifest((m) => (m.secretRef = secretRef)))).toMatch(
+        /^Invalid provider manifest: \/secretRef: /,
+      );
+    },
+  );
 
   it.each([
     "http://user:pass@host:8080/v1",
@@ -119,6 +122,62 @@ describe("parseProviderManifest", () => {
   it("refuses manifestVersion 2 with the unsupported-version message", () => {
     expect(errorOf(manifest((m) => (m.manifestVersion = 2)))).toBe(
       "Unsupported provider manifest version 2; pi-spore reads version 1",
+    );
+  });
+
+  it("checks the version before the secrets", () => {
+    const value = manifest((m) => {
+      m.manifestVersion = 2;
+      m.notes = fakeKey;
+    });
+    expect(errorOf(value)).toBe(
+      "Unsupported provider manifest version 2; pi-spore reads version 1",
+    );
+  });
+
+  it("refuses an exact-length AWS access key id", () => {
+    const awsId = `AKIA${"Q7".repeat(8)}`;
+    const message = errorOf(manifest((m) => (m.notes = `aws ${awsId} here`)));
+    expect(message).toContain("/notes looks like a secret value");
+    expect(message).not.toContain(awsId);
+  });
+
+  describe("a key with a word character just before it", () => {
+    const wrapped = `_${fakeKey}_`;
+
+    it("is refused in a value", () => {
+      const message = errorOf(manifest((m) => (m.notes = `x${wrapped}`)));
+      expect(message).toContain("/notes looks like a secret value");
+      expect(message).not.toContain(fakeKey);
+    });
+
+    it("is not put in the version message", () => {
+      const message = errorOf(
+        manifest((m) => ((m as Record<string, unknown>).manifestVersion = wrapped)),
+      );
+      expect(message).toContain("/manifestVersion looks like a secret value");
+      expect(message).not.toContain(fakeKey);
+    });
+
+    it("is not put in the message as a field name", () => {
+      const message = errorOf(manifest((m) => (m[wrapped] = 1)));
+      expect(message).toContain("Invalid provider manifest: / looks like a secret value");
+      expect(message).not.toContain(fakeKey);
+    });
+  });
+
+  it("refuses a string longer than 2000 characters before the secret check", () => {
+    const long = "7".repeat(100_000);
+    expect(errorOf(manifest((m) => (m.extra = long)))).toBe(
+      "Invalid provider manifest: /extra is longer than 2000 characters",
+    );
+  });
+
+  it("refuses a value nested too deep with a ValidationError", () => {
+    let deep: unknown = "leaf";
+    for (let level = 0; level < 100_000; level++) deep = [deep];
+    expect(errorOf(manifest((m) => (m.extra = deep)))).toBe(
+      "Invalid provider manifest: /extra/0/0/0/0/0/0/0 is nested more than 8 levels deep",
     );
   });
 
