@@ -1208,6 +1208,9 @@ defaults apply to every key left out. Unknown `router` keys and wrong values are
   workspace slices that the orchestrator starts with `start_pipeline` (ADR 0162).
 - `plans` maps a provider to the subscription plan it draws on, for pipeline pressure checks (section 8). `tiers`
   entries are added to the built-in tier list, `local < light < medium < heavy < top` (ADR 0023, 0141).
+- `localTargets` and `tiers` are the two places the providers module writes. Its second yes adds the applied
+  provider's target, and a `local` tier for the model when the file names none, and keeps every other byte
+  (section 11h, "Provider probe, apply, route, and rollback"). A rollback restores the file's bytes from before.
 
 ## 11a. Usage module
 
@@ -2170,23 +2173,26 @@ in the project artifacts, `providers/<id>.json`. Today the user relays it by han
   checked for key-like values first; a hit refuses the manifest and names the path, never the value. URLs refuse
   user info, a query, and a fragment.
 - **Fixed rules.** Ready means the four probe checks of
-  [the provider probe](#provider-probe-and-apply-adr-0205) all pass. Rollback means: restore the manifest in `supersedes`, or,
+  [the provider probe](#provider-probe-apply-route-and-rollback-adr-0205) all pass. Rollback means: restore the manifest in `supersedes`, or,
   without one, remove the provider.
 - **Layers.** Pi's provider registration (Pi's config) and pi-spore's routing (`router.localTargets` in
   `~/.pi-spore/settings.json`) are separate. A manifest changes neither. Card Hermes 3.2 applies layer 1 after one
-  yes on Home (below). Layer 2, after a second yes, is not built yet.
+  yes on Home and layer 2 after a second (below), and one action rolls both back.
 
-### Provider probe and apply (ADR 0205)
+### Provider probe, apply, route, and rollback (ADR 0205)
 
 Before a manifest is applied, pi-spore probes the provider it names, from the desktop. An agent proposes the provider
-with `propose_provider`; the user's approve on Home writes it to Pi's `models.json` and checks it through Pi. Card
-Hermes 3.2 has no router change and no rollback action yet.
+with `propose_provider`; the user's approve on Home writes it to Pi's `models.json` and checks it through Pi. An apply
+that ends `applied` files a second approval, whose approve routes `spore/auto` to the model. One user action rolls
+the apply and its route back.
 
 - **Module.** `modules/providers` (`@pi-spore/mod-providers`, not core). It requires `projects`, `workspaces`,
   `artifacts`, `attention`, and `bridge`, and exports the interface `Providers` with `ProvidersKey`
-  (`src/contract.ts`). Code: `src/probe.ts` (the checks and the sender), `src/pi-config.ts` (reading `models.json`,
-  the entry, the insert, the redacted diff), `src/apply.ts` (the approve: backup, write, Pi checks, restore),
-  `src/server.ts` (the tables, the key file, the approval kind, the routes), `src/web.tsx` (no page yet). Module
+  (`src/contract.ts`). Code: `src/probe.ts` (the checks and the sender), `src/pi-config.ts` (reading and writing the
+  two config files, the entry, the minimal jsonc insert, the redacted diff), `src/apply.ts` (the first approve:
+  backup, write, Pi checks, restore), `src/route.ts` (the second approve: the router target and the
+  `settings.json` change), `src/rollback.ts` (the way back), `src/server.ts` (the tables, the key file, the two
+  approval kinds, the routes), `src/web.tsx` (no page yet). Module
   options: `timeoutMs` (probe, 60 s), `agentDir` (default `PI_CODING_AGENT_DIR`, else `~/.pi/agent`), `pi`
   (`{ command, args }`, default `pi`), `piTimeoutMs` (each Pi check, 180 s).
 - **Checks, in order, stopping at the first failure.** Each records `{ name, ok, detail, startedAt, finishedAt }` from
@@ -2212,7 +2218,9 @@ Hermes 3.2 has no router change and no rollback action yet.
 - **Store.** `providers_probes`: the id, the project, the manifest path, `id` and `model` from the manifest, when the
   probe started and finished, whether every check passed, and the checks as JSON. Every probe is stored, pass or fail.
   `providers_applies`: the id, the approval, the project, the probe, the provider and model, the state (`checking`,
-  `applied`, `restored`, or `failed`), when, the files as JSON (`[{ path, existed, backupDir }]`), and pi-spore's message.
+  `applied`, `restored`, `failed`, or `rolled_back`), when, the files as JSON
+  (`[{ path, existed, backupDir, beforeName, afterName }]`), pi-spore's message, and, when they happened, the time of
+  the route and the time of the rollback.
 - **Propose.** `POST /api/bridge/providers/proposals` `{ manifest, reason }` (the `propose_provider` tool, workspace
   and planner chats only; the bridge refuses side and lane chats). It runs the probe for the caller's project; a
   failed probe files nothing and is 422 `provider_probe_failed` with each check's name and detail. Then it reads
@@ -2245,6 +2253,31 @@ Hermes 3.2 has no router change and no rollback action yet.
   quote config. The approve returns the message, so the approval closes and the agent hears it. At module setup, a
   row still `checking` (pi-spore stopped mid-check) becomes `failed`, with a message that the file was not restored.
   A pi-spore home path with a `'` is 422 `provider_key_path_unsafe` at propose, since Pi's `!cat` cannot take it.
+- **Route (yes 2).** An apply that ends `applied` files a second approval for the same asking agent and workspace:
+  `provider-route`, title `Route spore/auto to <id>/<model> as a local target`, subject
+  `{ applyId, path, baseSha256, target, tier, diff }`. `target` is a router local target built from the manifest the
+  apply read: `model` `<id>/<model>`, `thinking` `high` for a reasoning model else `off`, the tested `contextWindow`
+  and `concurrency`, `budget` 0.5, and `health.url` as `healthUrl`. `tier` is `local`, and is left out when
+  `tiers` in the file already names the model: pi-spore never changes a tier. `diff` is the redacted view of
+  `<pi-spore home>/settings.json`. Filing writes nothing. When the change cannot be built, the apply still ends
+  `applied` and its message says the route was not filed, naming the reason; a model that is already a target is
+  `route_exists`, and a file the router would refuse (its own `resolveSettings` check) is 422.
+  Only this approve touches `settings.json`: a changed subject is 422 `approval_subject_changed`, an apply that is no
+  longer `applied` (rolled back, restored, or routed aside) is 409 `apply_not_applied`, and a file whose sha256 is not
+  `baseSha256` is 409 `provider_config_changed` with the approval still open. It then keeps the before bytes (or
+  `settings-before.absent`) and the after bytes in the same `applies/<applyId>/` folder, writes the new text through a
+  `jsonc-parser` insert so every other byte stays, and records the route on the apply row (`routedAt`, and the file in
+  its list). A file that names no `router.localTargets` gets the router's default list plus the new target, so Strata
+  stays; a file that names some gets the new target appended. No file becomes a new 2-space JSON file, a new file is
+  0600, and a linked `settings.json` keeps its link. A decline changes nothing.
+- **Rollback.** `POST /api/providers/applies/:id/rollback` is a user action: no bridge route and no tool (ADR 0205,
+  decision 9). It takes an `applied` or `failed` apply, because a `failed` one still has its backups; any other state
+  is 409 `apply_not_rollbackable`, naming the state. It first checks that each file the apply and its route wrote
+  still holds the after bytes; one that differs is 409 `provider_file_changed`, naming that file, and nothing is
+  restored. Then each file goes back to its before bytes with `writeAtomic` and its current mode, or is deleted when
+  it did not exist, `settings.json` first so routing stops before the provider registration goes away. State
+  `rolled_back`, with a message and a time. A route approval still open for that apply then fails its approve with
+  409 `apply_not_applied`. Every config write of this module, and the rollback, runs one at a time.
 - Routes take the user token.
 
 | Route | Behaviour |
@@ -2253,12 +2286,14 @@ Hermes 3.2 has no router change and no rollback action yet.
 | `GET /api/providers/probes/:id` | The stored probe, or 404 `probe_not_found`. |
 | `GET /api/providers/applies` | Every apply, newest first. |
 | `GET /api/providers/applies/:id` | One apply, or 404 `apply_not_found`. |
+| `POST /api/providers/applies/:id/rollback` | Rolls an `applied` or `failed` apply and its route back to the bytes each file held before, and answers the apply. 404 `apply_not_found`, 409 `apply_not_rollbackable`, 409 `provider_file_changed`, or 409 `apply_backup_missing`. |
 
 - Tests run against a fake OpenAI-compatible server, `modules/providers/test-fixtures/fake-model-server.mjs`, with
   knobs for each failure a real provider can answer with, and a fake `pi`, `test-fixtures/fake-pi-cli.mjs`, that
   reads `models.json` for real (`FAKE_PI=no-model | no-tool | no-text | exit-1 | run-exit-1 | read-error |
-  read-retry | edit-during | lock-dir`, and `FAKE_PI_RELEASE` to hold a check). Neither is live proof; card
-  Hermes 3.4 is.
+  read-retry | edit-during | lock-dir`, and `FAKE_PI_RELEASE` to hold a check). `src/probe.test.ts`,
+  `src/apply.test.ts`, and `src/route.test.ts` cover the probe, the first yes, and the second yes and the rollback.
+  Neither fake is live proof; card Hermes 3.4 is.
 
 ## 11. Unity module
 
@@ -2803,7 +2838,9 @@ row and is tried again on the next sweep. Each kind of data deleted gets one log
 - `POST /api/bridge/hermes/asks` `{ kind, text, title? }` and `POST /api/bridge/hermes/asks/:id/cancel` answer
   through the asker the hermes module sets (section 11h); without one they are 422 `not_supported`.
 - `POST /api/bridge/providers/proposals` `{ manifest, reason }` files a `provider-apply` approval through the proposer
-  the providers module sets (section 11h, "Provider probe and apply"); without one it is 422 `not_supported`.
+  the providers module sets (section 11h, "Provider probe, apply, route, and rollback"); without one it is 422
+  `not_supported`. The second yes and the way back are the user's own: `provider-route` on Home and
+  `POST /api/providers/applies/:id/rollback` take only the user's token.
 - `POST /api/bridge/workspace/push` `{}` pushes the caller's workspace branch with the VCS `publish` push, which never
   forces, and answers `{ remote, line }`. It refuses a read-only chat (403 `read_only_chat`), a run's coordinator
   (403 `run_coordinator`), and a workspace without its own branch of a Git project (422 `not_supported`). A
