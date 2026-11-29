@@ -14,7 +14,7 @@ import { basename, dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { ApiError, type Exec } from "@pi-spore/module-api";
 import type { Approval, ProviderApplyState, ProviderApplySubject } from "@pi-spore/shared";
-import { insertProvider, readModelsFile, sha256Of } from "./pi-config.js";
+import { insertProvider, type ModelsFile, readModelsFile, sha256Of } from "./pi-config.js";
 
 /** How to start Pi: `{ command: "pi", args: [] }` for real, a fake in tests. pi-spore's flags go after `args`. */
 export interface PiCommand {
@@ -77,6 +77,12 @@ function eventsOf(stdout: string): JsonEvent[] {
 
 const recordOf = (value: unknown): JsonEvent =>
   typeof value === "object" && value !== null ? (value as JsonEvent) : {};
+
+/** ` (EACCES)` for a file error with an errno, else nothing: the error's own text can quote a path or a value. */
+function errnoOf(error: unknown): string {
+  const code = (error as NodeJS.ErrnoException).code;
+  return typeof code === "string" && /^E[A-Z0-9]+$/.test(code) ? ` (${code})` : "";
+}
 
 /** Why exec rejected, in pi-spore's words: it rejects only when Pi did not start or ran past the timeout. */
 const notRun = (what: string, timeoutMs: number, error: unknown): string =>
@@ -252,22 +258,28 @@ export async function applyProvider(
   }
 
   const failed = `Did not add provider ${subject.provider} to Pi: the ${failure.check} check failed (${failure.detail}).`;
-  // ADR 0205 decision 8: a restore never undoes an edit someone made after pi-spore wrote the file.
-  const now = await readModelsFile(target);
-  if (sha256Of(now.bytes) !== sha256Of(Buffer.from(after))) {
-    const message = `${failed} ${subject.path} changed after pi-spore wrote it, so pi-spore did not restore it; its bytes before the apply are in ${backupDir} (apply ${id}).`;
+  const keep = (why: string) => {
+    const message = `${failed} ${why}; its bytes before the apply are in ${backupDir} (apply ${id}).`;
     options.settled(id, "failed", message);
     return message;
+  };
+  // ADR 0205 decision 8: a restore never undoes an edit someone made after pi-spore wrote the file. A file pi-spore
+  // cannot read back cannot be checked for one, so it stays as it is too.
+  let now: ModelsFile;
+  try {
+    now = await readModelsFile(target);
+  } catch (error) {
+    return keep(
+      `pi-spore could not read ${subject.path}${errnoOf(error)} to check it, so it did not restore it`,
+    );
+  }
+  if (sha256Of(now.bytes) !== sha256Of(Buffer.from(after))) {
+    return keep(`${subject.path} changed after pi-spore wrote it, so pi-spore did not restore it`);
   }
   try {
     await restore();
   } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    const message = `${failed} pi-spore could not restore ${subject.path}${
-      typeof code === "string" ? ` (${code})` : ""
-    }; its bytes before the apply are in ${backupDir} (apply ${id}).`;
-    options.settled(id, "failed", message);
-    return message;
+    return keep(`pi-spore could not restore ${subject.path}${errnoOf(error)}`);
   }
   const message = `${failed} ${
     existed

@@ -2239,7 +2239,8 @@ Hermes 3.2 has no router change and no rollback action yet.
     `read` call of `probe.txt` with at least one `tool_execution_end` that has `isError: false` (a retry counts).
   All pass: state `applied`. Any fail: if the file still holds the after bytes, the before bytes go back (or the new
   file is deleted), state `restored`. If someone changed the file after pi-spore wrote it, pi-spore leaves it as it
-  is (ADR 0205, decision 8); if the restore throws, it names the errno. Both are state `failed`, and the message says
+  is (ADR 0205, decision 8), and so it does when it cannot read the file back; if the restore throws, it names
+  the errno. Both are state `failed`, and the message says
   where the before bytes are. Every message names the failed check in pi-spore's words, never Pi's output, which can
   quote config. The approve returns the message, so the approval closes and the agent hears it. At module setup, a
   row still `checking` (pi-spore stopped mid-check) becomes `failed`, with a message that the file was not restored.

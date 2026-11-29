@@ -795,6 +795,27 @@ describe("provider apply states (FAKE pi)", () => {
     }
   });
 
+  it("leaves the file and records the apply failed when it cannot read the file back after a failed check", async () => {
+    const { approval } = await proposed();
+    vi.stubEnv("FAKE_PI", "lock-file");
+
+    try {
+      const { approval: decided } = await approved(approval.id);
+
+      expect(decided.state).toBe("approved");
+      expect(decided.outcome).toContain("the list-models check failed");
+      expect(decided.outcome).toContain("could not read");
+      expect(decided.outcome).toContain("EACCES");
+      const [apply] = await applies();
+      expect(apply?.state).toBe("failed");
+      expect(decided.outcome).toContain(join(appliesDir(), apply?.id ?? ""));
+    } finally {
+      chmodSync(modelsPath, 0o644);
+    }
+    // Left as pi-spore wrote it: it could not tell whether someone else changed it.
+    expectInsertOnly(OTHER_MODELS, readFileSync(modelsPath, "utf8"));
+  });
+
   it("marks an apply that was still checking when pi-spore stopped as failed", async () => {
     const home = join(scratch, "home");
     await reboot({ home });
