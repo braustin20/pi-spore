@@ -52,6 +52,10 @@ const MODEL = "test-model";
 const MANIFEST = "providers/strata-v1.json";
 /** The routed model, as the router names it: `provider/id`. */
 const Routed = `${PROVIDER}/${MODEL}`;
+/** The model the router's own default `localTargets` already names, which pi-spore must not add twice. */
+const DEFAULT_TARGET = DEFAULT_SETTINGS.localTargets[0]?.model ?? "strata/none";
+const DEFAULT_PROVIDER = DEFAULT_TARGET.slice(0, DEFAULT_TARGET.indexOf("/"));
+const DEFAULT_MODEL = DEFAULT_TARGET.slice(DEFAULT_TARGET.indexOf("/") + 1);
 
 let scratch: string;
 let agentDir: string;
@@ -433,6 +437,20 @@ describe("provider route approval (FAKE pi)", () => {
     expect(applied.outcome).toContain(`${settingsPath} (EISDIR)`);
     expect(applied.outcome).not.toContain(MANIFEST);
     expect(await routeApprovals()).toEqual([]);
+  });
+  it("refuses a model the router's own default targets already name, and says the route was not filed", async () => {
+    fake.options.models = [DEFAULT_MODEL];
+    await saveManifest(manifest({ id: DEFAULT_PROVIDER, model: DEFAULT_MODEL }));
+
+    const applied = await approved(await proposed());
+
+    // A file that names no targets runs on the router's defaults, so that model is already routed: adding a second
+    // target for it would leave the router using the first.
+    expect((await applyOf()).state).toBe("applied");
+    expect(applied.outcome).toContain("It did not file the route approval");
+    expect(applied.outcome).toContain(`already has a local target for ${DEFAULT_TARGET}`);
+    expect(await routeApprovals()).toEqual([]);
+    expect(existsSync(settingsPath)).toBe(false);
   });
   it("refuses a model that is already a local target, and says the route was not filed", async () => {
     const settings = OWN_SETTINGS().replace('"custom/one"', `"${Routed}"`);

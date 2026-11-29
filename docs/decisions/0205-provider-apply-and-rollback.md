@@ -45,7 +45,8 @@
    `router.localTargets` with the tested `contextWindow` and `concurrency`. The target is built from the apply
    subject, which is what the probe tested and what the user said yes to, and never from the manifest artifact: a
    project file any agent can rewrite between the two yeses must not decide what gets routed. If the file has no
-   `localTargets`, the new list is the default list plus the new target, so Strata stays. `settings.json`
+   `localTargets`, the new list is the default list plus the new target, so Strata stays, and a model already on that
+   effective list is refused, since the router would use the first target for it and ignore the new one. `settings.json`
    is backed up first. Yes 1 never changes routing.
 8. **Backups and rollback.** Each apply keeps the bytes of each file before and after its write, under
    `~/.pi-spore/providers/applies/<applyId>/`, mode 0600. Rollback, a user action, restores the "before" bytes. It

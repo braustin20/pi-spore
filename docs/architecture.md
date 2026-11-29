@@ -2263,14 +2263,17 @@ the apply and its route back.
   `tiers` in the file already names the model: pi-spore never changes a tier. `diff` is the redacted view of
   `<pi-spore home>/settings.json`. Filing writes nothing. When the change cannot be built, the apply still ends
   `applied` and its message says the route was not filed, naming the reason; a model that is already a target is
-  `route_exists`, and a file the router would refuse (its own `resolveSettings` check) is 422.
+  `route_exists`, the router's own default list included when the file names none, because the router would then use
+  the first target for that model and ignore the new one; a file the router would refuse (its own `resolveSettings`
+  check) is 422, and a `settings.json` pi-spore cannot read is named with its errno.
   Only this approve touches `settings.json`: a changed subject is 422 `approval_subject_changed`, an apply that is no
   longer `applied` (rolled back, restored, or routed aside) is 409 `apply_not_applied`, and a file whose sha256 is not
   `baseSha256` is 409 `provider_config_changed` with the approval still open. It then keeps the before bytes (or
   `settings-before.absent`) and the after bytes in the same `applies/<applyId>/` folder, writes the new text through a
   `jsonc-parser` insert so every other byte stays, and records the route on the apply row (`routedAt`, and the file in
-  its list). A file that names no `router.localTargets` gets the router's default list plus the new target, so Strata
-  stays; a file that names some gets the new target appended. No file becomes a new 2-space JSON file, a new file is
+  its list). If the row cannot be stored and the file cannot be put back either, the answer is 500
+  `route_restore_failed`, which says what `settings.json` still holds. A file that names no `router.localTargets` gets
+  the router's default list plus the new target, so Strata stays; a file that names some gets the new target appended. No file becomes a new 2-space JSON file, a new file is
   0600, and a linked `settings.json` keeps its link. A decline changes nothing.
 - **Rollback.** `POST /api/providers/applies/:id/rollback` is a user action: no bridge route and no tool (ADR 0205,
   decision 9). It takes an `applied` or `failed` apply, because a `failed` one still has its backups; any other state

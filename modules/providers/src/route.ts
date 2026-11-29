@@ -12,6 +12,7 @@ import type {
 } from "@pi-spore/shared";
 import {
   type ConfigFile,
+  errnoOf,
   insertValue,
   ROUTE_BACKUP,
   readConfigFile,
@@ -93,9 +94,14 @@ function tierToAdd(settings: ParsedSettings, model: string): "local" | undefined
   return model in settings.tiers ? undefined : "local";
 }
 
-/** A target that is already there is refused, so this flow never changes a target (ADR 0205, decision 7). */
+/**
+ * A target the router already has is refused, so this flow never changes a target (ADR 0205, decision 7). A file
+ * that names none of its own runs on the router's default list, so a model there is already routed: adding a second
+ * target for it would leave the router using the first and ignoring what was just approved.
+ */
 function refuseExistingTarget(file: ConfigFile, model: string, settings: ParsedSettings): void {
-  if (settings.targets?.some((entry) => isObject(entry) && entry.model === model)) {
+  const effective = settings.targets ?? DEFAULT_SETTINGS.localTargets;
+  if (effective.some((entry) => isObject(entry) && entry.model === model)) {
     throw new ApiError(
       409,
       "route_exists",
@@ -244,8 +250,17 @@ export async function routeProvider(
     });
   } catch (error) {
     // A route the store does not know about must not stay on disk: the approval stays open, and the file goes back.
-    if (file.bytes === null) await unlink(target);
-    else await writeAtomic(target, file.bytes, mode);
+    try {
+      if (file.bytes === null) await unlink(target);
+      else await writeAtomic(target, file.bytes, mode);
+    } catch (back) {
+      // The record and the way back both failed: name both, and leave no doubt about what the file holds.
+      throw new ApiError(
+        500,
+        "route_restore_failed",
+        `${target} still holds the routed change: the route was not recorded, and putting the file back failed too${errnoOf(back) || errnoOf(error)}. Fix that, then approve again or roll the apply back`,
+      );
+    }
     throw error;
   }
   const { contextWindow, concurrency } = subject.target;
