@@ -1,8 +1,16 @@
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { actionsModule } from "@pi-spore/mod-actions/server";
+import { createAgentsModule } from "@pi-spore/mod-agents/server";
 import { artifactsModule } from "@pi-spore/mod-artifacts/server";
+import { attentionModule } from "@pi-spore/mod-attention/server";
+import { bridgeModule } from "@pi-spore/mod-bridge/server";
+import { kanbanModule } from "@pi-spore/mod-kanban/server";
+import { pipelinesModule } from "@pi-spore/mod-pipelines/server";
 import { projectsModule } from "@pi-spore/mod-projects/server";
+import { runsModule } from "@pi-spore/mod-runs/server";
 import { vcsFolderModule } from "@pi-spore/mod-vcs-folder/server";
 import { vcsGitModule } from "@pi-spore/mod-vcs-git/server";
 import { workspacesModule } from "@pi-spore/mod-workspaces/server";
@@ -35,13 +43,32 @@ let scratch: string;
 let logged: string[];
 let projectId: string;
 
-/** The modules under test. The fetch timeout is short, so a server that never answers cannot hang a test. */
+const FAKE_AGENT = fileURLToPath(
+  new URL("../../agents/test-fixtures/fake-pi.mjs", import.meta.url),
+);
+
+/**
+ * The modules under test, with the ones a proposal needs (attention, the bridge, and theirs). The fetch timeout is
+ * short, so a server that never answers cannot hang a test. No test here starts a chat.
+ */
 const modules = (timeoutMs: number) => [
   projectsModule,
   vcsGitModule,
   vcsFolderModule,
   workspacesModule,
+  createAgentsModule({
+    pi: { command: process.execPath, args: [FAKE_AGENT] },
+    resourceArgs: async () => ["--no-extensions"],
+    roleDefaults: async () => ({}),
+    baseEnv: { PATH: process.env.PATH },
+  }),
+  actionsModule,
+  attentionModule,
+  kanbanModule,
   artifactsModule,
+  pipelinesModule,
+  runsModule,
+  bridgeModule,
   createProvidersModule({ timeoutMs }),
 ];
 

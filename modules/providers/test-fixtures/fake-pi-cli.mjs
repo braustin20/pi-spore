@@ -1,0 +1,127 @@
+#!/usr/bin/env node
+// A FAKE `pi` CLI for the providers tests. It is not Pi and proves nothing about a real Pi.
+//
+// It does the two things pi-spore's apply check runs:
+// - `--list-models <search>`: reads $PI_CODING_AGENT_DIR/models.json for real and prints Pi's table, one row per
+//   model whose id holds the search text.
+// - `--mode json --model <provider>/<model> <prompt>`: prints Pi's JSONL events (docs/json.md): a text_delta, then
+//   one `read` tool call of probe.txt, which it reads from its cwd.
+//
+// Knobs, from the environment:
+// - FAKE_PI: `no-model` (list nothing), `no-tool` (no read call), `no-text` (no text), `exit-1` (quote models.json
+//   to stderr and exit 1, as a Pi that echoes its config would).
+// - FAKE_PI_RECORD: a file it appends its argv, cwd, and agent dir to, one JSON line per run.
+import { appendFileSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+
+const args = process.argv.slice(2);
+const mode = process.env.FAKE_PI ?? "";
+const agentDir = process.env.PI_CODING_AGENT_DIR ?? "";
+
+if (process.env.FAKE_PI_RECORD) {
+  appendFileSync(
+    process.env.FAKE_PI_RECORD,
+    `${JSON.stringify({ args, cwd: process.cwd(), agentDir })}\n`,
+  );
+}
+
+const valueAfter = (flag) => {
+  const at = args.indexOf(flag);
+  return at === -1 ? undefined : args[at + 1];
+};
+
+function readModels() {
+  try {
+    return readFileSync(join(agentDir, "models.json"), "utf8");
+  } catch {
+    return "{}";
+  }
+}
+
+if (mode === "exit-1") {
+  process.stderr.write(`Failed to load models.json: ${readModels()}\n`);
+  process.exit(1);
+}
+
+const providers = JSON.parse(readModels()).providers ?? {};
+const rows = [];
+for (const [provider, entry] of Object.entries(providers)) {
+  for (const model of entry.models ?? []) rows.push({ provider, model });
+}
+
+if (args.includes("--list-models")) {
+  const search = valueAfter("--list-models") ?? "";
+  const listed = mode === "no-model" ? [] : rows.filter((row) => row.model.id.includes(search));
+  const table = [
+    ["provider", "model", "context", "max-out", "thinking", "images"],
+    ...listed.map(({ provider, model }) => [
+      provider,
+      model.id,
+      `${(model.contextWindow / 1000).toFixed(1)}K`,
+      `${(model.maxTokens / 1000).toFixed(1)}K`,
+      model.reasoning ? "yes" : "no",
+      (model.input ?? []).includes("image") ? "yes" : "no",
+    ]),
+  ];
+  const widths = table[0].map((_, column) => Math.max(...table.map((row) => row[column].length)));
+  for (const row of table) {
+    process.stdout.write(`${row.map((cell, column) => cell.padEnd(widths[column])).join("  ")}\n`);
+  }
+  process.exit(0);
+}
+
+if (valueAfter("--mode") === "json") {
+  const wanted = valueAfter("--model") ?? "";
+  if (!rows.some(({ provider, model }) => `${provider}/${model.id}` === wanted)) {
+    process.stderr.write(`Model "${wanted}" not found\n`);
+    process.exit(1);
+  }
+  const emit = (event) => process.stdout.write(`${JSON.stringify(event)}\n`);
+  emit({
+    type: "session",
+    version: 3,
+    id: "fake",
+    timestamp: "2026-11-29T00:00:00.000Z",
+    cwd: process.cwd(),
+  });
+  emit({ type: "agent_start" });
+  emit({ type: "turn_start" });
+  if (mode !== "no-tool") {
+    let text = "";
+    let isError = false;
+    try {
+      text = readFileSync(join(process.cwd(), "probe.txt"), "utf8");
+    } catch {
+      isError = true;
+    }
+    emit({
+      type: "tool_execution_start",
+      toolCallId: "call_1",
+      toolName: "read",
+      args: { path: "probe.txt" },
+    });
+    emit({
+      type: "tool_execution_end",
+      toolCallId: "call_1",
+      toolName: "read",
+      result: { content: [{ type: "text", text }], details: {} },
+      isError,
+    });
+  }
+  if (mode !== "no-text") {
+    emit({
+      type: "message_update",
+      assistantMessageEvent: {
+        type: "text_delta",
+        contentIndex: 0,
+        delta: "probe.txt holds a check line.",
+      },
+    });
+  }
+  emit({ type: "agent_end", messages: [], willRetry: false });
+  emit({ type: "agent_settled", aborted: false });
+  process.exit(0);
+}
+
+process.stderr.write(`fake pi: unknown arguments ${JSON.stringify(args)}\n`);
+process.exit(2);

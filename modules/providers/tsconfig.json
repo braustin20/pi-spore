@@ -9,13 +9,50 @@
   },
   "include": ["src"],
   "references": [
-    { "path": "../../packages/module-api" },
-    { "path": "../../packages/shared" },
-    { "path": "../artifacts" },
-    { "path": "../projects" },
-    { "path": "../workspaces" },
-    { "path": "../vcs-git" },
-    { "path": "../vcs-folder" },
-    { "path": "../../packages/server-core" }
+    {
+      "path": "../../packages/module-api"
+    },
+    {
+      "path": "../../packages/shared"
+    },
+    {
+      "path": "../artifacts"
+    },
+    {
+      "path": "../projects"
+    },
+    {
+      "path": "../workspaces"
+    },
+    {
+      "path": "../vcs-git"
+    },
+    {
+      "path": "../vcs-folder"
+    },
+    {
+      "path": "../attention"
+    },
+    {
+      "path": "../bridge"
+    },
+    {
+      "path": "../agents"
+    },
+    {
+      "path": "../actions"
+    },
+    {
+      "path": "../kanban"
+    },
+    {
+      "path": "../pipelines"
+    },
+    {
+      "path": "../runs"
+    },
+    {
+      "path": "../../packages/server-core"
+    }
   ]
 }
