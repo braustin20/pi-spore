@@ -1579,3 +1579,41 @@ describe("starting a card by an agent (ADR 0100)", () => {
     expect(asker.workspaceId).not.toBe(elsewhere.workspaceId);
   });
 });
+
+describe("provider proposals (ADR 0205)", () => {
+  const proposal = { manifest: "providers/strata.json", reason: "Use the home GPU" };
+
+  it("answers 422 not_supported without the providers module, and files nothing", async () => {
+    const server = await start();
+    const { agentId, workspaceId } = await workspace(server, "app");
+
+    const response = await asAgent(server, agentId, workspaceId)(
+      "POST",
+      "providers/proposals",
+      proposal,
+      "toolu_p",
+    );
+
+    expect(response.status).toBe(422);
+    expect(await response.json()).toMatchObject({ error: { code: "not_supported" } });
+    const { approvals } = await json<{ approvals: Approval[] }>(
+      await server.request("GET", "/api/attention/approvals"),
+    );
+    expect(approvals).toEqual([]);
+  });
+
+  it("refuses a read-only side chat before it asks any module", async () => {
+    const server = await start();
+    const { agentId, workspaceId } = await workspace(server, "app");
+
+    const response = await asAgent(server, agentId, workspaceId, true)(
+      "POST",
+      "providers/proposals",
+      proposal,
+      "toolu_p",
+    );
+
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({ error: { code: "read_only_chat" } });
+  });
+});

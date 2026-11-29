@@ -5,6 +5,8 @@ import type {
   HermesHandoff,
   HermesHandoffState,
   OpenWorkspacePrRequest,
+  ProposeProviderRequest,
+  ProviderProbe,
   ReplyHermesRequest,
 } from "@pi-spore/shared";
 
@@ -28,6 +30,17 @@ export interface HermesAsker {
   ): Promise<{ requestId: string; state: HermesHandoffState }>;
 }
 
+/**
+ * Files a `provider-apply` approval for a manifest after its probe passed (ADR 0205, decisions 3 and 6). It changes no
+ * file: the user's approve on Home does. The bridge refuses read-only side chats and lane chats first.
+ */
+export interface ProviderProposer {
+  propose(
+    caller: BridgeCaller,
+    request: ProposeProviderRequest,
+  ): Promise<{ approval: Approval; probe: ProviderProbe }>;
+}
+
 /** What other modules set on the bridge. */
 export interface Bridge {
   /**
@@ -42,6 +55,11 @@ export interface Bridge {
    * depend on it, and a disabled hermes module leaves the routes at 422 `not_supported`. At most one asker.
    */
   setHermesAsker(asker: HermesAsker): void;
+  /**
+   * Sets who answers `POST /api/bridge/providers/proposals`. The providers module sets it, so the bridge does not
+   * depend on it, and without that module the route answers 422 `not_supported`. At most one proposer.
+   */
+  setProviderProposer(proposer: ProviderProposer): void;
 }
 
 export const BridgeKey = defineInterface<Bridge>("bridge", "bridge");

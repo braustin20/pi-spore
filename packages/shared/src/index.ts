@@ -231,6 +231,13 @@ export {
 } from "./projects.js";
 export { ProviderManifest, parseProviderManifest } from "./provider-manifest.js";
 export {
+  PiProviderEntry,
+  ProposeProviderRequest,
+  ProviderApply,
+  ProviderApplyFile,
+  ProviderApplyList,
+  ProviderApplyState,
+  ProviderApplySubject,
   ProviderCheck,
   ProviderCheckName,
   ProviderProbe,
