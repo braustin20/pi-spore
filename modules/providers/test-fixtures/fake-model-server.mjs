@@ -7,27 +7,47 @@
 //     tool call when the request names tools;
 //   - POST /v1/responses: the same in the Responses shape (`response.output_text.delta`, `response.completed`,
 //     `function_call`).
-// Knobs on `fake.options`: models (the ids GET /v1/models lists), healthStatus (the status of GET /health),
-// noStream (health and models stay fine, but a streaming request answers 200 with a plain body and no deltas),
-// brokenToolArgs (the tool call's arguments are not valid JSON), echoAuth (every answer carries the
-// `Authorization` header it received, so a response body that reached a report would show the key), hold (answer
-// nothing, so the client's own timeout is what ends the request), and outputTokens (the count a stream reports, or
-// undefined for a stream that never says what it spent).
+// Knobs on `fake.options`, all read per request:
+//   models             the ids GET /v1/models lists
+//   healthStatus       the status of GET /health
+//   redirect           a URL that GET /v1/models answers with a 302, so a client that follows it sends the key there
+//   streamStatus       the status of a streaming request, for a gateway that refuses to generate
+//   toolStatus         the status of a tool request, for a gateway that refuses the call
+//   noStream           a streaming request answers 200 with a plain body and no deltas, in either dialect
+//   brokenToolArgs     the tool call's arguments are not valid JSON
+//   toolArgs           the exact arguments string, for a call that is JSON but holds no integers
+//   toolName           the name of the tool call
+//   toolNameEchoesAuth the tool call's name is the `Authorization` header the fake received
+//   noToolCall         a tool request answers a plain message with no tool call
+//   echoAuth           every answer carries the `Authorization` header it received as `_auth`, so a body that reached
+//                      a report would show the key
+//   hold               answer nothing, so the client's own timeout ends the request
+//   outputTokens       the count a stream reports, or undefined when it never says what it spent
+//   padBytes           add a filler field of this many bytes to the model list answer, for a client that caps what it reads
 // `fake.requests` records every request it got: method, path, headers, and the raw body.
 import { createServer } from "node:http";
 
 const DELTAS = ["rea", "dy"];
+const ADD_NUMBERS = "add_numbers";
 
 /** Starts the fake on a free loopback port. */
 export async function startFakeModelServer({ key } = {}) {
   const options = {
     models: ["test-model"],
     healthStatus: 200,
+    redirect: undefined,
+    streamStatus: 200,
+    toolStatus: 200,
     noStream: false,
     brokenToolArgs: false,
+    toolArgs: undefined,
+    toolName: undefined,
+    toolNameEchoesAuth: false,
+    noToolCall: false,
     echoAuth: false,
     hold: false,
     outputTokens: 3,
+    padBytes: undefined,
   };
   /** Every request: method, path, headers, and the raw body. */
   const requests = [];
@@ -80,17 +100,46 @@ export async function startFakeModelServer({ key } = {}) {
   };
 
   const stream = (response, frames, sentinel) => {
-    response.writeHead(200, { "content-type": "text/event-stream" });
+    response.writeHead(options.streamStatus, { "content-type": "text/event-stream" });
     for (const frame of frames) response.write(`data: ${JSON.stringify(frame)}\n\n`);
     response.end(sentinel === undefined ? "" : `data: ${sentinel}\n\n`);
   };
 
+  /** The name and arguments of the tool call the fake answers with. */
+  const toolCall = (headers) => ({
+    name: options.toolNameEchoesAuth
+      ? (headers.authorization ?? ADD_NUMBERS)
+      : (options.toolName ?? ADD_NUMBERS),
+    arguments: options.toolArgs ?? (options.brokenToolArgs ? '{"a": 2,' : '{"a": 2, "b": 3}'),
+  });
+
   const toolAnswer = (response, responses, headers) => {
-    const args = options.brokenToolArgs ? '{"a": 2,' : '{"a": 2, "b": 3}';
     counter += 1;
+    if (options.noToolCall) {
+      return json(
+        response,
+        options.toolStatus,
+        responses
+          ? {
+              id: `resp_${counter}`,
+              object: "response",
+              status: "completed",
+              output: [{ type: "message", content: [{ type: "output_text", text: "6" }] }],
+              ...echoed(headers),
+            }
+          : {
+              id: `cmp_${counter}`,
+              object: "chat.completion",
+              choices: [{ index: 0, message: { role: "assistant", content: "6" } }],
+              finish_reason: "stop",
+              ...echoed(headers),
+            },
+      );
+    }
+    const call = toolCall(headers);
     return json(
       response,
-      200,
+      options.toolStatus,
       responses
         ? {
             id: `resp_${counter}`,
@@ -100,8 +149,8 @@ export async function startFakeModelServer({ key } = {}) {
               {
                 type: "function_call",
                 call_id: `call_${counter}`,
-                name: "add_numbers",
-                arguments: args,
+                name: call.name,
+                arguments: call.arguments,
               },
             ],
             ...echoed(headers),
@@ -119,7 +168,7 @@ export async function startFakeModelServer({ key } = {}) {
                     {
                       id: `call_${counter}`,
                       type: "function",
-                      function: { name: "add_numbers", arguments: args },
+                      function: { name: call.name, arguments: call.arguments },
                     },
                   ],
                 },
@@ -145,9 +194,15 @@ export async function startFakeModelServer({ key } = {}) {
     }
 
     if (request.method === "GET" && path === "/v1/models") {
+      // A gateway that forwards elsewhere. A client that follows sends the key to that other host.
+      if (options.redirect !== undefined) {
+        response.writeHead(302, { location: options.redirect });
+        return response.end();
+      }
       return json(response, 200, {
         object: "list",
         data: options.models.map((id) => ({ id, object: "model" })),
+        ...(options.padBytes === undefined ? {} : { _pad: "x".repeat(options.padBytes) }),
         ...echoed(headers),
       });
     }
@@ -160,7 +215,9 @@ export async function startFakeModelServer({ key } = {}) {
           return json(response, 200, {
             id: `cmp_${++counter}`,
             object: responses ? "response" : "chat.completion",
-            choices: [{ index: 0, message: { role: "assistant", content: "" } }],
+            ...(responses
+              ? { output: [{ type: "message", content: [{ type: "output_text", text: "" }] }] }
+              : { choices: [{ index: 0, message: { role: "assistant", content: "" } }] }),
             ...echoed(headers),
           });
         }
@@ -173,7 +230,13 @@ export async function startFakeModelServer({ key } = {}) {
       return json(response, 200, {
         id: `cmp_${++counter}`,
         object: responses ? "response" : "chat.completion",
-        choices: [{ index: 0, message: { role: "assistant", content: DELTAS.join("") } }],
+        ...(responses
+          ? {
+              output: [
+                { type: "message", content: [{ type: "output_text", text: DELTAS.join("") }] },
+              ],
+            }
+          : { choices: [{ index: 0, message: { role: "assistant", content: DELTAS.join("") } }] }),
         ...echoed(headers),
       });
     }
