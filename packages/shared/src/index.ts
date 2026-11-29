@@ -231,6 +231,13 @@ export {
 } from "./projects.js";
 export { ProviderManifest, parseProviderManifest } from "./provider-manifest.js";
 export {
+  ProviderCheck,
+  ProviderCheckName,
+  ProviderProbe,
+  ProviderProbeRequest,
+  ProviderProbeResponse,
+} from "./providers.js";
+export {
   MergeRequest,
   OpenWorkspacePrRequest,
   PrCheck,
