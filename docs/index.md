@@ -236,6 +236,8 @@ section, update this map in the same change.
   limits the Hermes MCP port to `hermes-docker`. Accepted.
 - [0204](decisions/0204-provider-manifest.md): A versioned, secret-free provider manifest hands a ready inference
   service to the desktop. Accepted.
+- [0205](decisions/0205-provider-apply-and-rollback.md): pi-spore probes a manifest's provider, applies it to Pi
+  after one yes, routes to it after a second. Accepted.
 
 ## Hermes operator docs
 
