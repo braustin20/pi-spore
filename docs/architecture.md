@@ -2231,8 +2231,9 @@ the apply and its route back.
   `jsonc-parser` insert, so every other byte stays; no file becomes a new 2-space JSON file. The diff is
   `createTwoFilesPatch` over redacted views, where every `apiKey` and `headers` value reads `<redacted>`. It files a
   `provider-apply` approval, title `Add provider <id> (<model>) to Pi`, subject
-  `{ projectId, manifestPath, probeId, provider, model, path, baseSha256, entry, diff }`, and answers
-  `{ approval, probe }` with 201. Nothing is written.
+  `{ projectId, manifestPath, probeId, provider, model, path, baseSha256, entry, tested, healthUrl, diff }`, and
+  answers `{ approval, probe }` with 201. Nothing is written. `tested` is the window and the session count the probe
+  ran with, and `healthUrl` the URL it watched: the route takes them from here, so no later manifest read is needed.
 - **Approve.** Only the user's approve on Home runs it, one apply at a time. A changed subject is 422
   `approval_subject_changed`. A file whose sha256 is not `baseSha256` is 409 `provider_config_changed` ("propose
   again"), and the approval stays open. Then it keeps the before bytes (or `before.absent`) in
@@ -2255,9 +2256,10 @@ the apply and its route back.
   A pi-spore home path with a `'` is 422 `provider_key_path_unsafe` at propose, since Pi's `!cat` cannot take it.
 - **Route (yes 2).** An apply that ends `applied` files a second approval for the same asking agent and workspace:
   `provider-route`, title `Route spore/auto to <id>/<model> as a local target`, subject
-  `{ applyId, path, baseSha256, target, tier, diff }`. `target` is a router local target built from the manifest the
-  apply read: `model` `<id>/<model>`, `thinking` `high` for a reasoning model else `off`, the tested `contextWindow`
-  and `concurrency`, `budget` 0.5, and `health.url` as `healthUrl`. `tier` is `local`, and is left out when
+  `{ applyId, path, baseSha256, target, tier, diff }`. `target` is a router local target built from the apply subject,
+  the change the user said yes to and what the probe tested, never from the manifest artifact, which any agent can
+  rewrite between the two yeses: `model` `<id>/<model>`, `thinking` `high` for a reasoning model else `off`, the
+  tested `contextWindow` and `concurrency`, `budget` 0.5, and `healthUrl`. `tier` is `local`, and is left out when
   `tiers` in the file already names the model: pi-spore never changes a tier. `diff` is the redacted view of
   `<pi-spore home>/settings.json`. Filing writes nothing. When the change cannot be built, the apply still ends
   `applied` and its message says the route was not filed, naming the reason; a model that is already a target is

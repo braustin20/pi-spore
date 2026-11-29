@@ -329,6 +329,11 @@ export function createProvidersModule(options: ProvidersModuleOptions = {}): Ser
             path: modelsPath,
             baseSha256: sha256Of(file.bytes),
             entry,
+            tested: {
+              contextWindow: manifest.tested.contextWindow,
+              concurrency: manifest.tested.concurrency,
+            },
+            healthUrl: manifest.health.url,
             diff: redactedDiff(file, after),
           };
           const approval = approvals.file(caller, {
@@ -381,14 +386,16 @@ export function createProvidersModule(options: ProvidersModuleOptions = {}): Ser
       ): Promise<string> => {
         if (applyStateOf(applyId) !== "applied") return message;
         try {
-          // The target takes what the probe tested: the window, the concurrency, and the health URL are in the
-          // manifest, which the apply subject does not carry.
-          const { bytes } = await artifacts.read(
-            { scope: "project", id: subject.projectId },
-            subject.manifestPath,
-          );
-          const manifest = readManifest(subject.manifestPath, bytes);
-          const route = routeSubjectOf(applyId, manifest, await readConfigFile(settingsPath));
+          // The target comes from the apply subject, which holds what the probe tested and what the user said yes
+          // to. The manifest artifact is a project file any agent can rewrite, so it is not read here.
+          const file = await readConfigFile(settingsPath).catch((error: unknown) => {
+            throw new ApiError(
+              422,
+              "provider_config_unreadable",
+              `pi-spore could not read ${settingsPath}${errnoOf(error)}`,
+            );
+          });
+          const route = routeSubjectOf(applyId, subject, file);
           const { contextWindow, concurrency } = route.target;
           approvals.file(
             { agentId: approval.agentId, workspaceId: approval.workspaceId },
@@ -401,11 +408,10 @@ export function createProvidersModule(options: ProvidersModuleOptions = {}): Ser
           );
           return message;
         } catch (error) {
-          // pi-spore's own words: the ApiError's message, or the errno. Never a file's content.
+          // pi-spore's own words: the ApiError's message, which names what broke, or a plain phrase. Never a file's
+          // content, and never a file this change did not read.
           const said =
-            error instanceof ApiError
-              ? error.message
-              : `pi-spore could not read ${subject.manifestPath}${errnoOf(error)}`;
+            error instanceof ApiError ? error.message : "pi-spore could not build the change";
           const text = `${message} It did not file the route approval: ${said}`;
           host.store.run("UPDATE providers_applies SET message = ? WHERE id = ?", text, applyId);
           host.log.warn("Provider route approval was not filed", {

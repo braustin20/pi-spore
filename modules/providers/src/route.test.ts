@@ -380,6 +380,60 @@ describe("provider route approval (FAKE pi)", () => {
     expect(existsSync(settingsPath)).toBe(false);
   });
 
+  it("routes the provider that was applied, even after someone replaces the manifest", async () => {
+    const apply = await proposed();
+    // The manifest is a project artifact: an agent or a person can rewrite it between the two yeses. The route
+    // takes the applied provider from the apply subject, never from this mutable file (ADR 0205, decision 7).
+    await saveManifest(manifest({ id: "later-v2", model: "other-model" }));
+
+    await approved(apply.id);
+
+    const route = await routeApproval();
+    expect(routeSubjectOf(route).target.model).toBe(Routed);
+    expect(route.title).toBe(`Route spore/auto to ${Routed} as a local target`);
+    expect(route.reason).toContain(`Added ${PROVIDER} to Pi and probed it`);
+    expect(existsSync(settingsPath)).toBe(false);
+  });
+  it("routes the window and sessions the probe tested, not what a later manifest says", async () => {
+    const apply = await proposed();
+    await saveManifest(
+      manifest({
+        tested: {
+          at: "2026-11-28T09:00:00Z",
+          contextWindow: 262144,
+          maxOutput: 8192,
+          concurrency: 9,
+          outputTokensPerSecond: 40,
+          prompts: ["Say hello in one word."],
+        },
+        capabilities: { streaming: true, tools: true, reasoning: true, images: false },
+        health: { url: `${fake.url}/later-health`, warmupSeconds: 0 },
+      }),
+    );
+
+    await approved(apply.id);
+
+    expect(routeSubjectOf(await routeApproval()).target).toEqual({
+      model: Routed,
+      thinking: "off",
+      contextWindow: 131072,
+      budget: 0.5,
+      concurrency: 2,
+      healthUrl: `${fake.url}/health`,
+    });
+  });
+  it("still applies, and names the settings file it could not read, when settings.json is a folder", async () => {
+    mkdirSync(settingsPath);
+    const apply = await proposed();
+
+    const applied = await approved(apply.id);
+
+    expect((await applyOf()).state).toBe("applied");
+    expect(applied.outcome).toContain("It did not file the route approval");
+    expect(applied.outcome).toContain(`${settingsPath} (EISDIR)`);
+    expect(applied.outcome).not.toContain(MANIFEST);
+    expect(await routeApprovals()).toEqual([]);
+  });
   it("refuses a model that is already a local target, and says the route was not filed", async () => {
     const settings = OWN_SETTINGS().replace('"custom/one"', `"${Routed}"`);
     writeFileSync(settingsPath, settings, { mode: 0o644 });

@@ -108,6 +108,20 @@ export const ProviderApplySubject = Type.Object(
     /** The sha256 of the file the change was built from, or null when there was no file. */
     baseSha256: Type.Union([Type.String(), Type.Null()]),
     entry: PiProviderEntry,
+    /**
+     * What the probe ran with: the window it filled and the sessions it ran at once. The route approval takes its
+     * target from here rather than from the manifest artifact, which any agent can rewrite between the two yeses
+     * (ADR 0205, decision 7).
+     */
+    tested: Type.Object(
+      {
+        contextWindow: Type.Integer({ minimum: 1 }),
+        concurrency: Type.Integer({ minimum: 1 }),
+      },
+      { additionalProperties: false },
+    ),
+    /** The health URL the probe watched, which becomes the route target's `healthUrl`. */
+    healthUrl: Type.String({ pattern: "^https?://" }),
     /** A unified diff of redacted views: every `apiKey` and `headers` value reads `<redacted>`. */
     diff: Type.String(),
   },

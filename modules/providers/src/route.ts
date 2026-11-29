@@ -7,7 +7,7 @@ import type {
   Approval,
   ProviderApplyFile,
   ProviderApplyState,
-  ProviderManifest,
+  ProviderApplySubject,
   ProviderRouteSubject,
 } from "@pi-spore/shared";
 import {
@@ -29,15 +29,20 @@ import {
 /** The router's `LocalTarget`. Its library entry exports the settings, not the name, so it comes from them. */
 type LocalTarget = RouterSettings["localTargets"][number];
 
-/** The target for a manifest: what the probe tested, and half the window for the brief and the conversation. */
-export function targetOf(manifest: ProviderManifest): LocalTarget {
+/**
+ * The target for an applied provider, from the `provider-apply` subject the user said yes to: the window and the
+ * sessions the probe tested, and half the window for the brief and the conversation. The manifest artifact is not
+ * read for a route, because it is a project file that any agent can rewrite between the two yeses.
+ */
+export function targetOf(apply: ProviderApplySubject): LocalTarget {
   return {
-    model: `${manifest.id}/${manifest.model}`,
-    thinking: manifest.capabilities.reasoning ? "high" : "off",
-    contextWindow: manifest.tested.contextWindow,
+    model: `${apply.provider}/${apply.model}`,
+    // The entry that went into models.json carries the model's own reasoning, which is the level the router uses.
+    thinking: apply.entry.models.some((model) => model.reasoning) ? "high" : "off",
+    contextWindow: apply.tested.contextWindow,
     budget: 0.5,
-    concurrency: manifest.tested.concurrency,
-    healthUrl: manifest.health.url,
+    concurrency: apply.tested.concurrency,
+    healthUrl: apply.healthUrl,
   };
 }
 
@@ -156,10 +161,10 @@ export function routeSettingsText(
  */
 export function routeSubjectOf(
   applyId: string,
-  manifest: ProviderManifest,
+  apply: ProviderApplySubject,
   file: ConfigFile,
 ): ProviderRouteSubject {
-  const target = targetOf(manifest);
+  const target = targetOf(apply);
   const tier = tierToAdd(parseSettings(file), target.model);
   return {
     applyId,
