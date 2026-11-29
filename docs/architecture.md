@@ -2211,8 +2211,8 @@ Hermes 3.2 has no router change and no rollback action yet.
   is still stored. An answer body is read up to 2 MiB; a bigger one fails the check.
 - **Store.** `providers_probes`: the id, the project, the manifest path, `id` and `model` from the manifest, when the
   probe started and finished, whether every check passed, and the checks as JSON. Every probe is stored, pass or fail.
-  `providers_applies`: the id, the approval, the project, the probe, the provider and model, the state (`applied` or
-  `restored`), when, the files as JSON (`[{ path, existed, backupDir }]`), and pi-spore's message.
+  `providers_applies`: the id, the approval, the project, the probe, the provider and model, the state (`checking`,
+  `applied`, `restored`, or `failed`), when, the files as JSON (`[{ path, existed, backupDir }]`), and pi-spore's message.
 - **Propose.** `POST /api/bridge/providers/proposals` `{ manifest, reason }` (the `propose_provider` tool, workspace
   and planner chats only; the bridge refuses side and lane chats). It runs the probe for the caller's project; a
   failed probe files nothing and is 422 `provider_probe_failed` with each check's name and detail. Then it reads
@@ -2229,15 +2229,21 @@ Hermes 3.2 has no router change and no rollback action yet.
   `approval_subject_changed`. A file whose sha256 is not `baseSha256` is 409 `provider_config_changed` ("propose
   again"), and the approval stays open. Then it keeps the before bytes (or `before.absent`) in
   `<pi-spore home>/providers/applies/<applyId>/` (0700, files 0600), writes the file through a temp file and a rename
-  with the old mode (0600 for a new file), keeps the after bytes, and stores the apply. It checks through Pi with
-  `execFile`, `PI_CODING_AGENT_DIR=<agentDir>`, and a temp cwd that holds `probe.txt`:
+  with the old mode (0600 for a new file), keeps the after bytes, and stores the apply as `checking`. A linked
+  `models.json` keeps its link: pi-spore writes the file it points to. If the after bytes or the row cannot be stored,
+  it restores the file and the approve fails, so the approval stays open. It checks through Pi with `execFile`,
+  `PI_CODING_AGENT_DIR=<agentDir>`, and a temp cwd that holds `probe.txt`:
   - `list-models`: `pi --offline --list-models <model>` exits 0 and has a row `<id>  <model>`.
   - `json-run`: `pi --offline --no-session --no-extensions --no-skills --no-prompt-templates --no-context-files
     --mode json --tools read --model <id>/<model> "<prompt>"` exits 0, streams a non-empty `text_delta`, and makes a
-    `read` call of `probe.txt` whose `tool_execution_end` has `isError: false`.
-  All pass: state `applied`. Any fail: the before bytes go back (or the new file is deleted), state `restored`, and
-  the message names the failed check in pi-spore's words, never Pi's output, which can quote config. Either way the
-  approve returns the message, so the approval closes and the agent hears it.
+    `read` call of `probe.txt` with at least one `tool_execution_end` that has `isError: false` (a retry counts).
+  All pass: state `applied`. Any fail: if the file still holds the after bytes, the before bytes go back (or the new
+  file is deleted), state `restored`. If someone changed the file after pi-spore wrote it, pi-spore leaves it as it
+  is (ADR 0205, decision 8); if the restore throws, it names the errno. Both are state `failed`, and the message says
+  where the before bytes are. Every message names the failed check in pi-spore's words, never Pi's output, which can
+  quote config. The approve returns the message, so the approval closes and the agent hears it. At module setup, a
+  row still `checking` (pi-spore stopped mid-check) becomes `failed`, with a message that the file was not restored.
+  A pi-spore home path with a `'` is 422 `provider_key_path_unsafe` at propose, since Pi's `!cat` cannot take it.
 - Routes take the user token.
 
 | Route | Behaviour |
@@ -2249,7 +2255,8 @@ Hermes 3.2 has no router change and no rollback action yet.
 
 - Tests run against a fake OpenAI-compatible server, `modules/providers/test-fixtures/fake-model-server.mjs`, with
   knobs for each failure a real provider can answer with, and a fake `pi`, `test-fixtures/fake-pi-cli.mjs`, that
-  reads `models.json` for real (`FAKE_PI=no-model | no-tool | no-text | exit-1`). Neither is live proof; card
+  reads `models.json` for real (`FAKE_PI=no-model | no-tool | no-text | exit-1 | run-exit-1 | read-error |
+  read-retry | edit-during | lock-dir`, and `FAKE_PI_RELEASE` to hold a check). Neither is live proof; card
   Hermes 3.4 is.
 
 ## 11. Unity module
