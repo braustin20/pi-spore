@@ -65,6 +65,9 @@ export interface ProvidersModuleOptions {
 /** The `secretRef` form that names a key file in pi-spore's providers folder (ADR 0204, decision 3). */
 const KEY_PREFIX = "file:~/.pi-spore/providers/";
 
+/** What a header value holds verbatim: printable ASCII, so a line break never reaches a request. */
+const HEADER_SAFE = /^[ -~]+$/;
+
 /**
  * The provider probe (ADR 0205, decisions 1 and 2, card Hermes 3.2). It reads the manifest from the project
  * artifacts, resolves the key the manifest names, runs every readiness check, and stores the result. It changes no
@@ -111,8 +114,9 @@ export function createProvidersModule(options: ProvidersModuleOptions = {}): Ser
       };
 
       /**
-       * The key `secretRef` names, trimmed. A missing or empty file is refused with an error that names the ref and
-       * never a value (ADR 0205, decision 2).
+       * The key `secretRef` names, trimmed. A file that cannot be read or holds nothing is refused with an error that
+       * names the ref and never a value. So is a value that cannot go in a header, because the runtime's own error
+       * quotes such a value back in full (ADR 0205, decision 2).
        */
       const readKey = async (
         secretRef: ProviderManifest["secretRef"],
@@ -132,6 +136,13 @@ export function createProvidersModule(options: ProvidersModuleOptions = {}): Ser
         );
         const key = text.trim();
         if (key === "") throw missing();
+        if (!HEADER_SAFE.test(key)) {
+          throw new ApiError(
+            422,
+            "provider_key_invalid",
+            `The key at ${secretRef} is not one line of plain text: put the key alone in that file and probe again`,
+          );
+        }
         return key;
       };
 
@@ -177,6 +188,10 @@ export function createProvidersModule(options: ProvidersModuleOptions = {}): Ser
       };
       host.provide(ProvidersKey, providers);
 
+      // `POST /api/providers/probes` with `{ projectId, manifest }`: probe the manifest at that path in the project's
+      // artifacts. A body that is not that request is 400; an unknown project or manifest 404; a manifest that does
+      // not read 422 `bad_manifest`; a key file that cannot be read, or holds more than one line of plain text, 422
+      // `provider_key_missing` or `provider_key_invalid`, naming the ref and never the key.
       host.routes.post("/probes", async (c) => {
         const request = parseJsonBody(ProviderProbeRequest, await c.req.text(), "provider probe");
         const probe = await providers.probe(request.projectId, request.manifest);
@@ -184,6 +199,7 @@ export function createProvidersModule(options: ProvidersModuleOptions = {}): Ser
         return c.json({ probe }, 201);
       });
 
+      // `GET /api/providers/probes/:id` answers that stored probe, or 404 `probe_not_found`.
       host.routes.get("/probes/:id", async (c) => c.json({ probe: findProbe(c.req.param("id")) }));
     },
   };

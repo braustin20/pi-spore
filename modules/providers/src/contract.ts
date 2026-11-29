@@ -11,8 +11,9 @@ export interface Providers {
    * at the first failed check, so a failed probe is stored with fewer than four checks.
    *
    * `manifestPath` is the manifest's path in the project artifacts, such as `providers/strata.json`. Throws 404 for
-   * an unknown project or manifest, 422 `bad_manifest` for a manifest that does not parse, and 422
-   * `provider_key_missing` when `secretRef` names a key file that is not there. The message never holds a key.
+   * an unknown project or manifest, 422 `bad_manifest` for a manifest that does not parse, 422
+   * `provider_key_missing` when `secretRef` names a key file that is not there or cannot be read, and 422
+   * `provider_key_invalid` when that file holds more than one line of plain text. The message never holds a key.
    */
   probe(projectId: string, manifestPath: string): Promise<ProviderProbe>;
 }

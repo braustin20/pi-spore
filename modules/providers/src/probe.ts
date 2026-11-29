@@ -63,17 +63,24 @@ const parseJson = (text: string): unknown | undefined => {
   }
 };
 
-/** Why a request did not answer, in pi-spore's own words. Never a body, a header, or a key. */
-function reasonOf(error: unknown): string {
-  const cause = (error as { cause?: { message?: unknown } }).cause;
-  const message =
-    typeof cause?.message === "string"
-      ? cause.message
-      : error instanceof Error
-        ? error.message
-        : "";
-  const short = message.slice(0, 200);
-  return short === "" ? "no answer" : `no answer: ${short}`;
+/** The largest answer body a check reads. A bigger one fails the check instead of filling memory. */
+const MAX_BODY_BYTES = 2 * 1024 * 1024;
+
+/**
+ * Why a request did not answer, in pi-spore's own words, with its errno when there is one. Never the error's own
+ * text: a header the runtime refused to send comes back quoted in full, key and all.
+ */
+function reasonOf(error: unknown, timeoutMs: number): string {
+  const failure = error as { name?: unknown; code?: unknown; cause?: { code?: unknown } };
+  const name = typeof failure?.name === "string" ? failure.name : "";
+  if (name === "TimeoutError" || name === "AbortError") return `no answer in ${timeoutMs} ms`;
+  const code = [failure?.code, failure?.cause?.code].find(isErrno);
+  return code === undefined ? "no answer" : `no answer (${code})`;
+}
+
+/** An errno such as ECONNREFUSED, and nothing else: a code is a fixed word, so it cannot carry a value. */
+function isErrno(value: unknown): value is string {
+  return typeof value === "string" && /^[A-Z][A-Z0-9_]{2,29}$/.test(value);
 }
 
 interface Answer {
@@ -90,34 +97,62 @@ interface Outgoing {
 }
 
 /**
- * Sends every probe request with the module's timeout. A redirect is refused rather than followed, so a key can never
- * leave for a host the manifest did not name. A connection failure or a timeout comes back as a reason, so the check
- * fails and the probe is still stored.
+ * Sends every probe request with the module's timeout and a body cap. A redirect is not followed: a 3xx answer fails
+ * the check on its own status, so the key never leaves for a host the manifest did not name. A connection failure, a
+ * timeout, or an oversized body comes back as a reason, so the check fails and the probe is still stored.
  */
 function createSender(timeoutMs: number) {
   return async function send(
     url: string,
     init: Outgoing,
   ): Promise<{ answer: Answer } | { reason: string }> {
+    let response: Response;
     try {
-      const response = await fetch(url, {
+      response = await fetch(url, {
         method: init.method,
         ...(init.headers === undefined ? {} : { headers: init.headers }),
         ...(init.body === undefined ? {} : { body: init.body }),
-        redirect: "error",
+        redirect: "manual",
         signal: AbortSignal.timeout(timeoutMs),
       });
-      return {
-        answer: {
-          status: response.status,
-          contentType: response.headers.get("content-type") ?? "",
-          body: await response.text(),
-        },
-      };
     } catch (error) {
-      return { reason: reasonOf(error) };
+      return { reason: reasonOf(error, timeoutMs) };
     }
+    let body: string | undefined;
+    try {
+      body = await bodyOf(response);
+    } catch (error) {
+      // A body that stops mid-read is the same failure as a connection that never answered.
+      return { reason: reasonOf(error, timeoutMs) };
+    }
+    if (body === undefined) return { reason: `the answer was more than ${MAX_BODY_BYTES} bytes` };
+    return {
+      answer: {
+        status: response.status,
+        contentType: response.headers.get("content-type") ?? "",
+        body,
+      },
+    };
   };
+}
+
+/** The answer body as text, or undefined when it is bigger than MAX_BODY_BYTES. */
+async function bodyOf(response: Response): Promise<string | undefined> {
+  const reader = response.body?.getReader();
+  if (reader === undefined) return "";
+  const chunks: Buffer[] = [];
+  let bytes = 0;
+  for (;;) {
+    const next = await reader.read();
+    if (next.done === true) break;
+    bytes += next.value.byteLength;
+    if (bytes > MAX_BODY_BYTES) {
+      await reader.cancel();
+      return undefined;
+    }
+    chunks.push(Buffer.from(next.value));
+  }
+  return Buffer.concat(chunks).toString("utf8");
 }
 
 /** The `data:` payloads of an SSE body, in order. `[DONE]` is a sentinel, not a payload. */
@@ -157,14 +192,21 @@ function judgeStream(text: string, tokens: number | undefined): CheckResult {
   return pass(`${text.length} characters of text, ${tokens} output tokens`);
 }
 
-/** A tool call for `add_numbers` whose arguments are JSON with integer `a` and `b`. */
+/**
+ * A tool call for `add_numbers` whose arguments are JSON with integer `a` and `b`.
+ *
+ * A name from the answer is compared and never reported: a provider can answer with the header it was sent, and that
+ * header holds the key.
+ */
 function judgeToolCall(name: string, args: string): CheckResult {
-  if (name !== TOOL_NAME) return fail(`the tool call is for "${name}", not ${TOOL_NAME}`);
-  const parsed = asRecord(parseJson(args));
-  if (Object.keys(parsed).length === 0)
+  if (name !== TOOL_NAME) return fail(`the answer holds no ${TOOL_NAME} tool call`);
+  const parsed: unknown = parseJson(args);
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
     return fail("the tool call arguments are not a JSON object");
-  const a = numberOf(parsed.a);
-  const b = numberOf(parsed.b);
+  }
+  const fields = parsed as Record<string, unknown>;
+  const a = numberOf(fields.a);
+  const b = numberOf(fields.b);
   if (a === undefined || b === undefined || !Number.isInteger(a) || !Number.isInteger(b)) {
     return fail("the tool call arguments do not hold integer a and b");
   }
@@ -202,9 +244,9 @@ const is2xx = (status: number) => status >= 200 && status < 300;
 
 /**
  * Probes the provider a manifest names (ADR 0205, decision 2): the health URL answers 2xx, the model list holds the
- * model, one generation streams with a sane token count, and one tool call comes back with valid arguments. It
- * stops at the first failed check. `detail` is pi-spore's own text: a response body, a header, and the key never
- * reach it, an error, or a log line.
+ * model, one generation streams with a sane token count, and one tool call comes back with valid arguments. It stops
+ * at the first failed check. Every `detail` is pi-spore's own text: no response body, header, error message, or key
+ * reaches a detail, a stored row, or a log line.
  */
 export async function probeProvider(
   manifest: ProviderManifest,
@@ -238,6 +280,7 @@ export async function probeProvider(
   };
 
   const stream = async (): Promise<CheckResult> => {
+    // The schema needs at least one prompt, so this only narrows the type.
     const prompt = manifest.tested.prompts[0];
     if (prompt === undefined) return fail("the manifest names no test prompt");
     const completions = manifest.api === "openai-completions";
