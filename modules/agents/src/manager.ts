@@ -446,7 +446,9 @@ export class AgentManager {
       });
   }
 
-  /** The user has seen the agent's last reply: it no longer waits for them on Home. */
+  /**
+   * The agent no longer waits for the user on Home: the user has seen its last reply, or a message is queued for it.
+   */
   seen(id: string): void {
     this.setWaiting(this.get(id), null);
   }

@@ -356,6 +356,7 @@ export function createAgentsModule(
           await agents.prompt(agentId, message, options?.whileBusy ?? "followUp", options?.images);
         },
         changed: (agentId) => agents.deliveryChanged(agentId),
+        queued: (agentId) => agents.seen(agentId),
       });
       workspaces.afterResume((workspace) => {
         const rows = host.store.all<Row>(

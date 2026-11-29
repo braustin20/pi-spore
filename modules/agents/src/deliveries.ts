@@ -47,6 +47,8 @@ export interface DeliveriesOptions {
   send(agentId: string, message: string, options?: DeliveryOptions): Promise<void>;
   /** The error of an agent's pending delivery was set or cleared. Called inside the step's commit. */
   changed(agentId: string): void;
+  /** A message for the agent was stored. Called inside `add`'s transaction. */
+  queued(agentId: string): void;
 }
 
 /**
@@ -76,6 +78,8 @@ export class Deliveries {
         options ? JSON.stringify(options) : null,
         this.options.now(),
       );
+      // A queued message is work for the agent, so it stops waiting for the user (architecture 11b).
+      this.options.queued(agentId);
       this.startJob(id, agentId);
       // An older row that waits after a failed send blocks this one, so a new message tries it again.
       this.options.jobs.wake(DELIVERY_JOB, agentId);
