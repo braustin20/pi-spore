@@ -119,22 +119,31 @@ export type ProviderApplySubject = Static<typeof ProviderApplySubject>;
  * `checking`: the file is written and Pi checks it now. `applied`: Pi passed every check. `restored`: a check failed
  * and the file is back. `failed`: a check failed, or the checks did not finish, and pi-spore did not restore the file:
  * someone changed it after pi-spore wrote it, the restore itself failed, or pi-spore stopped mid-check. The message
- * says which.
+ * says which. `rolled_back`: the user rolled the apply and its route back, so every file it wrote holds its before
+ * bytes again (ADR 0205, decision 8).
  */
 export const ProviderApplyState = Type.Union([
   Type.Literal("checking"),
   Type.Literal("applied"),
   Type.Literal("restored"),
   Type.Literal("failed"),
+  Type.Literal("rolled_back"),
 ]);
 export type ProviderApplyState = Static<typeof ProviderApplyState>;
 
-/** One file an apply wrote, and where its before and after bytes are kept. */
+/**
+ * One file an apply wrote, and where its before and after bytes are kept. An apply and its route write different
+ * files into one folder, so each entry names its own backup files.
+ */
 export const ProviderApplyFile = Type.Object({
   path: Type.String(),
   /** Whether the file was there before the apply. */
   existed: Type.Boolean(),
   backupDir: Type.String(),
+  /** The name in `backupDir` of the before state: the bytes, or the marker file when the file did not exist. */
+  beforeName: Type.String(),
+  /** The name in `backupDir` of the bytes the apply wrote, which a rollback checks before it restores. */
+  afterName: Type.String(),
 });
 export type ProviderApplyFile = Static<typeof ProviderApplyFile>;
 
@@ -150,8 +159,64 @@ export const ProviderApply = Type.Object({
   files: Type.Array(ProviderApplyFile),
   /** pi-spore's own words; never Pi's output, which can quote config. */
   message: Type.String(),
+  /** When the user's second yes routed to the provider (ADR 0205, decision 7). Missing when it did not. */
+  routedAt: Type.Optional(Type.Integer()),
+  /** When the user rolled the apply back (ADR 0205, decision 8). Missing when they did not. */
+  rolledBackAt: Type.Optional(Type.Integer()),
 });
 export type ProviderApply = Static<typeof ProviderApply>;
+
+/**
+ * The `router.localTargets` entry pi-spore adds for a routed provider (ADR 0205, decision 7). It mirrors the
+ * router's `LocalTarget`; shared cannot import the router, because the web reads this file.
+ */
+export const ProviderRouteTarget = Type.Object(
+  {
+    /** `provider/id`: the applied provider's `<id>` and `<model>` joined. */
+    model: Type.String({ pattern: "^[^/\\s]+/\\S+$" }),
+    /** The level the router uses for the target: `high` for a reasoning model, else `off`. */
+    thinking: Type.Union([
+      Type.Literal("off"),
+      Type.Literal("minimal"),
+      Type.Literal("low"),
+      Type.Literal("medium"),
+      Type.Literal("high"),
+      Type.Literal("xhigh"),
+      Type.Literal("max"),
+    ]),
+    /** The context window the probe tested, not what the model lists. */
+    contextWindow: Type.Integer({ minimum: 1 }),
+    /** Share of the window the brief, the named files, and the conversation may fill. */
+    budget: Type.Number({ exclusiveMinimum: 0, maximum: 1 }),
+    /** Sessions that may use the target at once, which is what the probe tested. */
+    concurrency: Type.Integer({ minimum: 1 }),
+    /** Answers 2xx when the target can take requests, so the router checks it first. */
+    healthUrl: Type.Optional(Type.String({ pattern: "^https?://" })),
+  },
+  { additionalProperties: false },
+);
+export type ProviderRouteTarget = Static<typeof ProviderRouteTarget>;
+
+/**
+ * The subject of a `provider-route` approval: the target to add to `router.localTargets`, and the `settings.json`
+ * bytes the change was built from. `path` is `<pi-spore home>/settings.json`.
+ */
+export const ProviderRouteSubject = Type.Object(
+  {
+    /** The apply this route belongs to, which must still be `applied`. */
+    applyId: Type.String(),
+    path: Type.String(),
+    /** The sha256 of `settings.json`, or null when there was no file. */
+    baseSha256: Type.Union([Type.String(), Type.Null()]),
+    target: ProviderRouteTarget,
+    /** `local`, or missing when `tiers` in the file already names the model: pi-spore never changes a tier. */
+    tier: Type.Optional(Type.Literal("local")),
+    /** A unified diff of redacted views of `settings.json`. */
+    diff: Type.String(),
+  },
+  { additionalProperties: false },
+);
+export type ProviderRouteSubject = Static<typeof ProviderRouteSubject>;
 
 export const ProviderApplyList = Type.Object({ applies: Type.Array(ProviderApply) });
 export type ProviderApplyList = Static<typeof ProviderApplyList>;

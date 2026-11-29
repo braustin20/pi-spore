@@ -243,6 +243,8 @@ export {
   ProviderProbe,
   ProviderProbeRequest,
   ProviderProbeResponse,
+  ProviderRouteSubject,
+  ProviderRouteTarget,
 } from "./providers.js";
 export {
   MergeRequest,
