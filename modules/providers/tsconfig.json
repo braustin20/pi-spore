@@ -52,6 +52,9 @@
       "path": "../runs"
     },
     {
+      "path": "../../pi-extensions/router"
+    },
+    {
       "path": "../../packages/server-core"
     }
   ]

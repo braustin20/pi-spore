@@ -408,7 +408,15 @@ describe("provider apply (FAKE pi)", () => {
       message: decided.outcome,
     });
     const backupDir = join(appliesDir(), apply?.id ?? "");
-    expect(apply?.files).toEqual([{ path: modelsPath, existed: true, backupDir }]);
+    expect(apply?.files).toEqual([
+      {
+        path: modelsPath,
+        existed: true,
+        backupDir,
+        beforeName: "before.json",
+        afterName: "after.json",
+      },
+    ]);
     expect(statSync(backupDir).mode & 0o777).toBe(0o700);
     expect(readFileSync(join(backupDir, "before.json"), "utf8")).toBe(OTHER_MODELS);
     expect(readFileSync(join(backupDir, "after.json"), "utf8")).toBe(after);

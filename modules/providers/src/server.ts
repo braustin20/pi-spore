@@ -7,27 +7,34 @@ import { BridgeKey } from "@pi-spore/mod-bridge/server";
 import { WorkspacesKey } from "@pi-spore/mod-workspaces/server";
 import { ApiError, type ServerModule } from "@pi-spore/module-api";
 import {
+  type Approval,
   type ProviderApply,
   type ProviderApplyFile,
+  type ProviderApplyState,
   ProviderApplySubject,
   type ProviderCheck,
   type ProviderManifest,
   type ProviderProbe,
   ProviderProbeRequest,
+  ProviderRouteSubject,
   parseJsonBody,
   parseProviderManifest,
 } from "@pi-spore/shared";
 import { applyProvider, type PiCommand } from "./apply.js";
 import { type Providers, ProvidersKey } from "./contract.js";
 import {
+  APPLY_BACKUP,
   entryOf,
+  errnoOf,
   insertProvider,
-  readModelsFile,
+  readConfigFile,
   redactedDiff,
   refuseExisting,
   sha256Of,
 } from "./pi-config.js";
 import { type ProbeOutcome, probeProvider } from "./probe.js";
+import { rollbackApply } from "./rollback.js";
+import { routeProvider, routeSubjectOf } from "./route.js";
 
 export * from "./contract.js";
 
@@ -58,6 +65,11 @@ const MIGRATIONS = [
     files TEXT NOT NULL,
     message TEXT NOT NULL
   )`,
+  // Yes 2 (ADR 0205, decision 7): when the user's second yes routed to the provider. NULL when it did not.
+  // Migrations go by position, so a new one always goes last.
+  "ALTER TABLE providers_applies ADD COLUMN routed_at INTEGER",
+  // Rollback (ADR 0205, decision 8): when the user rolled the apply and its route back. NULL when they did not.
+  "ALTER TABLE providers_applies ADD COLUMN rolled_back_at INTEGER",
 ];
 
 interface ApplyRow {
@@ -71,6 +83,8 @@ interface ApplyRow {
   created_at: number;
   files: string;
   message: string;
+  routed_at: number | null;
+  rolled_back_at: number | null;
 }
 
 const applyViewOf = (row: ApplyRow): ProviderApply => ({
@@ -84,9 +98,12 @@ const applyViewOf = (row: ApplyRow): ProviderApply => ({
   createdAt: row.created_at,
   files: JSON.parse(row.files) as ProviderApplyFile[],
   message: row.message,
+  ...(row.routed_at === null ? {} : { routedAt: row.routed_at }),
+  ...(row.rolled_back_at === null ? {} : { rolledBackAt: row.rolled_back_at }),
 });
 
 const PROVIDER_APPLY = "provider-apply";
+const PROVIDER_ROUTE = "provider-route";
 
 interface ProbeRow {
   id: string;
@@ -132,11 +149,12 @@ const KEY_PREFIX = "file:~/.pi-spore/providers/";
 const HEADER_SAFE = /^[ -~]+$/;
 
 /**
- * The provider probe and apply (ADR 0205, decisions 1 to 6 and 8, card Hermes 3.2). The probe reads the manifest
- * from the project artifacts, resolves the key the manifest names, runs every readiness check, and stores the
- * result. A proposal files a `provider-apply` approval with the exact `models.json` change; only the user's approve
- * writes it, checks it through Pi, and restores the backup when a check fails. Routing to the provider is a later
- * slice.
+ * The provider probe, apply, route, and rollback (ADR 0205, decisions 1 to 9, card Hermes 3.2). The probe reads the
+ * manifest from the project artifacts, resolves the key the manifest names, runs every readiness check, and stores
+ * the result. A proposal files a `provider-apply` approval with the exact `models.json` change; only the user's
+ * approve writes it, checks it through Pi, and restores the backup when a check fails. An apply that ended `applied`
+ * files a second approval, `provider-route`, whose approve adds the model to the router's local targets in
+ * `<pi-spore home>/settings.json`. One user action rolls an apply and its route back to what each file held before.
  */
 export function createProvidersModule(options: ProvidersModuleOptions = {}): ServerModule {
   const timeoutMs = options.timeoutMs ?? 60_000;
@@ -165,6 +183,9 @@ export function createProvidersModule(options: ProvidersModuleOptions = {}): Ser
       const agentDir =
         options.agentDir ?? process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent");
       const modelsPath = join(agentDir, "models.json");
+      // The router's own file, which only the second yes changes (ADR 0205, decision 7).
+      const settingsPath = join(host.home.root, "settings.json");
+      const appliesDir = join(host.home.root, "providers", "applies");
       /** The absolute path of the key file a `file:` ref names. */
       const keyPathOf = (secretRef: Exclude<ProviderManifest["secretRef"], "none">): string =>
         join(
@@ -292,7 +313,7 @@ export function createProvidersModule(options: ProvidersModuleOptions = {}): Ser
             );
           }
           // Nothing is written here: the file is read, and the change is built and shown (ADR 0205, decision 6).
-          const file = await readModelsFile(modelsPath);
+          const file = await readConfigFile(modelsPath);
           refuseExisting(file, manifest.id);
           const entry = entryOf(
             manifest,
@@ -328,23 +349,101 @@ export function createProvidersModule(options: ProvidersModuleOptions = {}): Ser
         return applyViewOf(row);
       };
 
-      // One apply at a time: two approves of the same file would each back up and write it.
-      let applying: Promise<unknown> = Promise.resolve();
+      // One config write at a time: two approves of the same file, or a rollback during one, would each back it up
+      // and write it.
+      let changing: Promise<unknown> = Promise.resolve();
+      const oneAtATime = <T>(work: () => Promise<T>): Promise<T> => {
+        const run = changing.then(work);
+        changing = run.catch(() => undefined);
+        return run;
+      };
+
+      const applyStateOf = (id: string): ProviderApplyState => {
+        const row = host.store.get<{ state: ProviderApplyState }>(
+          "SELECT state FROM providers_applies WHERE id = ?",
+          id,
+        );
+        if (!row) throw new ApiError(404, "apply_not_found", `No provider apply ${id}`);
+        return row.state;
+      };
+
+      /**
+       * Yes 2 (ADR 0205, decision 7): after an apply ended `applied`, file the route approval for the same asking
+       * agent and workspace. Filing writes no file. When the change cannot be built, the apply still ends `applied`
+       * and its message says the route was not filed, so neither the user nor the agent reads a routing that did not
+       * happen.
+       */
+      const fileRouteApproval = async (
+        applyId: string,
+        message: string,
+        subject: ProviderApplySubject,
+        approval: Approval,
+      ): Promise<string> => {
+        if (applyStateOf(applyId) !== "applied") return message;
+        try {
+          // The target takes what the probe tested: the window, the concurrency, and the health URL are in the
+          // manifest, which the apply subject does not carry.
+          const { bytes } = await artifacts.read(
+            { scope: "project", id: subject.projectId },
+            subject.manifestPath,
+          );
+          const route = routeSubjectOf(
+            applyId,
+            readManifest(subject.manifestPath, bytes),
+            await readConfigFile(settingsPath),
+          );
+          const { contextWindow, concurrency } = route.target;
+          approvals.file(
+            { agentId: approval.agentId, workspaceId: approval.workspaceId },
+            {
+              kind: PROVIDER_ROUTE,
+              title: `Route spore/auto to ${route.target.model} as a local target`,
+              reason: `Added ${subject.provider} to Pi and probed it: the probe tested a ${contextWindow} token context window with ${concurrency} ${concurrency === 1 ? "session" : "sessions"} at once. Approving adds the target to "router.localTargets" in ${settingsPath} and keeps every other byte of that file; until then pi-spore routes to nothing new.`,
+              subject: route,
+            },
+          );
+          return message;
+        } catch (error) {
+          // pi-spore's own words: the ApiError's message, or the errno. Never a file's content.
+          const said =
+            error instanceof ApiError
+              ? error.message
+              : `pi-spore could not read ${subject.manifestPath}${errnoOf(error)}`;
+          const text = `${message} It did not file the route approval: ${said}`;
+          host.store.run("UPDATE providers_applies SET message = ? WHERE id = ?", text, applyId);
+          host.log.warn("Provider route approval was not filed", {
+            applyId,
+            provider: subject.provider,
+          });
+          return text;
+        }
+      };
+
       approvals.register({
         kind: PROVIDER_APPLY,
         subject: ProviderApplySubject,
-        approve: (subject, approval) => {
-          const run = applying.then(() =>
-            applyProvider(
+        approve: (subject, approval) =>
+          oneAtATime(async () => {
+            let applyId = "";
+            const message = await applyProvider(
               {
                 exec: host.exec,
                 pi: options.pi ?? { command: "pi", args: [] },
                 piTimeoutMs: options.piTimeoutMs ?? 180_000,
                 agentDir,
-                appliesDir: join(host.home.root, "providers", "applies"),
+                appliesDir,
                 newId: host.newId,
                 stored: ({ id, backupDir, existed }) => {
-                  const files: ProviderApplyFile[] = [{ path: subject.path, existed, backupDir }];
+                  applyId = id;
+                  const files: ProviderApplyFile[] = [
+                    {
+                      path: subject.path,
+                      existed,
+                      backupDir,
+                      beforeName: existed ? APPLY_BACKUP.before : APPLY_BACKUP.absent,
+                      afterName: APPLY_BACKUP.after,
+                    },
+                  ];
                   host.store.run(
                     `INSERT INTO providers_applies (id, approval_id, project_id, probe_id, provider, model, state,
                      created_at, files, message) VALUES (?, ?, ?, ?, ?, ?, 'checking', ?, ?, ?)`,
@@ -375,11 +474,35 @@ export function createProvidersModule(options: ProvidersModuleOptions = {}): Ser
               },
               subject,
               approval,
+            );
+            return fileRouteApproval(applyId, message, subject, approval);
+          }),
+      });
+
+      // Yes 2 (ADR 0205, decisions 7 and 9): only this approve writes `settings.json`.
+      approvals.register({
+        kind: PROVIDER_ROUTE,
+        subject: ProviderRouteSubject,
+        approve: (subject, approval) =>
+          oneAtATime(() =>
+            routeProvider(
+              {
+                appliesDir,
+                applyState: applyStateOf,
+                routed: (file) => {
+                  const { files } = findApply(subject.applyId);
+                  host.store.run(
+                    "UPDATE providers_applies SET files = ?, routed_at = ? WHERE id = ?",
+                    JSON.stringify([...files, file]),
+                    host.now(),
+                    subject.applyId,
+                  );
+                },
+              },
+              subject,
+              approval,
             ),
-          );
-          applying = run.catch(() => undefined);
-          return run;
-        },
+          ),
       });
 
       // `POST /api/providers/probes` with `{ projectId, manifest }`: probe the manifest at that path in the project's
@@ -405,6 +528,25 @@ export function createProvidersModule(options: ProvidersModuleOptions = {}): Ser
         }),
       );
       host.routes.get("/applies/:id", async (c) => c.json({ apply: findApply(c.req.param("id")) }));
+
+      // `POST /api/providers/applies/:id/rollback` (the user's token only: no bridge route and no tool, ADR 0205
+      // decision 9): put every file the apply and its route wrote back to the bytes from before it. An apply in
+      // another state has nothing to undo, and a file someone edited afterwards is refused by name, so pi-spore never
+      // undoes that edit.
+      host.routes.post("/applies/:id/rollback", async (c) => {
+        const id = c.req.param("id");
+        const apply = await oneAtATime(async () => {
+          const message = await rollbackApply(findApply(id));
+          host.store.run(
+            "UPDATE providers_applies SET state = 'rolled_back', message = ?, rolled_back_at = ? WHERE id = ?",
+            message,
+            host.now(),
+            id,
+          );
+          return findApply(id);
+        });
+        return c.json({ apply });
+      });
     },
   };
 }
