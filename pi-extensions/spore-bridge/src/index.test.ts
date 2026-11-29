@@ -1925,3 +1925,66 @@ describe("ask_hermes (ADR 0202 decision 9)", () => {
     expect(pi.tools.has("reply_hermes")).toBe(registered);
   });
 });
+
+describe("propose_provider (ADR 0205)", () => {
+  const RPC = { mode: "rpc" };
+
+  it("sends the manifest and reason with a receipt, and ends the turn", async () => {
+    reply("POST /api/bridge/providers/proposals", {
+      status: 201,
+      body: {
+        approval: { id: "a1", title: "Add provider strata-v1 (test-model) to Pi" },
+        probe: { id: "p1" },
+      },
+    });
+    const result = await fakePi()
+      .tool("propose_provider")
+      .execute(
+        "toolu_p",
+        { manifest: "providers/strata.json", reason: "Use the home GPU" },
+        undefined,
+        undefined,
+        RPC,
+      );
+    expect(seen).toEqual([
+      {
+        method: "POST",
+        path: "/api/bridge/providers/proposals",
+        auth: "Bearer agent-token",
+        receipt: "toolu_p",
+        body: { manifest: "providers/strata.json", reason: "Use the home GPU" },
+      },
+    ]);
+    expect(result.terminate).toBe(true);
+    expect(result.content[0]?.text).toContain("approval a1");
+    expect(result.content[0]?.text).toContain("Stop now");
+  });
+
+  it("refuses a call from a helper session and sends nothing", async () => {
+    await expect(
+      fakePi()
+        .tool("propose_provider")
+        .execute("toolu_x", { manifest: "m", reason: "r" }, undefined, undefined, {
+          mode: "print",
+        }),
+    ).rejects.toThrow("not a helper");
+    expect(seen).toEqual([]);
+  });
+
+  it("says nothing changes until the user approves on Home", () => {
+    const tool = fakePi().tool("propose_provider") as Tool & { description: string };
+    expect(tool.description).toContain("Nothing changes until the user approves on Home");
+  });
+
+  it.each([
+    ["a workspace chat", {}, true],
+    ["the planner chat", { PI_SPORE_CHAT_KIND: "planner" }, true],
+    ["a side chat", { PI_SPORE_CHAT_KIND: "side" }, false],
+    ["a stage chat", { PI_SPORE_CHAT_KIND: "stage", PI_SPORE_STAGE_ROLE: "worker" }, false],
+    ["a lane chat", { PI_SPORE_RUN_ROLE: "lane", PI_SPORE_RUN_ID: "U1" }, false],
+    ["a background helper of a workspace chat", { PI_SUBAGENT_CHILD: "1" }, false],
+  ])("in %s registers it: %s", (_name, env, registered) => {
+    for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
+    expect(fakePi().tools.has("propose_provider")).toBe(registered);
+  });
+});
