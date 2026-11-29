@@ -1,4 +1,5 @@
 import {
+  chmodSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -410,6 +411,19 @@ describe("provider route approval (FAKE pi)", () => {
     expect(readFileSync(settingsPath, "utf8")).toBe('{ "router": { "cloud": true } }\n');
   });
 
+  it("still applies, and says the route was not filed, when settings.json is not JSON", async () => {
+    writeFileSync(settingsPath, "{ router: \n");
+    const apply = await proposed();
+
+    const applied = await approved(apply.id);
+
+    expect((await applyOf()).state).toBe("applied");
+    expect(applied.outcome).toContain("It did not file the route approval");
+    expect(applied.outcome).toContain("is not valid JSON");
+    expect(await routeApprovals()).toEqual([]);
+    expect(readFileSync(settingsPath, "utf8")).toBe("{ router: \n");
+  });
+
   it("refuses a route subject the user changed, and writes nothing", async () => {
     await approved(await proposed());
     const subject = routeSubjectOf(await routeApproval());
@@ -571,6 +585,23 @@ describe("provider route approve (FAKE pi)", () => {
     expect(apply.files).toHaveLength(1);
   });
 
+  it("restores settings.json and keeps the approval open when the route cannot be recorded", async () => {
+    const settings = OWN_SETTINGS();
+    writeFileSync(settingsPath, settings, { mode: 0o644 });
+    await approved(await proposed());
+    const route = await routeApproval();
+    // A store that refuses the route's record, after the file is written.
+    server.store.run(
+      `CREATE TRIGGER no_route_record BEFORE UPDATE ON providers_applies
+       BEGIN SELECT RAISE(ABORT, 'the store is full'); END`,
+    );
+
+    expect((await approve(route.id)).status).toBe(500);
+
+    expect(readFileSync(settingsPath, "utf8")).toBe(settings);
+    expect((await routeApproval()).state).toBe("open");
+  });
+
   it("keeps settings.json a link, on the route and on the rollback", async () => {
     const dotfiles = join(scratch, "dotfiles");
     mkdirSync(dotfiles);
@@ -671,6 +702,27 @@ describe("provider apply rollback (FAKE pi)", () => {
     expect((await applyOf()).state).toBe("applied");
   });
 
+  it("restores settings.json first, so a rollback that cannot finish still stops the route", async () => {
+    writeFileSync(settingsPath, OWN_SETTINGS(), { mode: 0o644 });
+    const settingsBefore = readFileSync(settingsPath);
+    await approved(await proposed());
+    await approved((await routeApproval()).id);
+    const modelsNow = readFileSync(modelsPath);
+    // pi-spore cannot write a temp file in a folder it cannot write, so the models.json restore fails.
+    chmodSync(agentDir, 0o500);
+
+    try {
+      expect((await rollback((await applyOf()).id)).status).toBe(500);
+    } finally {
+      chmodSync(agentDir, 0o755);
+    }
+
+    // Routing stopped first: the router no longer knows the model, and models.json is as pi-spore left it.
+    expect(readFileSync(settingsPath).equals(settingsBefore)).toBe(true);
+    expect(readFileSync(modelsPath).equals(modelsNow)).toBe(true);
+    expect((await applyOf()).state).toBe("applied");
+  });
+
   it("refuses to roll back an apply that a failed Pi check already restored", async () => {
     const apply = await proposed();
     vi.stubEnv("FAKE_PI", "no-model");
@@ -694,6 +746,20 @@ describe("provider apply rollback (FAKE pi)", () => {
     expect(error.message).toContain(Routed);
     expect(existsSync(settingsPath)).toBe(false);
     expect((await routeApproval()).state).toBe("open");
+  });
+
+  it("refuses to roll back when the bytes it wrote are no longer in its backups", async () => {
+    await approved(await proposed());
+    const apply = await applyOf();
+    rmSync(join(appliesDir(), apply.id, "after.json"));
+    const modelsNow = readFileSync(modelsPath);
+
+    const error = await errorOf(await rollback(apply.id), 409);
+
+    expect(error.code).toBe("apply_backup_missing");
+    expect(error.message).toContain("after.json");
+    expect(readFileSync(modelsPath).equals(modelsNow)).toBe(true);
+    expect((await applyOf()).state).toBe("applied");
   });
 
   it("answers 404 for an apply that does not exist", async () => {
@@ -737,15 +803,17 @@ describe("provider route leaks (FAKE pi)", () => {
       answerText,
       settings,
       await rolledBack.text(),
-      ...filesUnder(appliesDir()),
       logged.join("\n"),
     ];
-    expect(filesUnder(appliesDir()).length).toBeGreaterThan(2);
+    const backups = filesUnder(appliesDir());
+    expect(backups.length).toBeGreaterThan(2);
     for (const text of texts) {
       expect(text).not.toContain(TEST_KEY);
       // The approvals carry the redacted diff of models.json: another provider's key stays out too.
       expect(text).not.toContain(OTHER_KEY);
     }
+    // The backups keep the file's own bytes, so only the new provider's key must never appear (ADR 0205, decision 4).
+    for (const text of [...backups, settings]) expect(text).not.toContain(TEST_KEY);
     // Only the key file holds it.
     expect(readFileSync(join(server.paths.root, "providers", "strata.key"), "utf8")).toContain(
       TEST_KEY,
