@@ -1,20 +1,18 @@
-import {
-  chmod,
-  mkdir,
-  mkdtemp,
-  realpath,
-  rename,
-  rm,
-  stat,
-  unlink,
-  writeFile,
-} from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, realpath, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { ApiError, type Exec } from "@pi-spore/module-api";
 import type { Approval, ProviderApplyState, ProviderApplySubject } from "@pi-spore/shared";
-import { insertProvider, type ModelsFile, readModelsFile, sha256Of } from "./pi-config.js";
+import {
+  APPLY_BACKUP,
+  type ConfigFile,
+  errnoOf,
+  insertProvider,
+  readConfigFile,
+  sha256Of,
+  writeAtomic,
+} from "./pi-config.js";
 
 /** How to start Pi: `{ command: "pi", args: [] }` for real, a fake in tests. pi-spore's flags go after `args`. */
 export interface PiCommand {
@@ -40,19 +38,6 @@ const PROBE_FILE = "probe.txt";
 const PROBE_TEXT = "pi-spore provider check\n";
 const PROMPT = `Use the read tool to read ${PROBE_FILE}, then say in one short sentence what it holds.`;
 
-/** Writes through a temp file and a rename, so Pi never reads half a file. A failed write leaves no temp file. */
-async function writeAtomic(path: string, data: string | Buffer, mode: number): Promise<void> {
-  const temp = join(dirname(path), `.${basename(path)}.pi-spore-${process.pid}.tmp`);
-  try {
-    await writeFile(temp, data, { mode });
-    await chmod(temp, mode);
-    await rename(temp, path);
-  } catch (error) {
-    await rm(temp, { force: true });
-    throw error;
-  }
-}
-
 /** A failed check: its name and pi-spore's own words. Never Pi's stdout or stderr, which can quote config. */
 interface Failure {
   check: string;
@@ -77,12 +62,6 @@ function eventsOf(stdout: string): JsonEvent[] {
 
 const recordOf = (value: unknown): JsonEvent =>
   typeof value === "object" && value !== null ? (value as JsonEvent) : {};
-
-/** ` (EACCES)` for a file error with an errno, else nothing: the error's own text can quote a path or a value. */
-function errnoOf(error: unknown): string {
-  const code = (error as NodeJS.ErrnoException).code;
-  return typeof code === "string" && /^E[A-Z0-9]+$/.test(code) ? ` (${code})` : "";
-}
 
 /** Why exec rejected, in pi-spore's words: it rejects only when Pi did not start or ran past the timeout. */
 const notRun = (what: string, timeoutMs: number, error: unknown): string =>
@@ -208,7 +187,7 @@ export async function applyProvider(
       "Approve or decline this provider change as filed; pi-spore built it, so it cannot be edited",
     );
   }
-  const file = await readModelsFile(subject.path);
+  const file = await readConfigFile(subject.path);
   if (sha256Of(file.bytes) !== subject.baseSha256) {
     throw new ApiError(
       409,
@@ -225,19 +204,19 @@ export async function applyProvider(
   const backupDir = join(options.appliesDir, id);
   await mkdir(backupDir, { recursive: true, mode: 0o700 });
   await chmod(backupDir, 0o700);
-  if (file.bytes === null) await writeFile(join(backupDir, "before.absent"), "", { mode: 0o600 });
-  else await writeFile(join(backupDir, "before.json"), file.bytes, { mode: 0o600 });
+  if (file.bytes === null)
+    await writeFile(join(backupDir, APPLY_BACKUP.absent), "", { mode: 0o600 });
+  else await writeFile(join(backupDir, APPLY_BACKUP.before), file.bytes, { mode: 0o600 });
 
   // A new file holds key paths, so only the user reads it, like the backups.
   const mode = existed ? (await stat(target)).mode & 0o777 : 0o600;
-  await mkdir(dirname(target), { recursive: true, mode: 0o700 });
   await writeAtomic(target, after, mode);
   const restore = async () => {
     if (file.bytes === null) await unlink(target);
     else await writeAtomic(target, file.bytes, mode);
   };
   try {
-    await writeFile(join(backupDir, "after.json"), after, { mode: 0o600 });
+    await writeFile(join(backupDir, APPLY_BACKUP.after), after, { mode: 0o600 });
     options.stored({ id, backupDir, existed });
   } catch (error) {
     // Pi has not checked the new text, so it must not stay. The approval stays open.
@@ -265,9 +244,9 @@ export async function applyProvider(
   };
   // ADR 0205 decision 8: a restore never undoes an edit someone made after pi-spore wrote the file. A file pi-spore
   // cannot read back cannot be checked for one, so it stays as it is too.
-  let now: ModelsFile;
+  let now: ConfigFile;
   try {
-    now = await readModelsFile(target);
+    now = await readConfigFile(target);
   } catch (error) {
     return keep(
       `pi-spore could not read ${subject.path}${errnoOf(error)} to check it, so it did not restore it`,
