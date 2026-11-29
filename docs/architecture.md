@@ -2176,14 +2176,19 @@ in the project artifacts, `providers/<id>.json`. Today the user relays it by han
   `~/.pi-spore/settings.json`) are separate. A manifest changes neither. Card Hermes 3.2 applies layer 1 after one
   yes on Home and layer 2 after a second yes. No apply code exists yet.
 
-### Provider probe (ADR 0205)
+### Provider probe and apply (ADR 0205)
 
-Before a manifest is applied, pi-spore probes the provider it names, from the desktop. Card Hermes 3.2 is the probe
-only: no config write, no approval, no bridge tool.
+Before a manifest is applied, pi-spore probes the provider it names, from the desktop. An agent proposes the provider
+with `propose_provider`; the user's approve on Home writes it to Pi's `models.json` and checks it through Pi. Card
+Hermes 3.2 has no router change and no rollback action yet.
 
-- **Module.** `modules/providers` (`@pi-spore/mod-providers`, not core). It requires `projects` and `artifacts`, and
-  exports the interface `Providers` with `ProvidersKey` (`src/contract.ts`). Code: `src/probe.ts` (the checks and the
-  sender), `src/server.ts` (the table, the key file, the routes), `src/web.tsx` (no page yet).
+- **Module.** `modules/providers` (`@pi-spore/mod-providers`, not core). It requires `projects`, `workspaces`,
+  `artifacts`, `attention`, and `bridge`, and exports the interface `Providers` with `ProvidersKey`
+  (`src/contract.ts`). Code: `src/probe.ts` (the checks and the sender), `src/pi-config.ts` (reading `models.json`,
+  the entry, the insert, the redacted diff), `src/apply.ts` (the approve: backup, write, Pi checks, restore),
+  `src/server.ts` (the tables, the key file, the approval kind, the routes), `src/web.tsx` (no page yet). Module
+  options: `timeoutMs` (probe, 60 s), `agentDir` (default `PI_CODING_AGENT_DIR`, else `~/.pi/agent`), `pi`
+  (`{ command, args }`, default `pi`), `piTimeoutMs` (each Pi check, 180 s).
 - **Checks, in order, stopping at the first failure.** Each records `{ name, ok, detail, startedAt, finishedAt }` from
   the module clock, so a report can say when each part answered.
   - `health`: `GET health.url` answers 2xx. No key is sent: one gateway answers health for every provider.
@@ -2206,15 +2211,46 @@ only: no config write, no approval, no bridge tool.
   is still stored. An answer body is read up to 2 MiB; a bigger one fails the check.
 - **Store.** `providers_probes`: the id, the project, the manifest path, `id` and `model` from the manifest, when the
   probe started and finished, whether every check passed, and the checks as JSON. Every probe is stored, pass or fail.
+  `providers_applies`: the id, the approval, the project, the probe, the provider and model, the state (`applied` or
+  `restored`), when, the files as JSON (`[{ path, existed, backupDir }]`), and pi-spore's message.
+- **Propose.** `POST /api/bridge/providers/proposals` `{ manifest, reason }` (the `propose_provider` tool, workspace
+  and planner chats only; the bridge refuses side and lane chats). It runs the probe for the caller's project; a
+  failed probe files nothing and is 422 `provider_probe_failed` with each check's name and detail. Then it reads
+  `<agentDir>/models.json` (no file reads as `{}`). The Pi provider name is the manifest `id`; a name the file has is
+  409 `provider_exists`, and a file that is not a JSON object is 422 `provider_config_invalid`. The entry is
+  `{ baseUrl, api, apiKey, models: [{ id, name, reasoning, input, contextWindow, maxTokens }] }` from the manifest,
+  with `apiKey` `!cat '<pi-spore home>/providers/<name>.key'` or `none`, never a key value. The new text is a
+  `jsonc-parser` insert, so every other byte stays; no file becomes a new 2-space JSON file. The diff is
+  `createTwoFilesPatch` over redacted views, where every `apiKey` and `headers` value reads `<redacted>`. It files a
+  `provider-apply` approval, title `Add provider <id> (<model>) to Pi`, subject
+  `{ projectId, manifestPath, probeId, provider, model, path, baseSha256, entry, diff }`, and answers
+  `{ approval, probe }` with 201. Nothing is written.
+- **Approve.** Only the user's approve on Home runs it, one apply at a time. A changed subject is 422
+  `approval_subject_changed`. A file whose sha256 is not `baseSha256` is 409 `provider_config_changed` ("propose
+  again"), and the approval stays open. Then it keeps the before bytes (or `before.absent`) in
+  `<pi-spore home>/providers/applies/<applyId>/` (0700, files 0600), writes the file through a temp file and a rename
+  with the old mode (0600 for a new file), keeps the after bytes, and stores the apply. It checks through Pi with
+  `execFile`, `PI_CODING_AGENT_DIR=<agentDir>`, and a temp cwd that holds `probe.txt`:
+  - `list-models`: `pi --offline --list-models <model>` exits 0 and has a row `<id>  <model>`.
+  - `json-run`: `pi --offline --no-session --no-extensions --no-skills --no-prompt-templates --no-context-files
+    --mode json --tools read --model <id>/<model> "<prompt>"` exits 0, streams a non-empty `text_delta`, and makes a
+    `read` call of `probe.txt` whose `tool_execution_end` has `isError: false`.
+  All pass: state `applied`. Any fail: the before bytes go back (or the new file is deleted), state `restored`, and
+  the message names the failed check in pi-spore's words, never Pi's output, which can quote config. Either way the
+  approve returns the message, so the approval closes and the agent hears it.
 - Routes take the user token.
 
 | Route | Behaviour |
 | --- | --- |
 | `POST /api/providers/probes` `{ projectId, manifest }` | Runs the probe and answers the stored probe with 201, also when a check failed. A body that is not that request is 400. An unknown project or manifest is 404 (`project_not_found`, `file_not_found`). A manifest that does not read is 422 `bad_manifest` with the parser's message. |
 | `GET /api/providers/probes/:id` | The stored probe, or 404 `probe_not_found`. |
+| `GET /api/providers/applies` | Every apply, newest first. |
+| `GET /api/providers/applies/:id` | One apply, or 404 `apply_not_found`. |
 
 - Tests run against a fake OpenAI-compatible server, `modules/providers/test-fixtures/fake-model-server.mjs`, with
-  knobs for each failure a real provider can answer with. It is not live proof; card Hermes 3.4 is.
+  knobs for each failure a real provider can answer with, and a fake `pi`, `test-fixtures/fake-pi-cli.mjs`, that
+  reads `models.json` for real (`FAKE_PI=no-model | no-tool | no-text | exit-1`). Neither is live proof; card
+  Hermes 3.4 is.
 
 ## 11. Unity module
 
@@ -2706,6 +2742,8 @@ open flags are not touched. The archive button shows on touch screens. Diffs are
   hermes/                (0700) Hermes key and MCP listener token, read by the hermes module (ADR 0202)
     pi-spore.key         Hermes profile key (0600)
     mcp.token            MCP listener token (0600)
+  providers/<name>.key   provider keys the user puts there by hand; Pi reads them with !cat (ADR 0204, ADR 0205)
+  providers/applies/<apply>/   (0700) models.json bytes before and after each provider apply (0600)
 ```
 
 The server and agent stderr are not written to files.
@@ -2756,6 +2794,8 @@ row and is tried again on the next sweep. Each kind of data deleted gets one log
   sets (section 11e); without one it is 422 `not_supported`.
 - `POST /api/bridge/hermes/asks` `{ kind, text, title? }` and `POST /api/bridge/hermes/asks/:id/cancel` answer
   through the asker the hermes module sets (section 11h); without one they are 422 `not_supported`.
+- `POST /api/bridge/providers/proposals` `{ manifest, reason }` files a `provider-apply` approval through the proposer
+  the providers module sets (section 11h, "Provider probe and apply"); without one it is 422 `not_supported`.
 - `POST /api/bridge/workspace/push` `{}` pushes the caller's workspace branch with the VCS `publish` push, which never
   forces, and answers `{ remote, line }`. It refuses a read-only chat (403 `read_only_chat`), a run's coordinator
   (403 `run_coordinator`), and a workspace without its own branch of a Git project (422 `not_supported`). A
