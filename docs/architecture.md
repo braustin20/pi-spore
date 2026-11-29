@@ -2169,11 +2169,52 @@ in the project artifacts, `providers/<id>.json`. Today the user relays it by han
 - **No secrets.** `secretRef` is `none` or `file:~/.pi-spore/providers/<name>.key`, a name only. Every string is
   checked for key-like values first; a hit refuses the manifest and names the path, never the value. URLs refuse
   user info, a query, and a fragment.
-- **Fixed rules.** Ready means: health 2xx, the model list has `model`, and a 1-token generation works. Rollback
-  means: restore the manifest in `supersedes`, or, without one, remove the provider.
+- **Fixed rules.** Ready means the four probe checks of
+  [the provider probe](#provider-probe-adr-0205) all pass. Rollback means: restore the manifest in `supersedes`, or,
+  without one, remove the provider.
 - **Layers.** Pi's provider registration (Pi's config) and pi-spore's routing (`router.localTargets` in
   `~/.pi-spore/settings.json`) are separate. A manifest changes neither. Card Hermes 3.2 applies layer 1 after one
   yes on Home and layer 2 after a second yes. No apply code exists yet.
+
+### Provider probe (ADR 0205)
+
+Before a manifest is applied, pi-spore probes the provider it names, from the desktop. Card Hermes 3.2 is the probe
+only: no config write, no approval, no bridge tool.
+
+- **Module.** `modules/providers` (`@pi-spore/mod-providers`, not core). It requires `projects` and `artifacts`, and
+  exports the interface `Providers` with `ProvidersKey` (`src/contract.ts`). Code: `src/probe.ts` (the checks and the
+  sender), `src/server.ts` (the table, the key file, the routes), `src/web.tsx` (no page yet).
+- **Checks, in order, stopping at the first failure.** Each records `{ name, ok, detail, startedAt, finishedAt }` from
+  the module clock, so a report can say when each part answered.
+  - `health`: `GET health.url` answers 2xx. No key is sent: one gateway answers health for every provider.
+  - `models`: `GET <endpoint>/models` holds `model` in its list. The detail names the model and the list size.
+  - `stream`: one small generation with the first `tested.prompts` entry, asking for the stream and its usage. Pass
+    needs non-empty streamed text and an output token count within 1 to 32. A body that is not an event stream, text
+    with no count, and a count the request could not have spent all fail.
+  - `tool`: one request for `add_numbers({ a: integer, b: integer })` with `tool_choice: "required"`. Pass needs a
+    call for that tool whose JSON arguments hold integer `a` and `b`. Prose, no call, a call for another tool, broken
+    JSON, and numbers that are not integers all fail.
+  Both dialects get their own request shape and their own output cap: `max_tokens` for `openai-completions`,
+  `max_output_tokens` for `openai-responses`.
+- **Secrets.** `secretRef: none` sends no `Authorization` header anywhere. `file:~/.pi-spore/providers/<name>.key`
+  is read from `<pi-spore home>/providers/<name>.key` and trimmed. A file that cannot be read or holds nothing is 422
+  `provider_key_missing`; a value that is not one line of plain text is 422 `provider_key_invalid`, because the
+  runtime's own error for such a header quotes the value back. Both errors name the ref and never a value. A redirect
+  is not followed, so the key never leaves for a host the manifest did not name. No response body, header, or error
+  message reaches a detail, a stored row, or a log line.
+- **Limits.** One request may wait `timeoutMs` (module option, default 60 s); a timeout fails that check and the probe
+  is still stored. An answer body is read up to 2 MiB; a bigger one fails the check.
+- **Store.** `providers_probes`: the id, the project, the manifest path, `id` and `model` from the manifest, when the
+  probe started and finished, whether every check passed, and the checks as JSON. Every probe is stored, pass or fail.
+- Routes take the user token.
+
+| Route | Behaviour |
+| --- | --- |
+| `POST /api/providers/probes` `{ projectId, manifest }` | Runs the probe and answers the stored probe with 201, also when a check failed. A body that is not that request is 400. An unknown project or manifest is 404 (`project_not_found`, `file_not_found`). A manifest that does not read is 422 `bad_manifest` with the parser's message. |
+| `GET /api/providers/probes/:id` | The stored probe, or 404 `probe_not_found`. |
+
+- Tests run against a fake OpenAI-compatible server, `modules/providers/test-fixtures/fake-model-server.mjs`, with
+  knobs for each failure a real provider can answer with. It is not live proof; card Hermes 3.4 is.
 
 ## 11. Unity module
 

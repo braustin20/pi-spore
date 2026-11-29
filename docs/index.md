@@ -41,7 +41,7 @@ section, update this map in the same change.
 - [11g. Agent graph](architecture.md#11g-agent-graph): the live graph of every working agent.
 - [11h. Remote peers (Hermes)](architecture.md#11h-remote-peers-hermes): the Hermes profile `pi-spore` as a remote
   teammate, the connector, `ask_hermes` handoffs, the chat page, the MCP listener and requests from Hermes
-  (`reply_hermes`), the trust boundary with its ports, and the provider manifest.
+  (`reply_hermes`), the trust boundary with its ports, the provider manifest, and the provider probe.
 - [11. Unity module](architecture.md#11-unity-module): Unity detection, the Library copy, the editor lease, and
   test gates.
 - [12. Kanban](architecture.md#12-kanban): the board, cards, and how cards move with workspaces and runs.
