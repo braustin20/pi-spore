@@ -2279,9 +2279,11 @@ the apply and its route back.
   decision 9). It takes an `applied` or `failed` apply, because a `failed` one still has its backups; any other state
   is 409 `apply_not_rollbackable`, naming the state. It first checks that each file the apply and its route wrote
   still holds the after bytes; one that differs is 409 `provider_file_changed`, naming that file, and nothing is
-  restored. Then each file goes back to its before bytes with `writeAtomic` and its current mode, or is deleted when
-  it did not exist, `settings.json` first so routing stops before the provider registration goes away. State
-  `rolled_back`, with a message and a time. A route approval still open for that apply then fails its approve with
+  restored. A file that already holds its before bytes was restored by an earlier pass, so a rollback that stopped
+  halfway can finish. Then each file goes back to its before bytes with `writeAtomic` and its current mode, or is
+  deleted when it did not exist, `settings.json` first so routing stops before the provider registration goes away.
+  A restore that throws is 500 `rollback_incomplete`: the message names what did go back and says to make the folder
+  writable and roll it back again. State `rolled_back`, with a message and a time. A route approval still open for that apply then fails its approve with
   409 `apply_not_applied`. Every config write of this module, and the rollback, runs one at a time.
 - Routes take the user token.
 
@@ -2291,7 +2293,7 @@ the apply and its route back.
 | `GET /api/providers/probes/:id` | The stored probe, or 404 `probe_not_found`. |
 | `GET /api/providers/applies` | Every apply, newest first. |
 | `GET /api/providers/applies/:id` | One apply, or 404 `apply_not_found`. |
-| `POST /api/providers/applies/:id/rollback` | Rolls an `applied` or `failed` apply and its route back to the bytes each file held before, and answers the apply. 404 `apply_not_found`, 409 `apply_not_rollbackable`, 409 `provider_file_changed`, or 409 `apply_backup_missing`. |
+| `POST /api/providers/applies/:id/rollback` | Rolls an `applied` or `failed` apply and its route back to the bytes each file held before, and answers the apply. 404 `apply_not_found`, 409 `apply_not_rollbackable`, 409 `provider_file_changed`, 409 `apply_backup_missing`, or 500 `rollback_incomplete` when a restore failed part way. |
 
 - Tests run against a fake OpenAI-compatible server, `modules/providers/test-fixtures/fake-model-server.mjs`, with
   knobs for each failure a real provider can answer with, and a fake `pi`, `test-fixtures/fake-pi-cli.mjs`, that

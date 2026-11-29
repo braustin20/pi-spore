@@ -398,6 +398,7 @@ describe("provider route approval (FAKE pi)", () => {
     expect(route.reason).toContain(`Added ${PROVIDER} to Pi and probed it`);
     expect(existsSync(settingsPath)).toBe(false);
   });
+
   it("routes the window and sessions the probe tested, not what a later manifest says", async () => {
     const apply = await proposed();
     await saveManifest(
@@ -426,18 +427,7 @@ describe("provider route approval (FAKE pi)", () => {
       healthUrl: `${fake.url}/health`,
     });
   });
-  it("still applies, and names the settings file it could not read, when settings.json is a folder", async () => {
-    mkdirSync(settingsPath);
-    const apply = await proposed();
 
-    const applied = await approved(apply.id);
-
-    expect((await applyOf()).state).toBe("applied");
-    expect(applied.outcome).toContain("It did not file the route approval");
-    expect(applied.outcome).toContain(`${settingsPath} (EISDIR)`);
-    expect(applied.outcome).not.toContain(MANIFEST);
-    expect(await routeApprovals()).toEqual([]);
-  });
   it("refuses a model the router's own default targets already name, and says the route was not filed", async () => {
     fake.options.models = [DEFAULT_MODEL];
     await saveManifest(manifest({ id: DEFAULT_PROVIDER, model: DEFAULT_MODEL }));
@@ -452,6 +442,20 @@ describe("provider route approval (FAKE pi)", () => {
     expect(await routeApprovals()).toEqual([]);
     expect(existsSync(settingsPath)).toBe(false);
   });
+
+  it("still applies, and names the settings file it could not read, when settings.json is a folder", async () => {
+    mkdirSync(settingsPath);
+    const apply = await proposed();
+
+    const applied = await approved(apply.id);
+
+    expect((await applyOf()).state).toBe("applied");
+    expect(applied.outcome).toContain("It did not file the route approval");
+    expect(applied.outcome).toContain(`${settingsPath} (EISDIR)`);
+    expect(applied.outcome).not.toContain(MANIFEST);
+    expect(await routeApprovals()).toEqual([]);
+  });
+
   it("refuses a model that is already a local target, and says the route was not filed", async () => {
     const settings = OWN_SETTINGS().replace('"custom/one"', `"${Routed}"`);
     writeFileSync(settingsPath, settings, { mode: 0o644 });
@@ -774,6 +778,29 @@ describe("provider apply rollback (FAKE pi)", () => {
     expect((await applyOf()).state).toBe("applied");
   });
 
+  it("rolls back a failed apply whose file pi-spore could not restore", async () => {
+    const modelsBefore = readFileSync(modelsPath);
+    // A check that cannot restore leaves the file as pi-spore wrote it, with its after bytes kept (ADR 0205,
+    // decision 8): the user can still roll it back once the folder is writable again.
+    vi.stubEnv("FAKE_PI", "lock-dir");
+    try {
+      await approved(await proposed());
+    } finally {
+      chmodSync(agentDir, 0o755);
+    }
+    const apply = await applyOf();
+    expect(apply.state).toBe("failed");
+    expect(readFileSync(modelsPath).equals(modelsBefore)).toBe(false);
+
+    const rolled = await json<{ apply: ProviderApply }>(await rollback(apply.id));
+
+    expect(rolled.apply.state).toBe("rolled_back");
+    expect(rolled.apply.rolledBackAt).toBeDefined();
+    expect(readFileSync(modelsPath).equals(modelsBefore)).toBe(true);
+    expect(rolled.apply.message).toContain(`Rolled back provider ${PROVIDER}`);
+    expect(rolled.apply.message).toContain("is back to its bytes before the apply");
+  });
+
   it("restores settings.json first, so a rollback that cannot finish still stops the route", async () => {
     writeFileSync(settingsPath, OWN_SETTINGS(), { mode: 0o644 });
     const settingsBefore = readFileSync(settingsPath);
@@ -784,7 +811,10 @@ describe("provider apply rollback (FAKE pi)", () => {
     chmodSync(agentDir, 0o500);
 
     try {
-      expect((await rollback((await applyOf()).id)).status).toBe(500);
+      const stopped = await errorOf(await rollback((await applyOf()).id), 500);
+      expect(stopped.code).toBe("rollback_incomplete");
+      expect(stopped.message).toContain(settingsPath);
+      expect(stopped.message).toContain("roll it back again");
     } finally {
       chmodSync(agentDir, 0o755);
     }
@@ -793,6 +823,19 @@ describe("provider apply rollback (FAKE pi)", () => {
     expect(readFileSync(settingsPath).equals(settingsBefore)).toBe(true);
     expect(readFileSync(modelsPath).equals(modelsNow)).toBe(true);
     expect((await applyOf()).state).toBe("applied");
+
+    // The same action finishes the job: settings.json already holds its bytes from before the apply, so the retry
+    // restores models.json and ends rolled_back rather than blaming that restore for changing the file.
+    const rolled = await json<{ apply: ProviderApply }>(await rollback((await applyOf()).id));
+
+    expect(rolled.apply.state).toBe("rolled_back");
+    expect(
+      readFileSync(modelsPath).equals(
+        readFileSync(join(appliesDir(), rolled.apply.id, "before.json")),
+      ),
+    ).toBe(true);
+    expect(readFileSync(settingsPath).equals(settingsBefore)).toBe(true);
+    expect(rolled.apply.message).toContain(`${settingsPath} is already back`);
   });
 
   it("refuses to roll back an apply that a failed Pi check already restored", async () => {

@@ -50,7 +50,10 @@
    is backed up first. Yes 1 never changes routing.
 8. **Backups and rollback.** Each apply keeps the bytes of each file before and after its write, under
    `~/.pi-spore/providers/applies/<applyId>/`, mode 0600. Rollback, a user action, restores the "before" bytes. It
-   refuses, naming the file, if the file changed since the apply wrote it, so it never undoes other edits.
+   refuses, naming the file, if the file changed since the apply wrote it, so it never undoes other edits. A file that
+   already holds its before bytes counts as restored, so a rollback that could not finish the first time can finish
+   the second, and the refusal that names the file says to roll back the newer apply first when the change was
+   pi-spore's own.
 9. **Only the user decides.** The approvals and the rollback take the user's token only. No Hermes call and no Pi
    agent can approve, route, or roll back. pi-spore starts or stops no service.
 
