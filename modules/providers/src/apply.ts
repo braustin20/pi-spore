@@ -1,4 +1,14 @@
-import { chmod, mkdir, mkdtemp, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  realpath,
+  rename,
+  rm,
+  stat,
+  unlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -30,12 +40,17 @@ const PROBE_FILE = "probe.txt";
 const PROBE_TEXT = "pi-spore provider check\n";
 const PROMPT = `Use the read tool to read ${PROBE_FILE}, then say in one short sentence what it holds.`;
 
-/** Writes through a temp file and a rename, so Pi never reads half a file. */
+/** Writes through a temp file and a rename, so Pi never reads half a file. A failed write leaves no temp file. */
 async function writeAtomic(path: string, data: string | Buffer, mode: number): Promise<void> {
   const temp = join(dirname(path), `.${basename(path)}.pi-spore-${process.pid}.tmp`);
-  await writeFile(temp, data, { mode });
-  await chmod(temp, mode);
-  await rename(temp, path);
+  try {
+    await writeFile(temp, data, { mode });
+    await chmod(temp, mode);
+    await rename(temp, path);
+  } catch (error) {
+    await rm(temp, { force: true });
+    throw error;
+  }
 }
 
 /** A failed check: its name and pi-spore's own words. Never Pi's stdout or stderr, which can quote config. */
@@ -139,23 +154,30 @@ async function checkThroughPi(
       );
     });
     if (!streamed) return { check: runCheck, detail: "the Pi run streamed no text" };
-    const read = events.find((event) => {
-      const path = recordOf(event.args).path;
-      return (
-        event.type === "tool_execution_start" &&
-        event.toolName === "read" &&
-        typeof path === "string" &&
-        basename(path) === PROBE_FILE
-      );
-    });
-    if (read === undefined) {
+    const reads = new Set(
+      events.flatMap((event) => {
+        const path = recordOf(event.args).path;
+        return event.type === "tool_execution_start" &&
+          event.toolName === "read" &&
+          typeof event.toolCallId === "string" &&
+          typeof path === "string" &&
+          basename(path) === PROBE_FILE
+          ? [event.toolCallId]
+          : [];
+      }),
+    );
+    if (reads.size === 0) {
       return { check: runCheck, detail: `the Pi run made no read call of ${PROBE_FILE}` };
     }
-    const ended = events.find(
-      (event) => event.type === "tool_execution_end" && event.toolCallId === read.toolCallId,
+    // A model may retry a read that failed; one read that ended well is enough.
+    const readOk = events.some(
+      (event) =>
+        event.type === "tool_execution_end" &&
+        reads.has(event.toolCallId as string) &&
+        event.isError === false,
     );
-    if (ended?.isError !== false) {
-      return { check: runCheck, detail: `the read call of ${PROBE_FILE} did not succeed` };
+    if (!readOk) {
+      return { check: runCheck, detail: `no read call of ${PROBE_FILE} succeeded` };
     }
     return undefined;
   } finally {
@@ -189,21 +211,33 @@ export async function applyProvider(
     );
   }
   const after = insertProvider(file, subject.provider, subject.entry);
+  const existed = file.bytes !== null;
+  // A dotfile manager can keep models.json as a link. Write the file it points to, so the link stays.
+  const target = existed ? await realpath(subject.path) : subject.path;
 
   const id = options.newId();
   const backupDir = join(options.appliesDir, id);
   await mkdir(backupDir, { recursive: true, mode: 0o700 });
   await chmod(backupDir, 0o700);
-  const existed = file.bytes !== null;
   if (file.bytes === null) await writeFile(join(backupDir, "before.absent"), "", { mode: 0o600 });
   else await writeFile(join(backupDir, "before.json"), file.bytes, { mode: 0o600 });
 
   // A new file holds key paths, so only the user reads it, like the backups.
-  const mode = existed ? (await stat(subject.path)).mode & 0o777 : 0o600;
-  await mkdir(dirname(subject.path), { recursive: true, mode: 0o700 });
-  await writeAtomic(subject.path, after, mode);
-  await writeFile(join(backupDir, "after.json"), after, { mode: 0o600 });
-  options.stored({ id, backupDir, existed });
+  const mode = existed ? (await stat(target)).mode & 0o777 : 0o600;
+  await mkdir(dirname(target), { recursive: true, mode: 0o700 });
+  await writeAtomic(target, after, mode);
+  const restore = async () => {
+    if (file.bytes === null) await unlink(target);
+    else await writeAtomic(target, file.bytes, mode);
+  };
+  try {
+    await writeFile(join(backupDir, "after.json"), after, { mode: 0o600 });
+    options.stored({ id, backupDir, existed });
+  } catch (error) {
+    // Pi has not checked the new text, so it must not stay. The approval stays open.
+    await restore();
+    throw error;
+  }
 
   let failure: Failure | undefined;
   try {
@@ -217,8 +251,7 @@ export async function applyProvider(
     return message;
   }
 
-  if (file.bytes === null) await unlink(subject.path);
-  else await writeAtomic(subject.path, file.bytes, mode);
+  await restore();
   const message = `Did not add provider ${subject.provider} to Pi: the ${failure.check} check failed (${failure.detail}). ${
     existed
       ? `${subject.path} is back to its bytes before the apply`

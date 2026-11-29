@@ -1812,6 +1812,34 @@ describe("bridge routes for a run (R7.3)", () => {
     const coordinatorAsk = await asCoordinator("POST", "hermes/asks", ask);
     expect(await coordinatorAsk.json()).toMatchObject({ error: { code: "not_supported" } });
   });
+
+  it("refuses propose_provider in a lane chat, so a provider proposal is no side channel (ADR 0205, R7.5)", async () => {
+    const server = await start();
+    const { projectId } = await project(server, "lane-provider");
+    const { run, coordinator } = await createRun(server, projectId, "lane-provider");
+    await artifacts.write(
+      { scope: "workspace", id: run.workspaceId },
+      "briefs/one.md",
+      "Build one",
+    );
+    await json(
+      await asAgent(server, coordinator.agentId, run.workspaceId)("POST", "lanes", {
+        name: "one",
+        brief: "briefs/one.md",
+        wave: 1,
+        pipeline: "p",
+      }),
+      201,
+    );
+    const { asWorker, asCoordinator } = await laneWithWorker(server, run, coordinator);
+    const proposal = { manifest: "providers/strata.json", reason: "Use the home GPU" };
+    const refused = await asWorker("POST", "providers/proposals", proposal);
+    expect(refused.status).toBe(403);
+    expect(await refused.json()).toMatchObject({ error: { code: "provider_refused" } });
+    // The coordinator is no lane chat: it passes, and only the missing providers module stops it here.
+    const coordinatorProposal = await asCoordinator("POST", "providers/proposals", proposal);
+    expect(await coordinatorProposal.json()).toMatchObject({ error: { code: "not_supported" } });
+  });
 });
 
 describe("questions up the chain (R7.5, ADR 0008)", () => {

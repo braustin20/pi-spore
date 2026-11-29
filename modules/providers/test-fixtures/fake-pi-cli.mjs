@@ -9,9 +9,11 @@
 //
 // Knobs, from the environment:
 // - FAKE_PI: `no-model` (list nothing), `no-tool` (no read call), `no-text` (no text), `exit-1` (quote models.json
-//   to stderr and exit 1, as a Pi that echoes its config would).
+//   to stderr and exit 1, as a Pi that echoes its config would), `run-exit-1` (list well, then the JSON run quotes
+//   models.json to stderr and exits 1), `read-error` (the read call ends with an error), `read-retry` (a failed read,
+//   then a good one), `edit-during` (list nothing, after it changed models.json, as another editor might).
 // - FAKE_PI_RECORD: a file it appends its argv, cwd, and agent dir to, one JSON line per run.
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const args = process.argv.slice(2);
@@ -51,7 +53,11 @@ for (const [provider, entry] of Object.entries(providers)) {
 
 if (args.includes("--list-models")) {
   const search = valueAfter("--list-models") ?? "";
-  const listed = mode === "no-model" ? [] : rows.filter((row) => row.model.id.includes(search));
+  if (mode === "edit-during") writeFileSync(join(agentDir, "models.json"), `${readModels()} `);
+  const listed =
+    mode === "no-model" || mode === "edit-during"
+      ? []
+      : rows.filter((row) => row.model.id.includes(search));
   const table = [
     ["provider", "model", "context", "max-out", "thinking", "images"],
     ...listed.map(({ provider, model }) => [
@@ -71,6 +77,10 @@ if (args.includes("--list-models")) {
 }
 
 if (valueAfter("--mode") === "json") {
+  if (mode === "run-exit-1") {
+    process.stderr.write(`Provider error with config ${readModels()}\n`);
+    process.exit(1);
+  }
   const wanted = valueAfter("--model") ?? "";
   if (!rows.some(({ provider, model }) => `${provider}/${model.id}` === wanted)) {
     process.stderr.write(`Model "${wanted}" not found\n`);
@@ -86,28 +96,25 @@ if (valueAfter("--mode") === "json") {
   });
   emit({ type: "agent_start" });
   emit({ type: "turn_start" });
-  if (mode !== "no-tool") {
+  const read = (toolCallId, path) => {
     let text = "";
     let isError = false;
     try {
-      text = readFileSync(join(process.cwd(), "probe.txt"), "utf8");
+      text = readFileSync(join(process.cwd(), path), "utf8");
     } catch {
       isError = true;
     }
-    emit({
-      type: "tool_execution_start",
-      toolCallId: "call_1",
-      toolName: "read",
-      args: { path: "probe.txt" },
-    });
+    emit({ type: "tool_execution_start", toolCallId, toolName: "read", args: { path } });
     emit({
       type: "tool_execution_end",
-      toolCallId: "call_1",
+      toolCallId,
       toolName: "read",
       result: { content: [{ type: "text", text }], details: {} },
       isError,
     });
-  }
+  };
+  if (mode === "read-error" || mode === "read-retry") read("call_0", "missing/probe.txt");
+  if (mode !== "no-tool" && mode !== "read-error") read("call_1", "probe.txt");
   if (mode !== "no-text") {
     emit({
       type: "message_update",

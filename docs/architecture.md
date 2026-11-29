@@ -2170,11 +2170,11 @@ in the project artifacts, `providers/<id>.json`. Today the user relays it by han
   checked for key-like values first; a hit refuses the manifest and names the path, never the value. URLs refuse
   user info, a query, and a fragment.
 - **Fixed rules.** Ready means the four probe checks of
-  [the provider probe](#provider-probe-adr-0205) all pass. Rollback means: restore the manifest in `supersedes`, or,
+  [the provider probe](#provider-probe-and-apply-adr-0205) all pass. Rollback means: restore the manifest in `supersedes`, or,
   without one, remove the provider.
 - **Layers.** Pi's provider registration (Pi's config) and pi-spore's routing (`router.localTargets` in
   `~/.pi-spore/settings.json`) are separate. A manifest changes neither. Card Hermes 3.2 applies layer 1 after one
-  yes on Home and layer 2 after a second yes. No apply code exists yet.
+  yes on Home (below). Layer 2, after a second yes, is not built yet.
 
 ### Provider probe and apply (ADR 0205)
 

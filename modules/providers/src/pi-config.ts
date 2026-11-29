@@ -81,7 +81,11 @@ export function refuseExisting(file: ModelsFile, provider: string): void {
  */
 export function entryOf(manifest: ProviderManifest, keyPath: string | undefined): PiProviderEntry {
   if (keyPath?.includes("'")) {
-    throw new Error(`The provider key path ${keyPath} holds a quote, which Pi's !cat cannot take`);
+    throw new ApiError(
+      422,
+      "provider_key_path_unsafe",
+      `The pi-spore home path holds a quote, so Pi's !cat cannot read the key at ${keyPath}: set PI_SPORE_HOME to a path without one`,
+    );
   }
   return {
     baseUrl: manifest.endpoint,

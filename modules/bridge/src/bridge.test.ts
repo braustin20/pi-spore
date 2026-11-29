@@ -1616,4 +1616,21 @@ describe("provider proposals (ADR 0205)", () => {
     expect(response.status).toBe(403);
     expect(await response.json()).toMatchObject({ error: { code: "read_only_chat" } });
   });
+
+  it("lets the read-only planner chat past the read-only check (ADR 0174)", async () => {
+    const server = await start();
+    const { workspaceId: of } = await workspace(server, "app");
+    const planner = await plannerChat(server, of);
+
+    const response = await asAgent(server, planner.agentId, planner.workspaceId, true)(
+      "POST",
+      "providers/proposals",
+      proposal,
+      "toolu_p",
+    );
+
+    // Only the missing providers module stops it.
+    expect(response.status).toBe(422);
+    expect(await response.json()).toMatchObject({ error: { code: "not_supported" } });
+  });
 });

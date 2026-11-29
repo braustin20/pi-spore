@@ -1,5 +1,6 @@
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -7,6 +8,7 @@ import {
   realpathSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -138,17 +140,11 @@ async function saveManifest(value: unknown, path = MANIFEST): Promise<void> {
   );
 }
 
-beforeEach(async () => {
-  scratch = realpathSync(mkdtempSync(join(tmpdir(), "pi-spore-provider-apply-")));
-  agentDir = join(scratch, "agent");
-  mkdirSync(agentDir);
-  modelsPath = join(agentDir, "models.json");
-  writeFileSync(modelsPath, OTHER_MODELS, { mode: 0o644 });
-  recordPath = join(scratch, "fake-pi-argv.jsonl");
-  vi.stubEnv("FAKE_PI", "");
-  vi.stubEnv("FAKE_PI_RECORD", recordPath);
-  logged = [];
-  fake = await startFakeModelServer({ key: TEST_KEY });
+/**
+ * A server with every module a proposal needs, the FAKE pi, a project with one workspace and its chat, the key file,
+ * and the manifest. `pi` and `home` change the providers module's Pi command and the pi-spore home.
+ */
+async function boot(options: { pi?: { command: string; args: string[] }; home?: string } = {}) {
   agents = createAgentsModule({
     pi: { command: process.execPath, args: [FAKE_AGENT] },
     resourceArgs: async () => ["--no-extensions"],
@@ -174,11 +170,11 @@ beforeEach(async () => {
       createProvidersModule({
         timeoutMs: 1_000,
         agentDir,
-        pi: { command: process.execPath, args: [FAKE_PI_CLI] },
+        pi: options.pi ?? { command: process.execPath, args: [FAKE_PI_CLI] },
         piTimeoutMs: 10_000,
       }),
     ],
-    { log: recorder() },
+    { log: recorder(), ...(options.home ? { home: options.home } : {}) },
   );
   const folder = join(scratch, "app");
   mkdirSync(join(folder, ".pi-spore"), { recursive: true });
@@ -211,6 +207,27 @@ beforeEach(async () => {
   mkdirSync(join(server.paths.root, "providers"), { recursive: true });
   writeFileSync(join(server.paths.root, "providers", "strata.key"), `${TEST_KEY}\n`);
   await saveManifest(manifest());
+}
+
+/** Stops the server of beforeEach and boots another with these options. */
+async function reboot(options: Parameters<typeof boot>[0]): Promise<void> {
+  await agents.manager().stopAll();
+  server.close();
+  await boot(options);
+}
+
+beforeEach(async () => {
+  scratch = realpathSync(mkdtempSync(join(tmpdir(), "pi-spore-provider-apply-")));
+  agentDir = join(scratch, "agent");
+  mkdirSync(agentDir);
+  modelsPath = join(agentDir, "models.json");
+  writeFileSync(modelsPath, OTHER_MODELS, { mode: 0o644 });
+  recordPath = join(scratch, "fake-pi-argv.jsonl");
+  vi.stubEnv("FAKE_PI", "");
+  vi.stubEnv("FAKE_PI_RECORD", recordPath);
+  logged = [];
+  fake = await startFakeModelServer({ key: TEST_KEY });
+  await boot();
 });
 
 afterEach(async () => {
@@ -529,5 +546,187 @@ describe("provider apply (FAKE pi)", () => {
     for (const text of texts) expect(text).not.toContain(TEST_KEY);
     // Only the key file holds it.
     expect(readFileSync(keyPath(), "utf8")).toContain(TEST_KEY);
+  });
+});
+
+describe("provider proposal, more cases (FAKE model server)", () => {
+  it("writes apiKey none for secretRef none, and text and image input for a model that takes images", async () => {
+    const open = await startFakeModelServer();
+    try {
+      await saveManifest(
+        manifest({
+          endpoint: `${open.url}/v1`,
+          health: { url: `${open.url}/health`, warmupSeconds: 5 },
+          secretRef: "none",
+          capabilities: { streaming: true, tools: true, reasoning: true, images: true },
+        }),
+      );
+      const { approval } = await proposed();
+
+      expect(subjectOf(approval).entry).toMatchObject({
+        apiKey: "none",
+        models: [{ reasoning: true, input: ["text", "image"] }],
+      });
+    } finally {
+      await open.close();
+    }
+  });
+
+  it.each([
+    ["a JSON array", "[]\n", "is not a JSON object"],
+    ["broken JSON", '{ "providers": \n', "is not a JSON object"],
+    ["a providers value that is not an object", '{ "providers": [] }\n', '"providers"'],
+  ])("refuses a models.json that is %s, and files nothing", async (_name, text, said) => {
+    writeFileSync(modelsPath, text);
+
+    const error = await errorOf(await propose(), 422);
+
+    expect(error.code).toBe("provider_config_invalid");
+    expect(error.message).toContain(said);
+    expect(await approvalsOf()).toEqual([]);
+    expect(readFileSync(modelsPath, "utf8")).toBe(text);
+  });
+
+  it("refuses a pi-spore home whose path holds a quote, which Pi's !cat cannot take", async () => {
+    await reboot({ home: join(scratch, "it's home") });
+
+    const error = await errorOf(await propose(), 422);
+
+    expect(error.code).toBe("provider_key_path_unsafe");
+    expect(error.message).toContain("PI_SPORE_HOME");
+    expect(await approvalsOf()).toEqual([]);
+  });
+
+  it("answers 404 for an apply that does not exist", async () => {
+    const error = await errorOf(await server.request("GET", "/api/providers/applies/01NOPE"), 404);
+
+    expect(error.code).toBe("apply_not_found");
+  });
+});
+
+describe("provider apply, more cases (FAKE pi)", () => {
+  it.each([
+    ["tab-indented", `{\n\t"providers": {\n\t\t"other": { "apiKey": "${OTHER_KEY}" }\n\t}\n}\n`],
+    ["on one line", `{"providers":{"other":{"apiKey":"${OTHER_KEY}"}}}`],
+  ])(
+    "keeps every byte of a models.json laid out %s, and the result parses",
+    async (_name, text) => {
+      writeFileSync(modelsPath, text);
+      const { approval } = await proposed();
+
+      await approved(approval.id);
+
+      const after = readFileSync(modelsPath, "utf8");
+      expectInsertOnly(text, after);
+      const written = JSON.parse(after) as { providers: Record<string, unknown> };
+      expect(written.providers.other).toEqual({ apiKey: OTHER_KEY });
+      expect(written.providers[PROVIDER]).toEqual(subjectOf(approval).entry);
+    },
+  );
+
+  it.each([
+    ["run-exit-1", "the Pi run exited with code 1"],
+    ["read-error", "no read call of probe.txt succeeded"],
+  ])("with FAKE_PI=%s restores the bytes and names the json-run check", async (mode, detail) => {
+    const { approval } = await proposed();
+    vi.stubEnv("FAKE_PI", mode);
+
+    const { approval: decided } = await approved(approval.id);
+
+    expect(readFileSync(modelsPath, "utf8")).toBe(OTHER_MODELS);
+    expect(decided.outcome).toContain("the json-run check failed");
+    expect(decided.outcome).toContain(detail);
+    // The run quotes models.json on stderr; pi-spore never repeats it.
+    expect(decided.outcome).not.toContain(OTHER_KEY);
+    expect((await applies())[0]?.state).toBe("restored");
+  });
+
+  it("passes a run whose first read failed and whose retry read the file", async () => {
+    const { approval } = await proposed();
+    vi.stubEnv("FAKE_PI", "read-retry");
+
+    const { approval: decided } = await approved(approval.id);
+
+    expect(decided.outcome).toContain(`Added provider ${PROVIDER} to Pi`);
+    expect((await applies())[0]?.state).toBe("applied");
+  });
+
+  it("restores the bytes when Pi cannot start, in pi-spore's words", async () => {
+    await reboot({ pi: { command: join(scratch, "no-such-pi"), args: [] } });
+    const { approval } = await proposed();
+
+    const { approval: decided } = await approved(approval.id);
+
+    expect(readFileSync(modelsPath, "utf8")).toBe(OTHER_MODELS);
+    expect(decided.outcome).toContain(
+      "the list-models check failed (pi --list-models could not start)",
+    );
+    expect(decided.outcome).not.toContain("ENOENT");
+  });
+
+  it("runs two approves one at a time: the second sees the first one's write and is refused", async () => {
+    await saveManifest(manifest({ id: "strata-v2" }), "providers/strata-v2.json");
+    const first = await proposed();
+    const second = (
+      await json<{ approval: Approval }>(await propose("providers/strata-v2.json"), 201)
+    ).approval;
+
+    const [a, b] = await Promise.all([approve(first.approval.id), approve(second.id)]);
+
+    expect(a.status).toBe(200);
+    expect(b.status).toBe(409);
+    expect((await b.json()) as unknown).toMatchObject({
+      error: { code: "provider_config_changed" },
+    });
+    const written = JSON.parse(readFileSync(modelsPath, "utf8")) as {
+      providers: Record<string, unknown>;
+    };
+    expect(Object.keys(written.providers)).toEqual(["other", PROVIDER]);
+    expect((await applies()).map((apply) => apply.state)).toEqual(["applied"]);
+  });
+
+  it("runs the next apply after one that was refused", async () => {
+    const { approval } = await proposed();
+    writeFileSync(modelsPath, `${OTHER_MODELS} `);
+    await errorOf(await approve(approval.id), 409);
+    writeFileSync(modelsPath, OTHER_MODELS);
+
+    const { approval: decided } = await approved(approval.id);
+
+    expect(decided.outcome).toContain(`Added provider ${PROVIDER} to Pi`);
+  });
+
+  it("restores the bytes and keeps the approval open when the apply cannot be recorded", async () => {
+    const { approval } = await proposed();
+    // A store that refuses the apply row, after the file is written.
+    server.store.run("DROP TABLE providers_applies");
+
+    const response = await approve(approval.id);
+
+    expect(response.status).toBe(500);
+    expect(readFileSync(modelsPath, "utf8")).toBe(OTHER_MODELS);
+    expect((await approvalsOf())[0]?.state).toBe("open");
+  });
+
+  it("writes the file a linked models.json points to, and keeps the link, on apply and on restore", async () => {
+    const dotfiles = join(scratch, "dotfiles");
+    mkdirSync(dotfiles);
+    const real = join(dotfiles, "models.json");
+    writeFileSync(real, OTHER_MODELS);
+    rmSync(modelsPath);
+    symlinkSync(real, modelsPath);
+
+    const good = await proposed();
+    await approved(good.approval.id);
+    expect(lstatSync(modelsPath).isSymbolicLink()).toBe(true);
+    expectInsertOnly(OTHER_MODELS, readFileSync(real, "utf8"));
+
+    writeFileSync(real, OTHER_MODELS);
+    const bad = await proposed();
+    vi.stubEnv("FAKE_PI", "no-model");
+    await approved(bad.approval.id);
+    expect(lstatSync(modelsPath).isSymbolicLink()).toBe(true);
+    expect(readFileSync(real, "utf8")).toBe(OTHER_MODELS);
+    expect(readdirSync(agentDir)).toEqual(["models.json"]);
   });
 });
