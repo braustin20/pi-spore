@@ -387,11 +387,8 @@ export function createProvidersModule(options: ProvidersModuleOptions = {}): Ser
             { scope: "project", id: subject.projectId },
             subject.manifestPath,
           );
-          const route = routeSubjectOf(
-            applyId,
-            readManifest(subject.manifestPath, bytes),
-            await readConfigFile(settingsPath),
-          );
+          const manifest = readManifest(subject.manifestPath, bytes);
+          const route = routeSubjectOf(applyId, manifest, await readConfigFile(settingsPath));
           const { contextWindow, concurrency } = route.target;
           approvals.file(
             { agentId: approval.agentId, workspaceId: approval.workspaceId },

@@ -741,7 +741,11 @@ describe("provider route leaks (FAKE pi)", () => {
       logged.join("\n"),
     ];
     expect(filesUnder(appliesDir()).length).toBeGreaterThan(2);
-    for (const text of texts) expect(text).not.toContain(TEST_KEY);
+    for (const text of texts) {
+      expect(text).not.toContain(TEST_KEY);
+      // The approvals carry the redacted diff of models.json: another provider's key stays out too.
+      expect(text).not.toContain(OTHER_KEY);
+    }
     // Only the key file holds it.
     expect(readFileSync(join(server.paths.root, "providers", "strata.key"), "utf8")).toContain(
       TEST_KEY,
