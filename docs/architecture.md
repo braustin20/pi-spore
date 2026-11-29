@@ -2155,6 +2155,24 @@ Tests use the fake Hermes; they are not live proof (card Hermes 2.3).
   Settings.
 - All chat routes take the user token; an agent token gets 401.
 
+### Provider manifest (ADR 0204)
+
+A provider manifest hands a ready inference service from the server side (Unraid) to the desktop. It is a JSON file
+in the project artifacts, `providers/<id>.json`. Today the user relays it by hand (card Hermes 3.3).
+
+- **Schema.** `ProviderManifest` and `parseProviderManifest` in `packages/shared/src/provider-manifest.ts`, version 1:
+  `id`, `createdAt`, `createdBy`, `supersedes?`, `endpoint`, `api` (`openai-completions` or `openai-responses`),
+  `model` (the exact served id), `tested`, `capabilities`, `health` (`url`, `warmupSeconds`), `secretRef`, `notes?`.
+  Unknown fields and any version but 1 are refused.
+- **No secrets.** `secretRef` is `none` or `file:~/.pi-spore/providers/<name>.key`, a name only. Every string is
+  checked for key-like values first; a hit refuses the manifest and names the path, never the value. URLs refuse
+  user info, a query, and a fragment.
+- **Fixed rules.** Ready means: health 2xx, the model list has `model`, and a 1-token generation works. Rollback
+  means: restore the manifest in `supersedes`, or, without one, remove the provider.
+- **Layers.** Pi's provider registration (Pi's config) and pi-spore's routing (`router.localTargets` in
+  `~/.pi-spore/settings.json`) are separate. A manifest changes neither. Card Hermes 3.2 applies layer 1 after one
+  yes on Home and layer 2 after a second yes. No apply code exists yet.
+
 ## 11. Unity module
 
 See [ADR 0011](decisions/0011-unity-support.md).

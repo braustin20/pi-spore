@@ -41,7 +41,7 @@ section, update this map in the same change.
 - [11g. Agent graph](architecture.md#11g-agent-graph): the live graph of every working agent.
 - [11h. Remote peers (Hermes)](architecture.md#11h-remote-peers-hermes): the Hermes profile `pi-spore` as a remote
   teammate, the connector, `ask_hermes` handoffs, the chat page, the MCP listener and requests from Hermes
-  (`reply_hermes`), and the trust boundary with its ports.
+  (`reply_hermes`), the trust boundary with its ports, and the provider manifest.
 - [11. Unity module](architecture.md#11-unity-module): Unity detection, the Library copy, the editor lease, and
   test gates.
 - [12. Kanban](architecture.md#12-kanban): the board, cards, and how cards move with workspaces and runs.
@@ -234,6 +234,8 @@ section, update this map in the same change.
   through one connector and an MCP listener. Accepted; changed in part by 0203.
 - [0203](decisions/0203-hermes-mcp-port-locked-by-desktop-firewall.md): The desktop firewall, not a Tailscale grant,
   limits the Hermes MCP port to `hermes-docker`. Accepted.
+- [0204](decisions/0204-provider-manifest.md): A versioned, secret-free provider manifest hands a ready inference
+  service to the desktop. Accepted.
 
 ## Hermes operator docs
 
