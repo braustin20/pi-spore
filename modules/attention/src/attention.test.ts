@@ -28,6 +28,8 @@ import {
   type HomeItems,
   HomeItemsKey,
   INBOX_TOPIC,
+  type Questions,
+  QuestionsKey,
 } from "./server.js";
 
 const FAKE_PI = fileURLToPath(new URL("../../agents/test-fixtures/fake-pi.mjs", import.meta.url));
@@ -45,6 +47,7 @@ let broken: boolean;
 let heldReads: Promise<HomeNotice[]>[];
 let sourceReads: number;
 let agentsApi: Agents;
+let questions: Questions;
 /** What the test gate was asked to carry out; `fail` makes it throw. `decided` lists its decided() calls. */
 let gate: {
   approved: unknown[];
@@ -63,6 +66,7 @@ const gateModule: ServerModule = {
   setup(host) {
     agentsApi = host.use(AgentsKey);
     approvals = host.use(ApprovalsKey);
+    questions = host.use(QuestionsKey);
     approvals.register({
       kind: "test-gate",
       subject: Type.Object({ model: Type.String() }, { additionalProperties: false }),
@@ -261,6 +265,90 @@ describe("Home inbox", () => {
     await json(await prompt(agentId, "one"));
     await until(async () => (await kinds()).includes("finished busy"));
     await json(await prompt(agentId, "slow:300"));
+    expect(await kinds()).toEqual([]);
+  });
+
+  // A queued message is work for the agent, so it no longer waits for the user, even before Pi takes the message.
+  describe("an answer the agent has not taken yet", () => {
+    const finishedIn = (event: InboxEvent, agentId: string) =>
+      event.inbox.items.some((item) => item.kind === "finished" && item.agentId === agentId);
+
+    /** Lets the agent reply, asks it a question, and answers it through the route; returns the inbox events since. */
+    async function answerAfter(name: string, beforeAnswer: (agentId: string) => Promise<void>) {
+      const caller = await makeAgent(name);
+      await server.events.snapshot(INBOX_TOPIC);
+      await json(await prompt(caller.agentId, "one"));
+      await until(async () => (await kinds()).includes(`finished ${name}`));
+      const question = questions.file(caller, { question: "Start the plan?" });
+      await until(async () => (await kinds()).includes(`question ${name}`));
+      await beforeAnswer(caller.agentId);
+      const from = server.events.eventsOf(INBOX_TOPIC).length;
+      await json(
+        await server.request("POST", `/api/attention/questions/${question.id}/answer`, {
+          answer: "yes",
+        }),
+      );
+      return {
+        agentId: caller.agentId,
+        since: () => server.events.eventsOf(INBOX_TOPIC).slice(from) as InboxEvent[],
+      };
+    }
+
+    it("does not show an idle agent as finished, and does once its next turn ends", async () => {
+      const { agentId, since } = await answerAfter("answered", async () => {});
+      // The store says so at once, before the delivery job runs.
+      expect(
+        server.store.get<{ waiting_since: number | null }>(
+          "SELECT waiting_since FROM agents_agents WHERE id = ?",
+          agentId,
+        )?.waiting_since,
+      ).toBeNull();
+      // The agent's reply to the answer ends its turn with no question: that is a real finish.
+      await until(async () => since().some((event) => finishedIn(event, agentId)));
+      const first = since().findIndex((event) => finishedIn(event, agentId));
+      // Every inbox before it had no finished item, and the agent was busy with the answer in one of them.
+      expect(
+        since()
+          .slice(0, first)
+          .some((event) => finishedIn(event, agentId)),
+      ).toBe(false);
+      expect(
+        since()
+          .slice(0, first)
+          .some((event) =>
+            event.inbox.running.some((row) => row.agentId === agentId && row.status === "busy"),
+          ),
+      ).toBe(true);
+    });
+
+    it("does not show a stopped agent as finished while it starts to take the answer", async () => {
+      const { agentId, since } = await answerAfter("restarted", async (agentId) => {
+        await json(await server.request("POST", `/api/agents/${agentId}/stop`));
+        await until(async () => agentsApi.get(agentId).status === "stopped");
+      });
+      await until(async () => since().some((event) => finishedIn(event, agentId)));
+      const first = since().findIndex((event) => finishedIn(event, agentId));
+      expect(
+        since()
+          .slice(0, first)
+          .some((event) => finishedIn(event, agentId)),
+      ).toBe(false);
+      expect(first).toBeGreaterThan(0);
+    });
+  });
+
+  it("drops a finished agent when a message is queued for it", async () => {
+    const { agentId } = await makeAgent("queued");
+    await json(await prompt(agentId, "one"));
+    await until(async () => (await kinds()).includes("finished queued"));
+    server.store.transaction(() => agentsApi.deliver(agentId, "slow:300"));
+    // Before the delivery job runs, so only the queued row clears it.
+    expect(
+      server.store.get<{ waiting_since: number | null }>(
+        "SELECT waiting_since FROM agents_agents WHERE id = ?",
+        agentId,
+      )?.waiting_since,
+    ).toBeNull();
     expect(await kinds()).toEqual([]);
   });
 

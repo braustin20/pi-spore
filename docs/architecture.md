@@ -1325,7 +1325,9 @@ See [ADR 0008](decisions/0008-questions-up-the-chain.md). Requirements R3.5, R5.
 - The agents module tracks what Home needs (`AgentsKey.attention()`): when each agent entered its status, when each
   dialog opened, and `waiting_since` on `agents_agents`. `waiting_since` is set when a run settles without an abort,
   and cleared when the user sends a message, opens the chat, the chat page sees the run end while it is visible, or
-  the user dismisses it (`POST /api/agents/:id/seen`). Statuses and dialogs live in memory; after a restart every
+  the user dismisses it (`POST /api/agents/:id/seen`). A queued delivery clears it too, in the transaction that
+  stores the row (`Agents.deliver`): an answer to a question, a Hermes result, or a pipeline end message is work for
+  the agent, so Home shows no `finished` item while the agent starts to take it. Statuses and dialogs live in memory; after a restart every
   agent is stopped. Each entry also has `activity`, one line of at most 80 characters about what the agent did last,
   built from its live chat by `chatActivity` in `packages/shared/src/chat.ts`: a tool that runs now ("Running bash:
   npm test"), else the newest assistant message's last tool call ("Ran read: <path>") or the first line of its text
