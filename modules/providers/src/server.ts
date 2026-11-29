@@ -148,6 +148,17 @@ export function createProvidersModule(options: ProvidersModuleOptions = {}): Ser
     core: false,
     setup(host) {
       host.store.migrate("providers", MIGRATIONS);
+      // An apply still `checking` was cut off when pi-spore stopped: Pi never passed it, and nothing restored it.
+      for (const row of host.store.all<ApplyRow>(
+        "SELECT * FROM providers_applies WHERE state = 'checking'",
+      )) {
+        const { files } = applyViewOf(row);
+        host.store.run(
+          "UPDATE providers_applies SET state = 'failed', message = ? WHERE id = ?",
+          `pi-spore stopped before the Pi checks of provider ${row.provider} finished, so it did not restore ${files.map((file) => `${file.path} (its bytes before the apply are in ${file.backupDir})`).join(", ")} (apply ${row.id}).`,
+          row.id,
+        );
+      }
       const artifacts = host.use(ArtifactsKey);
       const approvals = host.use(ApprovalsKey);
       const workspaces = host.use(WorkspacesKey);
@@ -336,7 +347,7 @@ export function createProvidersModule(options: ProvidersModuleOptions = {}): Ser
                   const files: ProviderApplyFile[] = [{ path: subject.path, existed, backupDir }];
                   host.store.run(
                     `INSERT INTO providers_applies (id, approval_id, project_id, probe_id, provider, model, state,
-                     created_at, files, message) VALUES (?, ?, ?, ?, ?, ?, 'applied', ?, ?, ?)`,
+                     created_at, files, message) VALUES (?, ?, ?, ?, ?, ?, 'checking', ?, ?, ?)`,
                     id,
                     approval.id,
                     subject.projectId,

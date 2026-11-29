@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { ApiError, type Exec } from "@pi-spore/module-api";
-import type { Approval, ProviderApplySubject } from "@pi-spore/shared";
+import type { Approval, ProviderApplyState, ProviderApplySubject } from "@pi-spore/shared";
 import { insertProvider, readModelsFile, sha256Of } from "./pi-config.js";
 
 /** How to start Pi: `{ command: "pi", args: [] }` for real, a fake in tests. pi-spore's flags go after `args`. */
@@ -30,10 +30,10 @@ export interface ApplyOptions {
   /** `<pi-spore home>/providers/applies`. */
   appliesDir: string;
   newId: () => string;
-  /** Stores the apply row once the file is written, with state `applied`. */
+  /** Stores the apply row once the file is written, with state `checking`. */
   stored(row: { id: string; backupDir: string; existed: boolean }): void;
   /** Sets the final state and message of a stored apply. */
-  settled(id: string, state: "applied" | "restored", message: string): void;
+  settled(id: string, state: Exclude<ProviderApplyState, "checking">, message: string): void;
 }
 
 const PROBE_FILE = "probe.txt";
@@ -251,8 +251,25 @@ export async function applyProvider(
     return message;
   }
 
-  await restore();
-  const message = `Did not add provider ${subject.provider} to Pi: the ${failure.check} check failed (${failure.detail}). ${
+  const failed = `Did not add provider ${subject.provider} to Pi: the ${failure.check} check failed (${failure.detail}).`;
+  // ADR 0205 decision 8: a restore never undoes an edit someone made after pi-spore wrote the file.
+  const now = await readModelsFile(target);
+  if (sha256Of(now.bytes) !== sha256Of(Buffer.from(after))) {
+    const message = `${failed} ${subject.path} changed after pi-spore wrote it, so pi-spore did not restore it; its bytes before the apply are in ${backupDir} (apply ${id}).`;
+    options.settled(id, "failed", message);
+    return message;
+  }
+  try {
+    await restore();
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    const message = `${failed} pi-spore could not restore ${subject.path}${
+      typeof code === "string" ? ` (${code})` : ""
+    }; its bytes before the apply are in ${backupDir} (apply ${id}).`;
+    options.settled(id, "failed", message);
+    return message;
+  }
+  const message = `${failed} ${
     existed
       ? `${subject.path} is back to its bytes before the apply`
       : `${subject.path} is removed again, as it did not exist before`

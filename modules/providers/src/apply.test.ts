@@ -1,4 +1,5 @@
 import {
+  chmodSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -142,9 +143,12 @@ async function saveManifest(value: unknown, path = MANIFEST): Promise<void> {
 
 /**
  * A server with every module a proposal needs, the FAKE pi, a project with one workspace and its chat, the key file,
- * and the manifest. `pi` and `home` change the providers module's Pi command and the pi-spore home.
+ * and the manifest. `pi` and `home` change the providers module's Pi command and the pi-spore home. With `firstId`,
+ * it is a restart on `home`: the project and the rest are there already.
  */
-async function boot(options: { pi?: { command: string; args: string[] }; home?: string } = {}) {
+async function boot(
+  options: { pi?: { command: string; args: string[] }; home?: string; firstId?: number } = {},
+) {
   agents = createAgentsModule({
     pi: { command: process.execPath, args: [FAKE_AGENT] },
     resourceArgs: async () => ["--no-extensions"],
@@ -174,8 +178,13 @@ async function boot(options: { pi?: { command: string; args: string[] }; home?: 
         piTimeoutMs: 10_000,
       }),
     ],
-    { log: recorder(), ...(options.home ? { home: options.home } : {}) },
+    {
+      log: recorder(),
+      ...(options.home ? { home: options.home } : {}),
+      ...(options.firstId ? { firstId: options.firstId } : {}),
+    },
   );
+  if (options.firstId) return;
   const folder = join(scratch, "app");
   mkdirSync(join(folder, ".pi-spore"), { recursive: true });
   writeFileSync(join(folder, ".pi-spore", "config.toml"), "");
@@ -237,6 +246,14 @@ afterEach(async () => {
   await fake.close();
   rmSync(scratch, { recursive: true, force: true });
 });
+
+async function until(check: () => Promise<boolean>, ms = 10_000): Promise<void> {
+  const end = Date.now() + ms;
+  while (!(await check())) {
+    if (Date.now() > end) throw new Error("Timed out waiting");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
 
 const keyPath = () => join(server.paths.root, "providers", "strata.key");
 const appliesDir = () => join(server.paths.root, "providers", "applies");
@@ -728,5 +745,77 @@ describe("provider apply, more cases (FAKE pi)", () => {
     expect(lstatSync(modelsPath).isSymbolicLink()).toBe(true);
     expect(readFileSync(real, "utf8")).toBe(OTHER_MODELS);
     expect(readdirSync(agentDir)).toEqual(["models.json"]);
+  });
+});
+
+describe("provider apply states (FAKE pi)", () => {
+  it("records the apply as checking while Pi checks it, then applied", async () => {
+    const release = join(scratch, "release");
+    vi.stubEnv("FAKE_PI_RELEASE", release);
+    const { approval } = await proposed();
+
+    const approving = approve(approval.id);
+    await until(async () => (await applies())[0]?.state === "checking");
+    writeFileSync(release, "");
+
+    expect((await approving).status).toBe(200);
+    expect((await applies())[0]?.state).toBe("applied");
+  });
+
+  it("does not restore over an edit made during the checks, and records it failed", async () => {
+    const { approval } = await proposed();
+    vi.stubEnv("FAKE_PI", "edit-during");
+
+    const { approval: decided } = await approved(approval.id);
+
+    const [apply] = await applies();
+    const after = readFileSync(join(appliesDir(), apply?.id ?? "", "after.json"), "utf8");
+    // The fake's edit stays.
+    expect(readFileSync(modelsPath, "utf8")).toBe(`${after} `);
+    expect(apply?.state).toBe("failed");
+    expect(decided.state).toBe("approved");
+    expect(decided.outcome).toContain("the list-models check failed");
+    expect(decided.outcome).toContain(
+      "changed after pi-spore wrote it, so pi-spore did not restore it",
+    );
+  });
+
+  it("records the apply failed, with the reason, when the restore itself fails", async () => {
+    const { approval } = await proposed();
+    vi.stubEnv("FAKE_PI", "lock-dir");
+
+    try {
+      const { approval: decided } = await approved(approval.id);
+
+      expect(decided.outcome).toContain("pi-spore could not restore");
+      expect(decided.outcome).toContain("EACCES");
+      expect((await applies())[0]?.state).toBe("failed");
+    } finally {
+      chmodSync(agentDir, 0o755);
+    }
+  });
+
+  it("marks an apply that was still checking when pi-spore stopped as failed", async () => {
+    const home = join(scratch, "home");
+    await reboot({ home });
+    server.store.run(
+      `INSERT INTO providers_applies (id, approval_id, project_id, probe_id, provider, model, state, created_at,
+       files, message) VALUES ('01CUT', '01A', ?, '01P', ?, ?, 'checking', 1, ?, 'Written; checking it through Pi')`,
+      projectId,
+      PROVIDER,
+      MODEL,
+      JSON.stringify([
+        { path: modelsPath, existed: true, backupDir: join(home, "providers", "applies", "01CUT") },
+      ]),
+    );
+    await agents.manager().stopAll();
+    server.close();
+
+    await boot({ home, firstId: 1_000 });
+
+    const [apply] = await applies();
+    expect(apply?.state).toBe("failed");
+    expect(apply?.message).toContain("pi-spore stopped before the Pi checks");
+    expect(apply?.message).toContain("did not restore");
   });
 });

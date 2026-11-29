@@ -115,8 +115,18 @@ export const ProviderApplySubject = Type.Object(
 );
 export type ProviderApplySubject = Static<typeof ProviderApplySubject>;
 
-/** `applied`: the file holds the change and Pi passed every check. `restored`: a check failed and the file is back. */
-export const ProviderApplyState = Type.Union([Type.Literal("applied"), Type.Literal("restored")]);
+/**
+ * `checking`: the file is written and Pi checks it now. `applied`: Pi passed every check. `restored`: a check failed
+ * and the file is back. `failed`: a check failed, or the checks did not finish, and pi-spore did not restore the file:
+ * someone changed it after pi-spore wrote it, the restore itself failed, or pi-spore stopped mid-check. The message
+ * says which.
+ */
+export const ProviderApplyState = Type.Union([
+  Type.Literal("checking"),
+  Type.Literal("applied"),
+  Type.Literal("restored"),
+  Type.Literal("failed"),
+]);
 export type ProviderApplyState = Static<typeof ProviderApplyState>;
 
 /** One file an apply wrote, and where its before and after bytes are kept. */

@@ -11,9 +11,12 @@
 // - FAKE_PI: `no-model` (list nothing), `no-tool` (no read call), `no-text` (no text), `exit-1` (quote models.json
 //   to stderr and exit 1, as a Pi that echoes its config would), `run-exit-1` (list well, then the JSON run quotes
 //   models.json to stderr and exits 1), `read-error` (the read call ends with an error), `read-retry` (a failed read,
-//   then a good one), `edit-during` (list nothing, after it changed models.json, as another editor might).
+//   then a good one), `edit-during` (list nothing, after it changed models.json, as another editor might), `lock-dir` (list nothing, after
+//   it made the agent folder read-only, so no file there can be replaced).
 // - FAKE_PI_RECORD: a file it appends its argv, cwd, and agent dir to, one JSON line per run.
-import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+// - FAKE_PI_RELEASE: a file `--list-models` waits for (up to 10 s) before it answers, so a test can look at an apply
+//   while its checks run.
+import { appendFileSync, chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const args = process.argv.slice(2);
@@ -52,10 +55,16 @@ for (const [provider, entry] of Object.entries(providers)) {
 }
 
 if (args.includes("--list-models")) {
+  const release = process.env.FAKE_PI_RELEASE;
+  const pause = new Int32Array(new SharedArrayBuffer(4));
+  for (let waited = 0; release && !existsSync(release) && waited < 10_000; waited += 10) {
+    Atomics.wait(pause, 0, 0, 10);
+  }
   const search = valueAfter("--list-models") ?? "";
   if (mode === "edit-during") writeFileSync(join(agentDir, "models.json"), `${readModels()} `);
+  if (mode === "lock-dir") chmodSync(agentDir, 0o500);
   const listed =
-    mode === "no-model" || mode === "edit-during"
+    mode === "no-model" || mode === "edit-during" || mode === "lock-dir"
       ? []
       : rows.filter((row) => row.model.id.includes(search));
   const table = [
