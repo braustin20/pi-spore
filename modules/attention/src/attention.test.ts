@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -294,31 +294,40 @@ describe("Home inbox", () => {
       };
     }
 
-    it("does not show an idle agent as finished, and does once its next turn ends", async () => {
-      const { agentId, since } = await answerAfter("answered", async () => {});
-      // The store says so at once, before the delivery job runs.
-      expect(
+    it("does not show an agent that took the answer as finished, and does once its turn ends", async () => {
+      // Pi takes the answer and holds before its first event, so the run has clearly not started yet.
+      const hold = join(scratch, "answered", ".fake-pi-hold-turn");
+      const { agentId, since } = await answerAfter("answered", async () => {
+        writeFileSync(hold, "");
+      });
+      const waitingSince = () =>
         server.store.get<{ waiting_since: number | null }>(
           "SELECT waiting_since FROM agents_agents WHERE id = ?",
           agentId,
-        )?.waiting_since,
-      ).toBeNull();
+        )?.waiting_since;
+      // The store says so at once, before the delivery job runs.
+      expect(waitingSince()).toBeNull();
+      // Pi took the message, and the run is held before its first event: Home stays clear while it waits to start.
+      await until(
+        async () =>
+          server.store.get<{ count: number }>(
+            "SELECT COUNT(*) AS count FROM agents_deliveries WHERE agent_id = ? AND state = 'pending'",
+            agentId,
+          )?.count === 0,
+      );
+      expect(waitingSince()).toBeNull();
+      expect(agentsApi.get(agentId).status).toBe("idle");
+      expect(since().some((event) => finishedIn(event, agentId))).toBe(false);
       // The agent's reply to the answer ends its turn with no question: that is a real finish.
+      rmSync(hold);
       await until(async () => since().some((event) => finishedIn(event, agentId)));
       const first = since().findIndex((event) => finishedIn(event, agentId));
-      // Every inbox before it had no finished item, and the agent was busy with the answer in one of them.
+      // Every inbox before it had no finished item.
       expect(
         since()
           .slice(0, first)
           .some((event) => finishedIn(event, agentId)),
       ).toBe(false);
-      expect(
-        since()
-          .slice(0, first)
-          .some((event) =>
-            event.inbox.running.some((row) => row.agentId === agentId && row.status === "busy"),
-          ),
-      ).toBe(true);
     });
 
     it("does not show a stopped agent as finished while it starts to take the answer", async () => {
