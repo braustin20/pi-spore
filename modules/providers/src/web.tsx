@@ -1,12 +1,24 @@
+import { AttentionWebKey } from "@pi-spore/mod-attention/web";
+import { SettingsPageKey } from "@pi-spore/mod-projects/web";
 import type { WebModule } from "@pi-spore/module-api";
+import { approvalViews } from "./approval-views.js";
+import { ProvidersSection } from "./settings-section.js";
 
 /**
- * The providers module has no page yet. The probe, the apply, the route, and the rollback are server side: what Home
- * shows for them, and the rollback button, come in a later slice (ADR 0205, decisions 6 to 8).
+ * Home shows the two provider approvals, and Settings lists every apply with its rollback (ADR 0205, decisions 6
+ * to 8).
  */
 export const providersWeb: WebModule = {
   id: "providers",
-  requires: [],
+  requires: ["attention", "projects"],
   core: false,
-  setup() {},
+  setup(host) {
+    const attention = host.use(AttentionWebKey);
+    const views = approvalViews(attention.DeclineNote);
+    attention.addApprovalView("provider-apply", views.apply);
+    attention.addApprovalView("provider-route", views.route);
+    host
+      .use(SettingsPageKey)
+      .addSection({ id: "providers", order: 25, component: ProvidersSection });
+  },
 };
