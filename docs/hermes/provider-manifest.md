@@ -3,7 +3,7 @@
 Card Hermes 3.3. [ADR 0204](../decisions/0204-provider-manifest.md) (the manifest) and
 [ADR 0205](../decisions/0205-provider-apply-and-rollback.md) (the desktop probe and apply).
 
-**Status, 2026-11-30: written, not tried yet.** See [Tries](#tries).
+**Status, 2026-11-30: tried once. The check stopped at check 4, so no manifest yet.** See [Tries](#tries).
 
 Homelab Maintainer checks one inference service that already runs on Unraid. It writes a provider manifest, version
 1. The user relays the manifest to pi-spore by hand. pi-spore probes the service again from the desktop, and the user
@@ -219,4 +219,4 @@ One row per try with Homelab Maintainer. Write what was missing if it did not wo
 
 | Date | Service and model | Result | Missing or changed |
 | --- | --- | --- | --- |
-| | | | |
+| 2026-11-30 | Strata, `qwen3.8-flash-next-unsloth-ud-q4_k_xl` | Checks 1 to 3 passed. Check 4 failed. No manifest. Read-only; no key printed; no service or profile changed. | Check 4 answered 200 but used all 64 tokens (`finish_reason: length`) with no tool call. Check 3 showed separate reasoning, so the model likely spent the 64 tokens on reasoning. This does not prove Strata cannot call tools. The desktop probe has the same 64-token cap (`TOOL_MAX_TOKENS` in `modules/providers/src/probe.ts`), so it would fail there too. Checks 5 to 9 not run. |
