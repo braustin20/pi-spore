@@ -69,7 +69,8 @@ export async function writeAtomic(
     await chmod(temp, mode);
     await rename(temp, path);
   } catch (error) {
-    await rm(temp, { force: true });
+    // A temp file that cannot be removed must not stand in for the error that says why the write failed.
+    await rm(temp, { force: true }).catch(() => undefined);
     throw error;
   }
 }
