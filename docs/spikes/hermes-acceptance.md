@@ -2,6 +2,7 @@
 
 Live checks of the Hermes integration (ADR 0202) against the real Unraid Hermes profile `pi-spore`. Fakes do not
 count. Phase 1 is handoffs in both directions (card Hermes 1.5). Phase 2 is the Hermes chat page (card Hermes 2.3).
+Phase 3 is the provider manifest, probe, apply, and rollback on the real machines (card Hermes 3.4).
 
 ## Phase 1: handoffs in both directions (card Hermes 1.5)
 
@@ -384,3 +385,97 @@ this worktree), its own home, port 7499, the same Hermes profile and key file.
 - Line 9 ran on a second pi-spore instance, not on the user's server.
 - While pi-spore itself was down (line 9), the open page showed no outage.
 - The line 8 test session is left `unknown` with its Home item open. Marking it interrupted is the user's choice.
+
+## Phase 3: the provider flow on the real machines (card Hermes 3.4)
+
+Run on 2026-11-30 (UTC). Times below are UTC. A dry run: no new model, no routing change.
+
+- Service: Strata (container `Strata-AMD` on Unraid), model `qwen3.8-flash-next-unsloth-ud-q4_k_xl`, at
+  `http://192.168.0.215:8383/v1`. Strata start time 2026-11-22T21:13:13Z (`GET /v1/status`).
+- Manifest: written by Homelab Maintainer with the [card 3.3 runbook](../hermes/provider-manifest.md), under the new
+  test provider name `strata-manifest-test`. The user relayed it; the chat saved it as the project artifact
+  `providers/strata-manifest-test.json`. The existing provider `unraid-strata` stayed as it was.
+- Key: the desktop already had the Strata key file. The chat copied it with `install -m 600` to
+  `~/.pi-spore/providers/strata-manifest-test.key` and deleted the copy after line 6. No key value was printed.
+- pi-spore: the user's server on port 7420. First try on commit `0b6343b` (main), providers module built 21:44:43.
+  Second try on commit `da4cca0` (main, with the fix of line 3), restarted 22:29:47.
+- Baseline at 21:45:39: `~/.pi/agent/models.json` sha256 `1d0baebf…8dd8d`, `~/.pi-spore/settings.json` sha256
+  `6eeeaef1…31d4`. Byte copies kept, mode 0600, outside the repo, and deleted at the end.
+- Facts come from `GET /api/providers/probes/<id>`, `GET /api/providers/applies`, `GET /api/usage/routing`, `cmp`
+  and `sha256sum` against the baseline, and `pi` itself. No key, token, or header is in this doc.
+
+| # | Check | Result |
+| --- | --- | --- |
+| 1 | Homelab Maintainer checks Strata and writes the manifest | Pass |
+| 2 | Desktop probe passes; a wrong model id fails it | Pass |
+| 3 | Yes 1 adds the provider, with backups; Pi lists it, streams, and calls a tool | Pass on the second try. **Failed first**: the Pi check hung. Bug card 01M8Q7NMMXGW4807K0ZEXPDT91, fixed in PR #195 |
+| 4 | No yes 2; `settings.json` byte-identical | Pass |
+| 5 | Workers still route to Strata | Pass |
+| 6 | Rollback removes the provider; `models.json` byte-identical | Pass |
+| 7 | Strata never stopped or changed | Pass by start time and uptime. Strata's logs not read |
+
+### 1. Manifest
+
+- ~21:49 to 21:50. Homelab Maintainer ran the runbook prompt, read-only, from the Hermes container. Checks 1 to 8
+  passed: health 200, exact model id, stream (26 completion tokens), `add_numbers` call with a 2 and b 3 (109
+  tokens), a 196,529-token prompt (75% of 262,144), 1 of 1 slots, 41.8 tokens/s, separate reasoning, an image.
+  Check 9 (warm-up) not measured, so `warmupSeconds` is 0. Manifest `createdAt` 21:50:29.
+
+### 2. Probe
+
+- 21:55:36. Negative case: `providers/strata-manifest-test-badmodel.json`, a copy with model
+  `qwen3.8-flash-next-wrong-id`. Probe `01M8Q79KV8YA907EMEGH7E8JFZ`: health pass; models fail, "is not in the list
+  of 1 models". `propose_provider` refused, and nothing was filed on Home.
+- 22:30:11. Probe `01M8Q994CE4BKRCRSFJQ9Q1K5Z` (the second try): health pass, models pass, stream pass (2
+  characters of text, 27 output tokens, 1.86 s), tool pass (`add_numbers` with integer a and b, 4.84 s). The first
+  try's probe `01M8Q7AB6ZJW5N0Z6DZZG4WM72` at 21:55:55 also passed.
+
+### 3. Yes 1
+
+- 21:57:08. First try, apply `01M8Q7CCSEMDG36XDBHXE62N4J`. pi-spore wrote `models.json` and `pi --list-models`
+  passed. The JSON run of `pi` gave no output and timed out at 180 s. pi-spore restored `models.json`, byte-identical
+  to the baseline. Cause: `exec` left the child's stdin open, and `pi --mode json` waits on a non-TTY stdin. With
+  `</dev/null` the same command passed in 6 s. Bug card 01M8Q7NMMXGW4807K0ZEXPDT91; PR #195 closes stdin in `exec`.
+- 22:30:23. Second try, apply `01M8Q999DA35VV9CWT36RBYP8Y`, state `applied`: "Pi lists
+  strata-manifest-test/qwen3.8-flash-next-unsloth-ud-q4_k_xl, and a Pi run streamed text and called read".
+- Backups: `~/.pi-spore/providers/applies/01M8Q999DA35VV9CWT36RBYP8Y/before.json` and `after.json`, mode 0600.
+  `before.json` equals the baseline; `after.json` equals the new `models.json` (sha256 `3aceabe3…`). The only change
+  is one new provider, `strata-manifest-test`; every other provider is unchanged. Its `apiKey` is
+  `!cat '<pi-spore home>/providers/strata-manifest-test.key'`, `maxTokens` 1024, `contextWindow` 262144.
+- 22:30:49. By hand: `pi --offline --list-models strata-manifest-test` lists the model. A `pi --mode json --tools
+  read --model strata-manifest-test/…` run exited 0 in 4 s, with 11 text deltas and one `read` of a temp
+  `probe.txt` that ended without error. Its answer named the file's text.
+
+### 4. No yes 2
+
+- pi-spore filed approval `01M8Q99FA4B41SNQF3HXARJ6WK`, "Route spore/auto to strata-manifest-test/… as a local
+  target". The user declined it. The apply's `routedAt` stayed empty.
+- 22:30:36 and 22:33:44: `cmp ~/.pi-spore/settings.json` against the baseline: identical.
+
+### 5. Routing
+
+- 22:31:11. One small chat: `pi --no-session --model spore/auto -p "Reply with the single word OK."` answered `OK`.
+  `GET /api/usage/routing` (the Usage page) shows it: local, rung 1, `unraid-strata/qwen3.8-flash-next-unsloth-ud-q4_k_xl`,
+  the same target as the local route before the test (22:07:13).
+
+### 6. Rollback
+
+- 22:33:34. The user clicked Roll back in Settings, Providers. Apply state `rolled_back`: "`models.json` is back to
+  its bytes before the apply".
+- 22:33:44. `cmp ~/.pi/agent/models.json` against the baseline: identical (sha256 `1d0baebf…8dd8d`).
+  `pi --offline --list-models strata-manifest-test`: "No models matching".
+
+### 7. Strata
+
+- `GET /v1/status`: started 1795381993 (2026-11-22T21:13:13Z) at 21:49 (Homelab Maintainer), 22:01:55, and
+  22:33:44; uptime 693,363 s, then 694,121 s, then 696,032 s. Same start time, so no restart. `/health` still `loaded`
+  with the same model. Nothing in this run sent Strata anything but HTTP requests.
+
+### Follow-ups
+
+- Bug card 01M8Q7NMMXGW4807K0ZEXPDT91 (line 3): fixed by PR #195. The module tests use a fake `exec`, so they could
+  not see it.
+- Strata's logs were not read; only its start time and uptime. Reading them needs Homelab Maintainer.
+- Concurrency 1 proves one slot, not parallel requests. Warm-up was not measured.
+- The project artifacts `providers/strata-manifest-test.json` and `providers/strata-manifest-test-badmodel.json` stay
+  as the record. The apply rows and their backups stay in pi-spore's home.
