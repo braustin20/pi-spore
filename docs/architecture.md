@@ -2804,7 +2804,8 @@ open flags are not touched. The archive button shows on touch screens. Diffs are
     pi-spore.key         Hermes profile key (0600)
     mcp.token            MCP listener token (0600)
   providers/<name>.key   provider keys the user puts there by hand; Pi reads them with !cat (ADR 0204, ADR 0205)
-  providers/applies/<apply>/   (0700) models.json bytes before and after each provider apply (0600)
+  providers/applies/<apply>/   (0700) models.json and settings.json bytes before and after each provider apply
+                         and its route (0600)
 ```
 
 The server and agent stderr are not written to files.
