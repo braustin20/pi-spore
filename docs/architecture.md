@@ -2192,7 +2192,8 @@ the apply and its route back.
   two config files, the entry, the minimal jsonc insert, the redacted diff), `src/apply.ts` (the first approve:
   backup, write, Pi checks, restore), `src/route.ts` (the second approve: the router target and the
   `settings.json` change), `src/rollback.ts` (the way back), `src/server.ts` (the tables, the key file, the two
-  approval kinds, the routes), `src/web.tsx` (no page yet). Module
+  approval kinds, the routes), `src/web.tsx` with `src/approval-views.tsx` and `src/settings-section.tsx` (the
+  two Home views and the Settings section). Module
   options: `timeoutMs` (probe, 60 s), `agentDir` (default `PI_CODING_AGENT_DIR`, else `~/.pi/agent`), `pi`
   (`{ command, args }`, default `pi`), `piTimeoutMs` (each Pi check, 180 s).
 - **Checks, in order, stopping at the first failure.** Each records `{ name, ok, detail, startedAt, finishedAt }` from
@@ -2288,6 +2289,13 @@ the apply and its route back.
   A restore that throws is 500 `rollback_incomplete`: the message names what did go back and says to make the folder
   writable and roll it back again. State `rolled_back`, with a message and a time. A route approval still open for that apply then fails its approve with
   409 `apply_not_applied`. Every config write of this module, and the rollback, runs one at a time.
+- **Views.** Home shows a `provider-apply` approval with the provider, the model, the reason, the probe from
+  `GET /api/providers/probes/:id` (each check's name, pass or fail, detail, and start time), and the subject's diff.
+  A `provider-route` approval shows the target (model, thinking, context window, budget, concurrency, health URL), the
+  tier it adds, and the diff. Diff lines take the theme's `diff-add` and `diff-del` colours and wrap. Approve sends no
+  subject. Settings has a **Providers** section: every apply, newest first, with its state, message, time, and
+  whether it was routed. An `applied` or `failed` apply has **Roll back**, which asks with `useConfirm`, posts the
+  rollback, shows the answer or the error, and reloads the list. The views show only what the server sends.
 - Routes take the user token.
 
 | Route | Behaviour |
