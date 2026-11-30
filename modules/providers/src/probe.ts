@@ -2,8 +2,9 @@ import type { ProviderCheck, ProviderManifest } from "@pi-spore/shared";
 
 /** A generation only proves that streaming works, so it stays short. */
 const STREAM_MAX_TOKENS = 32;
-/** Enough room for one small tool call. */
-const TOOL_MAX_TOKENS = 64;
+/** Enough room for one tool call from a model that reasons first: a reasoning model spends a tight cap on thinking
+ * and stops with `finish_reason: length` before it emits the call. Matches check 4 of the runbook. */
+const TOOL_MAX_TOKENS = 1024;
 const TOOL_NAME = "add_numbers";
 const TOOL_PROMPT = "Use the add_numbers tool to add 2 and 3. Do not answer in words.";
 

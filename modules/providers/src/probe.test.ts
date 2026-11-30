@@ -528,7 +528,7 @@ describe("provider probe", () => {
     expect(tool).toMatchObject({
       model: MODEL,
       messages: [{ role: "user", content: expect.stringContaining("add_numbers") }],
-      max_tokens: 64,
+      max_tokens: 1024,
       tool_choice: "required",
       tools: [
         { type: "function", function: { name: "add_numbers", parameters: ADD_NUMBERS_SCHEMA } },
@@ -560,7 +560,7 @@ describe("provider probe", () => {
     expect(tool).toMatchObject({
       model: MODEL,
       input: expect.stringContaining("add_numbers"),
-      max_output_tokens: 64,
+      max_output_tokens: 1024,
       tool_choice: "required",
       tools: [{ type: "function", name: "add_numbers", parameters: ADD_NUMBERS_SCHEMA }],
     });
