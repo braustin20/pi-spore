@@ -1,0 +1,64 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "dist",
+    "types": ["node"],
+    "lib": ["es2024", "dom", "dom.iterable"],
+    "jsx": "react-jsx"
+  },
+  "include": ["src"],
+  "references": [
+    {
+      "path": "../../packages/module-api"
+    },
+    {
+      "path": "../../packages/ui"
+    },
+    {
+      "path": "../../packages/shared"
+    },
+    {
+      "path": "../artifacts"
+    },
+    {
+      "path": "../projects"
+    },
+    {
+      "path": "../workspaces"
+    },
+    {
+      "path": "../vcs-git"
+    },
+    {
+      "path": "../vcs-folder"
+    },
+    {
+      "path": "../attention"
+    },
+    {
+      "path": "../bridge"
+    },
+    {
+      "path": "../agents"
+    },
+    {
+      "path": "../actions"
+    },
+    {
+      "path": "../kanban"
+    },
+    {
+      "path": "../pipelines"
+    },
+    {
+      "path": "../runs"
+    },
+    {
+      "path": "../../pi-extensions/router"
+    },
+    {
+      "path": "../../packages/server-core"
+    }
+  ]
+}
