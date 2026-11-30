@@ -9,7 +9,7 @@ function run(
   options: ExecOptions,
 ): Promise<ExecResult<string | Buffer>> {
   return new Promise((resolve, reject) => {
-    execFile(
+    const child = execFile(
       command,
       [...args],
       {
@@ -31,6 +31,8 @@ function run(
         reject(new Error(`Cannot run ${command}: ${error.message}`, { cause: error }));
       },
     );
+    // Callers never send stdin; a program reading a non-TTY stdin (`pi --mode json`) waits forever on it.
+    child.stdin?.end();
   });
 }
 
