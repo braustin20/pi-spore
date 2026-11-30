@@ -2274,9 +2274,10 @@ the apply and its route back.
   every other byte stays. The record comes first, so a `settings.json` that holds the routed change is always a route
   the row knows about. A write that fails after the record answers 500 `route_write_failed`, with the record taken
   back, or 500 `route_record_left` when the record cannot be taken back either; the latter is recovered by approving
-  again, which writes the file, or by rolling the apply back, which undoes the route. A file that names no `router.localTargets` gets
-  the router's default list plus the new target, so Strata stays; a file that names some gets the new target appended. No file becomes a new 2-space JSON file, a new file is
-  0600, and a linked `settings.json` keeps its link. A decline changes nothing.
+  again, which writes the file, or by rolling the apply back, which undoes the route. A file that names no
+  `router.localTargets` gets the router's default list plus the new target, so Strata stays; a file that names some gets
+  the new target appended. No file becomes a new 2-space JSON file, a new file is 0600, and a linked `settings.json`
+  keeps its link. A decline changes nothing.
 - **Rollback.** `POST /api/providers/applies/:id/rollback` is a user action: no bridge route and no tool (ADR 0205,
   decision 9). It takes an `applied` or `failed` apply, because a `failed` one still has its backups; any other state
   is 409 `apply_not_rollbackable`, naming the state. It first checks that each file the apply and its route wrote
