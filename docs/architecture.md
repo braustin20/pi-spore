@@ -2163,7 +2163,8 @@ Tests use the fake Hermes; they are not live proof (card Hermes 2.3).
 ### Provider manifest (ADR 0204)
 
 A provider manifest hands a ready inference service from the server side (Unraid) to the desktop. It is a JSON file
-in the project artifacts, `providers/<id>.json`. Today the user relays it by hand (card Hermes 3.3).
+in the project artifacts, `providers/<id>.json`. Today the user relays it by hand: Homelab Maintainer checks the
+service and writes it with [the runbook's prompt](hermes/provider-manifest.md) (card Hermes 3.3).
 
 - **Schema.** `ProviderManifest` and `parseProviderManifest` in `packages/shared/src/provider-manifest.ts`, version 1:
   `id`, `createdAt`, `createdBy`, `supersedes?`, `endpoint`, `api` (`openai-completions` or `openai-responses`),
@@ -2201,7 +2202,7 @@ the apply and its route back.
   - `health`: `GET health.url` answers 2xx. No key is sent: one gateway answers health for every provider.
   - `models`: `GET <endpoint>/models` holds `model` in its list. The detail names the model and the list size.
   - `stream`: one small generation with the first `tested.prompts` entry, asking for the stream and its usage. Pass
-    needs non-empty streamed text and an output token count within 1 to 32. A body that is not an event stream, text
+    needs non-empty streamed text and an output token count within 1 to 1024. A body that is not an event stream, text
     with no count, and a count the request could not have spent all fail.
   - `tool`: one request for `add_numbers({ a: integer, b: integer })` with `tool_choice: "required"`. Pass needs a
     call for that tool whose JSON arguments hold integer `a` and `b`. Prose, no call, a call for another tool, broken

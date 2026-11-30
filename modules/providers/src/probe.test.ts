@@ -358,7 +358,7 @@ describe("provider probe", () => {
   });
 
   it("fails the stream check when the reported token count is more than the request allowed", async () => {
-    fake.options.outputTokens = 4_000; // more than the 32 tokens the probe asked for
+    fake.options.outputTokens = 4_000; // more than the 1024 tokens the probe asked for
     const path = await saveManifest(manifest(), "providers/o.json");
 
     const { probe: got } = await runProbe(path);
@@ -513,7 +513,7 @@ describe("provider probe", () => {
       messages: [{ role: "user", content: PROMPT }],
       stream: true,
       stream_options: { include_usage: true },
-      max_tokens: 32,
+      max_tokens: 1024,
     });
 
     expect(Object.keys(tool).sort()).toEqual([
@@ -528,7 +528,7 @@ describe("provider probe", () => {
     expect(tool).toMatchObject({
       model: MODEL,
       messages: [{ role: "user", content: expect.stringContaining("add_numbers") }],
-      max_tokens: 64,
+      max_tokens: 1024,
       tool_choice: "required",
       tools: [
         { type: "function", function: { name: "add_numbers", parameters: ADD_NUMBERS_SCHEMA } },
@@ -546,7 +546,7 @@ describe("provider probe", () => {
       model: MODEL,
       input: PROMPT,
       stream: true,
-      max_output_tokens: 32,
+      max_output_tokens: 1024,
     });
 
     expect(Object.keys(tool).sort()).toEqual([
@@ -560,7 +560,7 @@ describe("provider probe", () => {
     expect(tool).toMatchObject({
       model: MODEL,
       input: expect.stringContaining("add_numbers"),
-      max_output_tokens: 64,
+      max_output_tokens: 1024,
       tool_choice: "required",
       tools: [{ type: "function", name: "add_numbers", parameters: ADD_NUMBERS_SCHEMA }],
     });
