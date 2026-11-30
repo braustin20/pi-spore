@@ -257,6 +257,9 @@ these docs is applied by pi-spore.
 - [network-rule.md](hermes/pi-spore-profile/network-rule.md): the desktop firewall rule that lets only
   `hermes-docker` reach the MCP port (ADR 0203), the Tailscale grant that is not applied, its deny tests, and no Funnel
   and no Serve.
+- [provider-manifest.md](hermes/provider-manifest.md): the runbook and the prompt for Homelab Maintainer to check a
+  running inference service read-only and write a provider manifest, which the user relays to pi-spore by hand. With a
+  sample manifest the shared tests check. (card Hermes 3.3, ADR 0204, ADR 0205)
 
 ## Spikes
 

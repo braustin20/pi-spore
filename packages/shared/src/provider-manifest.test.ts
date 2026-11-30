@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import runbook from "../../../docs/hermes/provider-manifest.md?raw";
 import { parseProviderManifest } from "./provider-manifest.js";
 
 const sample = {
@@ -47,6 +48,13 @@ function errorOf(value: unknown): string {
 }
 
 describe("parseProviderManifest", () => {
+  it("accepts the sample manifest of the server-side runbook (card Hermes 3.3)", () => {
+    const block = /<!-- provider-manifest-sample -->\n```json\n([\s\S]*?)\n```/.exec(runbook)?.[1];
+    expect(block, "the runbook has no provider-manifest-sample block").toBeDefined();
+    const docSample: unknown = JSON.parse(block ?? "");
+    expect(parseProviderManifest(docSample)).toEqual(docSample);
+  });
+
   it("accepts the sample and returns it unchanged", () => {
     expect(parseProviderManifest(manifest())).toEqual(sample);
   });

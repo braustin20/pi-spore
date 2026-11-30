@@ -2163,7 +2163,8 @@ Tests use the fake Hermes; they are not live proof (card Hermes 2.3).
 ### Provider manifest (ADR 0204)
 
 A provider manifest hands a ready inference service from the server side (Unraid) to the desktop. It is a JSON file
-in the project artifacts, `providers/<id>.json`. Today the user relays it by hand (card Hermes 3.3).
+in the project artifacts, `providers/<id>.json`. Today the user relays it by hand: Homelab Maintainer checks the
+service and writes it with [the runbook's prompt](hermes/provider-manifest.md) (card Hermes 3.3).
 
 - **Schema.** `ProviderManifest` and `parseProviderManifest` in `packages/shared/src/provider-manifest.ts`, version 1:
   `id`, `createdAt`, `createdBy`, `supersedes?`, `endpoint`, `api` (`openai-completions` or `openai-responses`),
