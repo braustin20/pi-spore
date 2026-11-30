@@ -47,7 +47,8 @@
    project file any agent can rewrite between the two yeses must not decide what gets routed. If the file has no
    `localTargets`, the new list is the default list plus the new target, so Strata stays, and a model already on that
    effective list is refused, since the router would use the first target for it and ignore the new one. `settings.json`
-   is backed up first. Yes 1 never changes routing.
+   is backed up first, and the route is recorded on the apply row before that file is written, so a file holding a
+   routed change is always one the rollback of decision 8 knows how to undo. Yes 1 never changes routing.
 8. **Backups and rollback.** Each apply keeps the bytes of each file before and after its write, under
    `~/.pi-spore/providers/applies/<applyId>/`, mode 0600. Rollback, a user action, restores the "before" bytes. It
    refuses, naming the file, if the file changed since the apply wrote it, so it never undoes other edits. A file that

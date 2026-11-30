@@ -2269,18 +2269,20 @@ the apply and its route back.
   Only this approve touches `settings.json`: a changed subject is 422 `approval_subject_changed`, an apply that is no
   longer `applied` (rolled back, restored, or routed aside) is 409 `apply_not_applied`, and a file whose sha256 is not
   `baseSha256` is 409 `provider_config_changed` with the approval still open. It then keeps the before bytes (or
-  `settings-before.absent`) and the after bytes in the same `applies/<applyId>/` folder, writes the new text through a
-  `jsonc-parser` insert so every other byte stays, and records the route on the apply row (`routedAt`, and the file in
-  its list). If the row cannot be stored and the file cannot be put back either, the answer is 500
-  `route_restore_failed`, which says what `settings.json` still holds. A file that names no `router.localTargets` gets
+  `settings-before.absent`) and the after bytes in the same `applies/<applyId>/` folder, records the route on the apply
+  row (`routedAt`, and the file in its list), and only then writes the new text through a `jsonc-parser` insert so
+  every other byte stays. The record comes first, so a `settings.json` that holds the routed change is always a route
+  the row knows about. A write that fails after the record answers 500 `route_write_failed`, with the record taken
+  back, or 500 `route_record_left` when the record cannot be taken back either; the latter is recovered by approving
+  again, which writes the file, or by rolling the apply back, which undoes the route. A file that names no `router.localTargets` gets
   the router's default list plus the new target, so Strata stays; a file that names some gets the new target appended. No file becomes a new 2-space JSON file, a new file is
   0600, and a linked `settings.json` keeps its link. A decline changes nothing.
 - **Rollback.** `POST /api/providers/applies/:id/rollback` is a user action: no bridge route and no tool (ADR 0205,
   decision 9). It takes an `applied` or `failed` apply, because a `failed` one still has its backups; any other state
   is 409 `apply_not_rollbackable`, naming the state. It first checks that each file the apply and its route wrote
   still holds the after bytes; one that differs is 409 `provider_file_changed`, naming that file, and nothing is
-  restored. A file that already holds its before bytes was restored by an earlier pass, so a rollback that stopped
-  halfway can finish. Then each file goes back to its before bytes with `writeAtomic` and its current mode, or is
+  restored. A file that already holds its before bytes was restored by an earlier pass, or its route was recorded and
+  never written, so a rollback that stopped halfway can finish. Then each file goes back to its before bytes with `writeAtomic` and its current mode, or is
   deleted when it did not exist, `settings.json` first so routing stops before the provider registration goes away.
   A restore that throws is 500 `rollback_incomplete`: the message names what did go back and says to make the folder
   writable and roll it back again. State `rolled_back`, with a message and a time. A route approval still open for that apply then fails its approve with

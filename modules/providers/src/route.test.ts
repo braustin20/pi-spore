@@ -312,6 +312,21 @@ const routeSubjectOf = (approval: Approval) => approval.subject as ProviderRoute
 const rollback = (id: string) =>
   server.request("POST", `/api/providers/applies/${id}/rollback`, {});
 
+/**
+ * The name pi-spore writes `settings.json` through. A folder there lets every other step run and stops the write
+ * itself, so a test can cover a write that fails after the store already took the route.
+ */
+const writeBlock = () => join(server.paths.root, `.settings.json.pi-spore-${process.pid}.tmp`);
+const blockSettingsWrite = () => mkdirSync(writeBlock());
+const unblockSettingsWrite = () => rmSync(writeBlock(), { recursive: true, force: true });
+
+/** A store that takes the route record and refuses to take it back. */
+const refuseUnrecord = () =>
+  server.store.run(
+    `CREATE TRIGGER no_unrecord BEFORE UPDATE ON providers_applies
+     WHEN NEW.routed_at IS NULL BEGIN SELECT RAISE(ABORT, 'the store is closed'); END`,
+  );
+
 /** Every file under a folder, as text. */
 function filesUnder(dir: string): string[] {
   if (!existsSync(dir)) return [];
@@ -661,7 +676,7 @@ describe("provider route approve (FAKE pi)", () => {
     expect(apply.files).toHaveLength(1);
   });
 
-  it("restores settings.json and keeps the approval open when the route cannot be recorded", async () => {
+  it("leaves settings.json alone and keeps the approval open when the route cannot be recorded", async () => {
     const settings = OWN_SETTINGS();
     writeFileSync(settingsPath, settings, { mode: 0o644 });
     await approved(await proposed());
@@ -676,6 +691,76 @@ describe("provider route approve (FAKE pi)", () => {
 
     expect(readFileSync(settingsPath, "utf8")).toBe(settings);
     expect((await routeApproval()).state).toBe("open");
+  });
+
+  it("keeps no route record when settings.json cannot be written, and a second approve writes it", async () => {
+    const settings = OWN_SETTINGS();
+    writeFileSync(settingsPath, settings, { mode: 0o644 });
+    await approved(await proposed());
+    const route = await routeApproval();
+    blockSettingsWrite();
+
+    const failed = await errorOf(await approve(route.id), 500);
+
+    expect(failed.code).toBe("route_write_failed");
+    expect(failed.message).toContain(settingsPath);
+    expect(readFileSync(settingsPath, "utf8")).toBe(settings);
+    expect((await routeApproval()).state).toBe("open");
+    const stopped = await applyOf();
+    expect(stopped.files).toHaveLength(1);
+    expect(stopped.routedAt).toBeUndefined();
+
+    unblockSettingsWrite();
+    await approved(route.id);
+
+    expectInserts(settings, readFileSync(settingsPath, "utf8"));
+    const routed = await applyOf();
+    expect(routed.files).toHaveLength(2);
+    expect(routed.routedAt).toBeDefined();
+  });
+
+  it("tells how to recover when settings.json cannot be written and the record cannot be removed", async () => {
+    const settings = OWN_SETTINGS();
+    writeFileSync(settingsPath, settings, { mode: 0o644 });
+    await approved(await proposed());
+    const route = await routeApproval();
+    refuseUnrecord();
+    blockSettingsWrite();
+
+    const failed = await errorOf(await approve(route.id), 500);
+
+    expect(failed.code).toBe("route_record_left");
+    expect(failed.message).toContain(settingsPath);
+    expect(failed.message).toContain("approve again");
+    expect(failed.message).toContain("roll the apply back");
+    expect(readFileSync(settingsPath, "utf8")).toBe(settings);
+    expect((await routeApproval()).state).toBe("open");
+
+    // Both ways the message offers work: the next approve writes the file, and it records the route once.
+    unblockSettingsWrite();
+    await approved(route.id);
+
+    expectInserts(settings, readFileSync(settingsPath, "utf8"));
+    const apply = await applyOf();
+    expect(apply.files.filter((entry) => entry.path === settingsPath)).toHaveLength(1);
+    expect(apply.routedAt).toBeDefined();
+  });
+
+  it("rolls back a route whose record survived a failed settings write", async () => {
+    await approved(await proposed());
+    const route = await routeApproval();
+    refuseUnrecord();
+    blockSettingsWrite();
+
+    expect((await approve(route.id)).status).toBe(500);
+
+    unblockSettingsWrite();
+    const rolled = await json<{ apply: ProviderApply }>(await rollback((await applyOf()).id));
+
+    // The record is what lets the rollback finish the job: no routed settings.json is left unaccounted for.
+    expect(rolled.apply.state).toBe("rolled_back");
+    expect(existsSync(settingsPath)).toBe(false);
+    expect(readFileSync(modelsPath, "utf8")).toBe(OTHER_MODELS);
   });
 
   it("keeps settings.json a link, on the route and on the rollback", async () => {

@@ -1,4 +1,4 @@
-import { chmod, mkdir, realpath, stat, unlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, realpath, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { ApiError } from "@pi-spore/module-api";
@@ -187,14 +187,17 @@ export interface RouteOptions {
   appliesDir: string;
   /** The state of the apply this route belongs to. */
   applyState(applyId: string): ProviderApplyState;
-  /** Records the routed `settings.json`, with the time, on the apply row. */
+  /** Records the routed `settings.json`, with the time, on the apply row, ahead of the write. */
   routed(file: ProviderApplyFile): void;
+  /** Takes the route record back, when the write of `settings.json` did not happen. */
+  unrouted(applyId: string): void;
 }
 
 /**
  * The `provider-route` approve (ADR 0205, decisions 7 and 9), the user's second yes. It refuses a changed subject, an
  * apply that is no longer `applied`, and a `settings.json` that changed since the change was built. Then it backs the
- * file up, writes it, and records the route on the apply row. A throw leaves the approval open.
+ * file up, records the route, and writes the file, in that order: the row knows about a routed file before it is on
+ * disk. A throw leaves the approval open.
  */
 export async function routeProvider(
   options: RouteOptions,
@@ -238,30 +241,35 @@ export async function routeProvider(
   if (file.bytes === null)
     await writeFile(join(backupDir, ROUTE_BACKUP.absent), "", { mode: 0o600 });
   else await writeFile(join(backupDir, ROUTE_BACKUP.before), file.bytes, { mode: 0o600 });
-  await writeAtomic(target, after, mode);
+  await writeFile(join(backupDir, ROUTE_BACKUP.after), after, { mode: 0o600 });
+  // The record comes before the write, so a `settings.json` that holds the routed change is always a route the apply
+  // row knows about (ADR 0205, decision 8). A rollback can undo it and a second approve can finish it, whichever of
+  // the two steps fails.
+  options.routed({
+    path: subject.path,
+    existed,
+    backupDir,
+    beforeName: existed ? ROUTE_BACKUP.before : ROUTE_BACKUP.absent,
+    afterName: ROUTE_BACKUP.after,
+  });
   try {
-    await writeFile(join(backupDir, ROUTE_BACKUP.after), after, { mode: 0o600 });
-    options.routed({
-      path: subject.path,
-      existed,
-      backupDir,
-      beforeName: existed ? ROUTE_BACKUP.before : ROUTE_BACKUP.absent,
-      afterName: ROUTE_BACKUP.after,
-    });
+    await writeAtomic(target, after, mode);
   } catch (error) {
-    // A route the store does not know about must not stay on disk: the approval stays open, and the file goes back.
+    // Nothing of the change is on disk, so there is nothing to put back: only the record has to go.
     try {
-      if (file.bytes === null) await unlink(target);
-      else await writeAtomic(target, file.bytes, mode);
+      options.unrouted(subject.applyId);
     } catch (back) {
-      // The record and the way back both failed: name both, and leave no doubt about what the file holds.
       throw new ApiError(
         500,
-        "route_restore_failed",
-        `${target} still holds the routed change: the route was not recorded, and putting the file back failed too${errnoOf(back) || errnoOf(error)}. Fix that, then approve again or roll the apply back`,
+        "route_record_left",
+        `pi-spore could not write ${target}${errnoOf(error)} and could not take the route record back${errnoOf(back)}. The route is recorded and ${target} does not hold it: approve again to write it, or roll the apply back to undo it`,
       );
     }
-    throw error;
+    throw new ApiError(
+      500,
+      "route_write_failed",
+      `pi-spore could not write ${target}${errnoOf(error)}, so the route was not applied and its record is gone: fix that and approve again`,
+    );
   }
   const { contextWindow, concurrency } = subject.target;
   return `Routed spore/auto to ${subject.target.model} as a local target: a ${contextWindow} token context window and ${concurrency} ${concurrency === 1 ? "session" : "sessions"} at once (apply ${subject.applyId}).`;

@@ -494,11 +494,20 @@ export function createProvidersModule(options: ProvidersModuleOptions = {}): Ser
                 applyState: applyStateOf,
                 routed: (file) => {
                   const { files } = findApply(subject.applyId);
+                  // A second approve of the same route replaces its entry rather than listing the file twice.
                   host.store.run(
                     "UPDATE providers_applies SET files = ?, routed_at = ? WHERE id = ?",
-                    JSON.stringify([...files, file]),
+                    JSON.stringify([...files.filter((entry) => entry.path !== file.path), file]),
                     host.now(),
                     subject.applyId,
+                  );
+                },
+                unrouted: (applyId) => {
+                  const { files } = findApply(applyId);
+                  host.store.run(
+                    "UPDATE providers_applies SET files = ?, routed_at = NULL WHERE id = ?",
+                    JSON.stringify(files.filter((entry) => entry.path !== settingsPath)),
+                    applyId,
                   );
                 },
               },
