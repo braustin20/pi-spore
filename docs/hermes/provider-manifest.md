@@ -3,9 +3,8 @@
 Card Hermes 3.3. [ADR 0204](../decisions/0204-provider-manifest.md) (the manifest) and
 [ADR 0205](../decisions/0205-provider-apply-and-rollback.md) (the desktop probe and apply).
 
-**Status, 2026-11-30: tried on Strata. Every check passes with the 1024-token caps.** The manifest itself is
-written in card Hermes 3.4, after this change is merged, because the desktop probe needs the new caps. See
-[Tries](#tries).
+**Status, 2026-11-30: tried on Strata. Every check passes with the 1024-token caps.** Card Hermes 3.4 used it to
+write a manifest and ran it through the desktop probe, apply, and rollback. See [Tries](#tries).
 
 Homelab Maintainer checks one inference service that already runs on Unraid. It writes a provider manifest, version
 1. The user relays the manifest to pi-spore by hand. pi-spore probes the service again from the desktop, and the user
@@ -226,3 +225,4 @@ One row per try with Homelab Maintainer. Write what was missing if it did not wo
 | 2026-11-30 | Strata, `qwen3.8-flash-next-unsloth-ud-q4_k_xl` | Checks 1 to 3 passed. Check 4 failed. No manifest. Read-only; no key printed; no service or profile changed. | Check 4 answered 200 but used all 64 tokens (`finish_reason: length`) with no tool call. Check 3 showed separate reasoning, so the model likely spent the 64 tokens on reasoning. This does not prove Strata cannot call tools. The desktop probe had the same 64-token cap. Both caps are now 1024 tokens. Checks 5 to 9 not run. |
 | 2026-11-30 | Strata, `qwen3.8-flash-next-unsloth-ud-q4_k_xl` | Checks 1 to 5, 7, and 8 passed. Check 6 failed. Check 9 not measured. No manifest. Read-only; no key printed; no service or profile changed. | Tool check passed with the 1024 cap: 117 tokens, `add_numbers` with a 2 and b 3. Check 6 (one copy of check 3, one slot) used all 32 tokens on reasoning with no text. Check 3 had passed with 26 tokens, so the 32 cap passes only by luck. The stream caps in the prompt and the desktop probe are now 1024 tokens. |
 | 2026-11-30 | Strata, `qwen3.8-flash-next-unsloth-ud-q4_k_xl` | Checks 3 and 6 again, with the 1024 caps: both passed. Check 3: 23 completion tokens. Check 6: 1 of 1 slots, 36 completion tokens (above the old 32 cap). No reasoning override. Checks-only run, so no manifest. | Concurrency 1 proves one slot, not parallel requests. Check 9 not measured; the manifest uses `warmupSeconds: 0` and says so in `notes`. |
+| 2026-11-30 | Strata, `qwen3.8-flash-next-unsloth-ud-q4_k_xl` | Checks 1 to 8 passed. Check 9 not measured. Manifest `strata-manifest-test` written; card Hermes 3.4 probed, applied, and rolled it back. Read-only; no key printed; no service or profile changed. | Context 196,529-token prompt passed. Images true. `maxOutput` 1024 is a client cap. See [Phase 3](../spikes/hermes-acceptance.md#phase-3-the-provider-flow-on-the-real-machines-card-hermes-34). |

@@ -272,7 +272,7 @@ these docs is applied by pi-spore.
   finding. (ADR 0202)
 - [hermes-acceptance.md](spikes/hermes-acceptance.md): live acceptance against the real profile `pi-spore`,
   with screenshots in `spikes/hermes-acceptance/`. Phase 1 is handoffs in both directions (card Hermes 1.5). Phase 2
-  is the Hermes chat page (card Hermes 2.3).
+  is the Hermes chat page (card Hermes 2.3). Phase 3 is the provider flow on Strata, a dry run (card Hermes 3.4).
 - [pi-lens-value.md](spikes/pi-lens-value.md): is pi-lens worth its memory cost for pi-spore agents? (ADR 0025)
 - [q1-rpc-agents.md](spikes/q1-rpc-agents.md): does `pi --mode rpc` load the whole Pi setup, do dialogs reach the
   client, and how much memory does an agent use? (ADR 0002)
