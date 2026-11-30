@@ -763,6 +763,33 @@ describe("provider route approve (FAKE pi)", () => {
     expect(readFileSync(modelsPath, "utf8")).toBe(OTHER_MODELS);
   });
 
+  it("rolls back the user's own settings.json a failed route write left alone", async () => {
+    const settings = OWN_SETTINGS();
+    writeFileSync(settingsPath, settings, { mode: 0o644 });
+    const modelsBefore = readFileSync(modelsPath);
+    await approved(await proposed());
+    const route = await routeApproval();
+    // The same broken approve as the row above, on a settings.json the user already had: the record stays and the
+    // file holds the bytes from before the route.
+    refuseUnrecord();
+    blockSettingsWrite();
+
+    const failed = await errorOf(await approve(route.id), 500);
+
+    expect(failed.code).toBe("route_record_left");
+
+    unblockSettingsWrite();
+    // The other way the 500 offers. The file was never written, so the rollback takes models.json back and keeps
+    // every byte the user had, rather than blaming the record for a file pi-spore never touched.
+    const rolled = await json<{ apply: ProviderApply }>(await rollback((await applyOf()).id));
+
+    expect(rolled.apply.state).toBe("rolled_back");
+    expect(rolled.apply.message).toContain(`${settingsPath} is already back`);
+    expect(readFileSync(settingsPath, "utf8")).toBe(settings);
+    expect(readFileSync(modelsPath).equals(modelsBefore)).toBe(true);
+    expect((await routeApproval()).state).toBe("open");
+  });
+
   it("keeps settings.json a link, on the route and on the rollback", async () => {
     const dotfiles = join(scratch, "dotfiles");
     mkdirSync(dotfiles);
