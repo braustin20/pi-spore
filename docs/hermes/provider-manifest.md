@@ -108,9 +108,10 @@ Checks. Run them in order. Record pass or fail, and the numbers.
 3. One streaming generation. It must stream text, and its usage must report 1 to 32 completion tokens:
    curl -sS -N "$BASE/chat/completions" -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' \
      -d "{\"model\":\"$MODEL\",\"messages\":[{\"role\":\"user\",\"content\":\"Say OK.\"}],\"stream\":true,\"stream_options\":{\"include_usage\":true},\"max_tokens\":32}"
-4. One tool call. It must return a call to add_numbers with integer a and b:
+4. One tool call. It must return a call to add_numbers with integer a and b. The cap is 1024 tokens, so a model
+   that reasons first still has room for the call:
    curl -sS "$BASE/chat/completions" -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' \
-     -d "{\"model\":\"$MODEL\",\"messages\":[{\"role\":\"user\",\"content\":\"Use the add_numbers tool to add 2 and 3. Do not answer in words.\"}],\"max_tokens\":64,\"tool_choice\":\"required\",\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"add_numbers\",\"description\":\"Add two integers\",\"parameters\":{\"type\":\"object\",\"properties\":{\"a\":{\"type\":\"integer\"},\"b\":{\"type\":\"integer\"}},\"required\":[\"a\",\"b\"],\"additionalProperties\":false}}}]}"
+     -d "{\"model\":\"$MODEL\",\"messages\":[{\"role\":\"user\",\"content\":\"Use the add_numbers tool to add 2 and 3. Do not answer in words.\"}],\"max_tokens\":1024,\"tool_choice\":\"required\",\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"add_numbers\",\"description\":\"Add two integers\",\"parameters\":{\"type\":\"object\",\"properties\":{\"a\":{\"type\":\"integer\"},\"b\":{\"type\":\"integer\"}},\"required\":[\"a\",\"b\"],\"additionalProperties\":false}}}]}"
 5. Context. Read the context one request gets from the service config (llama.cpp: --ctx-size divided by
    --parallel). Then send one request whose prompt is about 75% of it, and record usage.prompt_tokens. If you
    cannot run it, say so; the number then comes from the config only.
@@ -219,4 +220,4 @@ One row per try with Homelab Maintainer. Write what was missing if it did not wo
 
 | Date | Service and model | Result | Missing or changed |
 | --- | --- | --- | --- |
-| 2026-11-30 | Strata, `qwen3.8-flash-next-unsloth-ud-q4_k_xl` | Checks 1 to 3 passed. Check 4 failed. No manifest. Read-only; no key printed; no service or profile changed. | Check 4 answered 200 but used all 64 tokens (`finish_reason: length`) with no tool call. Check 3 showed separate reasoning, so the model likely spent the 64 tokens on reasoning. This does not prove Strata cannot call tools. The desktop probe has the same 64-token cap (`TOOL_MAX_TOKENS` in `modules/providers/src/probe.ts`), so it would fail there too. Checks 5 to 9 not run. |
+| 2026-11-30 | Strata, `qwen3.8-flash-next-unsloth-ud-q4_k_xl` | Checks 1 to 3 passed. Check 4 failed. No manifest. Read-only; no key printed; no service or profile changed. | Check 4 answered 200 but used all 64 tokens (`finish_reason: length`) with no tool call. Check 3 showed separate reasoning, so the model likely spent the 64 tokens on reasoning. This does not prove Strata cannot call tools. The desktop probe had the same 64-token cap. Both caps are now 1024 tokens. Checks 5 to 9 not run. |
