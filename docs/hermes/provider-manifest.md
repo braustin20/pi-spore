@@ -105,9 +105,10 @@ Checks. Run them in order. Record pass or fail, and the numbers.
    curl -sS -o /dev/null -w '%{http_code}\n' "$HEALTH"
 2. Model list. Copy the exact served id, character for character:
    curl -sS "$BASE/models" -H "Authorization: Bearer $KEY" | jq -r '.data[].id'
-3. One streaming generation. It must stream text, and its usage must report 1 to 32 completion tokens:
+3. One streaming generation. It must stream text, and its usage must report 1 to 1024 completion tokens. The cap is
+   1024, so a model that reasons first still has room for text:
    curl -sS -N "$BASE/chat/completions" -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' \
-     -d "{\"model\":\"$MODEL\",\"messages\":[{\"role\":\"user\",\"content\":\"Say OK.\"}],\"stream\":true,\"stream_options\":{\"include_usage\":true},\"max_tokens\":32}"
+     -d "{\"model\":\"$MODEL\",\"messages\":[{\"role\":\"user\",\"content\":\"Say OK.\"}],\"stream\":true,\"stream_options\":{\"include_usage\":true},\"max_tokens\":1024}"
 4. One tool call. It must return a call to add_numbers with integer a and b. The cap is 1024 tokens, so a model
    that reasons first still has room for the call:
    curl -sS "$BASE/chat/completions" -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' \
@@ -221,3 +222,4 @@ One row per try with Homelab Maintainer. Write what was missing if it did not wo
 | Date | Service and model | Result | Missing or changed |
 | --- | --- | --- | --- |
 | 2026-11-30 | Strata, `qwen3.8-flash-next-unsloth-ud-q4_k_xl` | Checks 1 to 3 passed. Check 4 failed. No manifest. Read-only; no key printed; no service or profile changed. | Check 4 answered 200 but used all 64 tokens (`finish_reason: length`) with no tool call. Check 3 showed separate reasoning, so the model likely spent the 64 tokens on reasoning. This does not prove Strata cannot call tools. The desktop probe had the same 64-token cap. Both caps are now 1024 tokens. Checks 5 to 9 not run. |
+| 2026-11-30 | Strata, `qwen3.8-flash-next-unsloth-ud-q4_k_xl` | Checks 1 to 5, 7, and 8 passed. Check 6 failed. Check 9 not measured. No manifest. Read-only; no key printed; no service or profile changed. | Tool check passed with the 1024 cap: 117 tokens, `add_numbers` with a 2 and b 3. Check 6 (one copy of check 3, one slot) used all 32 tokens on reasoning with no text. Check 3 had passed with 26 tokens, so the 32 cap passes only by luck. The stream caps in the prompt and the desktop probe are now 1024 tokens. |

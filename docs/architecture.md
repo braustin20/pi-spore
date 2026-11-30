@@ -2202,7 +2202,7 @@ the apply and its route back.
   - `health`: `GET health.url` answers 2xx. No key is sent: one gateway answers health for every provider.
   - `models`: `GET <endpoint>/models` holds `model` in its list. The detail names the model and the list size.
   - `stream`: one small generation with the first `tested.prompts` entry, asking for the stream and its usage. Pass
-    needs non-empty streamed text and an output token count within 1 to 32. A body that is not an event stream, text
+    needs non-empty streamed text and an output token count within 1 to 1024. A body that is not an event stream, text
     with no count, and a count the request could not have spent all fail.
   - `tool`: one request for `add_numbers({ a: integer, b: integer })` with `tool_choice: "required"`. Pass needs a
     call for that tool whose JSON arguments hold integer `a` and `b`. Prose, no call, a call for another tool, broken
