@@ -707,6 +707,11 @@ describe("Hermes approvals and clarify questions go to the user on Home", () => 
     (await json<Inbox>(await h.server.request("GET", "/api/attention/inbox"))).items.filter(
       (item) => item.kind === "notice" && item.source === "hermes",
     );
+  /** The same notices with their types narrowed, so a test can read title and detail. */
+  const homeNotices = async (h: Harness) =>
+    (await inboxNotices(h)).flatMap((item) =>
+      item.kind === "notice" ? [{ title: item.title, detail: item.detail }] : [],
+    );
   const answer = (h: Harness, id: string, promptId: string, body: unknown) =>
     h.server.request("POST", `/api/hermes/handoffs/${id}/controls/${promptId}`, body);
   const control = async (h: Harness, id: string, promptId: string) => {
@@ -785,6 +790,54 @@ describe("Hermes approvals and clarify questions go to the user on Home", () => 
     expect(late.status).toBe(409);
     expect((await control(h, run.id, "prompt-4"))?.state).toBe("expired");
     expect(posts(h, "/approval")).toHaveLength(1);
+  });
+
+  it("waits 90 s for a clarify question and still 300 s for an approval of the same run", async () => {
+    const setup = await start();
+    const { h } = setup;
+    const run = await askAndRun(setup);
+    h.fake.requestClarify(run.runId, "clarify-90");
+    h.fake.requestApproval(run.runId, "approval-300");
+    await until(async () => (await handoff(h, run.id)).controls.length === 2);
+    const stored = await handoff(h, run.id);
+    const clarify = stored.controls.find((entry) => entry.promptId === "clarify-90");
+    const approval = stored.controls.find((entry) => entry.promptId === "approval-300");
+    expect(clarify?.expiresAt).toBe((clarify?.createdAt ?? 0) + 90_000);
+    expect(approval?.expiresAt).toBe((approval?.createdAt ?? 0) + 300_000);
+    // Home says how long Hermes waits for each one.
+    const shown = await homeNotices(h);
+    const clarifyNotice = shown.find((notice) => notice.title === "Hermes asks you a question");
+    const approvalNotice = shown.find((notice) => notice.title === "Hermes asks to run a command");
+    expect(clarifyNotice?.detail).toContain("90 s left");
+    expect(approvalNotice?.detail).toContain("300 s left");
+  });
+
+  it("expires a clarify question at 90 s, sends nothing, and keeps the approval of that run", async () => {
+    const setup = await start();
+    const { h } = setup;
+    const run = await askAndRun(setup);
+    h.fake.requestClarify(run.runId, "clarify-early");
+    h.fake.requestApproval(run.runId, "approval-still");
+    await until(async () => (await handoff(h, run.id)).controls.length === 2);
+    h.server.advance(91_000);
+    expect((await homeNotices(h)).map((notice) => notice.title)).toEqual([
+      "Hermes asks to run a command",
+    ]);
+    const late = await answer(h, run.id, "clarify-early", { answer: "pong" });
+    expect(late.status).toBe(409);
+    expect(((await late.json()) as { error: { code: string } }).error.code).toBe("control_expired");
+    expect(posts(h, "/clarify")).toHaveLength(0);
+    expect((await control(h, run.id, "clarify-early"))?.state).toBe("expired");
+    expect((await control(h, run.id, "approval-still"))?.state).toBe("open");
+  });
+
+  it("uses hermes.clarifyTimeoutSeconds for a clarify question's wait", async () => {
+    const setup = await start({ settings: { clarifyTimeoutSeconds: 45 } });
+    const { h } = setup;
+    const run = await askAndRun(setup);
+    h.fake.requestClarify(run.runId, "clarify-45");
+    const clarify = await control(h, run.id, "clarify-45");
+    expect(clarify?.expiresAt).toBe((clarify?.createdAt ?? 0) + 45_000);
   });
 
   it("shows no Home item and no list once hermes.enabled is off", async () => {

@@ -20,7 +20,7 @@ import {
 } from "@pi-spore/shared";
 import Type from "typebox";
 import type { Hermes, Run, RunEvent } from "./contract.js";
-import { type ControlRow, type Controls, runFacts } from "./controls.js";
+import { type ControlRow, type Controls, type ControlTimeouts, runFacts } from "./controls.js";
 
 const JOB = "hermes.ask";
 /** Starts the `idempotency_key` of an `in` row, so it never equals an `out` receipt of the same chat. */
@@ -233,10 +233,10 @@ export function setupHandoffs(
       id,
     );
   };
-  const timeoutMs = controls.timeoutMs;
+  const timeouts = controls.timeouts;
 
-  const view = (row: Row, timeout: number) => toHandoff(row, controls.list(row.id, timeout));
-  const viewOf = async (row: Row) => view(row, await timeoutMs());
+  const view = (row: Row, waits: ControlTimeouts) => toHandoff(row, controls.list(row.id, waits));
+  const viewOf = async (row: Row) => view(row, await timeouts());
 
   const message = (row: Row, end: End) => {
     const lines = [`Hermes answered your ask_hermes ${row.id} (${end.state}):`];
@@ -699,18 +699,20 @@ export function setupHandoffs(
   homeItems.register("hermes", async () => {
     // Off means no Home item (ADR 0202 decision 12), even for rows from before.
     if (!(await settings.enabled())) return [];
-    const timeout = await timeoutMs();
+    const waits = await timeouts();
     const now = host.now();
-    const controls = store.all<ControlRow & { title: string | null }>(
-      `SELECT c.*, h.title FROM hermes_controls c JOIN hermes_handoffs h ON h.id = c.handoff_id
-       WHERE c.state = 'open' AND c.created_at > ? ORDER BY c.created_at`,
-      now - timeout,
-    );
+    // Each kind waits its own time, so the cutoff is per row; filtering in JS keeps the SQL plain.
+    const open = store
+      .all<ControlRow & { title: string | null }>(
+        `SELECT c.*, h.title FROM hermes_controls c JOIN hermes_handoffs h ON h.id = c.handoff_id
+         WHERE c.state = 'open' ORDER BY c.created_at`,
+      )
+      .filter((control) => control.created_at + waits[control.kind] > now);
     const uncertain = store.all<Row>(
       "SELECT * FROM hermes_handoffs WHERE state = 'uncertain' AND resolution IS NULL ORDER BY updated_at",
     );
     return [
-      ...controls.map((control) => ({
+      ...open.map((control) => ({
         id: `control:${control.handoff_id}:${control.prompt_id}`,
         at: control.created_at,
         title:
@@ -721,7 +723,7 @@ export function setupHandoffs(
           control.command ?? control.question,
           control.description,
           `Handoff ${control.handoff_id}${control.title ? ` (${control.title})` : ""}`,
-          `${Math.max(0, Math.ceil((control.created_at + timeout - now) / 1000))} s left`,
+          `${Math.max(0, Math.ceil((control.created_at + waits[control.kind] - now) / 1000))} s left`,
         ]
           .filter(Boolean)
           .join(" · "),
@@ -740,14 +742,14 @@ export function setupHandoffs(
   // Off, the page shows only that Hermes is off, so the list is empty and says so.
   host.routes.get("/handoffs", async (c) => {
     if (!(await settings.enabled())) return c.json({ enabled: false, handoffs: [] });
-    const timeout = await timeoutMs();
+    const waits = await timeouts();
     const workspaceId = c.req.query("workspaceId");
     const rows = store.all<Row>(
       `SELECT * FROM hermes_handoffs ${workspaceId === undefined ? "" : "WHERE workspace_id = ?"}
        ORDER BY created_at DESC, id DESC LIMIT 100`,
       ...(workspaceId === undefined ? [] : [workspaceId]),
     );
-    return c.json({ enabled: true, handoffs: rows.map((row) => view(row, timeout)) });
+    return c.json({ enabled: true, handoffs: rows.map((row) => view(row, waits)) });
   });
 
   host.routes.post("/handoffs/:id/cancel", async (c) =>

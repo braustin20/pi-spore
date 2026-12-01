@@ -20,15 +20,18 @@ export interface ControlRow {
   created_at: number;
 }
 
+/** How long each kind of control waits for the user, in ms, resolved from the settings of the same name. */
+export type ControlTimeouts = Record<ControlRow["kind"], number>;
+
 /**
  * The approvals and clarify questions a Hermes run waits on, for handoffs (card Hermes 1.2) and chat runs (card
  * Hermes 2.1) alike: one store and one answer path. Only the user answers; nothing here answers on its own.
  */
 export interface Controls {
-  /** `hermes.approvalTimeoutSeconds` in ms. */
-  timeoutMs(): Promise<number>;
+  /** `hermes.approvalTimeoutSeconds` and `hermes.clarifyTimeoutSeconds` in ms, one per kind. */
+  timeouts(): Promise<ControlTimeouts>;
   rows(owner: string): ControlRow[];
-  list(owner: string, timeout: number): HermesControl[];
+  list(owner: string, timeouts: ControlTimeouts): HermesControl[];
   /**
    * Makes the stored controls match the run's `pending_controls`. One the run no longer waits on expires; one whose
    * answer is on its way (`answering`) too, and `answer` marks it answered when Hermes takes it.
@@ -61,6 +64,14 @@ export function createControls(host: ServerHost, hermes: Hermes): Controls {
     default: 300,
     scope: "global",
   });
+  const clarifySeconds = host.settings.declare({
+    key: "hermes.clarifyTimeoutSeconds",
+    // Hermes's `agent.clarify_timeout` (legacy `clarify.timeout`), 90 s by default in Hermes v0.23.3. Hermes sends no
+    // wait on /v1/runs, so it is set here to match.
+    schema: Type.Integer({ minimum: 1 }),
+    default: 90,
+    scope: "global",
+  });
 
   const rows = (owner: string) =>
     store.all<ControlRow>(
@@ -75,12 +86,18 @@ export function createControls(host: ServerHost, hermes: Hermes): Controls {
       owner,
       promptId,
     );
-  const timeoutMs = async () => (await host.settings.resolve()).get(approvalSeconds).value * 1000;
+  const timeouts = async (): Promise<ControlTimeouts> => {
+    const resolved = await host.settings.resolve();
+    return {
+      approval: resolved.get(approvalSeconds).value * 1000,
+      clarify: resolved.get(clarifySeconds).value * 1000,
+    };
+  };
 
   return {
-    timeoutMs,
+    timeouts,
     rows,
-    list: (owner, timeout) =>
+    list: (owner, timeouts) =>
       rows(owner).map((control) => ({
         promptId: control.prompt_id,
         kind: control.kind,
@@ -89,7 +106,7 @@ export function createControls(host: ServerHost, hermes: Hermes): Controls {
         ...(control.question === null ? {} : { question: control.question }),
         state: control.state,
         createdAt: control.created_at,
-        expiresAt: control.created_at + timeout,
+        expiresAt: control.created_at + timeouts[control.kind],
       })),
     sync(owner, run, generation) {
       const pending = run.pending_controls ?? [];
@@ -134,7 +151,7 @@ export function createControls(host: ServerHost, hermes: Hermes): Controls {
       );
     },
     async answer(owner, runId, promptId, request) {
-      const timeout = await timeoutMs();
+      const waits = await timeouts();
       const expire = () => {
         setState(owner, promptId, "expired");
         homeItems.changed();
@@ -153,7 +170,8 @@ export function createControls(host: ServerHost, hermes: Hermes): Controls {
           "bad_answer",
           `Answer a ${control.kind} with ${control.kind === "approval" ? "choice" : "answer"}`,
         );
-      if (control.state === "open" && host.now() > control.created_at + timeout) throw expire();
+      if (control.state === "open" && host.now() > control.created_at + waits[control.kind])
+        throw expire();
       // One answer posts once: only the request that moves the control out of `open` sends it.
       const { changes } = store.run(
         "UPDATE hermes_controls SET state = 'answering', updated_at = ? WHERE handoff_id = ? AND prompt_id = ? AND state = 'open'",
