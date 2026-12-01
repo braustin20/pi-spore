@@ -15,7 +15,7 @@ import {
   SendHermesChatRequest,
 } from "@pi-spore/shared";
 import type { Hermes, Run, RunEvent, Session } from "./contract.js";
-import { type Controls, runFacts } from "./controls.js";
+import { type ControlRow, type Controls, type ControlTimeouts, runFacts } from "./controls.js";
 
 /** Topic of a session's live events. The browser subscribes; it never talks to Hermes. */
 export const SESSION_TOPIC = "hermes:session:";
@@ -166,7 +166,7 @@ export function setupChat(
     );
   };
 
-  const view = (row: RunRow, timeout: number): HermesChatRun => {
+  const view = (row: RunRow, waits: ControlTimeouts): HermesChatRun => {
     const entry = live.get(row.id);
     const optional = {
       runId: row.run_id,
@@ -186,15 +186,12 @@ export function setupChat(
       text: entry?.text ?? "",
       textSeq: entry?.seq ?? 0,
       tools: entry?.tools ?? [],
-      controls: controls.list(row.id, timeout),
+      controls: controls.list(row.id, waits),
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     };
   };
-  const viewOf = async (id: string) => {
-    const timeout = await controls.timeoutMs();
-    return view(found(id), timeout);
-  };
+  const viewOf = async (id: string) => view(found(id), await controls.timeouts());
   const publish = (sessionId: string, event: HermesChatEvent) =>
     host.events.publish(`${SESSION_TOPIC}${sessionId}`, event);
   /** The view is built after the await, so a delta published meanwhile is in it, not after it. */
@@ -451,7 +448,7 @@ export function setupChat(
 
   host.events.onSubscribe(SESSION_TOPIC, async (topic) => {
     const sessionId = topic.slice(SESSION_TOPIC.length);
-    const timeout = await controls.timeoutMs();
+    const waits = await controls.timeouts();
     const rows = store
       .all<RunRow>(
         "SELECT * FROM hermes_chat_runs WHERE session_id = ? ORDER BY created_at DESC, id DESC LIMIT ?",
@@ -464,7 +461,7 @@ export function setupChat(
       for (const row of rows) if (followable(row)) follow(row.id);
     const event: HermesChatEvent = {
       type: "snapshot",
-      runs: rows.map((row) => view(row, timeout)),
+      runs: rows.map((row) => view(row, waits)),
     };
     return [event];
   });
@@ -481,22 +478,15 @@ export function setupChat(
   homeItems.register("hermes-chat", async () => {
     // Off means no Home item (ADR 0202 decision 12).
     if (!(await options.enabled())) return [];
-    const timeout = await controls.timeoutMs();
+    const waits = await controls.timeouts();
     const now = host.now();
-    const open = store.all<{
-      handoff_id: string;
-      prompt_id: string;
-      kind: string;
-      command: string | null;
-      question: string | null;
-      description: string | null;
-      created_at: number;
-      session_id: string;
-    }>(
-      `SELECT c.*, r.session_id FROM hermes_controls c JOIN hermes_chat_runs r ON r.id = c.handoff_id
-       WHERE c.state = 'open' AND c.created_at > ? ORDER BY c.created_at`,
-      now - timeout,
-    );
+    // Each kind waits its own time, so the cutoff is per row; filtering in JS keeps the SQL plain.
+    const open = store
+      .all<ControlRow & { session_id: string }>(
+        `SELECT c.*, r.session_id FROM hermes_controls c JOIN hermes_chat_runs r ON r.id = c.handoff_id
+         WHERE c.state = 'open' ORDER BY c.created_at`,
+      )
+      .filter((control) => control.created_at + waits[control.kind] > now);
     const unknown = store.all<RunRow>(
       "SELECT * FROM hermes_chat_runs WHERE state = 'unknown' AND resolution IS NULL ORDER BY updated_at",
     );
@@ -513,7 +503,7 @@ export function setupChat(
           control.command ?? control.question,
           control.description,
           `Hermes chat ${control.session_id}`,
-          `${Math.max(0, Math.ceil((control.created_at + timeout - now) / 1000))} s left`,
+          `${Math.max(0, Math.ceil((control.created_at + waits[control.kind] - now) / 1000))} s left`,
         ]
           .filter(Boolean)
           .join(" · "),
