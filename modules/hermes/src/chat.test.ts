@@ -282,6 +282,20 @@ describe("the Hermes chat page's server (FAKE Hermes)", () => {
     expect(await inboxNotices(h)).toEqual([]);
   });
 
+  it("counts a clarify question's wait down from 90 s and an approval's from 300 s", async () => {
+    const h = await start();
+    const session = await newSession(h);
+    const run = await sent(h, session.id);
+    await streaming(h, run);
+    h.fake.requestClarify("run_fake1", "clarify-90");
+    const asked = await reaches(h, run, (now) => now.controls.length === 1);
+    expect(asked.controls[0]?.expiresAt).toBe((asked.controls[0]?.createdAt ?? 0) + 90_000);
+    h.fake.requestApproval("run_fake1", "approval-300");
+    const both = await reaches(h, run, (now) => now.controls.length === 2);
+    const approval = both.controls.find((entry) => entry.promptId === "approval-300");
+    expect(approval?.expiresAt).toBe((approval?.createdAt ?? 0) + 300_000);
+  });
+
   it("shows Reconnecting while Hermes is down, and resumes with Last-Event-ID when it is back", async () => {
     const h = await start();
     const session = await newSession(h);
