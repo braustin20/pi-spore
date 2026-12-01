@@ -191,7 +191,11 @@ export function setupChat(
       updatedAt: row.updated_at,
     };
   };
-  const viewOf = async (id: string) => view(found(id), await controls.timeouts());
+  // The settings wait first, then the row: a Stop or an answer stored in between is in this view, not lost.
+  const viewOf = async (id: string) => {
+    const waits = await controls.timeouts();
+    return view(found(id), waits);
+  };
   const publish = (sessionId: string, event: HermesChatEvent) =>
     host.events.publish(`${SESSION_TOPIC}${sessionId}`, event);
   /** The view is built after the await, so a delta published meanwhile is in it, not after it. */
