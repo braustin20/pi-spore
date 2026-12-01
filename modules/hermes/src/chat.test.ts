@@ -120,6 +120,11 @@ const inboxNotices = async (h: Harness) =>
   (await json<Inbox>(await h.server.request("GET", "/api/attention/inbox"))).items.filter(
     (item) => item.kind === "notice" && item.source === "hermes-chat",
   );
+/** The same notices with their types narrowed, so a test can read title and detail. */
+const homeNotices = async (h: Harness) =>
+  (await inboxNotices(h)).flatMap((item) =>
+    item.kind === "notice" ? [{ title: item.title, detail: item.detail }] : [],
+  );
 
 describe("the Hermes chat page's server (FAKE Hermes)", () => {
   it("sends nothing to Hermes and lists nothing while hermes.enabled is off", async () => {
@@ -294,6 +299,17 @@ describe("the Hermes chat page's server (FAKE Hermes)", () => {
     const both = await reaches(h, run, (now) => now.controls.length === 2);
     const approval = both.controls.find((entry) => entry.promptId === "approval-300");
     expect(approval?.expiresAt).toBe((approval?.createdAt ?? 0) + 300_000);
+    // Home counts each one down from its own wait.
+    const shown = await homeNotices(h);
+    const detailOf = (title: string) =>
+      shown.find((notice) => notice.title === title)?.detail ?? "";
+    expect(detailOf("Hermes asks you a question")).toContain("90 s left");
+    expect(detailOf("Hermes asks to run a command")).toContain("300 s left");
+    // Hermes gave up on the question at 90 s and still waits for the approval.
+    h.server.advance(91_000);
+    expect((await homeNotices(h)).map((notice) => notice.title)).toEqual([
+      "Hermes asks to run a command",
+    ]);
   });
 
   it("shows Reconnecting while Hermes is down, and resumes with Last-Event-ID when it is back", async () => {
