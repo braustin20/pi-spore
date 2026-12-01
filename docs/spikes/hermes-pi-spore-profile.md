@@ -6,7 +6,8 @@
   facts and one correction. Where they differ, this doc wins.
 - Decision that uses these facts: [ADR 0202](../decisions/0202-hermes-remote-teammate.md).
 - Status: **operator setup done on Unraid. Key moved to the desktop and auth probed from the desktop on
-  2026-11-25 (card Hermes 0.4).**
+  2026-11-25 (card Hermes 0.4). The old `homelab-maintainer` integration key was retired on 2026-11-30 (card
+  Hermes 0.5).**
 
 ## How each fact is marked
 
@@ -32,8 +33,9 @@ Operator-reported. Homelab Maintainer made a new profile `pi-spore` for pi-spore
 | Advertised model id | `pi-spore` |
 | Desktop key file | `~/.pi-spore/hermes/pi-spore.key`, folder `0700`, file `0600` |
 
-These are the defaults of card Hermes 1.1 (`hermes.url`, `hermes.profile`, `hermes.keyFile`). The old key
-`~/.pi-spore/hermes/homelab-maintainer.key` from the spike is the old integration key. Card Hermes 0.5 retires it.
+These are the defaults of card Hermes 1.1 (`hermes.url`, `hermes.profile`, `hermes.keyFile`). The old
+integration key `~/.pi-spore/hermes/homelab-maintainer.key` from the spike was retired on 2026-11-30. See
+[Retired](#retired).
 
 ## Key move to the desktop
 
@@ -54,7 +56,7 @@ drwx------ <user> ~/.pi-spore/hermes
 -rw------- <user> 64 bytes ~/.pi-spore/hermes/pi-spore.key   (no newline, no non-printable bytes)
 ```
 
-The receiving pair and the transfer files stay in place until card Hermes 0.5.
+Card Hermes 0.5 deleted the receiving pair and these transfer files on 2026-11-30. See [Retired](#retired).
 
 ## What the profile does not have
 
@@ -236,3 +238,28 @@ Do not mark these done until a card proves them:
 The Evidence table of [hermes-setup.md](hermes-setup.md) was never filled in. The spike's probes reached
 `homelab-maintainer` from the desktop, so the desktop did reach port 8642 on 2026-11-25. The other checks of that
 table (LAN refusal, other tailnet devices, Funnel, the published ports) are still not recorded.
+
+## Retired
+
+Card Hermes 0.5, 2026-11-30. The old `homelab-maintainer` integration key is retired. The user approved each step
+first. The user confirmed that no other client used the key.
+
+1. Operator step: the user had Homelab Maintainer remove `API_SERVER_KEY` from `profiles/homelab-maintainer/.env`
+   and restart the gateway. No report text was recorded; the probe in item 2 shows the old key no longer works.
+2. Probed from the desktop, `GET /v1/capabilities`:
+
+   | Key | Path | Result |
+   |---|---|---|
+   | old `homelab-maintainer` key | `/p/homelab-maintainer` | 401 |
+   | none | `/p/homelab-maintainer` | 401 |
+   | `pi-spore` key | `/p/pi-spore` | 200, before and after step 3 |
+
+3. Desktop: `~/.pi-spore/hermes/homelab-maintainer.key` deleted.
+4. Desktop: the card Hermes 0.4 files deleted: `transfer/receive.key`, `transfer/receive.pub`,
+   `transfer/ciphertext.bin`, `transfer/pi-spore.key.enc.b64`, `transfer/decrypt.err`, and the spike's
+   `transfer-rsa3072.pub.pem`. `transfer/mcp.token.enc` and `transfer/unraid-receive.pub` belong to the MCP token
+   move and stay. The old sessions on both profiles stay: the user skipped that step.
+
+The `homelab-maintainer` API prefix now refuses every request. The spike docs
+[hermes-setup.md](hermes-setup.md) and [hermes-protocol.md](hermes-protocol.md) still name the old key as a record;
+their commands against `homelab-maintainer` no longer work.
