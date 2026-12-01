@@ -1991,7 +1991,9 @@ Hermes 1.4).
 - **Hermes approvals and clarify.** On `approval.request`, `clarify.request`, or `approval.responded` the job reads
   `pending_controls` and stores each control with the run's `execution_generation`. Each open control is a Home
   notice (source `hermes`, link `#/hermes`) with the command or question, the description, the handoff, and the
-  seconds left (`hermes.approvalTimeoutSeconds`, default 300, set to match Hermes's `approvals.timeout`). The
+  seconds left. Each kind has its own wait, set to match Hermes, because Hermes sends no wait on `/v1/runs`: an
+  approval `hermes.approvalTimeoutSeconds` (default 300, Hermes's `approvals.timeout`), a clarify
+  `hermes.clarifyTimeoutSeconds` (default 90, Hermes's `agent.clarify_timeout`). The
   Hermes page answers it: `{choice}` (`once` or `deny`; anything else is 400) or `{answer}`. The route moves the
   control from `open` to `answering` first, so one answer posts once, then sends exactly `{request_id,
   execution_generation, choice}` or `{request_id, execution_generation, answer}`. A 409 (`stale_generation`), 400,

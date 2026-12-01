@@ -223,6 +223,14 @@ path sends `clarify.request` and takes `POST /v1/runs/{id}/clarify` with exactly
 `{"request_id", "execution_generation", "answer"}`. The connector must treat a final message that asks a
 question as an ordinary reply.
 
+Clarify wait (source v0.23.3, read 2026-11-30, card 01M8EZZQZE3TN1DW39P2Z0N30W):
+`tools/clarify_gateway.py::resolve_clarify_timeout` takes legacy `clarify.timeout` if set, else
+`agent.clarify_timeout`, default 90 s. At the end the tool returns `"outcome": "timed_out"` with the notice
+`[user did not respond within {int(timeout / 60)}m]`, so 90 s prints "1m". A control can carry `timeout_s`
+(`gateway/session_pending_controls.py`), but only on a local viewer turn
+(`gateway/local_viewer_events.py::prompt_timeout_s`); a `/v1/runs` run gets none. pi-spore matches it with
+`hermes.clarifyTimeoutSeconds`.
+
 ### 7. Stop
 
 Probed on v0.23.3.
