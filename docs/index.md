@@ -275,7 +275,7 @@ these docs is applied by pi-spore.
   is the Hermes chat page (card Hermes 2.3). Phase 3 is the provider flow on Strata, a dry run (card Hermes 3.4).
 - [pi-lens-value.md](spikes/pi-lens-value.md): is pi-lens worth its memory cost for pi-spore agents? (ADR 0025)
 - [qwen4-local.md](spikes/qwen4-local.md): Qwen4-35B-A3B on the local RTX 4090 through Strata 0.2.27: pack, launch,
-  smoke tests with Pi, speed, and the new Pi provider `strata-qwen4`. (card Qwen 4 bench 1)
+  smoke tests with Pi, speed, and the new Pi provider `strata-desktop`. (card Qwen 4 bench 1)
 - [q1-rpc-agents.md](spikes/q1-rpc-agents.md): does `pi --mode rpc` load the whole Pi setup, do dialogs reach the
   client, and how much memory does an agent use? (ADR 0002)
 - [q3-strata-concurrency.md](spikes/q3-strata-concurrency.md): what Strata does with a second request while one

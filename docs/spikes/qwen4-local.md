@@ -5,7 +5,7 @@ Date: 2026-12-04. Card: "Qwen 4 bench 1" (plan `qwen4-bench`).
 Question: does Qwen4-35B-A3B run on this desktop through an up-to-date Strata, and does it work with Pi?
 
 Answer: yes. Streaming, tool calls, and thinking on and off work. Decode is about 165 to 190 tokens per second
-with the MTP draft layer. It is added to Pi as a new provider, `strata-qwen4`. The worker routing does not change.
+with the MTP draft layer. It is added to Pi as a new provider, `strata-desktop`. The worker routing does not change.
 
 ## Machine
 
@@ -64,23 +64,23 @@ prepared trunk), plus 0.8 GB in `Strata-data/packs/qwen4-35b-a3b-ud-iq4_xs/`. Th
 
 ## Launch
 
-The key lives in `~/.pi-spore/providers/strata-qwen4.key`, mode `0600`. It goes to Strata through an environment
+The key lives in `~/.pi-spore/providers/strata-desktop.key`, mode `0600`. It goes to Strata through an environment
 variable, never in argv.
 
 First start, which also downloads and saves the preset:
 
 ```sh
-STRATA_QWEN4_KEY="$(cat ~/.pi-spore/providers/strata-qwen4.key)" \
+STRATA_DESKTOP_KEY="$(cat ~/.pi-spore/providers/strata-desktop.key)" \
   strata launch --family qwen4-35b-a3b --model ud-iq4_xs --context 128k --vision off --effort high \
-  --tune skip --access local --port 8090 --api-key-env STRATA_QWEN4_KEY \
+  --tune skip --access local --port 8090 --api-key-env STRATA_DESKTOP_KEY \
   --save-preset qwen4-ud-iq4xs-128k --no-tui --yes
 ```
 
 Start, after that:
 
 ```sh
-STRATA_QWEN4_KEY="$(cat ~/.pi-spore/providers/strata-qwen4.key)" \
-  strata launch --preset qwen4-ud-iq4xs-128k --api-key-env STRATA_QWEN4_KEY --no-tui --yes
+STRATA_DESKTOP_KEY="$(cat ~/.pi-spore/providers/strata-desktop.key)" \
+  strata launch --preset qwen4-ud-iq4xs-128k --api-key-env STRATA_DESKTOP_KEY --no-tui --yes
 ```
 
 Stop:
@@ -162,16 +162,18 @@ source). Speeds are from the server's `timings`. VRAM is the whole card after th
 
 ## Pi provider
 
-- Manifest: project artifact `providers/strata-qwen4.json`, id `strata-qwen4`, with
-  `secretRef: file:~/.pi-spore/providers/strata-qwen4.key`. It passed `parseProviderManifest`.
+- Pi provider name: `strata-desktop`. It names the desktop's Strata server on port 8090, not the model.
+- Manifest: project artifact `providers/strata-desktop.json`, with
+  `secretRef: file:~/.pi-spore/providers/strata-desktop.key`. It passed `parseProviderManifest`.
 - It went to Pi through `propose_provider`. The probe passed and the user approved it on Home on 2026-12-04.
-  pi-spore wrote `models.json`: Pi lists `strata-qwen4/qwen4-35b-a3b-ud-iq4_xs`, and a Pi run streamed text and
-  called the `read` tool. Pi reads the key with `!cat`, so `models.json` holds no key value.
-- Not changed by the spike: the `strata` and `unraid-strata` providers, and `~/.pi-spore/settings.json` (the
-  router's `localTargets`). Their checksums before and after the spike's work are the same.
-- After that, the user approved a separate route change. It adds `strata-qwen4/qwen4-35b-a3b-ud-iq4_xs` as a
-  second entry in `localTargets` (context 131072, budget 0.5, concurrency 3). The `unraid-strata` entry stays first
-  and is not changed. A new session uses the first local target that Pi lists, so the worker still goes to Unraid.
+  Pi lists `strata-desktop/qwen4-35b-a3b-ud-iq4_xs`, and a Pi run streamed text and called the `read` tool. Pi
+  reads the key with `!cat`, so `models.json` holds no key value.
+- The provider flow (ADR 0205) gives one provider one model, and it never changes an existing provider. If this
+  server later serves another model, that model needs a new manifest and a new provider name.
+- History: the first name was `strata-qwen4`. The user rolled it back (with its route entry) and asked for a name
+  that is not tied to the model.
+- Not changed: the `strata` and `unraid-strata` providers, and `~/.pi-spore/settings.json` (the router's
+  `localTargets`). Their checksums are the same as before the spike. `strata-desktop` has no route entry.
 
 ## Next
 
