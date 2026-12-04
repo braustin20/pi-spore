@@ -172,8 +172,11 @@ source). Speeds are from the server's `timings`. VRAM is the whole card after th
   server later serves another model, that model needs a new manifest and a new provider name.
 - History: the first name was `strata-qwen4`. The user rolled it back (with its route entry) and asked for a name
   that is not tied to the model.
-- Not changed: the `strata` and `unraid-strata` providers, and `~/.pi-spore/settings.json` (the router's
-  `localTargets`). Their checksums are the same as before the spike. `strata-desktop` has no route entry.
+- Not changed by the spike: the `strata` and `unraid-strata` providers, and `~/.pi-spore/settings.json` (the
+  router's `localTargets`). Their checksums were the same as before the spike.
+- After that, the user approved a separate route change. It adds `strata-desktop/qwen4-35b-a3b-ud-iq4_xs` as a
+  second entry in `localTargets` (context 131072, budget 0.5, concurrency 3). The `unraid-strata` entry stays first
+  and is not changed. A new session uses the first local target that Pi lists, so the worker still goes to Unraid.
 
 ## Next
 
