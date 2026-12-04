@@ -164,12 +164,13 @@ source). Speeds are from the server's `timings`. VRAM is the whole card after th
 
 - Manifest: project artifact `providers/strata-qwen4.json`, id `strata-qwen4`, with
   `secretRef: file:~/.pi-spore/providers/strata-qwen4.key`. It passed `parseProviderManifest`.
-- It goes to Pi through `propose_provider`. The user approves on Home; pi-spore probes the server and writes
-  `models.json`.
+- It went to Pi through `propose_provider`. The probe passed and the user approved it on Home on 2026-12-04.
+  pi-spore wrote `models.json`: Pi lists `strata-qwen4/qwen4-35b-a3b-ud-iq4_xs`, and a Pi run streamed text and
+  called the `read` tool. Pi reads the key with `!cat`, so `models.json` holds no key value.
 - Not changed: the `strata` and `unraid-strata` providers, and `~/.pi-spore/settings.json` (the router's
   `localTargets`). Their checksums before and after the spike are the same.
 
 ## Next
 
-Cards 2 and 3 compare Qwen 4 with Qwen 3.8 Flash Next on real work. Start the server with the start command above
-first.
+The Qwen 4 server is stopped at the end of this spike, so the GPU is free. Cards 2 and 3 compare Qwen 4 with
+Qwen 3.8 Flash Next on real work. Start the server with the start command above first.
