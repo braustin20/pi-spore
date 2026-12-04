@@ -167,8 +167,11 @@ source). Speeds are from the server's `timings`. VRAM is the whole card after th
 - It went to Pi through `propose_provider`. The probe passed and the user approved it on Home on 2026-12-04.
   pi-spore wrote `models.json`: Pi lists `strata-qwen4/qwen4-35b-a3b-ud-iq4_xs`, and a Pi run streamed text and
   called the `read` tool. Pi reads the key with `!cat`, so `models.json` holds no key value.
-- Not changed: the `strata` and `unraid-strata` providers, and `~/.pi-spore/settings.json` (the router's
-  `localTargets`). Their checksums before and after the spike are the same.
+- Not changed by the spike: the `strata` and `unraid-strata` providers, and `~/.pi-spore/settings.json` (the
+  router's `localTargets`). Their checksums before and after the spike's work are the same.
+- After that, the user approved a separate route change. It adds `strata-qwen4/qwen4-35b-a3b-ud-iq4_xs` as a
+  second entry in `localTargets` (context 131072, budget 0.5, concurrency 3). The `unraid-strata` entry stays first
+  and is not changed. A new session uses the first local target that Pi lists, so the worker still goes to Unraid.
 
 ## Next
 
