@@ -151,6 +151,8 @@ export interface TraitDefinition {
 export interface ResolvedProjectConfig extends ProjectConfigView {
   /** Every declared setting, resolved (R17.1). */
   entries: SettingEntry[];
+  /** The project's own settings, with their schema and default: the two worktree keys. */
+  settings: SettingEntry[];
   /** Warnings from traits about copying from the main copy now. */
   copyWarnings(): Promise<string[]>;
   /** Runs the traits' fix-ups on a new copy (ADR 0177). Only for a copy, never for the main checkout. */

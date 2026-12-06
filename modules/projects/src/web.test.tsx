@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { type ApiClient, ApiContext, ApiRequestError, type WebHost } from "@pi-spore/module-api";
-import type { Workspace } from "@pi-spore/shared";
+import type { SettingEntry, SettingSource, Workspace } from "@pi-spore/shared";
 import type { ComponentType } from "react";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
@@ -22,8 +22,17 @@ const workspace = (id: string, name: string): Workspace => ({
   updatedAt: 0,
 });
 
+/** A settings entry as the API sends it, with the schema and default every entry carries. */
+const entry = (key: string, value: unknown, source: SettingSource): SettingEntry => ({
+  key,
+  value,
+  source,
+  schema: { type: "string" },
+  default: value,
+});
+
 const view = (value: string) => ({
-  settings: [{ key: "worktree.branch_prefix", value, source: "workspace" }],
+  settings: [entry("worktree.branch_prefix", value, "workspace")],
 });
 
 let container: HTMLElement | undefined;
@@ -77,8 +86,6 @@ describe("the workspace settings panel", () => {
     expect(root.textContent).not.toContain("two-");
   });
 });
-
-type Entry = { key: string; value: unknown; source: string };
 
 function pageAt(path: string): ComponentType<{ params: Record<string, string> }> {
   let page: ComponentType<{ params: Record<string, string> }> | undefined;
@@ -148,7 +155,7 @@ async function choose(within: HTMLElement, value: string) {
 }
 
 describe("the global settings panel", () => {
-  const start = (entries: Entry[]) => {
+  const start = (entries: SettingEntry[]) => {
     const state = { entries };
     const get = (path: string) =>
       path === "projects/settings" ? { settings: state.entries } : { workspaces: [] };
@@ -156,9 +163,9 @@ describe("the global settings panel", () => {
   };
 
   it("saves a number, loads again, and says to restart", async () => {
-    const { state, get } = start([{ key: "agents.maxLive", value: 8, source: "default" }]);
+    const { state, get } = start([entry("agents.maxLive", 8, "default")]);
     const send = vi.fn(async () => {
-      state.entries = [{ key: "agents.maxLive", value: 4, source: "global" }];
+      state.entries = [entry("agents.maxLive", 4, "global")];
       return { setting: state.entries[0] };
     });
     const root = await render("/settings", {}, get, send);
@@ -177,7 +184,7 @@ describe("the global settings panel", () => {
   });
 
   it("shows the server's message and keeps the old value when a save fails", async () => {
-    const { get } = start([{ key: "agents.maxLive", value: 8, source: "default" }]);
+    const { get } = start([entry("agents.maxLive", 8, "default")]);
     const send = vi.fn(async () => {
       throw new ApiRequestError(422, "bad_settings", "agents.maxLive must be >= 1");
     });
@@ -202,7 +209,7 @@ describe("the global settings panel", () => {
       if (path !== "projects/settings") return { workspaces: [] };
       if (!started) {
         started = true;
-        return { settings: [{ key: "agents.maxLive", value: 8, source: "default" }] };
+        return { settings: [entry("agents.maxLive", 8, "default")] };
       }
       return new Promise((resolve) => loads.push(resolve));
     };
@@ -221,9 +228,7 @@ describe("the global settings panel", () => {
       ["Save", true],
       ["Cancel", true],
     ]);
-    await act(async () =>
-      loads[0]?.({ settings: [{ key: "agents.maxLive", value: 4, source: "global" }] }),
-    );
+    await act(async () => loads[0]?.({ settings: [entry("agents.maxLive", 4, "global")] }));
     expect(buttons()).toEqual([
       ["Edit", false],
       ["Reset", false],
@@ -238,7 +243,7 @@ describe("the global settings panel", () => {
       if (path !== "projects/settings") return { workspaces: [] };
       if (!started) {
         started = true;
-        return { settings: [{ key: "agents.maxLive", value: 8, source: "default" }] };
+        return { settings: [entry("agents.maxLive", 8, "default")] };
       }
       return new Promise((resolve, reject) => loads.push({ resolve, reject }));
     };
@@ -266,10 +271,7 @@ describe("the global settings panel", () => {
 
   it("shows the newest load when two loads end out of order", async () => {
     const entries = (days: number, keep: number) => ({
-      settings: [
-        { key: "retention.days", value: days, source: "global" },
-        { key: "agents.maxLive", value: keep, source: "global" },
-      ],
+      settings: [entry("retention.days", days, "global"), entry("agents.maxLive", keep, "global")],
     });
     let started = false;
     const loads: ((body: unknown) => void)[] = [];
@@ -295,7 +297,7 @@ describe("the global settings panel", () => {
 
   it("wraps a long one-line value inside its cell", async () => {
     const long = JSON.stringify({ ladder: Array.from({ length: 40 }, (_, i) => `model-${i}`) });
-    const { get } = start([{ key: "router.ladders", value: JSON.parse(long), source: "global" }]);
+    const { get } = start([entry("router.ladders", JSON.parse(long), "global")]);
     const root = await render("/settings", {}, get, vi.fn());
     const value = [...rowOf(root, "router.ladders").querySelectorAll("code")].find(
       (code) => code.textContent === long,
@@ -304,7 +306,7 @@ describe("the global settings panel", () => {
   });
 
   it("stacks the row into a block below md", async () => {
-    const { get } = start([{ key: "retention.days", value: 5, source: "global" }]);
+    const { get } = start([entry("retention.days", 5, "global")]);
     const root = await render("/settings", {}, get, vi.fn());
     // Below 768 px the row is a stacked block, so every cell takes the full width (ADR 0159).
     const tokens = (element: Element) => (element.getAttribute("class") ?? "").split(" ");
@@ -322,7 +324,7 @@ describe("the global settings panel", () => {
   });
 
   it("edits a boolean with a true or false choice instead of a text field", async () => {
-    const { get } = start([{ key: "workspaces.archiveOnMerge", value: false, source: "default" }]);
+    const { get } = start([entry("workspaces.archiveOnMerge", false, "default")]);
     const root = await render("/settings", {}, get, vi.fn());
     const row = rowOf(root, "workspaces.archiveOnMerge");
     expect(row.querySelector("select")).toBeNull();
@@ -338,11 +340,9 @@ describe("the global settings panel", () => {
   });
 
   it("saves a boolean choice as a JSON boolean", async () => {
-    const { state, get } = start([
-      { key: "workspaces.archiveOnMerge", value: false, source: "default" },
-    ]);
+    const { state, get } = start([entry("workspaces.archiveOnMerge", false, "default")]);
     const send = vi.fn(async () => {
-      state.entries = [{ key: "workspaces.archiveOnMerge", value: true, source: "global" }];
+      state.entries = [entry("workspaces.archiveOnMerge", true, "global")];
       return { setting: state.entries[0] };
     });
     const root = await render("/settings", {}, get, send);
@@ -360,9 +360,9 @@ describe("the global settings panel", () => {
   });
 
   it("resets a key and shows the value and source from the next load", async () => {
-    const { state, get } = start([{ key: "retention.days", value: 5, source: "global" }]);
+    const { state, get } = start([entry("retention.days", 5, "global")]);
     const send = vi.fn(async () => {
-      state.entries = [{ key: "retention.days", value: 30, source: "default" }];
+      state.entries = [entry("retention.days", 30, "default")];
       return { setting: state.entries[0] };
     });
     const root = await render("/settings", {}, get, send);

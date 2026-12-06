@@ -1,9 +1,10 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ServerModule } from "@pi-spore/module-api";
-import { DEFAULT_TIERS, routerSettingEntries } from "@pi-spore/router";
+import { DEFAULT_SETTINGS, DEFAULT_TIERS, routerSettingEntries } from "@pi-spore/router";
 import { createTestServer, type TestServer } from "@pi-spore/server-core/testing";
-import { parse, SettingsView } from "@pi-spore/shared";
+import { parse, SettingEntry, SettingsView } from "@pi-spore/shared";
+import Type from "typebox";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ProjectsKey, projectsModule } from "./server.js";
 
@@ -48,8 +49,25 @@ afterEach(() => {
   vi.mocked(routerSettingEntries).mockReset();
 });
 
+/** An entry without its schema and default, so a test can name only its value and source. */
+const valuesOf = (entries: SettingEntry[]) =>
+  entries.map(({ key, value, source }) => ({ key, value, source }));
+const savedOf = (body: unknown) => {
+  const { key, value, source } = (body as { setting: SettingEntry }).setting;
+  return { key, value, source };
+};
+
 const writeSettings = (text: string) =>
   writeFileSync(join(server.paths.root, "settings.json"), text);
+
+async function addProject(): Promise<{ id: string; path: string }> {
+  const path = mkdtempSync(join(server.paths.root, "project-"));
+  mkdirSync(join(path, ".pi-spore"));
+  const response = await server.request("POST", "/api/projects", { path });
+  expect(response.status).toBe(201);
+  const { project } = (await response.json()) as { project: { id: string; path: string } };
+  return project;
+}
 
 async function entry(key = "retention.days"): Promise<{ value: unknown; source: string }> {
   const response = await server.request("GET", "/api/projects/settings");
@@ -98,7 +116,7 @@ describe("GET /api/projects/settings", () => {
     const { settings } = parse(SettingsView, await response.json(), "settings");
     const keys = settings.map((setting) => setting.key);
     expect(keys).toEqual([...keys].sort());
-    expect(settings).toEqual(
+    expect(valuesOf(settings)).toEqual(
       expect.arrayContaining([
         { key: "retention.days", value: 7, source: "global" },
         { key: "server.allowedHosts", value: [], source: "default" },
@@ -107,6 +125,27 @@ describe("GET /api/projects/settings", () => {
         { key: "worktree.copy", value: [], source: "default" },
       ]),
     );
+  });
+
+  it("sends each entry's schema and default", async () => {
+    writeSettings('{"tiers":{"a/model":"light"}}');
+    const response = await server.request("GET", "/api/projects/settings");
+    expect(response.status).toBe(200);
+    const { settings } = parse(SettingsView, await response.json(), "settings");
+    const of = (key: string) => settings.find((setting) => setting.key === key);
+
+    expect(of("retention.days")?.schema).toEqual({ type: "integer", minimum: 0 });
+    expect(of("retention.days")?.default).toBe(30);
+    // `format` is an annotation for a model picker; the pattern still checks the value.
+    expect(of("router.classifier")?.schema).toMatchObject({
+      type: "string",
+      format: "model",
+      pattern: "^[^/\\s]+/\\S+$",
+    });
+    expect(of("router.classifier")?.default).toBe(DEFAULT_SETTINGS.classifier);
+    // The built-in tier list, even when the file sets a tier of its own.
+    expect(of("tiers")?.default).toEqual(DEFAULT_TIERS);
+    expect(of("tiers")?.value).toMatchObject({ "a/model": "light" });
   });
 
   // The router reads these keys itself (pi-extensions/router); the page shows them through its parser (R17.1).
@@ -171,14 +210,6 @@ describe("saving settings", () => {
   const put = (path: string, body: unknown) => server.request("PUT", `/api/projects${path}`, body);
   type ErrorBody = { error: { code: string; message: string } };
 
-  async function addProject(): Promise<{ id: string; path: string }> {
-    const path = mkdtempSync(join(server.paths.root, "project-"));
-    mkdirSync(join(path, ".pi-spore"));
-    const response = await server.request("POST", "/api/projects", { path });
-    expect(response.status).toBe(201);
-    const { project } = (await response.json()) as { project: { id: string; path: string } };
-    return project;
-  }
   const configPath = (project: { path: string }, name: string) =>
     join(project.path, ".pi-spore", name);
 
@@ -413,8 +444,10 @@ describe("saving settings", () => {
   it("saves a global value and answers with its new source", async () => {
     const response = await put("/settings", { key: "retention.days", value: 7 });
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({
-      setting: { key: "retention.days", value: 7, source: "global" },
+    expect(savedOf(await response.json())).toEqual({
+      key: "retention.days",
+      value: 7,
+      source: "global",
     });
     expect(await retention()).toEqual({ value: 7, source: "global" });
   });
@@ -426,8 +459,10 @@ describe("saving settings", () => {
       value: "feat",
     });
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({
-      setting: { key: "worktree.branch_prefix", value: "feat", source: "local override" },
+    expect(savedOf(await response.json())).toEqual({
+      key: "worktree.branch_prefix",
+      value: "feat",
+      source: "local override",
     });
     expect(existsSync(configPath(project, "config.toml"))).toBe(false);
     expect(readFileSync(configPath(project, "config.local.toml"), "utf8")).toContain("feat");
@@ -442,8 +477,10 @@ describe("saving settings", () => {
       unset: true,
     });
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({
-      setting: { key: "worktree.branch_prefix", value: "team", source: "project file" },
+    expect(savedOf(await response.json())).toEqual({
+      key: "worktree.branch_prefix",
+      value: "team",
+      source: "project file",
     });
   });
 
@@ -451,8 +488,10 @@ describe("saving settings", () => {
     writeSettings('{"retention":{"days":7}}');
     const response = await put("/settings", { key: "retention.days", unset: true });
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({
-      setting: { key: "retention.days", value: 30, source: "default" },
+    expect(savedOf(await response.json())).toEqual({
+      key: "retention.days",
+      value: 30,
+      source: "default",
     });
   });
 
@@ -514,8 +553,10 @@ describe("saving settings", () => {
 
     const response = await put("/settings", { key: "router.threshold", value: 0.5 });
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({
-      setting: { key: "router.threshold", value: 0.5, source: "global" },
+    expect(savedOf(await response.json())).toEqual({
+      key: "router.threshold",
+      value: 0.5,
+      source: "global",
     });
   });
 
@@ -546,8 +587,10 @@ describe("saving settings", () => {
     writeSettings('{"retention":{"days":"seven"}}');
     const response = await put("/settings", { key: "retention.days", value: 7 });
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({
-      setting: { key: "retention.days", value: 7, source: "global" },
+    expect(savedOf(await response.json())).toEqual({
+      key: "retention.days",
+      value: 7,
+      source: "global",
     });
   });
 
@@ -568,8 +611,10 @@ describe("saving settings", () => {
       value: "feat",
     });
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({
-      setting: { key: "worktree.branch_prefix", value: "feat", source: "local override" },
+    expect(savedOf(await response.json())).toEqual({
+      key: "worktree.branch_prefix",
+      value: "feat",
+      source: "local override",
     });
   });
 
@@ -583,5 +628,31 @@ describe("saving settings", () => {
     const response = await put("/nope/settings", { key: "worktree.copy", value: [] });
     expect(response.status).toBe(404);
     expect(((await response.json()) as ErrorBody).error.code).toBe("project_not_found");
+  });
+});
+
+describe("GET /api/projects/:id/config", () => {
+  it("answers settings with the two worktree entries, each with its schema and default", async () => {
+    const project = await addProject();
+    const response = await server.request("GET", `/api/projects/${project.id}/config`);
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as { settings: unknown };
+    const settings = parse(Type.Array(SettingEntry), body.settings, "project config settings");
+    expect(settings).toEqual([
+      {
+        key: "worktree.branch_prefix",
+        value: "spore",
+        source: "default",
+        schema: { type: "string", pattern: "^[a-zA-Z0-9._-]+$" },
+        default: "spore",
+      },
+      {
+        key: "worktree.copy",
+        value: [],
+        source: "default",
+        schema: { type: "array", items: { type: "string", minLength: 1 } },
+        default: [],
+      },
+    ]);
   });
 });

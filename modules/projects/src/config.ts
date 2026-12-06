@@ -4,7 +4,7 @@ import type { ProjectSettings } from "./settings.js";
 
 /**
  * Resolves the worktree settings of a project (R17.2): defaults, then values detected from traits, then the
- * files. Each value carries its source.
+ * files. Each value carries its source, its schema, and its default.
  */
 export async function resolveConfig(
   settings: Settings,
@@ -13,16 +13,19 @@ export async function resolveConfig(
   traits: readonly ProjectTrait[],
   traitCopy: (traitId: string) => readonly string[] | undefined,
   override?: SettingsOverride,
-): Promise<ProjectConfigView & { entries: SettingEntry[] }> {
+): Promise<ProjectConfigView & { settings: SettingEntry[]; entries: SettingEntry[] }> {
   const copy = [...new Set(traits.flatMap((trait) => traitCopy(trait.id) ?? []))];
   const resolved = await settings.resolve({
     projectPath,
     ...(copy.length > 0 ? { detected: { [keys.worktreeCopy.key]: copy } } : {}),
     ...(override ? { override } : {}),
   });
+  const entries = resolved.entries();
+  const own = new Set([keys.worktreeCopy.key, keys.branchPrefix.key]);
   return {
     worktreeCopy: resolved.get(keys.worktreeCopy),
     branchPrefix: resolved.get(keys.branchPrefix),
-    entries: resolved.entries(),
+    settings: entries.filter((entry) => own.has(entry.key)),
+    entries,
   };
 }

@@ -587,7 +587,10 @@ describe("agents", () => {
       const { settings } = await json<{
         settings: { key: string; value: unknown; source: string }[];
       }>(await server.request("GET", "/api/projects/settings"));
-      expect(settings.filter((entry) => entry.key.startsWith("agents."))).toEqual([
+      const agents = settings
+        .filter((entry) => entry.key.startsWith("agents."))
+        .map(({ key, value, source }) => ({ key, value, source }));
+      expect(agents).toEqual([
         { key: "agents.idleStopMinutes", value: 10, source: "default" },
         { key: "agents.maxImageBytes", value: 10 * 1024 * 1024, source: "default" },
         { key: "agents.maxImagesPerMessage", value: 3, source: "global" },

@@ -13,8 +13,9 @@ export function sporeHome(env: Readonly<Record<string, string | undefined>> = pr
 export const TIERS = ["local", "light", "medium", "heavy", "top"] as const;
 export type Tier = (typeof TIERS)[number];
 
-/** `provider/id`. The id may contain slashes (`openrouter/~typesafe/jev-latest`). */
-const ModelRef = Type.String({ pattern: "^[^/\\s]+/\\S+$" });
+/** `provider/id`. The id may contain slashes (`openrouter/~typesafe/jev-latest`). `format` tells a page to offer a
+ * model picker; the pattern still checks the value. */
+const ModelRef = Type.String({ pattern: "^[^/\\s]+/\\S+$", format: "model" });
 const TierSchema = Type.Union(TIERS.map((tier) => Type.Literal(tier)));
 const Fraction = Type.Number({ minimum: 0, maximum: 1 });
 
@@ -89,6 +90,9 @@ const SettingsFile = Type.Object({
   router: Type.Optional(RouterSection),
   tiers: Type.Optional(Type.Record(Type.String(), Type.Union([TierSchema, Type.Null()]))),
 });
+
+/** The resolved tier list: every model with a tier, with no `null` removals. */
+const ResolvedTiers = Type.Record(ModelRef, TierSchema);
 
 export type LocalTarget = Static<typeof LocalTarget>;
 export type LadderEntry = Static<typeof LadderEntry>;
@@ -304,6 +308,10 @@ export interface RouterSettingEntry {
   key: string;
   value: unknown;
   source: "global" | "default";
+  /** The value's JSON Schema, so a page can pick a control from it. */
+  schema: Record<string, unknown>;
+  /** The built-in value, the one a reset goes back to. */
+  default: unknown;
 }
 
 /** Every router setting with its resolved value, for the settings page (R17.1). */
@@ -315,13 +323,24 @@ export async function routerSettingEntries(home: string): Promise<RouterSettingE
   };
   const { tiers, ...router } = resolveSettings(file, path);
   const fromFile = (name: string) => file.router?.[name] !== undefined;
+  const schemas = RouterSection.properties as Record<string, TSchema>;
+  const defaults = DEFAULT_SETTINGS as Readonly<Record<string, unknown>>;
+  // Each spread is the schema's own JSON keywords, without TypeBox's symbol metadata.
   return [
     ...Object.entries(router).map(([name, value]) => ({
       key: `router.${name}`,
       value,
       source: fromFile(name) ? ("global" as const) : ("default" as const),
+      schema: { ...schemas[name] },
+      default: defaults[name],
     })),
-    { key: "tiers", value: tiers, source: file.tiers !== undefined ? "global" : "default" },
+    {
+      key: "tiers",
+      value: tiers,
+      source: file.tiers !== undefined ? "global" : "default",
+      schema: { ...ResolvedTiers },
+      default: DEFAULT_TIERS,
+    },
   ];
 }
 

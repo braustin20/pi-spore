@@ -2587,6 +2587,11 @@ The resolver is `createSettings` in `packages/server-core`; modules reach it as 
   `runs_runs.settings` and passes it to the run workspace and every lane workspace, with source `run`. A bad one
   answers before the run line exists. Nothing changes an override later, because nothing reads project settings
   after a workspace is made.
+- Every entry the API sends (`SettingEntry`) carries `schema`, the JSON Schema of the value as the setting declares
+  it, and `default`, the built-in value (ADR 0209). The router's keys take their schema from the router's own
+  parser and `tiers` from the resolved tier list. A string that names a model (`provider/id`) has
+  `format: "model"`, an annotation only: the pattern still checks the value. `GET /api/projects/:id/config` also
+  answers `settings`, the entries of `worktree.copy` and `worktree.branch_prefix`.
 - `GET /api/workspaces/:id/settings` lists every declared key for that workspace with its source. The Settings page
   shows it under "Workspace settings" for the workspace picked there. The CLI sets an override with repeated
   `--set <key>=<value>` on `ws new` and `run start`; a value that parses as JSON is JSON, else a string.
