@@ -30,13 +30,6 @@ export interface DiffRender {
   added?: AddedLines;
 }
 
-/** The reviewer's size line: a floor when a file list was cut short, so the counts read as a minimum. */
-export function sizeLine(added: AddedLines): string {
-  const atLeast = added.partial ? "at least " : "";
-  const rest = added.partial ? ", more files changed than the list holds" : "";
-  return `The change adds ${atLeast}${added.tests} lines in test files and ${atLeast}${added.other} lines in other files${rest}. Weigh this in your conciseness check; it is not a gate.`;
-}
-
 const TEST_FOLDERS = ["test-fixtures", "__tests__", "Tests"];
 
 /** Test files by path, since the size line weighs a test line against a source line. */
