@@ -12,9 +12,8 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   type AgentEvent,
@@ -26,7 +25,7 @@ import { attentionModule } from "@pi-spore/mod-attention/server";
 import { projectsModule } from "@pi-spore/mod-projects/server";
 import { vcsFolderModule } from "@pi-spore/mod-vcs-folder/server";
 import { vcsGitModule } from "@pi-spore/mod-vcs-git/server";
-import { workspacesModule } from "@pi-spore/mod-workspaces/server";
+import { type Workspaces, WorkspacesKey, workspacesModule } from "@pi-spore/mod-workspaces/server";
 import type { ServerModule } from "@pi-spore/module-api";
 import { createTestServer, type TestServer } from "@pi-spore/server-core/testing";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -41,22 +40,55 @@ let agents: ReturnType<typeof createAgentsModule>;
 let pipelines: ReturnType<typeof fakePipelines>;
 let scratch: string;
 let agentsApi: Agents;
+let workspacesApi: Workspaces;
 const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+
+/** True when the usage module's model-call code is on the stack, so a fake touches only its calls. */
+const fromModelCalls = () => new Error().stack?.includes("/usage/src/model-calls.ts") === true;
+
+/**
+ * Counts the usage module's settings reads, and holds the next one while `hold` is set, so a test can keep one write
+ * waiting. Other modules' reads go straight through.
+ */
+const settingsGate = vi.hoisted(() => ({
+  calls: 0,
+  hold: undefined as Promise<void> | undefined,
+  release: () => {},
+}));
+vi.mock("@pi-spore/router", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@pi-spore/router")>();
+  return {
+    ...actual,
+    loadSettings: async (home: string) => {
+      if (fromModelCalls()) {
+        settingsGate.calls++;
+        const hold = settingsGate.hold;
+        settingsGate.hold = undefined;
+        if (hold) await hold;
+      }
+      return actual.loadSettings(home);
+    },
+  };
+});
 
 const apiModule: ServerModule = {
   id: "other",
-  requires: ["agents"],
+  requires: ["agents", "workspaces"],
   core: false,
   setup(host) {
     agentsApi = host.use(AgentsKey);
+    workspacesApi = host.use(WorkspacesKey);
   },
 };
 
-async function setup(env: Record<string, string> = {}) {
+async function setup(
+  env: Record<string, string> = {},
+  roleDefaults: { provider?: string; modelId?: string } = { provider: "fake", modelId: "fake-1" },
+) {
   agents = createAgentsModule({
     pi: { command: process.execPath, args: [FAKE_PI] },
     resourceArgs: async () => ["--no-extensions"],
-    roleDefaults: async () => ({ provider: "fake", modelId: "fake-1" }),
+    roleDefaults: async () => roleDefaults,
     baseEnv: { PATH: process.env.PATH, ...env },
     idleStopMs: 60_000,
     startTimeoutMs: 5_000,
@@ -194,8 +226,13 @@ describe("usage_model_calls", () => {
     log.info.mockClear();
     log.warn.mockClear();
     log.error.mockClear();
+    settingsGate.calls = 0;
+    settingsGate.hold = undefined;
   });
   afterEach(async () => {
+    // A write still held must not outlive its test.
+    settingsGate.release();
+    vi.restoreAllMocks();
     await agents?.manager().stopAll();
     server?.close();
     rmSync(scratch, { recursive: true, force: true });
@@ -205,8 +242,8 @@ describe("usage_model_calls", () => {
     await setup({ FAKE_PI_CALL: callFile() });
     const { agentId, workspaceId, projectId, folder } = await chat();
     const T = START + 1000;
-    // A chat on a fixed model takes no rung, even with a routing record of its own.
-    writeFileSync(routingFile(), routingRecord(agentId, T - 10, 2));
+    // A chat on a fixed model reads no routing file: this folder would fail the read and log it.
+    mkdirSync(routingFile());
     const usage = { input: 1200, output: 300, cacheRead: 800, cacheWrite: 100, reasoning: 40 };
     nextCall({
       timestamp: T,
@@ -261,6 +298,16 @@ describe("usage_model_calls", () => {
     });
     expect(row?.prefill_tps).toBeCloseTo((1200 + 100) / ((first - T) / 1000), 9);
     expect(row?.decode_tps).toBeCloseTo(300 / ((T + 10_000.5 - first) / 1000), 9);
+    expect(errorsLogged("A model call field was not filled")).toEqual([]);
+  });
+
+  it("stores null for an unknown requested model and thinking level", async () => {
+    await setup({ FAKE_PI_STATE_MODEL: "none" }, {});
+    const { agentId } = await chat();
+    await prompt(agentId, "hello");
+    const [row] = await untilRows(1);
+
+    expect(row).toMatchObject({ requested_model: null, thinking_level: null, rung: null });
   });
 
   it("stores a refused reply with its error cut to 200 characters and no speeds", async () => {
@@ -324,15 +371,16 @@ describe("usage_model_calls", () => {
       // An older run, listed after the newer one, as `runsOf` lists newest first.
       { id: "run-old", turns: [turn("t-old", agent.id, T - 5000, "task")] },
     ]);
-    // At its turn's creation time, after the newest turn, and before any turn.
-    for (const [index, startedAt] of [T, T + 2000, T - 6000].entries()) {
+    // At its turn's creation time, after the newest turn, before any turn, and in the older run's time.
+    for (const [index, startedAt] of [T, T + 2000, T - 6000, T - 3000].entries()) {
       nextCall({ timestamp: startedAt });
       agentsApi.deliver(agent.id, "go");
       await untilRows(index + 1, agent.id);
     }
-    const [before, atTurn, after] = rows(agent.id);
+    const [before, inOldRun, atTurn, after] = rows(agent.id);
 
     expect(before).toMatchObject({ run_id: null, stage: null, turn_id: null, turn_kind: null });
+    expect(inOldRun).toMatchObject({ run_id: "run-old", turn_id: "t-old", turn_kind: "task" });
     expect(atTurn).toMatchObject({
       run_id: "run-new",
       stage: "implement",
@@ -345,7 +393,7 @@ describe("usage_model_calls", () => {
       turn_id: "t-late",
       turn_kind: "fix",
     });
-    expect(pipelines.runsOfCalls).toEqual([workspaceId, workspaceId, workspaceId]);
+    expect(pipelines.runsOfCalls).toEqual([workspaceId, workspaceId, workspaceId, workspaceId]);
   });
 
   it("leaves a worker chat's run fields null and does not read its workspace's runs", async () => {
@@ -518,34 +566,85 @@ describe("usage_model_calls", () => {
     expect(agentsApi.get(agentId).status).toBe("idle");
   });
 
-  it("stores rows in call order while an earlier write still waits", async () => {
+  it("stores a null project when the workspace lookup fails, logs only its name, and stores the call", async () => {
+    const marker = "WORKSPACE-MARKER-5b8e";
     await setup();
-    // A FIFO in place of the routing file: the spore/auto call's read waits until the test writes to it.
-    const fifo = routingFile();
-    execFileSync("mkfifo", [fifo]);
+    const { agentId, workspaceId } = await chat();
+    const get = workspacesApi.get.bind(workspacesApi);
+    vi.spyOn(workspacesApi, "get").mockImplementation((id) => {
+      if (fromModelCalls()) throw new Error(`database said ${marker}`);
+      return get(id);
+    });
+    await prompt(agentId, "hello");
+    const [row] = await untilRows(1);
+    await until(() => runsEnded(agentId) === 1);
+
+    expect(row).toMatchObject({ agent_id: agentId, workspace_id: workspaceId, project_id: null });
+    expect(errorsLogged("A model call field was not filled")).toEqual([
+      { agent: agentId, field: "project", error: "Error" },
+    ]);
+    expect(JSON.stringify(log.error.mock.calls)).not.toContain(marker);
+    expect(agentsApi.get(agentId).status).toBe("idle");
+  });
+
+  it.each([
+    { name: "a FIFO", make: (path: string) => execFileSync("mkfifo", [path]) },
+    // stat fails with ENOTDIR, not ENOENT.
+    {
+      name: "under a file in place of the usage folder",
+      make: (path: string) => {
+        const folder = dirname(path);
+        rmSync(folder, { recursive: true });
+        writeFileSync(folder, "");
+      },
+    },
+  ])("stores no rung and keeps storing calls when the routing file is $name", async ({ make }) => {
+    await setup();
     const routed = await chat("spore/auto");
     const fixed = await chat();
+    const path = routingFile();
+    make(path);
     try {
       await prompt(routed.agentId, "first");
-      await until(() => runsEnded(routed.agentId) === 1);
+      await untilRows(1);
       await prompt(fixed.agentId, "second");
-      await until(() => runsEnded(fixed.agentId) === 1);
-      await writeFile(fifo, routingRecord(routed.agentId, 0, 2));
       await untilRows(2);
     } finally {
-      // Lets a read that still waits end, so no thread stays blocked after a failure.
+      // Lets a read that waits on the FIFO end, so no thread stays blocked after a failure.
       try {
-        closeSync(openSync(fifo, constants.O_WRONLY | constants.O_NONBLOCK));
+        closeSync(openSync(path, constants.O_WRONLY | constants.O_NONBLOCK));
       } catch {}
     }
 
-    const order = server.store.all<{ agent_id: string; rung: number | null }>(
-      "SELECT agent_id, rung FROM usage_model_calls ORDER BY rowid",
-    );
-    expect(order).toEqual([
-      { agent_id: routed.agentId, rung: 2 },
-      { agent_id: fixed.agentId, rung: null },
+    expect(rows(routed.agentId)).toMatchObject([{ requested_model: "spore/auto", rung: null }]);
+    expect(rows(fixed.agentId)).toHaveLength(1);
+    expect(errorsLogged("A model call field was not filled")).toEqual([
+      { agent: routed.agentId, field: "rung", error: "Error" },
     ]);
+  });
+
+  it("stores rows in call order while an earlier write still waits", async () => {
+    await setup({ FAKE_PI_CALL: callFile() });
+    const first = await chat();
+    const second = await chat();
+    settingsGate.hold = new Promise((resolve) => {
+      settingsGate.release = () => resolve();
+    });
+    await call(first.agentId, { timestamp: START + 10 }, false);
+    expect(settingsGate.calls).toBe(1);
+    await call(second.agentId, { timestamp: START + 20 }, false);
+    // The listener ran at the second call's message_end, before its run ended. A write that did not wait its turn
+    // would have read the settings by now.
+    expect(settingsGate.calls).toBe(1);
+    expect(rows()).toEqual([]);
+    settingsGate.release();
+    await untilRows(2);
+
+    expect(
+      server.store
+        .all<{ agent_id: string }>("SELECT agent_id FROM usage_model_calls ORDER BY rowid")
+        .map((row) => row.agent_id),
+    ).toEqual([first.agentId, second.agentId]);
   });
 
   it("stores no prompt, thinking, or tool text", async () => {
@@ -613,6 +712,29 @@ describe("speeds", () => {
     expect(
       speeds({ startedAt: 1000, endedAt: 4000, input: 10, cacheWrite: 0, output: 10 }),
     ).toEqual({ durationMs: 3000, prefillTps: null, decodeTps: null });
+  });
+
+  it("gives the speed of the valid span when the other is empty", () => {
+    expect(
+      speeds({
+        startedAt: 1000,
+        firstTokenAt: 1000,
+        endedAt: 3000,
+        input: 10,
+        cacheWrite: 0,
+        output: 100,
+      }),
+    ).toEqual({ durationMs: 2000, prefillTps: null, decodeTps: 50 });
+    expect(
+      speeds({
+        startedAt: 1000,
+        firstTokenAt: 3000,
+        endedAt: 3000,
+        input: 90,
+        cacheWrite: 10,
+        output: 10,
+      }),
+    ).toEqual({ durationMs: 2000, prefillTps: 50, decodeTps: null });
   });
 
   it("gives no speed over an empty or negative span, and no negative duration", () => {

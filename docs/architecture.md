@@ -1262,7 +1262,8 @@ See [ADR 0022](decisions/0022-usage-tracking.md).
   one row per assistant message, unique on session file and start (`INSERT OR IGNORE`). At write time it adds the
   project (`WorkspacesKey.get`), for a stage agent the turn of its newest turn created at or before the call's start
   (`PipelinesKey.runsOf`), for a `spore/auto` chat the rung of the agent's newest routing record at or before the
-  start (the parsed file is cached until its size changes), and `local` from the settings tiers. Prefill speed is
+  start (the parsed file is cached until its size changes; a routing file that is not a regular file, such as a FIFO,
+  fails that lookup), and `local` from the settings tiers. Prefill speed is
   `(input + cache write) / (first token − start)`, decode speed `output / (end − first token)`, in tokens per
   second. A lookup that fails leaves its field null and logs the agent, the field, and the error's name; a bad
   settings file stores `local = 0` and warns once per distinct error. `error` is the provider's error text cut to 200

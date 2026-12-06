@@ -84,13 +84,13 @@ export function recordModelCalls(
   let routing: { size: number; records: RoutingRecord[] } = { size: -1, records: [] };
   // The router appends from other Pi processes; a new size means new lines.
   const routingRecords = async (): Promise<RoutingRecord[]> => {
-    const size = await stat(routingFile(host.home.root)).then(
-      (stats) => stats.size,
-      (error: NodeJS.ErrnoException) => {
-        if (error.code === "ENOENT") return 0;
-        throw error;
-      },
-    );
+    const stats = await stat(routingFile(host.home.root)).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return undefined;
+      throw error;
+    });
+    // A read of a FIFO waits for a writer, and every later write waits behind it.
+    if (stats && !stats.isFile()) throw new Error("The routing file is not a regular file");
+    const size = stats?.size ?? 0;
     if (size !== routing.size) {
       const { records } = await readRecords(host.home.root, Number.POSITIVE_INFINITY);
       routing = { size, records };
