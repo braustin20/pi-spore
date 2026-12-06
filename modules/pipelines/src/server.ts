@@ -283,6 +283,11 @@ interface StageCheckpoint {
   paused?: true;
   round?: number;
   places?: Record<string, { gate: number; attempt: number }>;
+  /**
+   * The added-line counts of the round's diff, kept so a reviewer that takes a failed review over says the same
+   * size as the round's first reviewer, whose diff snapshot it reads.
+   */
+  size?: { round: number; added: AddedLines };
 }
 
 /** How much of a failed gate's log goes into the run's message. */
@@ -1546,6 +1551,12 @@ export const pipelinesModule: ServerModule = {
       }
       // Every member of the round reads the same diff, rendered once. Gates read the working copy, not a diff.
       const diff = written || members.length === 0 ? undefined : await renderChanges(run);
+      // A member that takes a failed review over reads the round's saved diff artifact, so it says the size that diff
+      // holds rather than one measured from the workspace now.
+      let counts = diff?.added;
+      if (counts === undefined && written && checkpoint?.size?.round === round) {
+        counts = checkpoint.size.added;
+      }
       const fixDiff =
         written || members.length === 0 || run.previous_run_id === null
           ? undefined
@@ -1605,12 +1616,17 @@ export const pipelinesModule: ServerModule = {
               earlier,
               fixPass,
               taskReport,
-              diff?.added,
+              counts,
             ),
         });
       }
       return {
-        checkpoint: { ...checkpoint, boot: bootId, ...opened },
+        checkpoint: {
+          ...checkpoint,
+          boot: bootId,
+          ...opened,
+          ...(diff?.added ? { size: { round, added: diff.added } } : {}),
+        },
         commit: () => {
           writeReds(run.id, reds);
           writeGateRuns(run.id, started);
