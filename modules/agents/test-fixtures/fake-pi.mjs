@@ -67,15 +67,13 @@
 // A `.fake-pi-hold-turn` file in the workspace holds accepted prompts before their first event until removed.
 // Assistant messages stream as Pi's do: a run's final reply streams its text (after a thinking block with
 //   FAKE_PI_CALL's `thinking`), and a tool-call message streams its call (`toolcall_start`, two `toolcall_delta`s with
-//   the arguments as JSON, `toolcall_end`). A refused reply streams nothing. Gates in the workspace, each held until
-//   removed: `.fake-pi-hold-delta` before the first `*_delta` of a message, `.fake-pi-hold-next` right after that
-//   first delta, and `.fake-pi-hold-end` after its last event and before its `message_end`.
-// Every assistant message has a `usage` as Pi writes one, all zeros. FAKE_PI_NO_USAGE=1 leaves it out, as a broken
-//   message would. FAKE_PI_CALL=<file>: when the file exists at a run's final reply, it holds JSON
+//   the arguments as JSON, `toolcall_end`). A refused reply streams nothing. A `.fake-pi-hold-delta` file in the
+//   workspace holds the first `*_delta` of a message until removed, so a test times the first token.
+// Every assistant message has a `usage` as Pi writes one, all zeros. FAKE_PI_CALL=<file>: when the file exists at
+//   a run's final reply, it holds JSON
 //   { "timestamp"?, "durationMs"?, "thinkingLevel"?, "provider"?, "model"?, "thinking"?,
 //     "usage"?: { input, output, cacheRead, cacheWrite, reasoning } }, and that reply takes those fields (its
 //   `message_start` the timestamp too). `provider` and `model` play a router that answered on another model.
-// FAKE_PI_STATE_MODEL=none answers `get_state` with no model.
 // FAKE_PI_STATS_GATE=<file>: while the file exists, every `get_session_stats` answer waits until it goes. Each
 //   request appends a line to `<file>.requests`, so a test counts reads. The reply's tokens and percent grow with the
 //   read count, so a test tells a new read from the start-up one.
@@ -181,20 +179,17 @@ let model = {
   input: ["text", "image"],
 };
 let thinkingLevel = arg("--thinking") ?? "medium";
-/** The `usage` field of an assistant message, as Pi writes it; none with FAKE_PI_NO_USAGE=1. */
-const usage = () =>
-  process.env.FAKE_PI_NO_USAGE === "1"
-    ? {}
-    : {
-        usage: {
-          input: 0,
-          output: 0,
-          cacheRead: 0,
-          cacheWrite: 0,
-          totalTokens: 0,
-          cost: { total: 0 },
-        },
-      };
+/** The `usage` field of an assistant message, as Pi writes it. */
+const usage = () => ({
+  usage: {
+    input: 0,
+    output: 0,
+    cacheRead: 0,
+    cacheWrite: 0,
+    totalTokens: 0,
+    cost: { total: 0 },
+  },
+});
 /** The `get_session_stats` reads taken so far, so every reply names a different usage. */
 let statsReads = 0;
 let streaming = false;
@@ -338,14 +333,15 @@ const hold = async (name) => {
   if (existsSync(file)) await waitUntilGone(file);
 };
 
-/** Streams one message's `message_update` events, with the gates of the header around its first delta. */
+/** Streams one message's `message_update` events, held at the gate of the header before its first delta. */
 const streamer = () => {
-  let deltas = 0;
+  let held = false;
   return async (event) => {
-    const delta = event.type.endsWith("_delta");
-    if (delta && deltas === 0) await hold(".fake-pi-hold-delta");
+    if (!held && event.type.endsWith("_delta")) {
+      held = true;
+      await hold(".fake-pi-hold-delta");
+    }
     write({ type: "message_update", assistantMessageEvent: event });
-    if (delta && ++deltas === 1) await hold(".fake-pi-hold-next");
   };
 };
 
@@ -362,7 +358,6 @@ async function toolCallMessage(call) {
   for (const delta of [args.slice(0, 1), args.slice(1)])
     await update({ type: "toolcall_delta", contentIndex: 0, delta });
   await update({ type: "toolcall_end", contentIndex: 0, toolCall: call });
-  await hold(".fake-pi-hold-end");
   const assistant = {
     role: "assistant",
     content: [call],
@@ -673,7 +668,6 @@ async function run(text, images = []) {
       await update({ type: "text_delta", contentIndex, delta: part });
     }
   }
-  await hold(".fake-pi-hold-end");
   const final = {
     role: "assistant",
     content:
@@ -737,7 +731,7 @@ const handle = async (command) => {
   switch (type) {
     case "get_state":
       return respond(id, type, {
-        ...(process.env.FAKE_PI_STATE_MODEL === "none" ? {} : { model }),
+        model,
         thinkingLevel,
         isStreaming: streaming,
         sessionFile,
