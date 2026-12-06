@@ -14,14 +14,10 @@ export const NO_DIFF = [
   "",
 ].join("\n");
 
-/**
- * Added lines split by kind of file, for the reviewer's size line. `partial` marks a file list cut short, where the
- * counts hold the files listed and no more.
- */
+/** Added lines split by kind of file, for the reviewer's size line. */
 export interface AddedLines {
   tests: number;
   other: number;
-  partial?: true;
 }
 
 /** The reviewer's diff text, and the counts only when version control produced a real diff. */
@@ -84,7 +80,7 @@ async function section(
   const listed = await ops.files(location, scope, MAX_FILES);
   const shown = listed.files.slice(0, MAX_DIFF_FILES);
   // Every listed file counts: the cap on shown diffs keeps its lines out of the text and not out of the total.
-  const added: AddedLines = { tests: 0, other: 0, ...(listed.truncated ? { partial: true } : {}) };
+  const added: AddedLines = { tests: 0, other: 0 };
   for (const file of listed.files)
     added[isTestPath(file.path) ? "tests" : "other"] += file.additions;
   const lines = [`## ${title}`, ""];
@@ -130,7 +126,6 @@ export async function renderDiff(
   const added: AddedLines = {
     tests: committed.added.tests + uncommitted.added.tests,
     other: committed.added.other + uncommitted.added.other,
-    ...(committed.added.partial || uncommitted.added.partial ? { partial: true } : {}),
   };
   return {
     text: ["# Diff", "", ...committed.lines, ...uncommitted.lines].join("\n"),
