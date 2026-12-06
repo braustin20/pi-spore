@@ -421,6 +421,26 @@ describe("a pipeline run", () => {
     expect(await second.json()).toMatchObject({ error: { code: "pipeline_running" } });
   });
 
+  // ADR 0206: a run started with bugFix false, or without it, is not a bug fix; a bugFix that is not a boolean is refused.
+  it("takes bugFix false as a run that is not a bug fix, and refuses a bugFix that is not a boolean", async () => {
+    const server = await start({ env: scriptEnv({ worker: ["hang"] }) });
+    const { workspaceId } = await workspace(server, "bugfixfalse");
+    userPipeline(server.paths.root, "p", IMPLEMENT);
+    const startWith = (bugFix: unknown) =>
+      server.request("POST", `/api/pipelines/workspaces/${workspaceId}/runs`, {
+        pipeline: "p",
+        brief: "Build the thing",
+        bugFix,
+      });
+
+    const refused = await startWith("yes");
+    const { run } = await json<{ run: PipelineRun }>(await startWith(false), 201);
+
+    expect(refused.status).toBe(400);
+    expect(await refused.json()).toMatchObject({ error: { code: "invalid_request" } });
+    expect("bugFix" in run).toBe(false);
+  });
+
   it("carries an optional slice name on the run, and refuses a name of 0 or 81 characters", async () => {
     const server = await start({ env: scriptEnv({ worker: ["hang"] }) });
     const { workspaceId } = await workspace(server, "named");
@@ -538,6 +558,43 @@ describe("report rules", () => {
     expect(proven.status).toBe(200);
     expect((await getRun(server, runId)).tests).toEqual([
       { name: "plain", proof: "proofs/plain.md" },
+    ]);
+  });
+
+  // ADR 0206: a later report must not turn a regression test into a plain one, or drop its proof.
+  it("keeps a regression test and its proof when a later report lists it again without them", async () => {
+    const { server, worker, runId, turn } = await waiting("keepregression");
+    holdJobs(server);
+    await json(
+      await worker("POST", "reports", {
+        turn: turn.id,
+        summary: "One",
+        tests: [{ name: "b", regression: true, proof: "proofs/b.md" }, { name: "c" }],
+      }),
+    );
+    server.store.run(
+      `INSERT INTO pipelines_turns (id, run_id, stage_index, stage, round, kind, role, agent_id, created_at)
+       VALUES ('fix-turn', ?, 0, 'implement', 1, 'fix', 'worker', ?, ?)`,
+      runId,
+      turn.agentId,
+      server.services.now(),
+    );
+
+    await json(
+      await worker("POST", "reports", {
+        turn: "fix-turn",
+        summary: "Two",
+        tests: [
+          { name: "b" },
+          { name: "b", regression: false },
+          { name: "c", proof: "proofs/c.md" },
+        ],
+      }),
+    );
+
+    expect((await getRun(server, runId)).tests).toEqual([
+      { name: "b", regression: true, proof: "proofs/b.md" },
+      { name: "c", proof: "proofs/c.md" },
     ]);
   });
 
@@ -2959,9 +3016,11 @@ describe("a gate stage", () => {
     userPipeline(server.paths.root, "p", GATES);
     const { run } = await json<{ run: PipelineRun }>(await startRun(server, workspaceId), 201);
 
-    await untilState(server, run.id, "passed");
+    await until(async () => ["passed", "failed"].includes((await getRun(server, run.id)).state));
 
-    expect((await getRun(server, run.id)).tests).toEqual([{ name: "adds" }]);
+    const done = await getRun(server, run.id);
+    expect([done.state, done.message]).toEqual(["passed", undefined]);
+    expect(done.tests).toEqual([{ name: "adds" }]);
     expect(ran()).toEqual(["check", "test"]);
   });
 
@@ -2982,10 +3041,36 @@ describe("a gate stage", () => {
     expect(await actionRuns(server, workspaceId)).toEqual([]);
   });
 
+  it("fails a bug-fix run whose worker lists no tests at all", async () => {
+    const server = await start({ env: scriptEnv({ worker: [{ summary: "Done" }] }) });
+    const { runId } = await startGates(
+      server,
+      "notests",
+      GATES,
+      { check: "pass", test: "pass" },
+      true,
+    );
+
+    await untilState(server, runId, "failed");
+
+    expect((await getRun(server, runId)).message).toBe("bug fix run lists no regression test");
+    expect(ran()).toEqual([]);
+  });
+
   it("passes a bug-fix run whose regression test is proven and whose other tests have no proofs", async () => {
     const server = await start({
       env: scriptEnv({
-        worker: [{ summary: "Done", tests: [...REGRESSION.tests, { name: "plain" }] }],
+        worker: [
+          {
+            summary: "Done",
+            tests: [
+              ...REGRESSION.tests,
+              { name: "plain" },
+              // A proof on a test that is not a regression test is never checked.
+              { name: "extra", proof: "proofs/missing.md" },
+            ],
+          },
+        ],
       }),
     });
     const { runId } = await startGates(
@@ -3032,6 +3117,37 @@ describe("a gate stage", () => {
     expect(ran()).toEqual([]);
   });
 
+  // ADR 0206: listing a regression test again as a plain test must not turn a red gate green.
+  it("keeps a regression test's proof check when a later report lists it again as a plain test", async () => {
+    const server = await start({
+      env: scriptEnv({
+        worker: [
+          {
+            summary: "Done",
+            tests: [
+              { name: "a", regression: true, proof: "proofs/a.md" },
+              { name: "b", regression: true, proof: "proofs/b.md" },
+            ],
+          },
+          { summary: "Fixed", tests: [{ name: "b" }] },
+        ],
+        reviewer: [{ summary: "Not yet", verdict: "revise", findings: [FINDING] }],
+      }),
+    });
+    const { workspaceId } = await workspace(server, "relisted", {
+      config: config({ check: "pass" }),
+    });
+    saveArtifact(server, workspaceId, "proofs/a.md", "FAIL: a\n");
+    userPipeline(server.paths.root, "p", reviewThenGates);
+    const { run } = await json<{ run: PipelineRun }>(await startBugFix(server, workspaceId), 201);
+
+    await untilState(server, run.id, "failed");
+
+    const done = await getRun(server, run.id);
+    expect(kinds(done)).toEqual(["task1", "review1", "fix1"]);
+    expect(done.message).toBe("missing fail-first proof for b (proofs/b.md)");
+    expect(ran()).toEqual([]);
+  });
   it("passes the default shape: implement, review, adversarial, then each gate once with trigger pipeline", async () => {
     const server = await start({
       env: scriptEnv({

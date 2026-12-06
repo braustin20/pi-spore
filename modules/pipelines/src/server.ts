@@ -390,10 +390,21 @@ const runToView = (
   ...(row.ended_at === null ? {} : { endedAt: row.ended_at }),
 });
 
-/** Adds the new tests to the manifest, by name. A repeated name takes the new proof; no test is removed. */
+/**
+ * Adds the new tests to the manifest, by name. A repeated name takes the new fields and keeps a proof it does not
+ * replace. No test is removed, and a regression test stays one, so a later report cannot drop its proof check
+ * (ADR 0206).
+ */
 function mergeTests(manifest: readonly TestProof[], reported: readonly TestProof[]): TestProof[] {
   const byName = new Map(manifest.map((test) => [test.name, test]));
-  for (const test of reported) byName.set(test.name, test);
+  for (const test of reported) {
+    const known = byName.get(test.name);
+    byName.set(test.name, {
+      ...known,
+      ...test,
+      ...(known?.regression ? { regression: true } : {}),
+    });
+  }
   return [...byName.values()];
 }
 
