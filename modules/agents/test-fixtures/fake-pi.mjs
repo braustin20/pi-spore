@@ -66,7 +66,7 @@
 // for a provider with no API key. The process stays up and idle.
 // A `.fake-pi-hold-turn` file in the workspace holds accepted prompts before their first event until removed.
 // Assistant messages stream as Pi's do: a run's final reply streams its text (after a thinking block with
-//   FAKE_PI_CALL's `thinking`), and a tool-call message streams its call (`toolcall_start`, one `toolcall_delta` with
+//   FAKE_PI_CALL's `thinking`), and a tool-call message streams its call (`toolcall_start`, two `toolcall_delta`s with
 //   the arguments as JSON, `toolcall_end`). A refused reply streams nothing. Gates in the workspace, each held until
 //   removed: `.fake-pi-hold-delta` before the first `*_delta` of a message, `.fake-pi-hold-next` right after that
 //   first delta, and `.fake-pi-hold-end` after its last event and before its `message_end`.
@@ -358,11 +358,9 @@ async function toolCallMessage(call) {
   });
   const update = streamer();
   await update({ type: "toolcall_start", contentIndex: 0, id: call.id, toolName: call.name });
-  await update({
-    type: "toolcall_delta",
-    contentIndex: 0,
-    delta: JSON.stringify(call.arguments ?? {}),
-  });
+  const args = JSON.stringify(call.arguments ?? {});
+  for (const delta of [args.slice(0, 1), args.slice(1)])
+    await update({ type: "toolcall_delta", contentIndex: 0, delta });
   await update({ type: "toolcall_end", contentIndex: 0, toolCall: call });
   await hold(".fake-pi-hold-end");
   const assistant = {

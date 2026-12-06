@@ -248,35 +248,57 @@ describe("onModelCall", () => {
     expect(call?.usage).toEqual({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0 });
   });
 
-  // The gate holds right after the first delta of a message, so a later delta comes after the advance.
+  // One gate holds after the block's `*_start` and before its first delta, the other right after that delta. The
+  // clock moves at each, so the first token must fall between: not the start event, and not a later delta.
   it.each([
-    { first: "text_delta", message: "hello", file: {}, stopReason: "stop" },
-    { first: "thinking_delta", message: "hello", file: { thinking: "hmm" }, stopReason: "stop" },
-    { first: "toolcall_delta", message: "bash:ls", file: {}, stopReason: "toolUse" },
+    { start: "text_start", first: "text_delta", message: "hello", file: {}, stopReason: "stop" },
+    {
+      start: "thinking_start",
+      first: "thinking_delta",
+      message: "hello",
+      file: { thinking: "hmm" },
+      stopReason: "stop",
+    },
+    {
+      start: "toolcall_start",
+      first: "toolcall_delta",
+      message: "bash:ls",
+      file: {},
+      stopReason: "toolUse",
+    },
   ])(
-    "takes the first token from the first $first, not a later delta",
-    async ({ first, message, file, stopReason }) => {
+    "takes the first token from the first $first, not $start or a later delta",
+    async ({ start, first, message, file, stopReason }) => {
       const callFile = join(scratch, "call.json");
       writeFileSync(callFile, JSON.stringify(file));
       await setup({ FAKE_PI_CALL: callFile });
       const { agentId, folder } = await makeAgent();
-      let afterAdvance = 0;
-      const gate = holdAt(
+      const advanced: number[] = [];
+      const advance = () => {
+        server.advance(2000);
+        advanced.push(server.services.now());
+      };
+      const before = holdAt(
+        folder,
+        ".fake-pi-hold-delta",
+        () => updates(agentId).some((update) => update.type === start),
+        advance,
+      );
+      const after = holdAt(
         folder,
         ".fake-pi-hold-next",
         () => updates(agentId).some((update) => update.type === first),
-        () => {
-          server.advance(2000);
-          afterAdvance = server.services.now();
-        },
+        advance,
       );
       await prompt(agentId, message);
-      await gate.release();
+      await before.release();
+      await after.release();
       await until(() => calls.length === 1);
 
-      expect(calls[0]?.stopReason).toBe(stopReason);
-      expect(calls[0]?.firstTokenAt).toBeDefined();
-      expect(calls[0]?.firstTokenAt).toBeLessThan(afterAdvance);
+      const [call] = calls;
+      expect(call?.stopReason).toBe(stopReason);
+      expect(call?.firstTokenAt).toBeGreaterThanOrEqual(advanced[0] ?? Infinity);
+      expect(call?.firstTokenAt).toBeLessThan(advanced[1] ?? -Infinity);
       if (message.startsWith("bash:")) await prompt(agentId, "bash-done");
     },
   );
@@ -308,10 +330,14 @@ describe("onModelCall", () => {
 
   it("reports an aborted reply with the first token of its partial stream", async () => {
     await setup();
-    const { agentId } = await makeAgent();
-    await prompt(agentId, "slow:2000");
+    const { agentId, folder } = await makeAgent();
+    // The abort arrives while the fake is held after its first delta, so the reply cannot finish first.
+    const gate = join(folder, ".fake-pi-hold-next");
+    writeFileSync(gate, "");
+    await prompt(agentId, "hello");
     await until(() => updates(agentId).some((update) => update.type === "text_delta"));
     await json(await server.request("POST", `/api/agents/${agentId}/abort`));
+    rmSync(gate);
     await until(() => calls.length === 1);
 
     expect(calls[0]?.stopReason).toBe("aborted");
@@ -354,12 +380,14 @@ describe("onModelCall", () => {
     }
   });
 
+  // A listener may quote the call's error message, which can echo prompt or tool text.
+  const listenerMarker = "LISTENER-MARKER-3d9a";
   it.each([
-    { thrown: new Error("listener broke"), logged: "Error: listener broke" },
-    { thrown: Object.create(null), logged: "a thrown value that cannot be shown as text" },
+    { kind: "an Error", thrown: new Error(`provider said ${listenerMarker}`) },
+    { kind: "a value with no toString", thrown: Object.create(null) },
   ])(
-    "logs a listener that throws $logged, runs the next one, and the chat still ends with its reply",
-    async ({ thrown, logged }) => {
+    "logs a listener that throws $kind without its text, runs the next one, and the chat still ends with its reply",
+    async ({ thrown }) => {
       await setup({}, { thrown });
       const { agentId } = await makeAgent();
       await prompt(agentId, "hello");
@@ -376,10 +404,8 @@ describe("onModelCall", () => {
         ),
       ).toBe(true);
       expect(calls).toHaveLength(1);
-      expect(log.error).toHaveBeenCalledWith("An onModelCall listener failed", {
-        agent: agentId,
-        error: logged,
-      });
+      expect(log.error).toHaveBeenCalledWith("An onModelCall listener failed", { agent: agentId });
+      expect(JSON.stringify(log.error.mock.calls)).not.toContain(listenerMarker);
     },
   );
 
@@ -403,32 +429,36 @@ describe("onModelCall", () => {
     expect(api.get(one.agentId).status).toBe("idle");
   });
 
-  it("logs a message with a wrong field type without its content, and reports the next valid one", async () => {
-    const callFile = join(scratch, "call.json");
-    const marker = "BAD-MARKER-77c1";
-    writeFileSync(
-      callFile,
-      JSON.stringify({
-        thinking: marker,
-        usage: { input: marker, output: 1, cacheRead: 0, cacheWrite: 0, reasoning: 0 },
-      }),
-    );
-    await setup({ FAKE_PI_CALL: callFile });
-    const { agentId } = await makeAgent();
-    await prompt(agentId, `say ${marker}`);
-    await until(() => runsEnded(agentId) === 1);
+  const badMarker = "BAD-MARKER-77c1";
+  it.each([
+    {
+      path: "/usage/input",
+      fields: { usage: { input: badMarker, output: 1, cacheRead: 0, cacheWrite: 0, reasoning: 0 } },
+    },
+    { path: "/timestamp", fields: { timestamp: 1.5 } },
+    { path: "/thinkingLevel", fields: { thinkingLevel: 7 } },
+  ])(
+    "logs a message with a wrong $path without its content, and reports the next valid one",
+    async ({ path, fields }) => {
+      const callFile = join(scratch, "call.json");
+      writeFileSync(callFile, JSON.stringify({ thinking: badMarker, ...fields }));
+      await setup({ FAKE_PI_CALL: callFile });
+      const { agentId } = await makeAgent();
+      await prompt(agentId, `say ${badMarker}`);
+      await until(() => runsEnded(agentId) === 1);
 
-    expect(calls).toEqual([]);
-    const notRecorded = log.error.mock.calls.filter(
-      ([message]) => message === "A model call is not recorded",
-    );
-    expect(notRecorded).toHaveLength(1);
-    expect(String(notRecorded[0]?.[1]?.error)).toContain("/usage/input");
-    expect(JSON.stringify(log.error.mock.calls)).not.toContain(marker);
+      expect(calls).toEqual([]);
+      const notRecorded = log.error.mock.calls.filter(
+        ([message]) => message === "A model call is not recorded",
+      );
+      expect(notRecorded).toHaveLength(1);
+      expect(String(notRecorded[0]?.[1]?.error)).toContain(path);
+      expect(JSON.stringify(log.error.mock.calls)).not.toContain(badMarker);
 
-    rmSync(callFile);
-    await prompt(agentId, "again");
-    await until(() => calls.length === 1);
-    expect(calls[0]?.stopReason).toBe("stop");
-  });
+      rmSync(callFile);
+      await prompt(agentId, "again");
+      await until(() => calls.length === 1);
+      expect(calls[0]?.stopReason).toBe("stop");
+    },
+  );
 });
