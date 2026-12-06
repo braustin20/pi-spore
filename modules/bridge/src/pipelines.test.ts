@@ -934,7 +934,7 @@ describe("a review stage", () => {
       message.includes(`Turn: ${fix.id}`),
     );
     expect(prompt).toContain("Fix what the findings ask for.");
-    expect(prompt).not.toContain("prove");
+    expect(prompt).not.toMatch(/prove/i);
     expect(prompt).not.toContain("regression");
   });
 
