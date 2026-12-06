@@ -40,6 +40,7 @@ describe("HelpTip", () => {
 
     tap(button);
     expect(help()).toBe("Start of each branch name.");
+    expect(button.getAttribute("aria-haspopup")).toBe("false");
     tap(button);
     expect(help()).toBeUndefined();
   });

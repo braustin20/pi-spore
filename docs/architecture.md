@@ -2619,7 +2619,8 @@ The resolver is `createSettings` in `packages/server-core`; modules reach it as 
   type: On or Off, a number with its percent for a 0-to-1 share and its unit from the key's last segment
   (`...Minutes`, `days`, `...Bytes` as KiB or MiB), the title of a literal choice, chips for a string list, a list of
   field titles and values for an object (one block per item for a list of objects), a sorted key and value list for a
-  record, and wrapped JSON for anything else. Long values wrap. The schema helpers are in
+  record, and wrapped JSON for anything else. Long values wrap. A string whose whitespace would not show (empty,
+  leading or trailing, doubled, a tab or newline) shows quoted, so a stray space in an allowed login is visible. The schema helpers are in
   `modules/projects/src/schema.ts`.
 - The Settings page (`#/settings`) gives each global row Edit and Reset; the project page does the same for
   `worktree.copy` and `worktree.branch_prefix`, the `settings` of its config route. Edit opens a field in the row: text for a string, JSON for a number,

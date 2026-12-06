@@ -33,6 +33,10 @@ function formatNumber(name: string, schema: JsonSchema, value: number): string {
 
 const None = () => <span className="text-muted">None</span>;
 
+/** Quotes a string whose whitespace would not show, such as a trailing space that makes an allowed login differ. */
+const visible = (text: string): string =>
+  text === "" || text.trim() !== text || /\s{2}|[^\S ]/.test(text) ? JSON.stringify(text) : text;
+
 interface Row {
   key: string;
   label: ReactNode;
@@ -94,7 +98,7 @@ export function SettingValue({
   if (choice) return <span>{choice.title ?? String(value)}</span>;
   if (typeof value === "boolean") return <span>{value ? "On" : "Off"}</span>;
   if (typeof value === "number") return <span>{formatNumber(name, schema, value)}</span>;
-  if (typeof value === "string") return <code className={wrap}>{value}</code>;
+  if (typeof value === "string") return <code className={wrap}>{visible(value)}</code>;
   if (Array.isArray(value)) {
     if (value.length === 0) return <None />;
     if (value.every((item) => typeof item === "string")) {
@@ -103,7 +107,7 @@ export function SettingValue({
           {value.map((item, index) => (
             // biome-ignore lint/suspicious/noArrayIndexKey: a read-only list that never reorders
             <Chip key={index} mono className={`whitespace-normal ${wrap}`}>
-              {item}
+              {visible(item)}
             </Chip>
           ))}
         </span>

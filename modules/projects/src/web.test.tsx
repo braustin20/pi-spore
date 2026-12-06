@@ -205,7 +205,7 @@ describe("the global settings panel", () => {
       },
     };
     const { get } = start([
-      entry("worktree.copy", [".env", "Library"], "global", {
+      entry("server.allowedLogins", ["me@example.com", "me@example.com "], "global", {
         type: "array",
         items: { type: "string" },
       }),
@@ -218,8 +218,9 @@ describe("the global settings panel", () => {
     ]);
     const root = await render("/settings", {}, get, vi.fn());
 
-    const chips = [...rowOf(root, "worktree.copy").querySelectorAll("td span span")];
-    expect(chips.map((chip) => chip.textContent)).toEqual([".env", "Library"]);
+    const chips = [...rowOf(root, "server.allowedLogins").querySelectorAll("td span span")];
+    // A trailing space would lock the login out, so it must show.
+    expect(chips.map((chip) => chip.textContent)).toEqual(["me@example.com", '"me@example.com "']);
     const targets = rowOf(root, "router.localTargets").querySelector("td")?.textContent ?? "";
     for (const shown of ["Model", "local/qwen", "Thinking level", "High", "0.5 (50%)"]) {
       expect(targets).toContain(shown);

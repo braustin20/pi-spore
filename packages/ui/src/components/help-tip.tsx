@@ -20,6 +20,8 @@ export function HelpTip({ label, children }: { label: string; children: ReactNod
           aria-label={`Help: ${label}`}
           aria-describedby={open ? id : undefined}
           aria-controls={open ? id : undefined}
+          // The trigger would announce a dialog, but this opens a tooltip and keeps focus here.
+          aria-haspopup={false}
           className="inline-flex shrink-0 cursor-pointer items-center justify-center rounded text-muted hover:text-fg max-md:size-11"
           onPointerEnter={(event) => {
             if (event.pointerType === "mouse") setOpen(true);
