@@ -21,28 +21,40 @@ const modelRef = (help: Help) =>
   Type.String({ pattern: "^[^/\\s]+/\\S+$", format: "model", ...help });
 const fraction = (help: Help) => Type.Number({ minimum: 0, maximum: 1, ...help });
 
+const TIER_TITLE: Record<Tier, string> = {
+  local: "Local",
+  light: "Light",
+  medium: "Medium",
+  heavy: "Heavy",
+  top: "Top",
+};
 const TIER_HELP: Record<Tier, string> = {
   local:
-    "Runs on your own machine. The weakest tier: a worker here needs a reviewer of a higher tier.",
+    "The weakest tier, meant for models you run on your own machine. A worker here needs a reviewer of a higher tier.",
   light: "Small, cheap cloud models for simple tasks.",
   medium: "Mid-range cloud models.",
   heavy: "Strong cloud models for hard tasks.",
   top: "The strongest models. The router never sends work to them.",
 };
 const TierSchema = Type.Union(
-  TIERS.map((tier) => Type.Literal(tier, { description: TIER_HELP[tier] })),
+  TIERS.map((tier) =>
+    Type.Literal(tier, { title: TIER_TITLE[tier], description: TIER_HELP[tier] }),
+  ),
 );
 
 const thinkingLevel = (help: Help) =>
   Type.Union(
     [
-      Type.Literal("off", { description: "No extra reasoning before the answer." }),
-      Type.Literal("minimal", { description: "A very small amount of reasoning." }),
-      Type.Literal("low", { description: "A little reasoning." }),
-      Type.Literal("medium", { description: "A moderate amount of reasoning." }),
-      Type.Literal("high", { description: "A lot of reasoning." }),
-      Type.Literal("xhigh", { description: "Very much reasoning." }),
-      Type.Literal("max", { description: "The most reasoning the model offers." }),
+      Type.Literal("off", { title: "Off", description: "No extra reasoning before the answer." }),
+      Type.Literal("minimal", {
+        title: "Minimal",
+        description: "A very small amount of reasoning.",
+      }),
+      Type.Literal("low", { title: "Low", description: "A little reasoning." }),
+      Type.Literal("medium", { title: "Medium", description: "A moderate amount of reasoning." }),
+      Type.Literal("high", { title: "High", description: "A lot of reasoning." }),
+      Type.Literal("xhigh", { title: "Extra high", description: "Very much reasoning." }),
+      Type.Literal("max", { title: "Max", description: "The most reasoning the model offers." }),
     ],
     help,
   );
@@ -133,7 +145,7 @@ const RouterSection = Type.Object(
       modelRef({
         title: "Classifier model",
         description:
-          "The model that reads each new task and answers six questions about it, such as whether it is bounded. The answers decide which rung takes the task. If it fails, the task goes to rung 3, the strongest.",
+          "The model that reads each new task and answers six questions about it, such as whether it is bounded. The answers decide which rung takes the task. It sees the task text, so pick a model you trust with it. If it fails, the task goes to rung 3, the strongest.",
       }),
     ),
     ladders: Type.Optional(
@@ -149,7 +161,7 @@ const RouterSection = Type.Object(
         minItems: 1,
         title: "Local targets",
         description:
-          "Models that run on your own machine. The router uses the first one found in the model catalog for easy tasks (rung 1), when the task fits, so they cost nothing in the cloud.",
+          "Models the router prefers for easy tasks (rung 1), usually ones that run on your own machine. It uses the first one found in the model catalog when the task fits. This is a preference, not a privacy or billing control: the classifier still reads the task, and a busy or unreachable target sends it to the cloud.",
       }),
     ),
     threshold: Type.Optional(

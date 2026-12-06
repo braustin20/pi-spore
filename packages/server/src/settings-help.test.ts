@@ -4,7 +4,6 @@ import { join } from "node:path";
 import { createTestServer, type TestServer } from "@pi-spore/server-core/testing";
 import { parse, SettingsView } from "@pi-spore/shared";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { serverModules } from "./modules.js";
 
 type Node = Record<string, unknown>;
 
@@ -31,8 +30,10 @@ function missing(path: string, node: Node, needsTitle: boolean): string[] {
   if (Array.isArray(node.anyOf)) {
     node.anyOf.forEach((member, index) => {
       if (!isNode(member)) return;
-      if ("const" in member && !has(member, "description")) {
-        misses.push(`${path}.anyOf.${String(member.const)} (description)`);
+      if ("const" in member) {
+        for (const field of ["title", "description"] as const) {
+          if (!has(member, field)) misses.push(`${path}.anyOf.${String(member.const)} (${field})`);
+        }
       }
       misses.push(...missing(`${path}.anyOf[${index}]`, member, false));
     });
@@ -49,11 +50,21 @@ beforeEach(async () => {
   vi.stubEnv("HOME", join(scratch, "home"));
   vi.stubEnv("CODEX_HOME", join(scratch, "codex"));
   vi.stubEnv("PI_CODING_AGENT_DIR", join(scratch, "pi-agent"));
+  // No network: a module that polls at startup fails here instead of reaching a real service.
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => {
+      throw new Error("the network is off in this test");
+    }),
+  );
+  // Imported only now, because the usage module reads CODEX_HOME and fetch when the registry loads.
+  const { serverModules } = await import("./modules.js");
   server = await createTestServer(serverModules);
 });
 afterEach(() => {
   server.close();
   vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
   rmSync(scratch, { recursive: true, force: true });
 });
 

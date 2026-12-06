@@ -16,7 +16,7 @@ export function declareSettings(settings: Settings) {
         minimum: 0,
         title: "Retention period",
         description:
-          "Days pi-spore keeps the data of finished work, such as archived workspaces and closed chats, before it deletes it. 0 keeps everything. The cleanup runs after startup and once a day.",
+          "Days pi-spore keeps the data of finished work, such as archived workspaces and closed chats, before the cleanup deletes it. 0 turns this cleanup off. Model-call records follow their own settings. The cleanup runs after startup and once a day.",
       }),
       default: DEFAULT_RETENTION_DAYS,
       scope: "global",
@@ -26,7 +26,7 @@ export function declareSettings(settings: Settings) {
       schema: Type.Array(Type.String({ minLength: 1 }), {
         title: "Files to copy",
         description:
-          "Patterns for gitignored files that a new workspace copy gets from the main checkout, such as .env or Unity's Library. Paths are relative to the project root and must stay inside it. Pi-spore never reads what it copies.",
+          "Patterns for gitignored files that a new workspace copy gets from the main checkout, such as .env or Unity's Library. Paths are relative to the project root and must stay inside it. The copy step does not inspect file contents, but agents in the workspace can still read the copies, such as .env.",
       }),
       default: [] as string[],
       scope: "project",

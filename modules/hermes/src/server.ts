@@ -89,7 +89,7 @@ export function createHermesModule(options: HermesModuleOptions = {}): ServerMod
           schema: Type.Union([Type.Null(), Type.String({ minLength: 1 })], {
             title: "Key file path",
             description:
-              "Path of the file that holds the Hermes key; the key itself never goes in settings. Empty uses hermes/<profile>.key in the pi-spore folder. Only you may be able to read the file.",
+              "Absolute path of the file that holds the Hermes key; the key itself never goes in settings. Leave it null (not an empty string) to use hermes/<profile>.key in the pi-spore folder. The file must be mode 0600 or narrower and its folder 0700 or narrower, or pi-spore refuses to read it.",
           }),
           default: null,
           scope: "global",
