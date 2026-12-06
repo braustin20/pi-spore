@@ -3155,6 +3155,7 @@ describe("a gate stage", () => {
     expect(kinds(done)).toEqual(["task1", "review1", "fix1"]);
     expect(ran()).toEqual([]);
   });
+
   it("passes the default shape: implement, review, adversarial, then each gate once with trigger pipeline", async () => {
     const server = await start({
       env: scriptEnv({
