@@ -225,7 +225,7 @@ section, update this map in the same change.
 - [0198](decisions/0198-retry-continues-the-same-stage-agent.md): Retry continues the same stage agent; Fresh agent
   replaces it. Accepted; changed in part by 0201.
 - [0199](decisions/0199-proof-by-breaking-the-code.md): A test's proof may come from code broken on purpose; the
-  brief suggests the tests. Accepted; changed by 0206.
+  brief suggests the tests. Accepted; changed by 0206 and 0207.
 - [0200](decisions/0200-questions-link-to-artifacts.md): Questions link to artifacts; a Read button opens the file
   over the page. Accepted.
 - [0201](decisions/0201-nudge-once-on-a-model-server-error.md): Nudge a stage agent once on a model server error,
@@ -240,6 +240,8 @@ section, update this map in the same change.
   after one yes, routes to it after a second. Accepted.
 - [0206](decisions/0206-fail-first-proof-only-for-bug-fixes.md): A fail-first proof is needed only for the
   regression test of a bug fix. Accepted.
+- [0207](decisions/0207-lean-tests-and-lean-comments.md): Few, targeted tests and brief comments with no document
+  references; reviewers check both. Accepted.
 
 ## Hermes operator docs
 

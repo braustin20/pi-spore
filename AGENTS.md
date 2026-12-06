@@ -4,7 +4,8 @@ pi-spore is a local, single-user agent workbench: a Node server, a React web UI,
 agents across Git projects, with first-class Unity support. Read these before changing anything:
 
 - `docs/index.md`: the map of the docs. Start there to find the right doc.
-- `docs/vision.md`: requirements, numbered (`R4.2`). Cite them in commits and code comments where useful.
+- `docs/vision.md`: requirements, numbered (`R4.2`). Cite them in commits and PR descriptions, never in code
+  comments.
 - `docs/architecture.md`: layout, module contract, domain model, and how each part works.
 - `docs/decisions/`: one file per decision. Do not reverse a decision in code. Propose a new ADR instead.
 - `docs/open-questions.md`: unsettled points. Do not guess an answer to one; ask.
@@ -13,7 +14,12 @@ agents across Git projects, with first-class Unity support. Read these before ch
 
 - KISS first. The simplest design that meets the requirement wins. DRY and SOLID serve that, not the other way
   around.
-- Comments explain why, not what. No comment that repeats the code.
+- Comments are brief and rare. Write one only for what the code cannot say: a why, a trap, a constraint that is not
+  obvious. Try a clearer name or a simpler shape first. No comment that restates the code, narrates steps, or tells
+  its history. Doc comments on exported API only when the name and types do not say enough.
+- No references to documents or artifacts in code comments or test names: no ADR or requirement numbers, card ids,
+  doc or artifact paths, PR or issue links. Say the reason in plain words; put the link in the commit message or the
+  PR description.
 - Fail loudly at boundaries. Validate every external input (HTTP, files, config, child process output) with
   TypeBox schemas and reject it with a clear error. Inside the boundary, trust the types.
 - No silent fallbacks. If a setting, model, or tool is missing, raise an error that names it.
@@ -33,9 +39,10 @@ agents across Git projects, with first-class Unity support. Read these before ch
 - `scout`, `researcher`, and `reviewer` are always allowed. Ask the user before the first run, with the plan.
   That yes covers every pipeline run of the plan.
 - One brief per run: one outcome, the files it may edit, one example of the pattern, the invariants, the tests to
-  add, one pass or fail command. One run per workspace at a time; wait for its end message.
+  add (few), one pass or fail command. One run per workspace at a time; wait for its end message.
 - After each run that passes, read the real diff and check it for conciseness: extra validation, duplicated types,
-  code that skips an existing seam, and changes outside the brief go back as a new run with the exact cuts. After
+  code that skips an existing seam, changes outside the brief, tests of trivial behavior, and comments that restate
+  the code or cite documents go back as a new run with the exact cuts. After
   three runs, re-split the task or take it over.
 
 ## Module rules
@@ -85,6 +92,11 @@ The script is not a test. It is not part of `npm test` or the pipeline gates.
   - an injected clock;
   - an in-memory or temp-file SQLite store.
   Real `git` in a temp directory is allowed.
+- Few, targeted tests: the golden path, and each failure that would do real harm (data loss, security, money) or
+  that a bug showed. Usually 1 to 4 per slice; more needs a reason.
+- Do not test framework or library behavior, trivial getters and wiring, log text, UI copy that is not the feature,
+  or every input combination. Prefer one test of a whole flow over many tiny ones. Reuse existing fixtures.
+- Test code should rarely outgrow the code it tests. When it does, the report says why.
 - Test behavior through public interfaces, not private helpers.
 - A bug fix comes with a test that fails without the fix; save that proof. Other tests need no proof (ADR 0206).
 
