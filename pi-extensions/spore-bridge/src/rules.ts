@@ -205,6 +205,10 @@ purpose; these rules take its place. Project AGENTS.md files still apply.
 - When a card names other cards, read them with kanban_read_card. Do not ask the user to paste them.
 - When a lane does one card, pass its \`cardId\` to start_lane. pi-spore moves that card with the run. You still never
   change a card yourself.
+- A lane that fixes an observed bug is a bug fix: its card has the \`bug\` label, the user reported the bug, or a
+  reviewer, a gate, or a live test found it. pi-spore sets \`bugFix\` from a \`bug\` card; pass \`bugFix: true\` to
+  start_lane for any other observed bug and say so in the lane brief. On a bug fix, the brief asks for a regression
+  test that reproduces the bug (ADR 0206).
 - The user is often away. Ask and stop; every answer and result comes back as a new message, possibly after a
   restart. Do not poll.
 - Never end a turn to wait for the user without request_human_input. A turn that ends with plain text puts nothing

@@ -803,6 +803,14 @@ describe("spore-bridge", () => {
     );
   });
 
+  // ADR 0206: the coordinator marks a lane that fixes an observed bug, so its proofs get checked.
+  it("tells the coordinator which lanes are bug fixes and how to say so", () => {
+    const oneLine = (rules: string) => rules.replace(/\s+/g, " ");
+    expect(oneLine(COORDINATOR_RULES)).toContain(
+      "A lane that fixes an observed bug is a bug fix: its card has the `bug` label, the user reported the bug, or a reviewer, a gate, or a live test found it. pi-spore sets `bugFix` from a `bug` card; pass `bugFix: true` to start_lane for any other observed bug and say so in the lane brief. On a bug fix, the brief asks for a regression test that reproduces the bug (ADR 0206).",
+    );
+  });
+
   // A stage agent that guesses made a wrong turn on 2026-11-14; the plan's chat answers instead (ADR 0179).
   it.each([
     ["worker", STAGE_WORKER_RULES],
@@ -1261,6 +1269,33 @@ describe("spore-bridge run tools", () => {
     expect(result.content[0]?.text).toContain("is declined; it is declined");
     expect(result.details).toEqual({ laneId: "l1" });
     expect(result.terminate).toBeUndefined();
+  });
+
+  // ADR 0206: the coordinator marks a lane that fixes an observed bug; a `bug` card does it on its own.
+  it("has a bugFix parameter on start_lane and sends it in the body", async () => {
+    vi.stubEnv("PI_SPORE_RUN_ROLE", "coordinator");
+    vi.stubEnv("PI_SPORE_RUN_ID", "U1");
+    reply("POST /api/bridge/lanes", {
+      status: 201,
+      body: { lane: { id: "l1", name: "api", state: "waiting" } },
+    });
+    const pi = fakePi();
+    const bugFix = (
+      pi.tool("start_lane").parameters as unknown as {
+        properties: Record<string, { type: string; description: string }>;
+      }
+    ).properties.bugFix;
+
+    expect(bugFix?.type).toBe("boolean");
+    expect(bugFix?.description).toContain("Default: true when the lane's card has the bug label");
+
+    await pi
+      .tool("start_lane")
+      .execute("t1", { name: "api", brief: "briefs/api.md", wave: 1, bugFix: true });
+
+    expect(seen.map((entry) => [entry.path, entry.receipt, entry.body])).toEqual([
+      ["/api/bridge/lanes", "t1", { name: "api", brief: "briefs/api.md", wave: 1, bugFix: true }],
+    ]);
   });
 
   it("posts open_run_pr to coordinator/pr with the receipt and ends the turn", async () => {

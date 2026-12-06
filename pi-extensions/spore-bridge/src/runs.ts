@@ -165,6 +165,12 @@ export function registerRunTools(pi: ExtensionAPI, client: BridgeClient, env: Br
           description: "provider/id; a model above the worker default needs the user's approval",
         }),
       ),
+      bugFix: Type.Optional(
+        Type.Boolean({
+          description:
+            "true when this lane fixes a bug someone observed; its regression tests then need a fail-first proof. Default: true when the lane's card has the bug label, else false",
+        }),
+      ),
     }),
     async execute(toolCallId, params, signal) {
       const { summary, lane } = await laneCall("lanes", params, toolCallId, signal, "was added");
