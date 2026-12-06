@@ -244,6 +244,8 @@ section, update this map in the same change.
   references; reviewers check both. Accepted.
 - [0208](decisions/0208-model-call-metrics.md): Record every model call (tokens, times, speeds) in a usage table,
   backfill it once, and roll old rows up by day. Accepted.
+- [0209](decisions/0209-settings-entries-carry-their-schema.md): Settings entries carry their schema, default, and
+  plain-language help, so the Settings page picks a control per setting. Accepted.
 
 ## Hermes operator docs
 
