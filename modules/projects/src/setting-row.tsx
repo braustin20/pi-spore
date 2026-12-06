@@ -161,17 +161,22 @@ function SettingRow({
           {draft && (
             <div className="flex flex-col items-start gap-1">
               <div className="flex w-full flex-wrap items-start gap-2">
-                {jsonText === undefined ? (
-                  form
-                ) : (
-                  <Textarea
-                    value={jsonText}
-                    onChange={(event) => setDraft({ value: draft.value, json: event.target.value })}
-                    rows={Math.min(12, Math.max(3, jsonText.split("\n").length))}
-                    aria-label={key}
-                    className="min-w-64 flex-1 font-mono"
-                  />
-                )}
+                {/* Frozen while saving: a change made then would miss the request and be lost. */}
+                <fieldset disabled={busy} className="contents">
+                  {jsonText === undefined ? (
+                    form
+                  ) : (
+                    <Textarea
+                      value={jsonText}
+                      onChange={(event) =>
+                        setDraft({ value: draft.value, json: event.target.value })
+                      }
+                      rows={Math.min(12, Math.max(3, jsonText.split("\n").length))}
+                      aria-label={key}
+                      className="min-w-64 flex-1 font-mono"
+                    />
+                  )}
+                </fieldset>
                 <Button variant="primary" disabled={busy} onClick={saveDraft}>
                   Save
                 </Button>

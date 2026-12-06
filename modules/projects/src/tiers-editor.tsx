@@ -1,5 +1,6 @@
 import { Button, Chip, HelpTip } from "@pi-spore/ui";
 import { type ReactNode, useState } from "react";
+import { AddingDraft } from "./draft.js";
 import { useModels } from "./models.js";
 import { ChoiceEditor, ModelEditor } from "./scalar-editors.js";
 import {
@@ -119,9 +120,12 @@ export function tiersValue(
 export function TiersEditor({ name, schema, value, onChange, defaultValue }: EditorProps) {
   const choices = modelChoiceRecordOf(schema) ?? [];
   const tierSchema = recordValueSchemaOf(schema) ?? {};
-  const tiers = isSchema(value) ? value : {};
+  const record = value instanceof AddingDraft ? value.value : value;
+  const tiers = isSchema(record) ? record : {};
+  const model = value instanceof AddingDraft ? value.adding : "";
   const builtIn = isSchema(defaultValue) ? defaultValue : {};
-  const [model, setModel] = useState("");
+  const set = (next: JsonSchema, adding = model) =>
+    onChange(adding === "" ? next : new AddingDraft(next, adding));
   const [tier, setTier] = useState(choices[0]?.value);
   const added = model.trim();
   const taken = Object.hasOwn(tiers, added);
@@ -137,13 +141,11 @@ export function TiersEditor({ name, schema, value, onChange, defaultValue }: Edi
         builtIn={builtIn}
         controls={(row) => (
           <span className="flex min-w-0 flex-1 basis-64 flex-wrap items-center gap-2">
-            {tierEditor(`Tier of ${row}`, tiers[row], (next) =>
-              onChange({ ...tiers, [row]: next }),
-            )}
+            {tierEditor(`Tier of ${row}`, tiers[row], (next) => set({ ...tiers, [row]: next }))}
             <Button
               aria-label={`Remove ${row}`}
               onClick={() =>
-                onChange(Object.fromEntries(Object.entries(tiers).filter(([key]) => key !== row)))
+                set(Object.fromEntries(Object.entries(tiers).filter(([key]) => key !== row)))
               }
             >
               Remove
@@ -160,7 +162,7 @@ export function TiersEditor({ name, schema, value, onChange, defaultValue }: Edi
               <span className="text-sm">{titleIn(choices, builtIn[row])}</span>
               <Button
                 aria-label={`Restore ${row}`}
-                onClick={() => onChange({ ...tiers, [row]: builtIn[row] })}
+                onClick={() => set({ ...tiers, [row]: builtIn[row] })}
               >
                 Restore
               </Button>
@@ -175,19 +177,21 @@ export function TiersEditor({ name, schema, value, onChange, defaultValue }: Edi
             name={name}
             schema={{ type: "string", format: "model" }}
             value={model}
-            onChange={(next) => setModel(typeof next === "string" ? next : "")}
+            onChange={(next) => set(tiers, typeof next === "string" ? next : "")}
             label="Model to add"
           />
           {tierEditor("Tier of the model to add", tier, setTier)}
           <Button
             disabled={added === "" || taken}
-            onClick={() => {
-              onChange({ ...tiers, [added]: tier });
-              setModel("");
-            }}
+            onClick={() => set({ ...tiers, [added]: tier }, "")}
           >
             Add
           </Button>
+          {model !== "" && (
+            <Button aria-label="Clear the model to add" onClick={() => set(tiers, "")}>
+              Clear
+            </Button>
+          )}
         </div>
         {taken && <p className="m-0 text-sm text-muted">Already in the list</p>}
       </section>

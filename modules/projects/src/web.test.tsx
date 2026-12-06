@@ -757,18 +757,28 @@ describe("the tiers setting", () => {
     expect(text).not.toContain("Removed built-ins");
   });
 
-  it("removes a built-in, then restores it at its built-in tier", async () => {
+  it("removes a built-in, freezes the editor while saving, then restores it", async () => {
     const { state, get } = start([await tiersEntry(BUILT_IN_TIERS, "default")]);
-    const send = vi.fn(async (_method: string, _path: string, body: unknown) => {
-      const { value } = body as { value: Record<string, string> };
-      state.entries = [await tiersEntry(value, "global")];
-      return {};
-    });
+    let finish = async () => {};
+    const send = vi.fn(
+      (_method: string, _path: string, body: unknown) =>
+        new Promise((resolve) => {
+          finish = async () => {
+            const { value } = body as { value: Record<string, string> };
+            state.entries = [await tiersEntry(value, "global")];
+            resolve({});
+          };
+        }),
+    );
     const root = await render("/settings", {}, get, send);
     const row = () => rowOf(root, "Model tiers");
     await click(row(), "Edit");
     await press(row(), "Remove anthropic/claude-haiku");
     await click(row(), "Save");
+    // A Restore during the save would miss the request and be lost when the editor closes.
+    const restore = control(row(), "Restore anthropic/claude-haiku");
+    expect(restore.closest("fieldset")?.disabled).toBe(true);
+    await act(finish);
     const { "anthropic/claude-haiku": _, ...withoutHaiku } = BUILT_IN_TIERS;
     expect(send).toHaveBeenLastCalledWith("PUT", "projects/settings", {
       key: "tiers",
@@ -779,14 +789,16 @@ describe("the tiers setting", () => {
     await click(row(), "Edit");
     await press(row(), "Restore anthropic/claude-haiku");
     await click(row(), "Save");
+    await act(finish);
     expect(send).toHaveBeenLastCalledWith("PUT", "projects/settings", {
       key: "tiers",
       value: BUILT_IN_TIERS,
     });
   });
 
-  it("adds a model from the picker and moves another to a new tier", async () => {
-    const { get } = start([await tiersEntry(BUILT_IN_TIERS, "default")]);
+  it("adds a model from the picker and moves another, keeping an unlisted model", async () => {
+    const mine = { ...BUILT_IN_TIERS, "local/qwen": "local" };
+    const { get } = start([await tiersEntry(mine, "global")]);
     const send = vi.fn(async () => ({}));
     const root = await render("/settings", {}, get, send);
     const row = () => rowOf(root, "Model tiers");
@@ -803,12 +815,15 @@ describe("the tiers setting", () => {
     await press(row(), "Model to add");
     await click(document.body, "Lunaopenai");
     await chooseText(row(), "Tier of the model to add", "Heavy");
+    await click(row(), "Save");
+    expect(row().textContent).toContain("Add openai/gpt-luna, or clear it");
+    expect(send).not.toHaveBeenCalled();
     await act(async () => add().click());
     await chooseText(row(), "Tier of anthropic/claude-sonnet", "Top");
     await click(row(), "Save");
     expect(send).toHaveBeenCalledWith("PUT", "projects/settings", {
       key: "tiers",
-      value: { ...BUILT_IN_TIERS, "anthropic/claude-sonnet": "top", "openai/gpt-luna": "heavy" },
+      value: { ...mine, "anthropic/claude-sonnet": "top", "openai/gpt-luna": "heavy" },
     });
   });
 });

@@ -19,9 +19,21 @@ export class RecordDraft {
   constructor(readonly rows: readonly (readonly [string, unknown])[]) {}
 }
 
+/** A value with a name typed in its Add field that was not added yet, so Save must not drop it unseen. */
+export class AddingDraft {
+  constructor(
+    readonly value: unknown,
+    readonly adding: string,
+  ) {}
+}
+
 /** The value a form draft stands for, or an error that says what to fix before it can be sent. */
 export function finishDraft(value: unknown): unknown {
   if (value instanceof NumberDraft) throw new Error("Enter a number");
+  if (value instanceof AddingDraft) {
+    if (value.adding.trim() !== "") throw new Error(`Add ${value.adding.trim()}, or clear it`);
+    return finishDraft(value.value);
+  }
   if (value instanceof RecordDraft) {
     const names = new Set(value.rows.map(([name]) => name));
     if (names.size !== value.rows.length) throw new Error("Each name must be different");
