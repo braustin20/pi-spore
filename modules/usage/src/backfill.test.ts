@@ -108,7 +108,7 @@ const probeModule: ServerModule = {
 interface StartOptions {
   /** A second boot on the same home needs its own ids, as a real restart has. */
   firstId?: number;
-  /** Default: the prune ran, so the backfill before it ended. */
+  /** Default: the backfill job ended and the prune ran. */
   until?: () => boolean;
 }
 
@@ -133,7 +133,10 @@ async function start(options: StartOptions = {}) {
       log,
     },
   );
-  await waitFor(options.until ?? (() => pruneTimers().length > 0), "the first prune");
+  await waitFor(
+    options.until ?? (() => backfillJobs()[0]?.state === "done" && pruneTimers().length > 0),
+    "the backfill and the first prune",
+  );
 }
 
 function stop() {
