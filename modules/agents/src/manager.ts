@@ -205,6 +205,10 @@ const AssistantCall = Type.Object({
   errorMessage: Type.Optional(Type.String()),
 });
 
+/** The chat's model as `provider/id`: the one in memory, else the one stored on its row. */
+const chatModel = (live: Live): string | undefined =>
+  live.model ? `${live.model.provider}/${live.model.id}` : (live.record.model ?? undefined);
+
 const isAssistant = (message: unknown): boolean =>
   (message as { role?: unknown } | undefined)?.role === "assistant";
 
@@ -377,7 +381,7 @@ export class AgentManager {
 
   liveState(id: string): AgentLiveState {
     const live = this.get(id);
-    const model = live.model ? `${live.model.provider}/${live.model.id}` : live.record.model;
+    const model = chatModel(live);
     const routed = routedModel(live.chat);
     const routedId = routed && `${routed.provider}/${routed.id}`;
     return {
@@ -1257,9 +1261,7 @@ export class AgentManager {
       return;
     }
     const { record } = live;
-    const requestedModel = live.model
-      ? `${live.model.provider}/${live.model.id}`
-      : (record.model ?? undefined);
+    const requestedModel = chatModel(live);
     const { usage } = checked;
     this.options.onModelCall({
       agentId: record.id,
@@ -1276,8 +1278,7 @@ export class AgentManager {
       endedAt:
         checked.durationMs === undefined
           ? this.options.now()
-          : // Pi measures it with a monotonic clock, so it may have a fraction.
-            checked.timestamp + Math.round(checked.durationMs),
+          : checked.timestamp + checked.durationMs,
       usage: {
         input: usage.input,
         output: usage.output,

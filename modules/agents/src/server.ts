@@ -158,6 +158,15 @@ export interface AgentsModuleOptions {
   imageCacheBytes?: number;
 }
 
+/** A thrown value as text. A value that cannot be turned into text (no `toString`) must not escape the catch. */
+const thrownText = (error: unknown): string => {
+  try {
+    return String(error);
+  } catch {
+    return "a thrown value that cannot be shown as text";
+  }
+};
+
 const MIB = 1024 * 1024;
 const REF = /^[0-9a-f]{64}$/;
 
@@ -334,7 +343,7 @@ export function createAgentsModule(
             } catch (error) {
               host.log.error("An onModelCall listener failed", {
                 agent: call.agentId,
-                error: String(error),
+                error: thrownText(error),
               });
             }
           }
