@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -26,7 +26,7 @@ const T = START - 3 * 60 * 60_000;
 /**
  * Test hooks. `reads` counts the backfill's settings and routing reads. `holdBackfill` and `holdLive` hold the next
  * settings read of the backfill or of a live write, so a test can stop either half way. `fileReads` counts file reads
- * by path. `faults` makes a `stat:<path>` or `read:<path>` fail with that error code.
+ * by path. `faults` makes a `stat:`, `lstat:`, or `read:<path>` fail with that error code.
  */
 const hooks = vi.hoisted(() => ({
   reads: { settings: 0, routing: 0 },
@@ -68,12 +68,16 @@ vi.mock("node:fs/promises", async (importOriginal) => {
     fault(`stat:${path}`);
     return (actual.stat as (...args: unknown[]) => unknown)(path, ...rest);
   }) as typeof actual.stat;
+  const lstat = (async (path: string, ...rest: unknown[]) => {
+    fault(`lstat:${path}`);
+    return (actual.lstat as (...args: unknown[]) => unknown)(path, ...rest);
+  }) as typeof actual.lstat;
   const readFile = (async (path: string, ...rest: unknown[]) => {
     fault(`read:${path}`);
     hooks.fileReads.set(String(path), (hooks.fileReads.get(String(path)) ?? 0) + 1);
     return (actual.readFile as (...args: unknown[]) => unknown)(path, ...rest);
   }) as typeof actual.readFile;
-  return { ...actual, stat, readFile, default: { ...actual, stat, readFile } };
+  return { ...actual, stat, lstat, readFile, default: { ...actual, stat, lstat, readFile } };
 });
 
 /** A promise and the function that settles it. */
@@ -281,6 +285,10 @@ const backfillJobs = () =>
     "SELECT state FROM core_jobs WHERE kind = 'usage.model-calls-backfill' ORDER BY created_at",
   );
 const marker = () => store().all("SELECT key FROM usage_state");
+const pruneJobs = () =>
+  store().all<{ state: string }>(
+    "SELECT state FROM core_jobs WHERE kind = 'usage.model-calls-prune' AND state NOT IN ('done', 'cancelled')",
+  );
 const runAgain = () => backfillModelCalls(probe.host, probe.deps, 180);
 const days = () =>
   store().all<{ day: string; calls: number }>(
@@ -473,6 +481,19 @@ describe("model call backfill (ADR 0207)", () => {
     expect(backfillLogs()).toMatchObject([{ files: 1, rows: 1 }]);
   });
 
+  it("follows no link to a session folder or file", async () => {
+    const real = session("ws-a", "one.jsonl", [header(), assistant({ at: T })]);
+    // A second name for the same file, and a workspace folder that is Pi's plain sessions folder.
+    symlinkSync(real, join(home, "sessions", "ws-a", "alias.jsonl"));
+    const plain = join(home, "pi-agent", "sessions", "--home-w--");
+    mkdirSync(plain, { recursive: true });
+    writeFileSync(join(plain, "plain.jsonl"), `${header()}\n${assistant({ at: T + 1000 })}\n`);
+    symlinkSync(plain, join(home, "sessions", "ws-linked"));
+    await start();
+    expect(rows().map((row) => [row.session_file, row.started_at])).toEqual([[real, T]]);
+    expect(backfillLogs()).toMatchObject([{ files: 1, rows: 1 }]);
+  });
+
   it("skips the entries a forked session copied from its parent", async () => {
     const forkedAt = T + 10_000;
     session("ws-a", "fork.jsonl", [
@@ -492,7 +513,8 @@ describe("model call backfill (ADR 0207)", () => {
     expect(marker()).toEqual([{ key: "model-calls-backfill" }]);
 
     expect(await runAgain()).toMatchObject({ files: 1, rows: 0 });
-    expect(backfillLogs()).toMatchObject([{ rows: 2 }, { rows: 0 }]);
+    // Only the job logs, once its run is committed.
+    expect(backfillLogs()).toMatchObject([{ rows: 2 }]);
 
     stop();
     log.info.mockClear();
@@ -559,34 +581,25 @@ describe("model call backfill (ADR 0207)", () => {
     expect(rows()).toMatchObject([{ backfilled: 0, first_token_at: T + 200 }]);
   });
 
-  it("adds no raw row for a day the prune rolled up while the backfill ran", async () => {
-    settingsFile({ usage: { modelCalls: { keepDays: 5 } } });
-    await start();
-    const path = join(home, "sessions", "ws-a", "one.jsonl");
-    const old = TODAY - 3 * DAY_MS + 1000;
-    liveCall(path, old);
-    await waitFor(() => rows().length === 1, "the live row");
-    session("ws-a", "one.jsonl", [
-      header(old - 1000),
-      assistant({ at: old, durationMs: 1500 }),
-      assistant({ at: TODAY - DAY_MS, durationMs: 100 }),
-    ]);
+  it("starts the prune only when the backfill has ended", async () => {
+    settingsFile({ usage: { modelCalls: { keepDays: 2 } } });
+    session("ws-a", "a.jsonl", [header(), assistant({ at: T })]);
     const held = gate();
     hooks.holdBackfill = held.promise;
-    // Its cutoff is from keepDays 180, older than the message.
-    reads.settings = 0;
-    const running = runAgain();
-    await waitFor(() => reads.settings === 1, "the backfill to start");
-
-    // Meanwhile the prune runs with a smaller window and rolls up the message's day.
-    settingsFile({ usage: { modelCalls: { keepDays: 2 } } });
-    for (const entry of pruneTimers()) await entry.run();
-    expect(rows()).toEqual([]);
-    expect(days()).toEqual([{ day: iso(TODAY - 3 * DAY_MS).slice(0, 10), calls: 1 }]);
+    await start({ until: () => reads.settings === 1 });
+    // A raw row the prune would roll up at once.
+    liveCall(join(home, "sessions", "ws-a", "live.jsonl"), TODAY - 3 * DAY_MS);
+    await waitFor(() => rows().length === 1, "the live row");
+    expect(pruneJobs()).toEqual([]);
+    expect(pruneTimers()).toEqual([]);
+    expect(days()).toEqual([]);
 
     held.release();
-    expect(await running).toMatchObject({ rows: 1, skipped: 1 });
-    expect(rows().map((row) => row.started_at)).toEqual([TODAY - DAY_MS]);
+    await waitFor(() => pruneTimers().length > 0, "the prune");
+    expect(backfillJobs()).toEqual([{ state: "done" }]);
+    expect(pruneJobs()).toEqual([{ state: "running" }]);
+    expect(days()).toEqual([{ day: iso(TODAY - 3 * DAY_MS).slice(0, 10), calls: 1 }]);
+    expect(rows().map((row) => row.started_at)).toEqual([T]);
   });
 
   it("fills agent, role, kind, project, pipeline turn, and rung from the same lookups as live rows", async () => {
@@ -761,6 +774,11 @@ describe("model call backfill (ADR 0207)", () => {
       "null",
       "5",
       '"text"',
+      "[1, 2]",
+      // A message entry with no message object.
+      '{"type":"message","message":null}',
+      '{"type":"message","message":5}',
+      '{"type":"message","message":[]}',
       assistant({ at: T + 1000, usage: null }),
       edited(T + 2000, (m) => {
         m.usage = [1, 2];
@@ -794,7 +812,7 @@ describe("model call backfill (ADR 0207)", () => {
     ]);
     await start();
     expect(rows().map((row) => row.started_at)).toEqual([T + 5000]);
-    expect(backfillLogs()).toMatchObject([{ files: 1, rows: 1, skipped: 15 }]);
+    expect(backfillLogs()).toMatchObject([{ files: 1, rows: 1, skipped: 19 }]);
     expect(marker()).toHaveLength(1);
   });
 
@@ -853,8 +871,9 @@ describe("model call backfill (ADR 0207)", () => {
     expect(backfillJobs()).toEqual([{ state: "waiting" }]);
     expect(marker()).toEqual([]);
     expect(rows()).toEqual([]);
-    // The prune does not wait for it.
-    await waitFor(() => pruneTimers().length > 0, "the prune");
+    // No prune runs before the backfill ended.
+    expect(pruneJobs()).toEqual([]);
+    expect(pruneTimers()).toEqual([]);
 
     stop();
     rmSync(join(home, "usage", "routing.jsonl"), { recursive: true });
@@ -865,17 +884,19 @@ describe("model call backfill (ADR 0207)", () => {
     expect(pruneTimers()).toHaveLength(1);
   });
 
-  it("skips a file that is gone when it is read", async () => {
+  it("skips a file that is gone when it is looked at or read", async () => {
     session("ws-a", "a.jsonl", [header(), assistant({ at: T })]);
     const gone = session("ws-a", "b.jsonl", [header(), assistant({ at: T + 1000 })]);
+    const goneEarlier = session("ws-a", "c.jsonl", [header(), assistant({ at: T + 2000 })]);
     hooks.faults.set(`read:${gone}`, "ENOENT");
+    hooks.faults.set(`lstat:${goneEarlier}`, "ENOENT");
     await start();
     expect(rows().map((row) => row.started_at)).toEqual([T]);
     expect(backfillLogs()).toMatchObject([{ files: 1, rows: 1 }]);
     expect(marker()).toHaveLength(1);
   });
 
-  for (const fault of ["stat", "read"]) {
+  for (const fault of ["lstat", "read"]) {
     it(`fails the run on a ${fault} error other than a missing file, keeps the files before, and finishes on restart`, async () => {
       session("ws-a", "a.jsonl", [header(), assistant({ at: T })]);
       const locked = session("ws-a", "b.jsonl", [
@@ -925,10 +946,13 @@ describe("model call backfill (ADR 0207)", () => {
     hooks.holdBackfill = gate().promise;
     await start({ until: () => reads.settings === 1 });
     expect(backfillJobs()).toEqual([{ state: "running" }]);
+    expect(pruneJobs()).toEqual([]);
 
     stop();
+    expect(backfillLogs()).toEqual([]);
     await start({ firstId: 1000 });
     expect(backfillJobs()).toEqual([{ state: "done" }]);
+    expect(backfillLogs()).toMatchObject([{ rows: 1 }]);
     expect(rows()).toHaveLength(1);
     expect(marker()).toHaveLength(1);
   });
@@ -945,6 +969,11 @@ describe("model call backfill (ADR 0207)", () => {
     await waitFor(() => backfillJobs()[0]?.state === "waiting", "the failed step");
     expect(rows()).toHaveLength(1);
     expect(marker()).toEqual([]);
+    expect(log.error).toHaveBeenCalledWith("Backfilling model calls failed", {
+      message: "blocked",
+    });
+    expect(backfillLogs()).toEqual([]);
+    expect(pruneJobs()).toEqual([]);
 
     store().run("DROP TRIGGER block");
     stop();

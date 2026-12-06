@@ -220,6 +220,21 @@ export function createUsageModule(options: UsageModuleOptions = {}): ServerModul
         },
       ]);
 
+      /** Ends the prune jobs that have not ended; one from before a restart gives way to a new one. */
+      const cancelPrunes = () => {
+        for (const job of host.jobs.list({
+          kind: MODEL_CALLS_PRUNE_JOB,
+          key: "model-calls",
+          states: NOT_ENDED,
+        })) {
+          host.jobs.cancel(job.id);
+        }
+      };
+      const startPrune = () => {
+        cancelPrunes();
+        host.jobs.start(MODEL_CALLS_PRUNE_JOB, {}, { key: "model-calls", after: 0 });
+      };
+
       // ADR 0207: once, the rows of calls made before this version are read back from the session files.
       host.jobs.define<Record<string, never>, never>(MODEL_CALLS_BACKFILL_JOB, [
         {
@@ -227,27 +242,29 @@ export function createUsageModule(options: UsageModuleOptions = {}): ServerModul
           run: async () => {
             try {
               const resolved = await host.settings.resolve();
-              await backfillModelCalls(
+              const total = await backfillModelCalls(
                 host,
                 { agents, pipelines, workspaces },
                 resolved.get(keys.modelCallsKeepDays).value,
               );
+              // The runner orders jobs only within a kind, so the prune starts here, in one commit with the marker:
+              // it never runs beside the backfill, and never before the backfill ended.
+              host.store.transaction(() => {
+                host.store.run(
+                  "INSERT OR REPLACE INTO usage_state (key, value) VALUES (?, ?)",
+                  BACKFILL_KEY,
+                  new Date(host.now()).toISOString(),
+                );
+                startPrune();
+              });
+              host.log.info("Model calls backfilled", { ...total });
             } catch (error) {
               host.log.error("Backfilling model calls failed", {
                 message: error instanceof Error ? error.message : String(error),
               });
               throw error;
             }
-            return {
-              commit: () => {
-                host.store.run(
-                  "INSERT OR REPLACE INTO usage_state (key, value) VALUES (?, ?)",
-                  BACKFILL_KEY,
-                  new Date(host.now()).toISOString(),
-                );
-              },
-              next: null,
-            };
+            return { next: null };
           },
         },
       ]);
@@ -258,25 +275,20 @@ export function createUsageModule(options: UsageModuleOptions = {}): ServerModul
           host.jobs.cancel(job.id);
         }
         host.jobs.start(CODEX_POLL_JOB, {}, { key: "all", after: 0 });
-        // One from before a restart resumes instead. The runner orders jobs per kind and key, so the prune can run
-        // beside it; that is safe, since the backfill skips the days before the prune's cutoff.
-        const backfilled = host.store.get("SELECT 1 FROM usage_state WHERE key = ?", BACKFILL_KEY);
+        if (host.store.get("SELECT 1 FROM usage_state WHERE key = ?", BACKFILL_KEY)) {
+          startPrune();
+          return;
+        }
+        // Until the backfill ends, no prune runs; the backfill starts it. One from before a restart resumes.
+        cancelPrunes();
         const backfilling = host.jobs.list({
           kind: MODEL_CALLS_BACKFILL_JOB,
           key: "model-calls",
           states: NOT_ENDED,
         });
-        if (!backfilled && backfilling.length === 0) {
+        if (backfilling.length === 0) {
           host.jobs.start(MODEL_CALLS_BACKFILL_JOB, {}, { key: "model-calls" });
         }
-        for (const job of host.jobs.list({
-          kind: MODEL_CALLS_PRUNE_JOB,
-          key: "model-calls",
-          states: NOT_ENDED,
-        })) {
-          host.jobs.cancel(job.id);
-        }
-        host.jobs.start(MODEL_CALLS_PRUNE_JOB, {}, { key: "model-calls", after: 0 });
       });
 
       const plansView = async (): Promise<UsagePlansResponse> => {

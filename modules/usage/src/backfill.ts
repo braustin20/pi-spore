@@ -1,4 +1,4 @@
-import { readFile, stat } from "node:fs/promises";
+import { lstat, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Agents } from "@pi-spore/mod-agents/server";
 import type { Pipelines } from "@pi-spore/mod-pipelines/server";
@@ -7,7 +7,6 @@ import type { ServerHost } from "@pi-spore/module-api";
 import { loadSettings, readRecords } from "@pi-spore/router";
 import {
   type CallValues,
-  DAY_MS,
   insertCall,
   isLocal,
   keepCutoff,
@@ -59,6 +58,7 @@ interface SessionCall {
  * `backfilled = 1` and no first token or speeds. Messages that have a row already, live or backfilled, are left as
  * they are, so it is safe to run again. Messages before the raw keep window are skipped: the prune rolled up those
  * days already. One transaction per file. Settings and routing decisions are read once, runs once per workspace.
+ * It writes no marker and logs nothing: the job does both once its run is committed.
  */
 export async function backfillModelCalls(
   host: ServerHost,
@@ -73,6 +73,9 @@ export async function backfillModelCalls(
   const total = { files: 0, rows: 0, skipped: 0 };
   for (const workspaceId of await listDir(host.home.sessions)) {
     const dir = join(host.home.sessions, workspaceId);
+    // Not through a link: it could lead to Pi's plain sessions, or to a file read under another name already.
+    const folder = await lstat(dir).catch(vanished);
+    if (!folder?.isDirectory()) continue;
     const names = (await listDir(dir)).filter((name) => name.endsWith(".jsonl"));
     if (names.length === 0) continue;
     const agents = new Map(
@@ -84,7 +87,7 @@ export async function backfillModelCalls(
       const path = join(dir, name);
       // Retention can delete the file between the list and the read. Any other error fails the run, so no file is
       // left out for good: the marker is written only after a run that read them all.
-      const info = await stat(path).catch(vanished);
+      const info = await lstat(path).catch(vanished);
       if (!info?.isFile()) continue;
       const text = await readFile(path, "utf8").catch(vanished);
       if (text === undefined) continue;
@@ -150,21 +153,9 @@ export async function backfillModelCalls(
         });
       }
       total.skipped += seen.skippedLines;
-      const added = host.store.transaction(() => {
-        // The prune runs beside this job, and its cutoff can be newer than ours (a new day, a smaller keepDays).
-        // A day it rolled up must get no raw rows again, or the next prune counts them twice.
-        const rolled = host.store.get<{ day: string | null }>(
-          "SELECT MAX(day) AS day FROM usage_model_days",
-        )?.day;
-        const floor = rolled ? Date.parse(rolled) + DAY_MS : Number.NEGATIVE_INFINITY;
-        const kept = calls.filter((call) => call.startedAt >= floor);
-        return {
-          rows: kept.filter((call) => insertCall(host, call)).length,
-          skipped: calls.length - kept.length,
-        };
-      });
-      total.rows += added.rows;
-      total.skipped += added.skipped;
+      total.rows += host.store.transaction(
+        () => calls.filter((call) => insertCall(host, call)).length,
+      );
     }
   }
   const bytes =
@@ -172,7 +163,5 @@ export async function backfillModelCalls(
       `SELECT SUM(pgsize) AS bytes FROM dbstat
        WHERE name IN (SELECT name FROM sqlite_master WHERE tbl_name = 'usage_model_calls')`,
     )[0]?.bytes ?? 0;
-  const done = { ...total, bytes };
-  host.log.info("Model calls backfilled", { ...done });
-  return done;
+  return { ...total, bytes };
 }
