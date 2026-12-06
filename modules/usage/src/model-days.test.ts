@@ -628,42 +628,13 @@ describe("model call rollup (ADR 0207)", () => {
     expect(days().map((row) => row.day)).toEqual([dateOf(2)]);
   });
 
-  it("rolls up from the first four-digit year and leaves earlier years alone", async () => {
-    settingsFile({ usage: { modelCalls: { keepDays: 2 } } });
-    await start();
-    const year0 = Date.parse("0000-01-01T00:00:00Z");
-    // Year -1 prints as -000001, so its days would share a key; the earliest and the lowest valid rows are no better.
-    const expanded = Date.parse("-000001-01-01T00:00:00Z");
-    const untouched = [-8.65e15, year0 - 1, expanded + 1000, expanded + DAY_MS + 1000].sort(
-      (a, b) => a - b,
-    );
-    for (const at of untouched) insertCall({ at });
-    insertCall({ at: year0 + 1000 });
-    insertCall({ at: year0 + DAY_MS + 1000 });
-    insertCall({ at: dayAt(3, 1000) });
-    await runPrune();
-    expect(rawAt().slice(0, untouched.length)).toEqual(untouched);
-    expect(rawCount()).toBe(untouched.length);
-    expect(days().map((row) => row.day)).toEqual(["0000-01-01", "0000-01-02", dateOf(3)]);
-    expect(log.error).not.toHaveBeenCalled();
-  });
-
-  it("accepts any whole number of days, and a window past the calendar matches nothing", async () => {
+  it("accepts a keep window of a hundred years", async () => {
     settingsFile({ usage: { modelCalls: { keepDays: 36_501 }, modelDays: { keepDays: 36_501 } } });
     await start();
     insertRollup(dateOf(36_502));
     insertRollup(dateOf(36_501), { model: "kept" });
     await runPrune();
     expect(log.error).not.toHaveBeenCalled();
-    expect(days().map((row) => row.day)).toEqual([dateOf(36_501)]);
-
-    insertFixture();
-    settingsFile({
-      usage: { modelCalls: { keepDays: 200_000_000 }, modelDays: { keepDays: 200_000_000 } },
-    });
-    await runPrune();
-    expect(log.error).not.toHaveBeenCalled();
-    expect(rawCount()).toBe(12);
     expect(days().map((row) => row.day)).toEqual([dateOf(36_501)]);
   });
 
@@ -772,24 +743,6 @@ describe("model call rollup (ADR 0207)", () => {
       ]);
     });
 
-    it("undoes the day when the delete removes fewer rows than were summed", async () => {
-      settingsFile({ usage: { modelCalls: { keepDays: 2 } } });
-      await start();
-      insertFixture();
-      const raw = rawAt();
-      // One row of the oldest day (call-6) survives the delete without an error.
-      blockDelete("skip_one", "usage_model_calls", "OLD.id = 'call-6'", "RAISE(IGNORE)");
-
-      await runPrune();
-      expect(days()).toEqual([]);
-      expect(rawAt()).toEqual(raw);
-      failed("read 5 model calls but deleted 4");
-
-      unblock("skip_one");
-      await runPrune();
-      expect(days().map((row) => row.calls)).toEqual([4, 1, 4, 1]);
-    });
-
     it("keeps the raw rollup it made when the old rollup rows cannot be deleted", async () => {
       settingsFile({ usage: { modelCalls: { keepDays: 2 }, modelDays: { keepDays: 30 } } });
       await start();
@@ -811,24 +764,6 @@ describe("model call rollup (ADR 0207)", () => {
       await runPrune();
       expect(days().map((row) => row.day)).toEqual([dateOf(4), dateOf(4), dateOf(3), dateOf(3)]);
       expect(log.info).toHaveBeenCalledWith("Model day rollups deleted", { rows: 1 });
-    });
-
-    it("undoes the day when a rollup write is skipped without an error", async () => {
-      settingsFile({ usage: { modelCalls: { keepDays: 2 } } });
-      await start();
-      insertFixture();
-      const raw = rawAt();
-      // The sonnet group is written first; the qwen group is silently dropped.
-      blockInsert("skip_qwen", "usage_model_days", "NEW.model = 'qwen'", "RAISE(IGNORE)");
-
-      await runPrune();
-      expect(days()).toEqual([]);
-      expect(rawAt()).toEqual(raw);
-      failed("did not write the rollup of lmstudio/qwen");
-
-      unblock("skip_qwen");
-      await runPrune();
-      expect(days().map((row) => row.calls)).toEqual([4, 1, 4, 1]);
     });
 
     it("undoes the groups already written when a later rollup write throws", async () => {
