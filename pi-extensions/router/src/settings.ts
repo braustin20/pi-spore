@@ -83,10 +83,11 @@ const RouterSection = Type.Object(
   { additionalProperties: false },
 );
 
-/** The parts of `~/.pi-spore/settings.json` the router reads. Other keys belong to the server. */
+/** The parts of `~/.pi-spore/settings.json` the router reads. Other keys belong to the server. `null` removes a
+ * built-in tier (ADR 0023). */
 const SettingsFile = Type.Object({
   router: Type.Optional(RouterSection),
-  tiers: Type.Optional(Type.Record(Type.String(), TierSchema)),
+  tiers: Type.Optional(Type.Record(Type.String(), Type.Union([TierSchema, Type.Null()]))),
 });
 
 export type LocalTarget = Static<typeof LocalTarget>;
@@ -207,7 +208,8 @@ export function parse<const S extends TSchema>(schema: S, value: unknown, what: 
   throw new Error(`Invalid ${what}: ${details}`);
 }
 
-/** Built-in defaults overlaid by the file's values. A missing file means the defaults. */
+/** Built-in defaults overlaid by the file's values; `null` in `tiers` removes a built-in entry. A missing file means
+ * the defaults. */
 export function resolveSettings(file: unknown, path: string): RouterSettings {
   const rawRouter = (file as { router?: unknown } | null)?.router;
   if (typeof rawRouter === "object" && rawRouter !== null) {
@@ -219,7 +221,19 @@ export function resolveSettings(file: unknown, path: string): RouterSettings {
       }
     }
   }
-  const { router = {}, tiers = {} } = parse(SettingsFile, file, path);
+  const { router = {}, tiers: fileTiers = {} } = parse(SettingsFile, file, path);
+  // Every key comes from the file, so merge through a Map: assigning `tiers["__proto__"] = tier` would feed the
+  // prototype setter and lose the entry. A `null` removes a tier only where one was set, and a model with no tier is
+  // an error at the point of use, not here (ADR 0023).
+  const merged = new Map(Object.entries(DEFAULT_TIERS));
+  const removed = new Set<string>();
+  for (const [model, tier] of Object.entries(fileTiers)) {
+    if (tier === null) {
+      if (merged.delete(model)) removed.add(model);
+    } else {
+      merged.set(model, tier);
+    }
+  }
   const settings: RouterSettings = {
     classifier: router.classifier ?? DEFAULT_SETTINGS.classifier,
     ladders: router.ladders ?? DEFAULT_SETTINGS.ladders,
@@ -233,14 +247,15 @@ export function resolveSettings(file: unknown, path: string): RouterSettings {
     pressure: { ...DEFAULT_SETTINGS.pressure, ...router.pressure },
     usageMaxAgeMinutes: router.usageMaxAgeMinutes ?? DEFAULT_SETTINGS.usageMaxAgeMinutes,
     plans: { ...DEFAULT_SETTINGS.plans, ...router.plans },
-    tiers: { ...DEFAULT_TIERS, ...tiers },
+    tiers: Object.fromEntries(merged),
   };
-  checkRoutable(settings, path);
+  checkRoutable(settings, removed, path);
   return settings;
 }
 
-/** The router never routes to `spore/auto` (it would loop) or to a `top` model (ADR 0141). */
-function checkRoutable(settings: RouterSettings, path: string): void {
+/** The router never routes to `spore/auto` (it would loop) or to a `top` model (ADR 0141), or to a model the file
+ * takes a tier away from, because the router could only fail on it later. */
+function checkRoutable(settings: RouterSettings, removed: ReadonlySet<string>, path: string): void {
   const check = (setting: string, model: string) => {
     if (model === "spore/auto") {
       throw new Error(`${setting} is spore/auto; the router cannot route to itself in ${path}`);
@@ -249,6 +264,9 @@ function checkRoutable(settings: RouterSettings, path: string): void {
       throw new Error(
         `${setting} ${model} is tier top; the router never routes to a top model (ADR 0141) in ${path}`,
       );
+    }
+    if (removed.has(model)) {
+      throw new Error(`${setting} ${model} has no tier: "tiers" removes it in ${path}`);
     }
   };
   settings.localTargets.forEach((target, i) => {

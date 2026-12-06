@@ -1,7 +1,12 @@
 import { realpath, stat } from "node:fs/promises";
 import { basename, isAbsolute } from "node:path";
 import { ApiError, type ServerModule } from "@pi-spore/module-api";
-import { DEFAULT_SETTINGS, resolveSettings, routerSettingEntries } from "@pi-spore/router";
+import {
+  DEFAULT_SETTINGS,
+  DEFAULT_TIERS,
+  resolveSettings,
+  routerSettingEntries,
+} from "@pi-spore/router";
 import {
   AddProjectRequest,
   type Project,
@@ -229,6 +234,35 @@ export const projectsModule: ServerModule = {
     const changeOf = (body: SaveSettingRequest): { value: unknown } | { unset: true } =>
       "unset" in body ? { unset: true } : { value: body.value };
 
+    const isObject = (value: unknown): value is Record<string, unknown> =>
+      typeof value === "object" && value !== null && !Array.isArray(value);
+
+    /**
+     * The change to save for a global key. A `tiers` save posts the whole tier list the router uses (R17.1), while the
+     * file holds only its own entries and the built-ins it removes with `null` (ADR 0023): an entry equal to the
+     * built-in is dropped, a built-in the list leaves out or sets to `null` becomes `null`, and a `null` for a model
+     * with no built-in tier is dropped. Nothing left means the defaults, so unset the key. A value that is not an
+     * object goes through unchanged, so the router's parser answers for it.
+     */
+    const changeFor = (body: SaveSettingRequest): { value: unknown } | { unset: true } => {
+      const change = changeOf(body);
+      const posted = "value" in change ? change.value : undefined;
+      if (body.key !== "tiers" || !isObject(posted)) return change;
+      // Every name comes from the request, so read and write own keys only: `model in DEFAULT_TIERS` calls
+      // `constructor` a built-in, and `file[model] = tier` loses a `__proto__` entry to the prototype setter instead
+      // of leaving it for the router's parser to refuse.
+      const builtInTier = (model: string): unknown =>
+        Object.hasOwn(DEFAULT_TIERS, model) ? DEFAULT_TIERS[model] : undefined;
+      const entries: [string, unknown][] = [];
+      for (const [model, tier] of Object.entries(posted)) {
+        const builtIn = builtInTier(model);
+        if (tier === null ? builtIn !== undefined : builtIn !== tier) entries.push([model, tier]);
+      }
+      for (const model of Object.keys(DEFAULT_TIERS))
+        if (!Object.hasOwn(posted, model)) entries.push([model, null]);
+      return entries.length === 0 ? { unset: true } : { value: Object.fromEntries(entries) };
+    };
+
     // A key like router.pressure.weekly sits inside the entry router.pressure.
     const entryOf = (entries: SettingEntry[], key: string): SettingEntry | undefined =>
       entries.find((entry) => entry.key === key) ??
@@ -261,7 +295,7 @@ export const projectsModule: ServerModule = {
       const body = parseJsonBody(SaveSettingRequest, await c.req.text(), "save setting request");
       checkGlobalKey(body.key);
       // The router reads this file too, so its parser checks every save, not only router keys.
-      await host.settings.write({ file: "global" }, body.key, changeOf(body), (data, path) => {
+      await host.settings.write({ file: "global" }, body.key, changeFor(body), (data, path) => {
         resolveSettings(data, path);
       });
       return c.json(savedEntry(await globalEntries(), body.key));

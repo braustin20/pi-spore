@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { DEFAULT_SETTINGS, loadSettings, splitModel, tierOf } from "./settings.js";
+import { DEFAULT_SETTINGS, DEFAULT_TIERS, loadSettings, splitModel, tierOf } from "./settings.js";
 
 let home: string;
 beforeEach(() => {
@@ -122,6 +122,64 @@ describe("ladders (ADR 0141)", () => {
   it.each(["cloud", "spill"])("refuses router.%s and points to router.ladders", async (key) => {
     await expect(load({ [key]: key === "cloud" ? "a/one" : ["a/one"] })).rejects.toThrow(
       `"router.${key}" was replaced by "router.ladders" (ADR 0141); remove it from ${join(home, "settings.json")}`,
+    );
+  });
+});
+
+describe("tier removal", () => {
+  const strata = "strata/qwen3.8-flash-next-unsloth-ud-iq2_xs";
+  const entry = (model: string) => ({ model, thinking: "high" });
+  const ladder = (...models: string[]) => ({ plan: "mine", rungs: models.map(entry) });
+  const target = (model: string) => ({
+    model,
+    thinking: "high",
+    contextWindow: 1000,
+    budget: 0.5,
+    concurrency: 1,
+  });
+  const load = async (router: unknown, tiers?: unknown) => {
+    writeFileSync(join(home, "settings.json"), JSON.stringify({ router, tiers }));
+    return loadSettings(home);
+  };
+
+  it("drops a built-in tier the file sets to null and keeps the others", async () => {
+    const settings = await load({ localTargets: [target("a/local")] }, { [strata]: null });
+    expect(Object.keys(settings.tiers)).not.toContain(strata);
+    expect(Object.keys(settings.tiers)).toHaveLength(Object.keys(DEFAULT_TIERS).length - 1);
+    expect(tierOf(settings, "claude-bridge/claude-opus-5-5")).toBe("heavy");
+  });
+
+  it("ignores null for a model with no built-in tier, even one the router sends work to", async () => {
+    const settings = await load(
+      { localTargets: [target("a/none")], ladders: [ladder("a/none", "a/two", "a/three")] },
+      { "a/none": null },
+    );
+    expect(Object.keys(settings.tiers)).toEqual(Object.keys(DEFAULT_TIERS));
+  });
+
+  it("keeps a tier named __proto__ as its own entry", async () => {
+    // A hand-edited file may name a model `__proto__`, so the merge defines keys instead of assigning them.
+    const settings = await load(
+      { localTargets: [target("a/local")] },
+      Object.fromEntries([["__proto__", "light"]]),
+    );
+    expect(tierOf(settings, "__proto__")).toBe("light");
+  });
+
+  it("refuses to remove a tier a local target uses", async () => {
+    await expect(load({}, { [strata]: null })).rejects.toThrow(
+      `router.localTargets[0].model ${strata} has no tier: "tiers" removes it in ${join(home, "settings.json")}`,
+    );
+  });
+
+  it("refuses to remove a tier a ladder rung uses", async () => {
+    await expect(
+      load(
+        { ladders: [ladder("a/one", "claude-bridge/claude-sonnet-5-5", "a/three")] },
+        { "claude-bridge/claude-sonnet-5-5": null },
+      ),
+    ).rejects.toThrow(
+      'router.ladders[0].rungs[1].model claude-bridge/claude-sonnet-5-5 has no tier: "tiers" removes it',
     );
   });
 });

@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ServerModule } from "@pi-spore/module-api";
-import { routerSettingEntries } from "@pi-spore/router";
+import { DEFAULT_TIERS, routerSettingEntries } from "@pi-spore/router";
 import { createTestServer, type TestServer } from "@pi-spore/server-core/testing";
 import { parse, SettingsView } from "@pi-spore/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -188,6 +188,227 @@ describe("saving settings", () => {
     expect(body.error.code).toBe(code);
     expect(body.error.message).toContain(mentions);
   }
+
+  const strata = "strata/qwen3.8-flash-next-unsloth-ud-iq2_xs";
+  const haiku = "claude-bridge/claude-haiku-5-5";
+  // The page posts the whole tier list the router uses, so a save has to turn it back into the file's form.
+  const postedTiers = async (): Promise<Record<string, unknown>> => {
+    const { value } = await entry("tiers");
+    return { ...(value as Record<string, string>) };
+  };
+  const fileTiers = (): unknown =>
+    (JSON.parse(readFileSync(settingsPath(), "utf8")) as { tiers?: unknown }).tiers;
+  const savedText = () => readFileSync(settingsPath(), "utf8");
+  /** A file whose own routes name only custom models, so a tier removal cannot break them. */
+  const customRoutes = (tiers: string[] = ["a/local"]) =>
+    writeSettings(
+      JSON.stringify({
+        router: {
+          localTargets: [
+            {
+              model: "a/local",
+              thinking: "high",
+              contextWindow: 1000,
+              budget: 0.5,
+              concurrency: 1,
+            },
+          ],
+          ladders: [
+            {
+              plan: "mine",
+              rungs: ["a/one", "a/two", "a/three"].map((model) => ({ model, thinking: "high" })),
+            },
+          ],
+        },
+        ...(tiers.length > 0 ? { tiers: Object.fromEntries(tiers.map((m) => [m, "local"])) } : {}),
+      }),
+    );
+
+  it("saves a tiers value as the file's own entries and null removals", async () => {
+    writeSettings(
+      JSON.stringify({
+        router: {
+          localTargets: [
+            {
+              model: "a/local",
+              thinking: "high",
+              contextWindow: 1000,
+              budget: 0.5,
+              concurrency: 1,
+            },
+          ],
+        },
+        tiers: { "a/local": "local" },
+      }),
+    );
+    const posted = await postedTiers();
+    delete posted[strata];
+    // A null for a model with no built-in tier says nothing, so it never reaches the file.
+    posted["a/none"] = null;
+    expect((await put("/settings", { key: "tiers", value: posted })).status).toBe(200);
+    const tiers = await entry("tiers");
+    expect(tiers.value).not.toHaveProperty(strata);
+    expect(tiers.value).toMatchObject({
+      "a/local": "local",
+      "claude-bridge/claude-sonnet-5-5": "medium",
+    });
+    expect(fileTiers()).toEqual({ "a/local": "local", [strata]: null });
+  });
+
+  it("refuses a tier removal the default local target needs and leaves the file as it was", async () => {
+    const posted = await postedTiers();
+    delete posted[strata];
+    await expectRefused(
+      await put("/settings", { key: "tiers", value: posted }),
+      "bad_settings",
+      strata,
+    );
+    expect(existsSync(settingsPath())).toBe(false);
+  });
+
+  it("unsets tiers when the save equals the built-in list", async () => {
+    writeSettings('{"retention":{"days":7},"tiers":{"a/local":"local"}}');
+    expect((await put("/settings", { key: "tiers", value: { ...DEFAULT_TIERS } })).status).toBe(
+      200,
+    );
+    expect(JSON.parse(readFileSync(settingsPath(), "utf8"))).toEqual({ retention: { days: 7 } });
+    expect((await entry("tiers")).source).toBe("default");
+  });
+
+  it("keeps an explicit null for a built-in tier its routes do not use", async () => {
+    customRoutes();
+    const posted = { ...(await postedTiers()), [strata]: null };
+    expect((await put("/settings", { key: "tiers", value: posted })).status).toBe(200);
+    expect(fileTiers()).toEqual({ "a/local": "local", [strata]: null });
+    expect((await entry("tiers")).value).not.toHaveProperty(strata);
+  });
+
+  it("keeps a changed built-in tier and drops a custom tier the list leaves out", async () => {
+    customRoutes();
+    const posted: Record<string, unknown> = {
+      ...(await postedTiers()),
+      "anthropic/claude-haiku-5-5": "medium",
+    };
+    delete posted["a/local"];
+    expect((await put("/settings", { key: "tiers", value: posted })).status).toBe(200);
+    expect(fileTiers()).toEqual({ "anthropic/claude-haiku-5-5": "medium" });
+    expect((await entry("tiers")).value).toMatchObject({
+      "anthropic/claude-haiku-5-5": "medium",
+    });
+    expect((await entry("tiers")).value).not.toHaveProperty("a/local");
+  });
+
+  it("removes every built-in when the list is empty and the routes name custom models", async () => {
+    customRoutes();
+    expect((await put("/settings", { key: "tiers", value: {} })).status).toBe(200);
+    expect(fileTiers()).toEqual(
+      Object.fromEntries(Object.keys(DEFAULT_TIERS).map((model) => [model, null])),
+    );
+    expect((await entry("tiers")).value).toEqual({});
+  });
+
+  it("saves the same list again after a removal and keeps the removal", async () => {
+    customRoutes();
+    const first = { ...(await postedTiers()), [strata]: null };
+    expect((await put("/settings", { key: "tiers", value: first })).status).toBe(200);
+    const saved = fileTiers();
+    const posted = await postedTiers();
+    expect(posted).not.toHaveProperty(strata);
+    expect((await put("/settings", { key: "tiers", value: posted })).status).toBe(200);
+    expect(fileTiers()).toEqual(saved);
+    expect((await entry("tiers")).value).not.toHaveProperty(strata);
+  });
+
+  it("restores a removed built-in tier when Reset unsets the row", async () => {
+    customRoutes();
+    const posted = await postedTiers();
+    delete posted[strata];
+    expect((await put("/settings", { key: "tiers", value: posted })).status).toBe(200);
+    expect((await entry("tiers")).value).not.toHaveProperty(strata);
+    expect((await put("/settings", { key: "tiers", unset: true })).status).toBe(200);
+    const tiers = await entry("tiers");
+    expect(tiers.value).toMatchObject({ [strata]: "local" });
+    expect(tiers.source).toBe("default");
+  });
+
+  it("refuses an explicit null for a built-in tier a local target uses and leaves the file as it was", async () => {
+    const text = '{"retention":{"days":7}}';
+    writeSettings(text);
+    const posted = { ...(await postedTiers()), [strata]: null };
+    await expectRefused(
+      await put("/settings", { key: "tiers", value: posted }),
+      "bad_settings",
+      `router.localTargets[0].model ${strata}`,
+    );
+    expect(savedText()).toBe(text);
+  });
+
+  it("refuses a removal a ladder rung needs and names the rung", async () => {
+    const posted = await postedTiers();
+    delete posted[haiku];
+    await expectRefused(
+      await put("/settings", { key: "tiers", value: posted }),
+      "bad_settings",
+      `router.ladders[0].rungs[0].model ${haiku}`,
+    );
+    expect(existsSync(settingsPath())).toBe(false);
+  });
+
+  it("refuses a tier of a name only the prototype has, and drops a null of one", async () => {
+    customRoutes();
+    const posted = await postedTiers();
+    // `constructor` is a name every object inherits, so it is not a built-in model with a tier.
+    Object.defineProperty(posted, "constructor", { value: "huge", enumerable: true });
+    await expectRefused(
+      await put("/settings", { key: "tiers", value: posted }),
+      "bad_settings",
+      "/tiers/constructor",
+    );
+    const nulls = await postedTiers();
+    Object.defineProperty(nulls, "constructor", { value: null, enumerable: true });
+    expect((await put("/settings", { key: "tiers", value: nulls })).status).toBe(200);
+    expect(fileTiers()).toEqual({ "a/local": "local" });
+  });
+
+  it("refuses a bad __proto__ tier instead of losing the entry", async () => {
+    customRoutes();
+    const text = savedText();
+    const posted = await postedTiers();
+    Object.defineProperty(posted, "__proto__", { value: "huge", enumerable: true });
+    await expectRefused(
+      await put("/settings", { key: "tiers", value: posted }),
+      "bad_settings",
+      "/tiers/__proto__",
+    );
+    expect(savedText()).toBe(text);
+  });
+
+  it.each([
+    ["a string", "light"],
+    ["an array", ["light"]],
+    ["null", null],
+  ])("saves %s as the tiers value for the router parser to refuse", async (_name, value) => {
+    const text = '{"retention":{"days":7}}';
+    writeSettings(text);
+    await expectRefused(
+      await put("/settings", { key: "tiers", value }),
+      "bad_settings",
+      "/tiers: must be object",
+    );
+    expect(savedText()).toBe(text);
+  });
+
+  it("refuses a tier value the router parser refuses and leaves the file as it was", async () => {
+    const text = '{"tiers":{"a/local":"local"}}';
+    writeSettings(text);
+    const posted = { ...(await postedTiers()), "a/local": "huge" };
+    await expectRefused(
+      await put("/settings", { key: "tiers", value: posted }),
+      "bad_settings",
+      "/tiers/a~1local",
+    );
+    expect(savedText()).toBe(text);
+  });
 
   it("saves a global value and answers with its new source", async () => {
     const response = await put("/settings", { key: "retention.days", value: 7 });
