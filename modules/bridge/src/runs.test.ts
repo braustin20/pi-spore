@@ -2963,11 +2963,103 @@ describe("lanes that name their card (ADR 0180)", () => {
   });
 });
 
+// ADR 0206: a lane carries a bug-fix flag, from the request or from a `bug` card, and gives it to every run it starts.
+describe("a lane's bug fix flag (ADR 0206)", () => {
+  const addCard = async (
+    server: TestServer,
+    projectId: string,
+    title: string,
+    labels: string[] = [],
+  ) =>
+    (
+      await json<{ card: { id: string } }>(
+        await server.request("POST", "/api/kanban/cards", { title, projectId, labels }),
+        201,
+      )
+    ).card;
+
+  /** The lane's first pipeline run, once `launch` started it. */
+  const laneRun = async (server: TestServer, runId: string, laneId: string) => {
+    let started: PipelineRun | undefined;
+    await until(async () => {
+      const lane = await laneOf(server, runId, laneId);
+      if (!lane.workspaceId) return false;
+      const { runs } = await json<{ runs: PipelineRun[] }>(
+        await server.request("GET", `/api/pipelines/workspaces/${lane.workspaceId}/runs`),
+      );
+      started = runs[0];
+      return started !== undefined;
+    });
+    return started as PipelineRun;
+  };
+
+  it("makes a lane whose card has the bug label a bug fix, and its run too", async () => {
+    const server = await start();
+    const { projectId } = await project(server, "bug-label");
+    const { run, coordinator } = await createRun(server, projectId, "bug-label");
+    const card = await addCard(server, projectId, "Day cycle stalls", ["bug", "playtest"]);
+
+    const lane = await startLane(run, coordinator, "fix-day", { cardId: card.id });
+    const started = await laneRun(server, run.id, lane.id);
+
+    expect(lane.bugFix).toBe(true);
+    expect((await laneOf(server, run.id, lane.id)).bugFix).toBe(true);
+    expect(started.bugFix).toBe(true);
+  });
+
+  it("takes bugFix false on a bug card: neither the lane nor its run is a bug fix", async () => {
+    const server = await start();
+    const { projectId } = await project(server, "bug-off");
+    const { run, coordinator } = await createRun(server, projectId, "bug-off");
+    const card = await addCard(server, projectId, "Rename a fixed thing", ["bug"]);
+
+    const lane = await startLane(run, coordinator, "rename", { cardId: card.id, bugFix: false });
+    const started = await laneRun(server, run.id, lane.id);
+
+    expect(lane.bugFix).toBeUndefined();
+    expect((await laneOf(server, run.id, lane.id)).bugFix).toBeUndefined();
+    expect("bugFix" in started).toBe(false);
+  });
+
+  it("takes bugFix true with no card: the lane and its run are bug fixes", async () => {
+    const server = await start();
+    const { projectId } = await project(server, "bug-said");
+    const { run, coordinator } = await createRun(server, projectId, "bug-said");
+
+    const lane = await startLane(run, coordinator, "user-reported", { bugFix: true });
+    const started = await laneRun(server, run.id, lane.id);
+
+    expect(lane.bugFix).toBe(true);
+    expect((await laneOf(server, run.id, lane.id)).bugFix).toBe(true);
+    expect(started.bugFix).toBe(true);
+  });
+
+  it("is not a bug fix for a card without the label, nor with no card", async () => {
+    const server = await start();
+    const { projectId } = await project(server, "bug-none");
+    const { run, coordinator } = await createRun(server, projectId, "bug-none");
+    const card = await addCard(server, projectId, "Cut dead code", ["cleanup"]);
+
+    const withCard = await startLane(run, coordinator, "cleanup", { cardId: card.id });
+    const withoutCard = await startLane(run, coordinator, "polish");
+
+    for (const lane of [withCard, withoutCard]) {
+      expect((await laneOf(server, run.id, lane.id)).bugFix).toBeUndefined();
+      expect("bugFix" in (await laneRun(server, run.id, lane.id))).toBe(false);
+    }
+  });
+});
+
 describe("revising a lane (ADR 0158)", () => {
   const GREEN = { check: "pass", test: "pass" };
   const FINDING = { severity: "important", title: "Missing null check", file: "a.txt", line: 2 };
   const DONE = { summary: "Done" };
   const FIX = { summary: "Fixed" };
+  /** The report of a bug fix's fix turn: one regression test with its proof, so the revise's gates check passes. */
+  const FIX_PROVED = {
+    summary: "Fixed",
+    tests: [{ name: "day cycle", regression: true, proof: "proofs/day.md" }],
+  };
   const LOOKS_FINE = { summary: "Looks fine", verdict: "approve", findings: [FINDING] };
   const APPROVE = { summary: "Good", verdict: "approve" };
   const REVISE = { summary: "Still wrong", verdict: "revise", findings: [FINDING] };
@@ -2979,12 +3071,16 @@ describe("revising a lane (ADR 0158)", () => {
     name: string,
     script: Record<string, unknown[]>,
     gates: Record<string, string> = GREEN,
+    laneRequest: Partial<StartLaneRequest> = {},
   ) {
     const server = await start({ script });
     writeFileSync(join(server.paths.root, "pipelines", "rv.toml"), REVIEWED);
     const { projectId } = await project(server, name, gates);
     const { run, coordinator } = await createRun(server, projectId, name);
-    const started = await startLane(run, coordinator, "feature", { pipeline: "rv" });
+    const started = await startLane(run, coordinator, "feature", {
+      pipeline: "rv",
+      ...laneRequest,
+    });
     const untilLane = (state: Lane["state"]) =>
       until(async () => (await laneOf(server, run.id, started.id)).state === state);
     await untilLane("passed");
@@ -3065,6 +3161,29 @@ describe("revising a lane (ADR 0158)", () => {
     expect(await ofRole("worker")).toEqual([first.workerAgentId]);
     expect((await ofRole("reviewer")).length).toBe(reviewers.length + 1);
     expect(await ofRole("adversarial-reviewer")).toEqual([]);
+  });
+
+  // ADR 0206: a revise keeps the lane's flag, so the new run is a bug fix too.
+  it("starts a bug-fix run for the revise of a bug-fix lane", async () => {
+    const { server, run, lane, first, revise, untilLane } = await passedLane(
+      "bugfix-revise",
+      { worker: [DONE, FIX_PROVED], reviewer: [LOOKS_FINE, APPROVE] },
+      GREEN,
+      { bugFix: true },
+    );
+    await artifacts.write(
+      { scope: "workspace", id: lane.workspaceId as string },
+      "proofs/day.md",
+      "FAIL: the day cycle stalls\n",
+    );
+    expect(first.bugFix).toBe(true);
+
+    const revised = await revise();
+    await untilLane("passed");
+
+    expect(revised.pipelineId).toBe("revise");
+    expect(revised.bugFix).toBe(true);
+    expect((await laneOf(server, run.id, lane.id)).bugFix).toBe(true);
   });
 
   it("shows the reviewer the previous findings and the fix diff", async () => {
