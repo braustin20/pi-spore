@@ -2,7 +2,7 @@ import { stat } from "node:fs/promises";
 import type { Agents, ModelCall } from "@pi-spore/mod-agents/server";
 import type { Pipelines } from "@pi-spore/mod-pipelines/server";
 import type { Workspaces } from "@pi-spore/mod-workspaces/server";
-import { ApiError, type ServerHost } from "@pi-spore/module-api";
+import { ApiError, type ServerHost, type SqlValue } from "@pi-spore/module-api";
 import {
   loadSettings,
   type RouterSettings,
@@ -10,7 +10,7 @@ import {
   readRecords,
   routingFile,
 } from "@pi-spore/router";
-import type { PipelineRun, PipelineTurn } from "@pi-spore/shared";
+import type { CallStats, PipelineRun, PipelineTurn } from "@pi-spore/shared";
 
 /** One row per model call. The unique key on session file and start makes a message one row. */
 export const MODEL_CALLS_MIGRATION = `
@@ -188,12 +188,51 @@ const INSERT_CALL = `INSERT INTO usage_model_calls (${COLUMNS.join(", ")})
     .join(", ")}
   WHERE usage_model_calls.backfilled = 1 AND excluded.backfilled = 0`;
 
-/** Inserts one row unless the message has one already. True when a row was added or a backfilled one replaced. */
-export function insertCall(host: ServerHost, call: CallValues): boolean {
+/** The columns of `callStats`, in the order it reads them. */
+export const STATS_COLUMNS = `started_at, provider, model, first_token_at, duration_ms, input, cache_read,
+  cache_write, output, reasoning, prefill_tps, decode_tps, stop_reason, backfilled`;
+
+export interface StatsRow {
+  started_at: number;
+  provider: string;
+  model: string;
+  first_token_at: number | null;
+  duration_ms: number;
+  input: number;
+  cache_read: number;
+  cache_write: number;
+  output: number;
+  reasoning: number;
+  prefill_tps: number | null;
+  decode_tps: number | null;
+  stop_reason: string;
+  backfilled: number;
+}
+
+/** One row as the stats line and the topic carry it. */
+export function callStats(row: StatsRow): CallStats {
+  return {
+    startedAt: row.started_at,
+    provider: row.provider,
+    model: row.model,
+    firstTokenAt: row.first_token_at,
+    durationMs: row.duration_ms,
+    input: row.input,
+    cacheRead: row.cache_read,
+    cacheWrite: row.cache_write,
+    output: row.output,
+    reasoning: row.reasoning,
+    prefillTps: row.prefill_tps,
+    decodeTps: row.decode_tps,
+    stopReason: row.stop_reason,
+    backfilled: row.backfilled === 1,
+  };
+}
+
+function insertParams(host: ServerHost, call: CallValues): SqlValue[] {
   const { usage, turn } = call;
   const { durationMs, prefillTps, decodeTps } = speeds({ ...call, ...usage });
-  const { changes } = host.store.run(
-    INSERT_CALL,
+  return [
     host.newId(),
     call.agentId ?? null,
     call.workspaceId,
@@ -228,8 +267,20 @@ export function insertCall(host: ServerHost, call: CallValues): boolean {
       : Array.from(call.errorMessage).slice(0, ERROR_LENGTH).join(""),
     call.local ? 1 : 0,
     call.backfilled ? 1 : 0,
+  ];
+}
+
+/** Inserts one row unless the message has one already. True when a row was added or a backfilled one replaced. */
+export function insertCall(host: ServerHost, call: CallValues): boolean {
+  return host.store.run(INSERT_CALL, ...insertParams(host, call)).changes > 0;
+}
+
+/** Stores a live call and returns the row it wrote, or undefined when the message has a row already. */
+function storeCall(host: ServerHost, call: CallValues): StatsRow | undefined {
+  return host.store.get<StatsRow>(
+    `${INSERT_CALL} RETURNING ${STATS_COLUMNS}`,
+    ...insertParams(host, call),
   );
-  return changes > 0;
 }
 
 /** Stores each model call of every agent as one `usage_model_calls` row. No prompt, reply, or tool text. */
@@ -300,7 +351,9 @@ export function recordModelCalls(
     const projectId = await orNull(call, "project", () =>
       projectOf(deps.workspaces, call.workspaceId),
     );
-    insertCall(host, { ...call, projectId, turn, rung, local, backfilled: false });
+    const stored = storeCall(host, { ...call, projectId, turn, rung, local, backfilled: false });
+    if (stored === undefined) return;
+    host.events.publish(`usage:calls:${call.agentId}`, { type: "call", call: callStats(stored) });
   };
 
   // The listener must be synchronous; the chain keeps rows in call order. A failure never reaches the chat.

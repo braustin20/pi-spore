@@ -182,3 +182,39 @@ export const UsageRouterRequest = Type.Object(
   { additionalProperties: false },
 );
 export type UsageRouterRequest = Static<typeof UsageRouterRequest>;
+
+/** One model call's numbers for the stats line under a reply. No text, and no ids. */
+export const CallStats = Type.Object({
+  /** The message's `timestamp`. */
+  startedAt: Type.Integer(),
+  provider: Type.String(),
+  model: Type.String(),
+  firstTokenAt: Type.Union([Type.Number(), Type.Null()]),
+  durationMs: Type.Number(),
+  // Numbers, not integers: a backfilled count can be fractional, and SQLite keeps it so.
+  input: Type.Number(),
+  cacheRead: Type.Number(),
+  cacheWrite: Type.Number(),
+  output: Type.Number(),
+  reasoning: Type.Number(),
+  prefillTps: Type.Union([Type.Number(), Type.Null()]),
+  decodeTps: Type.Union([Type.Number(), Type.Null()]),
+  stopReason: Type.String(),
+  /** Read back from a session file, so it has no first token or speeds. */
+  backfilled: Type.Boolean(),
+});
+export type CallStats = Static<typeof CallStats>;
+
+/**
+ * Events of the `usage:calls:<agentId>` topic: the calls at subscribe time, then each new call. A call stored while
+ * the snapshot is read can arrive twice, so a consumer keeps one entry per `startedAt`.
+ */
+export const CallStatsEvent = Type.Union([
+  Type.Object({
+    type: Type.Literal("snapshot"),
+    show: Type.Boolean(),
+    calls: Type.Array(CallStats),
+  }),
+  Type.Object({ type: Type.Literal("call"), call: CallStats }),
+]);
+export type CallStatsEvent = Static<typeof CallStatsEvent>;

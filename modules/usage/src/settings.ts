@@ -15,6 +15,16 @@ export function declareUsageSettings(settings: Settings) {
       scope: "global",
     });
   return {
+    replyStats: settings.declare({
+      key: "usage.replyStats",
+      schema: Type.Boolean({
+        title: "Reply stats",
+        description:
+          "Show a small line under each chat reply with the model, its speed, time to first token, tokens, and time. Turn off to hide it.",
+      }),
+      default: true,
+      scope: "global",
+    }),
     modelCallsKeepDays: days("usage.modelCalls.keepDays", 180, {
       title: "Call record days",
       description:

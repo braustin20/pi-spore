@@ -45,6 +45,7 @@ async function renderPage(
     addPage: (added: { component: ComponentType }) => {
       page = added.component;
     },
+    use: () => ({ setReplyFooter: () => {} }),
   } as unknown as WebHost);
   if (!page) throw new Error("the usage module did not add its page");
   const Page = page;
