@@ -940,24 +940,58 @@ export const pipelinesModule: ServerModule = {
         : name;
     };
 
-    /** What the asking chat reads when its run ends: the state, the stop or failure text, and the last review. */
+    /** What the asking chat reads when its run ends: the state, the stop or failure text, and each reviewer's last review. */
     const endMessage = (ended: PipelineRun): string => {
       const lines = [
         `Pipeline run ${ended.id} on ${workspaceLabel(ended.workspaceId)} ended ${ended.state}.`,
       ];
       if (ended.message) lines.push(ended.message);
-      const report = ended.turns.findLast(
-        (turn) => turn.kind === "review" && turn.report?.verdict,
-      )?.report;
-      if (report) {
-        lines.push(`Last review: ${report.verdict}`);
-        for (const finding of report.findings ?? []) {
+      const lastReview = (stage: string) =>
+        ended.turns.findLast(
+          (turn) =>
+            turn.stage === stage &&
+            turn.kind === "review" &&
+            !turn.error &&
+            turn.report !== undefined,
+        );
+      // Numbered as the polish prompt numbered them: its stages in order, each one's non-blocking findings.
+      const answers = new Map<string, string>();
+      const polish = ended.turns.findLast(
+        (turn) => turn.kind === "polish" && !turn.error && turn.report !== undefined,
+      );
+      let number = 0;
+      for (const name of polish?.fixFor ?? []) {
+        const review = lastReview(name);
+        for (const [index, finding] of (review?.report?.findings ?? []).entries()) {
+          if (finding.severity === "blocking") continue;
+          number += 1;
+          const response = polish?.report?.responses?.find((r) => r.finding === number);
+          answers.set(
+            `${review?.id}:${index}`,
+            response === undefined
+              ? "No response"
+              : response.status === "fixed"
+                ? "Fixed"
+                : `Declined: ${response.reason}`,
+          );
+        }
+      }
+      const reviews: string[] = [];
+      for (const stage of ended.stages.filter(isReviewer)) {
+        const review = lastReview(stage.name);
+        if (!review?.report?.verdict) continue;
+        reviews.push(`- Stage "${stage.name}", round ${review.round}: ${review.report.verdict}`);
+        for (const [index, finding] of (review.report.findings ?? []).entries()) {
           const where = finding.file
             ? ` (${finding.file}${finding.line ? `:${finding.line}` : ""})`
             : "";
-          lines.push(`- ${finding.severity}: ${finding.title}${where}`);
+          const answer = answers.get(`${review.id}:${index}`);
+          reviews.push(
+            `  - ${finding.severity}: ${finding.title}${where}${answer ? `. ${answer}` : ""}`,
+          );
         }
       }
+      if (reviews.length > 0) lines.push("Reviews:", ...reviews);
       if (ended.state === "passed") lines.push("Read the diff before the next slice.");
       return lines.join("\n");
     };

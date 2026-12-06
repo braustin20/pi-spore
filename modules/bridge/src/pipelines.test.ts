@@ -3986,7 +3986,7 @@ fail_first = "artifact"
         role === "reviewer" ? { provider: "fake", modelId: "strong" } : {},
     });
     writeTiers(server.paths.root, TIERS);
-    const { workspaceId } = await workspace(server, "builtin", {
+    const { workspaceId, agentId } = await workspace(server, "builtin", {
       config: config({ check: "pass", test: "pass" }),
     });
 
@@ -4005,6 +4005,18 @@ fail_first = "artifact"
     );
     expect(prompt).toContain('1. [minor] (stage "review") Name the loop variable (a.txt:1)');
     expect(ran()).toEqual(["check", "test", "check", "test"]);
+    await until(() =>
+      said(server, agentId).some((m) => m.startsWith("user: ") && m.includes("ended passed")),
+    );
+    const ended = said(server, agentId).filter(
+      (m) => m.startsWith("user: ") && m.includes("ended passed"),
+    );
+    expect(ended).toHaveLength(1);
+    expect(ended[0]).toContain('- Stage "review", round 1: approve');
+    expect(ended[0]).toContain('- Stage "adversarial", round 1: approve');
+    expect(ended[0]).toContain(
+      "  - minor: Name the loop variable (a.txt:1). Declined: The name is clear",
+    );
   });
 
   it.each([
