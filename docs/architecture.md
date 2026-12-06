@@ -1196,7 +1196,8 @@ defaults apply to every key left out. Unknown `router` keys and wrong values are
 - `router.cloud` and `router.spill` are gone (ADR 0141). Either key is an error that names `router.ladders`.
 - The Settings page shows each top-level `router` key as `router.<name>`, and `tiers` as one row, with the value
   the router uses. The source is `global` when the file sets the key, else `default`; `pressure`, `plans`, and
-  `tiers` merge with the defaults, so any value in the file makes them `global`. The projects module reads them
+  `tiers` merge with the defaults, so any value in the file makes them `global`. The `tiers` row shows the merged
+  list, without removed entries. The projects module reads them
   with the router's `routerSettingEntries`, so the router's parser stays the only check. A bad router key answers
   422 `bad_settings` with the parser's message, which names the key and the file. These keys are read only from
   `settings.json`, never from `config.toml` (R17.3).
@@ -1207,7 +1208,10 @@ defaults apply to every key left out. Unknown `router` keys and wrong values are
   button on the Usage page. Its outcomes come from pipeline runs: lanes, and
   workspace slices that the orchestrator starts with `start_pipeline` (ADR 0162).
 - `plans` maps a provider to the subscription plan it draws on, for pipeline pressure checks (section 8). `tiers`
-  entries are added to the built-in tier list, `local < light < medium < heavy < top` (ADR 0023, 0141).
+  entries are added to the built-in tier list, `local < light < medium < heavy < top` (ADR 0023, 0141). A `null`
+  value removes a built-in entry (`"strata/...": null`); a `null` for a model with no built-in tier does nothing.
+  Removing the tier of a model that `router.localTargets` or `router.ladders` uses is an error that names the setting
+  and the model. A role default whose tier is removed fails where it is used, with `tierOf`'s error.
 - `localTargets` and `tiers` are the two places the providers module writes. Its second yes adds the applied
   provider's target, and a `local` tier for the model when the file names none, and keeps every other byte
   (section 11h, "Provider probe, apply, route, and rollback"). A rollback restores the file's bytes from before.
@@ -2264,7 +2268,8 @@ the apply and its route back.
   the change the user said yes to and what the probe tested, never from the manifest artifact, which any agent can
   rewrite between the two yeses: `model` `<id>/<model>`, `thinking` `high` for a reasoning model else `off`, the
   tested `contextWindow` and `concurrency`, `budget` 0.5, and `healthUrl`. `tier` is `local`, and is left out when
-  `tiers` in the file already names the model: pi-spore never changes a tier. `diff` is the redacted view of
+  `tiers` in the file already names the model: pi-spore never changes a tier. A `null` there counts as naming it, so
+  a model whose tier the file removes fails the router's check below. `diff` is the redacted view of
   `<pi-spore home>/settings.json`. Filing writes nothing. When the change cannot be built, the apply still ends
   `applied` and its message says the route was not filed, naming the reason; a model that is already a target is
   `route_exists`, the router's own default list included when the file names none, because the router would then use
@@ -2553,7 +2558,9 @@ The resolver is `createSettings` in `packages/server-core`; modules reach it as 
 - `PUT /api/projects/settings` saves to `settings.json`; `PUT /api/projects/:id/settings` saves to that project's
   `config.local.toml`. The body is `SaveSettingRequest`: `{ key, value }` or `{ key, unset: true }`. The answer is
   `{ setting }`, the resolved entry with its new source. A global save also runs the router's parser
-  (`resolveSettings`) on the whole file, so a bad `router.*` or `tiers` value answers 422 `bad_settings`. The page
+  (`resolveSettings`) on the whole file, so a bad `router.*` or `tiers` value answers 422 `bad_settings`. A `tiers`
+  save posts the whole list the row shows; the server writes only the entries that differ from the built-ins, plus
+  `null` for each built-in the list leaves out, and unsets `tiers` when nothing differs (ADR 0023). The page
   sets only the router keys it lists, never a whole `router` section, and never the `actions` section.
   Idempotency keys work as for every PUT (R16.2).
 - The Settings page (`#/settings`) gives each global row Edit and Reset; the project page does the same for

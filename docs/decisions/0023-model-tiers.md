@@ -23,3 +23,10 @@ is not an upgrade.
 - New models must be added to the list before a pipeline uses them.
 - The router (`pi-extensions/router/`) owns the default list, because it runs in plain `pi` without the server. The
   server imports it from `@pi-spore/router`.
+
+## Amendment (2026-12-05): removing a built-in tier
+
+A missing key in the file falls back to the built-in, so deleting an entry changed nothing. Now `"<model>": null` in
+`tiers` removes that built-in entry. Removing the tier of a model that `router.localTargets` or `router.ladders`
+uses is an error that names the setting and the model; a role default fails where it is used. The Settings page
+saves only the file's own entries and the `null` removals, never the merged list. The built-in defaults stay in code.
