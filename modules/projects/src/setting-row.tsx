@@ -21,6 +21,14 @@ export const errorText = (caught: unknown) =>
 
 const pretty = (value: unknown) => JSON.stringify(value, null, 2) ?? "";
 
+// JSON.parse reads 1e999 as Infinity, which JSON.stringify sends as null and so clears the setting.
+const parseJson = (text: string): unknown =>
+  JSON.parse(text, (_, value) => {
+    if (typeof value === "number" && !Number.isFinite(value))
+      throw new Error("A number in the JSON is too large.");
+    return value;
+  });
+
 /** Sends one change, then loads the panel again. False when the user said no. */
 export type SaveSetting = (body: SaveSettingRequest) => Promise<boolean>;
 
@@ -113,7 +121,7 @@ function SettingRow({
   const toForm = () => {
     if (jsonText === undefined) return;
     try {
-      setDraft({ value: JSON.parse(jsonText) });
+      setDraft({ value: parseJson(jsonText) });
       setError(undefined);
     } catch (caught) {
       setError(errorText(caught));
@@ -128,7 +136,7 @@ function SettingRow({
     // Broken JSON throws inside `run`, so the row shows the parse error and nothing is sent.
     void run(() => ({
       key,
-      value: jsonText === undefined ? draft.value : JSON.parse(jsonText),
+      value: jsonText === undefined ? draft.value : parseJson(jsonText),
     }));
   };
 

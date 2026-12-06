@@ -533,6 +533,11 @@ describe("the global settings panel", () => {
     await click(row(), "Save");
     expect(send).not.toHaveBeenCalled();
     expect(row().querySelector("[role=alert]")).not.toBeNull();
+    // JSON.stringify would send Infinity as null.
+    await type(row(), "[1e999]");
+    await click(row(), "Save");
+    expect(send).not.toHaveBeenCalled();
+    expect(row().textContent).toContain("A number in the JSON is too large.");
     await type(row(), '[{"model":"local/qwen"}]');
     await click(row(), "Save");
     expect(send).toHaveBeenCalledWith("PUT", "projects/settings", {
