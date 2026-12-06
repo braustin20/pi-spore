@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -348,8 +349,9 @@ describe("usage_model_calls", () => {
     const insertMarker = "INSERT-MARKER-0c3f";
     await setup({ FAKE_PI_CALL: callFile() });
     const { workspaceId } = await workspace();
-    // A directory in place of the routing file fails its read; `runsOf` throws.
-    mkdirSync(routingFile());
+    // The routing path is a FIFO with no writer, so only the regular-file check keeps its read from waiting
+    // forever; `runsOf` throws.
+    execFileSync("mkfifo", [routingFile()]);
     pipelines.setRuns(workspaceId, new Error(`runs failed ${lookupMarker}`));
     server.store.run(
       `CREATE TRIGGER usage_model_calls_fail BEFORE INSERT ON usage_model_calls WHEN NEW.model = 'boom'
