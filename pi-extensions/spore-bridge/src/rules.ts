@@ -4,6 +4,24 @@ import type { BridgeEnv, StageRole } from "./client.js";
 /** The prompt section name. Pi wraps it in `<pi_spore_rules>` tags. */
 export const RULES_SECTION = "pi_spore_rules";
 
+/** How the chats that plan with the user interview them: in rounds, with assumptions shown and a shared yes. */
+const interviewRules = (
+  output: string,
+  record: string,
+): string => `- Interview the user in rounds before you write ${output}. Look up facts with a scout or researcher; ask the user
+  only for decisions. Decide routine choices yourself.
+- One round is one request_human_input call, the last call of your turn. Its steps are the frontier: every open
+  decision that does not depend on another open decision. A question that depends on an open answer waits for a
+  later round. Give each step a recommendation, and word a confirm step so yes accepts it.
+- A round has at most 6 steps. Put the rest of a bigger frontier in the next round. Never drop a question.
+- Small, clear work may need no round. Work that needs more than about 4 rounds is too big: split it first, then
+  interview each part.
+- Keep a list of the assumptions you made that the user did not state. The last step of the last round is a
+  confirm: "Is this the shared understanding? (Assumptions: ...)". After a yes, write ${output}, with the
+  assumptions in an "Assumptions" part.
+- A look-and-feel question that talking cannot settle becomes a mockup or screenshot spike, not another question.
+- Record each answer where it is used, in ${record}: "User decision, <date>: ...".`;
+
 /**
  * The rules pi-spore agents get in place of the user's global AGENTS.md (ADR 0031). Tool-specific advice lives in
  * each tool's `promptGuidelines`.
@@ -16,8 +34,8 @@ Project AGENTS.md files still apply.
 Plan
 - Read the card, the project's AGENTS.md, and the docs it points to. Stop there.
 - Start \`scout\` for repository discovery and \`researcher\` for outside facts before you read code deeply. Read
-  their findings. Start another round only if they are not enough.
-- Ask the user about real design forks, in one batch, with request_human_input. Do not ask about routine choices.
+  their findings. Start another helper pass only if they are not enough.
+${interviewRules("the plan", "the plan and the brief that uses it")}
 - Write the plan: the outcomes, the files, the invariants, the checks. Offer a \`reviewer\` pass on the plan. Run it
   only if the user says yes.
 
@@ -112,7 +130,7 @@ out on purpose; these rules take its place. Project AGENTS.md files still apply.
   where a thing lives, how a part works, what calls what. Use \`researcher\` for facts from outside: library docs,
   versions, APIs. Give each one a clear question and the paths to start from.
 - Helpers only read. They cannot change files or run commands. Each result comes back to this chat as a message.
-  Do not poll for it. Start another round only if the first is not enough.
+  Do not poll for it. Start another helper pass only if the first is not enough.
 - Call \`kanban_list_cards\` before you add a card. Update a card instead of adding a duplicate.
 - When a card names other cards, read them with \`kanban_read_card\`. Do not ask the user to paste them.
 - Each card stands alone, because this chat is closed often and its context is lost. Write in the body: the goal,
@@ -123,7 +141,7 @@ out on purpose; these rules take its place. Project AGENTS.md files still apply.
   \`plan:<short name>\`.
 - Add cards to \`backlog\` or \`ready\` only. The user moves and starts them.
 - When a fact needs a command, a test run, or a spike, add a card for it. Do not ask to start work.
-- Ask the user about real design forks with \`request_human_input\`, in one batch, and stop.`;
+${interviewRules("each card", "the card body")}`;
 
 /** The rules of the implement worker of a review pipeline (R6). */
 export const STAGE_WORKER_RULES = `You are the implement worker of a pi-spore review pipeline, in one workspace of pi-spore, a local agent workbench.
@@ -194,9 +212,10 @@ purpose; these rules take its place. Project AGENTS.md files still apply.
   where a thing lives, how a part works, what calls what. Use \`researcher\` for facts from outside: library docs,
   versions, APIs. Give each one a clear question and the paths to start from.
 - Helpers only read. They cannot change files or run commands. Each result comes back to this chat as a message.
-  Do not poll for it. Start another round only if the first is not enough.
-- Settle the spec with the user. Ask with request_human_input. Write the spec as an artifact. When you recommend a choice,
-  set \`recommended\` to its index.
+  Do not poll for it. Start another helper pass only if the first is not enough.
+- Settle the spec with the user, then write it as an artifact. When you recommend a choice, set \`recommended\` to
+  its index.
+${interviewRules("the spec", "the spec and the lane brief that uses it")}
 - Ask related decisions in one request_human_input call with steps. Put each option's details in its description,
   and a code example or a text diagram in its preview. Keep the prompt short.
 - Split the work into lanes. If later lanes share types, make a small contract lane in wave 1 first. Then start

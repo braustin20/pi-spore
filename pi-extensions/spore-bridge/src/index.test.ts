@@ -615,6 +615,20 @@ describe("spore-bridge", () => {
     );
   });
 
+  it.each([
+    ["orchestrator", RULES],
+    ["planner", PLANNER_RULES],
+    ["coordinator", COORDINATOR_RULES],
+  ])(
+    "tells the %s rules to interview the user in rounds and confirm the shared understanding",
+    (_role, rules) => {
+      expect(rules).toContain("Interview the user in rounds");
+      expect(rules).toContain("Its steps are the frontier");
+      expect(rules).toContain("Is this the shared understanding?");
+      expect(rules).not.toContain("in one batch");
+    },
+  );
+
   // ADR 0194: the planner may start read-only helpers, so "you cannot start agents" is no longer true.
   it("tells the planner to start read-only helpers with start_helper", () => {
     expect(PLANNER_RULES).toContain("Start helpers with start_helper before you read deeply");

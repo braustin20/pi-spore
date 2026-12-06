@@ -165,7 +165,7 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
   token (ADR 0032). A failed call reaches the model as a tool error that quotes the server.
   - `request_human_input` `{ question, choices?, recommended? }` or `{ steps }`, each with optional `artifacts`
     (section 11b): files a question for the user (Home) and ends the turn with `terminate: true`. Its guidelines and the rules say to ask related
-    decisions in one call with steps. The answer arrives later as a new user message, through a delivery (section 6), so
+    decisions in one call with steps, at most 6; more spill into the next round. The answer arrives later as a new user message, through a delivery (section 6), so
     a long wait survives restarts. Its guidelines say to use the user's `ask_user` only for a quick choice while the user watches.
   - `check`: runs the project's `check` action and returns its outcome and log tail (ADR 0025).
   - `run_action` `{ name, background? }`: runs a named project action the same way.
@@ -216,6 +216,14 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     and to send each slice of feature code through the workspace pipeline, not a `worker` subagent (ADR 0162). The
     orchestrator and coordinator rules name the tests to add in each brief and check them when the work comes back
     (ADR 0199).
+    The orchestrator, planner, and coordinator rules share one interview block (`interviewRules` in `rules.ts`).
+    The chat interviews the user in rounds before it writes the plan, the cards, or the spec. One round is one
+    `request_human_input` call whose steps are the frontier: every open decision that does not depend on another
+    open one, each with a recommendation. Facts go to a scout or researcher, and routine choices are the chat's.
+    More than about 4 rounds means the work is split first. The last step is a confirm, "Is this the shared
+    understanding?", that lists the assumptions the user did not state; they go in an "Assumptions" part of what
+    the chat writes. A look-and-feel question becomes a mockup or screenshot spike. Each answer is recorded where it
+    is used, as "User decision, <date>: ...".
     Every role's rules end with one docs paragraph (`DOCS_RULES`, ADR 0193): start with `docs/index.md` when the
     project has one, update it in the same change as the docs, and use the project-wiki skill for the format, the
     setup, and the lint.
