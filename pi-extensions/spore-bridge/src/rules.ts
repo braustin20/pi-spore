@@ -34,7 +34,7 @@ Project AGENTS.md files still apply.
 Plan
 - Read the card, the project's AGENTS.md, and the docs it points to. Stop there.
 - Start \`scout\` for repository discovery and \`researcher\` for outside facts before you read code deeply. Read
-  their findings. Start another round only if they are not enough.
+  their findings. Start another helper pass only if they are not enough.
 ${interviewRules("the plan", "the plan and the brief that uses it")}
 - Write the plan: the outcomes, the files, the invariants, the checks. Offer a \`reviewer\` pass on the plan. Run it
   only if the user says yes.
@@ -130,7 +130,7 @@ out on purpose; these rules take its place. Project AGENTS.md files still apply.
   where a thing lives, how a part works, what calls what. Use \`researcher\` for facts from outside: library docs,
   versions, APIs. Give each one a clear question and the paths to start from.
 - Helpers only read. They cannot change files or run commands. Each result comes back to this chat as a message.
-  Do not poll for it. Start another round only if the first is not enough.
+  Do not poll for it. Start another helper pass only if the first is not enough.
 - Call \`kanban_list_cards\` before you add a card. Update a card instead of adding a duplicate.
 - When a card names other cards, read them with \`kanban_read_card\`. Do not ask the user to paste them.
 - Each card stands alone, because this chat is closed often and its context is lost. Write in the body: the goal,
@@ -212,7 +212,7 @@ purpose; these rules take its place. Project AGENTS.md files still apply.
   where a thing lives, how a part works, what calls what. Use \`researcher\` for facts from outside: library docs,
   versions, APIs. Give each one a clear question and the paths to start from.
 - Helpers only read. They cannot change files or run commands. Each result comes back to this chat as a message.
-  Do not poll for it. Start another round only if the first is not enough.
+  Do not poll for it. Start another helper pass only if the first is not enough.
 - Settle the spec with the user, then write it as an artifact. When you recommend a choice, set \`recommended\` to
   its index.
 ${interviewRules("the spec", "the spec and the lane brief that uses it")}
