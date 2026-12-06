@@ -4072,7 +4072,6 @@ fail_first = "artifact"
       responses: [
         { finding: 1, status: "fixed" },
         { finding: 1, status: "declined", reason: "Not needed" },
-        { finding: 2, status: "fixed" },
       ],
     });
     const first = await worker("POST", "reports", body);

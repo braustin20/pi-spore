@@ -37,6 +37,7 @@ import {
   type PipelineStage,
   type PipelineTurn,
   type PipelineTurnKind,
+  type PolishResponse,
   parseJsonBody,
   type StageQuestion,
   type StageReport,
@@ -2327,6 +2328,33 @@ export const pipelinesModule: ServerModule = {
     ];
     host.jobs.define(STAGE_JOB, steps);
 
+    /**
+     * Refuses with 400 responses on a turn that is not a polish, a number with no finding, a number given twice, and a
+     * decline without a reason. Returns the polish turn's finding count.
+     */
+    const checkResponses = (
+      run: RunRow,
+      turn: TurnRow,
+      responses: readonly PolishResponse[],
+    ): number => {
+      if (turn.kind !== "polish")
+        throw new ApiError(400, "bad_report", "Only a polish turn's report has responses");
+      const count = polishFindings(run, groupOf(run, turn.stage_index)).length;
+      const unknown = responses.find((response) => response.finding > count);
+      if (unknown)
+        throw new ApiError(
+          400,
+          "bad_report",
+          `No finding ${unknown.finding}: the polish turn has ${count} finding(s)`,
+        );
+      const numbers = responses.map((response) => response.finding);
+      if (new Set(numbers).size < numbers.length)
+        throw new ApiError(400, "bad_report", "Give one response per finding number");
+      if (responses.some((response) => response.status === "declined" && !response.reason))
+        throw new ApiError(400, "bad_report", "A declined finding needs a reason");
+      return count;
+    };
+
     const report = async (
       caller: BridgeCaller,
       request: StageReport,
@@ -2367,7 +2395,8 @@ export const pipelinesModule: ServerModule = {
         open.responses_reminded === 0
       ) {
         const run = requireRun(open.run_id);
-        const count = polishFindings(run, groupOf(run, open.stage_index)).length;
+        // A bad report must not spend the reminder, so it is refused first.
+        const count = checkResponses(run, open, request.responses ?? []);
         const given = new Set(request.responses?.map((response) => response.finding));
         const missing = Array.from({ length: count }, (_, index) => index + 1).filter(
           (number) => !given.has(number),
@@ -2430,25 +2459,7 @@ export const pipelinesModule: ServerModule = {
           throw new ApiError(400, "bad_report", "A reviewer report needs a verdict");
         if (row.role !== "worker" && request.tests !== undefined)
           throw new ApiError(400, "bad_report", "A reviewer report has no tests");
-        if (request.responses !== undefined && row.kind !== "polish")
-          throw new ApiError(400, "bad_report", "Only a polish turn's report has responses");
-        if (request.responses !== undefined) {
-          const count = polishFindings(run, group).length;
-          const unknown = request.responses.find((response) => response.finding > count);
-          if (unknown)
-            throw new ApiError(
-              400,
-              "bad_report",
-              `No finding ${unknown.finding}: the polish turn has ${count} finding(s)`,
-            );
-          const numbers = request.responses.map((response) => response.finding);
-          if (new Set(numbers).size < numbers.length)
-            throw new ApiError(400, "bad_report", "Give one response per finding number");
-          if (
-            request.responses.some((response) => response.status === "declined" && !response.reason)
-          )
-            throw new ApiError(400, "bad_report", "A declined finding needs a reason");
-        }
+        if (request.responses !== undefined) checkResponses(run, row, request.responses);
         const unproven = request.tests?.find((test) => test.regression && test.proof === undefined);
         if (unproven)
           throw new ApiError(
