@@ -118,6 +118,8 @@ const MIGRATIONS = [
   "ALTER TABLE runs_lanes ADD COLUMN card_id TEXT",
   // ADR 0182: the model a revise moves the lane to. `launch` moves it into `model`. NULL when none is pending.
   "ALTER TABLE runs_lanes ADD COLUMN new_model TEXT",
+  // ADR 0206: the lane fixes an observed bug, so each run it starts needs fail-first proofs.
+  "ALTER TABLE runs_lanes ADD COLUMN bug_fix INTEGER NOT NULL DEFAULT 0",
 ];
 
 // JSON columns are written by this module only: the database is inside the boundary.
@@ -151,6 +153,7 @@ interface LaneRow {
   message: string | null;
   card_id: string | null;
   new_model: string | null;
+  bug_fix: number;
   created_at: number;
 }
 
@@ -232,6 +235,7 @@ const laneToView = (row: LaneRow, blocked: string | undefined): Lane => ({
   ...(row.message === null ? {} : { message: row.message }),
   ...(row.pipeline_run_id === null ? {} : { pipelineRunId: row.pipeline_run_id }),
   ...(blocked === undefined ? {} : { blocked }),
+  ...(row.bug_fix === 1 ? { bugFix: true as const } : {}),
   createdAt: row.created_at,
 });
 
@@ -687,8 +691,9 @@ export const runsModule: ServerModule = {
       const laneId = host.store.transaction(() => {
         const id = host.newId();
         // ADR 0180: a refusal here rolls the lane back, so no lane starts on a bad card link.
+        let linked: { labels: string[] } | undefined;
         if (request.cardId && linkCard) {
-          linkCard({
+          linked = linkCard({
             cardId: request.cardId,
             projectId: run.project_id,
             runWorkspaceId: run.workspace_id,
@@ -696,8 +701,8 @@ export const runsModule: ServerModule = {
         }
         const approval = fileLaneModel(run, id, request.name, request.model, higher);
         host.store.run(
-          `INSERT INTO runs_lanes (id, run_id, name, wave, depends_on, brief, pipeline, model, state, approval_id, card_id, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO runs_lanes (id, run_id, name, wave, depends_on, brief, pipeline, model, state, approval_id, card_id, bug_fix, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           id,
           run.id,
           request.name,
@@ -709,6 +714,8 @@ export const runsModule: ServerModule = {
           approval ? "approval" : "waiting",
           approval?.id ?? null,
           request.cardId ?? null,
+          // ADR 0206: an explicit `bugFix` wins; else a card labeled `bug` makes the lane a bug fix.
+          (request.bugFix ?? linked?.labels.includes("bug") ?? false) ? 1 : 0,
           host.now(),
         );
         if (!approval) startLaneJob(id);
@@ -1116,6 +1123,10 @@ export const runsModule: ServerModule = {
           brief,
           name: lane.name,
           askingAgentId: run.coordinator_agent_id,
+          // ADR 0206: a revise of a bug-fix lane is still a bug fix, so both branches carry the flag, and it keeps
+          // the earlier run's test manifest, so a revise that adds no test still has the lane's regression proof.
+          bugFix: lane.bug_fix === 1,
+          ...(lane.pipeline_run_id ? { testsFrom: lane.pipeline_run_id } : {}),
           ...(reuse
             ? { pipeline: REVISE_PIPELINE, previousRunId: lane.pipeline_run_id as string }
             : { pipeline: lane.pipeline, ...(workerModel ? { workerModel } : {}) }),

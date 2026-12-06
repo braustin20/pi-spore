@@ -149,6 +149,8 @@ const MIGRATIONS = [
   "ALTER TABLE pipelines_turns ADD COLUMN retry_error TEXT",
   // The turn got the one "your model call failed" nudge (ADR 0201), so a second server error blocks; Retry clears it.
   "ALTER TABLE pipelines_turns ADD COLUMN error_nudged INTEGER NOT NULL DEFAULT 0",
+  // The run fixes an observed bug, so its regression tests need fail-first proofs (ADR 0206).
+  "ALTER TABLE pipelines_runs ADD COLUMN bug_fix INTEGER NOT NULL DEFAULT 0",
 ];
 
 /** The approval kind filed when a review stage uses its last round on a REVISE (R6.4). */
@@ -197,6 +199,7 @@ interface RunRow {
   gate_reds: string;
   gate_runs: string;
   paused_at: number | null;
+  bug_fix: number;
   created_at: number;
   ended_at: number | null;
 }
@@ -375,6 +378,7 @@ const runToView = (
   ...(row.message === null ? {} : { message: row.message }),
   ...(blocked === undefined ? {} : { blocked }),
   ...(row.paused_at !== null && row.state === "running" ? { paused: true as const } : {}),
+  ...(row.bug_fix === 1 ? { bugFix: true as const } : {}),
   tests: JSON.parse(row.tests) as TestProof[],
   turns: turns.map((turn) =>
     turn.report === null && turn.error === null
@@ -386,10 +390,21 @@ const runToView = (
   ...(row.ended_at === null ? {} : { endedAt: row.ended_at }),
 });
 
-/** Adds the new tests to the manifest, by name. A repeated name takes the new proof; no test is removed. */
+/**
+ * Adds the new tests to the manifest, by name. A repeated name takes the new fields and keeps a proof it does not
+ * replace. No test is removed, and a regression test stays one, so a later report cannot drop its proof check
+ * (ADR 0206).
+ */
 function mergeTests(manifest: readonly TestProof[], reported: readonly TestProof[]): TestProof[] {
   const byName = new Map(manifest.map((test) => [test.name, test]));
-  for (const test of reported) byName.set(test.name, test);
+  for (const test of reported) {
+    const known = byName.get(test.name);
+    byName.set(test.name, {
+      ...known,
+      ...test,
+      ...(known?.regression ? { regression: true } : {}),
+    });
+  }
   return [...byName.values()];
 }
 
@@ -401,6 +416,7 @@ const taskPrompt = (
   briefPath: string,
   brief: string,
   reused: boolean,
+  bugFix: boolean,
 ) =>
   [
     reused
@@ -410,8 +426,14 @@ const taskPrompt = (
     `Turn: ${turnId}`,
     "",
     `The brief is the workspace artifact ${briefPath}. Its text is below.`,
-    "For each new test, prove it can fail: run it before the code exists, or run it with the code it covers broken on purpose and then restored. Keep that failing run as a workspace artifact: that is its proof.",
-    `When you are done, call report with turn ${turnId}, a short summary, and tests: one entry for each test you added, with its name and the artifact path of its proof.`,
+    ...(bugFix
+      ? [
+          "This run fixes an observed bug. At least one new test reproduces it. Mark each such test regression: true and prove it can fail: run it before the fix, or with the fix reverted on purpose and then restored. Keep that failing run as a workspace artifact: that is its proof.",
+          `When you are done, call report with turn ${turnId}, a short summary, and tests: one entry for each test you added, with its name, and for a regression test regression: true and the artifact path of its proof.`,
+        ]
+      : [
+          `When you are done, call report with turn ${turnId}, a short summary, and tests: one entry for each test you added, with its name. This run is not a bug fix: a test needs no fail-first proof.`,
+        ]),
     "Your turn ends only with that report.",
     "",
     "## Brief",
@@ -422,7 +444,10 @@ const taskPrompt = (
 const bullets = (tests: readonly TestProof[]) =>
   tests.length === 0
     ? ["(the worker listed no tests)"]
-    : tests.map((test) => `- ${test.name}: proof ${test.proof}`);
+    : tests.map(
+        (test) =>
+          `- ${test.name}${test.regression ? " (regression)" : ""}${test.proof ? `: proof ${test.proof}` : ""}`,
+      );
 
 const REVISE_ONLY = [
   "Answer revise only for a finding that is a bug, a missing or wrong test, a regression, or a break of the brief.",
@@ -441,6 +466,7 @@ const reviewPrompt = (
   turnId: string,
   paths: { brief: string; diff: string },
   tests: readonly TestProof[],
+  bugFix: boolean,
   earlier?: { review: StageReport; fix: StageReport },
   fixPass?: FixPass,
   taskReport?: string,
@@ -455,9 +481,17 @@ const reviewPrompt = (
     "",
     `The brief is the workspace artifact ${paths.brief}.`,
     `The diff is the workspace artifact ${paths.diff}: the commits since the base, then the uncommitted and untracked files. A note marks any file whose diff is cut short; read that file.`,
-    "The worker listed these new tests, each with the artifact that shows it can fail:",
+    bugFix
+      ? "This run fixes an observed bug."
+      : "This run is not a bug fix; its tests need no fail-first proof.",
+    "The worker listed these new tests:",
     ...bullets(tests),
-    "Open each proof and check that it shows the test failing for the right reason. Check that every test the change adds is in this list; a test that is not listed is a finding.",
+    ...(bugFix
+      ? [
+          "Open the proof of each regression test and check that it shows the test failing for the right reason. A bug fix with no regression test, or a regression test without a proof, is a blocking finding.",
+        ]
+      : []),
+    "Check that every test the change adds is in this list; a test that is not listed is a finding.",
     "Check that each test the brief suggests is there, or that the worker's report says why it is not.",
     ...(taskReport ? [`The worker's report: ${taskReport}`] : []),
     ...(stage.role === "adversarial-reviewer"
@@ -516,6 +550,7 @@ const fixPrompt = (
   turnId: string,
   last: boolean,
   gated: boolean,
+  bugFix: boolean,
 ) => {
   const named = reviews.length + reds.length > 1;
   return [
@@ -544,7 +579,9 @@ const fixPrompt = (
       ...(red.logPath ? [`Log: ${red.logPath}`] : []),
       "",
     ]),
-    "Fix what the findings ask for. Prove each new test can fail, as before: a failing run before the code exists, or one with the code it covers broken on purpose and then restored. Keep that run as a workspace artifact.",
+    bugFix
+      ? "Fix what the findings ask for. This run fixes an observed bug: prove each new regression test can fail, as before: a failing run before the fix, or one with the fix reverted on purpose and then restored. Keep that run as a workspace artifact."
+      : "Fix what the findings ask for.",
     gated
       ? last
         ? "This is the last fix: no review follows it. The gates run once more after it."
@@ -552,7 +589,9 @@ const fixPrompt = (
       : last
         ? "This is the last fix: no review follows it."
         : "A fresh reviewer checks the result next.",
-    `When you are done, call report with turn ${turnId}, a short summary, and tests: one entry for each test you added in this turn.`,
+    bugFix
+      ? `When you are done, call report with turn ${turnId}, a short summary, and tests: one entry for each test you added in this turn, and for a regression test regression: true and the artifact path of its proof.`
+      : `When you are done, call report with turn ${turnId}, a short summary, and tests: one entry for each test you added in this turn.`,
     "Your turn ends only with that report.",
   ].join("\n");
 };
@@ -1162,7 +1201,16 @@ export const pipelinesModule: ServerModule = {
         );
         agents.deliver(
           agentId,
-          note + taskPrompt(stage, run.pipeline_id, turnId, briefPath, run.brief, reused),
+          note +
+            taskPrompt(
+              stage,
+              run.pipeline_id,
+              turnId,
+              briefPath,
+              run.brief,
+              reused,
+              run.bug_fix === 1,
+            ),
         );
       };
       const giveFresh = (model: string | undefined): StepOutcome<StageCheckpoint> => ({
@@ -1292,7 +1340,10 @@ export const pipelinesModule: ServerModule = {
         { fixFor: members.map((index) => stageOf(run, index).name), attempts: fresh?.attempts },
       );
       const gated = gateMembers(run, groupOf(run, groupStart)).length > 0;
-      agents.deliver(worker, (fresh?.note ?? "") + fixPrompt(reviews, reds, turnId, last, gated));
+      agents.deliver(
+        worker,
+        (fresh?.note ?? "") + fixPrompt(reviews, reds, turnId, last, gated, run.bug_fix === 1),
+      );
     };
 
     /** The workspace's change operations (none when its project has no version control that shows them). */
@@ -1428,10 +1479,22 @@ export const pipelinesModule: ServerModule = {
         for (const index of gates) {
           const stage = stageOf(run, index);
           opened.places[stage.name] = { gate: 0, attempt: 0 };
-          // ADR 0016: the manifest grows with each fix report, so each gate round checks it (ADR 0178 rule 14).
-          if (stage.fail_first !== "artifact") continue;
-          for (const test of JSON.parse(run.tests) as TestProof[]) {
-            if (await hasProof(run, test)) continue;
+          // ADR 0206: only a bug-fix run's regression tests need proofs. The manifest grows with each fix report, so
+          // each gate round checks it (ADR 0178 rule 14).
+          if (stage.fail_first !== "artifact" || run.bug_fix !== 1) continue;
+          const regressions = (JSON.parse(run.tests) as TestProof[]).filter(
+            (test) => test.regression,
+          );
+          if (regressions.length === 0) {
+            reds.push({
+              round,
+              stage: stage.name,
+              message: "bug fix run lists no regression test",
+            });
+            continue;
+          }
+          for (const test of regressions) {
+            if (test.proof !== undefined && (await hasProof(run, test.proof))) continue;
             reds.push({
               round,
               stage: stage.name,
@@ -1527,7 +1590,17 @@ export const pipelinesModule: ServerModule = {
         starts.push({
           member,
           prompt: (turnId) =>
-            reviewPrompt(stage, round, turnId, paths, tests, earlier, fixPass, taskReport),
+            reviewPrompt(
+              stage,
+              round,
+              turnId,
+              paths,
+              tests,
+              run.bug_fix === 1,
+              earlier,
+              fixPass,
+              taskReport,
+            ),
         });
       }
       return {
@@ -1580,12 +1653,9 @@ export const pipelinesModule: ServerModule = {
     };
 
     /** A proof is a non-empty workspace artifact. A path the artifacts module refuses is as missing as an absent file. */
-    const hasProof = async (run: RunRow, test: TestProof): Promise<boolean> => {
+    const hasProof = async (run: RunRow, proof: string): Promise<boolean> => {
       try {
-        const { bytes } = await artifacts.read(
-          { scope: "workspace", id: run.workspace_id },
-          test.proof,
-        );
+        const { bytes } = await artifacts.read({ scope: "workspace", id: run.workspace_id }, proof);
         return bytes.length > 0;
       } catch (error) {
         if (error instanceof ApiError && ["file_not_found", "bad_path"].includes(error.code)) {
@@ -2233,6 +2303,13 @@ export const pipelinesModule: ServerModule = {
           throw new ApiError(400, "bad_report", "A reviewer report needs a verdict");
         if (row.role !== "worker" && request.tests !== undefined)
           throw new ApiError(400, "bad_report", "A reviewer report has no tests");
+        const unproven = request.tests?.find((test) => test.regression && test.proof === undefined);
+        if (unproven)
+          throw new ApiError(
+            400,
+            "bad_report",
+            `A regression test needs a proof: ${unproven.name}`,
+          );
         const reportedAt = host.now();
         host.store.run(
           "UPDATE pipelines_turns SET report = ?, reported_at = ?, routing = ?, model = ? WHERE id = ?",
@@ -2497,14 +2574,29 @@ export const pipelinesModule: ServerModule = {
       }
       if (request.workerModel !== undefined)
         await requireModel(request.workerModel, request.askingAgentId);
+      // A redo keeps the tests of an earlier run of this workspace, so its gate still sees the regression tests and
+      // their proofs the lane already listed (ADR 0206).
+      let seedTests = "[]";
+      if (request.testsFrom !== undefined) {
+        const source = loadRun(request.testsFrom);
+        if (source?.workspace_id !== workspace.id) {
+          throw new ApiError(
+            404,
+            "run_not_found",
+            `No pipeline run ${request.testsFrom} in this workspace`,
+          );
+        }
+        seedTests = source.tests;
+      }
       const askingAgentId = request.askingAgentId ?? (await agents.activeWorker(workspace.id)).id;
       const runId = host.store.transaction(() => {
         requireNoActiveRun(workspace.id);
         const id = host.newId();
         host.store.run(
           `INSERT INTO pipelines_runs (id, workspace_id, pipeline_id, source, path, hash, stages, brief,
-             asking_agent_id, worker_model, previous_run_id, fix_base, name, state, stage_index, tests, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', 0, '[]', ?)`,
+             asking_agent_id, worker_model, previous_run_id, fix_base, name, bug_fix, state, stage_index, tests,
+             created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', 0, ?, ?)`,
           id,
           workspace.id,
           entry.id,
@@ -2518,6 +2610,8 @@ export const pipelinesModule: ServerModule = {
           request.previousRunId ?? null,
           fixBase,
           request.name ?? null,
+          request.bugFix ? 1 : 0,
+          seedTests,
           host.now(),
         );
         host.jobs.start(STAGE_JOB, { runId: id, stageIndex: 0 }, { key: workspace.id });

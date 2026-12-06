@@ -74,7 +74,7 @@ section, update this map in the same change.
   Accepted.
 - [0015](decisions/0015-review-rounds.md): Fixed review limits plus an early-stop Jev check. Accepted.
 - [0016](decisions/0016-fail-first-proof.md): Fail-first proof is a recorded artifact the reviewer checks.
-  Accepted; changed by 0199.
+  Accepted; changed by 0199 and 0206.
 - [0017](decisions/0017-integration-branch.md): One integration branch per run. Accepted.
 - [0018](decisions/0018-worktree-copy-list.md): Gitignored files reach new worktrees through a declared copy list.
   Accepted.
@@ -225,7 +225,7 @@ section, update this map in the same change.
 - [0198](decisions/0198-retry-continues-the-same-stage-agent.md): Retry continues the same stage agent; Fresh agent
   replaces it. Accepted; changed in part by 0201.
 - [0199](decisions/0199-proof-by-breaking-the-code.md): A test's proof may come from code broken on purpose; the
-  brief suggests the tests. Accepted.
+  brief suggests the tests. Accepted; changed by 0206.
 - [0200](decisions/0200-questions-link-to-artifacts.md): Questions link to artifacts; a Read button opens the file
   over the page. Accepted.
 - [0201](decisions/0201-nudge-once-on-a-model-server-error.md): Nudge a stage agent once on a model server error,
@@ -238,6 +238,8 @@ section, update this map in the same change.
   service to the desktop. Accepted.
 - [0205](decisions/0205-provider-apply-and-rollback.md): pi-spore probes a manifest's provider, applies it to Pi
   after one yes, routes to it after a second. Accepted.
+- [0206](decisions/0206-fail-first-proof-only-for-bug-fixes.md): A fail-first proof is needed only for the
+  regression test of a bug fix. Accepted.
 
 ## Hermes operator docs
 

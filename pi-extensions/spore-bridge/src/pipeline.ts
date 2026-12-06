@@ -80,6 +80,12 @@ export function registerPipelineTools(pi: ExtensionAPI, client: BridgeClient, en
           description: "Short name of this slice, such as 'push_line tool'",
         }),
       ),
+      bugFix: Type.Optional(
+        Type.Boolean({
+          description:
+            "true when this slice fixes a bug someone observed: the card has the bug label, the user reported it, or a reviewer, a gate, or a live test found it. Its regression tests then need a fail-first proof. Default false",
+        }),
+      ),
     }),
     async execute(toolCallId, params, signal) {
       const { run } = await client.call(PipelineRunAnswer, "pipelines", {

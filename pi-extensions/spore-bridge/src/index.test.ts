@@ -739,13 +739,19 @@ describe("spore-bridge", () => {
     );
   });
 
-  // ADR 0199: a proof is a failing run for the right reason, made before the code or with it broken on purpose.
-  it("tells the implement worker to prove each test can fail, before the code or with it broken", () => {
+  // ADR 0199, ADR 0206: only a bug fix's regression test needs a proof, made before the fix or with it reverted.
+  it("tells the implement worker to list every test, and to prove only a bug fix's regression tests", () => {
     const oneLine = (rules: string) => rules.replace(/\s+/g, " ");
     expect(oneLine(STAGE_WORKER_RULES)).toContain(
-      "show that it can fail for the right reason. Run it before the code exists, or, after the code works, break the code the test covers on purpose (for example, revert one line), run the test, see it fail, and restore the code",
+      "List every new test in the `tests` of every `report`.",
     );
-    expect(oneLine(STAGE_WORKER_RULES)).toContain("the `tests` of every `report`");
+    expect(oneLine(STAGE_WORKER_RULES)).toContain(
+      "Fail-first proof, only on a bug-fix run (the prompt says so): at least one new test reproduces the observed bug. Mark it `regression: true` and show it can fail for the right reason: run it before the fix, or revert the fix on purpose, see it fail, and restore it.",
+    );
+    expect(oneLine(STAGE_WORKER_RULES)).toContain("Other tests need no proof (ADR 0206).");
+    expect(oneLine(STAGE_WORKER_RULES)).toContain(
+      "the fail-first proof of a regression test is the only narrow run",
+    );
     expect(oneLine(STAGE_WORKER_RULES)).toContain(
       "Write the tests the brief suggests, or better ones. When you change one, say why in the report.",
     );
@@ -761,8 +767,14 @@ describe("spore-bridge", () => {
     expect(oneLine(STAGE_REVIEWER_RULES)).toContain(
       "A behavior the change adds with no test is a blocking finding",
     );
-    expect(oneLine(STAGE_REVIEWER_RULES)).toContain(
+    expect(oneLine(STAGE_REVIEWER_RULES)).not.toContain(
       "A new test without a proof is a blocking finding",
+    );
+    expect(oneLine(STAGE_REVIEWER_RULES)).toContain(
+      "Proofs matter only on a bug-fix run (the prompt says so), and only for its regression tests",
+    );
+    expect(oneLine(STAGE_REVIEWER_RULES)).toContain(
+      "On a bug-fix run, no regression test, or a regression test without a proof, is a blocking finding. Other tests need no proof",
     );
   });
 
@@ -779,11 +791,23 @@ describe("spore-bridge", () => {
       "Missing tests go back as a new pipeline run whose brief names the exact tests to add",
     );
     expect(oneLine(RULES)).toContain("You may write failing tests first");
-    expect(oneLine(RULES)).toContain("Prove each new test can fail");
+    expect(oneLine(RULES)).toContain("On a bug fix, prove each regression test can fail.");
+    expect(oneLine(RULES)).not.toContain("Prove each new test can fail");
+    expect(oneLine(RULES)).toContain(
+      "Pass `bugFix: true` to start_pipeline when the slice fixes a bug someone observed: the card has the `bug` label, the user reported it in the chat or from a playtest, or a reviewer, a gate, or a live test found it. Say so in the brief (ADR 0206).",
+    );
     expect(oneLine(COORDINATOR_RULES)).toContain(briefItem);
     expect(oneLine(COORDINATOR_RULES)).toContain("read its diff artifact, then check its tests");
     expect(oneLine(COORDINATOR_RULES)).toContain(
       "Missing tests go back with revise_lane, and its brief names the exact tests to add",
+    );
+  });
+
+  // ADR 0206: the coordinator marks a lane that fixes an observed bug, so its proofs get checked.
+  it("tells the coordinator which lanes are bug fixes and how to say so", () => {
+    const oneLine = (rules: string) => rules.replace(/\s+/g, " ");
+    expect(oneLine(COORDINATOR_RULES)).toContain(
+      "A lane that fixes an observed bug is a bug fix: its card has the `bug` label, the user reported the bug, or a reviewer, a gate, or a live test found it. pi-spore sets `bugFix` from a `bug` card; pass `bugFix: true` to start_lane for any other observed bug and say so in the lane brief. On a bug fix, the brief asks for a regression test that reproduces the bug (ADR 0206).",
     );
   });
 
@@ -913,16 +937,40 @@ describe("spore-bridge report tool", () => {
     },
   );
 
-  // ADR 0199: a proof is a failing run for the right reason, not always a run before the code.
-  it("describes a proof as a run that shows the test can fail", () => {
+  // ADR 0199, ADR 0206: a proof is a failing run for the right reason, needed for a bug fix's regression test only.
+  it("describes a proof as a run that shows a regression test can fail", () => {
     vi.stubEnv("PI_SPORE_STAGE_ROLE", "worker");
     const tool = fakePi().tool("report");
 
-    expect(JSON.stringify(tool.parameters ?? {})).toContain("with the code broken on purpose");
+    expect(JSON.stringify(tool.parameters ?? {})).toContain("with the fix reverted on purpose");
+    expect(JSON.stringify(tool.parameters ?? {})).toContain("Required for a regression test");
     expect(JSON.stringify(tool.parameters ?? {})).not.toContain("failing before the code");
     expect((tool.promptGuidelines ?? []).join(" ")).toContain(
-      "each with the artifact path of a run that shows it can fail",
+      "Worker: list every new test in tests. On a bug-fix run, mark each test that reproduces the bug regression: true, with the artifact path of a run that shows it can fail.",
     );
+  });
+
+  // ADR 0206: a test needs no proof, and any test may carry one.
+  it("takes a test with no proof, a regression test, and a proof on any test", () => {
+    vi.stubEnv("PI_SPORE_STAGE_ROLE", "worker");
+    const parameters = {
+      name: "report",
+      parameters: fakePi().tool("report").parameters,
+    } as unknown as PiTool;
+    const reportWith = (tests: unknown) =>
+      validateToolArguments(parameters, {
+        type: "toolCall",
+        id: "t1",
+        name: "report",
+        arguments: { turn: "t1", summary: "Done", tests },
+      } as unknown as ToolCall);
+
+    expect(() => reportWith([{ name: "adds" }])).not.toThrow();
+    expect(() => reportWith([{ name: "adds", proof: "proofs/adds.md" }])).not.toThrow();
+    expect(() =>
+      reportWith([{ name: "repro", regression: true, proof: "proofs/repro.md" }]),
+    ).not.toThrow();
+    expect(() => reportWith([{ name: "adds", proof: "" }])).toThrow();
   });
 
   it("sends a worker report with the receipt, no earlyStop, and ends the turn", async () => {
@@ -1223,6 +1271,33 @@ describe("spore-bridge run tools", () => {
     expect(result.terminate).toBeUndefined();
   });
 
+  // ADR 0206: the coordinator marks a lane that fixes an observed bug; a `bug` card does it on its own.
+  it("has a bugFix parameter on start_lane and sends it in the body", async () => {
+    vi.stubEnv("PI_SPORE_RUN_ROLE", "coordinator");
+    vi.stubEnv("PI_SPORE_RUN_ID", "U1");
+    reply("POST /api/bridge/lanes", {
+      status: 201,
+      body: { lane: { id: "l1", name: "api", state: "waiting" } },
+    });
+    const pi = fakePi();
+    const bugFix = (
+      pi.tool("start_lane").parameters as unknown as {
+        properties: Record<string, { type: string; description: string }>;
+      }
+    ).properties.bugFix;
+
+    expect(bugFix?.type).toBe("boolean");
+    expect(bugFix?.description).toContain("Default: true when the lane's card has the bug label");
+
+    await pi
+      .tool("start_lane")
+      .execute("t1", { name: "api", brief: "briefs/api.md", wave: 1, bugFix: true });
+
+    expect(seen.map((entry) => [entry.path, entry.receipt, entry.body])).toEqual([
+      ["/api/bridge/lanes", "t1", { name: "api", brief: "briefs/api.md", wave: 1, bugFix: true }],
+    ]);
+  });
+
   it("posts open_run_pr to coordinator/pr with the receipt and ends the turn", async () => {
     vi.stubEnv("PI_SPORE_RUN_ROLE", "coordinator");
     vi.stubEnv("PI_SPORE_RUN_ID", "U1");
@@ -1402,6 +1477,26 @@ describe("spore-bridge run tools", () => {
     without({ PI_SPORE_CHAT_KIND: "side" });
     without({ PI_SPORE_CHAT_KIND: "planner" });
     without({ PI_SPORE_CHAT_KIND: "stage", PI_SPORE_STAGE_ROLE: "worker" });
+  });
+
+  // ADR 0206: the chat marks a slice that fixes an observed bug.
+  it("has a bugFix parameter on start_pipeline and sends it in the body", async () => {
+    reply("POST /api/bridge/pipelines", {
+      status: 201,
+      body: { run: { id: "pr1", pipelineId: "default", state: "running" } },
+    });
+    const pi = fakePi();
+    const bugFix = (
+      pi.tool("start_pipeline").parameters as unknown as {
+        properties: Record<string, { type: string; description: string }>;
+      }
+    ).properties.bugFix;
+
+    expect(bugFix?.type).toBe("boolean");
+    expect(bugFix?.description).toContain("the card has the bug label");
+    await pi.tool("start_pipeline").execute("t1", { brief: "briefs/a.md", bugFix: true });
+
+    expect(seen.map((entry) => entry.body)).toEqual([{ brief: "briefs/a.md", bugFix: true }]);
   });
 
   it("posts start_pipeline with the tool call id as receipt and ends the turn", async () => {

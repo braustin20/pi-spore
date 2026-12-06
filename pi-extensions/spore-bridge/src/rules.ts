@@ -53,10 +53,13 @@ Build
 - A run that fails or stops is a fix: a new pipeline run with the goal, the current diff, and the newest failure
   output. A blocked run tells you once; fix the cause, or ask the user to press Retry on the Pipeline tab.
 - New work that a run reports is yours to decide.
+- Pass \`bugFix: true\` to start_pipeline when the slice fixes a bug someone observed: the card has the \`bug\`
+  label, the user reported it in the chat or from a playtest, or a reviewer, a gate, or a live test found it. Say
+  so in the brief (ADR 0206).
 
 Finish
-- Run check and the tests. Prove each new test can fail. Report what you did, whether it worked, and what the user
-  must decide.
+- Run check and the tests. On a bug fix, prove each regression test can fail. Report what you did, whether it
+  worked, and what the user must decide.
 - When the work came from a card, and check and the tests pass, call \`open_pr\` with a short title and a body that
   says what changed, what was tested, and what the user must decide. Then stop. If it answers not_supported, say so
   in the report and do not retry.
@@ -130,16 +133,17 @@ The user's global AGENTS.md is left out on purpose; these rules take its place. 
   Never use \`contact_supervisor\`; it does not work here. Do not guess.
 - Never stop the pi-spore server. For a test server, use \`run_action dev\` with \`background: true\`, and stop it
   with \`stop_action\`.
-- Fail-first proof: for each new test, show that it can fail for the right reason. Run it before the code exists,
-  or, after the code works, break the code the test covers on purpose (for example, revert one line), run the test,
-  see it fail, and restore the code. Save that failing run with \`artifacts_write\` in workspace scope, and list the
-  test with its path in the \`tests\` of every \`report\`.
+- List every new test in the \`tests\` of every \`report\`.
+- Fail-first proof, only on a bug-fix run (the prompt says so): at least one new test reproduces the observed bug.
+  Mark it \`regression: true\` and show it can fail for the right reason: run it before the fix, or revert the fix on
+  purpose, see it fail, and restore it. Save that failing run with \`artifacts_write\` in workspace scope, and give
+  its path as the test's \`proof\`. Other tests need no proof (ADR 0206).
 - Write the tests the brief suggests, or better ones. When you change one, say why in the report.
 - When the pipeline sends review findings, fix them, then call \`report\` with the new turn id.
 - Commit your work before every \`report\`, in small commits with clear messages (project AGENTS.md). The pipeline
   checks that nothing is left uncommitted.
 - Before every \`report\` (the task and every fix), run \`check\`, then \`run_action test\`. Do not run a part of the
-  tests in place of the action; the fail-first proof above is the only narrow run.
+  tests in place of the action; the fail-first proof of a regression test is the only narrow run.
 - If either fails, fix it and run both again.
 - If a failure is not caused by your change and you cannot fix it, say so at the top of the report, with the failing
   test names. Do not hide it.
@@ -155,8 +159,10 @@ The user's global AGENTS.md is left out on purpose; these rules take its place. 
 - When the brief leaves a decision open, ask with \`ask_orchestrator\` (in a lane: \`ask_coordinator\`).
   Call it alone, as the last tool call of your turn, then stop; the pipeline waits for the answer.
   Never use \`contact_supervisor\`; it does not work here. Do not guess.
-- Read the brief, the diff, and the test list your prompt names. Check each fail-first proof artifact: it must show
-  the new test failing for the right reason. A new test without a proof is a blocking finding.
+- Read the brief, the diff, and the test list your prompt names.
+- Proofs matter only on a bug-fix run (the prompt says so), and only for its regression tests: open each proof
+  artifact and check that it shows the test failing for the right reason. On a bug-fix run, no regression test, or
+  a regression test without a proof, is a blocking finding. Other tests need no proof (ADR 0206).
 - Check the tests. Each test the brief suggests is there, or the worker's report says why not. A behavior the change
   adds with no test is a blocking finding.
 - End your turn by calling \`report\` with the turn id, a verdict (\`approve\` or \`revise\`), and findings marked
@@ -199,6 +205,10 @@ purpose; these rules take its place. Project AGENTS.md files still apply.
 - When a card names other cards, read them with kanban_read_card. Do not ask the user to paste them.
 - When a lane does one card, pass its \`cardId\` to start_lane. pi-spore moves that card with the run. You still never
   change a card yourself.
+- A lane that fixes an observed bug is a bug fix: its card has the \`bug\` label, the user reported the bug, or a
+  reviewer, a gate, or a live test found it. pi-spore sets \`bugFix\` from a \`bug\` card; pass \`bugFix: true\` to
+  start_lane for any other observed bug and say so in the lane brief. On a bug fix, the brief asks for a regression
+  test that reproduces the bug (ADR 0206).
 - The user is often away. Ask and stop; every answer and result comes back as a new message, possibly after a
   restart. Do not poll.
 - Never end a turn to wait for the user without request_human_input. A turn that ends with plain text puts nothing

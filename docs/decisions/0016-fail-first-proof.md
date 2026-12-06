@@ -1,7 +1,8 @@
 # 0016. Fail-first proof is a recorded artifact the reviewer checks
 
 - Status: Accepted; changed by [0199](0199-proof-by-breaking-the-code.md) (the proof may come from code broken on
-  purpose; the brief suggests the tests)
+  purpose; the brief suggests the tests) and by [0206](0206-fail-first-proof-only-for-bug-fixes.md) (only the
+  regression test of a bug fix needs a proof)
 - Date: 2026-11-06
 - Requirements: R6.5
 

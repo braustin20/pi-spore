@@ -433,6 +433,7 @@ export const bridgeModule: ServerModule = {
         brief,
         askingAgentId: caller.agentId,
         ...(request.name === undefined ? {} : { name: request.name }),
+        ...(request.bugFix === undefined ? {} : { bugFix: request.bugFix }),
       });
       return c.json({ run }, 201);
     });

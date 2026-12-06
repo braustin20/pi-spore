@@ -1564,7 +1564,11 @@ describe("pi-spore pipeline", () => {
       report: {
         turn: "T1",
         summary: "Built it",
-        tests: [{ name: "adds", proof: "proofs/adds.txt" }],
+        tests: [
+          { name: "adds", proof: "proofs/adds.txt" },
+          { name: "repro", regression: true, proof: "proofs/repro.txt" },
+          { name: "plain" },
+        ],
       },
       createdAt: 1,
     },
@@ -1712,6 +1716,9 @@ describe("pi-spore pipeline", () => {
     expect(text).toContain("Stage review  (current)");
     expect(text).toContain("task round 1  worker  chat A1  reported");
     expect(text).toContain("test: adds  proof proofs/adds.txt");
+    // ADR 0206: a regression test is marked, and a test without a proof shows none.
+    expect(text).toContain("test: repro  regression  proof proofs/repro.txt");
+    expect(text).toMatch(/test: plain\n/);
     expect(text).toContain("review round 1  reviewer  chat A2  revise");
     expect(text.indexOf("blocking: Crash on empty input (src/a.ts:12)")).toBeLessThan(
       text.indexOf("minor: Naming"),

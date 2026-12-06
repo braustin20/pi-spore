@@ -13,6 +13,8 @@ export interface StartRunRequest {
   brief: string;
   /** The slice's name, a label only. */
   name?: string;
+  /** The slice fixes an observed bug: its regression tests need fail-first proofs (ADR 0206). Default false. */
+  bugFix?: boolean;
   /** The agent that asked for the run and gets its approvals. Defaults to the workspace's active worker chat. */
   askingAgentId?: string;
   /** `provider/id`. The model of the worker stage (stage 0) for this run only, instead of the stage's own. */
@@ -22,6 +24,11 @@ export interface StartRunRequest {
    * it and reuses that run's worker agent; other pipelines refuse it.
    */
   previousRunId?: string;
+  /**
+   * A run of the same workspace whose test manifest this run starts with, so a redo keeps the earlier tests and their
+   * proofs (ADR 0206). A missing run, or one of another workspace, is 404 `run_not_found`.
+   */
+  testsFrom?: string;
 }
 
 export interface Pipelines {

@@ -85,10 +85,8 @@ The script is not a test. It is not part of `npm test` or the pipeline gates.
   - an injected clock;
   - an in-memory or temp-file SQLite store.
   Real `git` in a temp directory is allowed.
-- Prove each new test can fail: break the code it covers, see the test fail, then restore. Say so in the handoff or
-  PR description.
 - Test behavior through public interfaces, not private helpers.
-- A bug fix comes with a test that fails without the fix.
+- A bug fix comes with a test that fails without the fix; save that proof. Other tests need no proof (ADR 0206).
 
 ## Commit rules
 
