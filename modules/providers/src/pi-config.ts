@@ -9,6 +9,7 @@ import {
   type Edit,
   type FormattingOptions,
   type JSONPath,
+  type ModificationOptions,
   modify,
   type Node,
   type ParseError,
@@ -101,14 +102,28 @@ function rootOf(file: ConfigFile, text: string): Node {
 const childOf = (node: Node | undefined, key: string): Node | undefined =>
   node?.children?.find((property) => property.children?.[0]?.value === key)?.children?.[1];
 
+/** One entry of a provider's `models` list. */
+type PiModel = PiProviderEntry["models"][number];
+
+/** The provider entry a model can only be appended to. */
+const notAddable = (file: ConfigFile, provider: string): ApiError =>
+  new ApiError(
+    422,
+    "provider_config_invalid",
+    `"providers.${provider}" in ${file.path} is not an object with a "models" array: fix it and propose again`,
+  );
+
 /**
- * Refuses a provider name `models.json` already has, so this flow never changes or removes another provider
- * (ADR 0205, decision 3). A `providers` value that is not an object is refused too.
+ * Whether `providers.<id>` is already in the file, which decides whether a proposal adds a provider or a model to it.
+ * A file that has the name can only gain a model, so an entry nothing can be appended to, a `baseUrl` or `api` other
+ * than the manifest's, and a model id the entry already has are each refused. A `providers` value that is not an
+ * object is refused too. Every message names the field it conflicts on and never quotes the file, so nothing read
+ * out of it, such as a key, comes back.
  */
-export function refuseExisting(file: ConfigFile, provider: string): void {
-  if (file.bytes === null) return;
+export function existingProvider(file: ConfigFile, manifest: ProviderManifest): boolean {
+  if (file.bytes === null) return false;
   const providers = childOf(rootOf(file, file.bytes.toString("utf8")), "providers");
-  if (providers === undefined) return;
+  if (providers === undefined) return false;
   if (providers.type !== "object") {
     throw new ApiError(
       422,
@@ -116,13 +131,32 @@ export function refuseExisting(file: ConfigFile, provider: string): void {
       `"providers" in ${file.path} is not an object: fix it and propose again`,
     );
   }
-  if (childOf(providers, provider) !== undefined) {
+  const entry = childOf(providers, manifest.id);
+  if (entry === undefined) return false;
+  const models = childOf(entry, "models");
+  if (entry.type !== "object" || models?.type !== "array") {
+    throw notAddable(file, manifest.id);
+  }
+  for (const [field, wanted] of [
+    ["baseUrl", manifest.endpoint],
+    ["api", manifest.api],
+  ] as const) {
+    if (childOf(entry, field)?.value !== wanted) {
+      throw new ApiError(
+        409,
+        "provider_mismatch",
+        `The "${field}" of provider "${manifest.id}" in ${file.path} is not the manifest's: fix one of them and propose again`,
+      );
+    }
+  }
+  if (models.children?.some((model) => childOf(model, "id")?.value === manifest.model)) {
     throw new ApiError(
       409,
-      "provider_exists",
-      `Pi already has a provider "${provider}" in ${file.path}; pi-spore does not change it`,
+      "provider_model_exists",
+      `Provider "${manifest.id}" in ${file.path} already has a model "${manifest.model}", so there is nothing to add`,
     );
   }
+  return true;
 }
 
 /**
@@ -165,18 +199,26 @@ function isInsertOnly(before: string, after: string): boolean {
  * The old text with `value` at `path` and every other byte kept (ADR 0205, decision 5). No file is rewritten from a
  * parsed copy: a user's own layout, comments, and unrelated keys stay as they are.
  */
-export function insertValue(before: string, path: JSONPath, value: unknown): string {
+export function insertValue(
+  before: string,
+  path: JSONPath,
+  value: unknown,
+  options: ModificationOptions = {},
+): string {
   const formattingOptions: FormattingOptions = {
     insertSpaces: true,
     tabSize: 2,
     eol: before.includes("\r\n") ? "\r\n" : "\n",
   };
-  const formatted = applyEdits(before, modify(before, path, value, { formattingOptions }));
+  const formatted = applyEdits(
+    before,
+    modify(before, path, value, { formattingOptions, ...options }),
+  );
   // jsonc-parser formats the whole line it inserts on. On a file laid out some other way that line would change, so
   // then the insert goes in unformatted: valid JSON, and the user's bytes stay.
   return isInsertOnly(before, formatted)
     ? formatted
-    : applyEdits(before, modify(before, path, value, {}));
+    : applyEdits(before, modify(before, path, value, options));
 }
 
 /**
@@ -189,6 +231,36 @@ export function insertProvider(file: ConfigFile, provider: string, entry: PiProv
   const before = file.bytes.toString("utf8");
   rootOf(file, before);
   return insertValue(before, ["providers", provider], entry);
+}
+
+/**
+ * The new `models.json` text: the old text with `model` appended to `providers.<name>.models`, and every other byte
+ * kept. `existingProvider` is what said the provider is there and can take one.
+ */
+export function insertModel(file: ConfigFile, provider: string, model: PiModel): string {
+  const before = file.bytes === null ? "" : file.bytes.toString("utf8");
+  const models = childOf(childOf(childOf(rootOf(file, before), "providers"), provider), "models");
+  if (models?.type !== "array") throw notAddable(file, provider);
+  // The index past the last model, so the new object is inserted and none of the old ones is written over.
+  return insertValue(
+    before,
+    ["providers", provider, "models", models.children?.length ?? 0],
+    model,
+    { isArrayInsertion: true },
+  );
+}
+
+/** The one model of a change's entry, which is what an add-model apply appends. */
+export function modelOf(entry: PiProviderEntry): PiModel {
+  const [model] = entry.models;
+  if (model === undefined) {
+    throw new ApiError(
+      422,
+      "approval_subject_changed",
+      "This change holds no model to add: decline it and propose again",
+    );
+  }
+  return model;
 }
 
 /** Every `apiKey` value and every value of a `headers` object reads `<redacted>`. */

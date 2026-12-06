@@ -826,7 +826,7 @@ describe("provider apply rollback (FAKE pi)", () => {
 
     expect(apply.state).toBe("rolled_back");
     expect(apply.rolledBackAt).toEqual(expect.any(Number));
-    expect(apply.message).toContain(`Rolled back provider ${PROVIDER}`);
+    expect(apply.message).toContain(`Rolled back ${Routed}`);
     expect(apply.message).toContain(modelsPath);
     expect(apply.message).toContain(settingsPath);
     expect(readFileSync(modelsPath).equals(modelsBefore)).toBe(true);
@@ -909,7 +909,7 @@ describe("provider apply rollback (FAKE pi)", () => {
     expect(rolled.apply.state).toBe("rolled_back");
     expect(rolled.apply.rolledBackAt).toBeDefined();
     expect(readFileSync(modelsPath).equals(modelsBefore)).toBe(true);
-    expect(rolled.apply.message).toContain(`Rolled back provider ${PROVIDER}`);
+    expect(rolled.apply.message).toContain(`Rolled back ${Routed}`);
     expect(rolled.apply.message).toContain("is back to its bytes before the apply");
   });
 

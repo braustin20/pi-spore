@@ -56,6 +56,40 @@ const PROVIDER = "strata-v1";
 const MODEL = "test-model";
 const MANIFEST = "providers/strata-v1.json";
 
+/** The model the file already has, laid out as jsonc-parser leaves a list it inserts into. */
+const OTHER_MODEL = `        {
+          "id": "other-model",
+          "name": "other-model",
+          "contextWindow": 1000,
+          "maxTokens": 100
+        }`;
+
+/**
+ * models.json that already holds the manifest's provider, with a literal key, a header, and one other model. The
+ * key is the line after the `models` list, so it falls in the diff's context lines next to an insert.
+ */
+function sameProvider(
+  overrides: { endpoint?: string; api?: string; models?: string } = {},
+): string {
+  return `{
+  "providers": {
+    "${PROVIDER}": {
+      "baseUrl": "${overrides.endpoint ?? `${fake.url}/v1`}",
+      "api": "${overrides.api ?? "openai-completions"}",
+      "compat": { "supportsStore": false },
+      "headers": {
+        "x-secret": "${OTHER_HEADER}"
+      },
+      "models": [
+${overrides.models ?? OTHER_MODEL}
+      ],
+      "apiKey": "${OTHER_KEY}"
+    }
+  }
+}
+`;
+}
+
 let scratch: string;
 let agentDir: string;
 let modelsPath: string;
@@ -354,16 +388,93 @@ describe("provider proposal (FAKE model server)", () => {
     expect(await approvalsOf()).toEqual([]);
   });
 
-  it("refuses a provider name models.json already has", async () => {
-    await saveManifest(manifest({ id: "other" }));
+  it("files an add-model approval for a provider Pi already has, and writes nothing", async () => {
+    const before = sameProvider();
+    writeFileSync(modelsPath, before);
 
-    const error = await errorOf(await propose(), 409);
+    const { approval } = await proposed();
 
-    expect(error.code).toBe("provider_exists");
-    expect(error.message).toContain('"other"');
-    expect(await approvalsOf()).toEqual([]);
-    expect(readFileSync(modelsPath, "utf8")).toBe(OTHER_MODELS);
+    expect(approval).toMatchObject({
+      kind: "provider-apply",
+      state: "open",
+      title: `Add model ${MODEL} to existing provider ${PROVIDER} in Pi`,
+    });
+    // The entry is the manifest's own: the file's key, header, compat, and other model never come into it.
+    expect(subjectOf(approval)).toMatchObject({
+      provider: PROVIDER,
+      model: MODEL,
+      existing: true,
+      entry: { apiKey: `!cat '${keyPath()}'` },
+    });
+    expect(readFileSync(modelsPath, "utf8")).toBe(before);
+    expect(existsSync(appliesDir())).toBe(false);
+
+    const { diff } = subjectOf(approval);
+    const added = diff
+      .split("\n")
+      .filter((line) => line.startsWith("+") && !line.startsWith("+++"))
+      .join("\n");
+    expect(added).toContain(`"id": "${MODEL}"`);
+    expect(added).not.toMatch(/baseUrl|apiKey|headers|compat|other-model/);
+    expect(diff).toContain('"apiKey": "<redacted>"');
+    expect(diff).not.toContain(OTHER_KEY);
+    expect(diff).not.toContain(OTHER_HEADER);
   });
+
+  it.each([
+    [
+      "a different endpoint",
+      () => sameProvider({ endpoint: "https://elsewhere.example/v1" }),
+      409,
+      "provider_mismatch",
+      '"baseUrl"',
+    ],
+    [
+      "a different api",
+      () => sameProvider({ api: "anthropic-messages" }),
+      409,
+      "provider_mismatch",
+      '"api"',
+    ],
+    [
+      "that model in its list",
+      () =>
+        sameProvider({
+          models: `${OTHER_MODEL},
+        {
+          "id": "${MODEL}",
+          "name": "${MODEL}",
+          "contextWindow": 1000,
+          "maxTokens": 100
+        }`,
+        }),
+      409,
+      "provider_model_exists",
+      `"${MODEL}"`,
+    ],
+    [
+      "a models value that is not an array",
+      () => `{ "providers": { "${PROVIDER}": { "models": {} } } }\n`,
+      422,
+      "provider_config_invalid",
+      '"models"',
+    ],
+  ])(
+    "refuses a provider that already has %s, and files nothing",
+    async (_name, file, status, code, said) => {
+      const text = file();
+      writeFileSync(modelsPath, text);
+
+      const error = await errorOf(await propose(), status);
+
+      expect(error.code).toBe(code);
+      expect(error.message).toContain(said);
+      expect(error.message).toContain(PROVIDER);
+      expect(error.message).not.toContain(OTHER_KEY);
+      expect(await approvalsOf()).toEqual([]);
+      expect(readFileSync(modelsPath, "utf8")).toBe(text);
+    },
+  );
 
   it("shows a diff that adds the entry and hides every key and header value", async () => {
     const { approval } = await proposed();
@@ -571,6 +682,64 @@ describe("provider apply (FAKE pi)", () => {
     for (const text of texts) expect(text).not.toContain(TEST_KEY);
     // Only the key file holds it.
     expect(readFileSync(keyPath(), "utf8")).toContain(TEST_KEY);
+  });
+
+  it("appends one model to a provider Pi already has, keeps every other byte, and rolls back", async () => {
+    const before = sameProvider();
+    writeFileSync(modelsPath, before);
+    const { approval } = await proposed();
+
+    const { approval: decided } = await approved(approval.id);
+
+    expect(decided.outcome).toBe(
+      `Added model ${MODEL} to provider ${PROVIDER} in Pi: Pi lists ${PROVIDER}/${MODEL}, and a Pi run streamed text and called read`,
+    );
+    const after = readFileSync(modelsPath, "utf8");
+    expectInsertOnly(before, after);
+    const written = JSON.parse(after) as {
+      providers: Record<
+        string,
+        {
+          apiKey: string;
+          headers: Record<string, string>;
+          compat: unknown;
+          models: Record<string, unknown>[];
+        }
+      >;
+    };
+    const entry = written.providers[PROVIDER];
+    expect(entry?.apiKey).toBe(OTHER_KEY);
+    expect(entry?.headers).toEqual({ "x-secret": OTHER_HEADER });
+    expect(entry?.compat).toEqual({ supportsStore: false });
+    expect(entry?.models.map((model) => model.id)).toEqual(["other-model", MODEL]);
+    // The one thing that went in is the manifest's own model, and Pi listed it under the same provider.
+    expect(entry?.models[1]).toEqual(subjectOf(approval).entry.models[0]);
+
+    const [apply] = await applies();
+    const rolled = await json<{ apply: ProviderApply }>(
+      await server.request("POST", `/api/providers/applies/${apply?.id}/rollback`, {}),
+    );
+
+    expect(rolled.apply.state).toBe("rolled_back");
+    expect(rolled.apply.message).toContain(`Rolled back ${PROVIDER}/${MODEL}`);
+    expect(readFileSync(modelsPath, "utf8")).toBe(before);
+  });
+
+  it("with a failed check puts back a provider it was asked to add a model to", async () => {
+    const before = sameProvider();
+    writeFileSync(modelsPath, before);
+    const { approval } = await proposed();
+    vi.stubEnv("FAKE_PI", "no-model");
+
+    const { approval: decided } = await approved(approval.id);
+
+    expect(readFileSync(modelsPath, "utf8")).toBe(before);
+    expect(decided.outcome).toContain(
+      `Did not add model ${MODEL} to provider ${PROVIDER} in Pi: the list-models check failed`,
+    );
+    expect(decided.outcome).toContain(`${modelsPath} is back to its bytes before the apply`);
+    expect(decided.outcome).not.toContain(OTHER_KEY);
+    expect((await applies())[0]?.state).toBe("restored");
   });
 });
 
