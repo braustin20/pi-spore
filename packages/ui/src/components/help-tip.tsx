@@ -32,6 +32,9 @@ export function HelpTip({ label, children }: { label: string; children: ReactNod
           onPointerDown={(event) => {
             pressed.current = event.pointerType;
           }}
+          onPointerCancel={() => {
+            pressed.current = undefined;
+          }}
           onFocus={() => {
             if (pressed.current === undefined) setOpen(true);
           }}

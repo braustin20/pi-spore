@@ -2616,7 +2616,7 @@ The resolver is `createSettings` in `packages/server-core`; modules reach it as 
   Idempotency keys work as for every PUT (R16.2).
 - Each settings row shows, from the entry's schema: the title (else the key) with a `HelpTip` that shows the
   description ("No description yet" when it has none), the key below in small mono, and the value formatted for its
-  type: On or Off, a number with its percent for a 0-to-1 share and its unit from the key's last segment
+  type: On or Off, a number with its exact percent for a 0-to-1 share and its unit from the key's last segment
   (`...Minutes`, `days`, `...Bytes` as KiB or MiB), the title of a literal choice, chips for a string list, a list of
   field titles and values for an object (one block per item for a list of objects), a sorted key and value list for a
   record, and wrapped JSON for anything else. Long values wrap. A string whose whitespace would not show (empty,

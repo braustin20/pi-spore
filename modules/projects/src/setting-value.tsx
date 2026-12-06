@@ -26,7 +26,10 @@ function formatNumber(name: string, schema: JsonSchema, value: number): string {
     const whole = BYTE_UNITS.find(([, size]) => value >= size && value % size === 0);
     return whole ? `${value / whole[1]} ${whole[0]}` : `${value} bytes`;
   }
-  const shown = isFraction(schema) ? `${value} (${Math.round(value * 100)}%)` : String(value);
+  // No rounding: 0.004 must not read as 0%, nor 0.999 as 100%. The precision drops float noise like 7.000000000000001.
+  const shown = isFraction(schema)
+    ? `${value} (${Number((value * 100).toPrecision(12))}%)`
+    : String(value);
   if (!unit) return shown;
   return `${shown} ${value === 1 ? unit.slice(0, -1) : unit}`;
 }
@@ -98,7 +101,9 @@ export function SettingValue({
   if (choice) return <span>{choice.title ?? String(value)}</span>;
   if (typeof value === "boolean") return <span>{value ? "On" : "Off"}</span>;
   if (typeof value === "number") return <span>{formatNumber(name, schema, value)}</span>;
-  if (typeof value === "string") return <code className={wrap}>{visible(value)}</code>;
+  if (typeof value === "string") {
+    return <code className={`whitespace-pre-wrap ${wrap}`}>{visible(value)}</code>;
+  }
   if (Array.isArray(value)) {
     if (value.length === 0) return <None />;
     if (value.every((item) => typeof item === "string")) {
@@ -106,7 +111,7 @@ export function SettingValue({
         <span className="flex flex-wrap gap-1">
           {value.map((item, index) => (
             // biome-ignore lint/suspicious/noArrayIndexKey: a read-only list that never reorders
-            <Chip key={index} mono className={`whitespace-normal ${wrap}`}>
+            <Chip key={index} mono className={`whitespace-pre-wrap ${wrap}`}>
               {visible(item)}
             </Chip>
           ))}
