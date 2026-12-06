@@ -79,7 +79,12 @@ export type PipelineList = Static<typeof PipelineList>;
 const RunName = Type.Optional(Type.String({ minLength: 1, maxLength: 80 }));
 
 export const StartPipelineRequest = Type.Object(
-  { pipeline: Type.String(), brief: Type.String({ minLength: 1 }), name: RunName },
+  {
+    pipeline: Type.String(),
+    brief: Type.String({ minLength: 1 }),
+    name: RunName,
+    bugFix: Type.Optional(Type.Boolean()),
+  },
   { additionalProperties: false },
 );
 export type StartPipelineRequest = Static<typeof StartPipelineRequest>;
@@ -89,6 +94,7 @@ export const BridgeStartPipelineRequest = Type.Object(
     brief: Type.String({ minLength: 1 }),
     pipeline: Type.Optional(Type.String({ minLength: 1 })),
     name: RunName,
+    bugFix: Type.Optional(Type.Boolean()),
   },
   { additionalProperties: false },
 );
@@ -110,11 +116,16 @@ const Finding = Type.Object(
 );
 
 /**
- * A test the worker added, and the workspace artifact path of a run that shows it can fail: before the code, or
- * with the code broken on purpose (ADR 0016, ADR 0199).
+ * A test the worker added. A regression test reproduces the observed bug of a bug-fix run and needs `proof`: the
+ * workspace artifact path of a run that shows it failing, before the fix or with the fix reverted on purpose. Any
+ * other test may carry a proof but needs none (ADR 0206).
  */
 export const TestProof = Type.Object(
-  { name: Type.String({ minLength: 1 }), proof: Type.String({ minLength: 1 }) },
+  {
+    name: Type.String({ minLength: 1 }),
+    regression: Type.Optional(Type.Boolean()),
+    proof: Type.Optional(Type.String({ minLength: 1 })),
+  },
   { additionalProperties: false },
 );
 export type TestProof = Static<typeof TestProof>;
@@ -282,7 +293,9 @@ export const PipelineRun = Type.Object({
   blocked: Type.Optional(Type.String()),
   /** The user paused the run (ADR 0187). Set only on a `running` run. */
   paused: Type.Optional(Type.Literal(true)),
-  /** Every test a worker reported, with its proof path. */
+  /** The run fixes an observed bug, so its regression tests need fail-first proofs (ADR 0206). Set only when true. */
+  bugFix: Type.Optional(Type.Literal(true)),
+  /** Every test a worker reported, with its proof path when it has one. */
   tests: Type.Array(TestProof),
   turns: Type.Array(PipelineTurn),
   /**

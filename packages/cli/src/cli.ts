@@ -1368,7 +1368,10 @@ function turnLines(turn: PipelineTurn): string[] {
       lines.push(`    ${severity}: ${finding.title}${where}`);
     }
   }
-  for (const test of report.tests ?? []) lines.push(`    test: ${test.name}  proof ${test.proof}`);
+  for (const test of report.tests ?? [])
+    lines.push(
+      `    test: ${test.name}${test.regression ? "  regression" : ""}${test.proof ? `  proof ${test.proof}` : ""}`,
+    );
   if (report.earlyStop) {
     const { stop, probability, error } = report.earlyStop;
     const chance = probability === undefined ? "" : ` (${Math.round(probability * 100)}%)`;

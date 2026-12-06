@@ -13,6 +13,8 @@ export interface StartRunRequest {
   brief: string;
   /** The slice's name, a label only. */
   name?: string;
+  /** The slice fixes an observed bug: its regression tests need fail-first proofs (ADR 0206). Default false. */
+  bugFix?: boolean;
   /** The agent that asked for the run and gets its approvals. Defaults to the workspace's active worker chat. */
   askingAgentId?: string;
   /** `provider/id`. The model of the worker stage (stage 0) for this run only, instead of the stage's own. */

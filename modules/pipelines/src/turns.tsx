@@ -34,15 +34,24 @@ export function FindingItems({ findings }: { findings: readonly Finding[] }) {
   );
 }
 
-/** The tests a worker added, each with the artifact path that proves it failed first. */
+/**
+ * The tests a worker added. A regression test of a bug fix is marked; a test with a proof shows the artifact path of
+ * the run that shows it failing (ADR 0206).
+ */
 export function TestList({ tests }: { tests: readonly TestProof[] }) {
   return (
     <ul className="mt-1.5 flex list-none flex-col gap-0.5 p-0 text-xs">
       {tests.map((test) => (
         <li key={test.name}>
-          <span className="font-medium">{test.name}</span>{" "}
-          <span className="text-muted">proof </span>
-          <code>{test.proof}</code>
+          <span className="font-medium">{test.name}</span>
+          {test.regression ? <span className="text-muted"> regression</span> : null}
+          {test.proof ? (
+            <>
+              {" "}
+              <span className="text-muted">proof </span>
+              <code>{test.proof}</code>
+            </>
+          ) : null}
         </li>
       ))}
     </ul>
