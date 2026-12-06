@@ -48,7 +48,7 @@ import {
 } from "@pi-spore/shared";
 import Type, { type Static } from "typebox";
 import { type Pipelines, PipelinesKey, type StartRunRequest } from "./contract.js";
-import { NO_DIFF, renderDiff } from "./diff.js";
+import { type DiffRender, NO_DIFF, renderDiff } from "./diff.js";
 import { loadPipelines, ROUTE_MODEL } from "./files.js";
 
 export * from "./contract.js";
@@ -1376,16 +1376,17 @@ export const pipelinesModule: ServerModule = {
     };
 
     /**
-     * The diff text: commits since the workspace's base, plus uncommitted and untracked files. A fix diff passes the
-     * run's `fix_base` instead; null (no head when the fix started) lists no commits.
+     * The diff text and its added-line counts: commits since the workspace's base, plus uncommitted and untracked
+     * files. A fix diff passes the run's `fix_base` instead; null (no head when the fix started) lists no commits.
+     * Without version control there is only the `NO_DIFF` text, so no counts.
      */
-    const renderChanges = async (run: RunRow, fixBase?: string | null) => {
+    const renderChanges = async (run: RunRow, fixBase?: string | null): Promise<DiffRender> => {
       const { workspace, project, ops, location } = await changesOf(run.workspace_id);
       const base =
         fixBase === undefined
           ? (workspace.base ?? (await ops?.defaultBase(project)))
           : (fixBase ?? undefined);
-      return ops ? renderDiff(ops, location, base) : NO_DIFF;
+      return ops ? renderDiff(ops, location, base) : { text: NO_DIFF };
     };
 
     /**
@@ -1571,7 +1572,7 @@ export const pipelinesModule: ServerModule = {
           brief: `pipelines/${run.id}/brief.md`,
           diff: `pipelines/${run.id}/${stage.name}-${round}.diff`,
         };
-        if (diff !== undefined) await writeArtifact(run, paths.diff, diff);
+        if (diff !== undefined) await writeArtifact(run, paths.diff, diff.text);
         const fixPass: FixPass | undefined =
           run.previous_run_id === null
             ? undefined
@@ -1579,7 +1580,7 @@ export const pipelinesModule: ServerModule = {
                 diff: `pipelines/${run.id}/${stage.name}-${round}-fix.diff`,
                 review: previousReview,
               };
-        if (fixPass && fixDiff !== undefined) await writeArtifact(run, fixPass.diff, fixDiff);
+        if (fixPass && fixDiff !== undefined) await writeArtifact(run, fixPass.diff, fixDiff.text);
         // Round 2 and later: the member's own previous review and the group's fix for it.
         const earlier = fix
           ? {
