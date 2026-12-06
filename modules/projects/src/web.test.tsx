@@ -23,13 +23,12 @@ const workspace = (id: string, name: string): Workspace => ({
 });
 
 /** A settings entry as the API sends it, with the schema and default every entry carries. */
-const entry = (key: string, value: unknown, source: SettingSource): SettingEntry => ({
-  key,
-  value,
-  source,
-  schema: { type: "string" },
-  default: value,
-});
+const entry = (
+  key: string,
+  value: unknown,
+  source: SettingSource,
+  schema: Record<string, unknown> = {},
+): SettingEntry => ({ key, value, source, schema, default: value });
 
 const view = (value: string) => ({
   settings: [entry("worktree.branch_prefix", value, "workspace")],
@@ -162,6 +161,72 @@ describe("the global settings panel", () => {
     return { state, get };
   };
 
+  it("shows each row's title and key, with its description on the help button", async () => {
+    const { get } = start([
+      entry("worktree.branch_prefix", "spore", "default", {
+        type: "string",
+        title: "Branch prefix",
+        description: "Start of each branch name.",
+      }),
+      entry("agents.maxLive", 8, "default", { type: "integer" }),
+    ]);
+    const root = await render("/settings", {}, get, vi.fn());
+    const helpOn = async (row: HTMLElement) => {
+      const button = row.querySelector<HTMLButtonElement>("th button");
+      if (!button) throw new Error("no help button");
+      await act(async () => button.focus());
+      const id = button.getAttribute("aria-describedby");
+      return id ? document.getElementById(id)?.textContent : undefined;
+    };
+
+    const prefix = rowOf(root, "worktree.branch_prefix");
+    expect(prefix.querySelector("th")?.textContent).toBe("Branch prefixworktree.branch_prefix");
+    expect(prefix.querySelector("th button")?.getAttribute("aria-label")).toBe(
+      "Help: Branch prefix",
+    );
+    expect(await helpOn(prefix)).toBe("Start of each branch name.");
+    expect(await helpOn(rowOf(root, "agents.maxLive"))).toBe("No description yet");
+  });
+
+  it("shows a string list as chips and a list of objects as titled fields", async () => {
+    const target = {
+      type: "object",
+      required: ["model", "thinking", "budget"],
+      properties: {
+        model: { type: "string", title: "Model" },
+        thinking: {
+          title: "Thinking level",
+          anyOf: [
+            { const: "off", title: "Off" },
+            { const: "high", title: "High" },
+          ],
+        },
+        budget: { type: "number", minimum: 0, maximum: 1, title: "Context budget" },
+      },
+    };
+    const { get } = start([
+      entry("worktree.copy", [".env", "Library"], "global", {
+        type: "array",
+        items: { type: "string" },
+      }),
+      entry(
+        "router.localTargets",
+        [{ model: "local/qwen", thinking: "high", budget: 0.5 }],
+        "global",
+        { type: "array", title: "Local targets", items: target },
+      ),
+    ]);
+    const root = await render("/settings", {}, get, vi.fn());
+
+    const chips = [...rowOf(root, "worktree.copy").querySelectorAll("td span span")];
+    expect(chips.map((chip) => chip.textContent)).toEqual([".env", "Library"]);
+    const targets = rowOf(root, "router.localTargets").querySelector("td")?.textContent ?? "";
+    for (const shown of ["Model", "local/qwen", "Thinking level", "High", "0.5 (50%)"]) {
+      expect(targets).toContain(shown);
+    }
+    expect(rowOf(root, "router.localTargets").textContent).not.toContain("{");
+  });
+
   it("saves a number, loads again, and says to restart", async () => {
     const { state, get } = start([entry("agents.maxLive", 8, "default")]);
     const send = vi.fn(async () => {
@@ -194,7 +259,7 @@ describe("the global settings panel", () => {
     await click(rowOf(root, "agents.maxLive"), "Save");
     const row = rowOf(root, "agents.maxLive");
     expect(row.textContent).toContain("agents.maxLive must be >= 1");
-    expect(row.querySelector("td code")?.textContent).toBe("8");
+    expect(row.querySelector("td")?.textContent).toMatch(/^8/);
     expect(row.textContent).toContain("default");
     expect(row.textContent).not.toContain("Restart pi-spore to apply");
     expect((row.querySelector("input") as HTMLInputElement).value).toBe("0");
@@ -220,10 +285,9 @@ describe("the global settings panel", () => {
     await click(rowOf(root, "agents.maxLive"), "Save");
     expect(send).toHaveBeenCalledTimes(1);
     const buttons = () =>
-      [...rowOf(root, "agents.maxLive").querySelectorAll("button")].map((b) => [
-        b.textContent,
-        b.disabled,
-      ]);
+      [...rowOf(root, "agents.maxLive").querySelectorAll<HTMLButtonElement>("td button")].map(
+        (b) => [b.textContent, b.disabled],
+      );
     expect(buttons()).toEqual([
       ["Save", true],
       ["Cancel", true],
@@ -251,7 +315,10 @@ describe("the global settings panel", () => {
     const root = await render("/settings", {}, get, send);
     const row = () => rowOf(root, "agents.maxLive");
     const buttons = () =>
-      [...row().querySelectorAll("button")].map((b) => [b.textContent, b.disabled]);
+      [...row().querySelectorAll<HTMLButtonElement>("td button")].map((b) => [
+        b.textContent,
+        b.disabled,
+      ]);
     await click(row(), "Edit");
     await type(row(), "4");
     await click(row(), "Save");
@@ -296,10 +363,10 @@ describe("the global settings panel", () => {
   });
 
   it("wraps a long one-line value inside its cell", async () => {
-    const long = JSON.stringify({ ladder: Array.from({ length: 40 }, (_, i) => `model-${i}`) });
-    const { get } = start([entry("router.ladders", JSON.parse(long), "global")]);
+    const long = Array.from({ length: 40 }, (_, i) => `model-${i}`).join("/");
+    const { get } = start([entry("router.classifier", long, "global")]);
     const root = await render("/settings", {}, get, vi.fn());
-    const value = [...rowOf(root, "router.ladders").querySelectorAll("code")].find(
+    const value = [...rowOf(root, "router.classifier").querySelectorAll("td code")].find(
       (code) => code.textContent === long,
     );
     expect(value?.className).toContain("[overflow-wrap:anywhere]");
@@ -354,7 +421,7 @@ describe("the global settings panel", () => {
       key: "workspaces.archiveOnMerge",
       value: true,
     });
-    expect(row().textContent).toContain("true");
+    expect(row().textContent).toContain("On");
     expect(row().textContent).toContain("global");
     expect(row().textContent).not.toContain("Restart pi-spore to apply");
   });
@@ -380,10 +447,11 @@ describe("the global settings panel", () => {
 
 describe("the project settings panel", () => {
   it("saves to the project's local file and needs no restart", async () => {
-    const config = {
-      worktreeCopy: { value: ["Library"], source: "detected" },
-      branchPrefix: { value: "spore", source: "default" },
-    };
+    const prefixSchema = { type: "string", title: "Branch prefix" };
+    let settings = [
+      entry("worktree.copy", ["Library"], "detected", { type: "array", title: "Files to copy" }),
+      entry("worktree.branch_prefix", "spore", "default", prefixSchema),
+    ];
     const get = (path: string) => {
       if (path === "projects/P1") {
         return {
@@ -398,10 +466,13 @@ describe("the project settings panel", () => {
           },
         };
       }
-      return { config, warnings: [] };
+      return { warnings: [], settings };
     };
     const send = vi.fn(async () => {
-      config.branchPrefix = { value: "me", source: "local override" };
+      settings = [
+        settings[0] as SettingEntry,
+        entry("worktree.branch_prefix", "me", "local override", prefixSchema),
+      ];
       return {};
     });
     const root = await render("/projects/:id", { id: "P1" }, get, send);

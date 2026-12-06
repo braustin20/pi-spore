@@ -2614,8 +2614,15 @@ The resolver is `createSettings` in `packages/server-core`; modules reach it as 
   `null` for each built-in the list leaves out, and unsets `tiers` when nothing differs (ADR 0023). The page
   sets only the router keys it lists, never a whole `router` section, and never the `actions` section.
   Idempotency keys work as for every PUT (R16.2).
+- Each settings row shows, from the entry's schema: the title (else the key) with a `HelpTip` that shows the
+  description ("No description yet" when it has none), the key below in small mono, and the value formatted for its
+  type: On or Off, a number with its percent for a 0-to-1 share and its unit from the key's last segment
+  (`...Minutes`, `days`, `...Bytes` as KiB or MiB), the title of a literal choice, chips for a string list, a list of
+  field titles and values for an object (one block per item for a list of objects), a sorted key and value list for a
+  record, and wrapped JSON for anything else. Long values wrap. The schema helpers are in
+  `modules/projects/src/schema.ts`.
 - The Settings page (`#/settings`) gives each global row Edit and Reset; the project page does the same for
-  `worktree.copy` and `worktree.branch_prefix`. Edit opens a field in the row: text for a string, JSON for a number,
+  `worktree.copy` and `worktree.branch_prefix`, the `settings` of its config route. Edit opens a field in the row: text for a string, JSON for a number,
   a `true`/`false` select for a boolean (Save sends a JSON boolean), a JSON text area for an array or object. Save sends `{ key, value }` and Reset sends
   `{ key, unset: true }` to the PUT route above. After it works, the panel loads again from its GET route, so the
   row shows the server's value and source. A failure shows the server's message in the row. After a save of an
