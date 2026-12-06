@@ -64,6 +64,11 @@ export function* sessionMessages(text: string, seen: SessionSeen): Generator<Ses
       seen.skippedLines++;
       continue;
     }
+    // Valid JSON that is not an object, such as `null`, is no entry either.
+    if (typeof entry !== "object" || entry === null) {
+      seen.skippedLines++;
+      continue;
+    }
     if (entry.type === "session") {
       if (typeof entry.cwd === "string") seen.cwd = entry.cwd;
       if (typeof entry.parentSession === "string") {
