@@ -3064,7 +3064,7 @@ describe("revising a lane (ADR 0158)", () => {
   const APPROVE = { summary: "Good", verdict: "approve" };
   const REVISE = { summary: "Still wrong", verdict: "revise", findings: [FINDING] };
   /** Implement, then one review round, so the lane's first run leaves a review for the revise to show. */
-  const REVIEWED = `id = "rv"\n\n[[stage]]\nname = "implement"\nrole = "worker"\n\n[[stage]]\nname = "review"\nrole = "reviewer"\nrounds = 1\n`;
+  const REVIEWED = `id = "rv"\n\n[[stage]]\nname = "implement"\nrole = "worker"\n\n[[stage]]\nname = "review"\nrole = "reviewer"\nrounds = 1\npolish = false\n`;
 
   /** A lane whose first run passed, and a way to revise it that returns the revise's pipeline run. */
   async function passedLane(

@@ -275,6 +275,10 @@ describe("pipeline files", () => {
     );
     const gate = `${implementOnly("p")}\n[[stage]]\nname = "gates"\ngates = ["check"]\nrole = "reviewer"\n`;
     expect(refusal(gate)).toContain("an agent stage or a gate stage, never both");
+    const polished = `${implementOnly("p")}\n[[stage]]\nname = "gates"\ngates = ["check"]\npolish = true\n`;
+    expect(refusal(polished)).toBe(
+      '/files/p.toml: stage "gates": key "polish" is not allowed on a gate stage',
+    );
   });
 
   it("stores the SHA-256 of the file's bytes", () => {

@@ -1,4 +1,4 @@
-# 0209. Settings entries carry their schema, default, and help
+# 0210. Settings entries carry their schema, default, and help
 
 - Status: Accepted
 - Date: 2026-12-06

@@ -43,17 +43,20 @@ const STEP_ICONS: Record<StepState, ReactNode> = {
 const groupAt = (groups: number[][], index: number) =>
   groups.findIndex((group) => group.includes(index));
 
-/** The stage a turn's work belongs to: a fix turn carries the review stage's index, but its work is the
- * worker's. */
+/** A worker turn inside a review group: a fix, or the polish after approved reviews. */
+const fixLike = (turn: PipelineTurn) => turn.kind === "fix" || turn.kind === "polish";
+
+/** The stage a turn's work belongs to: a fix or polish turn carries the review stage's index, but its work
+ * is the worker's. */
 function stageOf(run: PipelineRun, turn: PipelineTurn): number {
   const workerStage = run.stages.findIndex((stage) => stage.role === "worker");
-  return turn.kind === "fix" && workerStage >= 0 ? workerStage : turn.stageIndex;
+  return fixLike(turn) && workerStage >= 0 ? workerStage : turn.stageIndex;
 }
 
-/** The fix turn that runs now, if any. A blocked or waiting run keeps its own look. */
+/** The fix or polish turn that runs now, if any. A blocked or waiting run keeps its own look. */
 const runningFix = (run: PipelineRun) =>
   run.state === "running" && !run.blocked
-    ? run.turns.find((turn) => turn.kind === "fix" && isRunning(run, turn))
+    ? run.turns.find((turn) => fixLike(turn) && isRunning(run, turn))
     : undefined;
 
 function stepState(run: PipelineRun, index: number): StepState {
@@ -83,16 +86,19 @@ function stepState(run: PipelineRun, index: number): StepState {
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
-/** The extra words on a step: how many review rounds ran, or how many fixes the worker made. */
+/** The extra words on a step: how many review rounds ran, or how many fixes the worker made and whether it polished. */
 function stepCount(run: PipelineRun, index: number): string | undefined {
   const stage = run.stages[index];
   if (stage?.role === "worker") {
     // Fix turns carry the review stage's index, so they are counted by kind. A running fix is not done yet.
-    const fixes = run.turns.filter(
-      (turn) => turn.kind === "fix" && turn.reportedAt !== undefined,
-    ).length;
-    if (runningFix(run)) return fixes === 0 ? "fixing" : `fix ${fixes + 1}`;
-    return fixes > 0 ? plural(fixes, "fix", "fixes") : undefined;
+    const reported = (kind: PipelineTurn["kind"]) =>
+      run.turns.filter((turn) => turn.kind === kind && turn.reportedAt !== undefined).length;
+    const fixes = reported("fix");
+    const running = runningFix(run);
+    if (running?.kind === "fix") return fixes === 0 ? "fixing" : `fix ${fixes + 1}`;
+    const polish = running ? "polishing" : reported("polish") > 0 ? "polished" : undefined;
+    const parts = [fixes > 0 ? plural(fixes, "fix", "fixes") : undefined, polish].filter(Boolean);
+    return parts.length > 0 ? parts.join(" · ") : undefined;
   }
   const rounds = Math.max(
     0,
@@ -203,7 +209,7 @@ const kindLabel = (turn: PipelineTurn) =>
     ? "Task"
     : turn.kind === "review"
       ? `Review, round ${turn.round}`
-      : `Fix for ${(turn.fixFor ?? [turn.stage]).join(", ")} round ${turn.round}`;
+      : `${turn.kind === "polish" ? "Polish" : "Fix"} for ${(turn.fixFor ?? [turn.stage]).join(", ")} round ${turn.round}`;
 
 function Counts({ turn }: { turn: PipelineTurn }) {
   const text = SEVERITIES.flatMap(({ severity }) => {
@@ -263,6 +269,18 @@ function TurnBody({ turn, workspaceId }: { turn: PipelineTurn; workspaceId: stri
         <CollapsibleSection title={`${minor.length} minor`} defaultOpen={false}>
           <FindingItems findings={minor} />
         </CollapsibleSection>
+      )}
+      {turn.kind === "polish" && report?.responses && (
+        <ul className="m-0 flex list-none flex-col gap-0.5 p-0 text-xs">
+          {report.responses
+            .toSorted((a, b) => a.finding - b.finding)
+            .map((response) => (
+              <li key={response.finding}>
+                {response.finding}.{" "}
+                {response.status === "fixed" ? "Fixed" : `Declined: ${response.reason}`}
+              </li>
+            ))}
+        </ul>
       )}
       {report?.tests && report.tests.length > 0 && (
         <CollapsibleSection

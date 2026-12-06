@@ -120,6 +120,7 @@ const REVIEWER_KEYS = [
   "early_stop",
   "min_strength_over",
   "with_previous",
+  "polish",
 ];
 // with_previous passes the key check here so a gate stage gets the specific refusal in checkStages.
 const GATE_KEYS = ["name", "gates", "fail_first", "with_previous"];

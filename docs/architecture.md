@@ -682,8 +682,9 @@ fail_first = "artifact"
   first stage, and only it, is the `worker` stage. A stage sets `model` (`provider/id`) or `tier`, or neither (the
   role default). Only `tier = "route"` is built; other tiers are an error that says so. `model` is refused in
   project files (R17.3). `worker = "reuse"` is allowed only on the worker stage, and not with `model` or `tier`.
-  `rounds` defaults to 1, `fix_passes` (0 or 1) to 0. A per-stage thinking level is not
-  built (R6.1); it comes from the role default.
+  `rounds` defaults to 1, `fix_passes` (0 or 1) to 0. `polish` (a boolean, reviewer stages only) defaults to
+  `true`, so no file needs the key; `polish = false` keeps that stage's findings out of the polish turn (ADR 0209).
+  A per-stage thinking level is not built (R6.1); it comes from the role default.
 - **Parallel groups** (ADR 0178). A reviewer or gate stage with `with_previous = true` joins the group of the stage
   before it; `stageGroups` in `@pi-spore/shared` lists the groups. The key on the worker stage or the stage right
   after it is 422 `bad_pipeline`. `default` groups `review`, `adversarial`, and `gates`; `light` and `revise` group
@@ -703,7 +704,9 @@ fail_first = "artifact"
   The tool call id is its Idempotency-Key, so a replayed call starts no second run.
 - **End message** (ADR 0162). When a run that is not a lane ends (`passed`, `failed`, or `stopped`), its asking chat
   gets one message in the transaction that ends it: the run, its workspace, the state, the failure or stop text, and
-  the last review's verdict and findings. A passed run's message says to read the diff. A lane run gets none: the
+  under `Reviews:` each reviewer stage's last review (stage, round, verdict) with its findings. A finding a polish
+  turn covered ends with `. Fixed`, `. Declined: <reason>`, or `. No response` (ADR 0209). A passed run's message
+  says to read the diff. A lane run gets none: the
   runs module tells its coordinator (section 9).
 - **Reuse** (ADR 0158). `PipelinesKey.start` takes `previousRunId`, a run of the same workspace with a worker. A
   pipeline whose worker stage has `worker = "reuse"` needs it (400 otherwise), refuses `workerModel`, and any other
@@ -827,6 +830,20 @@ fail_first = "artifact"
   severity. The subject is `{ runId, stage, action }`, filed with `action: "fix"`. Its `decided` hook, in the
   decision's transaction, acts on the choice: `fix` starts one last fix turn with no review after it, then the stage
   ends; `accept` ends the stage without a fix; decline stops the run. Home shows the three as buttons, fix first.
+- **Polish turn** (ADR 0209). When `decide` finds no REVISE and no red gate in the group's round, and every
+  reviewer member's last live review is an APPROVE, it collects the `important` and `minor` findings of those reviews
+  from the members whose stage has polish on, in stage order. With none the group ends. Otherwise the run's worker
+  gets one turn of kind `polish` in that round, at the group's first stage index, with `fix_for` naming the members
+  that gave findings. Its prompt numbers the findings across members, with stage, severity, title, file, and line,
+  and says they are optional: fix the ones worth it, decline the rest with one line each, keep the change small. The
+  report's `responses` give `{ finding, status: "fixed" | "declined", reason? }` per number. `responses` on another
+  turn, a number with no finding, a number given twice, or a decline with no reason is 400 `bad_report`. The first
+  polish report that leaves a number out is refused with 409 `missing_responses` naming the numbers (column
+  `responses_reminded`); the next is taken. For rounds the polish counts as the round's last fix: no gate runs while
+  it is open, gates in the group run once more after it, a red one ends the run `failed`, and no review follows.
+  A later gate stage runs after it, because the group ends only when it reported. Retry and Fresh agent treat a
+  failed polish turn as a failed fix turn; the fresh worker gets the worker stage's model. A group that ends through
+  a fix (a REVISE, a Jev stop, a last fix, an accepted round limit, or a red gate) gets no polish.
 - **Parallel review rounds** (ADR 0178). A group runs in rounds. Round r starts every open member in one commit; all
   of them read one diff, rendered once and written as each member's `<stage>-<r>.diff`. Round 1 opens every member.
   Round r + 1 opens each member that said REVISE in round r, has rounds left, and was not stopped by Jev. When every
@@ -920,7 +937,8 @@ fail_first = "artifact"
   members side by side, each with its own state), the notices
   (message up to `GATE_LOG_HEADING`, so a gate failure shows its headline and failed tests; `blocked` with Retry, and Fresh agent when the run has an open turn),
   and a numbered timeline: every turn by `createdAt`, plus a Gates row that holds a failed gate's log in a closed
-  block, ANSI codes removed. A fix row belongs to the worker stage and names the stages it fixes. Each row is one line (kind and
+  block, ANSI codes removed. A fix or polish row belongs to the worker stage and names the stages it answers; a polish row lists each
+  response (`<n>. Fixed` or `<n>. Declined: <reason>`), and the worker step counts it as `polishing` or `polished`. Each row is one line (kind and
   round, verdict, finding counts, `model`, duration, `attempt N` from 2) and opens to the summary, findings by severity (minor closed),
   tests with proofs, the route, Jev's answer, and a link to the agent's chat. Only the newest or running row is open
   at first; the user's open and close choices stay when new data comes. A Details panel shows the latest run and its
@@ -2591,7 +2609,7 @@ The resolver is `createSettings` in `packages/server-core`; modules reach it as 
   answers before the run line exists. Nothing changes an override later, because nothing reads project settings
   after a workspace is made.
 - Every entry the API sends (`SettingEntry`) carries `schema`, the JSON Schema of the value as the setting declares
-  it, and `default`, the built-in value (ADR 0209). The router's keys take their schema from the router's own
+  it, and `default`, the built-in value (ADR 0210). The router's keys take their schema from the router's own
   parser and `tiers` from the resolved tier list. A string that names a chat model (`provider/id`) has
   `format: "model"`, and the router's classifier has `format: "classifier"`; both are annotations only: the pattern
   still checks the value. `GET /api/projects/:id/config` also

@@ -173,9 +173,9 @@ function GroupPanel({ data }: NodeProps<GroupNode>) {
   );
 }
 
-/** "implement", "review r1", "fix r1", "gates". A fix step carries its review's stage name, so it shows its kind. */
+/** "implement", "review r1", "fix r1", "polish r1", "gates". A fix or polish step carries its review's stage name, so it shows its kind. */
 function stepRole(step: GraphStep): string {
-  const name = step.kind === "fix" ? "fix" : step.stage;
+  const name = step.kind === "fix" || step.kind === "polish" ? step.kind : step.stage;
   return step.round === undefined || step.kind === "task" ? name : `${name} r${step.round}`;
 }
 

@@ -431,6 +431,23 @@ describe("StepBar", () => {
     ]);
   });
 
+  it("shows the worker polishing and the reviewers waiting while a polish runs", async () => {
+    const polishing = turn({ ...FIXING, id: "t-polish", kind: "polish", fixFor: ["review"] });
+    const root = await mount(
+      <StepBar
+        run={run({ stages: GROUPED, turns: [TASK, REVIEW2, ADVERSARIAL, polishing] })}
+        onStep={() => {}}
+      />,
+    );
+    expect(labels(root)).toEqual([
+      "implement: running",
+      "review: waiting for the fix",
+      "adversarial: waiting for the fix",
+      "verify: not started",
+    ]);
+    expect(root.textContent).toContain("implement · polishing");
+  });
+
   it("shows the current stage of a paused run as paused, not running", async () => {
     const root = await mount(
       <StepBar run={run({ stageIndex: 1, paused: true })} onStep={() => {}} />,
@@ -473,6 +490,29 @@ describe("Timeline of a parallel group", () => {
       <Timeline run={run({ turns: [TASK, fix] })} workspaceId="w1" now={600_000} />,
     );
     expect(rows(root)[1]?.textContent).toContain("Fix for review, adversarial round 1");
+  });
+
+  it("shows a polish row with each response in number order", async () => {
+    const polish = turn({
+      ...FIX,
+      id: "t-polish",
+      kind: "polish",
+      fixFor: ["review", "adversarial"],
+      report: {
+        turn: "t-polish",
+        summary: "Polished",
+        responses: [
+          { finding: 2, status: "fixed" },
+          { finding: 1, status: "declined", reason: "The name is clear" },
+        ],
+      },
+    });
+    const root = await mount(
+      <Timeline run={run({ turns: [TASK, polish] })} workspaceId="w1" now={600_000} />,
+    );
+    expect(rows(root)[1]?.textContent).toContain("Polish for review, adversarial round 1");
+    const lines = [...root.querySelectorAll("li li")].map((line) => line.textContent);
+    expect(lines).toEqual(["1. Declined: The name is clear", "2. Fixed"]);
   });
 
   it("shows the Gates row of a gate member while its group runs", async () => {
