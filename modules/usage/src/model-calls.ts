@@ -229,12 +229,15 @@ export function callStats(row: StatsRow): CallStats {
   };
 }
 
-/** Inserts one row unless the message has one already. True when a row was added or a backfilled one replaced. */
-export function insertCall(host: ServerHost, call: CallValues): boolean {
+/**
+ * Inserts one row unless the message has one already. Returns the row written, or undefined when none was: a row
+ * was added or a backfilled one replaced. The row is read back in the same statement, so it is the one written.
+ */
+export function insertCall(host: ServerHost, call: CallValues): StatsRow | undefined {
   const { usage, turn } = call;
   const { durationMs, prefillTps, decodeTps } = speeds({ ...call, ...usage });
-  const { changes } = host.store.run(
-    INSERT_CALL,
+  return host.store.get<StatsRow>(
+    `${INSERT_CALL} RETURNING ${STATS_COLUMNS}`,
     host.newId(),
     call.agentId ?? null,
     call.workspaceId,
@@ -270,7 +273,6 @@ export function insertCall(host: ServerHost, call: CallValues): boolean {
     call.local ? 1 : 0,
     call.backfilled ? 1 : 0,
   );
-  return changes > 0;
 }
 
 /** Stores each model call of every agent as one `usage_model_calls` row. No prompt, reply, or tool text. */
@@ -341,13 +343,8 @@ export function recordModelCalls(
     const projectId = await orNull(call, "project", () =>
       projectOf(deps.workspaces, call.workspaceId),
     );
-    if (!insertCall(host, { ...call, projectId, turn, rung, local, backfilled: false })) return;
-    const stored = host.store.get<StatsRow>(
-      `SELECT ${STATS_COLUMNS} FROM usage_model_calls WHERE session_file IS ? AND started_at = ?`,
-      call.sessionFile ?? null,
-      call.startedAt,
-    );
-    if (!stored) throw new Error("A stored model call was not found");
+    const stored = insertCall(host, { ...call, projectId, turn, rung, local, backfilled: false });
+    if (stored === undefined) return;
     host.events.publish(`usage:calls:${call.agentId}`, { type: "call", call: callStats(stored) });
   };
 
