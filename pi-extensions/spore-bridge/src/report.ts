@@ -43,11 +43,19 @@ type Finding = Static<typeof Finding>;
 
 const TestProof = Type.Object({
   name: Type.String({ minLength: 1, description: "The test's name" }),
-  proof: Type.String({
-    minLength: 1,
-    description:
-      "Artifact path of a run that shows this test failing for the right reason: before the code, or with the code broken on purpose",
-  }),
+  regression: Type.Optional(
+    Type.Boolean({
+      description:
+        "true for a test that reproduces the observed bug of a bug-fix run; it needs proof",
+    }),
+  ),
+  proof: Type.Optional(
+    Type.String({
+      minLength: 1,
+      description:
+        "Artifact path of a run that shows this test failing for the right reason: before the fix, or with the fix reverted on purpose. Required for a regression test",
+    }),
+  ),
 });
 
 const ReportParams = Type.Object({
@@ -60,9 +68,7 @@ const ReportParams = Type.Object({
     StringEnum(["approve", "revise"], { description: "Reviewers only: approve or revise" }),
   ),
   findings: Type.Optional(Type.Array(Finding, { description: "Reviewers: what you found" })),
-  tests: Type.Optional(
-    Type.Array(TestProof, { description: "Worker only: every test you added, with its proof" }),
-  ),
+  tests: Type.Optional(Type.Array(TestProof, { description: "Worker only: every test you added" })),
 });
 type ReportParams = Static<typeof ReportParams>;
 
@@ -130,12 +136,12 @@ export function registerReportTool(pi: ExtensionAPI, client: BridgeClient, env: 
     label: "Report",
     description:
       "Send your report for this turn and end it. Every turn must end with one report call. " +
-      "Reviewers give a verdict and findings. The worker lists every new test with the artifact path of its failing run.",
+      "Reviewers give a verdict and findings. The worker lists every new test.",
     promptSnippet: "Report the result of this pipeline turn; it ends the turn",
     promptGuidelines: [
       "End every turn by calling report once, alone, as your last tool call. Then stop.",
       "Reviewers: give a verdict (approve or revise) and list each finding with a severity. Mark a finding blocking only if the work must not pass with it.",
-      "Worker: list every new test in tests, each with the artifact path of a run that shows it can fail.",
+      "Worker: list every new test in tests. On a bug-fix run, mark each test that reproduces the bug regression: true, with the artifact path of a run that shows it can fail.",
     ],
     parameters: ReportParams,
     async execute(toolCallId, params: ReportParams, signal, _onUpdate, ctx) {
