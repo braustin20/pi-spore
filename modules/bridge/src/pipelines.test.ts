@@ -4048,7 +4048,7 @@ fail_first = "artifact"
     expect(kinds(run)).toEqual(["task1", "review1", "review1"]);
   });
 
-  it("refuses a polish report that leaves a finding out once, then takes the same report", async () => {
+  it("refuses duplicate responses, and a polish report that leaves a finding out once, then takes the same report", async () => {
     const server = await start({
       env: scriptEnv({ worker: [DONE, "hang"], reviewer: [approveWith(FINDING, NIT)] }),
     });
@@ -4067,9 +4067,18 @@ fail_first = "artifact"
       responses: [{ finding: 1, status: "fixed" }],
     };
 
+    const twice = await worker("POST", "reports", {
+      ...body,
+      responses: [
+        { finding: 1, status: "fixed" },
+        { finding: 1, status: "declined", reason: "Not needed" },
+        { finding: 2, status: "fixed" },
+      ],
+    });
     const first = await worker("POST", "reports", body);
     const second = await worker("POST", "reports", body);
 
+    expect(await twice.json()).toMatchObject({ error: { code: "bad_report" } });
     expect(first.status).toBe(409);
     expect(await first.json()).toEqual({
       error: {
@@ -4079,6 +4088,52 @@ fail_first = "artifact"
     });
     expect((await json<{ turn: PipelineTurn }>(second)).turn.report?.responses).toEqual(
       body.responses,
+    );
+  });
+
+  it("fails the run when the grouped gates turn red after the polish, with no turn after it", async () => {
+    const fixed = { summary: "Fixed it", responses: [{ finding: 1, status: "fixed" }] };
+    const server = await start({
+      env: scriptEnv({ worker: [DONE, fixed], reviewer: [approveWith(FINDING)] }),
+    });
+    const { workspaceId } = await workspace(server, "red-after", {
+      config: config({ check: "pass-first" }),
+    });
+    userPipeline(
+      server.paths.root,
+      "p",
+      `${withReview()}\n[[stage]]\nname = "gates"\nwith_previous = true\ngates = ["check"]\n`,
+    );
+
+    const { run } = await json<{ run: PipelineRun }>(await startRun(server, workspaceId), 201);
+    const done = await untilEnded(server, run.id);
+
+    expect(done.state).toBe("failed");
+    expect(done.message).toContain("gate output: boom");
+    expect(kinds(done)).toEqual(["task1", "review1", "polish1"]);
+    expect(ran()).toEqual(["check", "check"]);
+  });
+
+  it("gives a failed polish turn to a fresh worker on the worker stage's model, not the reviewer's", async () => {
+    const fixed = { summary: "Fixed it", responses: [{ finding: 1, status: "fixed" }] };
+    const server = await start({
+      env: scriptEnv({ worker: [DONE, { error: LIMIT }, fixed], reviewer: [approveWith(FINDING)] }),
+    });
+    const { workspaceId } = await workspace(server, "fresh-polish");
+    userPipeline(server.paths.root, "p", withReview('model = "fake/strong"'));
+    const { run } = await json<{ run: PipelineRun }>(await startRun(server, workspaceId), 201);
+    await until(async () => (await getRun(server, run.id)).blocked !== undefined);
+
+    await json(await server.request("POST", `/api/pipelines/runs/${run.id}/fresh`));
+    const done = await untilEnded(server, run.id);
+
+    expect(done.state).toBe("passed");
+    expect(kinds(done)).toEqual(["task1", "review1", "polish1", "polish1"]);
+    const fresh = done.turns[3] as PipelineTurn;
+    expect(fresh).toMatchObject({ attempts: 2, report: { responses: fixed.responses } });
+    expect(modelOf(fresh.agentId)).toBe("spore/auto");
+    expect((await chat(server, fresh.agentId)).find((m) => m.startsWith("user: "))).toContain(
+      "The reviewers approved. These findings are optional.",
     );
   });
 });

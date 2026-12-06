@@ -2055,7 +2055,8 @@ export const pipelinesModule: ServerModule = {
     ): Promise<StepOutcome<StageCheckpoint>> => {
       const groupStart = group[0] as number;
       const stage = stageOf(run, groupStart);
-      const model = run.worker_model ?? modelOf(stage);
+      // The worker stage is always first; the fresh worker gets its model, as a fresh task worker does.
+      const model = run.worker_model ?? modelOf(stageOf(run, 0));
       // A fix row from before parallel groups names its one member in `stage`.
       const names = turn.fix_for === null ? [turn.stage] : (JSON.parse(turn.fix_for) as string[]);
       const members = group.filter((index) => names.includes(stageOf(run, index).name));
@@ -2371,8 +2372,13 @@ export const pipelinesModule: ServerModule = {
         const missing = Array.from({ length: count }, (_, index) => index + 1).filter(
           (number) => !given.has(number),
         );
-        if (missing.length > 0) {
-          host.store.run("UPDATE pipelines_turns SET responses_reminded = 1 WHERE id = ?", open.id);
+        // Two reports at once both read the flag unset; only the one whose update claims it is refused.
+        const claimed = () =>
+          host.store.run(
+            "UPDATE pipelines_turns SET responses_reminded = 1 WHERE id = ? AND responses_reminded = 0 AND report IS NULL",
+            open.id,
+          ).changes === 1;
+        if (missing.length > 0 && claimed()) {
           throw new ApiError(
             409,
             "missing_responses",
@@ -2435,6 +2441,9 @@ export const pipelinesModule: ServerModule = {
               "bad_report",
               `No finding ${unknown.finding}: the polish turn has ${count} finding(s)`,
             );
+          const numbers = request.responses.map((response) => response.finding);
+          if (new Set(numbers).size < numbers.length)
+            throw new ApiError(400, "bad_report", "Give one response per finding number");
           if (
             request.responses.some((response) => response.status === "declined" && !response.reason)
           )

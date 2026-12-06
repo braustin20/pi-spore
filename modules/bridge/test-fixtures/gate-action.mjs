@@ -6,6 +6,7 @@
 //   hang-first  the first run of this label hangs until killed (so a test can cut it off with a restart); later
 //               runs of the label exit 0. A hung run ends by itself after two minutes.
 //   fail-first  the first run of this label prints "gate output: boom" and exits 1; later runs of the label exit 0
+//   pass-first  the first run of this label exits 0; later runs print "gate output: boom" and exit 1
 import { appendFileSync, readFileSync } from "node:fs";
 
 const [counter, label, mode] = process.argv.slice(2);
@@ -37,6 +38,11 @@ if (mode === "fail-first") {
     console.log("waiting");
     setTimeout(() => process.exit(1), 120_000);
     setInterval(() => {}, 1_000);
+  }
+} else if (mode === "pass-first") {
+  if (runsOfLabel() > 1) {
+    console.log("gate output: boom");
+    process.exit(1);
   }
 } else if (mode !== "pass") {
   console.error(`gate-action.mjs: unknown mode ${mode}`);
