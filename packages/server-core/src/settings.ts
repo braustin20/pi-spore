@@ -286,7 +286,6 @@ export function createSettings(
             .map(([key, { value, source }]) => {
               // Every key in `values` came from a declaration, so its def is there.
               const def = defs.get(key) as SettingDef;
-              // The spread is the schema's own JSON keywords, without TypeBox's symbol metadata.
               return { key, value, source, schema: { ...def.schema }, default: def.default };
             })
             .sort((a, b) => a.key.localeCompare(b.key)),

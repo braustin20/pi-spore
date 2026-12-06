@@ -91,9 +91,13 @@ const SettingsFile = Type.Object({
   tiers: Type.Optional(Type.Record(Type.String(), Type.Union([TierSchema, Type.Null()]))),
 });
 
-/** The resolved tier list, with no `null` removals. Any key is a valid model name here, as in the file, so a
- * page that rewrites the whole list keeps an entry it does not recognize. */
-const ResolvedTiers = Type.Record(Type.String(), TierSchema);
+/** The resolved tier list, with no `null` removals. `additionalProperties` types every value, whatever its key,
+ * because the file takes any key; the key format only annotates, so a page that rewrites the whole list keeps an
+ * entry it does not recognize. */
+const ResolvedTiers = Type.Object(
+  {},
+  { additionalProperties: TierSchema, propertyNames: { type: "string", format: "model" } },
+);
 
 export type LocalTarget = Static<typeof LocalTarget>;
 export type LadderEntry = Static<typeof LadderEntry>;
@@ -326,7 +330,6 @@ export async function routerSettingEntries(home: string): Promise<RouterSettingE
   const fromFile = (name: string) => file.router?.[name] !== undefined;
   const schemas = RouterSection.properties as Record<string, TSchema>;
   const defaults = DEFAULT_SETTINGS as Readonly<Record<string, unknown>>;
-  // Each spread is the schema's own JSON keywords, without TypeBox's symbol metadata.
   return [
     ...Object.entries(router).map(([name, value]) => ({
       key: `router.${name}`,

@@ -151,6 +151,7 @@ describe("GET /api/projects/settings", () => {
     const tiers = of("tiers")?.schema as TSchema;
     expect(Value.Check(tiers, { legacy: "light", "a/model": "top" })).toBe(true);
     expect(Value.Check(tiers, { legacy: "huge" })).toBe(false);
+    expect(Value.Check(tiers, { "legacy\nkey": "huge" })).toBe(false);
   });
 
   // The router reads these keys itself (pi-extensions/router); the page shows them through its parser (R17.1).
