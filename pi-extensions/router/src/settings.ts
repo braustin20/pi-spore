@@ -91,8 +91,9 @@ const SettingsFile = Type.Object({
   tiers: Type.Optional(Type.Record(Type.String(), Type.Union([TierSchema, Type.Null()]))),
 });
 
-/** The resolved tier list: every model with a tier, with no `null` removals. */
-const ResolvedTiers = Type.Record(ModelRef, TierSchema);
+/** The resolved tier list, with no `null` removals. Any key is a valid model name here, as in the file, so a
+ * page that rewrites the whole list keeps an entry it does not recognize. */
+const ResolvedTiers = Type.Record(Type.String(), TierSchema);
 
 export type LocalTarget = Static<typeof LocalTarget>;
 export type LadderEntry = Static<typeof LadderEntry>;
@@ -310,7 +311,7 @@ export interface RouterSettingEntry {
   source: "global" | "default";
   /** The value's JSON Schema, so a page can pick a control from it. */
   schema: Record<string, unknown>;
-  /** The built-in value, the one a reset goes back to. */
+  /** The built-in value, before any file or detected value applies. */
   default: unknown;
 }
 

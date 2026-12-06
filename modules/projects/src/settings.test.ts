@@ -4,7 +4,8 @@ import type { ServerModule } from "@pi-spore/module-api";
 import { DEFAULT_SETTINGS, DEFAULT_TIERS, routerSettingEntries } from "@pi-spore/router";
 import { createTestServer, type TestServer } from "@pi-spore/server-core/testing";
 import { parse, SettingEntry, SettingsView } from "@pi-spore/shared";
-import Type from "typebox";
+import Type, { type TSchema } from "typebox";
+import { Value } from "typebox/value";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ProjectsKey, projectsModule } from "./server.js";
 
@@ -146,6 +147,10 @@ describe("GET /api/projects/settings", () => {
     // The built-in tier list, even when the file sets a tier of its own.
     expect(of("tiers")?.default).toEqual(DEFAULT_TIERS);
     expect(of("tiers")?.value).toMatchObject({ "a/model": "light" });
+    // The schema takes every tier list the file parser takes: any key, tiers only for values.
+    const tiers = of("tiers")?.schema as TSchema;
+    expect(Value.Check(tiers, { legacy: "light", "a/model": "top" })).toBe(true);
+    expect(Value.Check(tiers, { legacy: "huge" })).toBe(false);
   });
 
   // The router reads these keys itself (pi-extensions/router); the page shows them through its parser (R17.1).
