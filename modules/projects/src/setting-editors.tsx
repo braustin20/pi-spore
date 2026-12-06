@@ -73,16 +73,34 @@ const inside = ({ nested, label }: EditorProps, name: string) =>
 
 const None = () => <span className="text-sm text-muted">None</span>;
 
-/** Focuses the first control of the row an Add just made. */
-function useFocusAdded() {
-  const pending = useRef(false);
+const swapped = <T,>(list: readonly T[], a: number, b: number): T[] =>
+  list.with(a, list[b] as T).with(b, list[a] as T);
+
+/**
+ * React keys that follow each row through moves and removals, so a control's own state, such as the model field's
+ * Custom mode, stays with its row; and focus for the row an Add makes.
+ */
+function useRows(length: number) {
+  const keys = useRef<number[]>([]);
+  const made = useRef(0);
+  const focusNext = useRef(false);
+  while (keys.current.length < length) keys.current.push(made.current++);
+  keys.current.length = length;
   return {
-    added: () => {
-      pending.current = true;
+    keys: keys.current,
+    removed: (index: number) => {
+      keys.current = keys.current.toSpliced(index, 1);
     },
-    ref: (element: HTMLElement | null) => {
-      if (!element || !pending.current) return;
-      pending.current = false;
+    swapped: (a: number, b: number) => {
+      keys.current = swapped(keys.current, a, b);
+    },
+    added: () => {
+      focusNext.current = true;
+    },
+    /** The ref for the part of the new row whose first control takes the focus. */
+    focus: (element: HTMLElement | null) => {
+      if (!element || !focusNext.current) return;
+      focusNext.current = false;
       element.querySelector<HTMLElement>("input, select, button")?.focus();
     },
   };
@@ -148,13 +166,21 @@ function ListEditor(props: EditorProps) {
   const item = itemSchemaOf(schema) ?? {};
   const blocks = fieldsOf(item).length > 0 || recordValueSchemaOf(item) !== undefined;
   const items = Array.isArray(value) ? value : [];
-  const focus = useFocusAdded();
+  const rows = useRows(items.length);
   const canRemove = items.length > (typeof schema.minItems === "number" ? schema.minItems : 0);
   const canAdd = typeof schema.maxItems !== "number" || items.length < schema.maxItems;
-  const first =
-    Array.isArray(defaultValue) && defaultValue.length > 0 ? defaultValue[0] : blankOf(item);
-  const move = (from: number, to: number) =>
-    onChange(items.with(from, items[to]).with(to, items[from]));
+  // Only an object is worth copying; a new scalar row starts empty.
+  const added = !blocks
+    ? blankOf(item)
+    : items.length > 0
+      ? items[items.length - 1]
+      : Array.isArray(defaultValue) && defaultValue.length > 0
+        ? defaultValue[0]
+        : blankOf(item);
+  const move = (from: number, to: number) => {
+    rows.swapped(from, to);
+    onChange(swapped(items, from, to));
+  };
   return (
     <div className="flex w-full min-w-0 flex-col gap-2">
       {items.length === 0 && <None />}
@@ -171,16 +197,22 @@ function ListEditor(props: EditorProps) {
         const remove = canRemove && (
           <Button
             aria-label={`Remove ${label}`}
-            onClick={() => onChange(items.toSpliced(index, 1))}
+            onClick={() => {
+              rows.removed(index);
+              onChange(items.toSpliced(index, 1));
+            }}
           >
             Remove
           </Button>
         );
-        const ref = index === items.length - 1 ? focus.ref : undefined;
+        const ref = index === items.length - 1 ? rows.focus : undefined;
         if (!blocks) {
           return (
-            // biome-ignore lint/suspicious/noArrayIndexKey: items have no identity but their place
-            <div key={index} ref={ref} className="flex min-w-0 flex-wrap items-center gap-2">
+            <div
+              key={rows.keys[index]}
+              ref={ref}
+              className="flex min-w-0 flex-wrap items-center gap-2"
+            >
               {editor}
               {remove}
             </div>
@@ -188,9 +220,7 @@ function ListEditor(props: EditorProps) {
         }
         return (
           <div
-            // biome-ignore lint/suspicious/noArrayIndexKey: items have no identity but their place
-            key={index}
-            ref={ref}
+            key={rows.keys[index]}
             className="flex min-w-0 flex-col gap-2 rounded-md border border-line p-2"
           >
             <div className="flex flex-wrap items-center gap-2">
@@ -211,7 +241,9 @@ function ListEditor(props: EditorProps) {
               </Button>
               {remove}
             </div>
-            {editor}
+            <div ref={ref} className="min-w-0">
+              {editor}
+            </div>
           </div>
         );
       })}
@@ -220,8 +252,8 @@ function ListEditor(props: EditorProps) {
           aria-label={`Add ${inside(props, "item")}`}
           className="self-start"
           onClick={() => {
-            focus.added();
-            onChange([...items, items.length > 0 ? items[items.length - 1] : first]);
+            rows.added();
+            onChange([...items, added]);
           }}
         >
           Add
@@ -235,7 +267,7 @@ function RecordEditor(props: EditorProps) {
   const { name, schema, value, onChange } = props;
   const entry = recordValueSchemaOf(schema) ?? {};
   // Sorted once, as the value shows; after that a renamed row keeps its place.
-  const rows =
+  const entries =
     value instanceof RecordDraft
       ? value.rows
       : isSchema(value)
@@ -244,23 +276,22 @@ function RecordEditor(props: EditorProps) {
             .map((key) => [key, value[key]] as const)
         : [];
   const set = (next: RecordDraft["rows"]) => onChange(new RecordDraft(next));
-  const focus = useFocusAdded();
+  const rows = useRows(entries.length);
   return (
     <div className="flex w-full min-w-0 flex-col gap-2">
-      {rows.length === 0 && <None />}
-      {rows.map(([key, current], index) => {
+      {entries.length === 0 && <None />}
+      {entries.map(([key, current], index) => {
         const label = inside(props, `entry ${index + 1}`);
         return (
           <div
-            // biome-ignore lint/suspicious/noArrayIndexKey: a key being renamed must keep its row
-            key={index}
-            ref={index === rows.length - 1 ? focus.ref : undefined}
+            key={rows.keys[index]}
+            ref={index === entries.length - 1 ? rows.focus : undefined}
             // On a phone the name wraps above its value, so a line marks where each row ends.
             className="flex min-w-0 flex-wrap items-center gap-2 max-md:border-b max-md:border-line max-md:pb-2"
           >
             <Input
               value={key}
-              onChange={(event) => set(rows.with(index, [event.target.value, current]))}
+              onChange={(event) => set(entries.with(index, [event.target.value, current]))}
               placeholder="Name"
               aria-label={`Name of ${label}`}
               className="min-w-32 flex-1 font-mono"
@@ -269,11 +300,17 @@ function RecordEditor(props: EditorProps) {
               name,
               schema: entry,
               value: current,
-              onChange: (next) => set(rows.with(index, [key, next])),
+              onChange: (next) => set(entries.with(index, [key, next])),
               label: `Value of ${label}`,
               nested: true,
             })}
-            <Button aria-label={`Remove ${label}`} onClick={() => set(rows.toSpliced(index, 1))}>
+            <Button
+              aria-label={`Remove ${label}`}
+              onClick={() => {
+                rows.removed(index);
+                set(entries.toSpliced(index, 1));
+              }}
+            >
               Remove
             </Button>
           </div>
@@ -283,8 +320,8 @@ function RecordEditor(props: EditorProps) {
         aria-label={`Add ${inside(props, "entry")}`}
         className="self-start"
         onClick={() => {
-          focus.added();
-          set([...rows, ["", blankOf(entry)]]);
+          rows.added();
+          set([...entries, ["", blankOf(entry)]]);
         }}
       >
         Add

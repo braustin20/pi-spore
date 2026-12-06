@@ -6,7 +6,7 @@ import { useModels } from "./models.js";
 import { choicesOf, isFraction, unitOf } from "./schema.js";
 import type { EditorProps } from "./setting-editors.js";
 
-export const wide = "min-w-48 flex-1";
+const wide = "min-w-48 flex-1";
 
 export function BooleanEditor({ value, onChange, label }: EditorProps) {
   return (

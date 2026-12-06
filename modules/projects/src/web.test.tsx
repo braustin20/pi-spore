@@ -616,6 +616,7 @@ describe("the global settings panel", () => {
     await click(row(), "Edit");
     await press(row(), "Add item");
     expect(document.activeElement).toBe(control(row(), "item 3"));
+    expect((control(row(), "item 3") as HTMLInputElement).value).toBe("");
     await fill(row(), "item 3", "Temp");
     await press(row(), "Remove item 1");
     await click(row(), "Save");
