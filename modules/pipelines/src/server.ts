@@ -551,8 +551,11 @@ interface PolishFinding {
   finding: Finding;
 }
 
+const whereOf = (finding: Finding) =>
+  finding.file ? ` (${finding.file}${finding.line ? `:${finding.line}` : ""})` : "";
+
 const findingText = (number: number, finding: Finding, stage?: string) => {
-  const where = finding.file ? ` (${finding.file}${finding.line ? `:${finding.line}` : ""})` : "";
+  const where = whereOf(finding);
   const from = stage === undefined ? "" : `(stage "${stage}") `;
   return [
     `${number}. [${finding.severity}] ${from}${finding.title}${where}`,
@@ -954,26 +957,29 @@ export const pipelinesModule: ServerModule = {
             !turn.error &&
             turn.report !== undefined,
         );
-      // Numbered as the polish prompt numbered them: its stages in order, each one's non-blocking findings.
+      // Each group polishes once. Numbered as its prompt numbered them: its stages in order, each one's non-blocking
+      // findings.
       const answers = new Map<string, string>();
-      const polish = ended.turns.findLast(
+      const polishes = ended.turns.filter(
         (turn) => turn.kind === "polish" && !turn.error && turn.report !== undefined,
       );
-      let number = 0;
-      for (const name of polish?.fixFor ?? []) {
-        const review = lastReview(name);
-        for (const [index, finding] of (review?.report?.findings ?? []).entries()) {
-          if (finding.severity === "blocking") continue;
-          number += 1;
-          const response = polish?.report?.responses?.find((r) => r.finding === number);
-          answers.set(
-            `${review?.id}:${index}`,
-            response === undefined
-              ? "No response"
-              : response.status === "fixed"
-                ? "Fixed"
-                : `Declined: ${response.reason}`,
-          );
+      for (const polish of polishes) {
+        let number = 0;
+        for (const name of polish.fixFor ?? []) {
+          const review = lastReview(name);
+          for (const [index, finding] of (review?.report?.findings ?? []).entries()) {
+            if (finding.severity === "blocking") continue;
+            number += 1;
+            const response = polish.report?.responses?.find((r) => r.finding === number);
+            answers.set(
+              `${review?.id}:${index}`,
+              response === undefined
+                ? "No response"
+                : response.status === "fixed"
+                  ? "Fixed"
+                  : `Declined: ${response.reason}`,
+            );
+          }
         }
       }
       const reviews: string[] = [];
@@ -982,9 +988,7 @@ export const pipelinesModule: ServerModule = {
         if (!review?.report?.verdict) continue;
         reviews.push(`- Stage "${stage.name}", round ${review.round}: ${review.report.verdict}`);
         for (const [index, finding] of (review.report.findings ?? []).entries()) {
-          const where = finding.file
-            ? ` (${finding.file}${finding.line ? `:${finding.line}` : ""})`
-            : "";
+          const where = whereOf(finding);
           const answer = answers.get(`${review.id}:${index}`);
           reviews.push(
             `  - ${finding.severity}: ${finding.title}${where}${answer ? `. ${answer}` : ""}`,
