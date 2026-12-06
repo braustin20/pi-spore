@@ -1,6 +1,6 @@
 # 0193. pi-spore ships a project-wiki skill and a docs rule to every agent
 
-- Status: Accepted; adds to [0031](0031-agent-rules-from-spore-bridge.md)
+- Status: Accepted; adds to [0031](0031-agent-rules-from-spore-bridge.md); changed by [0211](0211-new-adr-only-when-three-tests-pass.md)
 - Date: 2026-11-23
 - Requirements: R1.4, R3.5
 

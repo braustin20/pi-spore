@@ -8,6 +8,8 @@ agents across Git projects, with first-class Unity support. Read these before ch
   comments.
 - `docs/architecture.md`: layout, module contract, domain model, and how each part works.
 - `docs/decisions/`: one file per decision. Do not reverse a decision in code. Propose a new ADR instead.
+  Write a new ADR only when a decision is hard to reverse, would surprise a reader who was not there, and is a real
+  trade-off. Record other decisions in the card, the brief, the PR description, or `docs/architecture.md` (ADR 0211).
 - `docs/open-questions.md`: unsettled points. Do not guess an answer to one; ask.
 
 ## Principles

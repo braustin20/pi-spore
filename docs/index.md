@@ -213,7 +213,7 @@ section, update this map in the same change.
 - [0192](decisions/0192-phone-short-viewport-heals-by-display-flip.md): A short phone viewport heals by a display
   flip on the root. Accepted.
 - [0193](decisions/0193-project-wiki-skill-and-docs-rule.md): pi-spore ships a project-wiki skill and a docs rule
-  to every agent. Accepted.
+  to every agent. Accepted; changed by 0211.
 - [0194](decisions/0194-read-only-helpers-for-planner-and-coordinator.md): The planner and the coordinator start
   read-only helpers with `start_helper`. Accepted. Renumbered from 0176.
 - [0195](decisions/0195-uncommitted-work-never-passes.md): Uncommitted work never passes a pipeline, and an empty
@@ -248,6 +248,8 @@ section, update this map in the same change.
   where the worker fixes or declines each one. Accepted.
 - [0210](decisions/0210-settings-entries-carry-their-schema.md): Settings entries carry their schema, default, and
   plain-language help, so the Settings page picks a control per setting. Accepted.
+- [0211](decisions/0211-new-adr-only-when-three-tests-pass.md): A new ADR only when a decision is hard to reverse,
+  surprising, and a real trade-off, in every project. Accepted.
 
 ## Hermes operator docs
 

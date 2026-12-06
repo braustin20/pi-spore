@@ -33,6 +33,21 @@ pages that are stale or missing from the map. Git history records the changes, s
 - When an ADR's status changes, update its line.
 - Docs describe what is true now. When code changes what a doc says, change the doc in the same change.
 
+## When to write an ADR
+
+Write a new ADR only when a decision passes all three tests:
+
+1. **Hard to reverse:** undoing it would cost real work, data, or trust (a schema, a protocol, a security
+   boundary, a public contract).
+2. **Surprising without context:** a reader who was not there would likely ask "why?" or change it back.
+3. **A real trade-off:** there were reasonable options, and this one gives something up.
+
+- Record every other decision where it is used: the card or the brief ("User decision, <date>: ..."), the PR
+  description, or the architecture doc when it describes how the system works now.
+- A change to an existing ADR's decision always gets a new ADR. Existing ADRs stay, and the index lists them all.
+- A project with no ADR folder gets no new ADRs. Starting one is the user's choice.
+- A project `AGENTS.md` that asks for more ADRs wins for that project.
+
 ## Set it up
 
 For a project with no `docs/index.md`:

@@ -1,5 +1,9 @@
 # NNNN. Title
 
+<!-- Write an ADR only when the decision is hard to reverse, would surprise a reader who was not there, and is a
+real trade-off; or when it changes an existing ADR. Otherwise record it in the card, the brief, the PR description,
+or docs/architecture.md. -->
+
 - Status: Proposed | Accepted | Superseded by NNNN
 - Date: YYYY-MM-DD
 - Requirements: R#.#
