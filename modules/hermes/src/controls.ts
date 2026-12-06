@@ -63,7 +63,7 @@ export function createControls(host: ServerHost, hermes: Hermes): Controls {
       minimum: 1,
       title: "Approval timeout",
       description:
-        "Seconds Hermes waits for your answer to an approval request. Set it to match Hermes's approvals.timeout, which pi-spore cannot read. Answers after that are refused as expired.",
+        "Seconds after pi-spore first sees an approval request that it still forwards your answer. Later answers are refused as expired. It does not change how long Hermes itself waits, so set it to match Hermes's approvals.timeout, which pi-spore cannot read.",
     }),
     default: 300,
     scope: "global",
@@ -74,7 +74,7 @@ export function createControls(host: ServerHost, hermes: Hermes): Controls {
       minimum: 1,
       title: "Clarify timeout",
       description:
-        "Seconds Hermes waits for your answer to a clarifying question. Set it to match Hermes's agent.clarify_timeout, 90 by default, which pi-spore cannot read. Answers after that are refused as expired.",
+        "Seconds after pi-spore first sees a clarifying question that it still forwards your answer. Later answers are refused as expired. It does not change how long Hermes itself waits, so set it to match Hermes's agent.clarify_timeout (90 by default), which pi-spore cannot read.",
     }),
     default: 90,
     scope: "global",

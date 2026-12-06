@@ -56,7 +56,7 @@ export async function setupModules(
     schema: Type.Array(Type.String({ minLength: 1 }), {
       title: "Allowed hosts",
       description:
-        "Tailnet host names, such as box.tail1234.ts.net, that pi-spore answers for through tailscale serve. Empty means only this computer can open pi-spore. Needs allowed logins too. A wrong value can lock you out of phone access. Applies after a restart.",
+        "Tailnet host names, such as box.tail1234.ts.net, that pi-spore answers for through tailscale serve. Empty means only this computer can open pi-spore. Needs allowed logins too: with hosts set and no logins, the whole server refuses to start, even on this computer. A wrong value can lock you out of phone access. Applies after a restart.",
     }),
     default: [] as string[],
     scope: "global",
@@ -66,7 +66,7 @@ export async function setupModules(
     schema: Type.Array(Type.String({ minLength: 1 }), {
       title: "Allowed logins",
       description:
-        "Tailscale logins, such as me@example.com, that may open pi-spore from the allowed hosts. Anyone else is refused. Required when allowed hosts is set. A wrong value can lock you out of phone access. Applies after a restart.",
+        "Tailscale logins, such as me@example.com, that may open pi-spore from the allowed hosts. Anyone else is refused. Required when allowed hosts is set: add a login before you restart with hosts set, or the server will not start. A wrong value can lock you out of phone access. Applies after a restart.",
     }),
     default: [] as string[],
     scope: "global",

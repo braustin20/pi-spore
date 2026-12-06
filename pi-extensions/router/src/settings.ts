@@ -161,21 +161,21 @@ const RouterSection = Type.Object(
         minItems: 1,
         title: "Local targets",
         description:
-          "Models the router prefers for easy tasks (rung 1), usually ones that run on your own machine. It uses the first one found in the model catalog when the task fits. This is a preference, not a privacy or billing control: the classifier still reads the task, and a busy or unreachable target sends it to the cloud.",
+          "Models the router prefers for easy tasks (rung 1), usually ones that run on your own machine. It uses the first one found in the model catalog when the task fits. This is a preference, not a privacy or billing control: the classifier still reads the task. A busy target may make the task queue first, up to Max queued, and one that is full or unreachable sends it to the cloud.",
       }),
     ),
     threshold: Type.Optional(
       fraction({
         title: "Cheap threshold",
         description:
-          "A share from 0 to 1. A task goes to rung 1 (a local or the cheapest model) only when the classifier's confidence that it is bounded, explicit, and straightforward reaches this on each. Raise it to send fewer tasks to rung 1; lower it to send more.",
+          "A share from 0 to 1. A task goes to rung 1 (a local or the cheapest model) only when the classifier's confidence that it is bounded, explicit, and straightforward reaches this on each. Raise it to send fewer tasks to rung 1; lower it to send more. This is the normal rule: usage pressure swaps in the pressure threshold, and Explore chance can send a task to rung 1 anyway.",
       }),
     ),
     heavyThreshold: Type.Optional(
       fraction({
         title: "Heavy threshold",
         description:
-          "A share from 0 to 1. A task goes to rung 3 (the strongest) when the classifier's confidence that it is non-visual, routine, and has its design given falls below this on any of them. Raise it to send more tasks to rung 3. Usage pressure never lowers it.",
+          "A share from 0 to 1. A task goes to rung 3 (the strongest) when the classifier's confidence that it is non-visual, routine, and has its design given falls below this on any of them. Raise it to send more tasks to rung 3. This is the normal rule: usage pressure never lowers it, but Explore chance can pull a visual task down to rung 1.",
       }),
     ),
     large: Type.Optional(
