@@ -181,6 +181,10 @@ const blockDelete = (
   store().run(
     `CREATE TRIGGER ${name} BEFORE DELETE ON ${table} FOR EACH ROW WHEN ${when} BEGIN SELECT ${action}; END`,
   );
+const blockInsert = (name: string, table: string, when: string, action: string) =>
+  store().run(
+    `CREATE TRIGGER ${name} BEFORE INSERT ON ${table} FOR EACH ROW WHEN ${when} BEGIN SELECT ${action}; END`,
+  );
 const unblock = (name: string) => store().run(`DROP TRIGGER ${name}`);
 
 const rawCount = () =>
@@ -312,17 +316,41 @@ describe("model call rollup (ADR 0207)", () => {
     });
   });
 
-  it("takes percentiles by nearest rank", async () => {
+  it("takes percentiles by nearest rank, zero samples included", async () => {
     settingsFile({ usage: { modelCalls: { keepDays: 2 } } });
     await start();
     for (let i = 1; i <= 10; i++)
-      insertCall({ at: dayAt(3, i * 1000), decode: i, prefill: 11 - i });
+      insertCall({ at: dayAt(3, i * 1000), model: "ten", decode: i, prefill: 11 - i });
+    // Six samples in no order, with a zero in each: p90 is the largest, which rounding would miss, and a zero
+    // is a sample.
+    const decode = [0, 4, 2, 6, 1, 3];
+    const prefill = [60, 0, 30, 10, 20, 40];
+    const firstToken = [30, 0, 60, 10, 40, 20];
+    for (const i of decode.keys()) {
+      insertCall({
+        at: dayAt(3, 20_000 + i * 1000),
+        model: "six",
+        decode: decode[i] ?? null,
+        prefill: prefill[i] ?? null,
+        firstTokenMs: firstToken[i] ?? null,
+      });
+    }
     await runPrune();
-    expect(days()[0]).toMatchObject({
+    const row = (model: string) => days().find((r) => r.model === model);
+    expect(row("ten")).toMatchObject({
       decode_p50: 5,
       decode_p90: 9,
       prefill_p50: 5,
       prefill_p90: 9,
+    });
+    expect(row("six")).toMatchObject({
+      timed_calls: 6,
+      decode_p50: 2,
+      decode_p90: 6,
+      prefill_p50: 20,
+      prefill_p90: 60,
+      first_token_p50: 20,
+      first_token_p90: 60,
     });
   });
 
@@ -359,10 +387,27 @@ describe("model call rollup (ADR 0207)", () => {
       prefill: 9999,
       firstTokenMs: 99_999,
       input: 1000,
+      cacheRead: 20,
+      cacheWrite: 30,
+      output: 40,
+      reasoning: 50,
+      durationMs: 7000,
+      stop: "error",
     });
     await runPrune();
     const row = find();
-    expect(row).toMatchObject({ calls: 5, input: 1130, timed_calls: 4 });
+    // Every additive column is the sum of the earlier rollup and the late row.
+    expect(row).toMatchObject({
+      calls: 5,
+      errors: 2,
+      input: 1130,
+      cache_read: 24,
+      cache_write: 38,
+      output: 60,
+      reasoning: 50,
+      duration_ms: 10_500,
+      timed_calls: 4,
+    });
     expect(percentiles(row)).toEqual(before);
     expect(rawCount()).toBe(2);
   });
@@ -423,11 +468,16 @@ describe("model call rollup (ADR 0207)", () => {
     insertCall({ at: dayAt(3, 1000) });
     stop();
 
+    // Two days on, so the stored job is already due when the server starts.
     await start({
+      startAt: START + 2 * DAY_MS,
       firstId: 1000,
       until: () => rawCount() === 0 && pruneTimers().length > 0,
     });
     expect(days()).toHaveLength(1);
+    expect(log.info.mock.calls.filter(([text]) => text === "Model calls rolled up")).toHaveLength(
+      1,
+    );
     const jobs = store().all<{ id: string; state: string }>(
       "SELECT id, state FROM core_jobs WHERE kind = 'usage.model-calls-prune'",
     );
@@ -566,55 +616,89 @@ describe("model call rollup (ADR 0207)", () => {
     expect(log.info).toHaveBeenCalledWith("Model calls rolled up", { days: 2, rows: 2, groups: 2 });
   });
 
-  it("rolls up a row at a later run, when the day has aged past the window", async () => {
+  it("rolls up a row at a later run of the same server, once the clock passes the window", async () => {
     settingsFile({ usage: { modelCalls: { keepDays: 2 } } });
     await start();
     insertCall({ at: dayAt(2, 1000) });
     await runPrune();
     expect(rawCount()).toBe(1);
-    stop();
-    // A day later the same row is three days old.
-    await start({
-      startAt: START + DAY_MS,
-      firstId: 1000,
-      until: () => rawCount() === 0 && pruneTimers().length > 0,
-    });
+    (server as TestServer).advance(DAY_MS);
+    expect(await runPrune()).toEqual([DAY_MS]);
+    expect(rawCount()).toBe(0);
     expect(days().map((row) => row.day)).toEqual([dateOf(2)]);
   });
 
-  it("keeps a row too old for a Date, and still rolls up the days after it", async () => {
+  it("rolls up from the first four-digit year and leaves earlier years alone", async () => {
     settingsFile({ usage: { modelCalls: { keepDays: 2 } } });
     await start();
-    insertCall({ at: -8.65e15 });
+    const year0 = Date.parse("0000-01-01T00:00:00Z");
+    // Year -1 prints as -000001, so its days would share a key; the earliest and the lowest valid rows are no better.
+    const expanded = Date.parse("-000001-01-01T00:00:00Z");
+    const untouched = [-8.65e15, year0 - 1, expanded + 1000, expanded + DAY_MS + 1000].sort(
+      (a, b) => a - b,
+    );
+    for (const at of untouched) insertCall({ at });
+    insertCall({ at: year0 + 1000 });
+    insertCall({ at: year0 + DAY_MS + 1000 });
     insertCall({ at: dayAt(3, 1000) });
     await runPrune();
-    expect(rawAt()).toEqual([-8.65e15]);
-    expect(days().map((row) => row.day)).toEqual([dateOf(3)]);
+    expect(rawAt().slice(0, untouched.length)).toEqual(untouched);
+    expect(rawCount()).toBe(untouched.length);
+    expect(days().map((row) => row.day)).toEqual(["0000-01-01", "0000-01-02", dateOf(3)]);
     expect(log.error).not.toHaveBeenCalled();
   });
 
-  it("accepts 100 years of rollups, the most a Date can place, and rejects more", async () => {
-    settingsFile({ usage: { modelCalls: { keepDays: 36_500 }, modelDays: { keepDays: 36_500 } } });
+  it("accepts any whole number of days, and a window past the calendar matches nothing", async () => {
+    settingsFile({ usage: { modelCalls: { keepDays: 36_501 }, modelDays: { keepDays: 36_501 } } });
     await start();
-    insertRollup(dateOf(36_501));
-    insertRollup(dateOf(36_500), { model: "kept" });
+    insertRollup(dateOf(36_502));
+    insertRollup(dateOf(36_501), { model: "kept" });
     await runPrune();
     expect(log.error).not.toHaveBeenCalled();
-    expect(days().map((row) => row.day)).toEqual([dateOf(36_500)]);
+    expect(days().map((row) => row.day)).toEqual([dateOf(36_501)]);
 
-    settingsFile({ usage: { modelDays: { keepDays: 36_501 } } });
+    insertFixture();
+    settingsFile({
+      usage: { modelCalls: { keepDays: 200_000_000 }, modelDays: { keepDays: 200_000_000 } },
+    });
     await runPrune();
-    expect(log.error).toHaveBeenCalledWith(
-      "Pruning model calls failed",
-      expect.objectContaining({ message: expect.stringContaining("usage.modelDays.keepDays") }),
-    );
+    expect(log.error).not.toHaveBeenCalled();
+    expect(rawCount()).toBe(12);
+    expect(days().map((row) => row.day)).toEqual([dateOf(36_501)]);
+  });
+
+  it("expires rollups when raw rows are kept forever", async () => {
+    settingsFile({ usage: { modelCalls: { keepDays: 0 }, modelDays: { keepDays: 30 } } });
+    await start();
+    insertFixture();
+    insertRollup(dateOf(40));
+    insertRollup(dateOf(10), { model: "kept" });
+    await runPrune();
+    expect(rawCount()).toBe(12);
+    expect(days().map((row) => row.day)).toEqual([dateOf(10)]);
+  });
+
+  it("expires a day in the run that rolled it up", async () => {
+    // Day -4 is rolled up and is also older than 3 days, so it must not wait for tomorrow.
+    settingsFile({ usage: { modelCalls: { keepDays: 2 }, modelDays: { keepDays: 3 } } });
+    await start();
+    insertFixture();
+    await runPrune();
+    expect(days().map((row) => row.day)).toEqual([dateOf(3), dateOf(3)]);
+    expect(log.info).toHaveBeenCalledWith("Model calls rolled up", {
+      days: 2,
+      rows: 10,
+      groups: 4,
+    });
+    expect(log.info).toHaveBeenCalledWith("Model day rollups deleted", { rows: 2 });
   });
 
   it("starts from a database that has only raw rows and keeps them", async () => {
     settingsFile({ usage: { modelCalls: { keepDays: 0 } } });
     await start();
     insertFixture();
-    const raw = rawAt();
+    const rows = () => store().all("SELECT * FROM usage_model_calls ORDER BY id");
+    const raw = rows();
     const database = (server as TestServer).paths.database;
     stop();
     // Back to the state before this migration.
@@ -625,7 +709,8 @@ describe("model call rollup (ADR 0207)", () => {
     old.close();
 
     await start({ firstId: 1000 });
-    expect(rawAt()).toEqual(raw);
+    expect(raw).toHaveLength(12);
+    expect(rows()).toEqual(raw);
     expect(days()).toEqual([]);
     expect(
       store().all("SELECT 1 FROM sqlite_master WHERE name = 'usage_model_calls_started'"),
@@ -721,43 +806,126 @@ describe("model call rollup (ADR 0207)", () => {
         rows: 10,
         groups: 4,
       });
+
+      unblock("block_days");
+      await runPrune();
+      expect(days().map((row) => row.day)).toEqual([dateOf(4), dateOf(4), dateOf(3), dateOf(3)]);
+      expect(log.info).toHaveBeenCalledWith("Model day rollups deleted", { rows: 1 });
+    });
+
+    it("undoes the day when a rollup write is skipped without an error", async () => {
+      settingsFile({ usage: { modelCalls: { keepDays: 2 } } });
+      await start();
+      insertFixture();
+      const raw = rawAt();
+      // The sonnet group is written first; the qwen group is silently dropped.
+      blockInsert("skip_qwen", "usage_model_days", "NEW.model = 'qwen'", "RAISE(IGNORE)");
+
+      await runPrune();
+      expect(days()).toEqual([]);
+      expect(rawAt()).toEqual(raw);
+      failed("did not write the rollup of lmstudio/qwen");
+
+      unblock("skip_qwen");
+      await runPrune();
+      expect(days().map((row) => row.calls)).toEqual([4, 1, 4, 1]);
+    });
+
+    it("undoes the groups already written when a later rollup write throws", async () => {
+      settingsFile({ usage: { modelCalls: { keepDays: 2 } } });
+      await start();
+      insertFixture();
+      const raw = rawAt();
+      blockInsert(
+        "abort_qwen",
+        "usage_model_days",
+        "NEW.model = 'qwen'",
+        "RAISE(ABORT, 'blocked')",
+      );
+
+      await runPrune();
+      expect(days()).toEqual([]);
+      expect(rawAt()).toEqual(raw);
+      failed("blocked");
     });
   });
 
   describe("a bad setting", () => {
     const SECRET = "secret-value-123";
     const good = { modelCalls: { keepDays: 2 }, modelDays: { keepDays: 30 } };
-    const cases: [string, object][] = [
-      ["usage.modelCalls.keepDays", { ...good, modelCalls: { keepDays: -1 } }],
-      ["usage.modelCalls.keepDays", { ...good, modelCalls: { keepDays: SECRET } }],
-      ["usage.modelDays.keepDays", { ...good, modelDays: { keepDays: -1 } }],
-      ["usage.modelDays.keepDays", { ...good, modelDays: { keepDays: SECRET } }],
-      ["usage.modelDays.keepDays", { ...good, modelDays: { keepDays: 1.5 } }],
+    const cases = [
+      {
+        label: "modelCalls -1",
+        key: "usage.modelCalls.keepDays",
+        bad: { modelCalls: { keepDays: -1 } },
+      },
+      {
+        label: "modelCalls text",
+        key: "usage.modelCalls.keepDays",
+        bad: { modelCalls: { keepDays: SECRET } },
+      },
+      {
+        label: "modelDays -1",
+        key: "usage.modelDays.keepDays",
+        bad: { modelDays: { keepDays: -1 } },
+      },
+      {
+        label: "modelDays text",
+        key: "usage.modelDays.keepDays",
+        bad: { modelDays: { keepDays: SECRET } },
+      },
+      {
+        label: "modelDays fraction",
+        key: "usage.modelDays.keepDays",
+        bad: { modelDays: { keepDays: 1.5 } },
+      },
     ];
 
+    const seed = () => {
+      insertFixture();
+      insertRollup(dateOf(400));
+    };
+    const errorMessage = () => {
+      const [, details] =
+        log.error.mock.calls.find(([text]) => text === "Pruning model calls failed") ?? [];
+      return (details as { message: string }).message;
+    };
+    const fixed = async () => {
+      settingsFile({ usage: good });
+      await runPrune();
+      expect(rawCount()).toBe(2);
+      expect(days().map((row) => row.day)).toEqual([dateOf(4), dateOf(4), dateOf(3), dateOf(3)]);
+    };
+
     it.each(cases)(
-      "for %s deletes nothing from either table, and the next run works once the file is fixed",
-      async (key, bad) => {
+      "$label deletes nothing from either table, and works once the file is fixed",
+      async ({ key, bad }) => {
         await start();
-        insertFixture();
-        insertRollup(dateOf(400));
-        settingsFile({ usage: bad });
+        seed();
+        settingsFile({ usage: { ...good, ...bad } });
 
         expect(await runPrune()).toEqual([DAY_MS]);
         expect(rawCount()).toBe(12);
         expect(days().map((row) => row.day)).toEqual([dateOf(400)]);
-        const [, details] =
-          log.error.mock.calls.find(([text]) => text === "Pruning model calls failed") ?? [];
-        const message = (details as { message: string }).message;
+        const message = errorMessage();
         expect(message).toContain(key);
         expect(message).toContain(join(home, "settings.json"));
         expect(message).not.toContain(SECRET);
-
-        settingsFile({ usage: good });
-        await runPrune();
-        expect(rawCount()).toBe(2);
-        expect(days().map((row) => row.day)).toEqual([dateOf(4), dateOf(4), dateOf(3), dateOf(3)]);
+        await fixed();
       },
     );
+
+    it("deletes nothing when settings.json is not JSON, and works once the file is fixed", async () => {
+      await start();
+      seed();
+      writeFileSync(join(home, "settings.json"), `{ "usage": ${SECRET}`);
+
+      expect(await runPrune()).toEqual([DAY_MS]);
+      expect(rawCount()).toBe(12);
+      expect(days().map((row) => row.day)).toEqual([dateOf(400)]);
+      expect(errorMessage()).toContain(join(home, "settings.json"));
+      expect(errorMessage()).not.toContain(SECRET);
+      await fixed();
+    });
   });
 });

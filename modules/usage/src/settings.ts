@@ -7,11 +7,10 @@ import Type from "typebox";
  * `retention.days`.
  */
 export function declareUsageSettings(settings: Settings) {
-  // 36500 days is 100 years; a longer window would put the cutoff outside the range of a Date. Use 0 to keep forever.
   const days = (key: string, fallback: number) =>
     settings.declare({
       key,
-      schema: Type.Integer({ minimum: 0, maximum: 36_500 }),
+      schema: Type.Integer({ minimum: 0 }),
       default: fallback,
       scope: "global",
     });

@@ -228,8 +228,11 @@ export function recordModelCalls(
 }
 
 export const DAY_MS = 86_400_000;
-/** The earliest instant `Date` can show; `toISOString` throws before it. */
-const MIN_DATE_MS = -8.64e15;
+/**
+ * The first instant whose UTC date has a four-digit year. Before it `toISOString` writes an expanded year, and two
+ * days would share one `YYYY-MM-DD` key, or the Date range would end and it would throw.
+ */
+const MIN_DAY_MS = Date.parse("0000-01-01T00:00:00Z");
 
 /** One row per UTC day, model, role, and place. Raw rows older than the keep window are summed into it (ADR 0207). */
 export const MODEL_DAYS_MIGRATION = `
@@ -363,9 +366,9 @@ function groupCalls(rows: CallRow[]): Group[] {
  */
 function rollUp(host: ServerHost, cutoff: number, total: RollUpTotal): void {
   // Each pass starts after the last day, so a day that was not emptied can never make the loop repeat. The first
-  // pass starts at the first instant a Date can show: an older started_at could not name its day and would block
-  // every later day, so such a row stays.
-  let from = MIN_DATE_MS;
+  // pass starts at MIN_DAY_MS: an older started_at has no `YYYY-MM-DD` key and would block every later day, so such
+  // a row stays.
+  let from = MIN_DAY_MS;
   for (;;) {
     const oldest = host.store.all<{ first: number | null }>(
       "SELECT MIN(started_at) AS first FROM usage_model_calls WHERE started_at >= ? AND started_at < ?",
@@ -387,7 +390,7 @@ function rollUp(host: ServerHost, cutoff: number, total: RollUpTotal): void {
       );
       const groups = groupCalls(rows);
       for (const g of groups) {
-        host.store.run(
+        const written = host.store.run(
           `INSERT INTO usage_model_days (day, provider, model, role, local, calls, errors, input, cache_read,
             cache_write, output, reasoning, duration_ms, timed_calls, decode_p50, decode_p90, prefill_p50,
             prefill_p90, first_token_p50, first_token_p90)
@@ -418,6 +421,10 @@ function rollUp(host: ServerHost, cutoff: number, total: RollUpTotal): void {
           percentile(g.firstToken, 0.5),
           percentile(g.firstToken, 0.9),
         );
+        // A write that SQLite skipped without an error would let the delete below drop the calls.
+        if (written.changes !== 1) {
+          throw new Error(`Rolling up ${day} did not write the rollup of ${g.provider}/${g.model}`);
+        }
       }
       const { changes } = host.store.run(
         "DELETE FROM usage_model_calls WHERE started_at >= ? AND started_at < ?",
@@ -456,7 +463,8 @@ export function pruneModelCalls(
     }
   }
   const daysCutoff = keepCutoff(now, keep.modelDaysKeepDays);
-  if (daysCutoff !== undefined) {
+  // A cutoff before the first four-digit year matches no rollup row.
+  if (daysCutoff !== undefined && daysCutoff >= MIN_DAY_MS) {
     const { changes } = host.store.run(
       "DELETE FROM usage_model_days WHERE day < ?",
       utcDate(daysCutoff),
