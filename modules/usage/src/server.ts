@@ -30,6 +30,7 @@ import {
   UsageRouterRequest,
   type UsageWarning,
 } from "@pi-spore/shared";
+import { BACKFILL_KEY, backfillModelCalls, STATE_MIGRATION } from "./backfill.js";
 import { calibration, type Outcome } from "./calibration.js";
 import { fetchCodexUsage, readCodexLogin } from "./codex.js";
 import {
@@ -89,6 +90,7 @@ const CODEX_POLL_JOB = "usage.codex-poll";
 /** ChatGPT's usage endpoint is asked once a minute (ADR 0153). */
 const CODEX_POLL_MS = 60_000;
 const MODEL_CALLS_PRUNE_JOB = "usage.model-calls-prune";
+const MODEL_CALLS_BACKFILL_JOB = "usage.model-calls-backfill";
 const NOT_ENDED = ["running", "waiting", "interrupted"] as const;
 
 const MIGRATIONS = [
@@ -104,6 +106,7 @@ const MIGRATIONS = [
   )`,
   MODEL_CALLS_MIGRATION,
   MODEL_DAYS_MIGRATION,
+  STATE_MIGRATION,
 ];
 
 interface OutcomeRow {
@@ -217,12 +220,55 @@ export function createUsageModule(options: UsageModuleOptions = {}): ServerModul
         },
       ]);
 
+      // ADR 0207: once, the rows of calls made before this version are read back from the session files.
+      host.jobs.define<Record<string, never>, never>(MODEL_CALLS_BACKFILL_JOB, [
+        {
+          name: "backfill",
+          run: async () => {
+            try {
+              const resolved = await host.settings.resolve();
+              await backfillModelCalls(
+                host,
+                { agents, pipelines, workspaces },
+                resolved.get(keys.modelCallsKeepDays).value,
+              );
+            } catch (error) {
+              host.log.error("Backfilling model calls failed", {
+                message: error instanceof Error ? error.message : String(error),
+              });
+              throw error;
+            }
+            return {
+              commit: () => {
+                host.store.run(
+                  "INSERT OR REPLACE INTO usage_state (key, value) VALUES (?, ?)",
+                  BACKFILL_KEY,
+                  new Date(host.now()).toISOString(),
+                );
+              },
+              next: null,
+            };
+          },
+        },
+      ]);
+
       // The server polls once at start, then every interval. Jobs from before the restart give way to the new one.
       host.onStarted(() => {
         for (const job of host.jobs.list({ kind: CODEX_POLL_JOB, key: "all", states: NOT_ENDED })) {
           host.jobs.cancel(job.id);
         }
         host.jobs.start(CODEX_POLL_JOB, {}, { key: "all", after: 0 });
+        // One from before a restart resumes instead. The runner orders jobs per kind and key, so the prune can run
+        // beside it; that is safe, since the backfill skips the days before the prune's cutoff.
+        const backfilled = host.store.get("SELECT 1 FROM usage_state WHERE key = ?", BACKFILL_KEY);
+        const backfilling = host.jobs.list({
+          kind: MODEL_CALLS_BACKFILL_JOB,
+          key: "model-calls",
+          states: NOT_ENDED,
+        });
+        if (!backfilled && backfilling.length === 0) {
+          host.jobs.start(MODEL_CALLS_BACKFILL_JOB, {}, { key: "model-calls" });
+        }
         for (const job of host.jobs.list({
           kind: MODEL_CALLS_PRUNE_JOB,
           key: "model-calls",

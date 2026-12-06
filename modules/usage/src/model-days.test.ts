@@ -675,7 +675,7 @@ describe("model call rollup (ADR 0207)", () => {
     // Back to the state before this migration.
     const old = new DatabaseSync(database);
     old.exec(
-      "DROP TABLE usage_model_days; DROP INDEX usage_model_calls_started; DELETE FROM core_migrations WHERE module = 'usage' AND version = 3",
+      "DROP TABLE usage_model_days; DROP INDEX usage_model_calls_started; DROP TABLE usage_state; DELETE FROM core_migrations WHERE module = 'usage' AND version >= 3",
     );
     old.close();
 

@@ -3,8 +3,14 @@ import type { Agents, ModelCall } from "@pi-spore/mod-agents/server";
 import type { Pipelines } from "@pi-spore/mod-pipelines/server";
 import type { Workspaces } from "@pi-spore/mod-workspaces/server";
 import { ApiError, type ServerHost } from "@pi-spore/module-api";
-import { loadSettings, type RoutingRecord, readRecords, routingFile } from "@pi-spore/router";
-import type { PipelineTurn } from "@pi-spore/shared";
+import {
+  loadSettings,
+  type RouterSettings,
+  type RoutingRecord,
+  readRecords,
+  routingFile,
+} from "@pi-spore/router";
+import type { PipelineRun, PipelineTurn } from "@pi-spore/shared";
 
 /** One row per model call (ADR 0207). The unique key on session file and start makes a message one row. */
 export const MODEL_CALLS_MIGRATION = `
@@ -76,6 +82,117 @@ const notFound = (error: unknown) => error instanceof ApiError && error.status =
 /** Only the name: an error's message can quote the call's error text. */
 const errorName = (error: unknown) => (error instanceof Error ? error.name : typeof error);
 
+/** The routing file's size, 0 when there is none. */
+export async function routingSize(home: string): Promise<number> {
+  const stats = await stat(routingFile(home)).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return undefined;
+    throw error;
+  });
+  // A read of a FIFO waits for a writer, and every later write waits behind it.
+  if (stats && !stats.isFile()) throw new Error("The routing file is not a regular file");
+  return stats?.size ?? 0;
+}
+
+export const isLocal = (tiers: RouterSettings["tiers"], provider: string, model: string): boolean =>
+  tiers[`${provider}/${model}`] === "local";
+
+export function projectOf(workspaces: Workspaces, workspaceId: string): string | null {
+  try {
+    return workspaces.get(workspaceId).projectId;
+  } catch (error) {
+    if (notFound(error)) return null;
+    throw error;
+  }
+}
+
+/** The agent's newest turn created at or before `at`, across the workspace's runs. */
+export function turnOf(
+  runs: readonly PipelineRun[],
+  agentId: string,
+  at: number,
+): PipelineTurn | null {
+  let found: PipelineTurn | null = null;
+  for (const run of runs) {
+    for (const turn of run.turns) {
+      if (turn.agentId !== agentId || turn.createdAt > at) continue;
+      if (!found || turn.createdAt > found.createdAt) found = turn;
+    }
+  }
+  return found;
+}
+
+/** The rung of the agent's newest routing decision at or before `at`. */
+export function rungOf(
+  records: readonly RoutingRecord[],
+  agentId: string,
+  at: number,
+): number | null {
+  let found: RoutingRecord | undefined;
+  for (const record of records) {
+    if (record.agentId !== agentId || record.at > at) continue;
+    if (!found || record.at > found.at) found = record;
+  }
+  return found?.rung ?? null;
+}
+
+/** The values of one row: a live call, or a message read back from a session file (no agent when it is unknown). */
+export type CallValues = Omit<ModelCall, "agentId" | "role" | "kind"> &
+  Partial<Pick<ModelCall, "agentId" | "role" | "kind">> & {
+    projectId: string | null;
+    turn: PipelineTurn | null;
+    rung: number | null;
+    local: boolean;
+    backfilled: boolean;
+  };
+
+/** Inserts one row unless the message has one already. True when a row was added. */
+export function insertCall(host: ServerHost, call: CallValues): boolean {
+  const { usage, turn } = call;
+  const { durationMs, prefillTps, decodeTps } = speeds({ ...call, ...usage });
+  const { changes } = host.store.run(
+    `INSERT OR IGNORE INTO usage_model_calls (id, agent_id, workspace_id, project_id, session_file, role, chat_kind,
+      run_id, stage, turn_id, turn_kind, provider, model, requested_model, rung, thinking_level, started_at,
+      first_token_at, ended_at, duration_ms, input, cache_read, cache_write, output, reasoning, prefill_tps,
+      decode_tps, stop_reason, error, local, backfilled)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    host.newId(),
+    call.agentId ?? null,
+    call.workspaceId,
+    call.projectId,
+    call.sessionFile ?? null,
+    call.role ?? null,
+    call.kind ?? null,
+    turn?.runId ?? null,
+    turn?.stage ?? null,
+    turn?.id ?? null,
+    turn?.kind ?? null,
+    call.provider,
+    call.model,
+    call.requestedModel ?? null,
+    call.rung,
+    call.thinkingLevel ?? null,
+    call.startedAt,
+    call.firstTokenAt ?? null,
+    call.endedAt,
+    durationMs,
+    usage.input,
+    usage.cacheRead,
+    usage.cacheWrite,
+    usage.output,
+    usage.reasoning,
+    prefillTps,
+    decodeTps,
+    call.stopReason,
+    // Code points, so a cut never splits a surrogate pair.
+    call.errorMessage === undefined
+      ? null
+      : Array.from(call.errorMessage).slice(0, ERROR_LENGTH).join(""),
+    call.local ? 1 : 0,
+    call.backfilled ? 1 : 0,
+  );
+  return changes > 0;
+}
+
 /** Stores each model call of every agent as one `usage_model_calls` row. No prompt, reply, or tool text. */
 export function recordModelCalls(
   host: ServerHost,
@@ -84,13 +201,7 @@ export function recordModelCalls(
   let routing: { size: number; records: RoutingRecord[] } = { size: -1, records: [] };
   // The router appends from other Pi processes; a new size means new lines.
   const routingRecords = async (): Promise<RoutingRecord[]> => {
-    const stats = await stat(routingFile(host.home.root)).catch((error: NodeJS.ErrnoException) => {
-      if (error.code === "ENOENT") return undefined;
-      throw error;
-    });
-    // A read of a FIFO waits for a writer, and every later write waits behind it.
-    if (stats && !stats.isFile()) throw new Error("The routing file is not a regular file");
-    const size = stats?.size ?? 0;
+    const size = await routingSize(host.home.root);
     if (size !== routing.size) {
       const { records } = await readRecords(host.home.root, Number.POSITIVE_INFINITY);
       routing = { size, records };
@@ -99,10 +210,10 @@ export function recordModelCalls(
   };
 
   const settingsErrors = new Set<string>();
-  const isLocal = async (provider: string, model: string): Promise<boolean> => {
+  const localModel = async (provider: string, model: string): Promise<boolean> => {
     try {
       const { tiers } = await loadSettings(host.home.root);
-      return tiers[`${provider}/${model}`] === "local";
+      return isLocal(tiers, provider, model);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       if (!settingsErrors.has(message)) {
@@ -133,84 +244,24 @@ export function recordModelCalls(
     }
   };
 
-  const projectOf = (workspaceId: string): string | null => {
-    try {
-      return deps.workspaces.get(workspaceId).projectId;
-    } catch (error) {
-      if (notFound(error)) return null;
-      throw error;
-    }
-  };
-
-  /** The agent's newest turn created at or before the call's start, across the workspace's runs. */
-  const turnOf = (call: ModelCall): PipelineTurn | undefined => {
-    let found: PipelineTurn | undefined;
-    for (const run of deps.pipelines.runsOf(call.workspaceId)) {
-      for (const turn of run.turns) {
-        if (turn.agentId !== call.agentId || turn.createdAt > call.startedAt) continue;
-        if (!found || turn.createdAt > found.createdAt) found = turn;
-      }
-    }
-    return found;
-  };
-
-  const rungOf = async (call: ModelCall): Promise<number | null> => {
-    let found: RoutingRecord | undefined;
-    for (const record of await routingRecords()) {
-      if (record.agentId !== call.agentId || record.at > call.startedAt) continue;
-      if (!found || record.at > found.at) found = record;
-    }
-    return found?.rung ?? null;
-  };
-
   const store = async (call: ModelCall): Promise<void> => {
-    const local = await isLocal(call.provider, call.model);
+    const local = await localModel(call.provider, call.model);
     const rung =
-      call.requestedModel === "spore/auto" ? await orNull(call, "rung", () => rungOf(call)) : null;
-    const turn = call.kind === "stage" ? await orNull(call, "turn", () => turnOf(call)) : null;
-    const projectId = await orNull(call, "project", () => projectOf(call.workspaceId));
-    const { usage } = call;
-    const { durationMs, prefillTps, decodeTps } = speeds({ ...call, ...usage });
-    host.store.run(
-      `INSERT OR IGNORE INTO usage_model_calls (id, agent_id, workspace_id, project_id, session_file, role, chat_kind,
-        run_id, stage, turn_id, turn_kind, provider, model, requested_model, rung, thinking_level, started_at,
-        first_token_at, ended_at, duration_ms, input, cache_read, cache_write, output, reasoning, prefill_tps,
-        decode_tps, stop_reason, error, local)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      host.newId(),
-      call.agentId,
-      call.workspaceId,
-      projectId,
-      call.sessionFile ?? null,
-      call.role,
-      call.kind,
-      turn?.runId ?? null,
-      turn?.stage ?? null,
-      turn?.id ?? null,
-      turn?.kind ?? null,
-      call.provider,
-      call.model,
-      call.requestedModel ?? null,
-      rung,
-      call.thinkingLevel ?? null,
-      call.startedAt,
-      call.firstTokenAt ?? null,
-      call.endedAt,
-      durationMs,
-      usage.input,
-      usage.cacheRead,
-      usage.cacheWrite,
-      usage.output,
-      usage.reasoning,
-      prefillTps,
-      decodeTps,
-      call.stopReason,
-      // Code points, so a cut never splits a surrogate pair.
-      call.errorMessage === undefined
-        ? null
-        : Array.from(call.errorMessage).slice(0, ERROR_LENGTH).join(""),
-      local ? 1 : 0,
+      call.requestedModel === "spore/auto"
+        ? await orNull(call, "rung", async () =>
+            rungOf(await routingRecords(), call.agentId, call.startedAt),
+          )
+        : null;
+    const turn =
+      call.kind === "stage"
+        ? await orNull(call, "turn", () =>
+            turnOf(deps.pipelines.runsOf(call.workspaceId), call.agentId, call.startedAt),
+          )
+        : null;
+    const projectId = await orNull(call, "project", () =>
+      projectOf(deps.workspaces, call.workspaceId),
     );
+    insertCall(host, { ...call, projectId, turn, rung, local, backfilled: false });
   };
 
   // The listener must be synchronous; the chain keeps rows in call order. A failure never reaches the chat.
