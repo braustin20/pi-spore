@@ -92,10 +92,13 @@ export interface Runs {
   /**
    * Sets how a lane that names a card links it: the kanban module sets it, so runs does not depend on kanban
    * (ADR 0180). At most one linker. `startLane` calls it inside the lane's transaction, before the lane is stored, so
-   * it must be synchronous and throws `ApiError` to refuse the lane (ADR 0180).
+   * it must be synchronous and throws `ApiError` to refuse the lane (ADR 0180). The result carries the card's labels,
+   * which give the lane its `bugFix` when the request has none (ADR 0206).
    */
   setCardLinker(
-    link: (card: { cardId: string; projectId: string; runWorkspaceId: string }) => void,
+    link: (card: { cardId: string; projectId: string; runWorkspaceId: string }) => {
+      labels: string[];
+    },
   ): void;
 }
 

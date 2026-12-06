@@ -700,6 +700,8 @@ export const kanbanModule: ServerModule = {
       move(load(row.id), "in-progress", undefined, "lane-started");
       // The lane's transaction is still open, so the board publishes after it commits, as runs does.
       queueMicrotask(publish);
+      // ADR 0206: the labels tell runs whether the card makes the lane a bug fix.
+      return { labels: readLabels(row) };
     });
 
     workspaces.afterStateChange((workspace) => {
