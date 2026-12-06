@@ -764,7 +764,7 @@ describe("spore-bridge", () => {
     expect(STAGE_WORKER_RULES).not.toContain("before you make a new test pass");
   });
 
-  // ADR 0199, ADR 0206: a missing test blocks only the golden path, real harm, or an observed bug; proofs stay a bug fix's.
+  // A test for every small branch made test code outgrow the code it checks.
   it("tells a reviewer which missing tests block, and to check tests and comments for bloat", () => {
     const oneLine = (rules: string) => rules.replace(/\s+/g, " ");
     expect(oneLine(STAGE_REVIEWER_RULES)).toContain(
@@ -785,7 +785,7 @@ describe("spore-bridge", () => {
     );
   });
 
-  // ADR 0199: the brief names few tests, and the work comes back only with them.
+  // The brief names few tests, and the work comes back only with them.
   it("names the few tests to add in the brief and checks them on return", () => {
     const oneLine = (rules: string) => rules.replace(/\s+/g, " ");
     const briefItem =
