@@ -1123,8 +1123,10 @@ export const runsModule: ServerModule = {
           brief,
           name: lane.name,
           askingAgentId: run.coordinator_agent_id,
-          // ADR 0206: a revise of a bug-fix lane is still a bug fix, so both branches carry the flag.
+          // ADR 0206: a revise of a bug-fix lane is still a bug fix, so both branches carry the flag, and it keeps
+          // the earlier run's test manifest, so a revise that adds no test still has the lane's regression proof.
           bugFix: lane.bug_fix === 1,
+          ...(lane.pipeline_run_id ? { testsFrom: lane.pipeline_run_id } : {}),
           ...(reuse
             ? { pipeline: REVISE_PIPELINE, previousRunId: lane.pipeline_run_id as string }
             : { pipeline: lane.pipeline, ...(workerModel ? { workerModel } : {}) }),

@@ -3186,6 +3186,30 @@ describe("revising a lane (ADR 0158)", () => {
     expect((await laneOf(server, run.id, lane.id)).bugFix).toBe(true);
   });
 
+  // ADR 0206: a revise starts with the earlier run's manifest, so a fix that only cleans up keeps the lane's
+  // regression test and its proof, and the revise's gate still passes.
+  it("keeps the first run's regression tests for a revise that reports none", async () => {
+    const { lane, first, revise, untilLane, pipelineRuns } = await passedLane(
+      "keeptests",
+      { worker: [FIX_PROVED, FIX], reviewer: [LOOKS_FINE, APPROVE] },
+      GREEN,
+      { bugFix: true },
+    );
+    await artifacts.write(
+      { scope: "workspace", id: lane.workspaceId as string },
+      "proofs/day.md",
+      "FAIL: the day cycle stalls\n",
+    );
+    expect(first.tests).toEqual([{ name: "day cycle", regression: true, proof: "proofs/day.md" }]);
+
+    const revised = await revise();
+    expect(revised.tests).toEqual(first.tests);
+
+    await untilLane("passed");
+    const done = (await pipelineRuns()).find((entry) => entry.id === revised.id) as PipelineRun;
+    expect(done).toMatchObject({ state: "passed", tests: first.tests });
+  });
+
   it("shows the reviewer the previous findings and the fix diff", async () => {
     const { server, revise, untilLane, pipelineRuns } = await passedLane("findings", {
       worker: [DONE, FIX],
@@ -3263,6 +3287,32 @@ describe("revising a lane (ADR 0158)", () => {
     const gone = await deliveredWith(server, run.coordinatorAgentId, "worker chat is gone");
     expect(gone).toContain(`Lane "feature" (${lane.id})`);
     expect(gone).toContain('"rv"');
+  });
+
+  // ADR 0206: the re-run on a new worker keeps the earlier tests too, not only the reuse revise.
+  it("keeps the earlier regression tests for a new worker of a bug-fix lane", async () => {
+    const { server, lane, first, revise, untilLane } = await passedLane(
+      "closed-keeptests",
+      { worker: [FIX_PROVED, FIX], reviewer: [LOOKS_FINE, APPROVE] },
+      GREEN,
+      { bugFix: true },
+    );
+    await artifacts.write(
+      { scope: "workspace", id: lane.workspaceId as string },
+      "proofs/day.md",
+      "FAIL: the day cycle stalls\n",
+    );
+    await until(
+      async () =>
+        (await server.request("POST", `/api/agents/${first.workerAgentId}/close`)).status === 200,
+    );
+
+    const revised = await revise();
+    await untilLane("passed");
+
+    expect(revised.pipelineId).toBe("rv");
+    expect(revised.workerAgentId).not.toBe(first.workerAgentId);
+    expect(revised.tests).toEqual(first.tests);
   });
 
   describe("on a new model (ADR 0182)", () => {
