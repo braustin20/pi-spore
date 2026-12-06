@@ -649,7 +649,6 @@ describe("the global settings panel", () => {
     expect(chips()).toEqual([".env", "Library"]);
 
     await click(row(), "Edit");
-    // The editor lists the same items, so a read-only copy would show them twice.
     expect(chips()).toEqual([]);
     expect((control(row(), "item 1") as HTMLInputElement).value).toBe(".env");
     expect((control(row(), "item 2") as HTMLInputElement).value).toBe("Library");
