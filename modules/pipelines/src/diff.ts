@@ -14,16 +14,27 @@ export const NO_DIFF = [
   "",
 ].join("\n");
 
-/** Added lines split by kind of file, for the reviewer's size line. */
+/**
+ * Added lines split by kind of file, for the reviewer's size line. `partial` marks a file list cut short, where the
+ * counts hold the files listed and no more.
+ */
 export interface AddedLines {
   tests: number;
   other: number;
+  partial?: true;
 }
 
 /** The reviewer's diff text, and the counts only when version control produced a real diff. */
 export interface DiffRender {
   text: string;
   added?: AddedLines;
+}
+
+/** The reviewer's size line: a floor when a file list was cut short, so the counts read as a minimum. */
+export function sizeLine(added: AddedLines): string {
+  const atLeast = added.partial ? "at least " : "";
+  const rest = added.partial ? ", more files changed than the list holds" : "";
+  return `The change adds ${atLeast}${added.tests} lines in test files and ${atLeast}${added.other} lines in other files${rest}. Weigh this in your conciseness check; it is not a gate.`;
 }
 
 const TEST_FOLDERS = ["test-fixtures", "__tests__", "Tests"];
@@ -35,7 +46,7 @@ function isTestPath(path: string): boolean {
   return (
     name.includes(".test.") ||
     name.includes(".spec.") ||
-    parts.some((part) => TEST_FOLDERS.includes(part)) ||
+    parts.slice(0, -1).some((part) => TEST_FOLDERS.includes(part)) ||
     name.endsWith("Tests.cs")
   );
 }
@@ -79,8 +90,8 @@ async function section(
 ): Promise<Section> {
   const listed = await ops.files(location, scope, MAX_FILES);
   const shown = listed.files.slice(0, MAX_DIFF_FILES);
-  // Every listed file counts, so a diff cut short does not shrink the reported size.
-  const added: AddedLines = { tests: 0, other: 0 };
+  // Every listed file counts: the cap on shown diffs keeps its lines out of the text and not out of the total.
+  const added: AddedLines = { tests: 0, other: 0, ...(listed.truncated ? { partial: true } : {}) };
   for (const file of listed.files)
     added[isTestPath(file.path) ? "tests" : "other"] += file.additions;
   const lines = [`## ${title}`, ""];
@@ -94,6 +105,17 @@ async function section(
   return { lines, added };
 }
 
+/** A section with no files and no counts, for the half of the diff a workspace without a base cannot show. */
+const NO_COMMITS: Section = {
+  lines: [
+    "## Committed changes",
+    "",
+    "(the workspace has no base, so committed changes are not listed)",
+    "",
+  ],
+  added: { tests: 0, other: 0 },
+};
+
 /**
  * The reviewer's diff: the commits since `base`, then the uncommitted and untracked files, with the added lines of
  * both sections. Without a base only the second part exists, and the text says so.
@@ -105,26 +127,20 @@ export async function renderDiff(
 ): Promise<DiffRender> {
   const committed = base
     ? await section(ops, location, { kind: "line", base }, `Committed since ${base}`)
-    : {
-        lines: [
-          "## Committed changes",
-          "",
-          "(the workspace has no base, so committed changes are not listed)",
-          "",
-        ],
-        added: { tests: 0, other: 0 },
-      };
+    : NO_COMMITS;
   const uncommitted = await section(
     ops,
     location,
     { kind: "uncommitted" },
     "Uncommitted and untracked",
   );
+  const added: AddedLines = {
+    tests: committed.added.tests + uncommitted.added.tests,
+    other: committed.added.other + uncommitted.added.other,
+    ...(committed.added.partial || uncommitted.added.partial ? { partial: true } : {}),
+  };
   return {
     text: ["# Diff", "", ...committed.lines, ...uncommitted.lines].join("\n"),
-    added: {
-      tests: committed.added.tests + uncommitted.added.tests,
-      other: committed.added.other + uncommitted.added.other,
-    },
+    added,
   };
 }

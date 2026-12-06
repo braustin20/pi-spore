@@ -48,7 +48,7 @@ import {
 } from "@pi-spore/shared";
 import Type, { type Static } from "typebox";
 import { type Pipelines, PipelinesKey, type StartRunRequest } from "./contract.js";
-import { type AddedLines, type DiffRender, NO_DIFF, renderDiff } from "./diff.js";
+import { type AddedLines, type DiffRender, NO_DIFF, renderDiff, sizeLine } from "./diff.js";
 import { loadPipelines, ROUTE_MODEL } from "./files.js";
 
 export * from "./contract.js";
@@ -482,11 +482,7 @@ const reviewPrompt = (
     "",
     `The brief is the workspace artifact ${paths.brief}.`,
     `The diff is the workspace artifact ${paths.diff}: the commits since the base, then the uncommitted and untracked files. A note marks any file whose diff is cut short; read that file.`,
-    ...(added
-      ? [
-          `The change adds ${added.tests} lines in test files and ${added.other} lines in other files. Weigh this in your conciseness check; it is not a gate.`,
-        ]
-      : []),
+    ...(added ? [sizeLine(added)] : []),
     bugFix
       ? "This run fixes an observed bug."
       : "This run is not a bug fix; its tests need no fail-first proof.",
