@@ -23,8 +23,9 @@ export interface Providers extends ProviderProposer {
    * provider with the manifest's id, endpoint, and api, the change adds the manifest's model to it. Throws 422
    * `provider_probe_failed` (nothing filed) with each check's name and detail, 409 `provider_mismatch` when the
    * existing provider's `baseUrl` or `api` is not the manifest's, 409 `provider_model_exists` when it already has the
-   * manifest's model, and 422 `provider_config_invalid` for a `models.json` that is not a JSON object, a `providers`
-   * value that is not an object, or a provider entry with no `models` array.
+   * manifest's model, and 422 `provider_config_invalid` for a `models.json` that is not a JSON object, is not valid
+   * UTF-8, has a `providers` value that is not an object, or has a provider entry with no `models` array or with the
+   * same key twice.
    */
   propose: ProviderProposer["propose"];
 }

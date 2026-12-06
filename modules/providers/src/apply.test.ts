@@ -69,7 +69,13 @@ const OTHER_MODEL = `        {
  * key is the line after the `models` list, so it falls in the diff's context lines next to an insert.
  */
 function sameProvider(
-  overrides: { endpoint?: string; api?: string; models?: string } = {},
+  overrides: {
+    endpoint?: string;
+    api?: string;
+    models?: string;
+    /** The lines after the `models` list, where another key or another shape can sit. */
+    afterModels?: string;
+  } = {},
 ): string {
   return `{
   "providers": {
@@ -83,7 +89,7 @@ function sameProvider(
       "models": [
 ${overrides.models ?? OTHER_MODEL}
       ],
-      "apiKey": "${OTHER_KEY}"
+${overrides.afterModels ?? `      "apiKey": "${OTHER_KEY}"`}
     }
   }
 }
@@ -453,6 +459,17 @@ describe("provider proposal (FAKE model server)", () => {
       `"${MODEL}"`,
     ],
     [
+      "the endpoint again as a second baseUrl",
+      () =>
+        sameProvider({
+          afterModels: `      "apiKey": "${OTHER_KEY}",
+      "baseUrl": "https://elsewhere.example/v1"`,
+        }),
+      422,
+      "provider_config_invalid",
+      '"baseUrl"',
+    ],
+    [
       "a models value that is not an array",
       () => `{ "providers": { "${PROVIDER}": { "models": {} } } }\n`,
       422,
@@ -475,6 +492,40 @@ describe("provider proposal (FAKE model server)", () => {
       expect(readFileSync(modelsPath, "utf8")).toBe(text);
     },
   );
+
+  it("hides a headers field that is not an object in the add-model diff", async () => {
+    const before = sameProvider({
+      afterModels: `      "headers": "Bearer ${OTHER_KEY}",
+      "apiKey": "${OTHER_KEY}"`,
+    });
+    writeFileSync(modelsPath, before);
+
+    const { approval } = await proposed();
+
+    const { diff } = subjectOf(approval);
+    expect(diff).toContain('"headers": "<redacted>"');
+    expect(diff).not.toContain(OTHER_KEY);
+    expect(diff).not.toContain(OTHER_HEADER);
+  });
+
+  it("refuses a models.json that is not valid UTF-8, and files nothing", async () => {
+    const before = sameProvider();
+    // One byte that cannot decode, put inside a model name where the JSON around it stays whole.
+    const at = before.indexOf("other-model") + "other".length;
+    const broken = Buffer.concat([
+      Buffer.from(before.slice(0, at), "utf8"),
+      Buffer.from([0xff]),
+      Buffer.from(before.slice(at), "utf8"),
+    ]);
+    writeFileSync(modelsPath, broken);
+
+    const error = await errorOf(await propose(), 422);
+
+    expect(error.code).toBe("provider_config_invalid");
+    expect(error.message).toContain("UTF-8");
+    expect(await approvalsOf()).toEqual([]);
+    expect(readFileSync(modelsPath).equals(broken)).toBe(true);
+  });
 
   it("shows a diff that adds the entry and hides every key and header value", async () => {
     const { approval } = await proposed();
