@@ -2969,6 +2969,12 @@ async function startGates(
 const untilState = (server: TestServer, runId: string, state: PipelineRun["state"]) =>
   until(async () => (await getRun(server, runId)).state === state);
 
+/** Waits until the run passes or fails, and returns it, so a wrong end shows its state and message. */
+async function untilEnded(server: TestServer, runId: string) {
+  await until(async () => ["passed", "failed"].includes((await getRun(server, runId)).state));
+  return getRun(server, runId);
+}
+
 describe("a gate stage", () => {
   const GATES = `${IMPLEMENT}\n[[stage]]\nname = "gates"\ngates = ["check", "test"]\nfail_first = "artifact"\n`;
   const reviewThenGates = `${withReview("rounds = 1", "fix_passes = 1")}\n[[stage]]\nname = "gates"\ngates = ["check"]\nfail_first = "artifact"\n`;
@@ -3016,9 +3022,7 @@ describe("a gate stage", () => {
     userPipeline(server.paths.root, "p", GATES);
     const { run } = await json<{ run: PipelineRun }>(await startRun(server, workspaceId), 201);
 
-    await until(async () => ["passed", "failed"].includes((await getRun(server, run.id)).state));
-
-    const done = await getRun(server, run.id);
+    const done = await untilEnded(server, run.id);
     expect([done.state, done.message]).toEqual(["passed", undefined]);
     expect(done.tests).toEqual([{ name: "adds" }]);
     expect(ran()).toEqual(["check", "test"]);
@@ -3034,9 +3038,9 @@ describe("a gate stage", () => {
       true,
     );
 
-    await untilState(server, runId, "failed");
+    const done = await untilEnded(server, runId);
 
-    expect((await getRun(server, runId)).message).toBe("bug fix run lists no regression test");
+    expect([done.state, done.message]).toEqual(["failed", "bug fix run lists no regression test"]);
     expect(ran()).toEqual([]);
     expect(await actionRuns(server, workspaceId)).toEqual([]);
   });
@@ -3051,9 +3055,9 @@ describe("a gate stage", () => {
       true,
     );
 
-    await untilState(server, runId, "failed");
+    const done = await untilEnded(server, runId);
 
-    expect((await getRun(server, runId)).message).toBe("bug fix run lists no regression test");
+    expect([done.state, done.message]).toEqual(["failed", "bug fix run lists no regression test"]);
     expect(ran()).toEqual([]);
   });
 
@@ -3081,8 +3085,9 @@ describe("a gate stage", () => {
       true,
     );
 
-    await untilState(server, runId, "passed");
+    const done = await untilEnded(server, runId);
 
+    expect([done.state, done.message]).toEqual(["passed", undefined]);
     expect(ran()).toEqual(["check", "test"]);
   });
 
@@ -3141,11 +3146,13 @@ describe("a gate stage", () => {
     userPipeline(server.paths.root, "p", reviewThenGates);
     const { run } = await json<{ run: PipelineRun }>(await startBugFix(server, workspaceId), 201);
 
-    await untilState(server, run.id, "failed");
+    const done = await untilEnded(server, run.id);
 
-    const done = await getRun(server, run.id);
+    expect([done.state, done.message]).toEqual([
+      "failed",
+      "missing fail-first proof for b (proofs/b.md)",
+    ]);
     expect(kinds(done)).toEqual(["task1", "review1", "fix1"]);
-    expect(done.message).toBe("missing fail-first proof for b (proofs/b.md)");
     expect(ran()).toEqual([]);
   });
   it("passes the default shape: implement, review, adversarial, then each gate once with trigger pipeline", async () => {
