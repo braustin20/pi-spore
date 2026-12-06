@@ -145,16 +145,55 @@ export type CallValues = Omit<ModelCall, "agentId" | "role" | "kind"> &
     backfilled: boolean;
   };
 
-/** Inserts one row unless the message has one already. True when a row was added. */
+const COLUMNS = [
+  "id",
+  "agent_id",
+  "workspace_id",
+  "project_id",
+  "session_file",
+  "role",
+  "chat_kind",
+  "run_id",
+  "stage",
+  "turn_id",
+  "turn_kind",
+  "provider",
+  "model",
+  "requested_model",
+  "rung",
+  "thinking_level",
+  "started_at",
+  "first_token_at",
+  "ended_at",
+  "duration_ms",
+  "input",
+  "cache_read",
+  "cache_write",
+  "output",
+  "reasoning",
+  "prefill_tps",
+  "decode_tps",
+  "stop_reason",
+  "error",
+  "local",
+  "backfilled",
+];
+// A live row replaces a backfilled one: the backfill can read a message from the file before its live write lands,
+// and only the live row has the first token and the chat's model. Any other repeat is left as it is.
+const INSERT_CALL = `INSERT INTO usage_model_calls (${COLUMNS.join(", ")})
+  VALUES (${COLUMNS.map(() => "?").join(", ")})
+  ON CONFLICT (session_file, started_at) DO UPDATE SET
+  ${COLUMNS.slice(1)
+    .map((column) => `${column} = excluded.${column}`)
+    .join(", ")}
+  WHERE usage_model_calls.backfilled = 1 AND excluded.backfilled = 0`;
+
+/** Inserts one row unless the message has one already. True when a row was added or a backfilled one replaced. */
 export function insertCall(host: ServerHost, call: CallValues): boolean {
   const { usage, turn } = call;
   const { durationMs, prefillTps, decodeTps } = speeds({ ...call, ...usage });
   const { changes } = host.store.run(
-    `INSERT OR IGNORE INTO usage_model_calls (id, agent_id, workspace_id, project_id, session_file, role, chat_kind,
-      run_id, stage, turn_id, turn_kind, provider, model, requested_model, rung, thinking_level, started_at,
-      first_token_at, ended_at, duration_ms, input, cache_read, cache_write, output, reasoning, prefill_tps,
-      decode_tps, stop_reason, error, local, backfilled)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    INSERT_CALL,
     host.newId(),
     call.agentId ?? null,
     call.workspaceId,
