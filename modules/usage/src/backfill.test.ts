@@ -33,6 +33,8 @@ const hooks = vi.hoisted(() => ({
   holdBackfill: undefined as Promise<void> | undefined,
   holdLive: undefined as Promise<void> | undefined,
   fileReads: new Map<string, number>(),
+  /** Who read settings.json inside the backfill job's step: `host` (host settings) or `router`. */
+  jobSettingsReads: [] as string[],
   faults: new Map<string, string>(),
 }));
 const reads = hooks.reads;
@@ -74,6 +76,21 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   }) as typeof actual.lstat;
   const readFile = (async (path: string, ...rest: unknown[]) => {
     fault(`read:${path}`);
+    if (String(path).endsWith("/settings.json")) {
+      const limit = Error.stackTraceLimit;
+      Error.stackTraceLimit = 100;
+      const stack = new Error().stack ?? "";
+      Error.stackTraceLimit = limit;
+      if (stack.includes("runBackfill")) {
+        hooks.jobSettingsReads.push(
+          stack.includes("/server-core/src/settings.ts")
+            ? "host"
+            : stack.includes("/router/src/settings.ts")
+              ? "router"
+              : "other",
+        );
+      }
+    }
     hooks.fileReads.set(String(path), (hooks.fileReads.get(String(path)) ?? 0) + 1);
     return (actual.readFile as (...args: unknown[]) => unknown)(path, ...rest);
   }) as typeof actual.readFile;
@@ -324,6 +341,7 @@ beforeEach(() => {
   hooks.holdBackfill = undefined;
   hooks.holdLive = undefined;
   hooks.fileReads.clear();
+  hooks.jobSettingsReads = [];
   hooks.faults.clear();
   for (const fn of Object.values(log)) fn.mockClear();
 });
@@ -816,7 +834,7 @@ describe("model call backfill (ADR 0207)", () => {
     expect(marker()).toHaveLength(1);
   });
 
-  it("reads the settings and the routing file once per run and the runs once per workspace", async () => {
+  it("reads settings.json once per owner, the routing file once, and the runs once per workspace", async () => {
     for (const ws of ["ws-a", "ws-b"]) {
       for (const name of ["one.jsonl", "two.jsonl"]) {
         session(ws, name, [
@@ -840,6 +858,8 @@ describe("model call backfill (ADR 0207)", () => {
     writeFileSync(join(home, "usage", "routing.jsonl"), "");
     await start();
     expect(rows()).toHaveLength(12);
+    // Two reads of settings.json in the job, never per file or row: keepDays from host settings, tiers from the router.
+    expect(hooks.jobSettingsReads).toEqual(["host", "router"]);
     expect(reads).toEqual({ settings: 1, routing: 1 });
     expect(pipelines.runsOfCalls).toEqual(["ws-a", "ws-b"]);
 

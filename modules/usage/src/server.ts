@@ -235,38 +235,37 @@ export function createUsageModule(options: UsageModuleOptions = {}): ServerModul
         host.jobs.start(MODEL_CALLS_PRUNE_JOB, {}, { key: "model-calls", after: 0 });
       };
 
-      // ADR 0207: once, the rows of calls made before this version are read back from the session files.
+      // ADR 0207: once, the rows of calls made before this version are read back from the session files. Settings are
+      // read once per owner: keepDays from host settings, the tiers from the router's (in the backfill).
+      const runBackfill = async (): Promise<{ next: null }> => {
+        try {
+          const resolved = await host.settings.resolve();
+          const total = await backfillModelCalls(
+            host,
+            { agents, pipelines, workspaces },
+            resolved.get(keys.modelCallsKeepDays).value,
+          );
+          // The runner orders jobs only within a kind, so the prune starts here, in one commit with the marker:
+          // it never runs beside the backfill, and never before the backfill ended.
+          host.store.transaction(() => {
+            host.store.run(
+              "INSERT OR REPLACE INTO usage_state (key, value) VALUES (?, ?)",
+              BACKFILL_KEY,
+              new Date(host.now()).toISOString(),
+            );
+            startPrune();
+          });
+          host.log.info("Model calls backfilled", { ...total });
+        } catch (error) {
+          host.log.error("Backfilling model calls failed", {
+            message: error instanceof Error ? error.message : String(error),
+          });
+          throw error;
+        }
+        return { next: null };
+      };
       host.jobs.define<Record<string, never>, never>(MODEL_CALLS_BACKFILL_JOB, [
-        {
-          name: "backfill",
-          run: async () => {
-            try {
-              const resolved = await host.settings.resolve();
-              const total = await backfillModelCalls(
-                host,
-                { agents, pipelines, workspaces },
-                resolved.get(keys.modelCallsKeepDays).value,
-              );
-              // The runner orders jobs only within a kind, so the prune starts here, in one commit with the marker:
-              // it never runs beside the backfill, and never before the backfill ended.
-              host.store.transaction(() => {
-                host.store.run(
-                  "INSERT OR REPLACE INTO usage_state (key, value) VALUES (?, ?)",
-                  BACKFILL_KEY,
-                  new Date(host.now()).toISOString(),
-                );
-                startPrune();
-              });
-              host.log.info("Model calls backfilled", { ...total });
-            } catch (error) {
-              host.log.error("Backfilling model calls failed", {
-                message: error instanceof Error ? error.message : String(error),
-              });
-              throw error;
-            }
-            return { next: null };
-          },
-        },
+        { name: "backfill", run: runBackfill },
       ]);
 
       // The server polls once at start, then every interval. Jobs from before the restart give way to the new one.
