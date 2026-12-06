@@ -207,9 +207,9 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
   - Every run of the agent replaces the global `AGENTS.md` in the prompt with pi-spore's rules (ADR 0031). Side
     chats (`PI_SPORE_CHAT_KIND=side`) get side chat rules instead (ADR 0033), and planner chats
     (`PI_SPORE_CHAT_KIND=planner`) get planner rules (ADR 0174). Stage agents get stage worker or stage
-    reviewer rules: end every turn with `report`, and record fail-first proofs (ADR 0199: a failing run before the
-    code, or with the code broken on purpose and restored). The reviewers check that the brief's tests are there and
-    that each proof fails for the right reason. The stage worker runs `check`, then
+    reviewer rules: end every turn with `report`, and, on a bug-fix run, record a fail-first proof for each
+    regression test (ADR 0206; ADR 0199: a failing run before the fix, or with the fix reverted on purpose and
+    restored). The reviewers check that the brief's tests are there and that each proof fails for the right reason. The stage worker runs `check`, then
     the full `run_action test`, before every `report`, and puts both results in it, so a break shows up before the
     reviewers, not at the final gates. The orchestrator rules say to start
     every subagent with `async: true`, because a foreground child does not load the chat's extensions (ADR 0120),
@@ -219,7 +219,8 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     Every role's rules end with one docs paragraph (`DOCS_RULES`, ADR 0193): start with `docs/index.md` when the
     project has one, update it in the same change as the docs, and use the project-wiki skill for the format, the
     setup, and the lint.
-  - `start_pipeline` `{ brief, pipeline?, name? }`, only in the orchestrator chat (`worker` kind, no run role; ADR 0162):
+  - `start_pipeline` `{ brief, pipeline?, name?, bugFix? }`, only in the orchestrator chat (`worker` kind, no run
+    role; ADR 0162). `bugFix` (default `false`) marks a slice that fixes an observed bug (ADR 0206). It
     posts `POST /api/bridge/pipelines` with the tool call id as receipt and ends the turn with `terminate: true`.
     The run's end arrives later as a message (section 8). `start_pipeline`, `start_lane`, and `revise_lane` read a
     brief artifact, so they are registered with `executionMode: "sequential"`. Pi then runs every tool call of that
@@ -234,13 +235,14 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     `contact_supervisor`; do not guess. Section 8 has the server side.
   - `report` `{ turn, summary, verdict?, findings?, tests? }`, only in stage agents (R6.7): ends a pipeline turn with
     `terminate: true` through `POST /api/bridge/reports` (open to read-only reviewers). Reviewers give a verdict
-    (`approve`, `revise`) and findings (`blocking`, `important`, `minor`); the worker lists each new test with the
-    artifact path of its failing run. For a reviewer's REVISE with findings but none blocking, the tool first asks
+    (`approve`, `revise`) and findings (`blocking`, `important`, `minor`); the worker lists each new test as
+    `{ name, regression?, proof? }`: a regression test (`regression: true`, a bug-fix run only) needs `proof`, the
+    artifact path of its failing run, or the report answers 400 `bad_report` (ADR 0206). For a reviewer's REVISE with findings but none blocking, the tool first asks
     the Jev classifier (`router.classifier`, through `ctx.modelRegistry.classify`) whether another round is worth
     it, and adds `earlyStop: { stop, probability }` (stop at P >= 0.7), or `{ stop: false, error }` when the
     classifier fails (ADR 0140).
   - Run tools (R7, ADR 0150), by `PI_SPORE_RUN_ROLE`. The coordinator gets `start_lane` `{ name, brief, wave,
-    dependsOn?, pipeline?, model? }`, `revise_lane` `{ laneId, brief, model? }`, `merge_lane` `{ laneId }`, and
+    dependsOn?, cardId?, pipeline?, model?, bugFix? }`, `revise_lane` `{ laneId, brief, model? }`, `merge_lane` `{ laneId }`, and
     `answer_lane` `{ questionId, answer }`, and coordinator rules in place of the orchestrator rules. Of the card
     tools it gets only `kanban_list_cards`, `kanban_read_card`, and `kanban_add_card` (ADR 0154). A lane agent
     gets `ask_coordinator` `{ question }` in place of `request_human_input`; it files the question and ends the turn
@@ -579,7 +581,8 @@ interface ChangeOps {
 ## 8. Pipelines
 
 See [ADR 0006](decisions/0006-declared-pipelines.md), [ADR 0015](decisions/0015-review-rounds.md),
-[ADR 0016](decisions/0016-fail-first-proof.md), [ADR 0199](decisions/0199-proof-by-breaking-the-code.md), [ADR 0140](decisions/0140-pipeline-stage-agents.md),
+[ADR 0016](decisions/0016-fail-first-proof.md), [ADR 0199](decisions/0199-proof-by-breaking-the-code.md),
+[ADR 0206](decisions/0206-fail-first-proof-only-for-bug-fixes.md), [ADR 0140](decisions/0140-pipeline-stage-agents.md),
 [ADR 0158](decisions/0158-revise-lane-is-a-fix-pass.md), [ADR 0162](decisions/0162-orchestrator-starts-pipeline-runs.md),
 [ADR 0178](decisions/0178-parallel-reviews-and-early-gates.md), and [ADR 0187](decisions/0187-pause-and-resume-a-pipeline-run.md). Requirements R6, R4.4,
 R4.9.
@@ -618,7 +621,7 @@ fix_passes = 1            # a REVISE on the last round gets one fix, with no rev
 name = "gates"
 with_previous = true      # runs while the reviewers read; runs again after every fix
 gates = ["check", "test"] # action names from config.toml
-fail_first = "artifact"   # every new test needs its proof artifact (ADR 0016, ADR 0199)
+fail_first = "artifact"   # a bug-fix run's regression tests need their proof artifacts (ADR 0206)
 ```
 
 A built-in `light` is used the same way when no file has id `light`. It is `default` without the `adversarial`
@@ -685,13 +688,14 @@ fail_first = "artifact"
   `review` and `gates`. How a group runs is under "Parallel review rounds" and "Gates".
 - `GET /api/pipelines/workspaces/:id` lists the pipelines a workspace can start; a bad file shows its error and
   never falls back to the built-in one.
-- **Runs** (`pipelines_runs`, `pipelines_turns`). `POST /api/pipelines/workspaces/:id/runs` `{ pipeline, brief, name? }`
+- **Runs** (`pipelines_runs`, `pipelines_turns`). `POST /api/pipelines/workspaces/:id/runs` `{ pipeline, brief, name?, bugFix? }`
   stores the file's SHA-256, its parsed stages (an edit never changes a running run), the brief, and the asking chat
   (the active orchestrator chat). One run per workspace is `running` or `waiting_user` (409 `pipeline_running`).
   States: `running`, `waiting_user`, `passed`, `failed`, `stopped`. `name` (1 to 80 characters, column `name`) is
   the slice's label only; the run returns it when set. The orchestrator passes the slice's name from its plan; a lane
-  run gets the lane's name.
-- **From the orchestrator** (ADR 0162). The bridge route `POST /api/bridge/pipelines` `{ brief, pipeline?, name? }` reads
+  run gets the lane's name. `bugFix` (column `bug_fix`, default false) marks a run that fixes an observed bug; the
+  view shows `bugFix: true` only then (ADR 0206).
+- **From the orchestrator** (ADR 0162). The bridge route `POST /api/bridge/pipelines` `{ brief, pipeline?, name?, bugFix? }` reads
   `brief` as an artifact path of the caller's workspace (404 `brief_not_found`) and calls `PipelinesKey.start` with
   `pipeline` (default `default`) and the caller as the asking chat. Side chats are refused (403 `read_only_chat`).
   The tool call id is its Idempotency-Key, so a replayed call starts no second run.
@@ -799,8 +803,9 @@ fail_first = "artifact"
   rounds.
 - **Review rounds** (R6.3, R6.4). Round r starts a fresh reviewer with the brief, the manifest with proof paths, and
   a diff artifact `pipelines/<run>/<stage>-<r>.diff` (commits since the base, then uncommitted and untracked files,
-  from the provider's `changes`). The prompt asks for each test the brief suggests, and for a proof that shows each
-  listed test can fail; the adversarial prompt also asks for each edge case or failure path no test covers (ADR 0199).
+  from the provider's `changes`). The prompt names the run's kind (bug fix or not) and asks for each test the brief
+  suggests; on a bug-fix run it also asks for a proof that shows each regression test can fail (ADR 0206). The
+  adversarial prompt also asks for each edge case or failure path no test covers (ADR 0199).
   Round 1 also gets the worker's task report summary, so the reviewer can read why a suggested test changed.
   From round 2 on, the prompt also has the previous round's summary and findings and
   the worker's fix report. It tells the reviewer to check each earlier finding first, to answer REVISE only for a
@@ -858,9 +863,11 @@ fail_first = "artifact"
   `message_end`) publishes the runs event, so the tab follows it without polling.
 - **Gates** (R6.5, ADR 0016, ADR 0178, ADR 0199). A gate stage is a group member like a reviewer; a gate stage alone is a
   group of one. `advance` opens the group's gate round with the review round: the job checkpoint holds `round` and
-  each gate member's place (`places`: gate and attempt, by stage name). With `fail_first = "artifact"`, each test in
-  the manifest needs a non-empty proof artifact, checked every gate round because fixes add tests; a missing one
-  makes the member red with `missing fail-first proof for <test> (<proof>)` and runs none of its actions. `await`
+  each gate member's place (`places`: gate and attempt, by stage name). With `fail_first = "artifact"` on a bug-fix
+  run (ADR 0206), the manifest needs at least one regression test, else the member is red with
+  `bug fix run lists no regression test`, and each regression test needs a non-empty proof artifact, else
+  `missing fail-first proof for <test> (<proof>)`. It is checked every gate round because fixes add tests. A red
+  check runs none of the member's actions. On a run that is not a bug fix, `fail_first` checks nothing. `await`
   drives the gates without blocking, next to the open review turns: each gate runs through
   `ActionsKey.start(..., "pipeline", { key })` with the key `<run>:<stage>:<round>:<action>:<attempt>`, so a step that
   runs again gets the same action run back, and a re-run after a fix starts a new one. A queued or running action
@@ -889,7 +896,7 @@ fail_first = "artifact"
 | Route | Does |
 |---|---|
 | `GET /api/pipelines/workspaces/:id` | `{ pipelines }` |
-| `POST /api/pipelines/workspaces/:id/runs` `{ pipeline, brief, name? }` | Starts a run (201). |
+| `POST /api/pipelines/workspaces/:id/runs` `{ pipeline, brief, name?, bugFix? }` | Starts a run (201). |
 | `GET /api/pipelines/workspaces/:id/runs` | `{ runs }`, newest first, each with its turns and `blocked`. |
 | `GET /api/pipelines/runs/:id` | `{ run }` |
 | `POST /api/pipelines/runs/:id/retry` | Runs the run's waiting step now (409 `run_not_waiting`). A turn whose agent failed: the same agent continues (ADR 0198). |
@@ -960,7 +967,9 @@ The `runs` module (not core, requires `projects`, `workspaces`, `agents`, `artif
   stores it in `runs_lanes.card_id` and shows it as `cardId`. Runs does not require kanban: kanban sets a card
   linker with `RunsKey.setCardLinker`, and `startLane` calls it inside the transaction that stores the lane, so a
   refusal rolls the lane back. Without a linker a `cardId` answers 422 `cards_not_supported`. A card another lane of
-  the run names answers 409 `card_in_lane`. Kanban's checks and the move are in section 12. `revise_lane` keeps the
+  the run names answers 409 `card_in_lane`. The linker returns the card's labels: with no `bugFix` in the request,
+  a card labeled `bug` makes the lane a bug fix (ADR 0206). The lane stores `bug_fix` and passes it to each
+  pipeline run it starts. Kanban's checks and the move are in section 12. `revise_lane` keeps the
   card; a cancelled, failed, or declined lane leaves it where it is.
 - **Lanes.** `start_lane` takes a brief that is an artifact of the run workspace (404 `brief_not_found`), a wave
   (1 or more), lane ids it depends on (400 `bad_depends_on`), a pipeline (default `default`), and a model.

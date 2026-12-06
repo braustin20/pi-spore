@@ -109,7 +109,7 @@ not built in v1.
   2. `review`: a fresh read-only reviewer each round, at most 2 rounds. A REVISE on round 2 gets one last fix pass,
      with no review after it.
   3. `adversarial`: an adversarial reviewer, 1 round, one fix pass on REVISE.
-  4. `gates`: the project's checks, plus a recorded fail-first proof for each new test.
+  4. `gates`: the project's checks, plus a recorded fail-first proof for each regression test of a bug fix.
 
   Stages 2 to 4 run together as one parallel group (ADR 0178). Each round runs its reviewers and the gates at the
   same time. One fix gets the findings of every reviewer and every red gate. After each fix, the gates run again.
@@ -118,9 +118,10 @@ not built in v1.
   pass after its last round. A Jev check after each review round may stop early when the remaining findings are
   minor. It can never add rounds. A stage with no last fix pass asks the user at its limit: fix once, go on, or
   stop.
-- R6.5 Fail-first proof: the worker records a failing run of each new test as an artifact: before the code, or with
-  the code broken on purpose. The brief suggests the tests. The reviewer checks the tests and the proofs. The gate
-  stage re-runs only the final passing suite.
+- R6.5 Fail-first proof: on a bug-fix run, the worker records a failing run of each regression test (a test that
+  reproduces the observed bug) as an artifact: before the fix, or with the fix reverted on purpose. Other tests need
+  no proof. The brief suggests the tests. The reviewer checks the tests and the proofs. The gate stage re-runs only
+  the final passing suite.
 - R6.6 Stages survive a server restart and resume from their last committed step.
 - R6.7 Verdicts and findings (blocking, important, minor) are shown on the workspace.
 - R6.8 A workspace can run a pipeline without a run.
