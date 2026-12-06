@@ -1311,8 +1311,7 @@ See [ADR 0022](decisions/0022-usage-tracking.md).
   - Reply stats: the topic `usage:calls:<agentId>` sends the agent's model-call rows as stats (model, speed, first
     token, tokens, time, no text). Its snapshot is `{ show, calls }`, where `show` is the `usage.replyStats` setting
     (default on); each new row is a `call` event. A call stored while the snapshot is read can arrive twice, so the
-    browser keeps one entry per `startedAt`. The stats read counts as REAL, and a row with a number that is not
-    finite is left out of the topic. A reply with no row shows no line. The usage web module sets the agents
+    browser keeps one entry per `startedAt`. A reply with no row shows no line. The usage web module sets the agents
     slot `AgentsWeb.setReplyFooter(hook)`; the chat calls the hook once and shows its line, muted and one size
     smaller, under each assistant message that ends a run (stop reason not `toolUse`, not the streaming message):
     short model name, decode and prefill speed, first token, tokens in (cached) and out (reasoning), time, cost from

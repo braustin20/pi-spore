@@ -228,24 +228,8 @@ export interface StatsRow {
   backfilled: number;
 }
 
-/**
- * One row as the stats line and the topic carry it. Undefined for a row with a number that is not finite, such as a
- * duration that overflowed: JSON sends it as null, and the browser would reject the whole snapshot.
- */
-export function callStats(row: StatsRow): CallStats | undefined {
-  const numbers = [
-    row.started_at,
-    row.first_token_at ?? 0,
-    row.duration_ms,
-    row.input,
-    row.cache_read,
-    row.cache_write,
-    row.output,
-    row.reasoning,
-    row.prefill_tps ?? 0,
-    row.decode_tps ?? 0,
-  ];
-  if (!numbers.every(Number.isFinite)) return undefined;
+/** One row as the stats line and the topic carry it. */
+export function callStats(row: StatsRow): CallStats {
   return {
     startedAt: row.started_at,
     provider: row.provider,
@@ -387,8 +371,8 @@ export function recordModelCalls(
       projectOf(deps.workspaces, call.workspaceId),
     );
     const stored = storeCall(host, { ...call, projectId, turn, rung, local, backfilled: false });
-    const stats = stored && callStats(stored);
-    if (stats) host.events.publish(`usage:calls:${call.agentId}`, { type: "call", call: stats });
+    if (stored === undefined) return;
+    host.events.publish(`usage:calls:${call.agentId}`, { type: "call", call: callStats(stored) });
   };
 
   // The listener must be synchronous; the chain keeps rows in call order. A failure never reaches the chat.
