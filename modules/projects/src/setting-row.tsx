@@ -12,7 +12,8 @@ import {
   useConfirm,
 } from "@pi-spore/ui";
 import { type ReactNode, useState } from "react";
-import { descriptionOf, isNumeric, titleOf } from "./schema.js";
+import { finishDraft } from "./draft.js";
+import { descriptionOf, titleOf } from "./schema.js";
 import { valueEditor } from "./setting-editors.js";
 import { SettingValue } from "./setting-value.js";
 
@@ -75,7 +76,7 @@ function SettingRow({
   save?: SaveSetting | undefined;
   stale?: boolean | undefined;
 }) {
-  const { key, value, source, schema } = entry;
+  const { key, value, source, schema, default: defaultValue } = entry;
   // `json` holds the text while the row edits JSON; the form edits `value` itself.
   const [draft, setDraft] = useState<{ value: unknown; json?: string } | undefined>();
   const [error, setError] = useState<string | undefined>();
@@ -91,6 +92,7 @@ function SettingRow({
       value: draft.value,
       onChange: (next) => setDraft({ value: next }),
       label: key,
+      defaultValue,
     });
   const jsonText = draft && (draft.json ?? (form ? undefined : pretty(draft.value)));
 
@@ -115,8 +117,13 @@ function SettingRow({
   };
   const toJson = () => {
     if (!draft) return;
-    setError(undefined);
-    setDraft({ value: draft.value, json: pretty(draft.value) });
+    try {
+      const finished = finishDraft(draft.value);
+      setDraft({ value: finished, json: pretty(finished) });
+      setError(undefined);
+    } catch (caught) {
+      setError(errorText(caught));
+    }
   };
   const toForm = () => {
     if (jsonText === undefined) return;
@@ -129,14 +136,10 @@ function SettingRow({
   };
   const saveDraft = () => {
     if (!draft) return;
-    if (jsonText === undefined && isNumeric(schema) && typeof draft.value !== "number") {
-      setError("Enter a number");
-      return;
-    }
-    // Broken JSON throws inside `run`, so the row shows the parse error and nothing is sent.
+    // Broken JSON or an unfinished form throws inside `run`, so the row shows why and nothing is sent.
     void run(() => ({
       key,
-      value: jsonText === undefined ? draft.value : parseJson(jsonText),
+      value: jsonText === undefined ? finishDraft(draft.value) : parseJson(jsonText),
     }));
   };
 

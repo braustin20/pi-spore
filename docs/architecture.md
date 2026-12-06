@@ -2630,8 +2630,15 @@ The resolver is `createSettings` in `packages/server-core`; modules reach it as 
   for a literal choice, a text field for a string (empty saves `null` when the schema allows `null`), and for a
   `format: "model"` string the model picker with "Custom…" to type a `provider/id`. A typed model that Pi does not list
   gets a warning. A `format: "classifier"` string edits as text, because no route lists classifier models. The Settings page loads the list once from `GET /api/agents/models`; when that fails, it shows one
-  warning and the model fields take typed ids. Every open editor has "Edit as JSON", a JSON text area that "Use the
-  form" leaves when its text parses; a list, object, or record opens straight in JSON. Save sends `{ key, value }` and
+  warning and the model fields take typed ids. Lists, objects, and records edit with forms built from the same
+  controls (`setting-editors.tsx`): a list of scalars has one row per item with Remove and Add; an object has one line
+  per field with its title and help, and an optional field has Set and Clear (Clear removes the key); a list of
+  objects has a block per item with Move up, Move down, and Remove, and Add copies the last item (or the default's
+  first); a record has a name field, the value's control, and Remove per entry, sorted by name when the editor opens.
+  Add and Remove hide at the schema's `maxItems` and `minItems`. Save says "Enter a number" for any number field that
+  is not one, and "Each name must be different" when two record entries share a name, and sends nothing. Every open
+  editor has "Edit as JSON", a JSON text area that "Use the form" leaves when its text parses; a value with any part no
+  form fits opens straight in JSON. Save sends `{ key, value }` and
   Reset sends `{ key, unset: true }` to the PUT route above. After it works, the panel loads again from its GET route,
   so the row shows the server's value and source, and the row says "Saved". A failure, or JSON that does not parse,
   shows in the row and keeps the editor open. After a save of an `agents.*` or `server.*` key, the row says "Saved.

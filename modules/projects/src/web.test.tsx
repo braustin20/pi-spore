@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { type ApiClient, ApiContext, ApiRequestError, type WebHost } from "@pi-spore/module-api";
+import { routerSettingEntries } from "@pi-spore/router";
 import type { SettingEntry, SettingSource, Workspace } from "@pi-spore/shared";
 import type { ComponentType } from "react";
 import { act } from "react";
@@ -153,6 +154,32 @@ async function type(within: HTMLElement, text: string) {
     Object.getOwnPropertyDescriptor(proto.prototype, "value")?.set?.call(field, text);
     field.dispatchEvent(new Event("input", { bubbles: true }));
   });
+}
+
+function control(within: HTMLElement, label: string): HTMLElement {
+  const found = within.querySelector<HTMLElement>(`[aria-label="${label}"]`);
+  if (!found) throw new Error(`no control ${label}`);
+  return found;
+}
+
+const press = (within: HTMLElement, label: string) =>
+  act(async () => control(within, label).click());
+
+async function fill(within: HTMLElement, label: string, text: string) {
+  const field = control(within, label);
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(field, text);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+/** The router's real entries, with no settings file, so each has its built-in value. */
+async function routerEntry(key: string): Promise<SettingEntry> {
+  const found = (await routerSettingEntries("/nonexistent-pi-spore-home")).find(
+    (candidate) => candidate.key === key,
+  );
+  if (!found) throw new Error(`no router setting ${key}`);
+  return found;
 }
 
 async function choose(within: HTMLElement, value: string) {
@@ -574,6 +601,87 @@ describe("the global settings panel", () => {
     expect(row.textContent).toContain("30");
     expect(row.textContent).toContain("default");
     expect(row.textContent).not.toContain("Restart pi-spore to apply");
+  });
+
+  it("edits a string list row by row", async () => {
+    const { get } = start([
+      entry("worktree.copy", [".env", "Library"], "global", {
+        type: "array",
+        items: { type: "string", minLength: 1 },
+      }),
+    ]);
+    const send = vi.fn(async () => ({}));
+    const root = await render("/settings", {}, get, send);
+    const row = () => rowOf(root, "worktree.copy");
+    await click(row(), "Edit");
+    await press(row(), "Add item");
+    expect(document.activeElement).toBe(control(row(), "item 3"));
+    await fill(row(), "item 3", "Temp");
+    await press(row(), "Remove item 1");
+    await click(row(), "Save");
+    expect(send).toHaveBeenCalledWith("PUT", "projects/settings", {
+      key: "worktree.copy",
+      value: ["Library", "Temp"],
+    });
+  });
+
+  it("edits, clears, and moves the objects of a list", async () => {
+    const first = {
+      model: "local/a",
+      thinking: "high",
+      contextWindow: 1000,
+      budget: 0.5,
+      concurrency: 1,
+      healthUrl: "http://127.0.0.1:8080/health",
+    };
+    const second = {
+      model: "local/b",
+      thinking: "off",
+      contextWindow: 2000,
+      budget: 0.25,
+      concurrency: 2,
+    };
+    const targets = await routerEntry("router.localTargets");
+    const { get } = start([{ ...targets, value: [first, second], source: "global" }]);
+    const send = vi.fn(async () => ({}));
+    const root = await render("/settings", {}, get, send);
+    const row = () => rowOf(root, "router.localTargets");
+    await click(row(), "Edit");
+    await fill(row(), "Concurrent sessions of item 1", "3");
+    await press(row(), "Clear Health URL of item 1");
+    expect(control(row(), "Set Health URL of item 1").textContent).toBe("Set");
+    await press(row(), "Move up item 2");
+    await click(row(), "Save");
+    const { healthUrl: _, ...cleared } = first;
+    expect(send).toHaveBeenCalledWith("PUT", "projects/settings", {
+      key: "router.localTargets",
+      value: [second, { ...cleared, concurrency: 3 }],
+    });
+  });
+
+  it("adds a record entry and refuses two entries with one name", async () => {
+    const plans = await routerEntry("router.plans");
+    const { get } = start([plans]);
+    const send = vi.fn(async () => ({}));
+    const root = await render("/settings", {}, get, send);
+    const row = () => rowOf(root, "router.plans");
+    await click(row(), "Edit");
+    await press(row(), "Add entry");
+    await fill(row(), "Name of entry 5", "openrouter");
+    await fill(row(), "Value of entry 5", "openrouter");
+    await click(row(), "Save");
+    expect(send).toHaveBeenCalledWith("PUT", "projects/settings", {
+      key: "router.plans",
+      value: { ...(plans.value as object), openrouter: "openrouter" },
+    });
+
+    await click(row(), "Edit");
+    await fill(row(), "Name of entry 1", "openai");
+    // The renamed row keeps its place instead of moving to its sorted one.
+    expect((control(row(), "Name of entry 1") as HTMLInputElement).value).toBe("openai");
+    await click(row(), "Save");
+    expect(row().textContent).toContain("Each name must be different");
+    expect(send).toHaveBeenCalledTimes(1);
   });
 });
 
