@@ -52,31 +52,45 @@ export function createHermesModule(options: HermesModuleOptions = {}): ServerMod
       const keys = {
         enabled: host.settings.declare({
           key: "hermes.enabled",
-          schema: Type.Boolean(),
+          schema: Type.Boolean({
+            title: "Hermes link",
+            description:
+              "Connect to your Hermes server. Off means no connection to Hermes, no listener, and no Hermes tool.",
+          }),
           default: false,
           scope: "global",
         }),
         url: host.settings.declare({
           key: "hermes.url",
-          // An origin only: a host name, an IPv4 or a bracketed IPv6 address, and a port. Anything else (a path,
-          // user info, a query, a backslash that URL parsing reads as a path) would move the /p/<profile> paths.
+          // An origin only: a path, user info, or a query would move the /p/<profile> paths.
           schema: Type.String({
             pattern:
               "^https?://([A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)*|\\[[0-9A-Fa-f:.]+\\])(:[0-9]{1,5})?$",
+            title: "Hermes address",
+            description:
+              "Where the Hermes server answers: http or https, a host name or IP address, and a port, with no path, such as http://hermes-docker:8642.",
           }),
           default: "http://hermes-docker:8642",
           scope: "global",
         }),
         profile: host.settings.declare({
           key: "hermes.profile",
-          schema: Type.String({ pattern: "^[A-Za-z0-9][A-Za-z0-9_-]*$" }),
+          schema: Type.String({
+            pattern: "^[A-Za-z0-9][A-Za-z0-9_-]*$",
+            title: "Hermes profile",
+            description:
+              "Name of the Hermes profile pi-spore talks to. Its requests go to /p/<profile> on the Hermes address. Letters, digits, underscores, and hyphens.",
+          }),
           default: "pi-spore",
           scope: "global",
         }),
-        // null: `<pi-spore home>/hermes/<profile>.key`, which is `~/.pi-spore/hermes/pi-spore.key` by default.
         keyFile: host.settings.declare({
           key: "hermes.keyFile",
-          schema: Type.Union([Type.Null(), Type.String({ minLength: 1 })]),
+          schema: Type.Union([Type.Null(), Type.String({ minLength: 1 })], {
+            title: "Key file path",
+            description:
+              "Path of the file that holds the Hermes key; the key itself never goes in settings. Empty uses hermes/<profile>.key in the pi-spore folder. Only you may be able to read the file.",
+          }),
           default: null,
           scope: "global",
         }),

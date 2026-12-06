@@ -135,7 +135,7 @@ describe("GET /api/projects/settings", () => {
     const { settings } = parse(SettingsView, await response.json(), "settings");
     const of = (key: string) => settings.find((setting) => setting.key === key);
 
-    expect(of("retention.days")?.schema).toEqual({ type: "integer", minimum: 0 });
+    expect(of("retention.days")?.schema).toMatchObject({ type: "integer", minimum: 0 });
     expect(of("retention.days")?.default).toBe(30);
     // `format` is an annotation for a model picker; the pattern still checks the value.
     expect(of("router.classifier")?.schema).toMatchObject({
@@ -644,7 +644,7 @@ describe("GET /api/projects/:id/config", () => {
     expect(response.status).toBe(200);
     const body = (await response.json()) as { settings: unknown };
     const settings = parse(Type.Array(SettingEntry), body.settings, "project config settings");
-    expect(settings).toEqual([
+    expect(settings).toMatchObject([
       {
         key: "worktree.branch_prefix",
         value: "spore",

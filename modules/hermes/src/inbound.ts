@@ -85,8 +85,11 @@ export function setupInbound(
 
   const allowedProjects = host.settings.declare({
     key: "hermes.inbound.projects",
-    // Project ids. Empty, the default, lets Hermes target nothing (ADR 0202 decision 12).
-    schema: Type.Array(Type.String({ minLength: 1 })),
+    schema: Type.Array(Type.String({ minLength: 1 }), {
+      title: "Allowed projects",
+      description:
+        "Ids of the projects Hermes may send requests to. Empty means Hermes can target none. You still accept or decline each request.",
+    }),
     default: [] as string[],
     scope: "global",
   });

@@ -2563,6 +2563,9 @@ The resolver is `createSettings` in `packages/server-core`; modules reach it as 
 - `host.settings.resolve({ projectPath?, detected? })` reads the files fresh and returns each declared key as
   `{ value, source }`. Without `projectPath` only `settings.json` counts. `detected` is a map of values a module
   found, such as the worktree copy list for a Unity project. It sits above the default and below every file.
+- Each declaration carries a `title` and a `description` on its schema, on every field of an object, and on every
+  literal of a choice, so a page can show plain help. `packages/server/src/settings-help.test.ts` fails on any that
+  lacks them.
 - Unknown keys, wrong types, a global key in a TOML file, and broken JSON or TOML are errors that name the key and
   the file: 422 `bad_settings` for `settings.json`, 422 `bad_project_config` for the TOML files. So is a model key
   (`model`, `models`, `provider`, `thinking`) anywhere in `config.toml` (R17.3). `config.local.toml` and

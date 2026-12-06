@@ -12,19 +12,33 @@ export function declareSettings(settings: Settings) {
   return {
     retentionDays: settings.declare({
       key: "retention.days",
-      schema: Type.Integer({ minimum: 0 }),
+      schema: Type.Integer({
+        minimum: 0,
+        title: "Retention period",
+        description:
+          "Days pi-spore keeps the data of finished work, such as archived workspaces and closed chats, before it deletes it. 0 keeps everything. The cleanup runs after startup and once a day.",
+      }),
       default: DEFAULT_RETENTION_DAYS,
       scope: "global",
     }),
     worktreeCopy: settings.declare({
       key: "worktree.copy",
-      schema: Type.Array(Type.String({ minLength: 1 })),
+      schema: Type.Array(Type.String({ minLength: 1 }), {
+        title: "Files to copy",
+        description:
+          "Patterns for gitignored files that a new workspace copy gets from the main checkout, such as .env or Unity's Library. Paths are relative to the project root and must stay inside it. Pi-spore never reads what it copies.",
+      }),
       default: [] as string[],
       scope: "project",
     }),
     branchPrefix: settings.declare({
       key: "worktree.branch_prefix",
-      schema: Type.String({ pattern: "^[a-zA-Z0-9._-]+$" }),
+      schema: Type.String({
+        pattern: "^[a-zA-Z0-9._-]+$",
+        title: "Branch prefix",
+        description:
+          "Start of the name of each git branch pi-spore creates for a new workspace, as in spore/fix-login-1a2b. Letters, digits, dots, underscores, and hyphens only.",
+      }),
       default: DEFAULT_BRANCH_PREFIX,
       scope: "project",
     }),

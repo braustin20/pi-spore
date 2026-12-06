@@ -217,7 +217,13 @@ export function setupHandoffs(
   const offlineHours = host.settings.declare({
     key: "hermes.offlineWaitHours",
     // 24 h is also how long Hermes keeps an Idempotency-Key, so a late retry still dedupes.
-    schema: Type.Integer({ minimum: 1, maximum: 24 }),
+    schema: Type.Integer({
+      minimum: 1,
+      maximum: 24,
+      title: "Offline wait",
+      description:
+        "Hours pi-spore keeps retrying while Hermes cannot be reached, from 1 to 24. After that a request that never reached Hermes fails, and one that may have reached it is marked uncertain and not sent again.",
+    }),
     default: 24,
     scope: "global",
   });
