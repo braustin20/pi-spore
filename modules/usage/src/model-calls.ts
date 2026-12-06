@@ -73,6 +73,8 @@ export function speeds(call: {
 }
 
 const notFound = (error: unknown) => error instanceof ApiError && error.status === 404;
+/** Only the name: an error's message can quote the call's error text. */
+const errorName = (error: unknown) => (error instanceof Error ? error.name : typeof error);
 
 /** Stores each model call of every agent as one `usage_model_calls` row. No prompt, reply, or tool text. */
 export function recordModelCalls(
@@ -96,20 +98,38 @@ export function recordModelCalls(
     return routing.records;
   };
 
-  let settingsError: string | undefined;
+  const settingsErrors = new Set<string>();
   const isLocal = async (provider: string, model: string): Promise<boolean> => {
     try {
       const { tiers } = await loadSettings(host.home.root);
       return tiers[`${provider}/${model}`] === "local";
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      if (message !== settingsError) {
+      if (!settingsErrors.has(message)) {
+        settingsErrors.add(message);
         host.log.warn("Model calls are stored as not local: the settings file is bad", {
           message,
         });
       }
-      settingsError = message;
       return false;
+    }
+  };
+
+  // A failed lookup leaves its field null; the call is still stored (plan model-metrics-1).
+  const orNull = async <T>(
+    call: ModelCall,
+    field: string,
+    lookup: () => T | Promise<T>,
+  ): Promise<T | null> => {
+    try {
+      return await lookup();
+    } catch (error) {
+      host.log.error("A model call field was not filled", {
+        agent: call.agentId,
+        field,
+        error: errorName(error),
+      });
+      return null;
     }
   };
 
@@ -145,8 +165,10 @@ export function recordModelCalls(
 
   const store = async (call: ModelCall): Promise<void> => {
     const local = await isLocal(call.provider, call.model);
-    const rung = call.requestedModel === "spore/auto" ? await rungOf(call) : null;
-    const turn = call.kind === "stage" ? turnOf(call) : undefined;
+    const rung =
+      call.requestedModel === "spore/auto" ? await orNull(call, "rung", () => rungOf(call)) : null;
+    const turn = call.kind === "stage" ? await orNull(call, "turn", () => turnOf(call)) : null;
+    const projectId = await orNull(call, "project", () => projectOf(call.workspaceId));
     const { usage } = call;
     const { durationMs, prefillTps, decodeTps } = speeds({ ...call, ...usage });
     host.store.run(
@@ -158,7 +180,7 @@ export function recordModelCalls(
       host.newId(),
       call.agentId,
       call.workspaceId,
-      projectOf(call.workspaceId),
+      projectId,
       call.sessionFile ?? null,
       call.role,
       call.kind,
@@ -183,7 +205,10 @@ export function recordModelCalls(
       prefillTps,
       decodeTps,
       call.stopReason,
-      call.errorMessage?.slice(0, ERROR_LENGTH) ?? null,
+      // Code points, so a cut never splits a surrogate pair.
+      call.errorMessage === undefined
+        ? null
+        : Array.from(call.errorMessage).slice(0, ERROR_LENGTH).join(""),
       local ? 1 : 0,
     );
   };
@@ -194,10 +219,9 @@ export function recordModelCalls(
     writing = writing
       .then(() => store(call))
       .catch((error: unknown) => {
-        // Only the name: an error's message can quote the call's error text.
         host.log.error("A model call was not stored", {
           agent: call.agentId,
-          error: error instanceof Error ? error.name : typeof error,
+          error: errorName(error),
         });
       });
   });

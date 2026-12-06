@@ -1264,8 +1264,11 @@ See [ADR 0022](decisions/0022-usage-tracking.md).
   (`PipelinesKey.runsOf`), for a `spore/auto` chat the rung of the agent's newest routing record at or before the
   start (the parsed file is cached until its size changes), and `local` from the settings tiers. Prefill speed is
   `(input + cache write) / (first token − start)`, decode speed `output / (end − first token)`, in tokens per
-  second. Writes chain on one promise, so rows land in call order; a failed write logs the agent and the error's
-  name only.
+  second. A lookup that fails leaves its field null and logs the agent, the field, and the error's name; a bad
+  settings file stores `local = 0` and warns once per distinct error. `error` is the provider's error text cut to 200
+  characters, so it can quote what a provider echoed. Writes chain on one promise, so rows land in call order; a
+  failed write logs the agent and the error's name only. A write still waiting at shutdown is lost: the server exits
+  without waiting for it.
   - `GET /api/usage/plans`: each plan's windows with age and staleness, warnings, the thresholds, and plan files that
     did not read. A warning is a fresh window that is full, a weekly window above `router.pressure.weekly`, or a
     5-hour window at or above `router.pressure.fiveHour` (R18.4).
