@@ -79,7 +79,7 @@ async function section(
 ): Promise<Section> {
   const listed = await ops.files(location, scope, MAX_FILES);
   const shown = listed.files.slice(0, MAX_DIFF_FILES);
-  // Every listed file counts: the cap on shown diffs keeps its lines out of the text and not out of the total.
+  // Every listed file counts, not only the ones whose diff is shown.
   const added: AddedLines = { tests: 0, other: 0 };
   for (const file of listed.files)
     added[isTestPath(file.path) ? "tests" : "other"] += file.additions;
@@ -106,8 +106,8 @@ const NO_COMMITS: Section = {
 };
 
 /**
- * The reviewer's diff: the commits since `base`, then the uncommitted and untracked files, with the added lines of
- * both sections. Without a base only the second part exists, and the text says so.
+ * The reviewer's diff: the commits since `base`, then the uncommitted and untracked files, with their added-line
+ * counts. Without a base only the second part exists, and the text says so.
  */
 export async function renderDiff(
   ops: ChangeOps,

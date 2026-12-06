@@ -1386,7 +1386,6 @@ export const pipelinesModule: ServerModule = {
     /**
      * The diff text and its added-line counts: commits since the workspace's base, plus uncommitted and untracked
      * files. A fix diff passes the run's `fix_base` instead; null (no head when the fix started) lists no commits.
-     * Without version control there is only the `NO_DIFF` text, so no counts.
      */
     const renderChanges = async (run: RunRow, fixBase?: string | null): Promise<DiffRender> => {
       const { workspace, project, ops, location } = await changesOf(run.workspace_id);
