@@ -13,7 +13,7 @@ import {
 } from "@pi-spore/ui";
 import { type ReactNode, useState } from "react";
 import { finishDraft, formShapeError } from "./draft.js";
-import { descriptionOf, titleOf } from "./schema.js";
+import { descriptionOf, isSchema, titleOf } from "./schema.js";
 import { valueEditor } from "./setting-editors.js";
 import { SettingValue } from "./setting-value.js";
 
@@ -84,6 +84,8 @@ function SettingRow({
   const [busy, setBusy] = useState(false);
   const title = titleOf(schema) ?? key;
   const description = descriptionOf(schema);
+  // A list or object editor shows the same items as the read-only value, so an open row hides it.
+  const structured = Array.isArray(value) || isSchema(value);
   const form =
     draft &&
     valueEditor({
@@ -163,7 +165,9 @@ function SettingRow({
       </TableHead>
       <TableCell className="max-md:block max-md:w-full max-md:border-0 max-md:p-0">
         <div className="flex min-w-0 flex-col gap-2">
-          <SettingValue name={key} schema={schema} value={value} defaultValue={defaultValue} />
+          {draft && structured ? null : (
+            <SettingValue name={key} schema={schema} value={value} defaultValue={defaultValue} />
+          )}
           {draft && (
             <div className="flex flex-col items-start gap-1">
               <div className="flex w-full flex-wrap items-start gap-2">

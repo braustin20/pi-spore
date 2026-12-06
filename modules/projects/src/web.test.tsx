@@ -636,6 +636,28 @@ describe("the global settings panel", () => {
     expect(row.textContent).not.toContain("Restart pi-spore to apply");
   });
 
+  it("shows a list's chips only while the row does not edit them", async () => {
+    const { get } = start([
+      entry("worktree.copy", [".env", "Library"], "global", {
+        type: "array",
+        items: { type: "string" },
+      }),
+    ]);
+    const root = await render("/settings", {}, get, vi.fn());
+    const row = () => rowOf(root, "worktree.copy");
+    const chips = () => [...row().querySelectorAll("td span span")].map((chip) => chip.textContent);
+    expect(chips()).toEqual([".env", "Library"]);
+
+    await click(row(), "Edit");
+    // The editor lists the same items, so a read-only copy would show them twice.
+    expect(chips()).toEqual([]);
+    expect((control(row(), "item 1") as HTMLInputElement).value).toBe(".env");
+    expect((control(row(), "item 2") as HTMLInputElement).value).toBe("Library");
+
+    await click(row(), "Cancel");
+    expect(chips()).toEqual([".env", "Library"]);
+  });
+
   it("edits a string list row by row", async () => {
     const { get } = start([
       entry("worktree.copy", [".env", "Library"], "global", {
