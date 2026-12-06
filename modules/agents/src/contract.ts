@@ -83,7 +83,7 @@ export interface AgentHandoff {
   toolCalls: { name: string; head: string }[];
 }
 
-/** One model call: one assistant message of an agent (ADR 0208). No prompt, reply, thinking, or tool text. */
+/** One model call: one assistant message of an agent. No prompt, reply, thinking, or tool text. */
 export interface ModelCall {
   agentId: string;
   workspaceId: string;
@@ -203,7 +203,7 @@ export interface Agents {
   isClosed(agentId: string): boolean;
   /**
    * The session file, role, agent id, and kind of each agent of the workspace that has a session, oldest first, so a
-   * reader of session files can tell which role and agent used the tokens in each (R18.2).
+   * reader of session files can tell which role and agent used the tokens in each.
    */
   sessionRoles(
     workspaceId: string,

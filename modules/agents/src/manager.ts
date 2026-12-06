@@ -105,7 +105,7 @@ export interface ManagerOptions {
   saveTitle(agentId: string, title: string): void;
   /** Called after a status, dialog, or waiting change, for Home and deliveries. */
   onChange(agentId: string, change: AgentChange): void;
-  /** Called on each assistant `message_end` with its times and token counts (ADR 0208). */
+  /** Called on each assistant `message_end` with its times and token counts. */
   onModelCall(call: ModelCall): void;
   /** The error of the agent's oldest pending delivery, if any (see `Agent.deliveryError`). */
   deliveryError(agentId: string): string | undefined;
@@ -187,7 +187,7 @@ interface Live {
   badModelCall?: boolean;
 }
 
-/** The fields of Pi's assistant message a model call reads (ADR 0208). Open: Pi has more, content among them. */
+/** The fields of Pi's assistant message a model call reads. Open: Pi has more, content among them. */
 const AssistantCall = Type.Object({
   provider: Type.String(),
   model: Type.String(),

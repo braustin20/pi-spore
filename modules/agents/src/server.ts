@@ -326,7 +326,6 @@ export function createAgentsModule(
           if (change === "status" && agents.view(agentId).status === "idle")
             host.jobs.wake(DELIVERY_JOB, agentId);
         },
-        // The call already happened, so a listener that throws is logged and does not touch the chat.
         onModelCall: (call) => {
           for (const listener of modelCallListeners) {
             try {
