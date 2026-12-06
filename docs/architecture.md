@@ -969,7 +969,9 @@ The `runs` module (not core, requires `projects`, `workspaces`, `agents`, `artif
   refusal rolls the lane back. Without a linker a `cardId` answers 422 `cards_not_supported`. A card another lane of
   the run names answers 409 `card_in_lane`. The linker returns the card's labels: with no `bugFix` in the request,
   a card labeled `bug` makes the lane a bug fix (ADR 0206). The lane stores `bug_fix` and passes it to each
-  pipeline run it starts. Kanban's checks and the move are in section 12. `revise_lane` keeps the
+  pipeline run it starts. A re-launch also passes `testsFrom` (`PipelinesKey.start`, module callers only): the new
+  run starts with the test manifest of the lane's last run, so a revise that adds no test keeps the lane's proven
+  regression tests. Kanban's checks and the move are in section 12. `revise_lane` keeps the
   card; a cancelled, failed, or declined lane leaves it where it is.
 - **Lanes.** `start_lane` takes a brief that is an artifact of the run workspace (404 `brief_not_found`), a wave
   (1 or more), lane ids it depends on (400 `bad_depends_on`), a pipeline (default `default`), and a model.
