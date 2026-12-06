@@ -164,6 +164,7 @@ In `@pi-spore/ui` (`packages/ui/src/components`):
 | `Page`, `PageHeader` | a full page inside the shell |
 | `ImageViewer` | a full-size image over a dimmed page (Radix Dialog); Escape or the close button closes it |
 | `SporeLogo` | the pi-spore logo in the text color; `working` turns it and pops its spores; `sporeLogoSvg(color)` gives it as a standalone SVG |
+| `HelpTip` | a muted help icon (44 px below md); its text opens on hover, keyboard focus, and tap (Radix Popover) and closes on leave, blur, Escape, or a second tap |
 | `Spinner`, `Tooltip`, `ThemeMenu` | |
 
 The PR header card lives in the `github-pr` module.

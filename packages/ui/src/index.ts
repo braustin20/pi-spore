@@ -7,6 +7,7 @@ export { ContentDialog } from "./components/content-dialog.js";
 export { DiffCount } from "./components/diff-count.js";
 export { EmptyState } from "./components/empty-state.js";
 export { Checkbox, Field, Input, Select, Textarea } from "./components/field.js";
+export { HelpTip } from "./components/help-tip.js";
 export { ImageViewer } from "./components/image-viewer.js";
 export { ListRow } from "./components/list-row.js";
 export { Markdown } from "./components/markdown.js";
