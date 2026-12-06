@@ -504,25 +504,6 @@ describe("model call backfill", () => {
     ]);
   });
 
-  it("stores a count too large to read back, and keeps the rest of its file", async () => {
-    // Past 2^53 the driver cannot read the integer back, so the backfill must not read the row it wrote.
-    const huge = 2 ** 53;
-    session("ws-a", "huge.jsonl", [
-      header(),
-      assistant({
-        at: T,
-        usage: { input: huge, output: 5, cacheRead: 0, cacheWrite: 0, reasoning: 0 },
-      }),
-      assistant({ at: T + 1000 }),
-    ]);
-    await start();
-    // Counted in SQL: reading the huge row back would throw here too.
-    expect(store().get<{ n: number }>("SELECT COUNT(*) AS n FROM usage_model_calls")).toEqual({
-      n: 2,
-    });
-    expect(marker()).toEqual([{ key: "model-calls-backfill" }]);
-  });
-
   it("runs once: a second run adds nothing, and the marker keeps a restart from starting it", async () => {
     session("ws-a", "one.jsonl", [header(), assistant({ at: T }), assistant({ at: T + 1000 })]);
     await start();

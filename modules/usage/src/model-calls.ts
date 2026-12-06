@@ -275,10 +275,7 @@ export function insertCall(host: ServerHost, call: CallValues): boolean {
   return host.store.run(INSERT_CALL, ...insertParams(host, call)).changes > 0;
 }
 
-/**
- * Stores a live call and returns the row it wrote, read back in the same statement, so the row is the one written.
- * Undefined when no row was written. The read decodes every stats column, so backfill does not use it.
- */
+/** Stores a live call and returns the row it wrote, or undefined when the message has a row already. */
 function storeCall(host: ServerHost, call: CallValues): StatsRow | undefined {
   return host.store.get<StatsRow>(
     `${INSERT_CALL} RETURNING ${STATS_COLUMNS}`,
