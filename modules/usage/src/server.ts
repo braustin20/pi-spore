@@ -204,15 +204,14 @@ export function createUsageModule(options: UsageModuleOptions = {}): ServerModul
       const keys = declareUsageSettings(host.settings);
       const CALLS_TOPIC = "usage:calls:";
       host.events.onSubscribe(CALLS_TOPIC, async (topic): Promise<CallStatsEvent[]> => {
-        // Read the rows before the first await: the hub queues live calls from the moment this handler starts, so
-        // a call stored during the settings read would reach the browser twice.
+        const resolved = await host.settings.resolve();
+        if (!resolved.get(keys.replyStats).value)
+          return [{ type: "snapshot", show: false, calls: [] }];
+        // Live calls queue from the moment this handler starts, so one stored during the read comes twice.
         const rows = host.store.all<StatsRow>(
           `SELECT ${STATS_COLUMNS} FROM usage_model_calls WHERE agent_id = ? ORDER BY started_at`,
           topic.slice(CALLS_TOPIC.length),
         );
-        const resolved = await host.settings.resolve();
-        if (!resolved.get(keys.replyStats).value)
-          return [{ type: "snapshot", show: false, calls: [] }];
         return [{ type: "snapshot", show: true, calls: rows.map(callStats) }];
       });
       host.jobs.define<Record<string, never>, never>(MODEL_CALLS_PRUNE_JOB, [

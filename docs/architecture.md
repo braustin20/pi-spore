@@ -1310,7 +1310,8 @@ See [ADR 0022](decisions/0022-usage-tracking.md).
   without waiting for it.
   - Reply stats: the topic `usage:calls:<agentId>` sends the agent's model-call rows as stats (model, speed, first
     token, tokens, time, no text). Its snapshot is `{ show, calls }`, where `show` is the `usage.replyStats` setting
-    (default on); each new row is a `call` event. A reply with no row shows no line.
+    (default on); each new row is a `call` event. A call stored while the snapshot is read can arrive twice, so the
+    browser keeps one entry per `startedAt`. A reply with no row shows no line.
   - Backfill: the job `usage.model-calls-backfill` runs once (marker row `model-calls-backfill` in `usage_state`)
     and writes a row with `backfilled = 1` for each assistant message in `~/.pi-spore/sessions/<workspace>/*.jsonl`:
     tokens, start, end (`timestamp + durationMs`), no first token or speeds. It skips a fork's copied entries,

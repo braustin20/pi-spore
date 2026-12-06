@@ -154,7 +154,7 @@ export async function backfillModelCalls(
       }
       total.skipped += seen.skippedLines;
       total.rows += host.store.transaction(
-        () => calls.filter((call) => insertCall(host, call) !== undefined).length,
+        () => calls.filter((call) => insertCall(host, call)).length,
       );
     }
   }

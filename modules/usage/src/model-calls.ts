@@ -2,7 +2,7 @@ import { stat } from "node:fs/promises";
 import type { Agents, ModelCall } from "@pi-spore/mod-agents/server";
 import type { Pipelines } from "@pi-spore/mod-pipelines/server";
 import type { Workspaces } from "@pi-spore/mod-workspaces/server";
-import { ApiError, type ServerHost } from "@pi-spore/module-api";
+import { ApiError, type ServerHost, type SqlValue } from "@pi-spore/module-api";
 import {
   loadSettings,
   type RouterSettings,
@@ -229,15 +229,10 @@ export function callStats(row: StatsRow): CallStats {
   };
 }
 
-/**
- * Inserts one row unless the message has one already. Returns the row written, or undefined when none was: a row
- * was added or a backfilled one replaced. The row is read back in the same statement, so it is the one written.
- */
-export function insertCall(host: ServerHost, call: CallValues): StatsRow | undefined {
+function insertParams(host: ServerHost, call: CallValues): SqlValue[] {
   const { usage, turn } = call;
   const { durationMs, prefillTps, decodeTps } = speeds({ ...call, ...usage });
-  return host.store.get<StatsRow>(
-    `${INSERT_CALL} RETURNING ${STATS_COLUMNS}`,
+  return [
     host.newId(),
     call.agentId ?? null,
     call.workspaceId,
@@ -272,6 +267,22 @@ export function insertCall(host: ServerHost, call: CallValues): StatsRow | undef
       : Array.from(call.errorMessage).slice(0, ERROR_LENGTH).join(""),
     call.local ? 1 : 0,
     call.backfilled ? 1 : 0,
+  ];
+}
+
+/** Inserts one row unless the message has one already. True when a row was added or a backfilled one replaced. */
+export function insertCall(host: ServerHost, call: CallValues): boolean {
+  return host.store.run(INSERT_CALL, ...insertParams(host, call)).changes > 0;
+}
+
+/**
+ * Stores a live call and returns the row it wrote, read back in the same statement, so the row is the one written.
+ * Undefined when no row was written. The read decodes every stats column, so backfill does not use it.
+ */
+function storeCall(host: ServerHost, call: CallValues): StatsRow | undefined {
+  return host.store.get<StatsRow>(
+    `${INSERT_CALL} RETURNING ${STATS_COLUMNS}`,
+    ...insertParams(host, call),
   );
 }
 
@@ -343,7 +354,7 @@ export function recordModelCalls(
     const projectId = await orNull(call, "project", () =>
       projectOf(deps.workspaces, call.workspaceId),
     );
-    const stored = insertCall(host, { ...call, projectId, turn, rung, local, backfilled: false });
+    const stored = storeCall(host, { ...call, projectId, turn, rung, local, backfilled: false });
     if (stored === undefined) return;
     host.events.publish(`usage:calls:${call.agentId}`, { type: "call", call: callStats(stored) });
   };

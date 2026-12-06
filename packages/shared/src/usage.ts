@@ -205,7 +205,10 @@ export const CallStats = Type.Object({
 });
 export type CallStats = Static<typeof CallStats>;
 
-/** Events of the `usage:calls:<agentId>` topic: the calls at subscribe time, then each new call. */
+/**
+ * Events of the `usage:calls:<agentId>` topic: the calls at subscribe time, then each new call. A call stored while
+ * the snapshot is read can arrive twice, so a consumer keeps one entry per `startedAt`.
+ */
 export const CallStatsEvent = Type.Union([
   Type.Object({
     type: Type.Literal("snapshot"),

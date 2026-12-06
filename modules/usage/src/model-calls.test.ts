@@ -445,6 +445,8 @@ describe("usage_model_calls", () => {
     );
     const { agentId } = await chat();
     await call(agentId, { timestamp: START + 10 });
+    // A stored count the driver cannot read back must not fail the snapshot while the stats are off.
+    server.store.run("UPDATE usage_model_calls SET input = ?", 2 ** 53);
 
     expect(await server.events.snapshot(`usage:calls:${agentId}`)).toEqual([
       { type: "snapshot", show: false, calls: [] },
