@@ -151,6 +151,8 @@ const MIGRATIONS = [
   "ALTER TABLE pipelines_turns ADD COLUMN error_nudged INTEGER NOT NULL DEFAULT 0",
   // The run fixes an observed bug, so its regression tests need fail-first proofs (ADR 0206).
   "ALTER TABLE pipelines_runs ADD COLUMN bug_fix INTEGER NOT NULL DEFAULT 0",
+  // The polish turn's report was refused once for a missing response, so its next report is taken as it is.
+  "ALTER TABLE pipelines_turns ADD COLUMN responses_reminded INTEGER NOT NULL DEFAULT 0",
 ];
 
 /** The approval kind filed when a review stage uses its last round on a REVISE (R6.4). */
@@ -228,6 +230,7 @@ interface TurnRow {
   fix_for: string | null;
   reminded: number;
   commit_reminded: number;
+  responses_reminded: number;
   attempts: number;
   retry_error: string | null;
   error_nudged: number;
@@ -539,14 +542,39 @@ const reviewPrompt = (
     "Your turn ends only with that report.",
   ].join("\n");
 
+type Finding = NonNullable<StageReport["findings"]>[number];
+
+/** An approved review's finding that goes into the polish turn, with the stage that gave it. */
+interface PolishFinding {
+  stage: string;
+  finding: Finding;
+}
+
+const findingText = (number: number, finding: Finding, stage?: string) => {
+  const where = finding.file ? ` (${finding.file}${finding.line ? `:${finding.line}` : ""})` : "";
+  const from = stage === undefined ? "" : `(stage "${stage}") `;
+  return [
+    `${number}. [${finding.severity}] ${from}${finding.title}${where}`,
+    ...(finding.detail ? [`   ${finding.detail.split("\n").join("\n   ")}`] : []),
+  ];
+};
+
 const findingLines = (report: StageReport) =>
-  (report.findings ?? []).flatMap((finding, index) => {
-    const where = finding.file ? ` (${finding.file}${finding.line ? `:${finding.line}` : ""})` : "";
-    return [
-      `${index + 1}. [${finding.severity}] ${finding.title}${where}`,
-      ...(finding.detail ? [`   ${finding.detail.split("\n").join("\n   ")}`] : []),
-    ];
-  });
+  (report.findings ?? []).flatMap((finding, index) => findingText(index + 1, finding));
+
+/** The polish prompt: the approved reviews' findings, numbered across stages. `gated` as in `fixPrompt`. */
+const polishPrompt = (findings: readonly PolishFinding[], turnId: string, gated: boolean) =>
+  [
+    "The reviewers approved. These findings are optional.",
+    "",
+    `Turn: ${turnId}`,
+    "",
+    ...findings.flatMap(({ stage, finding }, index) => findingText(index + 1, finding, stage)),
+    "",
+    `Fix the ones worth it. Decline the rest with one line each. Keep the change small; do not start new work. No review follows this turn.${gated ? " The gates run once more after it." : ""}`,
+    `When you are done, commit, then call report with turn ${turnId}, a short summary, tests: one entry for each test you added in this turn, and responses: one entry per finding number, status fixed or declined, and a one-line reason for each decline.`,
+    "Your turn ends only with that report.",
+  ].join("\n");
 
 /**
  * The fix prompt of one group round: the findings of each member that said REVISE and each red gate, under its stage
@@ -984,10 +1012,13 @@ export const pipelinesModule: ServerModule = {
           .filter((turn) => turn.error === null && turn.kind === "review")
           .map((turn) => turn.round),
       );
+    /** The worker turn of a group round: its fix, or the polish after approved reviews. Both end the round. */
+    const liveFix = (turns: readonly TurnRow[], round: number) =>
+      liveTurn(turns, "fix", round) ?? liveTurn(turns, "polish", round);
     // Round numbers, not turn order: the turns of one commit share `created_at`.
     const groupRound = (turns: readonly TurnRow[]) => {
       const round = reviewRound(turns);
-      return round > 0 && liveTurn(turns, "fix", round) ? round + 1 : Math.max(round, 1);
+      return round > 0 && liveFix(turns, round) ? round + 1 : Math.max(round, 1);
     };
     /**
      * The reviewer members that run in `round`: all in round 1, then each that said REVISE and has rounds left. Gate
@@ -1352,6 +1383,56 @@ export const pipelinesModule: ServerModule = {
         worker,
         (fresh?.note ?? "") + fixPrompt(reviews, reds, turnId, last, gated, run.bug_fix === 1),
       );
+    };
+
+    /**
+     * The findings for a group's polish turn: none unless each reviewer member's last live review is an APPROVE. A
+     * finding's 1-based place in the list is its number.
+     */
+    const polishFindings = (run: RunRow, group: readonly number[]): PolishFinding[] => {
+      const turns = groupTurns(run, group);
+      const findings: PolishFinding[] = [];
+      for (const index of group) {
+        const stage = stageOf(run, index);
+        if (!isReviewer(stage)) continue;
+        const review = turns.findLast(
+          (turn) =>
+            turn.error === null &&
+            turn.kind === "review" &&
+            turn.stage_index === index &&
+            turn.report !== null,
+        );
+        if (review === undefined || reportOf(review).verdict !== "approve") return [];
+        if (stage.polish === false) continue;
+        for (const finding of reportOf(review).findings ?? []) {
+          if (finding.severity !== "blocking") findings.push({ stage: stage.name, finding });
+        }
+      }
+      return findings;
+    };
+
+    /** Starts the worker's polish turn in the group's review round. `fresh` as in `startFix`. */
+    const startPolish = (
+      run: RunRow,
+      group: readonly number[],
+      round: number,
+      findings: readonly PolishFinding[],
+      fresh?: { note: string; attempts: number },
+    ) => {
+      const worker = run.worker_agent_id as string;
+      const groupStart = group[0] as number;
+      const turnId = insertTurn(
+        run,
+        groupStart,
+        stageOf(run, groupStart),
+        round,
+        "polish",
+        "worker",
+        worker,
+        { fixFor: [...new Set(findings.map(({ stage }) => stage))], attempts: fresh?.attempts },
+      );
+      const gated = gateMembers(run, group).length > 0;
+      agents.deliver(worker, (fresh?.note ?? "") + polishPrompt(findings, turnId, gated));
     };
 
     /** The workspace's change operations (none when its project has no version control that shows them). */
@@ -1793,7 +1874,7 @@ export const pipelinesModule: ServerModule = {
           ),
       );
       // The last one: a fix that failed again after Fresh agent leaves both rows failed, and the newest has the work.
-      const failedFix = failed.findLast((turn) => turn.kind === "fix");
+      const failedFix = failed.findLast((turn) => turn.kind === "fix" || turn.kind === "polish");
       if (failedFix) {
         const replaced = await replaceFailed(run, group, failedFix);
         // Pause can land while the handoff note reads the session file and the worktree (ADR 0187).
@@ -1808,7 +1889,7 @@ export const pipelinesModule: ServerModule = {
       // The gates run while the reviewers work, never while the worker fixes: they must see the fixed code.
       const round = checkpoint?.round;
       const gated =
-        round === undefined || open.some((turn) => turn.kind === "fix")
+        round === undefined || open.some((turn) => turn.kind === "fix" || turn.kind === "polish")
           ? undefined
           : await driveGates(run, group, round, checkpoint?.places ?? {});
       // A member whose gates all ran green passed its round; one with a red of the round failed it.
@@ -1966,7 +2047,7 @@ export const pipelinesModule: ServerModule = {
       agents.dropDeliveries(turn.agent_id);
     };
 
-    /** Retry marked a fix turn failed: a fresh worker takes it over, with the same members' findings. */
+    /** Retry marked a fix or polish turn failed: a fresh worker takes it over, with the same findings. */
     const replaceFailed = async (
       run: RunRow,
       group: readonly number[],
@@ -1995,10 +2076,11 @@ export const pipelinesModule: ServerModule = {
             worker.id,
             run.id,
           );
-          startFix({ ...run, worker_agent_id: worker.id }, groupStart, turn.round, members, last, {
-            note,
-            attempts: turn.attempts + 1,
-          });
+          const hired = { ...run, worker_agent_id: worker.id };
+          const fresh = { note, attempts: turn.attempts + 1 };
+          if (turn.kind === "polish")
+            startPolish(hired, group, turn.round, polishFindings(run, group), fresh);
+          else startFix(hired, groupStart, turn.round, members, last, fresh);
         },
       };
     };
@@ -2135,7 +2217,7 @@ export const pipelinesModule: ServerModule = {
         next: null,
         commit: () => endRun(run.id, "failed", red.message),
       });
-      const fix = liveTurn(turns, "fix", round);
+      const fix = liveFix(turns, round);
       if (fix) {
         // The user chose a last fix at the round limit: its turn is open.
         if (fix.report === null)
@@ -2172,7 +2254,15 @@ export const pipelinesModule: ServerModule = {
         isRed(reds, groupRound(turns), stageOf(run, index).name),
       );
       const revisers = reviews.filter((review) => reportOf(review).verdict === "revise");
-      if (revisers.length === 0 && redGates.length === 0) return { next: "finish" };
+      if (revisers.length === 0 && redGates.length === 0) {
+        const findings = polishFindings(run, group);
+        if (findings.length === 0) return { next: "finish" };
+        return {
+          next: "await",
+          checkpoint: { ...checkpoint, boot: bootId },
+          commit: () => startPolish(run, group, round, findings),
+        };
+      }
       const limited = revisers.filter((review) => atLimit(stageOf(run, review.stage_index), round));
       if (limited.length > 0) return { wait: true, commit: () => askRoundLimit(run, limited) };
       const last = openMembers(run, group, turns, round + 1).length === 0;
@@ -2268,6 +2358,28 @@ export const pipelinesModule: ServerModule = {
           );
         }
       }
+      // A polish report that leaves a finding out is told once, by number; its next report is taken as it is.
+      if (
+        open?.kind === "polish" &&
+        open.agent_id === caller.agentId &&
+        open.report === null &&
+        open.responses_reminded === 0
+      ) {
+        const run = requireRun(open.run_id);
+        const count = polishFindings(run, groupOf(run, open.stage_index)).length;
+        const given = new Set(request.responses?.map((response) => response.finding));
+        const missing = Array.from({ length: count }, (_, index) => index + 1).filter(
+          (number) => !given.has(number),
+        );
+        if (missing.length > 0) {
+          host.store.run("UPDATE pipelines_turns SET responses_reminded = 1 WHERE id = ?", open.id);
+          throw new ApiError(
+            409,
+            "missing_responses",
+            `Give a response for each finding; missing: ${missing.join(", ")}. Call report again with turn ${open.id}.`,
+          );
+        }
+      }
       if (open?.role === "worker") {
         const { records } = await readRecords(host.home.root, 500);
         const decision = records.find((record) => record.agentId === open.agent_id);
@@ -2312,6 +2424,22 @@ export const pipelinesModule: ServerModule = {
           throw new ApiError(400, "bad_report", "A reviewer report needs a verdict");
         if (row.role !== "worker" && request.tests !== undefined)
           throw new ApiError(400, "bad_report", "A reviewer report has no tests");
+        if (request.responses !== undefined && row.kind !== "polish")
+          throw new ApiError(400, "bad_report", "Only a polish turn's report has responses");
+        if (request.responses !== undefined) {
+          const count = polishFindings(run, group).length;
+          const unknown = request.responses.find((response) => response.finding > count);
+          if (unknown)
+            throw new ApiError(
+              400,
+              "bad_report",
+              `No finding ${unknown.finding}: the polish turn has ${count} finding(s)`,
+            );
+          if (
+            request.responses.some((response) => response.status === "declined" && !response.reason)
+          )
+            throw new ApiError(400, "bad_report", "A declined finding needs a reason");
+        }
         const unproven = request.tests?.find((test) => test.regression && test.proof === undefined);
         if (unproven)
           throw new ApiError(

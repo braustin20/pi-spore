@@ -72,6 +72,9 @@ function outcomeOf(
   return { outcome: "revise", ...(findings > 0 ? { findings } : {}) };
 }
 
+/** A worker turn inside a review group: a fix, or the polish after approved reviews. */
+const fixLike = (turn: PipelineTurn) => turn.kind === "fix" || turn.kind === "polish";
+
 /**
  * The steps of a run in pipeline order, with their states as ADR 0176 ("Shapes") says. A group of 2+ stages gives one
  * row per round: its members' review turns and gate runs side by side (`beside`), then the round's fix turns (ADR 0178).
@@ -126,7 +129,7 @@ function stepsOf(run: PipelineRun, node: (agentId: string) => GraphAgent | undef
 
   return groups.flatMap((group, at): GraphStep[] => {
     const turns = run.turns.filter((turn) => group.includes(turn.stageIndex));
-    const fixOpen = turns.some((turn) => turn.kind === "fix" && !turn.report && !turn.error);
+    const fixOpen = turns.some((turn) => fixLike(turn) && !turn.report && !turn.error);
     const gateRunsOf = (index: number) =>
       run.gateRuns.filter((gate) => gate.stage === stageAt(index).name);
     const gateSteps = (index: number) =>
@@ -155,7 +158,7 @@ function stepsOf(run: PipelineRun, node: (agentId: string) => GraphAgent | undef
     );
     if (last === 0) return beside(group.map((index) => notStarted(index, at)));
     // After every fix the gates run again (ADR 0178 rules 9 and 10): until they start, a waiting row stands for them.
-    const fixed = turns.some((turn) => turn.kind === "fix" && turn.round === last);
+    const fixed = turns.some((turn) => fixLike(turn) && turn.round === last);
     const rounds = last + (fixed && !passed && !ended ? 1 : 0);
     return Array.from({ length: rounds }, (_, r): GraphStep[] => {
       const round = r + 1;
@@ -163,17 +166,13 @@ function stepsOf(run: PipelineRun, node: (agentId: string) => GraphAgent | undef
         const own = stageAt(index).gates
           ? gateSteps(index).filter((step) => step.round === round)
           : turns
-              .filter(
-                (turn) => turn.stageIndex === index && turn.kind !== "fix" && turn.round === round,
-              )
+              .filter((turn) => turn.stageIndex === index && !fixLike(turn) && turn.round === round)
               .map(turnStep);
         if (own.length > 0) return own;
         if (round === 1) return [notStarted(index, at)];
         return round > last && stageAt(index).gates ? [gateStep(index, round, "waiting")] : [];
       });
-      const fixes = turns
-        .filter((turn) => turn.kind === "fix" && turn.round === round)
-        .map(turnStep);
+      const fixes = turns.filter((turn) => fixLike(turn) && turn.round === round).map(turnStep);
       return [...beside(row), ...fixes];
     }).flat();
   });
