@@ -41,7 +41,9 @@ export function registerProviderTools(
       "provider, builds the exact models.json change from the manifest, and files it on pi-spore's Home page with a " +
       "diff that hides every key. Nothing changes until the user approves on Home. On approve, pi-spore writes the " +
       "file, checks the model through Pi, and restores the file if a check fails. The decision arrives as a new " +
-      "user message. You never write models.json yourself.",
+      "user message. When Pi already has a provider with the manifest id, the same endpoint, and the same api, the " +
+      "change adds the manifest's model to it; it never changes or removes anything else. You never write " +
+      "models.json yourself.",
     promptSnippet: "Ask the user to approve adding a provider manifest's model to Pi",
     promptGuidelines: [
       "Use propose_provider only when the user asks you to add a provider manifest to Pi. Call it alone, as the last tool call of your turn, then stop.",
