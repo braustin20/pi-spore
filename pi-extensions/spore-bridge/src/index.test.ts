@@ -740,7 +740,7 @@ describe("spore-bridge", () => {
   });
 
   // ADR 0199, ADR 0206: only a bug fix's regression test needs a proof, made before the fix or with it reverted.
-  it("tells the implement worker to list every test, and to prove only a bug fix's regression tests", () => {
+  it("tells the implement worker to keep tests and comments lean, and to prove only a bug fix's regressions", () => {
     const oneLine = (rules: string) => rules.replace(/\s+/g, " ");
     expect(oneLine(STAGE_WORKER_RULES)).toContain(
       "List every new test in the `tests` of every `report`.",
@@ -755,18 +755,25 @@ describe("spore-bridge", () => {
     expect(oneLine(STAGE_WORKER_RULES)).toContain(
       "Write the tests the brief suggests, or better ones. When you change one, say why in the report.",
     );
+    expect(oneLine(STAGE_WORKER_RULES)).toContain(
+      "Keep tests few: the golden path and each failure that would do real harm or that a bug showed.",
+    );
+    expect(oneLine(STAGE_WORKER_RULES)).toContain(
+      "No references to documents or artifacts in comments or test names",
+    );
     expect(STAGE_WORKER_RULES).not.toContain("before you make a new test pass");
   });
 
-  // ADR 0199: a reviewer that finds an untested new behavior stops the run.
-  it("tells a reviewer that a behavior the change adds with no test is a blocking finding", () => {
+  // ADR 0199, ADR 0206: a missing test blocks only the golden path, real harm, or an observed bug; proofs stay a bug fix's.
+  it("tells a reviewer which missing tests block, and to check tests and comments for bloat", () => {
     const oneLine = (rules: string) => rules.replace(/\s+/g, " ");
     expect(oneLine(STAGE_REVIEWER_RULES)).toContain(
       "Each test the brief suggests is there, or the worker's report says why not",
     );
     expect(oneLine(STAGE_REVIEWER_RULES)).toContain(
-      "A behavior the change adds with no test is a blocking finding",
+      "A missing test is a blocking finding only for the golden path, a failure that would do real harm, or an observed bug",
     );
+    expect(oneLine(STAGE_REVIEWER_RULES)).toContain("Check tests and comments for conciseness");
     expect(oneLine(STAGE_REVIEWER_RULES)).not.toContain(
       "A new test without a proof is a blocking finding",
     );
@@ -778,11 +785,11 @@ describe("spore-bridge", () => {
     );
   });
 
-  // ADR 0199: the brief suggests the tests, and the work comes back only with them.
-  it("names the tests to add in the brief and checks them on return", () => {
+  // ADR 0199: the brief names few tests, and the work comes back only with them.
+  it("names the few tests to add in the brief and checks them on return", () => {
     const oneLine = (rules: string) => rules.replace(/\s+/g, " ");
     const briefItem =
-      "the tests to add (the behaviors to cover, where the tests go, and one test file to copy)";
+      "the tests to add (few: the golden path and each failure that would do real harm or that a bug showed, where the tests go, and one test file to copy)";
     expect(oneLine(RULES)).toContain(briefItem);
     expect(oneLine(RULES)).toContain(
       "Each test the brief suggested, or a better one the report names, is there",
