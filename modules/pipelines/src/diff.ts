@@ -28,7 +28,6 @@ export interface DiffRender {
 
 const TEST_FOLDERS = ["test-fixtures", "__tests__", "Tests"];
 
-/** Test files by path, since the size line weighs a test line against a source line. */
 function isTestPath(path: string): boolean {
   const parts = path.split("/");
   const name = parts.at(-1) ?? path;

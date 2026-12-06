@@ -1,7 +1,8 @@
 # 0199. A test's proof may come from code broken on purpose; the brief suggests the tests
 
 - Status: Accepted; changed by [0206](0206-fail-first-proof-only-for-bug-fixes.md) (only the regression test of
-  a bug fix needs a proof)
+  a bug fix needs a proof) and by
+  [0207](0207-lean-tests-and-lean-comments.md) (few, targeted tests; what a reviewer blocks on)
 - Date: 2026-11-24
 - Requirements: R6.5
 - Changes: [0016](0016-fail-first-proof.md) (how the proof is made, and who checks the tests)

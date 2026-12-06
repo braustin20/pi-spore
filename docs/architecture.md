@@ -805,11 +805,16 @@ fail_first = "artifact"
   a diff artifact `pipelines/<run>/<stage>-<r>.diff` (commits since the base, then uncommitted and untracked files,
   from the provider's `changes`). The prompt names the run's kind (bug fix or not) and asks for each test the brief
   suggests; on a bug-fix run it also asks for a proof that shows each regression test can fail (ADR 0206). The
-  adversarial prompt also asks for each edge case or failure path no test covers (ADR 0199).
+  adversarial prompt also asks for the edge cases and failure paths that could do real harm and are not handled or
+  not tested, and not for tests of minor cases (ADR 0207). Each prompt has a size line: the lines the change adds in
+  test files and in other files, summed from the provider's file list (test files by path: `.test.`, `.spec.`,
+  `Tests.cs`, or a `test-fixtures`, `__tests__`, or `Tests` folder). It is information, not a gate; it is left out
+  without version control and for a reviewer that takes a failed review over (ADR 0207).
   Round 1 also gets the worker's task report summary, so the reviewer can read why a suggested test changed.
   From round 2 on, the prompt also has the previous round's summary and findings and
   the worker's fix report. It tells the reviewer to check each earlier finding first, to answer REVISE only for a
-  bug, a missing or wrong test, a regression, or a break of the brief, to list style, naming, wording, and taste as
+  bug, a wrong test, a missing test of the golden path or of a harmful failure, a regression, or a break of
+  the brief, to list style, naming, wording, and taste as
   `minor`, and to rate a new finding the previous round could have raised `important` at most. APPROVE ends the
   stage. REVISE sends the findings to the same worker as a fix
   turn, then round r + 1. Jev ends the stage after that fix instead when the stage has `early_stop = "jev"`, the
