@@ -15,10 +15,11 @@ export type Tier = (typeof TIERS)[number];
 
 type Help = { title: string; description: string };
 
-/** `provider/id`. The id may contain slashes (`openrouter/~typesafe/jev-latest`). `format` tells a page to offer a
- * model picker; the pattern still checks the value. */
-const modelRef = (help: Help) =>
-  Type.String({ pattern: "^[^/\\s]+/\\S+$", format: "model", ...help });
+/** `provider/id`. The id may contain slashes (`openrouter/~typesafe/jev-latest`). `format: "model"` tells a page to
+ * offer the chat model picker; a classifier is not a chat model and nothing lists classifiers, so it edits as text. The
+ * pattern still checks the value. */
+const modelRef = (help: Help, format: "model" | "classifier" = "model") =>
+  Type.String({ pattern: "^[^/\\s]+/\\S+$", format, ...help });
 const fraction = (help: Help) => Type.Number({ minimum: 0, maximum: 1, ...help });
 
 const TIER_TITLE: Record<Tier, string> = {
@@ -142,11 +143,14 @@ const LocalTarget = Type.Object(
 const RouterSection = Type.Object(
   {
     classifier: Type.Optional(
-      modelRef({
-        title: "Classifier model",
-        description:
-          "The model that reads each new task and answers six questions about it, such as whether it is bounded. The answers decide which rung takes the task. It sees the task text, so pick a model you trust with it. If it fails, the task goes to rung 3, the strongest.",
-      }),
+      modelRef(
+        {
+          title: "Classifier model",
+          description:
+            "The model that reads each new task and answers six questions about it, such as whether it is bounded. The answers decide which rung takes the task. It sees the task text, so pick a model you trust with it. If it fails, the task goes to rung 3, the strongest.",
+        },
+        "classifier",
+      ),
     ),
     ladders: Type.Optional(
       Type.Array(Ladder, {

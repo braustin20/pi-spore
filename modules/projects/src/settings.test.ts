@@ -140,8 +140,11 @@ describe("GET /api/projects/settings", () => {
     // `format` is an annotation for a model picker; the pattern still checks the value.
     expect(of("router.classifier")?.schema).toMatchObject({
       type: "string",
-      format: "model",
+      format: "classifier",
       pattern: "^[^/\\s]+/\\S+$",
+    });
+    expect(of("router.ladders")?.schema).toMatchObject({
+      items: { properties: { rungs: { items: { properties: { model: { format: "model" } } } } } },
     });
     expect(of("router.classifier")?.default).toBe(DEFAULT_SETTINGS.classifier);
     // The built-in tier list, even when the file sets a tier of its own.

@@ -2592,8 +2592,9 @@ The resolver is `createSettings` in `packages/server-core`; modules reach it as 
   after a workspace is made.
 - Every entry the API sends (`SettingEntry`) carries `schema`, the JSON Schema of the value as the setting declares
   it, and `default`, the built-in value (ADR 0209). The router's keys take their schema from the router's own
-  parser and `tiers` from the resolved tier list. A string that names a model (`provider/id`) has
-  `format: "model"`, an annotation only: the pattern still checks the value. `GET /api/projects/:id/config` also
+  parser and `tiers` from the resolved tier list. A string that names a chat model (`provider/id`) has
+  `format: "model"`, and the router's classifier has `format: "classifier"`; both are annotations only: the pattern
+  still checks the value. `GET /api/projects/:id/config` also
   answers `settings`, the entries of `worktree.copy` and `worktree.branch_prefix`.
 - `GET /api/workspaces/:id/settings` lists every declared key for that workspace with its source. The Settings page
   shows it under "Workspace settings" for the workspace picked there. The CLI sets an override with repeated
@@ -2628,7 +2629,7 @@ The resolver is `createSettings` in `packages/server-core`; modules reach it as 
   bounds and the key's unit for a number (an empty field says "Enter a number" and sends nothing), a select of titles
   for a literal choice, a text field for a string (empty saves `null` when the schema allows `null`), and for a
   `format: "model"` string the model picker with "Custom…" to type a `provider/id`. A typed model that Pi does not list
-  gets a warning. The Settings page loads the list once from `GET /api/agents/models`; when that fails, it shows one
+  gets a warning. A `format: "classifier"` string edits as text, because no route lists classifier models. The Settings page loads the list once from `GET /api/agents/models`; when that fails, it shows one
   warning and the model fields take typed ids. Every open editor has "Edit as JSON", a JSON text area that "Use the
   form" leaves when its text parses; a list, object, or record opens straight in JSON. Save sends `{ key, value }` and
   Reset sends `{ key, unset: true }` to the PUT route above. After it works, the panel loads again from its GET route,

@@ -477,34 +477,31 @@ describe("the global settings panel", () => {
     });
   });
 
-  const classifier = () =>
-    entry("router.classifier", "anthropic/claude-haiku", "global", {
-      type: "string",
-      format: "model",
-    });
+  const modelSetting = () =>
+    entry("fake.model", "anthropic/claude-haiku", "global", { type: "string", format: "model" });
 
   it("saves the provider/id of a model picked from the list", async () => {
-    const { get } = start([classifier()]);
+    const { get } = start([modelSetting()]);
     const send = vi.fn(async () => ({}));
     const root = await render("/settings", {}, get, send);
-    const row = () => rowOf(root, "router.classifier");
+    const row = () => rowOf(root, "fake.model");
     await click(row(), "Edit");
-    const picker = row().querySelector("button[aria-label='router.classifier']") as HTMLElement;
+    const picker = row().querySelector("button[aria-label='fake.model']") as HTMLElement;
     expect(picker.textContent).toBe("Haiku");
     await act(async () => picker.click());
     await click(document.body, "Opusanthropic");
     await click(row(), "Save");
     expect(send).toHaveBeenCalledWith("PUT", "projects/settings", {
-      key: "router.classifier",
+      key: "fake.model",
       value: "anthropic/claude-opus",
     });
   });
 
   it("saves a typed model Pi does not list, with a warning", async () => {
-    const { get } = start([classifier()]);
+    const { get } = start([modelSetting()]);
     const send = vi.fn(async () => ({}));
     const root = await render("/settings", {}, get, send);
-    const row = () => rowOf(root, "router.classifier");
+    const row = () => rowOf(root, "fake.model");
     await click(row(), "Edit");
     await click(row(), "Custom…");
     expect(row().textContent).not.toContain("Pi does not list");
@@ -512,7 +509,7 @@ describe("the global settings panel", () => {
     expect(row().textContent).toContain("Pi does not list this model, so Pi cannot run it.");
     await click(row(), "Save");
     expect(send).toHaveBeenCalledWith("PUT", "projects/settings", {
-      key: "router.classifier",
+      key: "fake.model",
       value: "local/unknown-1",
     });
   });

@@ -19,6 +19,7 @@ keys in the web module would go stale with each new setting.
   control and help.
 - A string that names a model (`provider/id`) has `format: "model"`. TypeBox treats an unknown format as valid, so
   it is an annotation only; the pattern still checks the value.
+- A classifier model id has `format: "classifier"` and edits as text, because no route lists classifier models.
 - The page picks a control from the schema: boolean, number, enum, string, model, list, object, record, and the tiers
   editor for a record of model to tier. "Edit as JSON" stays as an escape hatch. The server checks every save, as
   before.
