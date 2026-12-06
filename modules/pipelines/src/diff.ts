@@ -14,6 +14,31 @@ export const NO_DIFF = [
   "",
 ].join("\n");
 
+/** Added lines split by kind of file, for the reviewer's size line. */
+export interface AddedLines {
+  tests: number;
+  other: number;
+}
+
+/** The reviewer's diff text, and the counts only when version control produced a real diff. */
+export interface DiffRender {
+  text: string;
+  added?: AddedLines;
+}
+
+const TEST_FOLDERS = ["test-fixtures", "__tests__", "Tests"];
+
+function isTestPath(path: string): boolean {
+  const parts = path.split("/");
+  const name = parts.at(-1) ?? path;
+  return (
+    name.includes(".test.") ||
+    name.includes(".spec.") ||
+    parts.slice(0, -1).some((part) => TEST_FOLDERS.includes(part)) ||
+    name.endsWith("Tests.cs")
+  );
+}
+
 const hunkText = (hunk: DiffHunk): string[] => {
   const oldLength = hunk.lines.filter((line) => line.kind !== "add").length;
   const newLength = hunk.lines.filter((line) => line.kind !== "del").length;
@@ -39,15 +64,24 @@ const fileText = ({ file, hunks, note }: FileDiff): string[] => {
   return [...head, `--- ${from}`, `+++ ${to}`, ...hunks.flatMap(hunkText)];
 };
 
+interface Section {
+  lines: string[];
+  added: AddedLines;
+}
+
 /** One scope as a section of unified diff text, with a note for each file or list that was cut short. */
 async function section(
   ops: ChangeOps,
   location: WorkspaceLocation,
   scope: ChangeScope,
   title: string,
-): Promise<string[]> {
+): Promise<Section> {
   const listed = await ops.files(location, scope, MAX_FILES);
   const shown = listed.files.slice(0, MAX_DIFF_FILES);
+  // Every listed file counts, not only the ones whose diff is shown.
+  const added: AddedLines = { tests: 0, other: 0 };
+  for (const file of listed.files)
+    added[isTestPath(file.path) ? "tests" : "other"] += file.additions;
   const lines = [`## ${title}`, ""];
   if (shown.length === 0) lines.push("(no changes)", "");
   for (const file of shown) {
@@ -56,31 +90,44 @@ async function section(
   if (listed.truncated || listed.files.length > shown.length) {
     lines.push("(more files changed than this diff holds; read the workspace for the rest)", "");
   }
-  return lines;
+  return { lines, added };
 }
 
+/** A section with no files and no counts, for the half of the diff a workspace without a base cannot show. */
+const NO_COMMITS: Section = {
+  lines: [
+    "## Committed changes",
+    "",
+    "(the workspace has no base, so committed changes are not listed)",
+    "",
+  ],
+  added: { tests: 0, other: 0 },
+};
+
 /**
- * The reviewer's diff: the commits since `base`, then the uncommitted and untracked files. Without a base only the
- * second part exists, and the text says so.
+ * The reviewer's diff: the commits since `base`, then the uncommitted and untracked files, with their added-line
+ * counts. Without a base only the second part exists, and the text says so.
  */
 export async function renderDiff(
   ops: ChangeOps,
   location: WorkspaceLocation,
   base: string | undefined,
-): Promise<string> {
+): Promise<DiffRender> {
   const committed = base
     ? await section(ops, location, { kind: "line", base }, `Committed since ${base}`)
-    : [
-        "## Committed changes",
-        "",
-        "(the workspace has no base, so committed changes are not listed)",
-        "",
-      ];
+    : NO_COMMITS;
   const uncommitted = await section(
     ops,
     location,
     { kind: "uncommitted" },
     "Uncommitted and untracked",
   );
-  return ["# Diff", "", ...committed, ...uncommitted].join("\n");
+  const added: AddedLines = {
+    tests: committed.added.tests + uncommitted.added.tests,
+    other: committed.added.other + uncommitted.added.other,
+  };
+  return {
+    text: ["# Diff", "", ...committed.lines, ...uncommitted.lines].join("\n"),
+    added,
+  };
 }

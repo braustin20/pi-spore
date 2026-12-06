@@ -847,6 +847,13 @@ describe("a review stage", () => {
     });
     const { workspaceId, agentId, folder } = await workspace(server, "prompt", { git: true });
     workerChange(folder);
+    writeFileSync(join(folder, "x.test.ts"), "test one\ntest two\n");
+    execFileSync("git", ["add", "x.test.ts"], { cwd: folder });
+    execFileSync(
+      "git",
+      ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "test"],
+      { cwd: folder },
+    );
     userPipeline(server.paths.root, "p", withReview());
     const { run: started } = await json<{ run: PipelineRun }>(
       await startRun(server, workspaceId),
@@ -862,6 +869,7 @@ describe("a review stage", () => {
     expect(prompt).toContain(`pipelines/${run.id}/review-1.diff`);
     expect(prompt).toContain("- adds: proof proofs/adds.md");
     expect(prompt).toContain("every test the change adds is in this list");
+    expect(prompt).toContain("adds 2 lines in test files and 3 lines in other files");
     const diff = await json<BridgeArtifactFile>(
       await asAgent(
         server,
@@ -2861,8 +2869,8 @@ describe("an adversarial stage", () => {
     expect(stage.agent).toMatchObject({ role: "adversarial-reviewer", title: "Adversarial 1" });
   });
 
-  // ADR 0199: only the adversarial reviewer names the paths no test covers.
-  it("asks the adversarial reviewer for each edge case or failure path no test covers", async () => {
+  // Only the adversarial reviewer asks about untested failure paths, and only the harmful ones.
+  it("asks the adversarial reviewer only for edge cases and failure paths that do real harm", async () => {
     const server = await start({
       env: scriptEnv({
         worker: [DONE, DONE],
@@ -2874,11 +2882,14 @@ describe("an adversarial stage", () => {
     const plain = await runUntil(server, "plain-paths", withReview(), "passed");
     const adversarial = await runUntil(server, "adv-paths", withAdversarial(), "passed");
 
-    expect((await chat(server, (plain.run.turns[1] as PipelineTurn).agentId))[0]).not.toContain(
-      "no test covers",
-    );
+    const plainPrompt = (await chat(server, (plain.run.turns[1] as PipelineTurn).agentId))[0];
+    expect(plainPrompt).not.toContain("no test covers");
+    expect(plainPrompt).not.toContain("could do real harm");
     const prompt = (await chat(server, (adversarial.run.turns[1] as PipelineTurn).agentId))[0];
-    expect(prompt).toContain("Name each edge case or failure path that no test covers.");
+    expect(prompt).toContain(
+      "Name the edge cases and failure paths that could do real harm (data loss, security, money, a crash) and are not handled or not tested. Do not ask for tests of minor cases.",
+    );
+    expect(prompt).not.toContain("no test covers");
     expect(prompt).toContain("Check that each test the brief suggests is there");
   });
 });
@@ -4059,7 +4070,7 @@ describe("a revise run", () => {
     expect(prompt).toContain("Looks fine");
     expect(prompt).toContain("1. [important] Missing null check (a.txt:2)");
     expect(prompt).toContain(
-      "Answer revise only for a finding that is a bug, a missing or wrong test, a regression, or a break of the brief.",
+      "Answer revise only for a finding that is a bug, a wrong test, a missing test of the golden path or of a harmful failure, a regression, or a break of the brief.",
     );
     const diff = await json<BridgeArtifactFile>(
       await asAgent(
