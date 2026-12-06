@@ -182,3 +182,35 @@ export const UsageRouterRequest = Type.Object(
   { additionalProperties: false },
 );
 export type UsageRouterRequest = Static<typeof UsageRouterRequest>;
+
+/** One model call's numbers for the stats line under a reply. No text, and no ids. */
+export const CallStats = Type.Object({
+  /** The message's `timestamp`. */
+  startedAt: Type.Integer(),
+  provider: Type.String(),
+  model: Type.String(),
+  firstTokenAt: Type.Union([Type.Number(), Type.Null()]),
+  durationMs: Type.Number(),
+  input: Type.Integer(),
+  cacheRead: Type.Integer(),
+  cacheWrite: Type.Integer(),
+  output: Type.Integer(),
+  reasoning: Type.Integer(),
+  prefillTps: Type.Union([Type.Number(), Type.Null()]),
+  decodeTps: Type.Union([Type.Number(), Type.Null()]),
+  stopReason: Type.String(),
+  /** Read back from a session file, so it has no first token or speeds. */
+  backfilled: Type.Boolean(),
+});
+export type CallStats = Static<typeof CallStats>;
+
+/** Events of the `usage:calls:<agentId>` topic: the calls at subscribe time, then each new call. */
+export const CallStatsEvent = Type.Union([
+  Type.Object({
+    type: Type.Literal("snapshot"),
+    show: Type.Boolean(),
+    calls: Type.Array(CallStats),
+  }),
+  Type.Object({ type: Type.Literal("call"), call: CallStats }),
+]);
+export type CallStatsEvent = Static<typeof CallStatsEvent>;

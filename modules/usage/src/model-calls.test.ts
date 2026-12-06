@@ -394,6 +394,62 @@ describe("usage_model_calls", () => {
     expect(logged).not.toContain(insertMarker);
     expect(agentsApi.get(agent.id).status).toBe("idle");
   });
+
+  it("publishes each stored reply's stats, and a new subscriber's snapshot has them", async () => {
+    await setup({ FAKE_PI_CALL: callFile() });
+    const { agentId, folder } = await chat();
+    const topic = `usage:calls:${agentId}`;
+    const usage = { input: 1200, output: 300, cacheRead: 800, cacheWrite: 100, reasoning: 40 };
+    nextCall({
+      timestamp: START + 1000,
+      durationMs: 10_000.5,
+      provider: "local",
+      model: "qwen-3",
+      usage,
+    });
+    // The gate holds before the first delta, so the first token comes after the clock moves.
+    const gate = join(folder, ".fake-pi-hold-delta");
+    writeFileSync(gate, "");
+    await prompt(agentId, "hello");
+    server.advance(2000);
+    rmSync(gate);
+    const [row] = await untilRows(1, agentId);
+
+    const expected = {
+      startedAt: START + 1000,
+      provider: "local",
+      model: "qwen-3",
+      firstTokenAt: row?.first_token_at,
+      durationMs: 10_000.5,
+      input: 1200,
+      cacheRead: 800,
+      cacheWrite: 100,
+      output: 300,
+      reasoning: 40,
+      prefillTps: row?.prefill_tps,
+      decodeTps: row?.decode_tps,
+      stopReason: "stop",
+      backfilled: false,
+    };
+    expect(server.events.eventsOf(topic)).toEqual([{ type: "call", call: expected }]);
+    expect(await server.events.snapshot(topic)).toEqual([
+      { type: "snapshot", show: true, calls: [expected] },
+    ]);
+  });
+
+  it("answers the stats snapshot with no calls when the reply stats setting is off", async () => {
+    await setup({ FAKE_PI_CALL: callFile() });
+    writeFileSync(
+      join(server.paths.root, "settings.json"),
+      JSON.stringify({ usage: { replyStats: false } }),
+    );
+    const { agentId } = await chat();
+    await call(agentId, { timestamp: START + 10 });
+
+    expect(await server.events.snapshot(`usage:calls:${agentId}`)).toEqual([
+      { type: "snapshot", show: false, calls: [] },
+    ]);
+  });
 });
 
 describe("speeds", () => {

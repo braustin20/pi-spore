@@ -21,6 +21,7 @@ import {
 import {
   type AgentRole,
   type CalibrationResponse,
+  type CallStatsEvent,
   type HomeNotice,
   parseJsonBody,
   type RoutingDecisionsResponse,
@@ -34,11 +35,14 @@ import { BACKFILL_KEY, backfillModelCalls, STATE_MIGRATION } from "./backfill.js
 import { calibration, type Outcome } from "./calibration.js";
 import { fetchCodexUsage, readCodexLogin } from "./codex.js";
 import {
+  callStats,
   DAY_MS,
   MODEL_CALLS_MIGRATION,
   MODEL_DAYS_MIGRATION,
   pruneModelCalls,
   recordModelCalls,
+  STATS_COLUMNS,
+  type StatsRow,
 } from "./model-calls.js";
 import { declareUsageSettings } from "./settings.js";
 import { SessionIndex } from "./tokens.js";
@@ -198,6 +202,17 @@ export function createUsageModule(options: UsageModuleOptions = {}): ServerModul
       ]);
 
       const keys = declareUsageSettings(host.settings);
+      const CALLS_TOPIC = "usage:calls:";
+      host.events.onSubscribe(CALLS_TOPIC, async (topic): Promise<CallStatsEvent[]> => {
+        const resolved = await host.settings.resolve();
+        if (!resolved.get(keys.replyStats).value)
+          return [{ type: "snapshot", show: false, calls: [] }];
+        const rows = host.store.all<StatsRow>(
+          `SELECT ${STATS_COLUMNS} FROM usage_model_calls WHERE agent_id = ? ORDER BY started_at`,
+          topic.slice(CALLS_TOPIC.length),
+        );
+        return [{ type: "snapshot", show: true, calls: rows.map(callStats) }];
+      });
       host.jobs.define<Record<string, never>, never>(MODEL_CALLS_PRUNE_JOB, [
         {
           name: "prune",
