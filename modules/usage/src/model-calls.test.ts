@@ -58,7 +58,10 @@ async function setup(env: Record<string, string> = {}) {
       workspacesModule,
       agents,
       attentionModule,
-      createUsageModule({ agentDir: join(scratch, "pi-agent") }),
+      createUsageModule({
+        codexHome: join(scratch, "no-codex"),
+        agentDir: join(scratch, "pi-agent"),
+      }),
       apiModule,
     ],
     { startAt: START, log },
