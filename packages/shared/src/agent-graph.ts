@@ -41,6 +41,7 @@ export const GraphStep = Type.Object({
     Type.Literal("task"),
     Type.Literal("review"),
     Type.Literal("fix"),
+    Type.Literal("polish"),
     Type.Literal("gates"),
   ]),
   round: Type.Optional(Type.Integer()),

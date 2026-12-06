@@ -210,6 +210,7 @@ export {
   PipelineTurn,
   PipelineTurnKind,
   PipelineView,
+  PolishResponse,
   StageQuestion,
   StageReport,
   StartPipelineRequest,

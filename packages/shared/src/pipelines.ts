@@ -30,6 +30,8 @@ export const PipelineStage = Type.Object(
     fail_first: Type.Optional(Type.Literal("artifact")),
     /** The stage joins the parallel group of the stage before it (ADR 0178). */
     with_previous: Type.Optional(Type.Boolean()),
+    /** Reviewer stages only: an approved review's findings get a polish turn. A missing key means `true`. */
+    polish: Type.Optional(Type.Boolean()),
   },
   { additionalProperties: false },
 );
@@ -130,6 +132,17 @@ export const TestProof = Type.Object(
 );
 export type TestProof = Static<typeof TestProof>;
 
+/** The worker's answer to one finding of a polish turn, by its 1-based number in the prompt. */
+export const PolishResponse = Type.Object(
+  {
+    finding: Type.Integer({ minimum: 1 }),
+    status: Type.Union([Type.Literal("fixed"), Type.Literal("declined")]),
+    reason: Type.Optional(Type.String({ minLength: 1, maxLength: 500 })),
+  },
+  { additionalProperties: false },
+);
+export type PolishResponse = Static<typeof PolishResponse>;
+
 /** What a stage agent sends through the `report` tool, and the only way its turn ends. */
 export const StageReport = Type.Object(
   {
@@ -141,6 +154,8 @@ export const StageReport = Type.Object(
     findings: Type.Optional(Type.Array(Finding)),
     /** Worker only. */
     tests: Type.Optional(Type.Array(TestProof)),
+    /** Polish turn only: one response per finding number. */
+    responses: Type.Optional(Type.Array(PolishResponse)),
     /** Reviewer only: Jev's answer on stopping early. */
     earlyStop: Type.Optional(
       Type.Object(
@@ -161,6 +176,7 @@ export const PipelineTurnKind = Type.Union([
   Type.Literal("task"),
   Type.Literal("fix"),
   Type.Literal("review"),
+  Type.Literal("polish"),
 ]);
 export type PipelineTurnKind = Static<typeof PipelineTurnKind>;
 

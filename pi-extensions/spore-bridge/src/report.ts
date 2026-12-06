@@ -58,6 +58,17 @@ const TestProof = Type.Object({
   ),
 });
 
+const PolishResponse = Type.Object(
+  {
+    finding: Type.Integer({ minimum: 1, description: "The finding's number in your prompt" }),
+    status: StringEnum(["fixed", "declined"]),
+    reason: Type.Optional(
+      Type.String({ minLength: 1, maxLength: 500, description: "One line; required to decline" }),
+    ),
+  },
+  { additionalProperties: false },
+);
+
 const ReportParams = Type.Object({
   turn: Type.String({
     minLength: 1,
@@ -69,6 +80,11 @@ const ReportParams = Type.Object({
   ),
   findings: Type.Optional(Type.Array(Finding, { description: "Reviewers: what you found" })),
   tests: Type.Optional(Type.Array(TestProof, { description: "Worker only: every test you added" })),
+  responses: Type.Optional(
+    Type.Array(PolishResponse, {
+      description: "Worker, polish turn only: one entry per finding number",
+    }),
+  ),
 });
 type ReportParams = Static<typeof ReportParams>;
 
@@ -142,6 +158,7 @@ export function registerReportTool(pi: ExtensionAPI, client: BridgeClient, env: 
       "End every turn by calling report once, alone, as your last tool call. Then stop.",
       "Reviewers: give a verdict (approve or revise) and list each finding with a severity. Mark a finding blocking only if the work must not pass with it.",
       "Worker: list every new test in tests. On a bug-fix run, mark each test that reproduces the bug regression: true, with the artifact path of a run that shows it can fail.",
+      "Worker, on a polish turn only: give responses, one per finding number, fixed or declined, with a one-line reason for each decline.",
     ],
     parameters: ReportParams,
     async execute(toolCallId, params: ReportParams, signal, _onUpdate, ctx) {
