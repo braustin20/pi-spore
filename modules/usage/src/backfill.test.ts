@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { type Agents, AgentsKey, type ModelCall } from "@pi-spore/mod-agents/server";
 import { type Pipelines, PipelinesKey } from "@pi-spore/mod-pipelines/server";
 import { projectsModule } from "@pi-spore/mod-projects/server";
@@ -22,23 +23,67 @@ const TODAY = Math.floor(START / DAY_MS) * DAY_MS;
 /** A start time well inside the default keep window. */
 const T = START - 3 * 60 * 60_000;
 
-/** Counts the backfill's settings and routing reads. Other callers go straight through. */
-const reads = vi.hoisted(() => ({ settings: 0, routing: 0 }));
+/**
+ * Test hooks. `reads` counts the backfill's settings and routing reads. `holdBackfill` and `holdLive` hold the next
+ * settings read of the backfill or of a live write, so a test can stop either half way. `fileReads` counts file reads
+ * by path. `faults` makes a `stat:<path>` or `read:<path>` fail with that error code.
+ */
+const hooks = vi.hoisted(() => ({
+  reads: { settings: 0, routing: 0 },
+  holdBackfill: undefined as Promise<void> | undefined,
+  holdLive: undefined as Promise<void> | undefined,
+  fileReads: new Map<string, number>(),
+  faults: new Map<string, string>(),
+}));
+const reads = hooks.reads;
 vi.mock("@pi-spore/router", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@pi-spore/router")>();
-  const fromBackfill = () => new Error().stack?.includes("/usage/src/backfill.ts") === true;
+  const from = (file: string) => new Error().stack?.includes(`/usage/src/${file}`) === true;
   return {
     ...actual,
     loadSettings: async (home: string) => {
-      if (fromBackfill()) reads.settings++;
+      const backfill = from("backfill.ts");
+      const live = from("model-calls.ts");
+      if (backfill) reads.settings++;
+      const hold = backfill ? hooks.holdBackfill : live ? hooks.holdLive : undefined;
+      if (backfill) hooks.holdBackfill = undefined;
+      if (live) hooks.holdLive = undefined;
+      if (hold) await hold;
       return actual.loadSettings(home);
     },
     readRecords: async (home: string, limit: number) => {
-      if (fromBackfill()) reads.routing++;
+      if (from("backfill.ts")) reads.routing++;
       return actual.readRecords(home, limit);
     },
   };
 });
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  const fault = (path: string) => {
+    const code = hooks.faults.get(path);
+    if (code) throw Object.assign(new Error(`${code}: ${path}`), { code });
+  };
+  // SAFETY: both wrappers pass every argument through unchanged.
+  const stat = (async (path: string, ...rest: unknown[]) => {
+    fault(`stat:${path}`);
+    return (actual.stat as (...args: unknown[]) => unknown)(path, ...rest);
+  }) as typeof actual.stat;
+  const readFile = (async (path: string, ...rest: unknown[]) => {
+    fault(`read:${path}`);
+    hooks.fileReads.set(String(path), (hooks.fileReads.get(String(path)) ?? 0) + 1);
+    return (actual.readFile as (...args: unknown[]) => unknown)(path, ...rest);
+  }) as typeof actual.readFile;
+  return { ...actual, stat, readFile, default: { ...actual, stat, readFile } };
+});
+
+/** A promise and the function that settles it. */
+function gate(): { promise: Promise<void>; release: () => void } {
+  let release = () => {};
+  const promise = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { promise, release };
+}
 
 let server: TestServer | undefined;
 let home: string;
@@ -237,6 +282,28 @@ const backfillJobs = () =>
   );
 const marker = () => store().all("SELECT key FROM usage_state");
 const runAgain = () => backfillModelCalls(probe.host, probe.deps, 180);
+const days = () =>
+  store().all<{ day: string; calls: number }>(
+    "SELECT day, calls FROM usage_model_days ORDER BY day",
+  );
+
+/** Sends a model call as the agents module does at a message's end, so the live path writes its row. */
+const liveCall = (sessionFile: string, startedAt: number) =>
+  (modelCall as (call: ModelCall) => void)({
+    agentId: "agent-1",
+    workspaceId: "ws-a",
+    role: "worker",
+    kind: "worker",
+    sessionFile,
+    requestedModel: "anthropic/sonnet",
+    provider: "anthropic",
+    model: "sonnet",
+    startedAt,
+    firstTokenAt: startedAt + 200,
+    endedAt: startedAt + 1500,
+    usage: { input: 10, output: 5, cacheRead: 100, cacheWrite: 2, reasoning: 0 },
+    stopReason: "stop",
+  });
 
 beforeEach(() => {
   home = realpathSync(mkdtempSync(join(tmpdir(), "pi-spore-backfill-")));
@@ -246,6 +313,10 @@ beforeEach(() => {
   modelCall = undefined;
   reads.settings = 0;
   reads.routing = 0;
+  hooks.holdBackfill = undefined;
+  hooks.holdLive = undefined;
+  hooks.fileReads.clear();
+  hooks.faults.clear();
   for (const fn of Object.values(log)) fn.mockClear();
 });
 afterEach(() => {
@@ -365,12 +436,41 @@ describe("model call backfill (ADR 0207)", () => {
     expect((backfillLogs()[0] as { bytes: number }).bytes).toBeGreaterThan(0);
   });
 
-  it("ends a message without durationMs or an entry time at its start", async () => {
-    const line = JSON.parse(assistant({ at: T })) as Record<string, unknown>;
-    delete line.timestamp;
-    session("ws-a", "one.jsonl", [header(), JSON.stringify(line)]);
+  it("ends a message without a usable durationMs at its entry's time, else at its start", async () => {
+    const noTime = JSON.parse(assistant({ at: T })) as Record<string, unknown>;
+    delete noTime.timestamp;
+    const badTime = JSON.parse(assistant({ at: T + 1000 })) as Record<string, unknown>;
+    badTime.timestamp = "not a date";
+    // JSON reads 1e400 as Infinity.
+    const endless = assistant({ at: T + 2000, durationMs: 7, writtenAt: T + 2500 }).replace(
+      '"durationMs":7',
+      '"durationMs":1e400',
+    );
+    session("ws-a", "one.jsonl", [
+      header(),
+      JSON.stringify(noTime),
+      JSON.stringify(badTime),
+      endless,
+    ]);
     await start();
-    expect(rows()).toMatchObject([{ started_at: T, ended_at: T, duration_ms: 0 }]);
+    expect(rows()).toMatchObject([
+      { started_at: T, ended_at: T, duration_ms: 0 },
+      { started_at: T + 1000, ended_at: T + 1000, duration_ms: 0 },
+      { started_at: T + 2000, ended_at: T + 2500, duration_ms: 500 },
+    ]);
+  });
+
+  it("reads only pi-spore's own session files", async () => {
+    const line = assistant({ at: T });
+    session("ws-a", "one.jsonl", [header(), line]);
+    session("ws-a", "notes.txt", [header(), assistant({ at: T + 1000 })]);
+    writeFileSync(join(home, "sessions", "stray.jsonl"), `${assistant({ at: T + 2000 })}\n`);
+    const plain = join(home, "pi-agent", "sessions", "--home-w--");
+    mkdirSync(plain, { recursive: true });
+    writeFileSync(join(plain, "plain.jsonl"), `${header()}\n${assistant({ at: T + 3000 })}\n`);
+    await start();
+    expect(rows().map((row) => row.started_at)).toEqual([T]);
+    expect(backfillLogs()).toMatchObject([{ files: 1, rows: 1 }]);
   });
 
   it("skips the entries a forked session copied from its parent", async () => {
@@ -400,25 +500,23 @@ describe("model call backfill (ADR 0207)", () => {
     expect(backfillLogs()).toEqual([]);
     expect(backfillJobs()).toEqual([{ state: "done" }]);
     expect(rows()).toHaveLength(2);
+
+    // Retention deletes ended jobs; the marker still holds.
+    const database = (server as TestServer).paths.database;
+    stop();
+    const db = new DatabaseSync(database);
+    db.exec("DELETE FROM core_jobs WHERE kind = 'usage.model-calls-backfill'");
+    db.close();
+    await start({ firstId: 2000, until: () => pruneTimers().length > 0 });
+    expect(backfillJobs()).toEqual([]);
+    expect(backfillLogs()).toEqual([]);
+    expect(rows()).toHaveLength(2);
   });
 
   it("keeps the live row of a message and adds the others", async () => {
     await start();
     const path = join(home, "sessions", "ws-a", "live.jsonl");
-    (modelCall as (call: ModelCall) => void)({
-      agentId: "agent-1",
-      workspaceId: "ws-a",
-      role: "worker",
-      kind: "worker",
-      sessionFile: path,
-      provider: "anthropic",
-      model: "sonnet",
-      startedAt: T,
-      firstTokenAt: T + 200,
-      endedAt: T + 1500,
-      usage: { input: 10, output: 5, cacheRead: 100, cacheWrite: 2, reasoning: 0 },
-      stopReason: "stop",
-    });
+    liveCall(path, T);
     await waitFor(() => rows().length === 1, "the live row");
     session("ws-a", "live.jsonl", [
       header(),
@@ -431,6 +529,64 @@ describe("model call backfill (ADR 0207)", () => {
       { session_file: path, started_at: T, backfilled: 0, first_token_at: T + 200 },
       { session_file: path, started_at: T + 5000, backfilled: 1, first_token_at: null },
     ]);
+  });
+
+  it("lets a live write that lands after the backfill replace the backfilled row", async () => {
+    await start();
+    const path = join(home, "sessions", "ws-a", "live.jsonl");
+    const live = gate();
+    hooks.holdLive = live.promise;
+    liveCall(path, T);
+    // Pi wrote the entry before the live write got through its settings read.
+    session("ws-a", "live.jsonl", [header(), assistant({ at: T, durationMs: 1500 })]);
+    expect(await runAgain()).toMatchObject({ rows: 1 });
+    expect(rows()).toMatchObject([{ backfilled: 1 }]);
+
+    live.release();
+    await waitFor(() => rows()[0]?.backfilled === 0, "the live row");
+    expect(rows()).toMatchObject([
+      {
+        session_file: path,
+        started_at: T,
+        backfilled: 0,
+        first_token_at: T + 200,
+        requested_model: "anthropic/sonnet",
+        agent_id: "agent-1",
+      },
+    ]);
+    // A backfill after it leaves the live row alone.
+    expect(await runAgain()).toMatchObject({ rows: 0 });
+    expect(rows()).toMatchObject([{ backfilled: 0, first_token_at: T + 200 }]);
+  });
+
+  it("adds no raw row for a day the prune rolled up while the backfill ran", async () => {
+    settingsFile({ usage: { modelCalls: { keepDays: 5 } } });
+    await start();
+    const path = join(home, "sessions", "ws-a", "one.jsonl");
+    const old = TODAY - 3 * DAY_MS + 1000;
+    liveCall(path, old);
+    await waitFor(() => rows().length === 1, "the live row");
+    session("ws-a", "one.jsonl", [
+      header(old - 1000),
+      assistant({ at: old, durationMs: 1500 }),
+      assistant({ at: TODAY - DAY_MS, durationMs: 100 }),
+    ]);
+    const held = gate();
+    hooks.holdBackfill = held.promise;
+    // Its cutoff is from keepDays 180, older than the message.
+    reads.settings = 0;
+    const running = runAgain();
+    await waitFor(() => reads.settings === 1, "the backfill to start");
+
+    // Meanwhile the prune runs with a smaller window and rolls up the message's day.
+    settingsFile({ usage: { modelCalls: { keepDays: 2 } } });
+    for (const entry of pruneTimers()) await entry.run();
+    expect(rows()).toEqual([]);
+    expect(days()).toEqual([{ day: iso(TODAY - 3 * DAY_MS).slice(0, 10), calls: 1 }]);
+
+    held.release();
+    expect(await running).toMatchObject({ rows: 1, skipped: 1 });
+    expect(rows().map((row) => row.started_at)).toEqual([TODAY - DAY_MS]);
   });
 
   it("fills agent, role, kind, project, pipeline turn, and rung from the same lookups as live rows", async () => {
@@ -591,25 +747,54 @@ describe("model call backfill (ADR 0207)", () => {
     expect(text).not.toContain(secret);
   });
 
-  it("skips and counts lines that are not JSON and assistant messages without usage or times", async () => {
-    const noStart = JSON.parse(assistant({ at: T + 3000 })) as { message: Record<string, unknown> };
-    delete noStart.message.timestamp;
-    const textStart = JSON.parse(assistant({ at: T + 4000 })) as {
-      message: Record<string, unknown>;
+  it("skips and counts lines that are not entries and assistant messages it cannot use", async () => {
+    /** An assistant line at `at` with `change` made to its message. */
+    const edited = (at: number, change: (message: Record<string, unknown>) => void) => {
+      const line = JSON.parse(assistant({ at })) as { message: Record<string, unknown> };
+      change(line.message);
+      return JSON.stringify(line);
     };
-    textStart.message.timestamp = iso(T + 4000);
     session("ws-a", "one.jsonl", [
       header(),
       "not json {",
+      // Valid JSON, but no entry.
+      "null",
+      "5",
+      '"text"',
       assistant({ at: T + 1000, usage: null }),
-      JSON.stringify(noStart),
-      JSON.stringify(textStart),
+      edited(T + 2000, (m) => {
+        m.usage = [1, 2];
+      }),
+      edited(T + 3000, (m) => {
+        delete m.timestamp;
+      }),
+      edited(T + 4000, (m) => {
+        m.timestamp = iso(T + 4000);
+      }),
+      edited(T + 4100, (m) => {
+        m.timestamp = T + 4100.5;
+      }),
+      // JSON reads 1e400 as Infinity.
+      assistant({ at: T + 4200 }).replace(`"timestamp":${T + 4200}`, '"timestamp":1e400'),
+      // Past the Date range: the prune could not name its day.
+      edited(T + 4300, (m) => {
+        m.timestamp = 1e300;
+      }),
+      edited(T + 4400, (m) => {
+        delete m.provider;
+      }),
+      edited(T + 4500, (m) => {
+        m.model = 7;
+      }),
+      edited(T + 4600, (m) => {
+        delete m.stopReason;
+      }),
       assistant({ at: T + 5000 }),
       '{"type":"message","message":{"role":"assistant"',
     ]);
     await start();
     expect(rows().map((row) => row.started_at)).toEqual([T + 5000]);
-    expect(backfillLogs()).toMatchObject([{ files: 1, rows: 1, skipped: 5 }]);
+    expect(backfillLogs()).toMatchObject([{ files: 1, rows: 1, skipped: 15 }]);
     expect(marker()).toHaveLength(1);
   });
 
@@ -632,10 +817,20 @@ describe("model call backfill (ADR 0207)", () => {
         },
       ]);
     }
+    writeFileSync(join(home, "settings.json"), "{}");
+    mkdirSync(join(home, "usage"), { recursive: true });
+    writeFileSync(join(home, "usage", "routing.jsonl"), "");
     await start();
     expect(rows()).toHaveLength(12);
     expect(reads).toEqual({ settings: 1, routing: 1 });
     expect(pipelines.runsOfCalls).toEqual(["ws-a", "ws-b"]);
+
+    // The files themselves, by path, in a run of the function alone (the job adds its keepDays read).
+    hooks.fileReads.clear();
+    await runAgain();
+    expect(hooks.fileReads.get(join(home, "settings.json"))).toBe(1);
+    expect(hooks.fileReads.get(join(home, "usage", "routing.jsonl"))).toBe(1);
+    expect(hooks.fileReads.get(join(home, "sessions", "ws-a", "one.jsonl"))).toBe(1);
   });
 
   it("leaves the daily prune running", async () => {
@@ -668,5 +863,96 @@ describe("model call backfill (ADR 0207)", () => {
     expect(marker()).toHaveLength(1);
     expect(rows()).toHaveLength(1);
     expect(pruneTimers()).toHaveLength(1);
+  });
+
+  it("skips a file that is gone when it is read", async () => {
+    session("ws-a", "a.jsonl", [header(), assistant({ at: T })]);
+    const gone = session("ws-a", "b.jsonl", [header(), assistant({ at: T + 1000 })]);
+    hooks.faults.set(`read:${gone}`, "ENOENT");
+    await start();
+    expect(rows().map((row) => row.started_at)).toEqual([T]);
+    expect(backfillLogs()).toMatchObject([{ files: 1, rows: 1 }]);
+    expect(marker()).toHaveLength(1);
+  });
+
+  for (const fault of ["stat", "read"]) {
+    it(`fails the run on a ${fault} error other than a missing file, keeps the files before, and finishes on restart`, async () => {
+      session("ws-a", "a.jsonl", [header(), assistant({ at: T })]);
+      const locked = session("ws-a", "b.jsonl", [
+        header(),
+        assistant({ at: T + 1000 }),
+        assistant({ at: T + 2000 }),
+      ]);
+      hooks.faults.set(`${fault}:${locked}`, "EACCES");
+      await start({ until: () => backfillJobs()[0]?.state === "waiting" });
+      expect(log.error).toHaveBeenCalledWith("Backfilling model calls failed", {
+        message: `EACCES: ${fault}:${locked}`,
+      });
+      expect(rows().map((row) => row.started_at)).toEqual([T]);
+      expect(marker()).toEqual([]);
+
+      stop();
+      hooks.faults.clear();
+      await start({ firstId: 1000 });
+      expect(backfillJobs()).toEqual([{ state: "done" }]);
+      expect(rows().map((row) => row.started_at)).toEqual([T, T + 1000, T + 2000]);
+      expect(marker()).toHaveLength(1);
+    });
+  }
+
+  it("rolls back the whole file whose insert fails and keeps the files before it", async () => {
+    await start();
+    session("ws-a", "a.jsonl", [header(), assistant({ at: T })]);
+    session("ws-a", "b.jsonl", [
+      header(),
+      assistant({ at: T + 1000 }),
+      assistant({ at: T + 2000 }),
+    ]);
+    store().run(
+      `CREATE TRIGGER block BEFORE INSERT ON usage_model_calls FOR EACH ROW WHEN NEW.started_at = ${T + 2000}
+       BEGIN SELECT RAISE(ABORT, 'blocked'); END`,
+    );
+    await expect(runAgain()).rejects.toThrow("blocked");
+    expect(rows().map((row) => row.started_at)).toEqual([T]);
+
+    store().run("DROP TRIGGER block");
+    expect(await runAgain()).toMatchObject({ rows: 2 });
+    expect(rows().map((row) => row.started_at)).toEqual([T, T + 1000, T + 2000]);
+  });
+
+  it("runs a backfill cut off by a stop again after the restart, as one job", async () => {
+    session("ws-a", "a.jsonl", [header(), assistant({ at: T })]);
+    hooks.holdBackfill = gate().promise;
+    await start({ until: () => reads.settings === 1 });
+    expect(backfillJobs()).toEqual([{ state: "running" }]);
+
+    stop();
+    await start({ firstId: 1000 });
+    expect(backfillJobs()).toEqual([{ state: "done" }]);
+    expect(rows()).toHaveLength(1);
+    expect(marker()).toHaveLength(1);
+  });
+
+  it("runs again after a failed marker write and adds nothing the second time", async () => {
+    session("ws-a", "a.jsonl", [header(), assistant({ at: T })]);
+    const held = gate();
+    hooks.holdBackfill = held.promise;
+    await start({ until: () => reads.settings === 1 });
+    store().run(
+      "CREATE TRIGGER block BEFORE INSERT ON usage_state BEGIN SELECT RAISE(ABORT, 'blocked'); END",
+    );
+    held.release();
+    await waitFor(() => backfillJobs()[0]?.state === "waiting", "the failed step");
+    expect(rows()).toHaveLength(1);
+    expect(marker()).toEqual([]);
+
+    store().run("DROP TRIGGER block");
+    stop();
+    log.info.mockClear();
+    await start({ firstId: 1000 });
+    expect(backfillJobs()).toEqual([{ state: "done" }]);
+    expect(backfillLogs()).toMatchObject([{ rows: 0 }]);
+    expect(rows()).toHaveLength(1);
+    expect(marker()).toHaveLength(1);
   });
 });

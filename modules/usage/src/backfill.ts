@@ -7,6 +7,7 @@ import type { ServerHost } from "@pi-spore/module-api";
 import { loadSettings, readRecords } from "@pi-spore/router";
 import {
   type CallValues,
+  DAY_MS,
   insertCall,
   isLocal,
   keepCutoff,
@@ -31,6 +32,14 @@ export interface BackfillTotal {
   /** The size of `usage_model_calls` and its indexes after the backfill. */
   bytes: number;
 }
+
+/** The largest time a Date holds, in ms. */
+const MAX_DATE = 8.64e15;
+
+const vanished = (error: NodeJS.ErrnoException): undefined => {
+  if (error.code === "ENOENT") return undefined;
+  throw error;
+};
 
 /** A message read back from a session file, as far as the backfill reads it. Every field is checked before use. */
 interface SessionCall {
@@ -73,13 +82,11 @@ export async function backfillModelCalls(
     const projectId = projectOf(deps.workspaces, workspaceId);
     for (const name of names) {
       const path = join(dir, name);
-      const info = await stat(path).catch(() => undefined);
+      // Retention can delete the file between the list and the read. Any other error fails the run, so no file is
+      // left out for good: the marker is written only after a run that read them all.
+      const info = await stat(path).catch(vanished);
       if (!info?.isFile()) continue;
-      // Retention can delete the file between the list and the read.
-      const text = await readFile(path, "utf8").catch((error: NodeJS.ErrnoException) => {
-        if (error.code === "ENOENT") return undefined;
-        throw error;
-      });
+      const text = await readFile(path, "utf8").catch(vanished);
       if (text === undefined) continue;
       total.files++;
       const agent = agents.get(path);
@@ -93,9 +100,12 @@ export async function backfillModelCalls(
           typeof provider !== "string" ||
           typeof model !== "string" ||
           typeof startedAt !== "number" ||
-          !Number.isFinite(startedAt) ||
+          !Number.isInteger(startedAt) ||
+          // Out of the Date range, the prune could not name its day.
+          Math.abs(startedAt) > MAX_DATE ||
           typeof usage !== "object" ||
           usage === null ||
+          Array.isArray(usage) ||
           typeof message.stopReason !== "string" ||
           startedAt < cutoff
         ) {
@@ -140,9 +150,21 @@ export async function backfillModelCalls(
         });
       }
       total.skipped += seen.skippedLines;
-      total.rows += host.store.transaction(
-        () => calls.filter((call) => insertCall(host, call)).length,
-      );
+      const added = host.store.transaction(() => {
+        // The prune runs beside this job, and its cutoff can be newer than ours (a new day, a smaller keepDays).
+        // A day it rolled up must get no raw rows again, or the next prune counts them twice.
+        const rolled = host.store.get<{ day: string | null }>(
+          "SELECT MAX(day) AS day FROM usage_model_days",
+        )?.day;
+        const floor = rolled ? Date.parse(rolled) + DAY_MS : Number.NEGATIVE_INFINITY;
+        const kept = calls.filter((call) => call.startedAt >= floor);
+        return {
+          rows: kept.filter((call) => insertCall(host, call)).length,
+          skipped: calls.length - kept.length,
+        };
+      });
+      total.rows += added.rows;
+      total.skipped += added.skipped;
     }
   }
   const bytes =
