@@ -24,6 +24,11 @@ export interface StartRunRequest {
    * it and reuses that run's worker agent; other pipelines refuse it.
    */
   previousRunId?: string;
+  /**
+   * A run of the same workspace whose test manifest this run starts with, so a redo keeps the earlier tests and their
+   * proofs (ADR 0206). A missing run, or one of another workspace, is 404 `run_not_found`.
+   */
+  testsFrom?: string;
 }
 
 export interface Pipelines {

@@ -3807,6 +3807,47 @@ describe("the pipelines interface (start, afterRunEnded)", () => {
     });
   });
 
+  // ADR 0206: `testsFrom` seeds the manifest, so a redo of a bug fix keeps the tests and proofs it already listed.
+  it("starts with the tests of the run named by testsFrom, and refuses a run of another workspace", async () => {
+    const { module, startThrough, runsOfThrough } = probe();
+    const server = await start({
+      env: scriptEnv({ worker: [REGRESSION, DONE] }),
+      extraModules: [module],
+    });
+    const { workspaceId } = await workspace(server, "testsfrom");
+    const { workspaceId: otherId } = await workspace(server, "testsfrom-other");
+    userPipeline(server.paths.root, "p", IMPLEMENT);
+    const first = await startThrough(workspaceId, {
+      pipeline: "p",
+      brief: "Fix the stall",
+      bugFix: true,
+    });
+    await untilState(server, first.id, "passed");
+    const proved = (await getRun(server, first.id)).tests;
+    expect(proved).toEqual([{ name: "adds", regression: true, proof: "proofs/adds.md" }]);
+
+    const redo = await startThrough(workspaceId, {
+      pipeline: "p",
+      brief: "Clean up the fix",
+      bugFix: true,
+      testsFrom: first.id,
+    });
+    await untilState(server, redo.id, "passed");
+
+    expect(redo.tests).toEqual(proved);
+    // A later report adds to the seeded manifest instead of replacing it.
+    expect((await getRun(server, redo.id)).tests).toEqual(proved);
+
+    await expect(
+      startThrough(workspaceId, { pipeline: "p", brief: "No such run", testsFrom: "missing" }),
+    ).rejects.toMatchObject({ status: 404, code: "run_not_found" });
+    await expect(
+      startThrough(otherId, { pipeline: "p", brief: "Elsewhere", testsFrom: first.id }),
+    ).rejects.toMatchObject({ status: 404, code: "run_not_found" });
+    expect(runsOfThrough(workspaceId).map((run) => run.id)).toEqual([redo.id, first.id]);
+    expect(runsOfThrough(otherId)).toEqual([]);
+  });
+
   it("runs the worker stage on the workerModel for this run only", async () => {
     const { module, startThrough } = probe();
     const server = await start({

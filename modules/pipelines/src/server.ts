@@ -2574,6 +2574,20 @@ export const pipelinesModule: ServerModule = {
       }
       if (request.workerModel !== undefined)
         await requireModel(request.workerModel, request.askingAgentId);
+      // A redo keeps the tests of an earlier run of this workspace, so its gate still sees the regression tests and
+      // their proofs the lane already listed (ADR 0206).
+      let seedTests = "[]";
+      if (request.testsFrom !== undefined) {
+        const source = loadRun(request.testsFrom);
+        if (source?.workspace_id !== workspace.id) {
+          throw new ApiError(
+            404,
+            "run_not_found",
+            `No pipeline run ${request.testsFrom} in this workspace`,
+          );
+        }
+        seedTests = source.tests;
+      }
       const askingAgentId = request.askingAgentId ?? (await agents.activeWorker(workspace.id)).id;
       const runId = host.store.transaction(() => {
         requireNoActiveRun(workspace.id);
@@ -2582,7 +2596,7 @@ export const pipelinesModule: ServerModule = {
           `INSERT INTO pipelines_runs (id, workspace_id, pipeline_id, source, path, hash, stages, brief,
              asking_agent_id, worker_model, previous_run_id, fix_base, name, bug_fix, state, stage_index, tests,
              created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', 0, '[]', ?)`,
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', 0, ?, ?)`,
           id,
           workspace.id,
           entry.id,
@@ -2597,6 +2611,7 @@ export const pipelinesModule: ServerModule = {
           fixBase,
           request.name ?? null,
           request.bugFix ? 1 : 0,
+          seedTests,
           host.now(),
         );
         host.jobs.start(STAGE_JOB, { runId: id, stageIndex: 0 }, { key: workspace.id });
