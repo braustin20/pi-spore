@@ -130,7 +130,8 @@ function ModelEditor({ value, onChange, label }: EditorProps) {
   return (
     <div className={`flex flex-col gap-2 ${wide}`}>
       <div className="flex flex-wrap items-start gap-2">
-        {custom ? (
+        {/* Without the list, nothing can say whether Pi runs a model, so only the text field shows. */}
+        {custom || !choices ? (
           <Input
             value={text}
             onChange={(event) => onChange(event.target.value)}
@@ -142,15 +143,19 @@ function ModelEditor({ value, onChange, label }: EditorProps) {
           <ModelPicker
             value={text}
             label={listed ? (listed.name ?? text) : `${text} (not available)`}
-            models={choices?.models ?? []}
+            models={choices.models}
             tiers={MODEL_TIERS}
             onChange={onChange}
-            tierError={choices?.tierError}
+            tierError={choices.tierError}
             className={`h-auto min-h-8 py-1 [&>span]:whitespace-normal [&>span]:[overflow-wrap:anywhere] ${wide}`}
             aria-label={label}
           />
         )}
-        <Button onClick={() => setCustom(!custom)}>{custom ? "Pick from list" : "Custom…"}</Button>
+        {choices && (
+          <Button onClick={() => setCustom(!custom)}>
+            {custom ? "Pick from list" : "Custom…"}
+          </Button>
+        )}
       </div>
       {custom && choices && !listed && (
         <Notice tone="warn">Pi does not list this model, so Pi cannot run it.</Notice>

@@ -514,6 +514,19 @@ describe("the global settings panel", () => {
     });
   });
 
+  it("edits a model as text and claims nothing about it when the model list fails", async () => {
+    const { get } = start([modelSetting()]);
+    const failing = (path: string) =>
+      path === "agents/models" ? Promise.reject(new Error("Pi is down")) : get(path);
+    const root = await render("/settings", {}, failing, vi.fn());
+    expect(root.textContent).toContain("Could not load the model list: Pi is down");
+    const row = () => rowOf(root, "fake.model");
+    await click(row(), "Edit");
+    expect(row().querySelector("input")?.value).toBe("anthropic/claude-haiku");
+    expect(row().textContent).not.toContain("Pick from list");
+    expect(row().textContent).not.toContain("Pi does not list");
+  });
+
   it("edits a list as pretty JSON and keeps the editor open on a refusal", async () => {
     const targets = [{ model: "local/qwen", thinking: "high" }];
     const { get } = start([
