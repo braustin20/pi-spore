@@ -93,8 +93,8 @@ describe("the stats line under a reply", () => {
     expect(chat.line(1_000)).toContain("small · 39 tok/s");
   });
 
-  it("shows only tokens and time for a backfilled call, and leaves out a sum that overflows", async () => {
-    const chat = await render([reply(1_000), reply(2_000)]);
+  it("shows only tokens and time for a backfilled call", async () => {
+    const chat = await render([reply(1_000)]);
     const backfilled = call({
       model: "m",
       firstTokenAt: null,
@@ -102,10 +102,8 @@ describe("the stats line under a reply", () => {
       decodeTps: null,
       backfilled: true,
     });
-    const huge = { ...backfilled, startedAt: 2_000, input: 1e308, cacheRead: 1e308 };
-    await chat.send({ type: "snapshot", show: true, calls: [backfilled, huge] });
+    await chat.send({ type: "snapshot", show: true, calls: [backfilled] });
     expect(chat.line(1_000)).toBe("m · 75.4k in (75.3k cached) · 209 out · 5.4 s");
-    expect(chat.line(2_000)).toBe("m · 209 out · 5.4 s");
   });
 
   it("shows no line when the setting turns it off", async () => {

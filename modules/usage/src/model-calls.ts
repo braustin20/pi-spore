@@ -188,28 +188,9 @@ const INSERT_CALL = `INSERT INTO usage_model_calls (${COLUMNS.join(", ")})
     .join(", ")}
   WHERE usage_model_calls.backfilled = 1 AND excluded.backfilled = 0`;
 
-// The driver throws on an integer past 2^53, which a backfilled count can be; as REAL it reads as a number.
-const real = (column: string) => `CAST(${column} AS REAL) AS ${column}`;
-
 /** The columns of `callStats`, in the order it reads them. */
-export const STATS_COLUMNS = [
-  real("started_at"),
-  "provider",
-  "model",
-  ...[
-    "first_token_at",
-    "duration_ms",
-    "input",
-    "cache_read",
-    "cache_write",
-    "output",
-    "reasoning",
-  ].map(real),
-  "prefill_tps",
-  "decode_tps",
-  "stop_reason",
-  "backfilled",
-].join(", ");
+export const STATS_COLUMNS = `started_at, provider, model, first_token_at, duration_ms, input, cache_read,
+  cache_write, output, reasoning, prefill_tps, decode_tps, stop_reason, backfilled`;
 
 export interface StatsRow {
   started_at: number;

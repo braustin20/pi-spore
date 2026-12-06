@@ -437,29 +437,6 @@ describe("usage_model_calls", () => {
     ]);
   });
 
-  it("reads a stored count past 2^53 into the snapshot instead of failing it", async () => {
-    await setup({ FAKE_PI_CALL: callFile() });
-    const { agentId } = await chat();
-    await call(agentId, { timestamp: START + 10 });
-    await call(agentId, { timestamp: START + 20 });
-    server.store.run(
-      "UPDATE usage_model_calls SET input = ? WHERE started_at = ?",
-      2 ** 53,
-      START + 10,
-    );
-
-    expect(await server.events.snapshot(`usage:calls:${agentId}`)).toEqual([
-      {
-        type: "snapshot",
-        show: true,
-        calls: [
-          expect.objectContaining({ startedAt: START + 10, input: 2 ** 53 }),
-          expect.objectContaining({ startedAt: START + 20 }),
-        ],
-      },
-    ]);
-  });
-
   it("answers the stats snapshot with no calls when the reply stats setting is off", async () => {
     await setup({ FAKE_PI_CALL: callFile() });
     writeFileSync(

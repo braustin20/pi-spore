@@ -32,14 +32,10 @@ export function ReplyStats({ call, cost }: { call: CallStats; cost?: number | un
   const prefill = Math.round(call.prefillTps ?? 0);
   if (decode > 0 && call.output > 0) parts.push(`${decode} tok/s`);
   if (prefill > 0) parts.push(`prefill ${prefill} tok/s`);
-  // Each number is finite, but a sum or difference of two can still overflow to Infinity.
-  const firstToken = call.firstTokenAt === null ? Number.NaN : call.firstTokenAt - call.startedAt;
-  if (Number.isFinite(firstToken)) parts.push(`first token ${seconds(firstToken)}`);
-  if (Number.isFinite(input))
-    parts.push(
-      `${tokens(input)} in${call.cacheRead > 0 ? ` (${tokens(call.cacheRead)} cached)` : ""}`,
-    );
+  if (call.firstTokenAt !== null)
+    parts.push(`first token ${seconds(call.firstTokenAt - call.startedAt)}`);
   parts.push(
+    `${tokens(input)} in${call.cacheRead > 0 ? ` (${tokens(call.cacheRead)} cached)` : ""}`,
     `${tokens(call.output)} out${call.reasoning > 0 ? ` (${tokens(call.reasoning)} reasoning)` : ""}`,
     seconds(call.durationMs),
   );
