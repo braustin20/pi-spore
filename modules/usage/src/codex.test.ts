@@ -13,6 +13,7 @@ import { createTestServer, type TestServer } from "@pi-spore/server-core/testing
 import { parse, UsagePlansResponse } from "@pi-spore/shared";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { fakePipelines } from "./fake-pipelines.js";
+import { DAY_MS } from "./model-calls.js";
 import { createUsageModule } from "./server.js";
 
 const FAKE_PI = fileURLToPath(new URL("../../agents/test-fixtures/fake-pi.mjs", import.meta.url));
@@ -65,7 +66,7 @@ let answers: Answer[];
 const timer: JobTimer = (run, ms) => {
   const entry = { run, ms, cancelled: false };
   // The daily model-call prune is not under test here (model-days.test.ts).
-  if (ms < 60 * 60_000) timers.push(entry);
+  if (Math.abs(ms - DAY_MS) > 1_000) timers.push(entry);
   return () => {
     entry.cancelled = true;
   };

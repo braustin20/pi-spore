@@ -228,6 +228,8 @@ export function recordModelCalls(
 }
 
 export const DAY_MS = 86_400_000;
+/** The earliest instant `Date` can show; `toISOString` throws before it. */
+const MIN_DATE_MS = -8.64e15;
 
 /** One row per UTC day, model, role, and place. Raw rows older than the keep window are summed into it (ADR 0207). */
 export const MODEL_DAYS_MIGRATION = `
@@ -261,6 +263,12 @@ CREATE INDEX usage_model_calls_started ON usage_model_calls (started_at);
  */
 export function keepCutoff(now: number, keepDays: number): number | undefined {
   return keepDays === 0 ? undefined : (Math.floor(now / DAY_MS) - keepDays) * DAY_MS;
+}
+
+interface RollUpTotal {
+  days: number;
+  rows: number;
+  groups: number;
 }
 
 const utcDate = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
@@ -353,30 +361,31 @@ function groupCalls(rows: CallRow[]): Group[] {
  * Sums the raw rows before `cutoff` into `usage_model_days` and deletes them, one UTC day per transaction, so the
  * rollup and the delete commit together and memory stays bounded.
  */
-function rollUp(host: ServerHost, cutoff: number): { days: number; rows: number; groups: number } {
-  const total = { days: 0, rows: 0, groups: 0 };
-  // Each pass starts after the last day, so a day that was not emptied can never make the loop repeat.
-  let from = Number.NEGATIVE_INFINITY;
+function rollUp(host: ServerHost, cutoff: number, total: RollUpTotal): void {
+  // Each pass starts after the last day, so a day that was not emptied can never make the loop repeat. The first
+  // pass starts at the first instant a Date can show: an older started_at could not name its day and would block
+  // every later day, so such a row stays.
+  let from = MIN_DATE_MS;
   for (;;) {
     const oldest = host.store.all<{ first: number | null }>(
       "SELECT MIN(started_at) AS first FROM usage_model_calls WHERE started_at >= ? AND started_at < ?",
       from,
       cutoff,
     )[0]?.first;
-    if (oldest === null || oldest === undefined) return total;
+    if (oldest === null || oldest === undefined) return;
     const dayStart = Math.floor(oldest / DAY_MS) * DAY_MS;
     const dayEnd = dayStart + DAY_MS;
     from = dayEnd;
-    const rows = host.store.all<CallRow>(
-      `SELECT provider, model, role, local, started_at, first_token_at, duration_ms, input, cache_read, cache_write,
-        output, reasoning, prefill_tps, decode_tps, stop_reason
-       FROM usage_model_calls WHERE started_at >= ? AND started_at < ?`,
-      dayStart,
-      dayEnd,
-    );
-    const groups = groupCalls(rows);
     const day = utcDate(dayStart);
-    host.store.transaction(() => {
+    const done = host.store.transaction(() => {
+      const rows = host.store.all<CallRow>(
+        `SELECT provider, model, role, local, started_at, first_token_at, duration_ms, input, cache_read, cache_write,
+          output, reasoning, prefill_tps, decode_tps, stop_reason
+         FROM usage_model_calls WHERE started_at >= ? AND started_at < ?`,
+        dayStart,
+        dayEnd,
+      );
+      const groups = groupCalls(rows);
       for (const g of groups) {
         host.store.run(
           `INSERT INTO usage_model_days (day, provider, model, role, local, calls, errors, input, cache_read,
@@ -410,15 +419,20 @@ function rollUp(host: ServerHost, cutoff: number): { days: number; rows: number;
           percentile(g.firstToken, 0.9),
         );
       }
-      host.store.run(
+      const { changes } = host.store.run(
         "DELETE FROM usage_model_calls WHERE started_at >= ? AND started_at < ?",
         dayStart,
         dayEnd,
       );
+      // A short delete would leave rows that the next run adds a second time, so it undoes the day.
+      if (changes !== rows.length) {
+        throw new Error(`Rolling up ${day} read ${rows.length} model calls but deleted ${changes}`);
+      }
+      return { rows: rows.length, groups: groups.length };
     });
     total.days += 1;
-    total.rows += rows.length;
-    total.groups += groups.length;
+    total.rows += done.rows;
+    total.groups += done.groups;
   }
 }
 
@@ -433,8 +447,13 @@ export function pruneModelCalls(
   const now = host.now();
   const rawCutoff = keepCutoff(now, keep.modelCallsKeepDays);
   if (rawCutoff !== undefined) {
-    const rolled = rollUp(host, rawCutoff);
-    if (rolled.days > 0) host.log.info("Model calls rolled up", rolled);
+    const rolled: RollUpTotal = { days: 0, rows: 0, groups: 0 };
+    try {
+      rollUp(host, rawCutoff, rolled);
+    } finally {
+      // Days before a failure are committed, so they are reported even when a later day throws.
+      if (rolled.days > 0) host.log.info("Model calls rolled up", { ...rolled });
+    }
   }
   const daysCutoff = keepCutoff(now, keep.modelDaysKeepDays);
   if (daysCutoff !== undefined) {
