@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ServerModule } from "@pi-spore/module-api";
-import { routerSettingEntries } from "@pi-spore/router";
+import { DEFAULT_TIERS, routerSettingEntries } from "@pi-spore/router";
 import { createTestServer, type TestServer } from "@pi-spore/server-core/testing";
 import { parse, SettingsView } from "@pi-spore/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -188,6 +188,66 @@ describe("saving settings", () => {
     expect(body.error.code).toBe(code);
     expect(body.error.message).toContain(mentions);
   }
+
+  const strata = "strata/qwen3.8-flash-next-unsloth-ud-iq2_xs";
+  // The page posts the whole tier list the router uses, so a save has to turn it back into the file's form.
+  const postedTiers = async (): Promise<Record<string, unknown>> => {
+    const { value } = await entry("tiers");
+    return { ...(value as Record<string, string>) };
+  };
+  const fileTiers = (): unknown =>
+    (JSON.parse(readFileSync(settingsPath(), "utf8")) as { tiers?: unknown }).tiers;
+
+  it("saves a tiers value as the file's own entries and null removals", async () => {
+    writeSettings(
+      JSON.stringify({
+        router: {
+          localTargets: [
+            {
+              model: "a/local",
+              thinking: "high",
+              contextWindow: 1000,
+              budget: 0.5,
+              concurrency: 1,
+            },
+          ],
+        },
+        tiers: { "a/local": "local" },
+      }),
+    );
+    const posted = await postedTiers();
+    delete posted[strata];
+    // A null for a model with no built-in tier says nothing, so it never reaches the file.
+    posted["a/none"] = null;
+    expect((await put("/settings", { key: "tiers", value: posted })).status).toBe(200);
+    const tiers = await entry("tiers");
+    expect(tiers.value).not.toHaveProperty(strata);
+    expect(tiers.value).toMatchObject({
+      "a/local": "local",
+      "claude-bridge/claude-sonnet-5-5": "medium",
+    });
+    expect(fileTiers()).toEqual({ "a/local": "local", [strata]: null });
+  });
+
+  it("refuses a tier removal the default local target needs and leaves the file as it was", async () => {
+    const posted = await postedTiers();
+    delete posted[strata];
+    await expectRefused(
+      await put("/settings", { key: "tiers", value: posted }),
+      "bad_settings",
+      strata,
+    );
+    expect(existsSync(settingsPath())).toBe(false);
+  });
+
+  it("unsets tiers when the save equals the built-in list", async () => {
+    writeSettings('{"retention":{"days":7},"tiers":{"a/local":"local"}}');
+    expect((await put("/settings", { key: "tiers", value: { ...DEFAULT_TIERS } })).status).toBe(
+      200,
+    );
+    expect(JSON.parse(readFileSync(settingsPath(), "utf8"))).toEqual({ retention: { days: 7 } });
+    expect((await entry("tiers")).source).toBe("default");
+  });
 
   it("saves a global value and answers with its new source", async () => {
     const response = await put("/settings", { key: "retention.days", value: 7 });
