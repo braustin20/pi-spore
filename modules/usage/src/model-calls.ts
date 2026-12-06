@@ -226,3 +226,222 @@ export function recordModelCalls(
       });
   });
 }
+
+export const DAY_MS = 86_400_000;
+
+/** One row per UTC day, model, role, and place. Raw rows older than the keep window are summed into it (ADR 0207). */
+export const MODEL_DAYS_MIGRATION = `
+CREATE TABLE usage_model_days (
+  day TEXT NOT NULL,
+  provider TEXT NOT NULL,
+  model TEXT NOT NULL,
+  role TEXT NOT NULL,
+  local INTEGER NOT NULL,
+  calls INTEGER NOT NULL,
+  errors INTEGER NOT NULL,
+  input INTEGER NOT NULL,
+  cache_read INTEGER NOT NULL,
+  cache_write INTEGER NOT NULL,
+  output INTEGER NOT NULL,
+  reasoning INTEGER NOT NULL,
+  duration_ms INTEGER NOT NULL,
+  timed_calls INTEGER NOT NULL,
+  decode_p50 REAL, decode_p90 REAL,
+  prefill_p50 REAL, prefill_p90 REAL,
+  first_token_p50 REAL, first_token_p90 REAL,
+  PRIMARY KEY (day, provider, model, role, local)
+);
+-- The prune reads the oldest rows by start time; the other indexes lead with something else.
+CREATE INDEX usage_model_calls_started ON usage_model_calls (started_at);
+`;
+
+/**
+ * The UTC midnight before which raw rows go: `keepDays` whole days before today's midnight. Undefined when
+ * `keepDays` is 0, which keeps everything. Whole days, so a day is rolled up once.
+ */
+export function keepCutoff(now: number, keepDays: number): number | undefined {
+  return keepDays === 0 ? undefined : (Math.floor(now / DAY_MS) - keepDays) * DAY_MS;
+}
+
+const utcDate = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
+
+interface CallRow {
+  provider: string;
+  model: string;
+  role: string | null;
+  local: number;
+  started_at: number;
+  first_token_at: number | null;
+  duration_ms: number;
+  input: number;
+  cache_read: number;
+  cache_write: number;
+  output: number;
+  reasoning: number;
+  prefill_tps: number | null;
+  decode_tps: number | null;
+  stop_reason: string;
+}
+
+interface Group {
+  provider: string;
+  model: string;
+  role: string;
+  local: number;
+  calls: number;
+  errors: number;
+  input: number;
+  cacheRead: number;
+  cacheWrite: number;
+  output: number;
+  reasoning: number;
+  durationMs: number;
+  decode: number[];
+  prefill: number[];
+  firstToken: number[];
+}
+
+/** Nearest rank; null without values. */
+function percentile(values: number[], p: number): number | null {
+  if (values.length === 0) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted[Math.ceil(p * sorted.length) - 1] ?? null;
+}
+
+function groupCalls(rows: CallRow[]): Group[] {
+  const groups = new Map<string, Group>();
+  for (const row of rows) {
+    const role = row.role ?? "";
+    const key = JSON.stringify([row.provider, row.model, role, row.local]);
+    let group = groups.get(key);
+    if (!group) {
+      group = {
+        provider: row.provider,
+        model: row.model,
+        role,
+        local: row.local,
+        calls: 0,
+        errors: 0,
+        input: 0,
+        cacheRead: 0,
+        cacheWrite: 0,
+        output: 0,
+        reasoning: 0,
+        durationMs: 0,
+        decode: [],
+        prefill: [],
+        firstToken: [],
+      };
+      groups.set(key, group);
+    }
+    group.calls += 1;
+    if (row.stop_reason === "error") group.errors += 1;
+    group.input += row.input;
+    group.cacheRead += row.cache_read;
+    group.cacheWrite += row.cache_write;
+    group.output += row.output;
+    group.reasoning += row.reasoning;
+    group.durationMs += row.duration_ms;
+    if (row.decode_tps !== null) group.decode.push(row.decode_tps);
+    if (row.prefill_tps !== null) group.prefill.push(row.prefill_tps);
+    if (row.first_token_at !== null) group.firstToken.push(row.first_token_at - row.started_at);
+  }
+  return [...groups.values()];
+}
+
+/**
+ * Sums the raw rows before `cutoff` into `usage_model_days` and deletes them, one UTC day per transaction, so the
+ * rollup and the delete commit together and memory stays bounded.
+ */
+function rollUp(host: ServerHost, cutoff: number): { days: number; rows: number; groups: number } {
+  const total = { days: 0, rows: 0, groups: 0 };
+  // Each pass starts after the last day, so a day that was not emptied can never make the loop repeat.
+  let from = Number.NEGATIVE_INFINITY;
+  for (;;) {
+    const oldest = host.store.all<{ first: number | null }>(
+      "SELECT MIN(started_at) AS first FROM usage_model_calls WHERE started_at >= ? AND started_at < ?",
+      from,
+      cutoff,
+    )[0]?.first;
+    if (oldest === null || oldest === undefined) return total;
+    const dayStart = Math.floor(oldest / DAY_MS) * DAY_MS;
+    const dayEnd = dayStart + DAY_MS;
+    from = dayEnd;
+    const rows = host.store.all<CallRow>(
+      `SELECT provider, model, role, local, started_at, first_token_at, duration_ms, input, cache_read, cache_write,
+        output, reasoning, prefill_tps, decode_tps, stop_reason
+       FROM usage_model_calls WHERE started_at >= ? AND started_at < ?`,
+      dayStart,
+      dayEnd,
+    );
+    const groups = groupCalls(rows);
+    const day = utcDate(dayStart);
+    host.store.transaction(() => {
+      for (const g of groups) {
+        host.store.run(
+          `INSERT INTO usage_model_days (day, provider, model, role, local, calls, errors, input, cache_read,
+            cache_write, output, reasoning, duration_ms, timed_calls, decode_p50, decode_p90, prefill_p50,
+            prefill_p90, first_token_p50, first_token_p90)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT (day, provider, model, role, local) DO UPDATE SET
+            calls = calls + excluded.calls, errors = errors + excluded.errors, input = input + excluded.input,
+            cache_read = cache_read + excluded.cache_read, cache_write = cache_write + excluded.cache_write,
+            output = output + excluded.output, reasoning = reasoning + excluded.reasoning,
+            duration_ms = duration_ms + excluded.duration_ms, timed_calls = timed_calls + excluded.timed_calls`,
+          day,
+          g.provider,
+          g.model,
+          g.role,
+          g.local,
+          g.calls,
+          g.errors,
+          g.input,
+          g.cacheRead,
+          g.cacheWrite,
+          g.output,
+          g.reasoning,
+          g.durationMs,
+          g.firstToken.length,
+          percentile(g.decode, 0.5),
+          percentile(g.decode, 0.9),
+          percentile(g.prefill, 0.5),
+          percentile(g.prefill, 0.9),
+          percentile(g.firstToken, 0.5),
+          percentile(g.firstToken, 0.9),
+        );
+      }
+      host.store.run(
+        "DELETE FROM usage_model_calls WHERE started_at >= ? AND started_at < ?",
+        dayStart,
+        dayEnd,
+      );
+    });
+    total.days += 1;
+    total.rows += rows.length;
+    total.groups += groups.length;
+  }
+}
+
+/**
+ * One prune run (ADR 0207): raw rows older than `modelCallsKeepDays` are rolled up and deleted, then rollup rows
+ * older than `modelDaysKeepDays` are deleted. 0 keeps everything of that table.
+ */
+export function pruneModelCalls(
+  host: ServerHost,
+  keep: { modelCallsKeepDays: number; modelDaysKeepDays: number },
+): void {
+  const now = host.now();
+  const rawCutoff = keepCutoff(now, keep.modelCallsKeepDays);
+  if (rawCutoff !== undefined) {
+    const rolled = rollUp(host, rawCutoff);
+    if (rolled.days > 0) host.log.info("Model calls rolled up", rolled);
+  }
+  const daysCutoff = keepCutoff(now, keep.modelDaysKeepDays);
+  if (daysCutoff !== undefined) {
+    const { changes } = host.store.run(
+      "DELETE FROM usage_model_days WHERE day < ?",
+      utcDate(daysCutoff),
+    );
+    if (changes > 0) host.log.info("Model day rollups deleted", { rows: changes });
+  }
+}

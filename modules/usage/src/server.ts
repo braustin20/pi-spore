@@ -32,7 +32,14 @@ import {
 } from "@pi-spore/shared";
 import { calibration, type Outcome } from "./calibration.js";
 import { fetchCodexUsage, readCodexLogin } from "./codex.js";
-import { MODEL_CALLS_MIGRATION, recordModelCalls } from "./model-calls.js";
+import {
+  DAY_MS,
+  MODEL_CALLS_MIGRATION,
+  MODEL_DAYS_MIGRATION,
+  pruneModelCalls,
+  recordModelCalls,
+} from "./model-calls.js";
+import { declareUsageSettings } from "./settings.js";
 import { SessionIndex } from "./tokens.js";
 
 export interface UsageModuleOptions {
@@ -81,6 +88,7 @@ export function warningsFor(
 const CODEX_POLL_JOB = "usage.codex-poll";
 /** ChatGPT's usage endpoint is asked once a minute (ADR 0153). */
 const CODEX_POLL_MS = 60_000;
+const MODEL_CALLS_PRUNE_JOB = "usage.model-calls-prune";
 const NOT_ENDED = ["running", "waiting", "interrupted"] as const;
 
 const MIGRATIONS = [
@@ -95,6 +103,7 @@ const MIGRATIONS = [
     ended_at INTEGER NOT NULL
   )`,
   MODEL_CALLS_MIGRATION,
+  MODEL_DAYS_MIGRATION,
 ];
 
 interface OutcomeRow {
@@ -185,12 +194,43 @@ export function createUsageModule(options: UsageModuleOptions = {}): ServerModul
         },
       ]);
 
+      const keys = declareUsageSettings(host.settings);
+      // ADR 0207: once a day, old call rows are summed into daily rollups and deleted.
+      host.jobs.define<Record<string, never>, never>(MODEL_CALLS_PRUNE_JOB, [
+        {
+          name: "prune",
+          run: async () => {
+            try {
+              const resolved = await host.settings.resolve();
+              pruneModelCalls(host, {
+                modelCallsKeepDays: resolved.get(keys.modelCallsKeepDays).value,
+                modelDaysKeepDays: resolved.get(keys.modelDaysKeepDays).value,
+              });
+            } catch (error) {
+              // A bad settings file or a failed write waits for tomorrow's run; nothing is deleted half way.
+              host.log.error("Pruning model calls failed", {
+                message: error instanceof Error ? error.message : String(error),
+              });
+            }
+            return { next: "prune", after: DAY_MS };
+          },
+        },
+      ]);
+
       // The server polls once at start, then every interval. Jobs from before the restart give way to the new one.
       host.onStarted(() => {
         for (const job of host.jobs.list({ kind: CODEX_POLL_JOB, key: "all", states: NOT_ENDED })) {
           host.jobs.cancel(job.id);
         }
         host.jobs.start(CODEX_POLL_JOB, {}, { key: "all", after: 0 });
+        for (const job of host.jobs.list({
+          kind: MODEL_CALLS_PRUNE_JOB,
+          key: "model-calls",
+          states: NOT_ENDED,
+        })) {
+          host.jobs.cancel(job.id);
+        }
+        host.jobs.start(MODEL_CALLS_PRUNE_JOB, {}, { key: "model-calls", after: 0 });
       });
 
       const plansView = async (): Promise<UsagePlansResponse> => {
