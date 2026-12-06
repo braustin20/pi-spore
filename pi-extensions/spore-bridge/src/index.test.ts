@@ -743,6 +743,17 @@ describe("spore-bridge", () => {
     },
   );
 
+  it("gives the implement worker the three ADR tests", async () => {
+    vi.stubEnv("PI_SPORE_CHAT_KIND", "stage");
+    vi.stubEnv("PI_SPORE_STAGE_ROLE", "worker");
+    const options = { contextFiles: [], sections: {} as Record<string, string> };
+    await fakePi().handlers.get("before_agent_start")?.({ systemPromptOptions: options }, {});
+    const rules = options.sections[RULES_SECTION] ?? "";
+    expect(rules).toContain("hard to reverse");
+    expect(rules).toContain("surprise a reader");
+    expect(rules).toContain("real trade-off");
+  });
+
   it("tells the implement worker never to stop the pi-spore server", () => {
     expect(STAGE_WORKER_RULES).toContain("Never stop the pi-spore server");
   });

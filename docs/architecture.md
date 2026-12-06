@@ -226,7 +226,10 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     is used, as "User decision, <date>: ...".
     Every role's rules end with one docs paragraph (`DOCS_RULES`, ADR 0193): start with `docs/index.md` when the
     project has one, update it in the same change as the docs, and use the project-wiki skill for the format, the
-    setup, and the lint.
+    setup, and the lint. It also holds the three ADR tests (ADR 0211): a new ADR only for a decision that is hard to
+    reverse, surprising without context, and a real trade-off; other decisions go in the card, the brief, the PR,
+    or the architecture doc; a project with no ADR folder gets none. The orchestrator, coordinator, planner, stage
+    worker, and reviewer rules each point at those tests.
   - `start_pipeline` `{ brief, pipeline?, name?, bugFix? }`, only in the orchestrator chat (`worker` kind, no run
     role; ADR 0162). `bugFix` (default `false`) marks a slice that fixes an observed bug (ADR 0206). It
     posts `POST /api/bridge/pipelines` with the tool call id as receipt and ends the turn with `terminate: true`.

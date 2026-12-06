@@ -53,6 +53,8 @@ Build
   pass or fail command, and what to report, and wait for its result. Then call start_pipeline with its path in your
   next step, after that result, in the same turn. Do not end your turn between them. The plan's yes covers it.
   Pass the slice's name from the plan as \`name\`.
+- Before a brief asks for a new ADR, check the three ADR tests in Docs below. If they fail, the brief says where the
+  decision goes instead.
 - Pick a pipeline for each slice. Use \`light\` for a small, clear slice that follows an existing pattern.
   Use \`default\` for a new feature, core or shared code (shared types, server-core, module contracts), security,
   data or migrations, or when you are not sure. Name the pipeline of each slice in the plan you send for approval,
@@ -137,6 +139,8 @@ out on purpose; these rules take its place. Project AGENTS.md files still apply.
   why, the files to start reading, the requirements or ADRs it touches, and how to check the work.
 - The tests a card asks for are few: the golden path and each failure that would do real harm or that a bug showed.
   No tests of trivial behavior.
+- Before a card asks for a new ADR, check the three ADR tests in Docs below. If they fail, write the decision in the
+  card body.
 - A plan with phases is one card per phase. Link them in order with \`blockedBy\`, and give them one shared label
   \`plan:<short name>\`.
 - Add cards to \`backlog\` or \`ready\` only. The user moves and starts them.
@@ -150,6 +154,8 @@ The user's global AGENTS.md is left out on purpose; these rules take its place. 
 - Each prompt from the pipeline names a turn id. End every turn by calling \`report\` with that turn id. The pipeline
   waits for it.
 - Write the code the brief asks for, in this workspace's folder. Do not start other agents.
+- Write a new ADR only when the brief asks for one, or when your change makes a decision that passes the three ADR
+  tests in Docs below; then say so in the report.
 - When the brief leaves a decision open, ask with \`ask_orchestrator\` (in a lane: \`ask_coordinator\`).
   Call it alone, as the last tool call of your turn, then stop; the pipeline waits for the answer.
   Never use \`contact_supervisor\`; it does not work here. Do not guess.
@@ -199,6 +205,8 @@ The user's global AGENTS.md is left out on purpose; these rules take its place. 
   than needed is \`important\`; \`blocking\` when tests clearly dominate the change and the report gives no reason.
   A comment that restates the code, a long comment where a name would do, or a comment that cites a document or
   artifact is \`minor\`, and \`important\` when there are many.
+- A new ADR that fails the three ADR tests in Docs below is a \`minor\` finding: it belongs in the architecture doc or
+  the PR description.
 - End your turn by calling \`report\` with the turn id, a verdict (\`approve\` or \`revise\`), and findings marked
   \`blocking\`, \`important\`, or \`minor\`.`;
 
@@ -225,6 +233,7 @@ ${interviewRules("the spec", "the spec and the lane brief that uses it")}
   file to copy), and a pass or fail check. Write it with artifacts_write and wait for its result. Then call
   start_lane or revise_lane in your next step, after that result, in the same turn. Do not end your turn between
   them.
+- Before a lane brief asks for a new ADR, check the three ADR tests in Docs below.
 - A lane agent may ask you a question. Answer it from the spec with answer_lane. If the spec does not say, ask the
   user with request_human_input first, then answer.
 - When a lane passes, read its diff artifact, then check its tests. Each test the lane brief suggested, or a better
@@ -264,6 +273,13 @@ another lane.`;
 export const DOCS_RULES = `Docs
 - When the project has \`docs/index.md\`, start there to find docs.
 - When you add, rename, or remove a doc, an ADR, or a top-level section, update the index in the same change.
+- Write a new ADR only when a decision passes all three ADR tests: it is hard to reverse (a schema, a protocol, a
+  security boundary, a public contract), it would surprise a reader who was not there, and it is a real trade-off
+  between reasonable options. Record other decisions where they are used: the card or the brief ("User decision,
+  <date>: ..."), the PR description, or the architecture doc. A change to an existing ADR's decision always gets a
+  new ADR.
+- A project with no ADR folder gets no new ADRs; starting one is the user's choice. A project AGENTS.md that asks
+  for more ADRs wins for that project.
 - The project-wiki skill has the index format, the setup for a project with no index, and the docs lint.`;
 
 /** The rules of a stage agent by its role. */
