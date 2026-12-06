@@ -212,7 +212,9 @@ export function createUsageModule(options: UsageModuleOptions = {}): ServerModul
           `SELECT ${STATS_COLUMNS} FROM usage_model_calls WHERE agent_id = ? ORDER BY started_at`,
           topic.slice(CALLS_TOPIC.length),
         );
-        return [{ type: "snapshot", show: true, calls: rows.map(callStats) }];
+        return [
+          { type: "snapshot", show: true, calls: rows.flatMap((row) => callStats(row) ?? []) },
+        ];
       });
       host.jobs.define<Record<string, never>, never>(MODEL_CALLS_PRUNE_JOB, [
         {

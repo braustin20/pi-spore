@@ -460,6 +460,23 @@ describe("usage_model_calls", () => {
     ]);
   });
 
+  it("leaves a call whose duration overflows out of the stats, and still sends the others", async () => {
+    await setup({ FAKE_PI_CALL: callFile() });
+    const { agentId } = await chat();
+    const topic = `usage:calls:${agentId}`;
+    await call(agentId, { timestamp: START + 10 });
+    await call(agentId, { timestamp: 1e308, durationMs: 1e308 });
+    await call(agentId, { timestamp: START + 30 });
+
+    const startsOf = (calls: { startedAt: number }[]) => calls.map((stats) => stats.startedAt);
+    const live = server.events.eventsOf(topic) as { call: { startedAt: number } }[];
+    expect(startsOf(live.map((event) => event.call))).toEqual([START + 10, START + 30]);
+    const [snapshot] = (await server.events.snapshot(topic)) as {
+      calls: { startedAt: number }[];
+    }[];
+    expect(startsOf(snapshot?.calls ?? [])).toEqual([START + 10, START + 30]);
+  });
+
   it("answers the stats snapshot with no calls when the reply stats setting is off", async () => {
     await setup({ FAKE_PI_CALL: callFile() });
     writeFileSync(
