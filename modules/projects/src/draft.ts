@@ -48,6 +48,15 @@ export function finishDraft(value: unknown): unknown {
   return value;
 }
 
+/** Why JSON text cannot go back to its form: a form would read a value of the wrong shape as empty, and Save would
+ * then send that. */
+export function formShapeError(schema: JsonSchema, value: unknown): string | undefined {
+  const object = fieldsOf(schema).length > 0 || recordValueSchemaOf(schema) !== undefined;
+  if (object && !isSchema(value)) return "The form needs a JSON object here";
+  if (schema.type === "array" && !Array.isArray(value)) return "The form needs a JSON list here";
+  return undefined;
+}
+
 /** A new value of this schema for the user to fill in. */
 export function blankOf(schema: JsonSchema): unknown {
   const choices = choicesOf(schema);

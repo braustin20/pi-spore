@@ -12,6 +12,9 @@ import {
 } from "./schema.js";
 import type { EditorProps } from "./setting-editors.js";
 
+// The router's pattern for a model name. Only a new name is checked: an older file may hold names that fail it.
+const MODEL_REF = /^[^/\s]+\/\S+$/;
+
 const wrap = "min-w-0 flex-1 basis-48 font-mono text-sm [overflow-wrap:anywhere]";
 
 const titleIn = (choices: Choice[], value: unknown) => {
@@ -129,6 +132,7 @@ export function TiersEditor({ name, schema, value, onChange, defaultValue }: Edi
   const [tier, setTier] = useState(choices[0]?.value);
   const added = model.trim();
   const taken = Object.hasOwn(tiers, added);
+  const malformed = added !== "" && !MODEL_REF.test(added);
   const removed = removedFrom(tiers, builtIn);
   const tierEditor = (label: string, current: unknown, set: (next: unknown) => void) => (
     <ChoiceEditor name={name} schema={tierSchema} value={current} onChange={set} label={label} />
@@ -182,7 +186,7 @@ export function TiersEditor({ name, schema, value, onChange, defaultValue }: Edi
           />
           {tierEditor("Tier of the model to add", tier, setTier)}
           <Button
-            disabled={added === "" || taken}
+            disabled={added === "" || taken || malformed}
             onClick={() => set({ ...tiers, [added]: tier }, "")}
           >
             Add
@@ -194,6 +198,7 @@ export function TiersEditor({ name, schema, value, onChange, defaultValue }: Edi
           )}
         </div>
         {taken && <p className="m-0 text-sm text-muted">Already in the list</p>}
+        {malformed && <p className="m-0 text-sm text-muted">Write it as provider/id</p>}
       </section>
     </div>
   );

@@ -12,7 +12,7 @@ import {
   useConfirm,
 } from "@pi-spore/ui";
 import { type ReactNode, useState } from "react";
-import { finishDraft } from "./draft.js";
+import { finishDraft, formShapeError } from "./draft.js";
 import { descriptionOf, titleOf } from "./schema.js";
 import { valueEditor } from "./setting-editors.js";
 import { SettingValue } from "./setting-value.js";
@@ -90,7 +90,10 @@ function SettingRow({
       name: key,
       schema,
       value: draft.value,
-      onChange: (next) => setDraft({ value: next }),
+      // The model picker's list opens outside the disabled fieldset, so a pick during a save must be dropped here.
+      onChange: (next) => {
+        if (!busy) setDraft({ value: next });
+      },
       label: key,
       defaultValue,
     });
@@ -128,7 +131,10 @@ function SettingRow({
   const toForm = () => {
     if (jsonText === undefined) return;
     try {
-      setDraft({ value: parseJson(jsonText) });
+      const parsed = parseJson(jsonText);
+      const wrong = formShapeError(schema, parsed);
+      if (wrong) throw new Error(wrong);
+      setDraft({ value: parsed });
       setError(undefined);
     } catch (caught) {
       setError(errorText(caught));

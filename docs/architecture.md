@@ -2639,12 +2639,13 @@ The resolver is `createSettings` in `packages/server-core`; modules reach it as 
   table grouped by choice, strongest (last) first (`tiers-editor.tsx`). Each model has an origin chip from the
   entry's `default` ("built-in", "changed", "yours") and "not available" when the model list loaded without it. The
   editor gives each row a tier select and Remove, lists the removed built-ins with Restore, and has "Add model" with
-  the model picker and a tier. A model picked there but not added stops Save with "Add <model>, or clear it". Save
-  sends the whole list; the server writes `null` for each built-in it leaves out. Every editor's controls are disabled
-  while its save runs, so no change can miss the request.
+  the model picker and a tier. Add takes only a `provider/id` name. A model picked there but not added stops Save with
+  "Add <model>, or clear it". Save sends the whole list; the server writes `null` for each built-in it leaves out.
+  Every editor ignores changes while its save runs, so no change can miss the request.
   Add and Remove hide at the schema's `maxItems` and `minItems`. Save says "Enter a number" for any number field that
   is not one, and "Each name must be different" when two record entries share a name, and sends nothing. Every open
-  editor has "Edit as JSON", a JSON text area that "Use the form" leaves when its text parses; a value with any part no
+  editor has "Edit as JSON", a JSON text area that "Use the form" leaves when its text parses to the form's shape (an object for an
+  object or record, a list for a list); a value with any part no
   form fits opens straight in JSON. Save sends `{ key, value }` and
   Reset sends `{ key, unset: true }` to the PUT route above. After it works, the panel loads again from its GET route,
   so the row shows the server's value and source, and the row says "Saved". A failure, or JSON that does not parse,

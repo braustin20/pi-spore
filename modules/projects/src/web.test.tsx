@@ -746,9 +746,16 @@ describe("the tiers setting", () => {
     const root = await render("/settings", {}, get, vi.fn());
     const row = rowOf(root, "Model tiers");
     const text = row.textContent ?? "";
-    expect(text.indexOf("anthropic/claude-opus")).toBeLessThan(
-      text.indexOf("anthropic/claude-haiku"),
-    );
+    const groups = [...row.querySelectorAll("section")].map((group) => [
+      group.querySelector("h4")?.textContent,
+      ...[...group.querySelectorAll("code")].map((code) => code.textContent),
+    ]);
+    expect(groups).toEqual([
+      ["Top", "anthropic/claude-opus"],
+      ["Heavy", "anthropic/claude-sonnet"],
+      ["Light", "anthropic/claude-haiku"],
+      ["Local", "local/qwen"],
+    ]);
     const chips = (model: string) =>
       [...tierRow(row, model).querySelectorAll("span span")].map((chip) => chip.textContent);
     expect(chips("anthropic/claude-opus")).toEqual(["built-in"]);
@@ -774,10 +781,13 @@ describe("the tiers setting", () => {
     const row = () => rowOf(root, "Model tiers");
     await click(row(), "Edit");
     await press(row(), "Remove anthropic/claude-haiku");
+    await press(row(), "Model to add");
     await click(row(), "Save");
-    // A Restore during the save would miss the request and be lost when the editor closes.
+    // A change during the save would miss the request and be lost when the editor closes.
     const restore = control(row(), "Restore anthropic/claude-haiku");
     expect(restore.closest("fieldset")?.disabled).toBe(true);
+    await click(document.body, "Lunaopenai");
+    expect(control(row(), "Model to add").textContent).toBe("Pick a model");
     await act(finish);
     const { "anthropic/claude-haiku": _, ...withoutHaiku } = BUILT_IN_TIERS;
     expect(send).toHaveBeenLastCalledWith("PUT", "projects/settings", {
@@ -806,6 +816,20 @@ describe("the tiers setting", () => {
       [...row().querySelectorAll("button")].find((b) => b.textContent === "Add") as HTMLElement;
     await click(row(), "Edit");
     expect(add()).toHaveProperty("disabled", true);
+
+    // A form would read a list as an empty tier list, and Save would then remove every built-in.
+    await click(row(), "Edit as JSON");
+    await type(row(), '[["local/qwen", "local"]]');
+    await click(row(), "Use the form");
+    expect(row().textContent).toContain("The form needs a JSON object here");
+    await type(row(), JSON.stringify(mine));
+    await click(row(), "Use the form");
+
+    await click(row(), "Custom…");
+    await fill(row(), "Model to add", "local /qwen");
+    expect(row().textContent).toContain("Write it as provider/id");
+    expect(add()).toHaveProperty("disabled", true);
+    await click(row(), "Pick from list");
 
     await press(row(), "Model to add");
     await click(document.body, "Opusanthropic");
