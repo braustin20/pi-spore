@@ -222,15 +222,16 @@ export function resolveSettings(file: unknown, path: string): RouterSettings {
     }
   }
   const { router = {}, tiers: fileTiers = {} } = parse(SettingsFile, file, path);
-  const tiers: Record<string, Tier> = { ...DEFAULT_TIERS };
-  // `null` removes a built-in tier; a model with no tier stays routable but unusable (ADR 0023).
+  // Every key comes from the file, so merge through a Map: assigning `tiers["__proto__"] = tier` would feed the
+  // prototype setter and lose the entry. A `null` removes a tier only where one was set, and a model with no tier is
+  // an error at the point of use, not here (ADR 0023).
+  const merged = new Map(Object.entries(DEFAULT_TIERS));
   const removed = new Set<string>();
   for (const [model, tier] of Object.entries(fileTiers)) {
     if (tier === null) {
-      delete tiers[model];
-      removed.add(model);
+      if (merged.delete(model)) removed.add(model);
     } else {
-      tiers[model] = tier;
+      merged.set(model, tier);
     }
   }
   const settings: RouterSettings = {
@@ -246,7 +247,7 @@ export function resolveSettings(file: unknown, path: string): RouterSettings {
     pressure: { ...DEFAULT_SETTINGS.pressure, ...router.pressure },
     usageMaxAgeMinutes: router.usageMaxAgeMinutes ?? DEFAULT_SETTINGS.usageMaxAgeMinutes,
     plans: { ...DEFAULT_SETTINGS.plans, ...router.plans },
-    tiers,
+    tiers: Object.fromEntries(merged),
   };
   checkRoutable(settings, removed, path);
   return settings;

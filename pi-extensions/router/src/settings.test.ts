@@ -149,9 +149,21 @@ describe("tier removal", () => {
     expect(tierOf(settings, "claude-bridge/claude-opus-5-5")).toBe("heavy");
   });
 
-  it("ignores null for a model with no built-in tier", async () => {
-    const settings = await load({}, { "a/none": null });
+  it("ignores null for a model with no built-in tier, even one the router sends work to", async () => {
+    const settings = await load(
+      { localTargets: [target("a/none")], ladders: [ladder("a/none", "a/two", "a/three")] },
+      { "a/none": null },
+    );
     expect(Object.keys(settings.tiers)).toEqual(Object.keys(DEFAULT_TIERS));
+  });
+
+  it("keeps a tier named __proto__ as its own entry", async () => {
+    // A hand-edited file may name a model `__proto__`, so the merge defines keys instead of assigning them.
+    const settings = await load(
+      { localTargets: [target("a/local")] },
+      Object.fromEntries([["__proto__", "light"]]),
+    );
+    expect(tierOf(settings, "__proto__")).toBe("light");
   });
 
   it("refuses to remove a tier a local target uses", async () => {
