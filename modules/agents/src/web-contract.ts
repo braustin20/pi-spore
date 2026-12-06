@@ -1,5 +1,5 @@
 import { defineInterface } from "@pi-spore/module-api";
-import type { AgentDialog } from "@pi-spore/shared";
+import type { AgentDialog, ChatMessage } from "@pi-spore/shared";
 import type { ComponentType, ReactNode } from "react";
 
 export interface DialogAnswerFields {
@@ -14,6 +14,9 @@ export type UserWait = "question" | "approval" | "dialog";
 /** A React hook that returns the waits of all chats, keyed by chat id. */
 export type UseUserWaits = () => ReadonlyMap<string, UserWait>;
 
+/** A React hook that returns, for one chat, what to show under the reply that ends a run; undefined shows nothing. */
+export type UseReplyFooter = (agentId: string) => ((message: ChatMessage) => ReactNode) | undefined;
+
 /** What the agents web module shares with other pages, so Home shows the same dialog cards as the chat (R5.6). */
 export interface AgentsWeb {
   /**
@@ -25,6 +28,8 @@ export interface AgentsWeb {
   setUserWaits(hook: UseUserWaits): void;
   /** A hook that returns which chats wait for the user, from the hook `setUserWaits` set. The agent graph reads it. */
   useUserWaits: UseUserWaits;
+  /** Sets the hook that gives the line under the reply that ends a run. The usage module sets it, for the call's stats. */
+  setReplyFooter(hook: UseReplyFooter): void;
   /** The id of the chat the chat pane shows now, or undefined when no chat pane is on the page. */
   shownChat(): string | undefined;
   /**

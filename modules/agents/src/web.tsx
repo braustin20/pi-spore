@@ -42,7 +42,13 @@ import { activity, emptyPage, reducePage, routedModel } from "./page-state.js";
 import { PhoneChatRow } from "./phone-row.js";
 import { RoleModelsSection } from "./role-models-section.js";
 import { parseWorkspaceWorking, reduceAgentList, workspaceStatuses } from "./status.js";
-import { type AgentsWeb, AgentsWebKey, type UserWait, type UseUserWaits } from "./web-contract.js";
+import {
+  type AgentsWeb,
+  AgentsWebKey,
+  type UseReplyFooter,
+  type UserWait,
+  type UseUserWaits,
+} from "./web-contract.js";
 import { WorkingIndicator } from "./working-indicator.js";
 
 export { waitShows } from "./status.js";
@@ -266,6 +272,7 @@ function ChatView({
   const follow = useFollowBottom();
   const changed = useRef(onChatChanged);
   changed.current = onChatChanged;
+  const footer = useReplyFooter(agentId);
 
   // Only one chat is on screen at a time. Clear the id only when no other view has taken it.
   useEffect(() => {
@@ -504,6 +511,7 @@ function ChatView({
             messages={chat.messages}
             running={chat.running}
             {...(chat.streaming ? { streaming: chat.streaming } : {})}
+            {...(footer ? { footer } : {})}
           />
           {(chat.queue.steering.length > 0 || chat.queue.followUp.length > 0) && (
             <div className="flex flex-col gap-1 text-sm text-muted">
@@ -587,6 +595,9 @@ const NO_WORKING: ReadonlyMap<string, string> = new Map();
 /** Tells which chats wait for the user. The attention module replaces it. */
 let useUserWaits: UseUserWaits = () => NO_WAITS;
 
+/** Gives the line under a run's last reply. The usage module replaces it. */
+let useReplyFooter: UseReplyFooter = () => undefined;
+
 /** Status lines follow the shared agent stream, including its snapshot on reconnect. */
 function useAgentStatus(workspaces: readonly Workspace[]) {
   const api = useApi();
@@ -634,6 +645,9 @@ export const agentsWeb: WebModule = {
       },
       // Attention sets the hook after other modules' setup, so this reads it on each call.
       useUserWaits: () => useUserWaits(),
+      setReplyFooter: (hook) => {
+        useReplyFooter = hook;
+      },
       shownChat: () => shownChat,
       setFileLink,
       DialogCard,

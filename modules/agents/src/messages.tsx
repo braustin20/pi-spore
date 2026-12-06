@@ -211,11 +211,13 @@ function AssistantMessage({
   results,
   running,
   streaming,
+  footer,
 }: {
   message: ChatMessage;
   results: Map<string, ChatMessage>;
   running: Map<string, RunningTool>;
   streaming?: boolean;
+  footer?: ReactNode;
 }) {
   return (
     <div
@@ -260,6 +262,7 @@ function AssistantMessage({
         </p>
       )}
       {message.stopReason === "aborted" && <p className="m-0 text-sm text-muted">Stopped.</p>}
+      {footer}
     </div>
   );
 }
@@ -282,6 +285,7 @@ export function MessageList({
   messages,
   streaming,
   running,
+  footer,
 }: {
   /** The chat, whose routes serve its images. */
   agentId: string;
@@ -289,6 +293,8 @@ export function MessageList({
   messages: readonly ChatMessage[];
   streaming?: ChatMessage;
   running: readonly RunningTool[];
+  /** What to show under a reply that ends a run. */
+  footer?: (message: ChatMessage) => ReactNode;
 }) {
   // Tool results arrive as their own messages; show each inside the call it answers.
   const results = new Map<string, ChatMessage>();
@@ -329,6 +335,7 @@ export function MessageList({
                     message={message}
                     results={results}
                     running={runningById}
+                    footer={message.stopReason !== "toolUse" && footer?.(message)}
                   />
                 );
               case "toolResult":

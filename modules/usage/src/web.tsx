@@ -1,3 +1,4 @@
+import { AgentsWebKey } from "@pi-spore/mod-agents/web";
 import { useApi, type WebModule } from "@pi-spore/module-api";
 import {
   type CalibrationBar,
@@ -37,6 +38,7 @@ import {
   sumByRole,
   windowTitle,
 } from "./format.js";
+import { useReplyStats } from "./reply-stats.js";
 
 const PLAN_TITLES: Readonly<Record<string, string>> = { claude: "Claude", codex: "OpenAI Codex" };
 
@@ -659,9 +661,10 @@ function UsagePage() {
 
 export const usageWeb: WebModule = {
   id: "usage",
-  requires: [],
+  requires: ["agents"],
   core: false,
   setup(host) {
+    host.use(AgentsWebKey).setReplyFooter(useReplyStats);
     host.addPage({
       path: "/usage",
       title: "Usage",

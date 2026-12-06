@@ -1311,7 +1311,11 @@ See [ADR 0022](decisions/0022-usage-tracking.md).
   - Reply stats: the topic `usage:calls:<agentId>` sends the agent's model-call rows as stats (model, speed, first
     token, tokens, time, no text). Its snapshot is `{ show, calls }`, where `show` is the `usage.replyStats` setting
     (default on); each new row is a `call` event. A call stored while the snapshot is read can arrive twice, so the
-    browser keeps one entry per `startedAt`. A reply with no row shows no line.
+    browser keeps one entry per `startedAt`. A reply with no row shows no line. The usage web module sets the agents
+    slot `AgentsWeb.setReplyFooter(hook)`; the chat calls the hook once and shows its line, muted and one size
+    smaller, under each assistant message that ends a run (stop reason not `toolUse`, not the streaming message):
+    short model name, decode and prefill speed, first token, tokens in (cached) and out (reasoning), time, cost from
+    the message's `usage.cost.total` when above 0, and an `error`, `aborted`, or `length` stop reason.
   - Backfill: the job `usage.model-calls-backfill` runs once (marker row `model-calls-backfill` in `usage_state`)
     and writes a row with `backfilled = 1` for each assistant message in `~/.pi-spore/sessions/<workspace>/*.jsonl`:
     tokens, start, end (`timestamp + durationMs`), no first token or speeds. It skips a fork's copied entries,
