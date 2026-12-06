@@ -1,6 +1,6 @@
 # 0209. An approved review's findings get one polish turn
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-06
 - Requirements: R6.3, R6.4, R6.5
 - Changes: [ADR 0140](0140-pipeline-stage-agents.md) and [ADR 0178](0178-parallel-reviews-and-early-gates.md) (how a
@@ -21,8 +21,9 @@
    APPROVE, and the gates of that round green. If at least one of those reviews has an `important` or `minor`
    finding from a stage with polish on, the worker gets one **polish turn** before the group ends. With no such
    finding there is no polish turn. Both `reviewer` and `adversarial-reviewer` count.
-2. **Not after a REVISE or a red gate.** A group that ends after a fix (a REVISE, a Jev stop, a last fix, an accepted
-   round limit, or a red gate's fix) gets no polish turn. The normal fix already covers those rounds.
+2. **Not after a fix.** A group that ends through a fix (a REVISE, a Jev stop, a last fix, an accepted round limit,
+   or a red gate's fix) gets no polish turn; the normal fix covers that round. A group whose next review round
+   approves after a fix gets the polish as in 1.
 3. **The polish turn** is a worker turn of kind `polish`, on the run's worker, in the group's round. Its prompt lists
    each finding once, numbered, with its stage, severity, title, file, and line. It says the reviewers approved, the
    findings are optional, to fix the ones worth it and decline the rest with one line each, and to keep the change
@@ -39,7 +40,8 @@
    missing key means `true`, so every existing file, built-in or the user's, gets the polish turn. A value that is not
    a boolean, or the key on a worker or gate stage, is 422 `bad_pipeline`.
 7. **Failed polish turn.** Retry and Fresh agent (ADR 0198) treat it as a failed fix turn: a fresh worker gets the
-   handoff note and the same polish prompt.
+   handoff note and the same polish prompt. A fresh worker of a fix or polish turn runs on the worker stage's model,
+   not the model of the review stage that holds the turn.
 8. **End message.** It lists each reviewer stage's last review with its verdict and findings, not only the last
    review. A finding the polish turn answered shows `fixed` or `declined: <reason>`.
 9. **Pipeline tab.** The timeline shows the polish turn as its own row, with each finding's response.

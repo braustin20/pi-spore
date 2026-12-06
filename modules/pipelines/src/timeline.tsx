@@ -86,7 +86,7 @@ function stepState(run: PipelineRun, index: number): StepState {
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
-/** The extra words on a step: how many review rounds ran, or how many fixes the worker made. */
+/** The extra words on a step: how many review rounds ran, or how many fixes the worker made and whether it polished. */
 function stepCount(run: PipelineRun, index: number): string | undefined {
   const stage = run.stages[index];
   if (stage?.role === "worker") {
