@@ -242,6 +242,8 @@ section, update this map in the same change.
   regression test of a bug fix. Accepted.
 - [0207](decisions/0207-lean-tests-and-lean-comments.md): Few, targeted tests and brief comments with no document
   references; reviewers check both. Accepted.
+- [0208](decisions/0208-model-call-metrics.md): Record every model call (tokens, times, speeds) in a usage table,
+  backfill it once, and roll old rows up by day. Accepted.
 
 ## Hermes operator docs
 

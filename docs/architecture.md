@@ -455,7 +455,8 @@ export interface ServerHost {
 | EditorLease | Who holds the Unity editor of a project | project, worktree path, owner (user or agent), pid |
 | RoutingDecision | One router choice (a line in `usage/routing.jsonl`, not a table) | kind, route, model, reasons, Jev answers, token estimate, plan windows seen, explore, session, agent, workspace |
 | Outcome | How a pipeline run with a worker ended (`usage_outcomes`, ADR 0144) | run, workspace, worker agent, state, verdict of the first reviewer stage, review rounds, fix passes, ended at |
-| ModelCall | One assistant message of an agent (`usage_model_calls`, ADR 0207); no content | agent, workspace, project, session file, role, chat kind, run, stage, turn, provider, model, requested model, router rung, thinking level, started, first token, ended, duration, tokens (input, cache read, cache write, output, reasoning), prefill and decode speeds, stop reason, error (200 characters), local, backfilled |
+| ModelCall | One assistant message of an agent (`usage_model_calls`, ADR 0208); no content | agent, workspace, project, session file, role, chat kind, run, stage, turn, provider, model, requested model, router rung, thinking level, started, first token, ended, duration, tokens (input, cache read, cache write, output, reasoning), prefill and decode speeds, stop reason, error (200 characters), local, backfilled |
+| ModelDay | One UTC day of one model, role, and place (`usage_model_days`, ADR 0208), summed from model calls older than `usage.modelCalls.keepDays` | day, provider, model, role, local, calls, errors, token sums, duration, timed calls, p50 and p90 of decode, prefill, and first-token time |
 | UsageSnapshot | Latest plan window numbers (a file per plan, `usage/<plan>.json`) | plan, window (5h, 7d), utilization, resets at, seen at, source |
 | Job | A durable unit of background work (`core_jobs`) | id, kind, key, subject, state (running, waiting, interrupted, done, cancelled), step, checkpoint, run at, started at, attempts, error |
 
@@ -1260,11 +1261,14 @@ See [ADR 0022](decisions/0022-usage-tracking.md).
   (`Codex usage: ...`) and the job goes on. It also counts use from the Codex CLI, which the tap cannot see.
 - The `usage` module (`modules/usage/`, not core, requires `projects`, `workspaces`, `pipelines`, `attention`, and
   `agents`) reads the router's files on each request through `@pi-spore/router`, so file formats have one
-  definition. It owns two tables. `usage_outcomes` (ADR 0144): on `PipelinesKey.afterRunEnded`, a run with a worker
+  definition. It owns `usage_outcomes`, `usage_model_calls`, `usage_model_days`, and `usage_state`. `usage_outcomes` (ADR 0144): on `PipelinesKey.afterRunEnded`, a run with a worker
   agent stores its state,
   the verdict of the last review of its first reviewer stage, its review rounds, and its fix passes. Retention
-  deletes rows with the same cutoff as `routing.jsonl`. `usage_model_calls` (ADR 0207): on `AgentsKey.onModelCall`,
-  one row per assistant message, unique on session file and start (`INSERT OR IGNORE`). At write time it adds the
+  deletes rows with the same cutoff as `routing.jsonl`. `usage_model_calls` (ADR 0208): on `AgentsKey.onModelCall`,
+  one row per assistant message, unique on session file and start; a live row replaces a backfilled one of the same
+  message, any other repeat is ignored. The agents module reports the message's `timestamp` as the start (set just
+  before the provider request, after the router's work), the first `text_delta`, `thinking_delta`, or
+  `toolcall_delta` as the first token, and `timestamp + durationMs` as the end. At write time it adds the
   project (`WorkspacesKey.get`), for a stage agent the turn of its newest turn created at or before the call's start
   (`PipelinesKey.runsOf`), for a `spore/auto` chat the rung of the agent's newest routing record at or before the
   start (the parsed file is cached until its size changes; a routing file that is not a regular file, such as a FIFO,
@@ -1275,6 +1279,17 @@ See [ADR 0022](decisions/0022-usage-tracking.md).
   characters, so it can quote what a provider echoed. Writes chain on one promise, so rows land in call order; a
   failed write logs the agent and the error's name only. A write still waiting at shutdown is lost: the server exits
   without waiting for it.
+  - Backfill: the job `usage.model-calls-backfill` runs once (marker row `model-calls-backfill` in `usage_state`)
+    and writes a row with `backfilled = 1` for each assistant message in `~/.pi-spore/sessions/<workspace>/*.jsonl`:
+    tokens, start, end (`timestamp + durationMs`), no first token or speeds. It skips a fork's copied entries,
+    symlinks, messages that lack a provider, model, integer timestamp, usage, or stop reason, and messages older
+    than `usage.modelCalls.keepDays`. Settings and `routing.jsonl` are read once a run, `runsOf` once a workspace.
+    It logs files, rows added, messages skipped, and the table's bytes.
+  - Prune: the job `usage.model-calls-prune` starts after the backfill and runs once a day. Whole UTC days older than
+    `usage.modelCalls.keepDays` (default 180, `0` keeps all) are summed into `usage_model_days` (one row per day,
+    `provider/model`, role, and local: calls, errors, token sums, duration, and nearest-rank p50 and p90 of decode
+    speed, prefill speed, and first-token time) and their raw rows deleted, one day per transaction. Rollup rows
+    older than `usage.modelDays.keepDays` (default `0`, forever) are deleted. `retention.days` touches neither table.
   - `GET /api/usage/plans`: each plan's windows with age and staleness, warnings, the thresholds, and plan files that
     did not read. A warning is a fresh window that is full, a weekly window above `router.pressure.weekly`, or a
     5-hour window at or above `router.pressure.fiveHour` (R18.4).
@@ -2626,6 +2641,8 @@ the Settings page, `#/settings`, shows that list):
 | Key | Scope | Type | Meaning |
 |---|---|---|---|
 | `retention.days` | global | whole number, 0 or more, default 30 | Delete the data of finished work after this many days (section 14). `0` keeps everything. |
+| `usage.modelCalls.keepDays` | global | whole number, 0 or more, default 180 | How many days pi-spore keeps the record of each single model call (tokens, speeds, times). Older days are summed into one row per day and model, then the single records are deleted. `0` keeps them forever (ADR 0208). |
+| `usage.modelDays.keepDays` | global | whole number, 0 or more, default 0 | How many days pi-spore keeps the daily model summaries. `0` keeps them forever (ADR 0208). |
 | `worktree.copy` | project | array of patterns, default none; Unity adds its list as `detected` | Files a new copy needs (R2.6). |
 | `worktree.branch_prefix` | project | string, default `spore` | Prefix of the branches pi-spore creates. |
 | `agents.maxLive` | global | whole number, 1 or more, default 8 | Live agent processes at once (ADR 0026). |
@@ -2837,6 +2854,8 @@ open flags are not touched. The archive button shows on touch screens. Diffs are
   pipelines/             user pipelines
   usage/<plan>.json      latest plan usage snapshots (written by the usage tap)
   usage/routing.jsonl    routing decisions (written by the router)
+  data/pi-spore.sqlite   also holds usage_model_calls (one row per model call, about 640 bytes) and
+                         usage_model_days (daily rollup) (ADR 0208)
   logs/actions/<workspace>/<run>.log   action run output
   hermes/                (0700) Hermes key and MCP listener token, read by the hermes module (ADR 0202)
     pi-spore.key         Hermes profile key (0600)
@@ -2861,6 +2880,8 @@ With `retention.days = N` (N > 0), it deletes data older than N days:
 - action runs that ended before the limit, in any workspace, with their logs;
 - lines of `usage/routing.jsonl` with an older `at` (unreadable lines stay), and `usage_outcomes` rows that ended
   before the limit;
+- not model calls: `usage_model_calls` and `usage_model_days` follow their own settings, `usage.modelCalls.keepDays`
+  and `usage.modelDays.keepDays` (section 11a);
 - stored API responses (`core_idempotency`);
 - jobs that ended (`done`, `cancelled`) before the limit (`core_jobs`).
 

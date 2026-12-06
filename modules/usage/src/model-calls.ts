@@ -12,7 +12,7 @@ import {
 } from "@pi-spore/router";
 import type { PipelineRun, PipelineTurn } from "@pi-spore/shared";
 
-/** One row per model call (ADR 0207). The unique key on session file and start makes a message one row. */
+/** One row per model call (ADR 0208). The unique key on session file and start makes a message one row. */
 export const MODEL_CALLS_MIGRATION = `
 CREATE TABLE usage_model_calls (
   id TEXT PRIMARY KEY,
@@ -318,7 +318,7 @@ export function recordModelCalls(
 }
 
 export const DAY_MS = 86_400_000;
-/** One row per UTC day, model, role, and place. Raw rows older than the keep window are summed into it (ADR 0207). */
+/** One row per UTC day, model, role, and place. Raw rows older than the keep window are summed into it (ADR 0208). */
 export const MODEL_DAYS_MIGRATION = `
 CREATE TABLE usage_model_days (
   day TEXT NOT NULL,
@@ -518,7 +518,7 @@ function rollUp(host: ServerHost, cutoff: number, total: RollUpTotal): void {
 }
 
 /**
- * One prune run (ADR 0207): raw rows older than `modelCallsKeepDays` are rolled up and deleted, then rollup rows
+ * One prune run (ADR 0208): raw rows older than `modelCallsKeepDays` are rolled up and deleted, then rollup rows
  * older than `modelDaysKeepDays` are deleted. 0 keeps everything of that table.
  */
 export function pruneModelCalls(

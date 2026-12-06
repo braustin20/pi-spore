@@ -2,7 +2,7 @@ import type { Settings } from "@pi-spore/module-api";
 import Type from "typebox";
 
 /**
- * How long the usage module keeps model calls (ADR 0207). Raw rows older than `modelCalls.keepDays` are summed into
+ * How long the usage module keeps model calls (ADR 0208). Raw rows older than `modelCalls.keepDays` are summed into
  * daily rollups; rollups older than `modelDays.keepDays` are deleted. 0 keeps everything. Separate from
  * `retention.days`.
  */

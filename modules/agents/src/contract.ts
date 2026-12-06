@@ -83,7 +83,7 @@ export interface AgentHandoff {
   toolCalls: { name: string; head: string }[];
 }
 
-/** One model call: one assistant message of an agent (ADR 0207). No prompt, reply, thinking, or tool text. */
+/** One model call: one assistant message of an agent (ADR 0208). No prompt, reply, thinking, or tool text. */
 export interface ModelCall {
   agentId: string;
   workspaceId: string;

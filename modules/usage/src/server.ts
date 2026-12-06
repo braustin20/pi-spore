@@ -120,7 +120,7 @@ interface OutcomeRow {
  * pi-spore's session files, and the router's decisions. The router extension writes those files in any Pi process,
  * so this module reads them on each request. It owns two tables: `usage_outcomes` (ADR 0144), how each pipeline run
  * with a worker ended, to judge the router's local choices against its decisions; and `usage_model_calls`
- * (ADR 0207), one row per model call.
+ * (ADR 0208), one row per model call.
  * Codex windows are polled instead: the user's `openai` login reports none (ADR 0153).
  */
 export function createUsageModule(options: UsageModuleOptions = {}): ServerModule {
@@ -198,7 +198,7 @@ export function createUsageModule(options: UsageModuleOptions = {}): ServerModul
       ]);
 
       const keys = declareUsageSettings(host.settings);
-      // ADR 0207: once a day, old call rows are summed into daily rollups and deleted.
+      // ADR 0208: once a day, old call rows are summed into daily rollups and deleted.
       host.jobs.define<Record<string, never>, never>(MODEL_CALLS_PRUNE_JOB, [
         {
           name: "prune",
@@ -235,7 +235,7 @@ export function createUsageModule(options: UsageModuleOptions = {}): ServerModul
         host.jobs.start(MODEL_CALLS_PRUNE_JOB, {}, { key: "model-calls", after: 0 });
       };
 
-      // ADR 0207: once, the rows of calls made before this version are read back from the session files. Settings are
+      // ADR 0208: once, the rows of calls made before this version are read back from the session files. Settings are
       // read once per owner: keepDays from host settings, the tiers from the router's (in the backfill).
       const runBackfill = async (): Promise<{ next: null }> => {
         try {

@@ -351,7 +351,7 @@ afterEach(() => {
   rmSync(home, { recursive: true, force: true });
 });
 
-describe("model call backfill (ADR 0207)", () => {
+describe("model call backfill (ADR 0208)", () => {
   it("adds one row per assistant message of every workspace's session files", async () => {
     const long = `${"e".repeat(199)}😀${"x".repeat(100)}`;
     const a = session("ws-a", "one.jsonl", [

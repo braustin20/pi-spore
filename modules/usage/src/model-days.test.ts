@@ -255,7 +255,7 @@ describe("keepCutoff", () => {
   });
 });
 
-describe("model call rollup (ADR 0207)", () => {
+describe("model call rollup (ADR 0208)", () => {
   it("sums rows older than keepDays into daily rows and deletes them", async () => {
     settingsFile({ usage: { modelCalls: { keepDays: 2 } } });
     await start();

@@ -54,7 +54,7 @@ interface SessionCall {
 }
 
 /**
- * Fills `usage_model_calls` from every assistant message in `<sessions>/<workspace id>/*.jsonl` (ADR 0207), with
+ * Fills `usage_model_calls` from every assistant message in `<sessions>/<workspace id>/*.jsonl` (ADR 0208), with
  * `backfilled = 1` and no first token or speeds. Messages that have a row already, live or backfilled, are left as
  * they are, so it is safe to run again. Messages before the raw keep window are skipped: the prune rolled up those
  * days already. One transaction per file. Settings and routing decisions are read once, runs once per workspace.
