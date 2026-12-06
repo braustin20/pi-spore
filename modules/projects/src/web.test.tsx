@@ -30,6 +30,16 @@ const entry = (
   schema: Record<string, unknown> = {},
 ): SettingEntry => ({ key, value, source, schema, default: value });
 
+const maxLive = (value: number, source: SettingSource) =>
+  entry("agents.maxLive", value, source, { type: "integer", minimum: 1 });
+
+const MODELS = {
+  models: [
+    { provider: "anthropic", id: "claude-haiku", name: "Haiku", tier: "light" },
+    { provider: "anthropic", id: "claude-opus", name: "Opus", tier: "top" },
+  ],
+};
+
 const view = (value: string) => ({
   settings: [entry("worktree.branch_prefix", value, "workspace")],
 });
@@ -157,7 +167,11 @@ describe("the global settings panel", () => {
   const start = (entries: SettingEntry[]) => {
     const state = { entries };
     const get = (path: string) =>
-      path === "projects/settings" ? { settings: state.entries } : { workspaces: [] };
+      path === "projects/settings"
+        ? { settings: state.entries }
+        : path === "agents/models"
+          ? MODELS
+          : { workspaces: [] };
     return { state, get };
   };
 
@@ -228,14 +242,17 @@ describe("the global settings panel", () => {
     expect(rowOf(root, "router.localTargets").textContent).not.toContain("{");
   });
 
-  it("saves a number, loads again, and says to restart", async () => {
-    const { state, get } = start([entry("agents.maxLive", 8, "default")]);
+  it("saves a number from a number field, loads again, and says to restart", async () => {
+    const { state, get } = start([maxLive(8, "default")]);
     const send = vi.fn(async () => {
-      state.entries = [entry("agents.maxLive", 4, "global")];
+      state.entries = [maxLive(4, "global")];
       return { setting: state.entries[0] };
     });
     const root = await render("/settings", {}, get, send);
     await click(rowOf(root, "agents.maxLive"), "Edit");
+    const field = rowOf(root, "agents.maxLive").querySelector("input") as HTMLInputElement;
+    expect(field.type).toBe("number");
+    expect(field.min).toBe("1");
     await type(rowOf(root, "agents.maxLive"), "4");
     await click(rowOf(root, "agents.maxLive"), "Save");
     expect(send).toHaveBeenCalledWith("PUT", "projects/settings", {
@@ -246,11 +263,11 @@ describe("the global settings panel", () => {
     expect(row.textContent).toContain("4");
     expect(row.textContent).not.toContain("8");
     expect(row.textContent).toContain("global");
-    expect(row.textContent).toContain("Restart pi-spore to apply");
+    expect(row.textContent).toContain("Saved. Restart pi-spore to apply.");
   });
 
   it("shows the server's message and keeps the old value when a save fails", async () => {
-    const { get } = start([entry("agents.maxLive", 8, "default")]);
+    const { get } = start([maxLive(8, "default")]);
     const send = vi.fn(async () => {
       throw new ApiRequestError(422, "bad_settings", "agents.maxLive must be >= 1");
     });
@@ -275,7 +292,7 @@ describe("the global settings panel", () => {
       if (path !== "projects/settings") return { workspaces: [] };
       if (!started) {
         started = true;
-        return { settings: [entry("agents.maxLive", 8, "default")] };
+        return { settings: [maxLive(8, "default")] };
       }
       return new Promise((resolve) => loads.push(resolve));
     };
@@ -292,8 +309,9 @@ describe("the global settings panel", () => {
     expect(buttons()).toEqual([
       ["Save", true],
       ["Cancel", true],
+      ["Edit as JSON", true],
     ]);
-    await act(async () => loads[0]?.({ settings: [entry("agents.maxLive", 4, "global")] }));
+    await act(async () => loads[0]?.({ settings: [maxLive(4, "global")] }));
     expect(buttons()).toEqual([
       ["Edit", false],
       ["Reset", false],
@@ -308,7 +326,7 @@ describe("the global settings panel", () => {
       if (path !== "projects/settings") return { workspaces: [] };
       if (!started) {
         started = true;
-        return { settings: [entry("agents.maxLive", 8, "default")] };
+        return { settings: [maxLive(8, "default")] };
       }
       return new Promise((resolve, reject) => loads.push({ resolve, reject }));
     };
@@ -329,6 +347,7 @@ describe("the global settings panel", () => {
     expect(buttons()).toEqual([
       ["Save", false],
       ["Cancel", false],
+      ["Edit as JSON", false],
     ]);
     await click(row(), "Cancel");
     expect(buttons()).toEqual([
@@ -339,7 +358,7 @@ describe("the global settings panel", () => {
 
   it("shows the newest load when two loads end out of order", async () => {
     const entries = (days: number, keep: number) => ({
-      settings: [entry("retention.days", days, "global"), entry("agents.maxLive", keep, "global")],
+      settings: [entry("retention.days", days, "global"), maxLive(keep, "global")],
     });
     let started = false;
     const loads: ((body: unknown) => void)[] = [];
@@ -392,7 +411,9 @@ describe("the global settings panel", () => {
   });
 
   it("edits a boolean with a true or false choice instead of a text field", async () => {
-    const { get } = start([entry("workspaces.archiveOnMerge", false, "default")]);
+    const { get } = start([
+      entry("workspaces.archiveOnMerge", false, "default", { type: "boolean" }),
+    ]);
     const root = await render("/settings", {}, get, vi.fn());
     const row = rowOf(root, "workspaces.archiveOnMerge");
     expect(row.querySelector("select")).toBeNull();
@@ -408,7 +429,9 @@ describe("the global settings panel", () => {
   });
 
   it("saves a boolean choice as a JSON boolean", async () => {
-    const { state, get } = start([entry("workspaces.archiveOnMerge", false, "default")]);
+    const { state, get } = start([
+      entry("workspaces.archiveOnMerge", false, "default", { type: "boolean" }),
+    ]);
     const send = vi.fn(async () => {
       state.entries = [entry("workspaces.archiveOnMerge", true, "global")];
       return { setting: state.entries[0] };
@@ -425,6 +448,99 @@ describe("the global settings panel", () => {
     expect(row().textContent).toContain("On");
     expect(row().textContent).toContain("global");
     expect(row().textContent).not.toContain("Restart pi-spore to apply");
+  });
+
+  it("saves the literal of the picked choice, and switches to JSON and back", async () => {
+    const thinking = {
+      title: "Thinking level",
+      anyOf: [
+        { const: "off", title: "Off" },
+        { const: "high", title: "High" },
+        { const: "xhigh", title: "Extra high" },
+      ],
+    };
+    const { get } = start([entry("router.thinking", "high", "global", thinking)]);
+    const send = vi.fn(async () => ({}));
+    const root = await render("/settings", {}, get, send);
+    const row = () => rowOf(root, "router.thinking");
+    await click(row(), "Edit");
+    await click(row(), "Edit as JSON");
+    expect(row().querySelector("textarea")?.value).toBe('"high"');
+    await click(row(), "Use the form");
+    const select = row().querySelector("select") as HTMLSelectElement;
+    const extra = [...select.options].find((option) => option.textContent === "Extra high");
+    await choose(row(), extra?.value ?? "");
+    await click(row(), "Save");
+    expect(send).toHaveBeenCalledWith("PUT", "projects/settings", {
+      key: "router.thinking",
+      value: "xhigh",
+    });
+  });
+
+  const classifier = () =>
+    entry("router.classifier", "anthropic/claude-haiku", "global", {
+      type: "string",
+      format: "model",
+    });
+
+  it("saves the provider/id of a model picked from the list", async () => {
+    const { get } = start([classifier()]);
+    const send = vi.fn(async () => ({}));
+    const root = await render("/settings", {}, get, send);
+    const row = () => rowOf(root, "router.classifier");
+    await click(row(), "Edit");
+    const picker = row().querySelector("button[aria-label='router.classifier']") as HTMLElement;
+    expect(picker.textContent).toBe("Haiku");
+    await act(async () => picker.click());
+    await click(document.body, "Opusanthropic");
+    await click(row(), "Save");
+    expect(send).toHaveBeenCalledWith("PUT", "projects/settings", {
+      key: "router.classifier",
+      value: "anthropic/claude-opus",
+    });
+  });
+
+  it("saves a typed model Pi does not list, with a warning", async () => {
+    const { get } = start([classifier()]);
+    const send = vi.fn(async () => ({}));
+    const root = await render("/settings", {}, get, send);
+    const row = () => rowOf(root, "router.classifier");
+    await click(row(), "Edit");
+    await click(row(), "Custom…");
+    expect(row().textContent).not.toContain("Pi does not list");
+    await type(row(), "local/unknown-1");
+    expect(row().textContent).toContain("Pi does not list this model, so Pi cannot run it.");
+    await click(row(), "Save");
+    expect(send).toHaveBeenCalledWith("PUT", "projects/settings", {
+      key: "router.classifier",
+      value: "local/unknown-1",
+    });
+  });
+
+  it("edits a list as pretty JSON and keeps the editor open on a refusal", async () => {
+    const targets = [{ model: "local/qwen", thinking: "high" }];
+    const { get } = start([
+      entry("router.localTargets", targets, "global", { type: "array", items: { type: "object" } }),
+    ]);
+    const send = vi.fn(async () => {
+      throw new ApiRequestError(422, "bad_settings", "router.localTargets/0/thinking is wrong");
+    });
+    const root = await render("/settings", {}, get, send);
+    const row = () => rowOf(root, "router.localTargets");
+    await click(row(), "Edit");
+    expect(row().querySelector("textarea")?.value).toBe(JSON.stringify(targets, null, 2));
+    await type(row(), "[");
+    await click(row(), "Save");
+    expect(send).not.toHaveBeenCalled();
+    expect(row().querySelector("[role=alert]")).not.toBeNull();
+    await type(row(), '[{"model":"local/qwen"}]');
+    await click(row(), "Save");
+    expect(send).toHaveBeenCalledWith("PUT", "projects/settings", {
+      key: "router.localTargets",
+      value: [{ model: "local/qwen" }],
+    });
+    expect(row().textContent).toContain("router.localTargets/0/thinking is wrong");
+    expect(row().querySelector("textarea")?.value).toBe('[{"model":"local/qwen"}]');
   });
 
   it("resets a key and shows the value and source from the next load", async () => {

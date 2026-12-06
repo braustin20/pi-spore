@@ -2623,11 +2623,18 @@ The resolver is `createSettings` in `packages/server-core`; modules reach it as 
   leading or trailing, doubled, a tab or newline) shows quoted, so a stray space in an allowed login is visible. The schema helpers are in
   `modules/projects/src/schema.ts`.
 - The Settings page (`#/settings`) gives each global row Edit and Reset; the project page does the same for
-  `worktree.copy` and `worktree.branch_prefix`, the `settings` of its config route. Edit opens a field in the row: text for a string, JSON for a number,
-  a `true`/`false` select for a boolean (Save sends a JSON boolean), a JSON text area for an array or object. Save sends `{ key, value }` and Reset sends
-  `{ key, unset: true }` to the PUT route above. After it works, the panel loads again from its GET route, so the
-  row shows the server's value and source. A failure shows the server's message in the row. After a save of an
-  `agents.*` or `server.*` key, the row says "Restart pi-spore to apply". A change to `server.allowedHosts` or
+  `worktree.copy` and `worktree.branch_prefix`, the `settings` of its config route. Edit opens a control in the row that fits the schema
+  (`modules/projects/src/setting-editors.tsx`): an On/Off select for a boolean, a number field with the schema's
+  bounds and the key's unit for a number (an empty field says "Enter a number" and sends nothing), a select of titles
+  for a literal choice, a text field for a string (empty saves `null` when the schema allows `null`), and for a
+  `format: "model"` string the model picker with "Custom…" to type a `provider/id`. A typed model that Pi does not list
+  gets a warning. The Settings page loads the list once from `GET /api/agents/models`; when that fails, it shows one
+  warning and the model fields take typed ids. Every open editor has "Edit as JSON", a JSON text area that "Use the
+  form" leaves when its text parses; a list, object, or record opens straight in JSON. Save sends `{ key, value }` and
+  Reset sends `{ key, unset: true }` to the PUT route above. After it works, the panel loads again from its GET route,
+  so the row shows the server's value and source, and the row says "Saved". A failure, or JSON that does not parse,
+  shows in the row and keeps the editor open. After a save of an `agents.*` or `server.*` key, the row says "Saved.
+  Restart pi-spore to apply." A change to `server.allowedHosts` or
   `server.allowedLogins` asks first ("Change remote access?"), because a wrong value can lock you out. The
   "Workspace settings" panel stays read-only. Other web modules add panels between "Global settings" and
   "Workspace settings" through `SettingsPageKey` (`modules/projects/src/web-contract.ts`), sorted by `order`. The

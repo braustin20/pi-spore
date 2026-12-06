@@ -1,5 +1,6 @@
 import { useApi, type WebModule } from "@pi-spore/module-api";
 import {
+  ModelChoices,
   Project,
   ProjectList,
   parse,
@@ -28,6 +29,7 @@ import {
 import { FolderGit2, Settings } from "lucide-react";
 import { type SubmitEvent, useCallback, useEffect, useRef, useState } from "react";
 import Type from "typebox";
+import { ModelsContext } from "./models.js";
 import { errorText, SettingsTable, useSaveSetting } from "./setting-row.js";
 import { SettingsPageKey, type SettingsSection } from "./web-contract.js";
 
@@ -363,6 +365,14 @@ function SettingsPage() {
     ),
   );
   const settings = useSaveSetting("projects/settings", load);
+  const [models, setModels] = useState<ModelChoices | undefined>();
+  const [modelsError, setModelsError] = useState<string | undefined>();
+  useEffect(() => {
+    api
+      .get("agents/models")
+      .then((body) => setModels(parse(ModelChoices, body, "models")))
+      .catch((caught: unknown) => setModelsError(errorText(caught)));
+  }, [api]);
 
   return (
     <Page>
@@ -372,13 +382,16 @@ function SettingsPage() {
         <PanelHeader title="Global settings" />
         <div className="flex flex-col gap-3">
           {error && <Notice tone="fail">{error}</Notice>}
+          {modelsError && <Notice tone="warn">Could not load the model list: {modelsError}</Notice>}
           {!view && !error && <p className="text-muted">Loading...</p>}
           {view && (
-            <SettingsTable
-              entries={view.settings}
-              save={settings.save}
-              stale={error !== undefined}
-            />
+            <ModelsContext value={models}>
+              <SettingsTable
+                entries={view.settings}
+                save={settings.save}
+                stale={error !== undefined}
+              />
+            </ModelsContext>
           )}
           <p className="m-0 text-sm text-muted">
             Edit and Reset save to <code>~/.pi-spore/settings.json</code>. Reset removes the key, so

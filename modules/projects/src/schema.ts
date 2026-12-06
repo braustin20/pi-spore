@@ -29,6 +29,21 @@ export function choicesOf(schema: JsonSchema): Choice[] | undefined {
   }));
 }
 
+/** The other branch of an `anyOf` of `null` and one schema, as in an optional path. */
+export function nullableOf(schema: JsonSchema): JsonSchema | undefined {
+  const branches = schema.anyOf;
+  if (!Array.isArray(branches) || branches.length !== 2) return undefined;
+  const rest = branches.filter((branch) => !(isSchema(branch) && branch.type === "null"));
+  return rest.length === 1 && isSchema(rest[0]) ? rest[0] : undefined;
+}
+
+export const isNumeric = (schema: JsonSchema): boolean =>
+  schema.type === "integer" || schema.type === "number";
+
+/** A `provider/id` string. */
+export const isModel = (schema: JsonSchema): boolean =>
+  schema.type === "string" && schema.format === "model";
+
 export interface Field {
   name: string;
   schema: JsonSchema;

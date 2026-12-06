@@ -4,9 +4,7 @@ import {
   Button,
   Chip,
   HelpTip,
-  Input,
   Notice,
-  Select,
   Table,
   TableCell,
   TableHead,
@@ -14,11 +12,14 @@ import {
   useConfirm,
 } from "@pi-spore/ui";
 import { type ReactNode, useState } from "react";
-import { descriptionOf, titleOf } from "./schema.js";
+import { descriptionOf, isNumeric, titleOf } from "./schema.js";
+import { valueEditor } from "./setting-editors.js";
 import { SettingValue } from "./setting-value.js";
 
 export const errorText = (caught: unknown) =>
   caught instanceof Error ? caught.message : String(caught);
+
+const pretty = (value: unknown) => JSON.stringify(value, null, 2) ?? "";
 
 /** Sends one change, then loads the panel again. False when the user said no. */
 export type SaveSetting = (body: SaveSettingRequest) => Promise<boolean>;
@@ -67,15 +68,23 @@ function SettingRow({
   stale?: boolean | undefined;
 }) {
   const { key, value, source, schema } = entry;
-  const [text, setText] = useState<string | undefined>();
+  // `json` holds the text while the row edits JSON; the form edits `value` itself.
+  const [draft, setDraft] = useState<{ value: unknown; json?: string } | undefined>();
   const [error, setError] = useState<string | undefined>();
-  const [restart, setRestart] = useState(false);
+  const [saved, setSaved] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
-  const multiline = typeof value === "object" && value !== null;
-  // A boolean is a choice between two values, so the row offers them instead of a text field someone could mistype.
-  const boolean = typeof value === "boolean";
   const title = titleOf(schema) ?? key;
   const description = descriptionOf(schema);
+  const form =
+    draft &&
+    valueEditor({
+      name: key,
+      schema,
+      value: draft.value,
+      onChange: (next) => setDraft({ value: next }),
+      label: key,
+    });
+  const jsonText = draft && (draft.json ?? (form ? undefined : pretty(draft.value)));
 
   const run = async (body: () => SaveSettingRequest) => {
     if (!save) return;
@@ -83,8 +92,8 @@ function SettingRow({
     setBusy(true);
     try {
       if (!(await save(body()))) return;
-      setText(undefined);
-      setRestart(/^(agents|server)\./.test(key));
+      setDraft(undefined);
+      setSaved(/^(agents|server)\./.test(key) ? "Saved. Restart pi-spore to apply." : "Saved.");
     } catch (caught) {
       setError(errorText(caught));
     } finally {
@@ -93,16 +102,35 @@ function SettingRow({
   };
   const edit = () => {
     setError(undefined);
-    setText(
-      typeof value === "string" ? value : (JSON.stringify(value, null, multiline ? 2 : 0) ?? ""),
-    );
+    setSaved(undefined);
+    setDraft({ value });
   };
-  // Broken JSON throws inside `run`, so the row shows the parse error and nothing is sent.
-  const saveText = (draft: string) =>
-    run(() => ({
+  const toJson = () => {
+    if (!draft) return;
+    setError(undefined);
+    setDraft({ value: draft.value, json: pretty(draft.value) });
+  };
+  const toForm = () => {
+    if (jsonText === undefined) return;
+    try {
+      setDraft({ value: JSON.parse(jsonText) });
+      setError(undefined);
+    } catch (caught) {
+      setError(errorText(caught));
+    }
+  };
+  const saveDraft = () => {
+    if (!draft) return;
+    if (jsonText === undefined && isNumeric(schema) && typeof draft.value !== "number") {
+      setError("Enter a number");
+      return;
+    }
+    // Broken JSON throws inside `run`, so the row shows the parse error and nothing is sent.
+    void run(() => ({
       key,
-      value: typeof value === "string" ? draft : JSON.parse(draft),
+      value: jsonText === undefined ? draft.value : JSON.parse(jsonText),
     }));
+  };
 
   return (
     // Below md the row is a stacked block: key, value, then chip and buttons on a wrapping line (ADR 0159).
@@ -119,44 +147,41 @@ function SettingRow({
       <TableCell className="max-md:block max-md:w-full max-md:border-0 max-md:p-0">
         <div className="flex min-w-0 flex-col gap-2">
           <SettingValue name={key} schema={schema} value={value} />
-          {text !== undefined && (
-            <div className="flex flex-wrap items-start gap-2">
-              {boolean ? (
-                <Select
-                  value={text}
-                  onChange={(event) => setText(event.target.value)}
-                  aria-label={key}
-                  className="min-w-48 flex-1 font-mono"
+          {draft && (
+            <div className="flex flex-col items-start gap-1">
+              <div className="flex w-full flex-wrap items-start gap-2">
+                {jsonText === undefined ? (
+                  form
+                ) : (
+                  <Textarea
+                    value={jsonText}
+                    onChange={(event) => setDraft({ value: draft.value, json: event.target.value })}
+                    rows={Math.min(12, Math.max(3, jsonText.split("\n").length))}
+                    aria-label={key}
+                    className="min-w-64 flex-1 font-mono"
+                  />
+                )}
+                <Button variant="primary" disabled={busy} onClick={saveDraft}>
+                  Save
+                </Button>
+                <Button disabled={busy} onClick={() => setDraft(undefined)}>
+                  Cancel
+                </Button>
+              </div>
+              {form && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={busy}
+                  onClick={jsonText === undefined ? toJson : toForm}
                 >
-                  <option value="true">true</option>
-                  <option value="false">false</option>
-                </Select>
-              ) : multiline ? (
-                <Textarea
-                  value={text}
-                  onChange={(event) => setText(event.target.value)}
-                  rows={6}
-                  aria-label={key}
-                  className="min-w-64 flex-1 font-mono"
-                />
-              ) : (
-                <Input
-                  value={text}
-                  onChange={(event) => setText(event.target.value)}
-                  aria-label={key}
-                  className="min-w-48 flex-1 font-mono"
-                />
+                  {jsonText === undefined ? "Edit as JSON" : "Use the form"}
+                </Button>
               )}
-              <Button variant="primary" disabled={busy} onClick={() => void saveText(text)}>
-                Save
-              </Button>
-              <Button disabled={busy} onClick={() => setText(undefined)}>
-                Cancel
-              </Button>
             </div>
           )}
           {error && <Notice tone="fail">{error}</Notice>}
-          {restart && <p className="m-0 text-sm text-muted">Restart pi-spore to apply.</p>}
+          {saved && <p className="m-0 text-sm text-muted">{saved}</p>}
         </div>
       </TableCell>
       <TableCell className="md:w-32 md:text-right max-md:block max-md:border-0 max-md:p-0">
@@ -164,7 +189,7 @@ function SettingRow({
       </TableCell>
       {save && (
         <TableCell className="md:w-40 md:text-right whitespace-nowrap max-md:block max-md:border-0 max-md:p-0">
-          {text === undefined && (
+          {!draft && (
             <span className="inline-flex gap-1">
               <Button disabled={busy || stale} onClick={edit}>
                 Edit
