@@ -118,9 +118,9 @@ interface OutcomeRow {
 /**
  * Subscription usage (R18, ADR 0022): plan windows from the files the router's usage tap writes, token use from
  * pi-spore's session files, and the router's decisions. The router extension writes those files in any Pi process,
- * so this module reads them on each request. It owns two tables: `usage_outcomes`, how each pipeline run
- * with a worker ended, to judge the router's local choices against its decisions; and `usage_model_calls`,
- * one row per model call.
+ * so this module reads them on each request. It owns four tables: `usage_outcomes`, how each pipeline run
+ * with a worker ended, to judge the router's local choices against its decisions; `usage_model_calls`, one row per
+ * model call; `usage_model_days`, its daily rollups; and `usage_state`, the mark of a finished backfill.
  * Codex windows are polled instead: the user's `openai` login reports none (ADR 0153).
  */
 export function createUsageModule(options: UsageModuleOptions = {}): ServerModule {

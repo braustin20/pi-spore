@@ -42,7 +42,7 @@ export interface SessionSeen {
 }
 
 /**
- * Yields every `message` entry of a Pi session file, on all branches (Pi docs: session-format.md). Lines that are not
+ * Yields every `message` entry of a Pi session file, on all branches. Lines that are not
  * JSON are counted in `seen`, not fatal: a crash can leave a partial line. A forked session (a side chat)
  * starts with copies of its parent's entries, written before its header's time; they belong to the parent's file, so
  * they are skipped here.
