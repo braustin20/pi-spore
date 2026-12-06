@@ -65,7 +65,7 @@ let answers: Answer[];
 
 const timer: JobTimer = (run, ms) => {
   const entry = { run, ms, cancelled: false };
-  // The daily model-call prune is not under test here (model-days.test.ts).
+  // The daily model-call prune is not under test here.
   if (Math.abs(ms - DAY_MS) > 1_000) timers.push(entry);
   return () => {
     entry.cancelled = true;

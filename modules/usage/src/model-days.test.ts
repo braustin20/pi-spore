@@ -269,7 +269,8 @@ describe("model call rollup", () => {
     expect(await runPrune()).toEqual([DAY_MS]);
 
     expect(rawAt()).toEqual([dayAt(2), dayAt(2, NOON), dayAt(0, NOON)]);
-    // Percentiles are the nearest rank of the day's samples; a group with no speed sample keeps them null.
+    // Percentiles are the nearest rank of the day's samples: a one-call group has no speed to rank, so its speed
+    // percentiles are null, and its one first token is both of its first-token percentiles.
     const common = {
       calls: 4,
       errors: 1,
