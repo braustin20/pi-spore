@@ -47,6 +47,8 @@ export const Lane = Type.Object({
   blocked: Type.Optional(Type.String()),
   /** The merge job's current step while the lane is `merging`: `merging`, `gate <action>`, `committing`, `pushing`. */
   mergeStep: Type.Optional(Type.String()),
+  /** The lane fixes an observed bug: its runs' regression tests need a fail-first proof (ADR 0206). Absent when not. */
+  bugFix: Type.Optional(Type.Literal(true)),
   createdAt: Type.Integer(),
 });
 export type Lane = Static<typeof Lane>;
@@ -150,6 +152,11 @@ export const StartLaneRequest = Type.Object(
     /** Default: `default`. */
     pipeline: Type.Optional(Type.String({ minLength: 1 })),
     model: Type.Optional(ModelRef),
+    /**
+     * The lane fixes an observed bug, so its regression tests need a fail-first proof (ADR 0206).
+     * Default: true when the lane's card has the `bug` label, else false.
+     */
+    bugFix: Type.Optional(Type.Boolean()),
   },
   { additionalProperties: false },
 );
