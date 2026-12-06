@@ -64,8 +64,8 @@ export function* sessionMessages(text: string, seen: SessionSeen): Generator<Ses
       seen.skippedLines++;
       continue;
     }
-    // Valid JSON that is not an object, such as `null`, is no entry either.
-    if (typeof entry !== "object" || entry === null) {
+    // Valid JSON that is not an object, such as `null` or an array, is no entry either.
+    if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
       seen.skippedLines++;
       continue;
     }
@@ -77,8 +77,15 @@ export function* sessionMessages(text: string, seen: SessionSeen): Generator<Ses
       }
       continue;
     }
-    if (entry.type !== "message" || typeof entry.message !== "object" || entry.message === null)
+    if (entry.type !== "message") continue;
+    if (
+      typeof entry.message !== "object" ||
+      entry.message === null ||
+      Array.isArray(entry.message)
+    ) {
+      seen.skippedLines++;
       continue;
+    }
     if (forkedAt !== undefined && typeof entry.timestamp === "string") {
       const at = Date.parse(entry.timestamp);
       if (!Number.isNaN(at) && at < forkedAt) continue;
