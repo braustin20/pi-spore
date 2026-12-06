@@ -30,8 +30,17 @@ import {
   UsageRouterRequest,
   type UsageWarning,
 } from "@pi-spore/shared";
+import { BACKFILL_KEY, backfillModelCalls, STATE_MIGRATION } from "./backfill.js";
 import { calibration, type Outcome } from "./calibration.js";
 import { fetchCodexUsage, readCodexLogin } from "./codex.js";
+import {
+  DAY_MS,
+  MODEL_CALLS_MIGRATION,
+  MODEL_DAYS_MIGRATION,
+  pruneModelCalls,
+  recordModelCalls,
+} from "./model-calls.js";
+import { declareUsageSettings } from "./settings.js";
 import { SessionIndex } from "./tokens.js";
 
 export interface UsageModuleOptions {
@@ -80,6 +89,8 @@ export function warningsFor(
 const CODEX_POLL_JOB = "usage.codex-poll";
 /** ChatGPT's usage endpoint is asked once a minute (ADR 0153). */
 const CODEX_POLL_MS = 60_000;
+const MODEL_CALLS_PRUNE_JOB = "usage.model-calls-prune";
+const MODEL_CALLS_BACKFILL_JOB = "usage.model-calls-backfill";
 const NOT_ENDED = ["running", "waiting", "interrupted"] as const;
 
 const MIGRATIONS = [
@@ -93,6 +104,9 @@ const MIGRATIONS = [
     fix_passes INTEGER NOT NULL,
     ended_at INTEGER NOT NULL
   )`,
+  MODEL_CALLS_MIGRATION,
+  MODEL_DAYS_MIGRATION,
+  STATE_MIGRATION,
 ];
 
 interface OutcomeRow {
@@ -104,8 +118,9 @@ interface OutcomeRow {
 /**
  * Subscription usage (R18, ADR 0022): plan windows from the files the router's usage tap writes, token use from
  * pi-spore's session files, and the router's decisions. The router extension writes those files in any Pi process,
- * so this module reads them on each request. It owns one table, `usage_outcomes` (ADR 0144): how each pipeline run
- * with a worker ended, to judge the router's local choices against its decisions.
+ * so this module reads them on each request. It owns four tables: `usage_outcomes`, how each pipeline run
+ * with a worker ended, to judge the router's local choices against its decisions; `usage_model_calls`, one row per
+ * model call; `usage_model_days`, its daily rollups; and `usage_state`, the mark of a finished backfill.
  * Codex windows are polled instead: the user's `openai` login reports none (ADR 0153).
  */
 export function createUsageModule(options: UsageModuleOptions = {}): ServerModule {
@@ -130,6 +145,7 @@ export function createUsageModule(options: UsageModuleOptions = {}): ServerModul
         });
 
       host.store.migrate("usage", MIGRATIONS);
+      recordModelCalls(host, { agents, pipelines, workspaces });
 
       // Runs inside the pipelines transaction. The verdict is the last review of the first reviewer stage.
       pipelines.afterRunEnded((run) => {
@@ -181,12 +197,96 @@ export function createUsageModule(options: UsageModuleOptions = {}): ServerModul
         },
       ]);
 
+      const keys = declareUsageSettings(host.settings);
+      host.jobs.define<Record<string, never>, never>(MODEL_CALLS_PRUNE_JOB, [
+        {
+          name: "prune",
+          run: async () => {
+            try {
+              const resolved = await host.settings.resolve();
+              pruneModelCalls(host, {
+                modelCallsKeepDays: resolved.get(keys.modelCallsKeepDays).value,
+                modelDaysKeepDays: resolved.get(keys.modelDaysKeepDays).value,
+              });
+            } catch (error) {
+              // A bad settings file or a failed write waits for tomorrow's run; nothing is deleted half way.
+              host.log.error("Pruning model calls failed", {
+                message: error instanceof Error ? error.message : String(error),
+              });
+            }
+            return { next: "prune", after: DAY_MS };
+          },
+        },
+      ]);
+
+      /** Ends the prune jobs that have not ended; one from before a restart gives way to a new one. */
+      const cancelPrunes = () => {
+        for (const job of host.jobs.list({
+          kind: MODEL_CALLS_PRUNE_JOB,
+          key: "model-calls",
+          states: NOT_ENDED,
+        })) {
+          host.jobs.cancel(job.id);
+        }
+      };
+      const startPrune = () => {
+        cancelPrunes();
+        host.jobs.start(MODEL_CALLS_PRUNE_JOB, {}, { key: "model-calls", after: 0 });
+      };
+
+      // Once, the rows of calls made before this version are read back from the session files. Settings are
+      // read once per owner: keepDays from host settings, the tiers from the router's (in the backfill).
+      const runBackfill = async (): Promise<{ next: null }> => {
+        try {
+          const resolved = await host.settings.resolve();
+          const total = await backfillModelCalls(
+            host,
+            { agents, pipelines, workspaces },
+            resolved.get(keys.modelCallsKeepDays).value,
+          );
+          // The runner orders jobs only within a kind, so the prune starts here, in one commit with the marker:
+          // it never runs beside the backfill, and never before the backfill ended.
+          host.store.transaction(() => {
+            host.store.run(
+              "INSERT OR REPLACE INTO usage_state (key, value) VALUES (?, ?)",
+              BACKFILL_KEY,
+              new Date(host.now()).toISOString(),
+            );
+            startPrune();
+          });
+          host.log.info("Model calls backfilled", { ...total });
+        } catch (error) {
+          host.log.error("Backfilling model calls failed", {
+            message: error instanceof Error ? error.message : String(error),
+          });
+          throw error;
+        }
+        return { next: null };
+      };
+      host.jobs.define<Record<string, never>, never>(MODEL_CALLS_BACKFILL_JOB, [
+        { name: "backfill", run: runBackfill },
+      ]);
+
       // The server polls once at start, then every interval. Jobs from before the restart give way to the new one.
       host.onStarted(() => {
         for (const job of host.jobs.list({ kind: CODEX_POLL_JOB, key: "all", states: NOT_ENDED })) {
           host.jobs.cancel(job.id);
         }
         host.jobs.start(CODEX_POLL_JOB, {}, { key: "all", after: 0 });
+        if (host.store.get("SELECT 1 FROM usage_state WHERE key = ?", BACKFILL_KEY)) {
+          startPrune();
+          return;
+        }
+        // Until the backfill ends, no prune runs; the backfill starts it. One from before a restart resumes.
+        cancelPrunes();
+        const backfilling = host.jobs.list({
+          kind: MODEL_CALLS_BACKFILL_JOB,
+          key: "model-calls",
+          states: NOT_ENDED,
+        });
+        if (backfilling.length === 0) {
+          host.jobs.start(MODEL_CALLS_BACKFILL_JOB, {}, { key: "model-calls" });
+        }
       });
 
       const plansView = async (): Promise<UsagePlansResponse> => {

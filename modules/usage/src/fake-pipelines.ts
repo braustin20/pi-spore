@@ -21,12 +21,26 @@ const THROWS = (): never => {
   throw new Error("not in this test");
 };
 
+/** A run as `runsOf` gives it: only the turn fields the usage module reads. */
+export interface FakeRunOf {
+  id: string;
+  turns: Pick<PipelineTurn, "id" | "stage" | "kind" | "agentId" | "createdAt">[];
+}
+
 /**
  * A module with id `pipelines` in place of the real one. `end` calls the listeners the usage module registered, as the
- * pipelines module does when a run ends.
+ * pipelines module does when a run ends. `setRuns` sets what `runsOf` returns for a workspace (none by default), or an
+ * error it throws. `runsOfCalls` lists the workspace ids it was asked for.
  */
-export function fakePipelines(): { module: ServerModule; end: (run: FakeRun) => void } {
+export function fakePipelines(): {
+  module: ServerModule;
+  end: (run: FakeRun) => void;
+  setRuns: (workspaceId: string, runs: FakeRunOf[] | Error) => void;
+  runsOfCalls: string[];
+} {
   const listeners: ((run: PipelineRun) => void)[] = [];
+  const runs = new Map<string, PipelineRun[] | Error>();
+  const runsOfCalls: string[] = [];
   const implementation: Pipelines = {
     start: THROWS,
     requireModel: THROWS,
@@ -38,7 +52,12 @@ export function fakePipelines(): { module: ServerModule; end: (run: FakeRun) => 
     refreshWorking: THROWS,
     laneQuestionChanged: THROWS,
     get: THROWS,
-    runsOf: THROWS,
+    runsOf: (workspaceId) => {
+      runsOfCalls.push(workspaceId);
+      const result = runs.get(workspaceId) ?? [];
+      if (result instanceof Error) throw result;
+      return result;
+    },
     onChange: THROWS,
     afterRunEnded: (listener) => {
       listeners.push(listener);
@@ -52,6 +71,20 @@ export function fakePipelines(): { module: ServerModule; end: (run: FakeRun) => 
       setup(host) {
         host.provide(PipelinesKey, implementation);
       },
+    },
+    runsOfCalls,
+    setRuns: (workspaceId, fakes) => {
+      if (fakes instanceof Error) {
+        runs.set(workspaceId, fakes);
+        return;
+      }
+      // SAFETY: the usage module reads only these turn fields from `runsOf`.
+      const full = fakes.map((run) => ({
+        id: run.id,
+        workspaceId,
+        turns: run.turns.map((turn) => ({ ...turn, runId: run.id })),
+      })) as unknown as PipelineRun[];
+      runs.set(workspaceId, full);
     },
     end: (fake) => {
       // SAFETY: the usage module reads only the fields set here; the rest of a run is not needed by its listener.

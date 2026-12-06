@@ -23,6 +23,7 @@ import {
   routedModel,
   type Workspace,
 } from "@pi-spore/shared";
+import Type, { type Static } from "typebox";
 import {
   type InspectResult,
   parseChildRuns,
@@ -35,6 +36,7 @@ import type {
   AgentHandoff,
   AgentLiveState,
   LaunchContext,
+  ModelCall,
 } from "./contract.js";
 import { ChatImages } from "./images.js";
 import {
@@ -103,6 +105,8 @@ export interface ManagerOptions {
   saveTitle(agentId: string, title: string): void;
   /** Called after a status, dialog, or waiting change, for Home and deliveries. */
   onChange(agentId: string, change: AgentChange): void;
+  /** Called on each assistant `message_end` with its times and token counts. */
+  onModelCall(call: ModelCall): void;
   /** The error of the agent's oldest pending delivery, if any (see `Agent.deliveryError`). */
   deliveryError(agentId: string): string | undefined;
   maxLive: number;
@@ -177,7 +181,39 @@ interface Live {
    * their line can come before the continuation of a prompt Pi answered "started", so a token kept there could stay.
    */
   unstarted: Set<symbol>;
+  /** Server time of the first streamed delta of the assistant message being written. */
+  firstTokenAt?: number;
+  /** An assistant message did not match `AssistantCall`; logged once per agent. */
+  badModelCall?: boolean;
 }
+
+/** The fields of Pi's assistant message a model call reads. Open: Pi has more, content among them. */
+const AssistantCall = Type.Object({
+  provider: Type.String(),
+  model: Type.String(),
+  timestamp: Type.Integer(),
+  stopReason: Type.String(),
+  usage: Type.Object({
+    input: Type.Number(),
+    output: Type.Number(),
+    cacheRead: Type.Number(),
+    cacheWrite: Type.Number(),
+    reasoning: Type.Optional(Type.Number()),
+  }),
+  durationMs: Type.Optional(Type.Number()),
+  thinkingLevel: Type.Optional(Type.String()),
+  errorMessage: Type.Optional(Type.String()),
+});
+
+/** The chat's model as `provider/id`: the one in memory, else the one stored on its row. */
+const chatModel = (live: Live): string | undefined =>
+  live.model ? `${live.model.provider}/${live.model.id}` : (live.record.model ?? undefined);
+
+const isAssistant = (message: unknown): boolean =>
+  (message as { role?: unknown } | undefined)?.role === "assistant";
+
+/** The streamed deltas that count as the first token of a reply. */
+const TOKEN_DELTAS = new Set(["text_delta", "thinking_delta", "toolcall_delta"]);
 
 /**
  * Whether the agent's bridge token is read-only and its tools are an allowlist. Side chats and planner chats are
@@ -345,7 +381,7 @@ export class AgentManager {
 
   liveState(id: string): AgentLiveState {
     const live = this.get(id);
-    const model = live.model ? `${live.model.provider}/${live.model.id}` : live.record.model;
+    const model = chatModel(live);
     const routed = routedModel(live.chat);
     const routedId = routed && `${routed.provider}/${routed.id}`;
     return {
@@ -1192,11 +1228,67 @@ export class AgentManager {
     } else if (event.type === "thinking_level_changed" && typeof event.level === "string") {
       live.thinkingLevel = event.level;
       this.publishModel(live);
+    } else if (event.type === "message_start" && isAssistant(event.message)) {
+      delete live.firstTokenAt;
+    } else if (event.type === "message_update") {
+      const delta = (event.assistantMessageEvent as { type?: unknown } | undefined)?.type;
+      if (typeof delta === "string" && TOKEN_DELTAS.has(delta))
+        live.firstTokenAt ??= this.options.now();
+    } else if (event.type === "message_end" && isAssistant(event.message)) {
+      this.reportModelCall(live, event.message);
     }
     // Home shows what each agent did last, so a step that ends or a tool that starts refreshes it (R15). Not the
     // streamed tokens: the row would rewrite itself per delta, and a half-written reply says nothing yet.
     if (event.type === "tool_execution_start" || event.type === "message_end")
       this.options.onChange(live.record.id, "activity");
+  }
+
+  /** Tells the listeners about one ended assistant message: times and token counts, never its content. */
+  private reportModelCall(live: Live, message: unknown): void {
+    const firstTokenAt = live.firstTokenAt;
+    delete live.firstTokenAt;
+    let checked: Static<typeof AssistantCall>;
+    try {
+      checked = parse(AssistantCall, message, "Pi assistant message");
+    } catch (error) {
+      if (!live.badModelCall) {
+        live.badModelCall = true;
+        this.options.log.error("A model call is not recorded", {
+          agent: live.record.id,
+          error: (error as Error).message,
+        });
+      }
+      return;
+    }
+    const { record } = live;
+    const requestedModel = chatModel(live);
+    const { usage } = checked;
+    this.options.onModelCall({
+      agentId: record.id,
+      workspaceId: record.workspaceId,
+      role: record.role,
+      kind: record.kind,
+      ...(record.sessionFile ? { sessionFile: record.sessionFile } : {}),
+      ...(requestedModel ? { requestedModel } : {}),
+      provider: checked.provider,
+      model: checked.model,
+      ...(checked.thinkingLevel === undefined ? {} : { thinkingLevel: checked.thinkingLevel }),
+      startedAt: checked.timestamp,
+      ...(firstTokenAt === undefined ? {} : { firstTokenAt }),
+      endedAt:
+        checked.durationMs === undefined
+          ? this.options.now()
+          : checked.timestamp + checked.durationMs,
+      usage: {
+        input: usage.input,
+        output: usage.output,
+        cacheRead: usage.cacheRead,
+        cacheWrite: usage.cacheWrite,
+        reasoning: usage.reasoning ?? 0,
+      },
+      stopReason: checked.stopReason,
+      ...(checked.errorMessage === undefined ? {} : { errorMessage: checked.errorMessage }),
+    });
   }
 
   private setRouterStatus(live: Live, text: string | undefined): void {

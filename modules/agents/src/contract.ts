@@ -4,6 +4,7 @@ import type {
   AgentDialog,
   AgentModel,
   AgentRole,
+  ChatKind,
   ChildRun,
   StageRole,
   Workspace,
@@ -80,6 +81,37 @@ export interface AgentHandoff {
   lastText?: string;
   /** The last 15 tool calls, oldest first. `head` is the first line of JSON.stringify(arguments), cut to 120 characters. */
   toolCalls: { name: string; head: string }[];
+}
+
+/** One model call: one assistant message of an agent. No prompt, reply, thinking, or tool text. */
+export interface ModelCall {
+  agentId: string;
+  workspaceId: string;
+  role: AgentRole;
+  kind: ChatKind;
+  /** The agent's session file when known. */
+  sessionFile?: string;
+  /** The chat's model as `provider/id`, such as `spore/auto`; undefined when unknown. */
+  requestedModel?: string;
+  /** The physical model that answered (the message's `provider` and `model`). */
+  provider: string;
+  model: string;
+  thinkingLevel?: string;
+  /** Pi's message `timestamp`: set in the provider call just before the request is sent, after the router's work. */
+  startedAt: number;
+  /** Server time of the first streamed text, thinking, or tool-call delta of this message. Undefined when none came. */
+  firstTokenAt?: number;
+  /** `startedAt + durationMs` when Pi gives `durationMs`, else the server time of `message_end`. */
+  endedAt: number;
+  usage: {
+    input: number;
+    output: number;
+    cacheRead: number;
+    cacheWrite: number;
+    reasoning: number;
+  };
+  stopReason: string;
+  errorMessage?: string;
 }
 
 export interface Agents {
@@ -170,10 +202,12 @@ export interface Agents {
   /** True for a chat the user closed (ADR 0110). Throws a 404 ApiError for an unknown id. */
   isClosed(agentId: string): boolean;
   /**
-   * The session file and role of each agent of the workspace that has a session, oldest first, so a reader of
-   * session files can tell which role used the tokens in each (R18.2).
+   * The session file, role, agent id, and kind of each agent of the workspace that has a session, oldest first, so a
+   * reader of session files can tell which role and agent used the tokens in each.
    */
-  sessionRoles(workspaceId: string): { sessionFile: string; role: AgentRole }[];
+  sessionRoles(
+    workspaceId: string,
+  ): { sessionFile: string; role: AgentRole; agentId: string; kind: ChatKind }[];
   /** Every agent (chat) of the workspace, closed ones too, oldest first. */
   inWorkspace(workspaceId: string): Agent[];
   /**
@@ -205,6 +239,11 @@ export interface Agents {
    * not undo the chat change.
    */
   afterWorkerChange(listener: (agent: Agent) => void): void;
+  /**
+   * Runs on each assistant message an agent's process ends (Pi's `message_end`), with its times and token counts. It
+   * must be synchronous. A throw is logged and does not touch the chat.
+   */
+  onModelCall(listener: (call: ModelCall) => void): void;
   /**
    * Runs before retention deletes a closed chat's row (ADR 0121), so a module drops what it holds for that agent. It
    * must be safe to run again: a throw is logged and the chat stays for the next sweep.

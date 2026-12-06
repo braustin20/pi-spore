@@ -38,7 +38,7 @@
 //   "silent"  replies with plain text, ends the turn with stopReason "stop", and sends no report
 //   "crash"   after Pi accepted the prompt, writes to stderr and exits with code 3, as the "crash" prompt does
 //   { "error": "<text>" }  ends the turn as Pi does when the provider refused it: the last assistant message has
-//             stopReason "error", errorMessage <text>, and no text. No report is sent. A field
+//             stopReason "error", errorMessage <text>, no text, and no streamed deltas. No report is sent. A field
 //             `calls: [{ "name", "arguments" }]` first writes one tool-call assistant message per call, oldest first.
 //   { "ask": "<text>" }  asks the run's asking chat, as ask_orchestrator does: the fake POSTs { question } to
 //             /api/bridge/stage-questions with its token and a receipt, replies with the server's answer, and ends
@@ -65,6 +65,15 @@
 // FAKE_PI_REFUSE_FILE=<file>: while the file exists, every prompt fails with the file's text, as Pi refuses a prompt
 // for a provider with no API key. The process stays up and idle.
 // A `.fake-pi-hold-turn` file in the workspace holds accepted prompts before their first event until removed.
+// Assistant messages stream as Pi's do: a run's final reply streams its text (after a thinking block with
+//   FAKE_PI_CALL's `thinking`), and a tool-call message streams its call (`toolcall_start`, two `toolcall_delta`s with
+//   the arguments as JSON, `toolcall_end`). A refused reply streams nothing. A `.fake-pi-hold-delta` file in the
+//   workspace holds the first `*_delta` of a message until removed, so a test times the first token.
+// Every assistant message has a `usage` as Pi writes one, all zeros. FAKE_PI_CALL=<file>: when the file exists at
+//   a run's final reply, it holds JSON
+//   { "timestamp"?, "durationMs"?, "thinkingLevel"?, "provider"?, "model"?, "thinking"?,
+//     "usage"?: { input, output, cacheRead, cacheWrite, reasoning } }, and that reply takes those fields (its
+//   `message_start` the timestamp too). `provider` and `model` play a router that answered on another model.
 // FAKE_PI_STATS_GATE=<file>: while the file exists, every `get_session_stats` answer waits until it goes. Each
 //   request appends a line to `<file>.requests`, so a test counts reads. The reply's tokens and percent grow with the
 //   read count, so a test tells a new read from the start-up one.
@@ -170,6 +179,17 @@ let model = {
   input: ["text", "image"],
 };
 let thinkingLevel = arg("--thinking") ?? "medium";
+/** The `usage` field of an assistant message, as Pi writes it. */
+const usage = () => ({
+  usage: {
+    input: 0,
+    output: 0,
+    cacheRead: 0,
+    cacheWrite: 0,
+    totalTokens: 0,
+    cost: { total: 0 },
+  },
+});
 /** The `get_session_stats` reads taken so far, so every reply names a different usage. */
 let statsReads = 0;
 let streaming = false;
@@ -297,6 +317,7 @@ function assistantTextMessage(text) {
     content: [{ type: "text", text }],
     provider: model.provider,
     model: model.id,
+    ...usage(),
     stopReason: "stop",
     timestamp: ++clock,
   };
@@ -306,24 +327,53 @@ function assistantTextMessage(text) {
   return message;
 }
 
+/** Waits while the gate file <name> is in the workspace. */
+const hold = async (name) => {
+  const file = join(process.cwd(), name);
+  if (existsSync(file)) await waitUntilGone(file);
+};
+
+/** Streams one message's `message_update` events, held at the gate of the header before its first delta. */
+const streamer = () => {
+  let held = false;
+  return async (event) => {
+    if (!held && event.type.endsWith("_delta")) {
+      held = true;
+      await hold(".fake-pi-hold-delta");
+    }
+    write({ type: "message_update", assistantMessageEvent: event });
+  };
+};
+
 /** The assistant message that holds a tool call, written before the tool runs. */
-function toolCallMessage(call) {
+async function toolCallMessage(call) {
+  const timestamp = ++clock;
+  write({
+    type: "message_start",
+    message: { role: "assistant", content: [], stopReason: "pending", timestamp },
+  });
+  const update = streamer();
+  await update({ type: "toolcall_start", contentIndex: 0, id: call.id, toolName: call.name });
+  const args = JSON.stringify(call.arguments ?? {});
+  for (const delta of [args.slice(0, 1), args.slice(1)])
+    await update({ type: "toolcall_delta", contentIndex: 0, delta });
+  await update({ type: "toolcall_end", contentIndex: 0, toolCall: call });
   const assistant = {
     role: "assistant",
     content: [call],
     provider: model.provider,
     model: model.id,
+    ...usage(),
     stopReason: "toolUse",
-    timestamp: ++clock,
+    timestamp,
   };
-  write({ type: "message_start", message: assistant });
   write({ type: "message_end", message: assistant });
   appendMessage(assistant);
 }
 
 async function screenshot() {
   const call = { type: "toolCall", id: "call-shot", name: "screenshot", arguments: {} };
-  toolCallMessage(call);
+  await toolCallMessage(call);
   write({ type: "tool_execution_start", toolCallId: call.id, toolName: call.name, args: {} });
   const content = [
     { type: "text", text: "Captured" },
@@ -352,7 +402,7 @@ async function screenshot() {
 /** A `bash` tool that runs and waits, so a test can read the state while the tool is in flight. */
 async function runBashTool(command) {
   const call = { type: "toolCall", id: "call-bash", name: "bash", arguments: { command } };
-  toolCallMessage(call);
+  await toolCallMessage(call);
   write({
     type: "tool_execution_start",
     toolCallId: call.id,
@@ -456,7 +506,7 @@ async function scripted(text) {
   }
   if (entry.error !== undefined) {
     for (const [index, call] of (entry.calls ?? []).entries()) {
-      toolCallMessage({ type: "toolCall", id: `call-${role}-${position}-${index}`, ...call });
+      await toolCallMessage({ type: "toolCall", id: `call-${role}-${position}-${index}`, ...call });
     }
     return { error: entry.error };
   }
@@ -464,7 +514,7 @@ async function scripted(text) {
     const lane = entry.askCoordinator !== undefined;
     const question = lane ? entry.askCoordinator : entry.ask;
     const receipt = `ask_${role}_${position}`;
-    toolCallMessage({
+    await toolCallMessage({
       type: "toolCall",
       id: receipt,
       name: lane ? "ask_coordinator" : "ask_orchestrator",
@@ -493,7 +543,7 @@ async function scripted(text) {
     model = { ...model, provider: switchTo.slice(0, slash), id: switchTo.slice(slash + 1) };
     appendEntry({ type: "model_change", provider: model.provider, modelId: model.id });
   }
-  toolCallMessage({
+  await toolCallMessage({
     type: "toolCall",
     id: `call-report-${position}`,
     name: "report",
@@ -592,27 +642,47 @@ async function run(text, images = []) {
     reply = `confirmed: ${answer.confirmed === true}`;
   }
   const total = text.startsWith("slow:") ? Number(text.slice(5)) : 0;
-  const timestamp = ++clock;
+  const callFile = process.env.FAKE_PI_CALL;
+  const call =
+    callFile && existsSync(callFile) ? parseJson(readFileSync(callFile, "utf8"), callFile) : {};
+  const timestamp = call.timestamp ?? ++clock;
   write({
     type: "message_start",
     message: { role: "assistant", content: [], stopReason: "pending", timestamp },
   });
-  write({ type: "message_update", assistantMessageEvent: { type: "text_start", contentIndex: 0 } });
-  const parts = [reply.slice(0, 3), reply.slice(3)];
-  for (const part of parts) {
-    if (total > 0) await sleep(total / parts.length);
-    if (aborted) break;
-    write({
-      type: "message_update",
-      assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: part },
-    });
+  const thinking = refusal === undefined && call.thinking ? [call.thinking] : [];
+  // A refused request streams nothing.
+  if (refusal === undefined) {
+    const update = streamer();
+    for (const text of thinking) {
+      await update({ type: "thinking_start", contentIndex: 0 });
+      await update({ type: "thinking_delta", contentIndex: 0, delta: text });
+      await update({ type: "thinking_end", contentIndex: 0, content: text });
+    }
+    const contentIndex = thinking.length;
+    await update({ type: "text_start", contentIndex });
+    const parts = [reply.slice(0, 3), reply.slice(3)];
+    for (const part of parts) {
+      if (total > 0) await sleep(total / parts.length);
+      if (aborted) break;
+      await update({ type: "text_delta", contentIndex, delta: part });
+    }
   }
   const final = {
     role: "assistant",
     content:
-      refusal === undefined ? [{ type: "text", text: aborted ? reply.slice(0, 3) : reply }] : [],
-    provider: model.provider,
-    model: model.id,
+      refusal === undefined
+        ? [
+            ...thinking.map((text) => ({ type: "thinking", thinking: text })),
+            { type: "text", text: aborted ? reply.slice(0, 3) : reply },
+          ]
+        : [],
+    provider: call.provider ?? model.provider,
+    model: call.model ?? model.id,
+    ...usage(),
+    ...(call.usage ? { usage: { totalTokens: 0, cost: { total: 0 }, ...call.usage } } : {}),
+    ...(call.thinkingLevel ? { thinkingLevel: call.thinkingLevel } : {}),
+    ...(call.durationMs === undefined ? {} : { durationMs: call.durationMs }),
     stopReason: refusal === undefined ? (aborted ? "aborted" : "stop") : "error",
     ...(refusal === undefined ? {} : { errorMessage: refusal }),
     timestamp,
@@ -628,6 +698,7 @@ async function run(text, images = []) {
       content: [],
       provider: model.provider,
       model: model.id,
+      ...usage(),
       stopReason: "aborted",
       timestamp: ++clock,
     };

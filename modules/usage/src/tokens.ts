@@ -24,20 +24,31 @@ export interface SessionUse {
   skippedLines: number;
 }
 
-const count = (value: unknown): number =>
+/** A token count from a session file: anything but a finite positive number counts as 0. */
+export const count = (value: unknown): number =>
   typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0;
 
+/** One `message` entry of a session file. Fields are as written: callers check what they read. */
+export interface SessionMessage {
+  entry: { timestamp?: unknown };
+  message: { [field: string]: unknown };
+}
+
+/** What `sessionMessages` finds besides messages. It fills this as it reads. */
+export interface SessionSeen {
+  /** The folder the session ran in, from its header. */
+  cwd?: string;
+  skippedLines: number;
+}
+
 /**
- * Sums `usage` of every assistant message in a Pi session file, on all branches: each one was a real request
- * (Pi docs: session-format.md). Lines that are not JSON are counted, not fatal: a crash can leave a partial line.
- * A forked session (a side chat, ADR 0030) starts with copies of its parent's entries, written before its header's
- * time; those requests were counted in the parent's file, so they are skipped here.
+ * Yields every `message` entry of a Pi session file, on all branches. Lines that are not
+ * JSON are counted in `seen`, not fatal: a crash can leave a partial line. A forked session (a side chat)
+ * starts with copies of its parent's entries, written before its header's time; they belong to the parent's file, so
+ * they are skipped here.
  */
-export function sumSession(text: string): Omit<SessionUse, "path" | "workspaceId"> {
-  const models = new Map<string, ModelUse>();
-  let skippedLines = 0;
+export function* sessionMessages(text: string, seen: SessionSeen): Generator<SessionMessage> {
   let forkedAt: number | undefined;
-  let cwd: string | undefined;
   for (const line of text.split("\n")) {
     if (!line.trim()) continue;
     let entry: {
@@ -50,24 +61,48 @@ export function sumSession(text: string): Omit<SessionUse, "path" | "workspaceId
     try {
       entry = JSON.parse(line) as typeof entry;
     } catch {
-      skippedLines++;
+      seen.skippedLines++;
+      continue;
+    }
+    // Valid JSON that is not an object, such as `null` or an array, is no entry either.
+    if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
+      seen.skippedLines++;
       continue;
     }
     if (entry.type === "session") {
-      if (typeof entry.cwd === "string") cwd = entry.cwd;
+      if (typeof entry.cwd === "string") seen.cwd = entry.cwd;
       if (typeof entry.parentSession === "string") {
         const at = typeof entry.timestamp === "string" ? Date.parse(entry.timestamp) : Number.NaN;
         if (!Number.isNaN(at)) forkedAt = at;
       }
       continue;
     }
-    if (entry.type !== "message" || typeof entry.message !== "object" || entry.message === null)
+    if (entry.type !== "message") continue;
+    if (
+      typeof entry.message !== "object" ||
+      entry.message === null ||
+      Array.isArray(entry.message)
+    ) {
+      seen.skippedLines++;
       continue;
+    }
     if (forkedAt !== undefined && typeof entry.timestamp === "string") {
       const at = Date.parse(entry.timestamp);
       if (!Number.isNaN(at) && at < forkedAt) continue;
     }
-    const message = entry.message as {
+    yield { entry, message: entry.message as SessionMessage["message"] };
+  }
+}
+
+/**
+ * Sums `usage` of every assistant message in a Pi session file: each one was a real request. A forked session's
+ * copies of its parent's requests were counted in the parent's file, so `sessionMessages` skips them.
+ */
+export function sumSession(text: string): Omit<SessionUse, "path" | "workspaceId"> {
+  const models = new Map<string, ModelUse>();
+  const seen: SessionSeen = { skippedLines: 0 };
+  for (const { message: raw } of sessionMessages(text, seen)) {
+    const message = raw as {
       role?: unknown;
       provider?: unknown;
       model?: unknown;
@@ -104,6 +139,7 @@ export function sumSession(text: string): Omit<SessionUse, "path" | "workspaceId
     use.cost += count(message.usage?.cost?.total);
     models.set(key, use);
   }
+  const { cwd, skippedLines } = seen;
   return { ...(cwd === undefined ? {} : { cwd }), models: [...models.values()], skippedLines };
 }
 
@@ -167,7 +203,7 @@ export class SessionIndex {
   }
 }
 
-async function listDir(path: string): Promise<string[]> {
+export async function listDir(path: string): Promise<string[]> {
   try {
     return (await readdir(path)).sort();
   } catch (error) {
