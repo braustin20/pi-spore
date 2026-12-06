@@ -38,7 +38,7 @@
 //   "silent"  replies with plain text, ends the turn with stopReason "stop", and sends no report
 //   "crash"   after Pi accepted the prompt, writes to stderr and exits with code 3, as the "crash" prompt does
 //   { "error": "<text>" }  ends the turn as Pi does when the provider refused it: the last assistant message has
-//             stopReason "error", errorMessage <text>, and no text. No report is sent. A field
+//             stopReason "error", errorMessage <text>, no text, and no streamed deltas. No report is sent. A field
 //             `calls: [{ "name", "arguments" }]` first writes one tool-call assistant message per call, oldest first.
 //   { "ask": "<text>" }  asks the run's asking chat, as ask_orchestrator does: the fake POSTs { question } to
 //             /api/bridge/stage-questions with its token and a receipt, replies with the server's answer, and ends
@@ -65,6 +65,13 @@
 // FAKE_PI_REFUSE_FILE=<file>: while the file exists, every prompt fails with the file's text, as Pi refuses a prompt
 // for a provider with no API key. The process stays up and idle.
 // A `.fake-pi-hold-turn` file in the workspace holds accepted prompts before their first event until removed.
+// A `.fake-pi-hold-delta` file in the workspace holds the final reply of a run after its `message_start` and before
+//   its first `text_delta` until removed; a `.fake-pi-hold-end` file holds it after its last delta and before its
+//   `message_end`.
+// Every assistant message has a `usage` as Pi writes one, all zeros. FAKE_PI_NO_USAGE=1 leaves it out, as a broken
+//   message would. FAKE_PI_CALL=<file>: when the file exists at a run's final reply, it holds JSON
+//   { "timestamp", "durationMs", "thinkingLevel"?, "usage": { input, output, cacheRead, cacheWrite, reasoning } }, and
+//   that reply (its `message_start` too, for the timestamp) takes those fields.
 // FAKE_PI_STATS_GATE=<file>: while the file exists, every `get_session_stats` answer waits until it goes. Each
 //   request appends a line to `<file>.requests`, so a test counts reads. The reply's tokens and percent grow with the
 //   read count, so a test tells a new read from the start-up one.
@@ -170,6 +177,20 @@ let model = {
   input: ["text", "image"],
 };
 let thinkingLevel = arg("--thinking") ?? "medium";
+/** The `usage` field of an assistant message, as Pi writes it; none with FAKE_PI_NO_USAGE=1. */
+const usage = () =>
+  process.env.FAKE_PI_NO_USAGE === "1"
+    ? {}
+    : {
+        usage: {
+          input: 0,
+          output: 0,
+          cacheRead: 0,
+          cacheWrite: 0,
+          totalTokens: 0,
+          cost: { total: 0 },
+        },
+      };
 /** The `get_session_stats` reads taken so far, so every reply names a different usage. */
 let statsReads = 0;
 let streaming = false;
@@ -297,6 +318,7 @@ function assistantTextMessage(text) {
     content: [{ type: "text", text }],
     provider: model.provider,
     model: model.id,
+    ...usage(),
     stopReason: "stop",
     timestamp: ++clock,
   };
@@ -313,6 +335,7 @@ function toolCallMessage(call) {
     content: [call],
     provider: model.provider,
     model: model.id,
+    ...usage(),
     stopReason: "toolUse",
     timestamp: ++clock,
   };
@@ -592,27 +615,44 @@ async function run(text, images = []) {
     reply = `confirmed: ${answer.confirmed === true}`;
   }
   const total = text.startsWith("slow:") ? Number(text.slice(5)) : 0;
-  const timestamp = ++clock;
+  const callFile = process.env.FAKE_PI_CALL;
+  const call =
+    callFile && existsSync(callFile) ? parseJson(readFileSync(callFile, "utf8"), callFile) : {};
+  const timestamp = call.timestamp ?? ++clock;
   write({
     type: "message_start",
     message: { role: "assistant", content: [], stopReason: "pending", timestamp },
   });
-  write({ type: "message_update", assistantMessageEvent: { type: "text_start", contentIndex: 0 } });
-  const parts = [reply.slice(0, 3), reply.slice(3)];
-  for (const part of parts) {
-    if (total > 0) await sleep(total / parts.length);
-    if (aborted) break;
+  const holdDelta = join(process.cwd(), ".fake-pi-hold-delta");
+  if (existsSync(holdDelta)) await waitUntilGone(holdDelta);
+  // A refused request streams nothing.
+  if (refusal === undefined) {
     write({
       type: "message_update",
-      assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: part },
+      assistantMessageEvent: { type: "text_start", contentIndex: 0 },
     });
+    const parts = [reply.slice(0, 3), reply.slice(3)];
+    for (const part of parts) {
+      if (total > 0) await sleep(total / parts.length);
+      if (aborted) break;
+      write({
+        type: "message_update",
+        assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: part },
+      });
+    }
   }
+  const holdEnd = join(process.cwd(), ".fake-pi-hold-end");
+  if (existsSync(holdEnd)) await waitUntilGone(holdEnd);
   const final = {
     role: "assistant",
     content:
       refusal === undefined ? [{ type: "text", text: aborted ? reply.slice(0, 3) : reply }] : [],
     provider: model.provider,
     model: model.id,
+    ...usage(),
+    ...(call.usage ? { usage: { totalTokens: 0, cost: { total: 0 }, ...call.usage } } : {}),
+    ...(call.thinkingLevel ? { thinkingLevel: call.thinkingLevel } : {}),
+    ...(call.durationMs === undefined ? {} : { durationMs: call.durationMs }),
     stopReason: refusal === undefined ? (aborted ? "aborted" : "stop") : "error",
     ...(refusal === undefined ? {} : { errorMessage: refusal }),
     timestamp,
@@ -628,6 +668,7 @@ async function run(text, images = []) {
       content: [],
       provider: model.provider,
       model: model.id,
+      ...usage(),
       stopReason: "aborted",
       timestamp: ++clock,
     };

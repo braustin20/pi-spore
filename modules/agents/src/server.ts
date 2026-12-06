@@ -29,6 +29,7 @@ import {
   AgentsKey,
   type LaunchContext,
   type LaunchHook,
+  type ModelCall,
 } from "./contract.js";
 import {
   DELIVERIES_JOB_MIGRATION,
@@ -211,6 +212,7 @@ export function createAgentsModule(
       const listeners: ((agentId: string, change: AgentChange) => void)[] = [];
       const chatDeleteListeners: ((agentId: string) => void)[] = [];
       const workerChangeListeners: ((agent: Agent) => void)[] = [];
+      const modelCallListeners: ((call: ModelCall) => void)[] = [];
       const workspaceWorkingListeners: ((workspaceId: string) => void)[] = [];
       const launchHooks: LaunchHook[] = [];
       const promptHooks: ((agent: Agent) => string | undefined)[] = [];
@@ -323,6 +325,19 @@ export function createAgentsModule(
           for (const listener of listeners) listener(agentId, change);
           if (change === "status" && agents.view(agentId).status === "idle")
             host.jobs.wake(DELIVERY_JOB, agentId);
+        },
+        // The call already happened, so a listener that throws is logged and does not touch the chat.
+        onModelCall: (call) => {
+          for (const listener of modelCallListeners) {
+            try {
+              listener(call);
+            } catch (error) {
+              host.log.error("An onModelCall listener failed", {
+                agent: call.agentId,
+                error: String(error),
+              });
+            }
+          }
         },
         maxLive: options.maxLive ?? resolved.get(keys.maxLive).value,
         idleStopMs: options.idleStopMs ?? resolved.get(keys.idleStopMinutes).value * 60_000,
@@ -547,7 +562,12 @@ export function createAgentsModule(
               "SELECT * FROM agents_agents WHERE workspace_id = ? AND session_file IS NOT NULL ORDER BY created_at, id",
               workspaceId,
             )
-            .map((row) => ({ sessionFile: row.session_file as string, role: row.role })),
+            .map((row) => ({
+              sessionFile: row.session_file as string,
+              role: row.role,
+              agentId: row.id,
+              kind: row.kind,
+            })),
         stop: async (agentId) => {
           agents.view(agentId);
           await agents.stop(agentId);
@@ -560,6 +580,9 @@ export function createAgentsModule(
         },
         afterWorkerChange: (listener) => {
           workerChangeListeners.push(listener);
+        },
+        onModelCall: (listener) => {
+          modelCallListeners.push(listener);
         },
         beforeDeleteChat: (listener) => {
           chatDeleteListeners.push(listener);

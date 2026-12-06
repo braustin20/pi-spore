@@ -2842,7 +2842,7 @@ describe("stage agents (R6)", () => {
     expect(lastText?.endsWith("…")).toBe(true);
   });
 
-  it("lists the session file and role of each agent that has a session, for one workspace", async () => {
+  it("lists the session file, role, id, and kind of each agent that has a session, for one workspace", async () => {
     await setupStages();
     const { agentId, workspaceId } = await makeAgent();
     const other = await makeAgent("other");
@@ -2861,8 +2861,8 @@ describe("stage agents (R6)", () => {
         id,
       )?.session_file;
     expect(api.sessionRoles(workspaceId)).toEqual([
-      { sessionFile: files(agentId), role: "orchestrator" },
-      { sessionFile: files(stage.id), role: "reviewer" },
+      { sessionFile: files(agentId), role: "orchestrator", agentId, kind: "worker" },
+      { sessionFile: files(stage.id), role: "reviewer", agentId: stage.id, kind: "stage" },
     ]);
   });
 
