@@ -316,7 +316,6 @@ export function createProvidersModule(options: ProvidersModuleOptions = {}): Ser
           }
           // Nothing is written here: the file is read, and the change is built and shown (ADR 0205, decision 6).
           const file = await readConfigFile(modelsPath);
-          // A name Pi already has, under the manifest's own endpoint and api, gains a model and nothing else.
           const existing = existingProvider(file, manifest);
           const entry = entryOf(
             manifest,

@@ -234,7 +234,6 @@ export async function applyProvider(
   } catch {
     failure = { check: "setup", detail: "the Pi checks could not run" };
   }
-  // An add-model change names the model it added; one that adds a provider names only the provider.
   const what = subject.existing
     ? `model ${subject.model} to provider ${subject.provider} in Pi`
     : `provider ${subject.provider} to Pi`;
