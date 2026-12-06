@@ -32,6 +32,7 @@ import {
 } from "@pi-spore/shared";
 import { calibration, type Outcome } from "./calibration.js";
 import { fetchCodexUsage, readCodexLogin } from "./codex.js";
+import { MODEL_CALLS_MIGRATION, recordModelCalls } from "./model-calls.js";
 import { SessionIndex } from "./tokens.js";
 
 export interface UsageModuleOptions {
@@ -93,6 +94,7 @@ const MIGRATIONS = [
     fix_passes INTEGER NOT NULL,
     ended_at INTEGER NOT NULL
   )`,
+  MODEL_CALLS_MIGRATION,
 ];
 
 interface OutcomeRow {
@@ -104,8 +106,9 @@ interface OutcomeRow {
 /**
  * Subscription usage (R18, ADR 0022): plan windows from the files the router's usage tap writes, token use from
  * pi-spore's session files, and the router's decisions. The router extension writes those files in any Pi process,
- * so this module reads them on each request. It owns one table, `usage_outcomes` (ADR 0144): how each pipeline run
- * with a worker ended, to judge the router's local choices against its decisions.
+ * so this module reads them on each request. It owns two tables: `usage_outcomes` (ADR 0144), how each pipeline run
+ * with a worker ended, to judge the router's local choices against its decisions; and `usage_model_calls`
+ * (ADR 0207), one row per model call.
  * Codex windows are polled instead: the user's `openai` login reports none (ADR 0153).
  */
 export function createUsageModule(options: UsageModuleOptions = {}): ServerModule {
@@ -130,6 +133,7 @@ export function createUsageModule(options: UsageModuleOptions = {}): ServerModul
         });
 
       host.store.migrate("usage", MIGRATIONS);
+      recordModelCalls(host, { agents, pipelines, workspaces });
 
       // Runs inside the pipelines transaction. The verdict is the last review of the first reviewer stage.
       pipelines.afterRunEnded((run) => {

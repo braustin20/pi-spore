@@ -455,6 +455,7 @@ export interface ServerHost {
 | EditorLease | Who holds the Unity editor of a project | project, worktree path, owner (user or agent), pid |
 | RoutingDecision | One router choice (a line in `usage/routing.jsonl`, not a table) | kind, route, model, reasons, Jev answers, token estimate, plan windows seen, explore, session, agent, workspace |
 | Outcome | How a pipeline run with a worker ended (`usage_outcomes`, ADR 0144) | run, workspace, worker agent, state, verdict of the first reviewer stage, review rounds, fix passes, ended at |
+| ModelCall | One assistant message of an agent (`usage_model_calls`, ADR 0207); no content | agent, workspace, project, session file, role, chat kind, run, stage, turn, provider, model, requested model, router rung, thinking level, started, first token, ended, duration, tokens (input, cache read, cache write, output, reasoning), prefill and decode speeds, stop reason, error (200 characters), local, backfilled |
 | UsageSnapshot | Latest plan window numbers (a file per plan, `usage/<plan>.json`) | plan, window (5h, 7d), utilization, resets at, seen at, source |
 | Job | A durable unit of background work (`core_jobs`) | id, kind, key, subject, state (running, waiting, interrupted, done, cancelled), step, checkpoint, run at, started at, attempts, error |
 
@@ -1254,10 +1255,17 @@ See [ADR 0022](decisions/0022-usage-tracking.md).
   (`Codex usage: ...`) and the job goes on. It also counts use from the Codex CLI, which the tap cannot see.
 - The `usage` module (`modules/usage/`, not core, requires `projects`, `workspaces`, `pipelines`, `attention`, and
   `agents`) reads the router's files on each request through `@pi-spore/router`, so file formats have one
-  definition. It owns one table, `usage_outcomes` (ADR 0144): on `PipelinesKey.afterRunEnded`, a run with a worker
+  definition. It owns two tables. `usage_outcomes` (ADR 0144): on `PipelinesKey.afterRunEnded`, a run with a worker
   agent stores its state,
   the verdict of the last review of its first reviewer stage, its review rounds, and its fix passes. Retention
-  deletes rows with the same cutoff as `routing.jsonl`.
+  deletes rows with the same cutoff as `routing.jsonl`. `usage_model_calls` (ADR 0207): on `AgentsKey.onModelCall`,
+  one row per assistant message, unique on session file and start (`INSERT OR IGNORE`). At write time it adds the
+  project (`WorkspacesKey.get`), for a stage agent the turn of its newest turn created at or before the call's start
+  (`PipelinesKey.runsOf`), for a `spore/auto` chat the rung of the agent's newest routing record at or before the
+  start (the parsed file is cached until its size changes), and `local` from the settings tiers. Prefill speed is
+  `(input + cache write) / (first token − start)`, decode speed `output / (end − first token)`, in tokens per
+  second. Writes chain on one promise, so rows land in call order; a failed write logs the agent and the error's
+  name only.
   - `GET /api/usage/plans`: each plan's windows with age and staleness, warnings, the thresholds, and plan files that
     did not read. A warning is a fresh window that is full, a weekly window above `router.pressure.weekly`, or a
     5-hour window at or above `router.pressure.fiveHour` (R18.4).
