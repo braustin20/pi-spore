@@ -48,7 +48,7 @@ import {
 } from "@pi-spore/shared";
 import Type, { type Static } from "typebox";
 import { type Pipelines, PipelinesKey, type StartRunRequest } from "./contract.js";
-import { type DiffRender, NO_DIFF, renderDiff } from "./diff.js";
+import { type AddedLines, type DiffRender, NO_DIFF, renderDiff } from "./diff.js";
 import { loadPipelines, ROUTE_MODEL } from "./files.js";
 
 export * from "./contract.js";
@@ -450,7 +450,7 @@ const bullets = (tests: readonly TestProof[]) =>
       );
 
 const REVISE_ONLY = [
-  "Answer revise only for a finding that is a bug, a missing or wrong test, a regression, or a break of the brief.",
+  "Answer revise only for a finding that is a bug, a wrong test, a missing test of the golden path or of a harmful failure, a regression, or a break of the brief.",
   "List anything else (style, naming, wording, taste) as minor.",
 ];
 
@@ -470,6 +470,7 @@ const reviewPrompt = (
   earlier?: { review: StageReport; fix: StageReport },
   fixPass?: FixPass,
   taskReport?: string,
+  added?: AddedLines,
 ) =>
   [
     stage.role === "adversarial-reviewer"
@@ -481,6 +482,11 @@ const reviewPrompt = (
     "",
     `The brief is the workspace artifact ${paths.brief}.`,
     `The diff is the workspace artifact ${paths.diff}: the commits since the base, then the uncommitted and untracked files. A note marks any file whose diff is cut short; read that file.`,
+    ...(added
+      ? [
+          `The change adds ${added.tests} lines in test files and ${added.other} lines in other files. Weigh this in your conciseness check; it is not a gate.`,
+        ]
+      : []),
     bugFix
       ? "This run fixes an observed bug."
       : "This run is not a bug fix; its tests need no fail-first proof.",
@@ -495,7 +501,9 @@ const reviewPrompt = (
     "Check that each test the brief suggests is there, or that the worker's report says why it is not.",
     ...(taskReport ? [`The worker's report: ${taskReport}`] : []),
     ...(stage.role === "adversarial-reviewer"
-      ? ["Name each edge case or failure path that no test covers."]
+      ? [
+          "Name the edge cases and failure paths that could do real harm (data loss, security, money, a crash) and are not handled or not tested. Do not ask for tests of minor cases.",
+        ]
       : []),
     ...(earlier
       ? [
@@ -1601,6 +1609,7 @@ export const pipelinesModule: ServerModule = {
               earlier,
               fixPass,
               taskReport,
+              diff?.added,
             ),
         });
       }
