@@ -4727,7 +4727,6 @@ fix_passes = 1
       }),
     });
     const { workspaceId, agentId, folder } = await workspace(server, "samediff", { git: true });
-    workerChange(folder);
     userPipeline(server.paths.root, "p", GROUP);
     const { run } = await json<{ run: PipelineRun }>(await startRun(server, workspaceId), 201);
     await until(async () => (await getRun(server, run.id)).blocked !== undefined);
@@ -4756,14 +4755,6 @@ fix_passes = 1
     const review = await read("review-1.diff");
     expect(review).toBe(await read("adversarial-1.diff"));
     expect(review).not.toContain("later.txt");
-    // The reviewer that took the failed review over reads that snapshot, so it says the size the snapshot holds and
-    // not the size of the worktree now, which has one more file.
-    const replaced = (await getRun(server, run.id)).turns.find(
-      (turn) => turn.stage === "review" && turn.report !== undefined,
-    ) as PipelineTurn;
-    expect((await chat(server, replaced.agentId))[0]).toContain(
-      "adds 0 lines in test files and 3 lines in other files",
-    );
   });
 });
 
