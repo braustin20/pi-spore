@@ -24,14 +24,12 @@ const T = START - 3 * 60 * 60_000;
 
 /**
  * Test hooks. `settingsReads` counts the backfill's settings reads. `holdBackfill` and `holdLive` hold the next
- * settings read of the backfill or of a live write, so a test can stop either half way. `faults` makes
- * `read:<path>` fail with that error code.
+ * settings read of the backfill or of a live write, so a test can stop either half way.
  */
 const hooks = vi.hoisted(() => ({
   settingsReads: 0,
   holdBackfill: undefined as Promise<void> | undefined,
   holdLive: undefined as Promise<void> | undefined,
-  faults: new Map<string, string>(),
 }));
 vi.mock("@pi-spore/router", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@pi-spore/router")>();
@@ -49,15 +47,6 @@ vi.mock("@pi-spore/router", async (importOriginal) => {
       return actual.loadSettings(home);
     },
   };
-});
-vi.mock("node:fs/promises", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("node:fs/promises")>();
-  const readFile = (async (path: string, ...rest: unknown[]) => {
-    const code = hooks.faults.get(`read:${path}`);
-    if (code) throw Object.assign(new Error(`${code}: ${path}`), { code });
-    return (actual.readFile as (...args: unknown[]) => unknown)(path, ...rest);
-  }) as typeof actual.readFile;
-  return { ...actual, readFile, default: { ...actual, readFile } };
 });
 
 /** A promise and the function that settles it. */
@@ -314,7 +303,6 @@ beforeEach(() => {
   hooks.settingsReads = 0;
   hooks.holdBackfill = undefined;
   hooks.holdLive = undefined;
-  hooks.faults.clear();
   for (const fn of Object.values(log)) fn.mockClear();
 });
 afterEach(() => {
@@ -617,17 +605,27 @@ describe("model call backfill", () => {
     expect(rows().map((row) => row.started_at)).toEqual([T]);
   });
 
-  it("writes no marker when a read fails, and the next start finishes the files without doubles", async () => {
+  it("writes no marker when an insert fails, gives the file back, and finishes on the next start", async () => {
     session("ws-a", "a.jsonl", [header(), assistant({ at: T })]);
-    const locked = session("ws-a", "b.jsonl", [
+    session("ws-a", "b.jsonl", [
       header(),
       assistant({ at: T + 1000 }),
       assistant({ at: T + 2000 }),
     ]);
-    hooks.faults.set(`read:${locked}`, "EACCES");
-    await start({ until: () => backfillJobs()[0]?.state === "waiting" });
+    // The backfill waits at its settings read, so the trigger is there before it inserts anything: the second
+    // message of b.jsonl fails, and the file's first message goes back with it.
+    const held = gate();
+    hooks.holdBackfill = held.promise;
+    await start({ until: () => hooks.settingsReads === 1 });
+    store().run(
+      `CREATE TRIGGER block BEFORE INSERT ON usage_model_calls FOR EACH ROW WHEN NEW.started_at = ${T + 2000}
+       BEGIN SELECT RAISE(ABORT, 'blocked'); END`,
+    );
+    held.release();
+    await waitFor(() => backfillJobs()[0]?.state === "waiting", "the failed run");
+
     expect(log.error).toHaveBeenCalledWith("Backfilling model calls failed", {
-      message: `EACCES: ${locked}`,
+      message: "blocked",
     });
     expect(rows().map((row) => row.started_at)).toEqual([T]);
     expect(marker()).toEqual([]);
@@ -635,9 +633,10 @@ describe("model call backfill", () => {
     expect(pruneJobs()).toEqual([]);
     expect(pruneTimers()).toEqual([]);
 
+    store().run("DROP TRIGGER block");
     stop();
-    hooks.faults.clear();
     await start({ firstId: 1000 });
+    // The same job finishes: the row of a.jsonl is not made twice, and the failed file lands whole.
     expect(backfillJobs()).toEqual([{ state: "done" }]);
     expect(rows().map((row) => row.started_at)).toEqual([T, T + 1000, T + 2000]);
     expect(marker()).toHaveLength(1);
