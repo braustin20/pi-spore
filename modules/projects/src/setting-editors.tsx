@@ -18,10 +18,12 @@ import {
   isSchema,
   itemSchemaOf,
   type JsonSchema,
+  modelChoiceRecordOf,
   nullableOf,
   recordValueSchemaOf,
   titleOf,
 } from "./schema.js";
+import { TiersEditor } from "./tiers-editor.js";
 
 export interface EditorProps {
   /** The key or field name; a unit comes from it. */
@@ -51,6 +53,7 @@ function editorOf(schema: JsonSchema): Editor | undefined {
   if (fields.length > 0) {
     return fields.every((field) => editorOf(field.schema)) ? ObjectEditor : undefined;
   }
+  if (modelChoiceRecordOf(schema)) return TiersEditor;
   const entry = recordValueSchemaOf(schema);
   if (entry) return editorOf(entry) && RecordEditor;
   const item = itemSchemaOf(schema);

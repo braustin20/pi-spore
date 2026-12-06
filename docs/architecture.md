@@ -2635,6 +2635,11 @@ The resolver is `createSettings` in `packages/server-core`; modules reach it as 
   per field with its title and help, and an optional field has Set and Clear (Clear removes the key); a list of
   objects has a block per item with Move up, Move down, and Remove, and Add copies the last item (or the default's
   first); a record has a name field, the value's control, and Remove per entry, sorted by name when the editor opens.
+  A record keyed by `format: "model"` names whose value is a literal choice, as `tiers` is, shows and edits as a
+  table grouped by choice, strongest (last) first (`tiers-editor.tsx`). Each model has an origin chip from the
+  entry's `default` ("built-in", "changed", "yours") and "not available" when the model list loaded without it. The
+  editor gives each row a tier select and Remove, lists the removed built-ins with Restore, and has "Add model" with
+  the model picker and a tier. Save sends the whole list; the server writes `null` for each built-in it leaves out.
   Add and Remove hide at the schema's `maxItems` and `minItems`. Save says "Enter a number" for any number field that
   is not one, and "Each name must be different" when two record entries share a name, and sends nothing. Every open
   editor has "Edit as JSON", a JSON text area that "Use the form" leaves when its text parses; a value with any part no

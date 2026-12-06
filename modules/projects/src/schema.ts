@@ -72,6 +72,14 @@ export function recordValueSchemaOf(schema: JsonSchema): JsonSchema | undefined 
   return patterns.length === 1 && isSchema(patterns[0]) ? patterns[0] : undefined;
 }
 
+/** The choices of every value of a record keyed by `provider/id`, as in the tier list, or undefined for any other schema. */
+export function modelChoiceRecordOf(schema: JsonSchema): Choice[] | undefined {
+  const names = schema.propertyNames;
+  if (!isSchema(names) || names.format !== "model") return undefined;
+  const entry = recordValueSchemaOf(schema);
+  return entry && choicesOf(entry);
+}
+
 /** A share from 0 to 1, with 0 itself allowed or not. */
 export const isFraction = (schema: JsonSchema): boolean =>
   (schema.minimum === 0 || schema.exclusiveMinimum === 0) && schema.maximum === 1;

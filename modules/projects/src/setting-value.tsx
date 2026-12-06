@@ -11,6 +11,7 @@ import {
   titleOf,
   unitOf,
 } from "./schema.js";
+import { tiersValue } from "./tiers-editor.js";
 
 const wrap = "[overflow-wrap:anywhere]";
 
@@ -86,15 +87,20 @@ function ObjectValue({ schema, value }: { schema: JsonSchema; value: JsonSchema 
   return <Rows rows={rows} />;
 }
 
-/** A value shown for reading, picked by its schema, else by its own type. `name` is the key or field name. */
+/**
+ * A value shown for reading, picked by its schema, else by its own type. `name` is the key or field name, and
+ * `defaultValue` the setting's built-in value.
+ */
 export function SettingValue({
   name,
   schema,
   value,
+  defaultValue,
 }: {
   name: string;
   schema: JsonSchema;
   value: unknown;
+  defaultValue?: unknown;
 }) {
   if (value === null || value === undefined) return <None />;
   const choice = choicesOf(schema)?.find((candidate) => candidate.value === value);
@@ -132,6 +138,8 @@ export function SettingValue({
       );
     }
   } else if (isSchema(value)) {
+    const tiers = tiersValue(schema, value, defaultValue);
+    if (tiers) return tiers;
     const entrySchema = recordValueSchemaOf(schema);
     if (!entrySchema) return <ObjectValue schema={schema} value={value} />;
     const keys = Object.keys(value).sort();

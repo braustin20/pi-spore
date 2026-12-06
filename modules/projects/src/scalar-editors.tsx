@@ -96,7 +96,7 @@ export function ModelEditor({ value, onChange, label }: EditorProps) {
   const choices = useModels();
   const text = typeof value === "string" ? value : "";
   const listed = choices?.models.find((model) => `${model.provider}/${model.id}` === text);
-  const [custom, setCustom] = useState(!listed);
+  const [custom, setCustom] = useState(!listed && text !== "");
   return (
     <div className={`flex flex-col gap-2 ${wide}`}>
       <div className="flex flex-wrap items-start gap-2">
@@ -112,7 +112,13 @@ export function ModelEditor({ value, onChange, label }: EditorProps) {
         ) : (
           <ModelPicker
             value={text}
-            label={listed ? (listed.name ?? text) : `${text} (not available)`}
+            label={
+              listed
+                ? (listed.name ?? text)
+                : text === ""
+                  ? "Pick a model"
+                  : `${text} (not available)`
+            }
             models={choices.models}
             tiers={MODEL_TIERS}
             onChange={onChange}

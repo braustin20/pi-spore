@@ -38,7 +38,15 @@ const MODELS = {
   models: [
     { provider: "anthropic", id: "claude-haiku", name: "Haiku", tier: "light" },
     { provider: "anthropic", id: "claude-opus", name: "Opus", tier: "top" },
+    { provider: "anthropic", id: "claude-sonnet", name: "Sonnet", tier: "medium" },
+    { provider: "openai", id: "gpt-luna", name: "Luna", tier: "light" },
   ],
+};
+
+const BUILT_IN_TIERS = {
+  "anthropic/claude-opus": "top",
+  "anthropic/claude-sonnet": "medium",
+  "anthropic/claude-haiku": "light",
 };
 
 const view = (value: string) => ({
@@ -180,6 +188,31 @@ async function routerEntry(key: string): Promise<SettingEntry> {
   );
   if (!found) throw new Error(`no router setting ${key}`);
   return found;
+}
+
+/** The real tier list schema, with a small built-in list. */
+async function tiersEntry(value: Record<string, string>, source: SettingSource) {
+  return { ...(await routerEntry("tiers")), value, source, default: BUILT_IN_TIERS };
+}
+
+/** The line of one model in the tier list. */
+function tierRow(within: HTMLElement, model: string): HTMLElement {
+  const code = [...within.querySelectorAll("code")].find((each) => each.textContent === model);
+  if (!code?.parentElement) throw new Error(`no tier row for ${model}`);
+  return code.parentElement;
+}
+
+async function chooseText(within: HTMLElement, label: string, text: string) {
+  const field = control(within, label) as HTMLSelectElement;
+  const option = [...field.options].find((each) => each.textContent === text);
+  if (!option) throw new Error(`no option ${text} in ${label}`);
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")?.set?.call(
+      field,
+      option.value,
+    );
+    field.dispatchEvent(new Event("change", { bubbles: true }));
+  });
 }
 
 async function choose(within: HTMLElement, value: string) {
@@ -683,6 +716,100 @@ describe("the global settings panel", () => {
     await click(row(), "Save");
     expect(row().textContent).toContain("Each name must be different");
     expect(send).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("the tiers setting", () => {
+  const start = (entries: SettingEntry[]) => {
+    const state = { entries };
+    const get = (path: string) =>
+      path === "projects/settings"
+        ? { settings: state.entries }
+        : path === "agents/models"
+          ? MODELS
+          : { workspaces: [] };
+    return { state, get };
+  };
+
+  it("groups models strongest first and marks their origin and the unlisted one", async () => {
+    const { get } = start([
+      await tiersEntry(
+        {
+          "anthropic/claude-haiku": "light",
+          "anthropic/claude-opus": "top",
+          "anthropic/claude-sonnet": "heavy",
+          "local/qwen": "local",
+        },
+        "global",
+      ),
+    ]);
+    const root = await render("/settings", {}, get, vi.fn());
+    const row = rowOf(root, "Model tiers");
+    const text = row.textContent ?? "";
+    expect(text.indexOf("anthropic/claude-opus")).toBeLessThan(
+      text.indexOf("anthropic/claude-haiku"),
+    );
+    const chips = (model: string) =>
+      [...tierRow(row, model).querySelectorAll("span span")].map((chip) => chip.textContent);
+    expect(chips("anthropic/claude-opus")).toEqual(["built-in"]);
+    expect(chips("anthropic/claude-sonnet")).toEqual(["changed"]);
+    expect(chips("local/qwen")).toEqual(["yours", "not available"]);
+    expect(text).not.toContain("Removed built-ins");
+  });
+
+  it("removes a built-in, then restores it at its built-in tier", async () => {
+    const { state, get } = start([await tiersEntry(BUILT_IN_TIERS, "default")]);
+    const send = vi.fn(async (_method: string, _path: string, body: unknown) => {
+      const { value } = body as { value: Record<string, string> };
+      state.entries = [await tiersEntry(value, "global")];
+      return {};
+    });
+    const root = await render("/settings", {}, get, send);
+    const row = () => rowOf(root, "Model tiers");
+    await click(row(), "Edit");
+    await press(row(), "Remove anthropic/claude-haiku");
+    await click(row(), "Save");
+    const { "anthropic/claude-haiku": _, ...withoutHaiku } = BUILT_IN_TIERS;
+    expect(send).toHaveBeenLastCalledWith("PUT", "projects/settings", {
+      key: "tiers",
+      value: withoutHaiku,
+    });
+    expect(row().textContent).toContain("Removed built-ins: anthropic/claude-haiku");
+
+    await click(row(), "Edit");
+    await press(row(), "Restore anthropic/claude-haiku");
+    await click(row(), "Save");
+    expect(send).toHaveBeenLastCalledWith("PUT", "projects/settings", {
+      key: "tiers",
+      value: BUILT_IN_TIERS,
+    });
+  });
+
+  it("adds a model from the picker and moves another to a new tier", async () => {
+    const { get } = start([await tiersEntry(BUILT_IN_TIERS, "default")]);
+    const send = vi.fn(async () => ({}));
+    const root = await render("/settings", {}, get, send);
+    const row = () => rowOf(root, "Model tiers");
+    const add = () =>
+      [...row().querySelectorAll("button")].find((b) => b.textContent === "Add") as HTMLElement;
+    await click(row(), "Edit");
+    expect(add()).toHaveProperty("disabled", true);
+
+    await press(row(), "Model to add");
+    await click(document.body, "Opusanthropic");
+    expect(row().textContent).toContain("Already in the list");
+    expect(add()).toHaveProperty("disabled", true);
+
+    await press(row(), "Model to add");
+    await click(document.body, "Lunaopenai");
+    await chooseText(row(), "Tier of the model to add", "Heavy");
+    await act(async () => add().click());
+    await chooseText(row(), "Tier of anthropic/claude-sonnet", "Top");
+    await click(row(), "Save");
+    expect(send).toHaveBeenCalledWith("PUT", "projects/settings", {
+      key: "tiers",
+      value: { ...BUILT_IN_TIERS, "anthropic/claude-sonnet": "top", "openai/gpt-luna": "heavy" },
+    });
   });
 });
 

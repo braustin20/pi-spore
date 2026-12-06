@@ -157,7 +157,7 @@ function SettingRow({
       </TableHead>
       <TableCell className="max-md:block max-md:w-full max-md:border-0 max-md:p-0">
         <div className="flex min-w-0 flex-col gap-2">
-          <SettingValue name={key} schema={schema} value={value} />
+          <SettingValue name={key} schema={schema} value={value} defaultValue={defaultValue} />
           {draft && (
             <div className="flex flex-col items-start gap-1">
               <div className="flex w-full flex-wrap items-start gap-2">
