@@ -283,7 +283,11 @@ export function createSettings(
         },
         entries: (): SettingEntry[] =>
           [...values]
-            .map(([key, { value, source }]) => ({ key, value, source }))
+            .map(([key, { value, source }]) => {
+              // Every key in `values` came from a declaration, so its def is there.
+              const def = defs.get(key) as SettingDef;
+              return { key, value, source, schema: { ...def.schema }, default: def.default };
+            })
             .sort((a, b) => a.key.localeCompare(b.key)),
       };
     },

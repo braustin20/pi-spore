@@ -13,72 +13,246 @@ export function sporeHome(env: Readonly<Record<string, string | undefined>> = pr
 export const TIERS = ["local", "light", "medium", "heavy", "top"] as const;
 export type Tier = (typeof TIERS)[number];
 
-/** `provider/id`. The id may contain slashes (`openrouter/~typesafe/jev-latest`). */
-const ModelRef = Type.String({ pattern: "^[^/\\s]+/\\S+$" });
-const TierSchema = Type.Union(TIERS.map((tier) => Type.Literal(tier)));
-const Fraction = Type.Number({ minimum: 0, maximum: 1 });
+type Help = { title: string; description: string };
 
-const ThinkingLevelSchema = Type.Union([
-  Type.Literal("off"),
-  Type.Literal("minimal"),
-  Type.Literal("low"),
-  Type.Literal("medium"),
-  Type.Literal("high"),
-  Type.Literal("xhigh"),
-  Type.Literal("max"),
-]);
+/** `provider/id`. The id may contain slashes (`openrouter/~typesafe/jev-latest`). `format: "model"` tells a page to
+ * offer the chat model picker; a classifier is not a chat model and nothing lists classifiers, so it edits as text. The
+ * pattern still checks the value. */
+const modelRef = (help: Help, format: "model" | "classifier" = "model") =>
+  Type.String({ pattern: "^[^/\\s]+/\\S+$", format, ...help });
+const fraction = (help: Help) => Type.Number({ minimum: 0, maximum: 1, ...help });
+
+const TIER_TITLE: Record<Tier, string> = {
+  local: "Local",
+  light: "Light",
+  medium: "Medium",
+  heavy: "Heavy",
+  top: "Top",
+};
+const TIER_HELP: Record<Tier, string> = {
+  local:
+    "The weakest tier, meant for models you run on your own machine. A worker here needs a reviewer of a higher tier.",
+  light: "Small, cheap cloud models for simple tasks.",
+  medium: "Mid-range cloud models.",
+  heavy: "Strong cloud models for hard tasks.",
+  top: "The strongest models. The router never sends work to them.",
+};
+const TierSchema = Type.Union(
+  TIERS.map((tier) =>
+    Type.Literal(tier, { title: TIER_TITLE[tier], description: TIER_HELP[tier] }),
+  ),
+);
+
+const thinkingLevel = (help: Help) =>
+  Type.Union(
+    [
+      Type.Literal("off", { title: "Off", description: "No extra reasoning before the answer." }),
+      Type.Literal("minimal", {
+        title: "Minimal",
+        description: "A very small amount of reasoning.",
+      }),
+      Type.Literal("low", { title: "Low", description: "A little reasoning." }),
+      Type.Literal("medium", { title: "Medium", description: "A moderate amount of reasoning." }),
+      Type.Literal("high", { title: "High", description: "A lot of reasoning." }),
+      Type.Literal("xhigh", { title: "Extra high", description: "Very much reasoning." }),
+      Type.Literal("max", { title: "Max", description: "The most reasoning the model offers." }),
+    ],
+    help,
+  );
 /** Narrowed to the levels pi-ai takes, so a value can be passed on as is. */
-export type ThinkingLevel = Static<typeof ThinkingLevelSchema> & ModelThinkingLevel;
+export type ThinkingLevel = Static<ReturnType<typeof thinkingLevel>> & ModelThinkingLevel;
 
 const LadderEntry = Type.Object(
-  { model: ModelRef, thinking: ThinkingLevelSchema },
+  {
+    model: modelRef({
+      title: "Model",
+      description:
+        "The model for this rung, as provider/id, such as anthropic/claude-sonnet-5-5. It must not be a top tier model.",
+    }),
+    thinking: thinkingLevel({
+      title: "Thinking level",
+      description:
+        "How much the model reasons before it answers. Higher is slower and costs more, but can solve harder tasks. The model must support the level.",
+    }),
+  },
   { additionalProperties: false },
 );
 
 /** A plan's three models, cheapest first (ADR 0141). `plan` names the usage file. */
 const Ladder = Type.Object(
   {
-    plan: Type.String({ pattern: "^[a-z0-9-]+$" }),
-    rungs: Type.Array(LadderEntry, { minItems: 3, maxItems: 3 }),
+    plan: Type.String({
+      pattern: "^[a-z0-9-]+$",
+      title: "Plan name",
+      description:
+        "Name of the cloud plan, such as claude. Its usage numbers come from usage/<name>.json in the pi-spore folder. Lowercase letters, digits, and hyphens.",
+    }),
+    rungs: Type.Array(LadderEntry, {
+      minItems: 3,
+      maxItems: 3,
+      title: "Rungs",
+      description:
+        "Exactly three models, cheapest first. Rung 1 takes easy tasks and rung 3 the hardest.",
+    }),
   },
   { additionalProperties: false },
 );
 
 const LocalTarget = Type.Object(
   {
-    model: ModelRef,
-    /** The level the router uses for the target. The level the user picked for `spore/auto` has no effect. */
-    thinking: ThinkingLevelSchema,
-    contextWindow: Type.Integer({ minimum: 1 }),
-    /** Share of the context window the brief, the named files, and the conversation may fill. */
-    budget: Type.Number({ exclusiveMinimum: 0, maximum: 1 }),
-    /** Sessions that may use the target at once (ADR 0010). */
-    concurrency: Type.Integer({ minimum: 1 }),
-    /** Answers 2xx when the target can take requests. Checked before a local route. */
-    healthUrl: Type.Optional(Type.String({ pattern: "^https?://" })),
+    model: modelRef({
+      title: "Model",
+      description: "The local model, as provider/id. It must not be a top tier model.",
+    }),
+    thinking: thinkingLevel({
+      title: "Thinking level",
+      description:
+        "How much the local model reasons before it answers. The level you pick for spore/auto has no effect on it.",
+    }),
+    contextWindow: Type.Integer({
+      minimum: 1,
+      title: "Context window",
+      description:
+        "Size of the model's context window, in tokens, such as 131072. With the context budget it limits how big a task the target takes.",
+    }),
+    budget: Type.Number({
+      exclusiveMinimum: 0,
+      maximum: 1,
+      title: "Context budget",
+      description:
+        "Share of the context window, above 0 and up to 1, that the brief, the named files, and the conversation may fill. A bigger task goes to the cloud. At 0.5 with 131072 tokens, the limit is 65536.",
+    }),
+    concurrency: Type.Integer({
+      minimum: 1,
+      title: "Concurrent sessions",
+      description:
+        "How many sessions may use the target at once. More wait their turn, up to the queue limit, then go to the cloud.",
+    }),
+    healthUrl: Type.Optional(
+      Type.String({
+        pattern: "^https?://",
+        title: "Health URL",
+        description:
+          "An address that answers 2xx when the target can take requests, such as http://127.0.0.1:8080/health. The router checks it before a local route; if it does not answer, the task goes to the cloud instead.",
+      }),
+    ),
   },
   { additionalProperties: false },
 );
 
 const RouterSection = Type.Object(
   {
-    classifier: Type.Optional(ModelRef),
-    ladders: Type.Optional(Type.Array(Ladder, { minItems: 1 })),
-    localTargets: Type.Optional(Type.Array(LocalTarget, { minItems: 1 })),
-    threshold: Type.Optional(Fraction),
-    heavyThreshold: Type.Optional(Fraction),
-    large: Type.Optional(Type.Integer({ minimum: 1 })),
-    maxQueued: Type.Optional(Type.Integer({ minimum: 0 })),
-    explore: Type.Optional(Fraction),
-    pressureThreshold: Type.Optional(Fraction),
-    pressure: Type.Optional(
-      Type.Object(
-        { weekly: Type.Optional(Fraction), fiveHour: Type.Optional(Fraction) },
-        { additionalProperties: false },
+    classifier: Type.Optional(
+      modelRef(
+        {
+          title: "Classifier model",
+          description:
+            "The model that reads each new task and answers six questions about it, such as whether it is bounded. The answers decide which rung takes the task. It sees the task text, so pick a model you trust with it. If it fails, the task goes to rung 3, the strongest.",
+        },
+        "classifier",
       ),
     ),
-    usageMaxAgeMinutes: Type.Optional(Type.Integer({ minimum: 1 })),
-    plans: Type.Optional(Type.Record(Type.String(), Type.String({ pattern: "^[a-z0-9-]+$" }))),
+    ladders: Type.Optional(
+      Type.Array(Ladder, {
+        minItems: 1,
+        title: "Model ladders",
+        description:
+          "One ladder per cloud plan, such as a Claude or Codex subscription, in order of preference. Each has three models, called rungs, from cheapest to strongest. A task goes to the first plan that is not full.",
+      }),
+    ),
+    localTargets: Type.Optional(
+      Type.Array(LocalTarget, {
+        minItems: 1,
+        title: "Local targets",
+        description:
+          "Models the router prefers for easy tasks (rung 1), usually ones that run on your own machine. It uses the first one found in the model catalog when the task fits. This is a preference, not a privacy or billing control: the classifier still reads the task. A busy target may make the task queue first, up to Max queued, and one that is full or unreachable sends it to the cloud.",
+      }),
+    ),
+    threshold: Type.Optional(
+      fraction({
+        title: "Cheap threshold",
+        description:
+          "A share from 0 to 1. A task goes to rung 1 (a local or the cheapest model) only when the classifier's confidence that it is bounded, explicit, and straightforward reaches this on each. Raise it to send fewer tasks to rung 1; lower it to send more. This is the normal rule: usage pressure swaps in the pressure threshold, and Explore chance can send a task to rung 1 anyway.",
+      }),
+    ),
+    heavyThreshold: Type.Optional(
+      fraction({
+        title: "Heavy threshold",
+        description:
+          "A share from 0 to 1. A task goes to rung 3 (the strongest) when the classifier's confidence that it is non-visual, routine, and has its design given falls below this on any of them. Raise it to send more tasks to rung 3. This is the normal rule: usage pressure never lowers it, but Explore chance can pull a visual task down to rung 1.",
+      }),
+    ),
+    large: Type.Optional(
+      Type.Integer({
+        minimum: 1,
+        title: "Large task size",
+        description:
+          "A task estimated above this many tokens goes to rung 3 (the strongest). The estimate is about four characters per token. Raise it to let bigger tasks use cheaper models.",
+      }),
+    ),
+    maxQueued: Type.Optional(
+      Type.Integer({
+        minimum: 0,
+        title: "Max queued",
+        description:
+          "Most sessions that may wait for a busy local target. When that many already wait, the task goes to the cloud. 0 never waits.",
+      }),
+    ),
+    explore: Type.Optional(
+      fraction({
+        title: "Explore chance",
+        description:
+          "A share from 0 to 1. A pipeline worker task that only the straightforward or visual question keeps from rung 1 goes to the local target with this chance, so the router can learn from the outcome. 0 never explores.",
+      }),
+    ),
+    pressureThreshold: Type.Optional(
+      fraction({
+        title: "Pressure threshold",
+        description:
+          "A share from 0 to 1 that replaces the cheap threshold while the first plan with room is under usage pressure. Lower than the cheap threshold, it sends more tasks to rung 1 and spares the plan.",
+      }),
+    ),
+    pressure: Type.Optional(
+      Type.Object(
+        {
+          weekly: Type.Optional(
+            fraction({
+              title: "Weekly level",
+              description:
+                "A share from 0 to 1 of the 7-day usage window. A plan is under pressure when its weekly use is above this.",
+            }),
+          ),
+          fiveHour: Type.Optional(
+            fraction({
+              title: "5-hour level",
+              description:
+                "A share from 0 to 1 of the 5-hour usage window. A plan is under pressure when its 5-hour use is at or above this. 1 means only when the window is full.",
+            }),
+          ),
+        },
+        {
+          additionalProperties: false,
+          title: "Usage pressure",
+          description:
+            "When a plan counts as under usage pressure. Under pressure, the router uses the pressure threshold instead of the cheap threshold.",
+        },
+      ),
+    ),
+    usageMaxAgeMinutes: Type.Optional(
+      Type.Integer({
+        minimum: 1,
+        title: "Usage max age",
+        description:
+          "Minutes after which a reading of a plan's usage is stale and ignored. A plan with no fresh reading counts as having room.",
+      }),
+    ),
+    plans: Type.Optional(
+      Type.Record(Type.String(), Type.String({ pattern: "^[a-z0-9-]+$" }), {
+        title: "Provider plans",
+        description:
+          "Maps a provider name to the plan its usage counts against, such as openai-codex to codex. Pipelines use it to check the plan of a pinned model. A provider not listed has no plan.",
+      }),
+    ),
   },
   { additionalProperties: false },
 );
@@ -89,6 +263,20 @@ const SettingsFile = Type.Object({
   router: Type.Optional(RouterSection),
   tiers: Type.Optional(Type.Record(Type.String(), Type.Union([TierSchema, Type.Null()]))),
 });
+
+/** The resolved tier list, with no `null` removals. `additionalProperties` types every value, whatever its key,
+ * because the file takes any key; the key format only annotates, so a page that rewrites the whole list keeps an
+ * entry it does not recognize. */
+const ResolvedTiers = Type.Object(
+  {},
+  {
+    additionalProperties: TierSchema,
+    propertyNames: { type: "string", format: "model" },
+    title: "Model tiers",
+    description:
+      "How strong each model is, by provider/id, from local (weakest) to top (strongest). A pipeline reviewer must be at least as strong as the worker it checks, and the router never routes to a top model. A model with no tier cannot be used where a tier is needed.",
+  },
+);
 
 export type LocalTarget = Static<typeof LocalTarget>;
 export type LadderEntry = Static<typeof LadderEntry>;
@@ -304,6 +492,10 @@ export interface RouterSettingEntry {
   key: string;
   value: unknown;
   source: "global" | "default";
+  /** The value's JSON Schema, so a page can pick a control from it. */
+  schema: Record<string, unknown>;
+  /** The built-in value, before any file or detected value applies. */
+  default: unknown;
 }
 
 /** Every router setting with its resolved value, for the settings page (R17.1). */
@@ -315,13 +507,23 @@ export async function routerSettingEntries(home: string): Promise<RouterSettingE
   };
   const { tiers, ...router } = resolveSettings(file, path);
   const fromFile = (name: string) => file.router?.[name] !== undefined;
+  const schemas = RouterSection.properties as Record<string, TSchema>;
+  const defaults = DEFAULT_SETTINGS as Readonly<Record<string, unknown>>;
   return [
     ...Object.entries(router).map(([name, value]) => ({
       key: `router.${name}`,
       value,
       source: fromFile(name) ? ("global" as const) : ("default" as const),
+      schema: { ...schemas[name] },
+      default: defaults[name],
     })),
-    { key: "tiers", value: tiers, source: file.tiers !== undefined ? "global" : "default" },
+    {
+      key: "tiers",
+      value: tiers,
+      source: file.tiers !== undefined ? "global" : "default",
+      schema: { ...ResolvedTiers },
+      default: DEFAULT_TIERS,
+    },
   ];
 }
 

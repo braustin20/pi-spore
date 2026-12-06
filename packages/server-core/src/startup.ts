@@ -53,13 +53,21 @@ export async function setupModules(
   // Read once at startup: a restart applies a change, so a running server never widens access on its own (ADR 0143).
   const hostsSetting = settings.declare({
     key: "server.allowedHosts",
-    schema: Type.Array(Type.String({ minLength: 1 })),
+    schema: Type.Array(Type.String({ minLength: 1 }), {
+      title: "Allowed hosts",
+      description:
+        "Tailnet host names, such as box.tail1234.ts.net, that pi-spore answers for through tailscale serve. Empty means only this computer can open pi-spore. Needs allowed logins too: with hosts set and no logins, the whole server refuses to start, even on this computer. A wrong value can lock you out of phone access. Applies after a restart.",
+    }),
     default: [] as string[],
     scope: "global",
   });
   const loginsSetting = settings.declare({
     key: "server.allowedLogins",
-    schema: Type.Array(Type.String({ minLength: 1 })),
+    schema: Type.Array(Type.String({ minLength: 1 }), {
+      title: "Allowed logins",
+      description:
+        "Tailscale logins, such as me@example.com, that may open pi-spore from the allowed hosts. Anyone else is refused. Required when allowed hosts is set: add a login before you restart with hosts set, or the server will not start. A wrong value can lock you out of phone access. Applies after a restart.",
+    }),
     default: [] as string[],
     scope: "global",
   });

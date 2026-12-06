@@ -2581,6 +2581,9 @@ The resolver is `createSettings` in `packages/server-core`; modules reach it as 
 - `host.settings.resolve({ projectPath?, detected? })` reads the files fresh and returns each declared key as
   `{ value, source }`. Without `projectPath` only `settings.json` counts. `detected` is a map of values a module
   found, such as the worktree copy list for a Unity project. It sits above the default and below every file.
+- Each declaration carries a `title` and a `description` on its schema, on every field of an object, and on every
+  literal of a choice, so a page can show plain help. `packages/server/src/settings-help.test.ts` fails on any that
+  lacks them.
 - Unknown keys, wrong types, a global key in a TOML file, and broken JSON or TOML are errors that name the key and
   the file: 422 `bad_settings` for `settings.json`, 422 `bad_project_config` for the TOML files. So is a model key
   (`model`, `models`, `provider`, `thinking`) anywhere in `config.toml` (R17.3). `config.local.toml` and
@@ -2605,6 +2608,12 @@ The resolver is `createSettings` in `packages/server-core`; modules reach it as 
   `runs_runs.settings` and passes it to the run workspace and every lane workspace, with source `run`. A bad one
   answers before the run line exists. Nothing changes an override later, because nothing reads project settings
   after a workspace is made.
+- Every entry the API sends (`SettingEntry`) carries `schema`, the JSON Schema of the value as the setting declares
+  it, and `default`, the built-in value (ADR 0210). The router's keys take their schema from the router's own
+  parser and `tiers` from the resolved tier list. A string that names a chat model (`provider/id`) has
+  `format: "model"`, and the router's classifier has `format: "classifier"`; both are annotations only: the pattern
+  still checks the value. `GET /api/projects/:id/config` also
+  answers `settings`, the entries of `worktree.copy` and `worktree.branch_prefix`.
 - `GET /api/workspaces/:id/settings` lists every declared key for that workspace with its source. The Settings page
   shows it under "Workspace settings" for the workspace picked there. The CLI sets an override with repeated
   `--set <key>=<value>` on `ws new` and `run start`; a value that parses as JSON is JSON, else a string.
@@ -2624,12 +2633,43 @@ The resolver is `createSettings` in `packages/server-core`; modules reach it as 
   `null` for each built-in the list leaves out, and unsets `tiers` when nothing differs (ADR 0023). The page
   sets only the router keys it lists, never a whole `router` section, and never the `actions` section.
   Idempotency keys work as for every PUT (R16.2).
+- Each settings row shows, from the entry's schema: the title (else the key) with a `HelpTip` that shows the
+  description ("No description yet" when it has none), the key below in small mono, and the value formatted for its
+  type: On or Off, a number with its exact percent for a 0-to-1 share and its unit from the key's last segment
+  (`...Minutes`, `days`, `...Bytes` as KiB or MiB), the title of a literal choice, chips for a string list, a list of
+  field titles and values for an object (one block per item for a list of objects), a sorted key and value list for a
+  record, and wrapped JSON for anything else. Long values wrap. While the row edits a list or an object, its
+  read-only value is hidden, because the editor shows the same items. A string whose whitespace would not show (empty,
+  leading or trailing, doubled, a tab or newline) shows quoted, so a stray space in an allowed login is visible. The schema helpers are in
+  `modules/projects/src/schema.ts`.
 - The Settings page (`#/settings`) gives each global row Edit and Reset; the project page does the same for
-  `worktree.copy` and `worktree.branch_prefix`. Edit opens a field in the row: text for a string, JSON for a number,
-  a `true`/`false` select for a boolean (Save sends a JSON boolean), a JSON text area for an array or object. Save sends `{ key, value }` and Reset sends
-  `{ key, unset: true }` to the PUT route above. After it works, the panel loads again from its GET route, so the
-  row shows the server's value and source. A failure shows the server's message in the row. After a save of an
-  `agents.*` or `server.*` key, the row says "Restart pi-spore to apply". A change to `server.allowedHosts` or
+  `worktree.copy` and `worktree.branch_prefix`, the `settings` of its config route. Edit opens a control in the row that fits the schema
+  (`modules/projects/src/setting-editors.tsx`): an On/Off select for a boolean, a number field with the schema's
+  bounds and the key's unit for a number (an empty field says "Enter a number" and sends nothing), a select of titles
+  for a literal choice, a text field for a string (empty saves `null` when the schema allows `null`), and for a
+  `format: "model"` string the model picker with "Custom…" to type a `provider/id`. A typed model that Pi does not list
+  gets a warning. A `format: "classifier"` string edits as text, because no route lists classifier models. The Settings page loads the list once from `GET /api/agents/models`; when that fails, it shows one
+  warning and the model fields take typed ids. Lists, objects, and records edit with forms built from the same
+  controls (`setting-editors.tsx`): a list of scalars has one row per item with Remove and Add; an object has one line
+  per field with its title and help, and an optional field has Set and Clear (Clear removes the key); a list of
+  objects has a block per item with Move up, Move down, and Remove, and Add copies the last item (or the default's
+  first); a record has a name field, the value's control, and Remove per entry, sorted by name when the editor opens.
+  A record keyed by `format: "model"` names whose value is a literal choice, as `tiers` is, shows and edits as a
+  table grouped by choice, strongest (last) first (`tiers-editor.tsx`). Each model has an origin chip from the
+  entry's `default` ("built-in", "changed", "yours") and "not available" when the model list loaded without it. The
+  editor gives each row a tier select and Remove, lists the removed built-ins with Restore, and has "Add model" with
+  the model picker and a tier. Add takes only a `provider/id` name. A model picked there but not added stops Save with
+  "Add <model>, or clear it". Save sends the whole list; the server writes `null` for each built-in it leaves out.
+  Every editor ignores changes while its save runs, so no change can miss the request.
+  Add and Remove hide at the schema's `maxItems` and `minItems`. Save says "Enter a number" for any number field that
+  is not one, and "Each name must be different" when two record entries share a name, and sends nothing. Every open
+  editor has "Edit as JSON", a JSON text area that "Use the form" leaves when its text parses to the form's shape (an object for an
+  object or record, a list for a list); a value with any part no
+  form fits opens straight in JSON. Save sends `{ key, value }` and
+  Reset sends `{ key, unset: true }` to the PUT route above. After it works, the panel loads again from its GET route,
+  so the row shows the server's value and source, and the row says "Saved". A failure, or JSON that does not parse,
+  shows in the row and keeps the editor open. After a save of an `agents.*` or `server.*` key, the row says "Saved.
+  Restart pi-spore to apply." A change to `server.allowedHosts` or
   `server.allowedLogins` asks first ("Change remote access?"), because a wrong value can lock you out. The
   "Workspace settings" panel stays read-only. Other web modules add panels between "Global settings" and
   "Workspace settings" through `SettingsPageKey` (`modules/projects/src/web-contract.ts`), sorted by `order`. The

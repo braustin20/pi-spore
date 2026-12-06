@@ -54,7 +54,15 @@ afterEach(() => {
 });
 
 const settingsBody = (setting: boolean) => ({
-  settings: [{ key: "workspaces.archiveOnMerge", value: setting, source: "global" }],
+  settings: [archiveEntry(setting)],
+});
+
+const archiveEntry = (value: unknown) => ({
+  key: "workspaces.archiveOnMerge",
+  value,
+  source: "global",
+  schema: { type: "boolean" },
+  default: false,
 });
 
 async function render(workspaces: Workspace[], settings: unknown = settingsBody(true)) {
@@ -136,7 +144,7 @@ describe("the archive-on-merge select", () => {
 
   it("names the setting when its value is not a boolean", async () => {
     const { details } = await render([workspace("w1")], {
-      settings: [{ key: "workspaces.archiveOnMerge", value: "yes", source: "global" }],
+      settings: [archiveEntry("yes")],
     });
     expect(notice(details)).toContain("Invalid workspaces.archiveOnMerge");
   });

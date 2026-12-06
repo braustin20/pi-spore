@@ -202,13 +202,23 @@ export function setupMcpListener(
   const keys = {
     enabled: host.settings.declare({
       key: "hermes.mcp.enabled",
-      schema: Type.Boolean(),
+      schema: Type.Boolean({
+        title: "Hermes listener",
+        description:
+          "Let Hermes send requests to pi-spore through a small server on your Tailscale address. It also needs the Hermes link turned on.",
+      }),
       default: false,
       scope: "global",
     }),
     port: host.settings.declare({
       key: "hermes.mcp.port",
-      schema: Type.Integer({ minimum: 1, maximum: 65_535 }),
+      schema: Type.Integer({
+        minimum: 1,
+        maximum: 65_535,
+        title: "Listener port",
+        description:
+          "Port the Hermes listener uses on your Tailscale address. The listener reopens on the new port when you change it.",
+      }),
       default: 7430,
       scope: "global",
     }),

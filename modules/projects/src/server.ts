@@ -323,7 +323,11 @@ export const projectsModule: ServerModule = {
         worktreeCopy: config.worktreeCopy,
         branchPrefix: config.branchPrefix,
       };
-      return c.json({ config: view, warnings: await config.copyWarnings() });
+      return c.json({
+        config: view,
+        warnings: await config.copyWarnings(),
+        settings: config.settings,
+      });
     });
 
     host.routes.get("/:id/lines", async (c) => {

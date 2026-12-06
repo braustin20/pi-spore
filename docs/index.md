@@ -246,6 +246,8 @@ section, update this map in the same change.
   backfill it once, and roll old rows up by day. Accepted.
 - [0209](decisions/0209-polish-turn-after-approved-reviews.md): An approved review's findings get one polish turn,
   where the worker fixes or declines each one. Accepted.
+- [0210](decisions/0210-settings-entries-carry-their-schema.md): Settings entries carry their schema, default, and
+  plain-language help, so the Settings page picks a control per setting. Accepted.
 
 ## Hermes operator docs
 

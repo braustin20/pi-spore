@@ -56,6 +56,10 @@ export const SettingEntry = Type.Object({
   key: Type.String(),
   value: Type.Unknown(),
   source: SettingSource,
+  /** The value's JSON Schema, as the setting declares it, so a page can pick a control from it. */
+  schema: Type.Record(Type.String(), Type.Unknown()),
+  /** The built-in value, before any file or detected value applies. */
+  default: Type.Unknown(),
 });
 export type SettingEntry = Static<typeof SettingEntry>;
 

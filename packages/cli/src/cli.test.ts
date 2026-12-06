@@ -670,19 +670,20 @@ describe("pi-spore restart and rebuild", () => {
   });
 });
 
+/** A settings entry as the API sends it, with the schema and default every entry carries. */
+const setting = (key: string, value: unknown, source: "global" | "default") => ({
+  key,
+  value,
+  source,
+  schema: { type: "array", items: { type: "string" } },
+  default: [],
+});
+
 const remoteSettings = (hosts: string[], logins: string[]) => () =>
   Response.json({
     settings: [
-      {
-        key: "server.allowedHosts",
-        value: hosts,
-        source: hosts.length > 0 ? "global" : "default",
-      },
-      {
-        key: "server.allowedLogins",
-        value: logins,
-        source: logins.length > 0 ? "global" : "default",
-      },
+      setting("server.allowedHosts", hosts, hosts.length > 0 ? "global" : "default"),
+      setting("server.allowedLogins", logins, logins.length > 0 ? "global" : "default"),
     ],
   });
 

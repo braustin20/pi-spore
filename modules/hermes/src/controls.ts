@@ -59,16 +59,23 @@ export function createControls(host: ServerHost, hermes: Hermes): Controls {
   const { store } = host;
   const approvalSeconds = host.settings.declare({
     key: "hermes.approvalTimeoutSeconds",
-    // Hermes's `approvals.timeout`; pi-spore cannot read Hermes's config, so it is set here to match.
-    schema: Type.Integer({ minimum: 1 }),
+    schema: Type.Integer({
+      minimum: 1,
+      title: "Approval timeout",
+      description:
+        "Seconds after pi-spore first sees an approval request that it still forwards your answer. Later answers are refused as expired. It does not change how long Hermes itself waits, so set it to match Hermes's approvals.timeout, which pi-spore cannot read.",
+    }),
     default: 300,
     scope: "global",
   });
   const clarifySeconds = host.settings.declare({
     key: "hermes.clarifyTimeoutSeconds",
-    // Hermes's `agent.clarify_timeout` (legacy `clarify.timeout`), 90 s by default in Hermes v0.23.3. Hermes sends no
-    // wait on /v1/runs, so it is set here to match.
-    schema: Type.Integer({ minimum: 1 }),
+    schema: Type.Integer({
+      minimum: 1,
+      title: "Clarify timeout",
+      description:
+        "Seconds after pi-spore first sees a clarifying question that it still forwards your answer. Later answers are refused as expired. It does not change how long Hermes itself waits, so set it to match Hermes's agent.clarify_timeout (90 by default), which pi-spore cannot read.",
+    }),
     default: 90,
     scope: "global",
   });

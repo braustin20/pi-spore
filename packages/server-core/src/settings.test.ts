@@ -110,13 +110,25 @@ describe("resolve order (R17.2)", () => {
     expect(resolved.get(days)).toEqual({ value: 30, source: "default" });
   });
 
-  it("lists every declared key with its source, sorted by key", async () => {
+  it("lists every declared key with its source, schema, and default, sorted by key", async () => {
     const { settings } = await makeSettings();
     global('{"retention":{"days":7}}');
     const resolved = await settings.resolve({ projectPath: project });
     expect(resolved.entries()).toEqual([
-      { key: "retention.days", value: 7, source: "global" },
-      { key: "worktree.branch_prefix", value: "spore", source: "default" },
+      {
+        key: "retention.days",
+        value: 7,
+        source: "global",
+        schema: { type: "integer", minimum: 0 },
+        default: 30,
+      },
+      {
+        key: "worktree.branch_prefix",
+        value: "spore",
+        source: "default",
+        schema: { type: "string", pattern: "^[a-z]+$" },
+        default: "spore",
+      },
     ]);
   });
 
