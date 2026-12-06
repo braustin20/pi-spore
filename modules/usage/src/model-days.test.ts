@@ -190,24 +190,41 @@ const rawAt = () =>
 /** A day's start, `n` days before today, plus an offset in ms. */
 const dayAt = (n: number, offset = 0) => TODAY - n * DAY_MS + offset;
 const dateOf = (n: number) => new Date(dayAt(n)).toISOString().slice(0, 10);
+/** The middle of a day, so a row on the hour before it is still the day before. */
+const NOON = 12 * 3600_000;
 
-/** Rows for the rollup test: two days, two models, two roles, local and cloud, errors, no first token. */
+/**
+ * Rows for the rollup test: two days, two models, two roles, local and cloud, errors, no first token. Each day's
+ * first row is its noon, so a test adds a row at a day's edge around it.
+ */
 function insertFixture() {
   for (const n of [3, 4]) {
     // sonnet / worker / cloud: four calls, one error, one without first token.
-    insertCall({ at: dayAt(n, 1000), decode: 40, prefill: 1000, firstTokenMs: 300, input: 100 });
-    insertCall({ at: dayAt(n, 2000), decode: 10, prefill: 3000, firstTokenMs: 100, stop: "error" });
     insertCall({
-      at: dayAt(n, 3000),
+      at: dayAt(n, NOON),
+      decode: 40,
+      prefill: 1000,
+      firstTokenMs: 300,
+      input: 100,
+    });
+    insertCall({
+      at: dayAt(n, NOON + 1000),
+      decode: 10,
+      prefill: 3000,
+      firstTokenMs: 100,
+      stop: "error",
+    });
+    insertCall({
+      at: dayAt(n, NOON + 2000),
       decode: 30,
       prefill: 2000,
       firstTokenMs: 200,
       durationMs: 500,
     });
-    insertCall({ at: dayAt(n, 4000), decode: null, prefill: null, firstTokenMs: null });
+    insertCall({ at: dayAt(n, NOON + 3000), decode: null, prefill: null, firstTokenMs: null });
     // qwen / no role / local: one call.
     insertCall({
-      at: dayAt(n, 5000),
+      at: dayAt(n, NOON + 4000),
       model: "qwen",
       provider: "lmstudio",
       role: null,
@@ -219,8 +236,8 @@ function insertFixture() {
     });
   }
   // Inside the window: stay.
-  insertCall({ at: dayAt(2, 1000) });
-  insertCall({ at: dayAt(0, 1000) });
+  insertCall({ at: dayAt(2, NOON) });
+  insertCall({ at: dayAt(0, NOON) });
 }
 
 beforeEach(() => {
@@ -240,10 +257,19 @@ describe("model call rollup", () => {
     settingsFile({ usage: { modelCalls: { keepDays: 2 } } });
     await start();
     insertFixture();
+    // Each row is a group of its own: it differs from the fixture's first row in the one key field it gives, so a
+    // group keyed on fewer fields would merge them and report one row for two sets of metrics.
+    insertCall({ at: dayAt(3, NOON - 30_000), model: "haiku" });
+    insertCall({ at: dayAt(3, NOON - 29_000), provider: "openai" });
+    insertCall({ at: dayAt(3, NOON - 28_000), role: "reviewer" });
+    insertCall({ at: dayAt(3, NOON - 27_000), local: 1 });
+    // The cutoff itself stays raw; the hour before it is the last hour of the day before.
+    insertCall({ at: dayAt(2), provider: "cutoff" });
+    insertCall({ at: dayAt(2, -3600_000), provider: "edge" });
     expect(await runPrune()).toEqual([DAY_MS]);
 
-    expect(rawAt()).toEqual([dayAt(2, 1000), dayAt(0, 1000)]);
-    // Percentiles are the nearest rank of the day's samples, and count a zero sample.
+    expect(rawAt()).toEqual([dayAt(2), dayAt(2, NOON), dayAt(0, NOON)]);
+    // Percentiles are the nearest rank of the day's samples; a group with no speed sample keeps them null.
     const common = {
       calls: 4,
       errors: 1,
@@ -278,23 +304,62 @@ describe("model call rollup", () => {
       first_token_p50: 50,
       first_token_p90: 50,
     };
-    const rows = (n: number) => [
-      {
-        day: dateOf(n),
-        provider: "anthropic",
-        model: "sonnet",
-        role: "worker",
-        local: 0,
-        ...common,
-      },
-      { day: dateOf(n), provider: "lmstudio", model: "qwen", role: "", local: 1, ...local },
-    ];
-    expect(days()).toEqual([...rows(4), ...rows(3)]);
+    // A group of one call with the default tokens: a first token, and no speed to take a percentile of.
+    const one = (day: string, over: Record<string, unknown>) => ({
+      provider: "anthropic",
+      model: "sonnet",
+      role: "worker",
+      local: 0,
+      calls: 1,
+      errors: 0,
+      input: 10,
+      cache_read: 1,
+      cache_write: 2,
+      output: 5,
+      reasoning: 0,
+      duration_ms: 1000,
+      timed_calls: 1,
+      decode_p50: null,
+      decode_p90: null,
+      prefill_p50: null,
+      prefill_p90: null,
+      first_token_p50: 100,
+      first_token_p90: 100,
+      ...over,
+      day,
+    });
+    const cloud = (n: number) => ({
+      day: dateOf(n),
+      provider: "anthropic",
+      model: "sonnet",
+      role: "worker",
+      local: 0,
+      ...common,
+    });
+    const qwen = (n: number) => ({
+      day: dateOf(n),
+      provider: "lmstudio",
+      model: "qwen",
+      role: "",
+      local: 1,
+      ...local,
+    });
+    expect(days()).toEqual([
+      cloud(4),
+      qwen(4),
+      one(dateOf(3), { model: "haiku" }),
+      one(dateOf(3), { role: "reviewer" }),
+      cloud(3),
+      one(dateOf(3), { local: 1 }),
+      one(dateOf(3), { provider: "edge" }),
+      qwen(3),
+      one(dateOf(3), { provider: "openai" }),
+    ]);
 
     const rollups = days();
     await runPrune();
     expect(days()).toEqual(rollups);
-    expect(rawAt()).toEqual([dayAt(2, 1000), dayAt(0, 1000)]);
+    expect(rawAt()).toEqual([dayAt(2), dayAt(2, NOON), dayAt(0, NOON)]);
   });
 
   it("keeps every raw row at keepDays 0, and deletes rollup rows older than modelDays.keepDays", async () => {
