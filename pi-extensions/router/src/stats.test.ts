@@ -1,5 +1,4 @@
-import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, truncateSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -70,18 +69,5 @@ describe("readRouterStats", () => {
   it("throws an error naming the path when the file does not match the schema", async () => {
     writeFileSync(routerStatsFile(home), JSON.stringify({ writtenAt: "now", models: {} }));
     await expect(readRouterStats(home)).rejects.toThrow(routerStatsFile(home));
-  });
-
-  it("throws instead of waiting when the path is a FIFO", async () => {
-    execFileSync("mkfifo", [routerStatsFile(home)]);
-    await expect(readRouterStats(home)).rejects.toThrow(
-      `${routerStatsFile(home)} is not a regular file`,
-    );
-  });
-
-  it("throws instead of reading a file over the size limit", async () => {
-    writeFileSync(routerStatsFile(home), "");
-    truncateSync(routerStatsFile(home), 2 * 1024 * 1024);
-    await expect(readRouterStats(home)).rejects.toThrow(`${routerStatsFile(home)} is larger than`);
   });
 });

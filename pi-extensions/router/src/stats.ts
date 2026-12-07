@@ -1,5 +1,4 @@
-import { constants } from "node:fs";
-import { open } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import Type, { type Static } from "typebox";
 import type { Measured } from "./records.js";
@@ -11,8 +10,6 @@ export const MIN_COLD_CALLS = 10;
 export const MAX_STATS_AGE_MS = 60 * 60_000;
 /** Clock skew allowed between the writer and the router. */
 export const MAX_STATS_SKEW_MS = 5 * 60_000;
-/** A real snapshot is a few hundred bytes. */
-export const MAX_STATS_BYTES = 1024 * 1024;
 /** A call counts as cold when it added at least this many uncached tokens. */
 export const COLD_PREFILL_MIN_TOKENS = 5000;
 /** The writer sums the calls of this long a window. */
@@ -41,18 +38,7 @@ export async function readRouterStats(home: string): Promise<RouterStats | undef
   const path = routerStatsFile(home);
   let text: string;
   try {
-    // Nonblocking, so a FIFO put in place at any moment cannot hold the router; the checks use the opened file.
-    const file = await open(path, constants.O_RDONLY | constants.O_NONBLOCK);
-    try {
-      if (!(await file.stat()).isFile()) throw new Error(`${path} is not a regular file`);
-      const buffer = Buffer.alloc(MAX_STATS_BYTES + 1);
-      const { bytesRead } = await file.read(buffer, 0, buffer.length, 0);
-      if (bytesRead > MAX_STATS_BYTES)
-        throw new Error(`${path} is larger than ${MAX_STATS_BYTES} bytes`);
-      text = buffer.toString("utf8", 0, bytesRead);
-    } finally {
-      await file.close();
-    }
+    text = await readFile(path, "utf8");
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
     throw error;
