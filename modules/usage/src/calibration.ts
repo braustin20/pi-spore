@@ -8,6 +8,7 @@ import {
 import type {
   CalibrationBar,
   CalibrationBucket,
+  CalibrationModel,
   CalibrationResponse,
   CalibrationRung,
 } from "@pi-spore/shared";
@@ -22,6 +23,8 @@ export interface Outcome {
   agentId: string;
   verdict: "approve" | "revise";
   endedAt: number;
+  reviewRounds: number;
+  fixPasses: number;
 }
 
 // Lines from before ADR 0141 lack `foundational` and `design`.
@@ -40,13 +43,15 @@ function answersOf(record: RoutingRecord): Answers | undefined {
 
 /**
  * The report of ADR 0144: how Jev's answers spread, and how local runs that followed them turned out. A local run
- * passed when its reviewer approved and its session never escalated to the cloud model.
+ * passed when its reviewer approved and its session never escalated to the cloud model. Buckets, bars, and the
+ * suggested bar count only the outcomes of `model`, the current local target; `localModels` lists every local model.
  */
 export function calibration(
   records: readonly RoutingRecord[],
   outcomes: readonly Outcome[],
   threshold: number,
   heavyThreshold: number,
+  model: string | undefined,
   skipped: number,
 ): Omit<CalibrationResponse, "explore"> {
   const decisions: Decision[] = records.flatMap((record) => {
@@ -75,12 +80,33 @@ export function calibration(
   };
 
   // A decision gets one entry per local outcome it is the newest decision for.
-  const local: { decision: Decision; passed: boolean }[] = [];
+  const allLocal: { decision: Decision; passed: boolean; outcome: Outcome }[] = [];
   for (const outcome of outcomes) {
     const newest = newestBefore(decisions, outcome);
     if (newest?.record.route !== "local") continue;
-    local.push({ decision: newest, passed: passedOf(outcome, newest.record) });
+    allLocal.push({ decision: newest, passed: passedOf(outcome, newest.record), outcome });
   }
+  const local = allLocal.filter(
+    (entry) => model !== undefined && entry.decision.record.model === model,
+  );
+
+  const perModel = new Map<string, typeof allLocal>();
+  for (const entry of allLocal) {
+    const name = entry.decision.record.model;
+    if (name === undefined) continue;
+    perModel.set(name, [...(perModel.get(name) ?? []), entry]);
+  }
+  const mean = (entries: typeof allLocal, pick: (outcome: Outcome) => number) =>
+    entries.reduce((sum, entry) => sum + pick(entry.outcome), 0) / entries.length;
+  const localModels: CalibrationModel[] = [...perModel]
+    .map(([name, entries]) => ({
+      model: name,
+      outcomes: entries.length,
+      passed: entries.filter((entry) => entry.passed).length,
+      reviewRounds: mean(entries, (outcome) => outcome.reviewRounds),
+      fixPasses: mean(entries, (outcome) => outcome.fixPasses),
+    }))
+    .sort((a, b) => b.outcomes - a.outcomes || a.model.localeCompare(b.model));
 
   // Rung decisions need no Jev answers: an error sends the task to rung 3 without any.
   const rungDecisions = records.flatMap((record) =>
@@ -161,10 +187,12 @@ export function calibration(
     heavyThreshold,
     minSample: MIN_SAMPLE,
     decisions: decisions.length,
+    ...(model ? { model } : {}),
     outcomes: local.length,
     buckets,
     bars,
     rungs,
+    localModels,
     ...(suggested ? { suggestedBar: suggested.bar } : {}),
     skipped,
   };

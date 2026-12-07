@@ -1403,7 +1403,11 @@ See [ADR 0022](decisions/0022-usage-tracking.md).
     explicit, and straightforward answers reach it and its visual, design, and foundational answers reach
     `heavyThreshold` (ADR 0141). A share under 20 local outcomes has `enough: false`. `suggestedBar` is the lowest bar
     with 20 local outcomes and 90% passed. It is only a suggestion. `rungs` counts decisions, outcomes, and passes per
-    rung and place (`local` or the plan), for every decision with a rung. It also returns `explore`.
+    rung and place (`local` or the plan), for every decision with a rung. It also returns `explore`. The buckets,
+    bars, `outcomes`, and `suggestedBar` count only the local outcomes whose decision names `model`, the first local
+    target in the settings (ADR 0213); with no local target they count none. The report names that `model`, and
+    `localModels` has one row per local model with outcomes (outcomes, passed, mean review rounds and fix passes from
+    `usage_outcomes`), most outcomes first. The router does not read them.
   - `PATCH /api/usage/router` with `{ threshold?: number, explore?: 0 }`: sets `router.threshold` or removes
     `router.explore` in `settings.json` (ADR 0144). Every other key stays. The router's own parser checks the new
     file before the write; a bad file answers 422 `bad_settings` and is not changed. The write goes to a temp file,
@@ -1421,7 +1425,8 @@ See [ADR 0022](decisions/0022-usage-tracking.md).
   with their rung, plan, model, thinking level, and reasons (both tables show 10 rows a page, with Previous and
   Next when there are more; the browser pages the rows it already has, and the "by role" view sums all rows
   before it pages); and the routing calibration (the bars table with "now"
-  and "suggested" chips, the per-rung table, and the buckets). Under the report, "Apply suggested bar" shows when
+  and "suggested" chips, the per-rung table, the local models table, and the buckets; it says which model the pass
+  shares count). Under the report, "Apply suggested bar" shows when
   the suggested bar differs from the bar now, and "Turn off explore" shows when `explore` is above 0. Each opens a
   confirm dialog (ADR 0029) and sends the request only on yes. It loads on open and on Refresh.
 - The page's "Model performance" section (`performance-panel.tsx`) reads only `GET usage/models` and its trend
@@ -1434,7 +1439,7 @@ See [ADR 0022](decisions/0022-usage-tracking.md).
   the headline is the latest bucket's value, `–` when unknown. While a request runs, the panel shows "Loading…",
   never figures read under other filters or before a refresh. The compare table puts two picked models side by
   side; picking the other column's model swaps the columns.
-- CLI: `pi-spore usage calibration [--json]` prints the same report.
+- CLI: `pi-spore usage calibration [--json]` prints the same report, with the model line and the local models table.
 
 ## 11b. Home and questions (attention module)
 

@@ -1697,6 +1697,17 @@ async function usageCommand(api: Api, deps: CliDeps, args: string[], json: boole
       `${String(rung.rung).padEnd(5)}${rung.place.padEnd(12)}${String(rung.decisions).padEnd(11)}${passed}`,
     );
   }
+  if (report.model) deps.out(`Pass shares count ${report.model}`);
+  if (report.localModels.length > 0) {
+    deps.out(
+      `${"local model".padEnd(48)}${"outcomes".padEnd(10)}${"passed".padEnd(8)}${"rounds".padEnd(8)}fix passes`,
+    );
+    for (const row of report.localModels) {
+      deps.out(
+        `${row.model.padEnd(48)}${String(row.outcomes).padEnd(10)}${String(row.passed).padEnd(8)}${row.reviewRounds.toFixed(1).padEnd(8)}${row.fixPasses.toFixed(1)}`,
+      );
+    }
+  }
   for (const [question, buckets] of Object.entries(report.buckets)) {
     deps.out(question);
     for (const bucket of buckets) {

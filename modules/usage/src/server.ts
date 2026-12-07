@@ -136,6 +136,8 @@ interface OutcomeRow {
   agent_id: string;
   verdict: Outcome["verdict"];
   ended_at: number;
+  review_rounds: number;
+  fix_passes: number;
 }
 
 /**
@@ -501,15 +503,28 @@ export function createUsageModule(options: UsageModuleOptions = {}): ServerModul
       });
 
       host.routes.get("/calibration", async (c) => {
-        const { threshold, heavyThreshold, explore } = await settings();
+        const { threshold, heavyThreshold, explore, localTargets } = await settings();
         const { records, skipped } = await readRecords(host.home.root, Number.POSITIVE_INFINITY);
         const outcomes = host.store
           .all<OutcomeRow>(
-            "SELECT agent_id, verdict, ended_at FROM usage_outcomes WHERE verdict IS NOT NULL",
+            "SELECT agent_id, verdict, ended_at, review_rounds, fix_passes FROM usage_outcomes WHERE verdict IS NOT NULL",
           )
-          .map((row) => ({ agentId: row.agent_id, verdict: row.verdict, endedAt: row.ended_at }));
+          .map((row) => ({
+            agentId: row.agent_id,
+            verdict: row.verdict,
+            endedAt: row.ended_at,
+            reviewRounds: row.review_rounds,
+            fixPasses: row.fix_passes,
+          }));
         const body: CalibrationResponse = {
-          ...calibration(records, outcomes, threshold, heavyThreshold, skipped),
+          ...calibration(
+            records,
+            outcomes,
+            threshold,
+            heavyThreshold,
+            localTargets[0]?.model,
+            skipped,
+          ),
           explore,
         };
         return c.json(body);

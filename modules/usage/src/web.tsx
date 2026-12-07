@@ -2,6 +2,7 @@ import { AgentsWebKey } from "@pi-spore/mod-agents/web";
 import { useApi, type WebModule } from "@pi-spore/module-api";
 import {
   type CalibrationBar,
+  type CalibrationModel,
   CalibrationResponse,
   type CalibrationRung,
   parse,
@@ -108,6 +109,18 @@ function RungRow({ row, minSample }: { row: CalibrationRung; minSample: number }
   );
 }
 
+function ModelRow({ row }: { row: CalibrationModel }) {
+  return (
+    <tr>
+      <TableCell className="font-mono text-xs">{row.model}</TableCell>
+      <TableCell>{row.outcomes}</TableCell>
+      <TableCell>{row.passed}</TableCell>
+      <TableCell>{row.reviewRounds.toFixed(1)}</TableCell>
+      <TableCell>{row.fixPasses.toFixed(1)}</TableCell>
+    </tr>
+  );
+}
+
 function CalibrationPanel({
   calibration,
   reload,
@@ -149,8 +162,8 @@ function CalibrationPanel({
         <div className="flex flex-col gap-3">
           <p className="m-0 text-sm">
             {calibration.decisions} decisions with Jev answers, {calibration.outcomes} local
-            outcomes. Bar now: {threshold}, heavy bar now: {calibration.heavyThreshold}. Explore
-            now: {explore}.{" "}
+            outcomes. {calibration.model ? `Pass shares count ${calibration.model}. ` : ""}Bar now:{" "}
+            {threshold}, heavy bar now: {calibration.heavyThreshold}. Explore now: {explore}.{" "}
             {suggestedBar === undefined
               ? `No suggested bar: no bar has ${calibration.minSample} local outcomes with 90% passed.`
               : `Suggested bar: ${suggestedBar}. pi-spore never changes the bar by itself.`}
@@ -189,6 +202,24 @@ function CalibrationPanel({
               ))}
             </tbody>
           </Table>
+          {calibration.localModels.length > 0 && (
+            <Table>
+              <thead>
+                <tr>
+                  <TableHead>Local model</TableHead>
+                  <TableHead>Outcomes</TableHead>
+                  <TableHead>Passed</TableHead>
+                  <TableHead>Mean rounds</TableHead>
+                  <TableHead>Mean fix passes</TableHead>
+                </tr>
+              </thead>
+              <tbody>
+                {calibration.localModels.map((row) => (
+                  <ModelRow key={row.model} row={row} />
+                ))}
+              </tbody>
+            </Table>
+          )}
           <Table>
             <thead>
               <tr>

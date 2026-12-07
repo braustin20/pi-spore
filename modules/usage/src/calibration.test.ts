@@ -48,6 +48,8 @@ async function start(records: object[]): Promise<void> {
   );
 }
 
+const TARGET = "strata/qwen3.8-flash-next-unsloth-ud-iq2_xs";
+
 const decision = (
   agentId: string,
   route: "local" | "cloud",
@@ -61,6 +63,7 @@ const decision = (
   reasons: [],
   agentId,
   sessionId: `session-${agentId}`,
+  model: route === "local" ? TARGET : "anthropic/claude-sonnet-5-5",
   jev,
   ...extra,
 });
@@ -72,8 +75,18 @@ const escalation = (agentId: string) => ({
   agentId,
   sessionId: `session-${agentId}`,
 });
-const finish = (agentId: string, verdict: "approve" | "revise", endedAt = 2000): void =>
-  end({ id: `run-${agentId}`, agentId, endedAt, turns: [{ kind: "review", verdict }] });
+const finish = (
+  agentId: string,
+  verdict: "approve" | "revise",
+  endedAt = 2000,
+  extraTurns: { kind: "review" | "fix" }[] = [],
+): void =>
+  end({
+    id: `run-${agentId}`,
+    agentId,
+    endedAt,
+    turns: [{ kind: "review", verdict }, ...extraTurns],
+  });
 
 async function report(): Promise<CalibrationResponse> {
   const response = await (server as TestServer).request("GET", "/api/usage/calibration");
@@ -276,6 +289,49 @@ describe("GET /api/usage/calibration", () => {
       passed: 2,
     });
     expect(body.bars[8]).toMatchObject({ wouldGoLocal: 0, localOutcomes: 0 });
+  });
+
+  describe("local models", () => {
+    const other = "strata/old-model";
+
+    it("counts only the outcomes of the first local target, and names it", async () => {
+      const good = ids("G", 20);
+      const old = ids("O", 5);
+      await start([
+        ...good.map((id) => decision(id, "local", all(0.8))),
+        ...old.map((id) => decision(id, "local", all(0.8), 1000, { model: other })),
+      ]);
+      for (const id of good) finish(id, "approve");
+      for (const id of old) finish(id, "revise");
+      const body = await report();
+      expect(body).toMatchObject({ model: TARGET, decisions: 25, outcomes: 20, suggestedBar: 0.1 });
+      expect(body.bars[0]).toMatchObject({
+        wouldGoLocal: 25,
+        localOutcomes: 20,
+        passed: 20,
+        enough: true,
+      });
+      expect(body.buckets.bounded[8]).toMatchObject({ answers: 25, localOutcomes: 20, passed: 20 });
+    });
+
+    it("lists one row per local model with its passes and mean rounds and fix passes", async () => {
+      await start([
+        decision("a", "local", all(0.8)),
+        decision("b", "local", all(0.8)),
+        decision("c", "local", all(0.8), 1000, { model: other }),
+        decision("d", "cloud", all(0.8)),
+        escalation("b"),
+      ]);
+      finish("a", "approve", 2000, [{ kind: "review" }, { kind: "fix" }]);
+      finish("b", "approve");
+      finish("c", "revise");
+      finish("d", "approve");
+      const { localModels } = await report();
+      expect(localModels).toEqual([
+        { model: TARGET, outcomes: 2, passed: 1, reviewRounds: 1.5, fixPasses: 0.5 },
+        { model: other, outcomes: 1, passed: 0, reviewRounds: 1, fixPasses: 0 },
+      ]);
+    });
   });
 
   describe("rungs", () => {

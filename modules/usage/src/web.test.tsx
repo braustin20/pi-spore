@@ -26,6 +26,7 @@ const calibrationBody = (over: Partial<CalibrationResponse>): CalibrationRespons
   },
   bars: [],
   rungs: [],
+  localModels: [],
   skipped: 0,
   ...over,
 });
