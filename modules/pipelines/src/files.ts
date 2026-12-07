@@ -86,10 +86,25 @@ gates = ["check", "test"]
 fail_first = "artifact"
 `;
 
+/** Used when no user or project file has the id `cut`: the worker of a passed run makes leftover cuts, then the gates. */
+export const BUILT_IN_CUT = `id = "cut"
+
+[[stage]]
+name = "cut"
+role = "worker"
+worker = "reuse"
+
+[[stage]]
+name = "gates"
+gates = ["check", "test"]
+fail_first = "artifact"
+`;
+
 const BUILT_INS = [
   { id: "default", text: BUILT_IN_DEFAULT },
   { id: "light", text: BUILT_IN_LIGHT },
   { id: "revise", text: BUILT_IN_REVISE },
+  { id: "cut", text: BUILT_IN_CUT },
 ];
 
 /** A pipeline file that passed every check. */

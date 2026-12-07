@@ -154,6 +154,8 @@ const MIGRATIONS = [
   "ALTER TABLE pipelines_runs ADD COLUMN bug_fix INTEGER NOT NULL DEFAULT 0",
   // The polish turn's report was refused once for a missing response, so its next report is taken as it is.
   "ALTER TABLE pipelines_turns ADD COLUMN responses_reminded INTEGER NOT NULL DEFAULT 0",
+  // A cut run's cuts, a JSON string array: its task turn answers each one in `responses`.
+  "ALTER TABLE pipelines_runs ADD COLUMN cuts TEXT",
 ];
 
 /** The approval kind filed when a review stage uses its last round on a REVISE (R6.4). */
@@ -203,6 +205,7 @@ interface RunRow {
   gate_runs: string;
   paused_at: number | null;
   bug_fix: number;
+  cuts: string | null;
   created_at: number;
   ended_at: number | null;
 }
@@ -383,6 +386,7 @@ const runToView = (
   ...(blocked === undefined ? {} : { blocked }),
   ...(row.paused_at !== null && row.state === "running" ? { paused: true as const } : {}),
   ...(row.bug_fix === 1 ? { bugFix: true as const } : {}),
+  ...(row.cuts === null ? {} : { cuts: JSON.parse(row.cuts) as string[] }),
   tests: JSON.parse(row.tests) as TestProof[],
   turns: turns.map((turn) =>
     turn.report === null && turn.error === null
@@ -578,6 +582,22 @@ const polishPrompt = (findings: readonly PolishFinding[], turnId: string, gated:
     "",
     `Fix the ones worth it. Decline the rest with one line each. Keep the change small; do not start new work. No review follows this turn.${gated ? " The gates run once more after it." : ""}`,
     `When you are done, commit, then call report with turn ${turnId}, a short summary, tests: one entry for each test you added in this turn, and responses: one entry per finding number, status fixed or declined, and a one-line reason for each decline.`,
+    "Your turn ends only with that report.",
+  ].join("\n");
+
+const numbered = (cuts: readonly string[]) => cuts.map((cut, index) => `${index + 1}. ${cut}`);
+
+/** The task prompt of a cut run: the leftover cuts of the passed run this worker made. */
+const cutPrompt = (cuts: readonly string[], turnId: string) =>
+  [
+    "Your passed change has leftover cuts.",
+    "",
+    `Turn: ${turnId}`,
+    "",
+    ...numbered(cuts),
+    "",
+    "Make only these cuts. No new code. No review follows; the gates run after it.",
+    `Commit, then call report with turn ${turnId}, a short summary, and responses: one entry per cut number, status fixed (done) or declined, with a one-line reason for each decline.`,
     "Your turn ends only with that report.",
   ].join("\n");
 
@@ -1021,6 +1041,24 @@ export const pipelinesModule: ServerModule = {
         }
       }
       if (reviews.length > 0) lines.push("Reviews:", ...reviews);
+      if (ended.cuts) {
+        const task = ended.turns.findLast(
+          (turn) => turn.kind === "task" && !turn.error && turn.report !== undefined,
+        );
+        lines.push(
+          "Cuts:",
+          ...numbered(ended.cuts).map((cut, index) => {
+            const response = task?.report?.responses?.find((r) => r.finding === index + 1);
+            const answer =
+              response === undefined
+                ? "No response"
+                : response.status === "fixed"
+                  ? "Done"
+                  : `Declined: ${response.reason}`;
+            return `- ${cut}. ${answer}`;
+          }),
+        );
+      }
       if (ended.state === "passed") lines.push("Read the diff before the next slice.");
       return lines.join("\n");
     };
@@ -1305,15 +1343,17 @@ export const pipelinesModule: ServerModule = {
         agents.deliver(
           agentId,
           note +
-            taskPrompt(
-              stage,
-              run.pipeline_id,
-              turnId,
-              briefPath,
-              run.brief,
-              reused,
-              run.bug_fix === 1,
-            ),
+            (run.cuts === null
+              ? taskPrompt(
+                  stage,
+                  run.pipeline_id,
+                  turnId,
+                  briefPath,
+                  run.brief,
+                  reused,
+                  run.bug_fix === 1,
+                )
+              : cutPrompt(JSON.parse(run.cuts) as string[], turnId)),
         );
       };
       const giveFresh = (model: string | undefined): StepOutcome<StageCheckpoint> => ({
@@ -1485,25 +1525,24 @@ export const pipelinesModule: ServerModule = {
     };
 
     /**
-     * The findings a worker turn answers in `responses`, numbered by their place in the list: a polish turn's, or a
-     * last fix's (no later review round). `undefined` for any other turn.
+     * How many findings a worker turn answers in `responses`, each by its 1-based number: a polish turn's, a last
+     * fix's (no later review round), or a cut run's task turn's cuts. `undefined` for any other turn.
      */
-    const answerableFindings = (run: RunRow, turn: TurnRow): PolishFinding[] | undefined => {
+    const answerableCount = (run: RunRow, turn: TurnRow): number | undefined => {
+      if (turn.kind === "task")
+        return run.cuts === null ? undefined : (JSON.parse(run.cuts) as string[]).length;
       const group = groupOf(run, turn.stage_index);
-      if (turn.kind === "polish") return polishFindings(run, group);
+      if (turn.kind === "polish") return polishFindings(run, group).length;
       if (!isLastFix(run, turn)) return undefined;
       const turns = groupTurns(run, group);
       // A fix row from before parallel groups names its one member in `stage`.
       const names = turn.fix_for === null ? [turn.stage] : (JSON.parse(turn.fix_for) as string[]);
       return group
         .filter((index) => names.includes(stageOf(run, index).name))
-        .flatMap((index) => {
+        .reduce((count, index) => {
           const review = liveTurn(turns, "review", turn.round, index);
-          return (review?.report ? (reportOf(review).findings ?? []) : []).map((finding) => ({
-            stage: stageOf(run, index).name,
-            finding,
-          }));
-        });
+          return count + (review?.report ? (reportOf(review).findings?.length ?? 0) : 0);
+        }, 0);
     };
 
     /** Starts the worker's polish turn in the group's review round. `fresh` as in `startFix`. */
@@ -2423,22 +2462,21 @@ export const pipelinesModule: ServerModule = {
     host.jobs.define(STAGE_JOB, steps);
 
     /**
-     * Refuses with 400 responses on a turn that is not a polish or a last fix, a number with no finding, a number given
-     * twice, and a decline without a reason. Returns the turn's finding count.
+     * Refuses with 400 responses on a turn that is not a polish, a last fix, or a cut run's task, a number with no
+     * finding, a number given twice, and a decline without a reason. Returns the turn's finding count.
      */
     const checkResponses = (
       run: RunRow,
       turn: TurnRow,
       responses: readonly PolishResponse[],
     ): number => {
-      const findings = answerableFindings(run, turn);
-      if (findings === undefined)
+      const count = answerableCount(run, turn);
+      if (count === undefined)
         throw new ApiError(
           400,
           "bad_report",
-          "Only the report of a polish turn or the last fix has responses",
+          "Only the report of a polish turn, the last fix, or a cut run's task has responses",
         );
-      const count = findings.length;
       const unknown = responses.find((response) => response.finding > count);
       if (unknown)
         throw new ApiError(
@@ -2486,14 +2524,14 @@ export const pipelinesModule: ServerModule = {
           );
         }
       }
-      // A polish or last-fix report that leaves a finding out is told once, by number; its next report is taken as it
-      // is. The reminder is for a turn that takes responses; `checkResponses` refuses the others.
+      // A polish, last-fix, or cut report that leaves a finding out is told once, by number; its next report is taken
+      // as it is. The reminder is for a turn that takes responses; `checkResponses` refuses the others.
       if (
-        (open?.kind === "polish" || open?.kind === "fix") &&
+        open?.role === "worker" &&
         open.agent_id === caller.agentId &&
         open.report === null &&
         open.responses_reminded === 0 &&
-        answerableFindings(requireRun(open.run_id), open) !== undefined
+        answerableCount(requireRun(open.run_id), open) !== undefined
       ) {
         const run = requireRun(open.run_id);
         // A bad report must not spend the reminder, so it is refused first.
@@ -2852,9 +2890,9 @@ export const pipelinesModule: ServerModule = {
         const id = host.newId();
         host.store.run(
           `INSERT INTO pipelines_runs (id, workspace_id, pipeline_id, source, path, hash, stages, brief,
-             asking_agent_id, worker_model, previous_run_id, fix_base, name, bug_fix, state, stage_index, tests,
-             created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', 0, ?, ?)`,
+             asking_agent_id, worker_model, previous_run_id, fix_base, name, bug_fix, cuts, state, stage_index,
+             tests, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', 0, ?, ?)`,
           id,
           workspace.id,
           entry.id,
@@ -2869,6 +2907,7 @@ export const pipelinesModule: ServerModule = {
           fixBase,
           request.name ?? null,
           request.bugFix ? 1 : 0,
+          request.cuts === undefined ? null : JSON.stringify(request.cuts),
           seedTests,
           host.now(),
         );
@@ -2877,6 +2916,63 @@ export const pipelinesModule: ServerModule = {
       });
       publish(workspace.id);
       return viewOf(requireRun(runId));
+    };
+
+    const cut = async (
+      runId: string,
+      cuts: string[],
+      askingAgentId: string,
+    ): Promise<PipelineRun> => {
+      const instead = "Start a new pipeline run with a brief.";
+      const run = requireRun(runId);
+      if (run.state !== "passed")
+        throw new ApiError(
+          409,
+          "run_not_passed",
+          `Pipeline run ${run.id} is ${run.state}; only a passed run takes cuts. ${instead}`,
+        );
+      const later = host.store.get(
+        "SELECT 1 FROM pipelines_runs WHERE workspace_id = ? AND (created_at > ? OR (created_at = ? AND id > ?))",
+        run.workspace_id,
+        run.created_at,
+        run.created_at,
+        run.id,
+      );
+      if (later)
+        throw new ApiError(
+          409,
+          "run_not_newest",
+          `A later run of the workspace started after pipeline run ${run.id}. ${instead}`,
+        );
+      const worker = run.worker_agent_id;
+      if (worker === null || (unlessGone(() => agents.isClosed(worker)) ?? true))
+        throw new ApiError(
+          409,
+          "worker_gone",
+          `The worker agent of pipeline run ${run.id} is gone. ${instead}`,
+        );
+      let cutRuns = 0;
+      let link: RunRow | undefined = run;
+      while (link && link.cuts !== null) {
+        cutRuns += 1;
+        link = link.previous_run_id === null ? undefined : loadRun(link.previous_run_id);
+      }
+      if (cutRuns >= 2)
+        throw new ApiError(
+          409,
+          "cut_limit",
+          `Pipeline run ${run.id} is the second cut run in a row; there is no third. ${instead}`,
+        );
+      return start(run.workspace_id, {
+        pipeline: "cut",
+        brief: numbered(cuts).join("\n"),
+        name: run.name === null ? "Cuts" : `Cuts: ${run.name}`,
+        ...(run.bug_fix === 1 ? { bugFix: true } : {}),
+        askingAgentId,
+        previousRunId: run.id,
+        testsFrom: run.id,
+        cuts,
+      });
     };
 
     const stop = (runId: string, message: string) => {
@@ -2901,6 +2997,7 @@ export const pipelinesModule: ServerModule = {
       askStage,
       answerStage,
       start,
+      cut,
       requireModel,
       get: (runId) => viewOf(requireRun(runId)),
       runsOf,

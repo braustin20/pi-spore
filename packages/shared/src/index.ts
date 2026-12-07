@@ -195,6 +195,7 @@ export {
 export {
   AnswerStageRequest,
   AskStageRequest,
+  BridgeCutRunRequest,
   BridgeStartPipelineRequest,
   GATE_LOG_HEADING,
   PIPELINE_ID_PATTERN,

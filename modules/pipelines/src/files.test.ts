@@ -71,6 +71,7 @@ describe("pipeline files", () => {
     const entries = await loadPipelines(userDir, projectDir);
 
     expect(entries.map((entry) => [entry.id, entry.source])).toEqual([
+      ["cut", "built-in"],
       ["default", "built-in"],
       ["light", "built-in"],
       ["other", "user"],

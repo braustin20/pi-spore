@@ -58,6 +58,7 @@ export function fakePipelines(): {
   const runsOfCalls: string[] = [];
   const implementation: Pipelines = {
     start: THROWS,
+    cut: THROWS,
     requireModel: THROWS,
     report: THROWS,
     askStage: THROWS,

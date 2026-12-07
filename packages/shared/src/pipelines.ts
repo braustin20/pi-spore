@@ -102,6 +102,15 @@ export const BridgeStartPipelineRequest = Type.Object(
 );
 export type BridgeStartPipelineRequest = Static<typeof BridgeStartPipelineRequest>;
 
+/** The leftover cuts of a passed run, for its worker: one removal or simplification each. */
+export const BridgeCutRunRequest = Type.Object(
+  {
+    cuts: Type.Array(Type.String({ minLength: 1, maxLength: 500 }), { minItems: 1, maxItems: 20 }),
+  },
+  { additionalProperties: false },
+);
+export type BridgeCutRunRequest = Static<typeof BridgeCutRunRequest>;
+
 const Finding = Type.Object(
   {
     severity: Type.Union([
@@ -311,6 +320,8 @@ export const PipelineRun = Type.Object({
   paused: Type.Optional(Type.Literal(true)),
   /** The run fixes an observed bug, so its regression tests need fail-first proofs (ADR 0206). Set only when true. */
   bugFix: Type.Optional(Type.Literal(true)),
+  /** The cuts a cut run sends to the worker of the passed run it follows. Set only on a cut run. */
+  cuts: Type.Optional(Type.Array(Type.String())),
   /** Every test a worker reported, with its proof path when it has one. */
   tests: Type.Array(TestProof),
   turns: Type.Array(PipelineTurn),

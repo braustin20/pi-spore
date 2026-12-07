@@ -238,6 +238,9 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     assistant message one by one, in order, so an `artifacts_write` of the brief earlier in the same message is done
     first. The rules also say to call them in the next step after the write's result, in the same turn, and never
     to end a turn to wait for the user without `request_human_input`.
+  - `cut_run` `{ run, cuts }`, in the same chats as `start_pipeline`, sends leftover cuts of a passed run to that
+    run's worker, then the gates (section 15). The rules say to send leftover cuts with it, and to start a new run
+    only for new work or when it refuses.
   - Stage questions (ADR 0179). A stage agent outside a lane gets `ask_orchestrator` `{ question }` in place of
     `request_human_input`. It posts `POST /api/bridge/stage-questions` with the tool call id as receipt and ends the
     turn with `terminate: true`. The orchestrator chat (the chats that get `start_pipeline`) gets `answer_stage`
@@ -689,6 +692,23 @@ gates = ["check", "test"]
 fail_first = "artifact"
 ```
 
+A built-in `cut` is used the same way when no file has id `cut`. `Pipelines.cut` starts it for `cut_run` (see
+"Cut run" below):
+
+```toml
+id = "cut"
+
+[[stage]]
+name = "cut"
+role = "worker"
+worker = "reuse"          # the passed run's worker makes the cuts; no review
+
+[[stage]]
+name = "gates"
+gates = ["check", "test"]
+fail_first = "artifact"
+```
+
 - Checks: unknown keys, keys of the other stage kind, and bad values are 422 `bad_pipeline` naming the file. The
   first stage, and only it, is the `worker` stage. A stage sets `model` (`provider/id`) or `tier`, or neither (the
   role default). Only `tier = "route"` is built; other tiers are an error that says so. `model` is refused in
@@ -727,6 +747,18 @@ fail_first = "artifact"
   previous run's last review, and are told to check that the brief's asks are met and nothing broke, with the same
   REVISE rule as round 2. Runs never stop their agents, and a delivery starts a stopped one. `PipelinesKey.get`
   returns a run's view, with `workerAgentId`.
+- **Cut run.** `PipelinesKey.cut(runId, cuts, askingAgentId)` sends leftover cuts of a passed run to that run's
+  worker agent. The passed run never changes. It refuses, in this order: 404 `run_not_found`; 409 `run_not_passed`;
+  409 `run_not_newest` when a later run of the workspace started; 409 `worker_gone` when the run has no worker
+  agent, or retention deleted it, or it was closed; 409 `cut_limit` when the run is itself the second cut run in a
+  row (counted along `previous_run_id` while each run has cuts). Each message says to start a new pipeline run with a
+  brief instead. Then it calls `start` with the built-in `cut` pipeline, `previousRunId` and `testsFrom` the passed
+  run, its `bugFix`, the name `Cuts: <name>` (or `Cuts`), the numbered cuts as the brief, and `cuts` (column `cuts`,
+  JSON; view `cuts`, set only on a cut run). `start`'s own refusals still apply. The task turn of a run with cuts
+  gets the cut prompt instead of the brief: the numbered cuts, "Make only these cuts. No new code.", and the gates
+  that follow. Its report answers each cut number in `responses` (`fixed` or `declined` with a reason), checked as a
+  polish turn's, with the same one 409 `missing_responses`. A red gate fails the cut run. Its end message adds
+  `Cuts:`, one line per cut ending `. Done`, `. Declined: <reason>`, or `. No response`.
 - **Stage jobs.** Each group is a `pipelines.stage` job keyed by the workspace; a stage alone is a group of one. The
   job's `stageIndex`, and the run's `stage_index` while it runs, is the group's first stage. Steps: `advance` (start
   the next turns), `await` (wait for every open turn of the group and run its gates), `decide` (apply the
@@ -813,7 +845,7 @@ fail_first = "artifact"
   results), and the worktree now from the provider's `changes` (uncommitted files, then files committed since the
   base, 30 each). The new turn row has `attempts` one more than the failed one, so the row and the note say the same
   N. A failed task of a `worker = "reuse"` stage also goes to a fresh worker, whose prompt is the normal "Implement
-  the brief" one; the local-implementer question is not asked again. Reviewers get no note. A restart or
+  the brief" one (the cut prompt on a cut run); the local-implementer question is not asked again. Reviewers get no note. A restart or
   another wake does not mark the turn, so it only blocks again. Retry also works while such a wake runs the blocked step
   again: it marks the turn and wakes the job, so the step runs once more after it settles. Failed turns do not count as
   rounds.
@@ -849,9 +881,9 @@ fail_first = "artifact"
   column holds it. Every fix prompt numbers its findings across stages, and a last fix with findings asks the worker
   to fix each finding inside the brief's scope and to decline one the brief puts out of scope, or that is wrong, with
   one line; a red gate is always fixed. Its numbered findings are, for each member in `fix_for` in stage order, every
-  finding of that member's live review of the turn's round. `answerableFindings` gives them, as it gives a polish
-  turn's, and `checkResponses` validates both the same way: `responses` on any other turn (a fix that is not last, a
-  task, a review) is 400 `bad_report`, and the first last-fix report that leaves a number out gets the one 409
+  finding of that member's live review of the turn's round. `answerableCount` counts them, as it counts a polish
+  turn's and a cut run's cuts, and `checkResponses` validates all three the same way: `responses` on any other turn
+  (a fix that is not last, a task of a run without cuts, a review) is 400 `bad_report`, and the first last-fix report that leaves a number out gets the one 409
   `missing_responses`. Any severity may be declined. The gates still run once more after it, and a red one still
   fails the run.
 - **Polish turn** (ADR 0209). When `decide` finds no REVISE and no red gate in the group's round, and every
@@ -3082,6 +3114,12 @@ row and is tried again on the next sweep. Each kind of data deleted gets one log
 - CLI for approvals: `pi-spore approvals list [--all]`, `pi-spore approvals approve <id>`, `pi-spore approvals
   decline <id> [--note text]`.
 - `POST /api/bridge/reports` takes a stage agent's `report` (section 8), read-only callers included.
+- `POST /api/bridge/pipelines/:id/cut` `{ cuts }` (1 to 20 cuts, each 1 to 500 characters) sends leftover cuts of a
+  passed run to its worker through `PipelinesKey.cut` (section 8, "Cut run") and answers 201 `{ run }`. It refuses a
+  read-only chat (403 `read_only_chat`), a run of another workspace (404 `run_not_found`), and a run another chat
+  started (403 `not_your_run`). The orchestrator chat's tool `cut_run` `{ run, cuts }` posts it with the tool call
+  id as receipt, `executionMode: "sequential"`, and ends the turn with `terminate: true`; the cut run's end arrives
+  as a message.
 - `POST /api/bridge/workspace/pr` `{ title, body }` files a `workspace-pr` approval through the requester github-pr
   sets (section 11e); without one it is 422 `not_supported`.
 - `POST /api/bridge/hermes/asks` `{ kind, text, title? }` and `POST /api/bridge/hermes/asks/:id/cancel` answer

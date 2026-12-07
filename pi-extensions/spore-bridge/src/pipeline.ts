@@ -107,6 +107,51 @@ export function registerPipelineTools(pi: ExtensionAPI, client: BridgeClient, en
   });
 
   pi.registerTool({
+    name: "cut_run",
+    label: "Cut run",
+    description:
+      "Send the leftover cuts of a pipeline run you started that passed to that run's worker agent. It makes only " +
+      "those cuts, with no review, then the gates run. The end comes back to this chat as a message.",
+    promptSnippet: "Send leftover cuts of a passed run to its worker",
+    executionMode: "sequential",
+    promptGuidelines: [
+      "Use cut_run for leftover cuts after a run passed: only removals or simplifications, no new behavior. If it refuses, start a new run.",
+    ],
+    parameters: Type.Object({
+      run: Type.String({ minLength: 1, description: "The passed pipeline run's id" }),
+      cuts: Type.Array(
+        Type.String({
+          minLength: 1,
+          maxLength: 500,
+          description: "One cut: the file, what to remove or simplify, and why",
+        }),
+        { minItems: 1, maxItems: 20 },
+      ),
+    }),
+    async execute(toolCallId, params, signal) {
+      const { run } = await client.call(
+        PipelineRunAnswer,
+        `pipelines/${encodeURIComponent(params.run)}/cut`,
+        {
+          body: { cuts: params.cuts },
+          receipt: toolCallId,
+          ...(signal ? { signal } : {}),
+        },
+      );
+      return {
+        content: [
+          {
+            type: "text" as const,
+            text: `Cut run ${run.id} (${run.pipelineId}) started; it is ${run.state}. Stop now. Its end arrives as a new message; do not poll.`,
+          },
+        ],
+        details: { runId: run.id },
+        terminate: true,
+      };
+    },
+  });
+
+  pi.registerTool({
     name: "answer_stage",
     label: "Answer stage",
     description:

@@ -18,6 +18,7 @@ import {
   type BridgeArtifactFile,
   type BridgeArtifactList,
   type BridgeCardList,
+  BridgeCutRunRequest,
   type BridgeRunLog,
   BridgeStartCardRequest,
   BridgeStartPipelineRequest,
@@ -435,6 +436,20 @@ export const bridgeModule: ServerModule = {
         ...(request.name === undefined ? {} : { name: request.name }),
         ...(request.bugFix === undefined ? {} : { bugFix: request.bugFix }),
       });
+      return c.json({ run }, 201);
+    });
+
+    host.routes.post("/pipelines/:id/cut", async (c) => {
+      const caller = bridgeCaller(c);
+      refuseReadOnly(caller, "send cuts");
+      const request = parseJsonBody(BridgeCutRunRequest, await c.req.text(), "cuts");
+      const id = c.req.param("id");
+      const passed = pipelines.get(id);
+      if (passed.workspaceId !== caller.workspaceId)
+        throw new ApiError(404, "run_not_found", `No pipeline run ${id} in this workspace`);
+      if (passed.askingAgentId !== caller.agentId)
+        throw new ApiError(403, "not_your_run", `Pipeline run ${id} was started by another chat`);
+      const run = await pipelines.cut(id, request.cuts, caller.agentId);
       return c.json({ run }, 201);
     });
 
