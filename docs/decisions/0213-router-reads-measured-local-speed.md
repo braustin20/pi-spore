@@ -1,6 +1,6 @@
 # 0213. The router reads a measured snapshot of local prefill speed, and calibration splits outcomes by model
 
-- Status: Proposed
+- Status: Accepted (user approved 2026-12-07)
 - Date: 2026-12-07
 - Requirements: R4.2, R4.3, R4.5, R4.7, R18
 - Changes: [ADR 0141](0141-router-ladders.md) (when the local target takes a rung-1 task) and
