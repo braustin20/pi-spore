@@ -172,7 +172,7 @@ async function chatWithUnpricedRow(server: TestServer, at: number): Promise<stri
     JSON.stringify({ type: "message", timestamp: new Date(wroteAt).toISOString(), message });
   writeFileSync(
     path,
-    [
+    `${[
       JSON.stringify({
         type: "session",
         id: "s",
@@ -192,7 +192,7 @@ async function chatWithUnpricedRow(server: TestServer, at: number): Promise<stri
         },
         at + 1000,
       ),
-    ].join("\n") + "\n",
+    ].join("\n")}\n`,
   );
   server.store.run(
     `INSERT INTO usage_model_calls (id, agent_id, workspace_id, session_file, provider, model, started_at,
