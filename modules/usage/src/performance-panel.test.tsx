@@ -31,7 +31,7 @@ const model = (over: Partial<ModelPerformance>): ModelPerformance => ({
   failures: 2,
   cost: 1.5,
   pricedCalls: 40,
-  mix: { roles: { worker: 30, reviewer: 10 }, stages: { implement: 30, review: 10 } },
+  mix: { roles: { worker: 30, reviewer: 10 }, stages: { implement: 30, review: 8, all: 2 } },
   ...over,
 });
 
@@ -75,12 +75,16 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
+const LOADED_AT = Date.UTC(2026, 11, 6);
+
 async function renderPanel() {
   const gets: string[] = [];
+  let held: (() => void)[] | undefined;
   const api = {
     get: async (path: string) => {
       gets.push(path);
-      if (path.startsWith("usage/models?")) return models;
+      if (held) await new Promise<void>((resolve) => held?.push(resolve));
+      if (/^usage\/models(\?|$)/.test(path)) return models;
       const trend = /^usage\/models\/([^/]+)\/trend\?(.*)$/.exec(path);
       if (trend) {
         const bucket = new URLSearchParams(trend[2]).get("bucket") as "day" | "week";
@@ -96,14 +100,25 @@ async function renderPanel() {
     },
   } as unknown as ApiClient;
   container = document.body.appendChild(document.createElement("div"));
-  await act(async () => {
-    createRoot(container as HTMLElement).render(
-      <ApiContext value={api}>
-        <PerformancePanel loadedAt={Date.UTC(2026, 11, 6)} />
-      </ApiContext>,
-    );
-  });
-  return { gets, root: container };
+  const reactRoot = createRoot(container);
+  const render = (loadedAt: number) =>
+    act(async () => {
+      reactRoot.render(
+        <ApiContext value={api}>
+          <PerformancePanel loadedAt={loadedAt} />
+        </ApiContext>,
+      );
+    });
+  await render(LOADED_AT);
+  const hold = () => {
+    held = [];
+  };
+  const release = () =>
+    act(async () => {
+      for (const resolve of held ?? []) resolve();
+      held = undefined;
+    });
+  return { gets, root: container, render, hold, release };
 }
 
 const rowOf = (root: Element, text: string) => {
@@ -122,8 +137,8 @@ async function choose(select: HTMLSelectElement | null, value: string) {
   });
 }
 
-it("greys thin speeds, notes backfilled calls, shows the mix, and refetches on a filter", async () => {
-  const { gets, root } = await renderPanel();
+it("greys thin speeds, notes backfilled calls, shows the mix, and refetches on filters and refresh", async () => {
+  const { gets, root, render, hold, release } = await renderPanel();
   expect(root.textContent).toContain("52 calls stored, 20.0 KB.");
   const local = rowOf(root, "lmstudio/qwen/coder");
   const decode = local.querySelectorAll("td")[2] as HTMLElement;
@@ -138,15 +153,31 @@ it("greys thin speeds, notes backfilled calls, shows the mix, and refetches on a
   const cloud = rowOf(root, "anthropic/claude");
   expect((cloud.querySelectorAll("td")[2] as HTMLElement).className).not.toContain("text-muted");
   expect(cloud.textContent).toContain(
-    "roles: worker 30, reviewer 10 · stages: implement 30, review 10",
+    "roles: worker 30, reviewer 10 · stages: implement 30, review 8, all 2",
   );
   const stages = [...root.querySelectorAll<HTMLOptionElement>("select[aria-label=Stage] option")];
-  expect(stages.map((each) => each.value)).toEqual(["all", "implement", "review"]);
+  expect(stages.map((each) => each.value)).toEqual(["", "all", "implement", "review"]);
 
+  // Figures read under the old filter must not show under the new one.
+  hold();
   await choose(root.querySelector("select[aria-label=Place]"), "local");
+  expect(root.querySelector("tbody")).toBeNull();
+  expect(root.textContent).toContain("Loading…");
+  await release();
+  expect(rowOf(root, "anthropic/claude")).toBeDefined();
   const last = new URLSearchParams(gets.at(-1)?.split("?")[1]);
   expect(last.get("place")).toBe("local");
-  expect(last.get("since")).toBe(String(Date.UTC(2026, 11, 6) - 30 * 86_400_000));
+  expect(last.get("since")).toBe(String(LOADED_AT - 30 * 86_400_000));
+
+  await choose(root.querySelector("select[aria-label=Stage]"), "all");
+  expect(new URLSearchParams(gets.at(-1)?.split("?")[1]).get("stage")).toBe("all");
+
+  await choose(root.querySelector("select[aria-label=Since]"), "");
+  const allTime = gets.at(-1);
+  expect(allTime).toBe("usage/models?place=local&stage=all");
+  await render(LOADED_AT + 60_000);
+  expect(gets.at(-1)).toBe(allTime);
+  expect(gets.filter((each) => each === allTime)).toHaveLength(2);
 });
 
 it("loads a model's trend into six charts and refetches by week", async () => {

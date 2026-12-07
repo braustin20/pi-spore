@@ -1409,7 +1409,9 @@ See [ADR 0022](decisions/0022-usage-tracking.md).
   `mix`) and reloads on Refresh. Its table (10 rows a page) shows each model's calls, speed p50 / p90 with `n`
   (muted with a title under `minSample`), cache share, failures, cost, a `backfilled` note, and its mix. `Trend`
   opens six small plain SVG charts (`TrendChart`, no chart library) by day or week: hollow points are
-  `approximate`, muted ones under `minSample`. The compare table puts two picked models side by side.
+  `approximate`, muted ones under `minSample` or with unpriced calls (a bucket with no priced call has no cost
+  point). While a request runs, the panel shows "Loading…", never figures read under other filters. The compare
+  table puts two picked models side by side.
 - CLI: `pi-spore usage calibration [--json]` prints the same report.
 
 ## 11b. Home and questions (attention module)

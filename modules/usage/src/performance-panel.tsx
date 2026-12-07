@@ -35,6 +35,8 @@ import { usePage } from "./paging.js";
 
 const DAY_MS = 86_400_000;
 const NONE = "(none)";
+// A stage or role can be named "all"; an empty name never reaches the API.
+const ANY = "";
 
 interface Filters {
   days: string;
@@ -48,29 +50,34 @@ const messageOf = (caught: unknown) => (caught instanceof Error ? caught.message
 
 function queryOf(filters: Filters, now: number): string {
   const params = new URLSearchParams();
-  if (filters.days !== "all") params.set("since", String(now - Number(filters.days) * DAY_MS));
+  if (filters.days !== ANY) params.set("since", String(now - Number(filters.days) * DAY_MS));
   for (const name of ["place", "role", "stage"] as const) {
-    if (filters[name] !== "all") params.set(name, filters[name]);
+    if (filters[name] !== ANY) params.set(name, filters[name]);
   }
   return params.toString();
 }
 
-/** Loads `path?query` into state; an answer to an older query is dropped. */
-function useLoad<T>(path: string, query: string, read: (body: unknown) => T) {
+/**
+ * Loads `path?query`, and again when the URL or `reload` changes. An answer to an older request is dropped, and an
+ * answer is returned only while its URL is the current one, so a figure never shows under a filter it was not read
+ * with.
+ */
+function useLoad<T>(path: string, query: string, reload: number, read: (body: unknown) => T) {
   const api = useApi();
-  const [state, setState] = useState<{ data?: T; error?: string }>({});
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `read` is a plain parse and changes every render
+  const url = query ? `${path}?${query}` : path;
+  const [state, setState] = useState<{ url: string; data?: T; error?: string }>();
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `read` is a plain parse, and `reload` only triggers
   useEffect(() => {
     let live = true;
     api
-      .get(query ? `${path}?${query}` : path)
-      .then((body) => live && setState({ data: read(body) }))
-      .catch((caught: unknown) => live && setState({ error: messageOf(caught) }));
+      .get(url)
+      .then((body) => live && setState({ url, data: read(body) }))
+      .catch((caught: unknown) => live && setState({ url, error: messageOf(caught) }));
     return () => {
       live = false;
     };
-  }, [api, path, query]);
-  return state;
+  }, [api, url, reload]);
+  return state?.url === url ? state : { data: undefined, error: undefined };
 }
 
 const topCounts = (counts: Record<string, number>) =>
@@ -154,32 +161,44 @@ interface Chart {
   label: string;
   value: (point: ModelTrendPoint) => number | null;
   format: (value: number) => string;
-  /** The sample size of a percentile chart. */
-  n?: (point: ModelTrendPoint) => number;
+  /** A point drawn muted: too few samples, or only part of its calls priced. */
+  thin?: (point: ModelTrendPoint, minSample: number) => boolean;
+  /** A muted line under the chart. */
+  note?: (points: readonly ModelTrendPoint[]) => string | undefined;
 }
 
+const speedChart = (
+  label: string,
+  summary: (point: ModelTrendPoint) => SpeedSummary,
+  format: (value: number) => string,
+): Chart => ({
+  label,
+  value: (point) => summary(point).p50,
+  format,
+  thin: (point, minSample) => summary(point).n < minSample,
+});
+
+const sum = (points: readonly ModelTrendPoint[], value: (point: ModelTrendPoint) => number) =>
+  points.reduce((total, point) => total + value(point), 0);
+
 const CHARTS: Chart[] = [
-  {
-    label: "Decode p50 (tok/s)",
-    value: (point) => point.decodeTps.p50,
-    format: formatRate,
-    n: (point) => point.decodeTps.n,
-  },
-  {
-    label: "Prefill p50 (tok/s)",
-    value: (point) => point.prefillTps.p50,
-    format: formatRate,
-    n: (point) => point.prefillTps.n,
-  },
-  {
-    label: "First token p50 (s)",
-    value: (point) => point.firstTokenMs.p50,
-    format: formatSeconds,
-    n: (point) => point.firstTokenMs.n,
-  },
+  speedChart("Decode p50 (tok/s)", (point) => point.decodeTps, formatRate),
+  speedChart("Prefill p50 (tok/s)", (point) => point.prefillTps, formatRate),
+  speedChart("First token p50 (s)", (point) => point.firstTokenMs, formatSeconds),
   { label: "Calls", value: (point) => point.calls, format: String },
   { label: "Cache share", value: (point) => point.cacheShare, format: formatPercent },
-  { label: "Cost", value: (point) => point.cost, format: formatDollars },
+  {
+    label: "Cost",
+    // An unpriced call adds 0 dollars, so a bucket with no priced call has no known cost.
+    value: (point) => (point.pricedCalls === 0 ? null : point.cost),
+    format: formatDollars,
+    thin: (point) => point.pricedCalls < point.calls,
+    note: (points) => {
+      const priced = sum(points, (point) => point.pricedCalls);
+      const calls = sum(points, (point) => point.calls);
+      return priced < calls ? `${priced} of ${calls} calls priced` : undefined;
+    },
+  },
 ];
 
 const WIDTH = 200;
@@ -211,6 +230,7 @@ function TrendChart({
   const y = (value: number) =>
     max === min ? HEIGHT / 2 : HEIGHT - PAD - ((value - min) / (max - min)) * (HEIGHT - 2 * PAD);
   const last = shown.at(-1);
+  const note = chart.note?.(points);
   return (
     <figure className="m-0 flex min-w-0 flex-col gap-1 rounded-lg border border-line p-2">
       <figcaption className="flex justify-between gap-2 text-xs">
@@ -237,7 +257,7 @@ function TrendChart({
             cx={x(point.start)}
             cy={y(value)}
             r={3}
-            className={chart.n && chart.n(point) < minSample ? "text-muted" : undefined}
+            className={chart.thin?.(point, minSample) ? "text-muted" : undefined}
             stroke="currentColor"
             strokeWidth={1.5}
             fill={point.approximate ? "none" : "currentColor"}
@@ -246,6 +266,7 @@ function TrendChart({
       </svg>
       <p className="m-0 text-[11px] text-muted">
         {last ? `${chart.format(min)} – ${chart.format(max)}` : "no values"}
+        {note && `, ${note}`}
       </p>
     </figure>
   );
@@ -254,24 +275,30 @@ function TrendChart({
 function TrendView({
   model,
   query,
+  reload,
+  bucket,
+  setBucket,
   minSample,
 }: {
   model: string;
   query: string;
+  reload: number;
+  bucket: UsageTrendBucket;
+  setBucket: (bucket: UsageTrendBucket) => void;
   minSample: number;
 }) {
-  const [bucket, setBucket] = useState<UsageTrendBucket>("day");
   const params = new URLSearchParams(query);
   params.set("bucket", bucket);
   const { data, error } = useLoad(
     `usage/models/${encodeURIComponent(model)}/trend`,
     params.toString(),
+    reload,
     (body) => parse(ModelTrendResponse, body, "model trend"),
   );
   return (
     <div className="mt-4 flex flex-col gap-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <SectionLabel>Trend of {model}</SectionLabel>
+        <SectionLabel className="min-w-0 [overflow-wrap:anywhere]">Trend of {model}</SectionLabel>
         <div className="flex gap-1.5">
           {(["day", "week"] as const).map((each) => (
             <Button
@@ -287,6 +314,7 @@ function TrendView({
         </div>
       </div>
       {error && <Notice tone="fail">{error}</Notice>}
+      {!data && !error && <Loading />}
       {data &&
         (data.points.length === 0 ? (
           <p className="m-0 text-sm text-muted">No calls in this range</p>
@@ -344,20 +372,26 @@ const COMPARE_ROWS: CompareRow[] = [
 function Compare({
   models,
   minSample,
+  picked,
+  setPicked,
 }: {
   models: readonly ModelPerformance[];
   minSample: number;
+  picked: Pair;
+  setPicked: (picked: Pair) => void;
 }) {
-  const [picked, setPicked] = useState<[string, string]>(["", ""]);
-  const [first, second] = models;
-  if (!first || !second) {
+  if (models.length < 2) {
     return <p className="m-0 text-sm text-muted">Needs two models with calls in this range</p>;
   }
-  const find = (ref: string, fallback: ModelPerformance) =>
-    models.find((model) => refOf(model) === ref) ?? fallback;
-  const pair = [find(picked[0], first), find(picked[1], second)] as const;
+  const byRef = (ref: string) => models.find((model) => refOf(model) === ref);
+  // A pick with no calls in range falls back to the busiest model the other column does not show.
+  const other = (taken: ModelPerformance | undefined) =>
+    models.find((model) => model !== taken) as ModelPerformance;
+  const chosen = [byRef(picked[0]), byRef(picked[1])] as const;
+  const first = chosen[0] ?? other(chosen[1]);
+  const pair = [first, chosen[1] ?? other(first)] as const;
   const pick = (index: 0 | 1) => (event: ChangeEvent<HTMLSelectElement>) => {
-    const next: [string, string] = [refOf(pair[0]), refOf(pair[1])];
+    const next: Pair = [refOf(pair[0]), refOf(pair[1])];
     next[index] = event.target.value;
     setPicked(next);
   };
@@ -368,6 +402,7 @@ function Compare({
           <Select
             // biome-ignore lint/suspicious/noArrayIndexKey: the two pickers are fixed
             key={index}
+            className={FIT}
             aria-label={index === 0 ? "First model" : "Second model"}
             value={refOf(model)}
             onChange={pick(index as 0 | 1)}
@@ -417,19 +452,28 @@ function Compare({
   );
 }
 
+type Pair = [string, string];
+
+// A native select is as wide as its longest option; this keeps a long model name inside the page.
+const FIT = "min-w-0 max-w-full";
+
+const Loading = () => <p className="m-0 text-sm text-muted">Loading…</p>;
+
 const SPEED_HEADS = ["Decode tok/s", "Prefill tok/s", "First token s"];
 
 /** Per-model speeds, use, and cost from the stored model calls, with a trend and a compare of two models. */
 export function PerformancePanel({ loadedAt }: { loadedAt: number }) {
   const [filters, setFilters] = useState<Filters>({
     days: "30",
-    place: "all",
-    role: "all",
-    stage: "all",
+    place: ANY,
+    role: ANY,
+    stage: ANY,
   });
   const [trendOf, setTrendOf] = useState<string>();
+  const [bucket, setBucket] = useState<UsageTrendBucket>("day");
+  const [picked, setPicked] = useState<Pair>(["", ""]);
   const query = queryOf(filters, loadedAt);
-  const { data, error } = useLoad("usage/models", query, (body) =>
+  const { data, error } = useLoad("usage/models", query, loadedAt, (body) =>
     parse(ModelsPerformanceResponse, body, "model performance"),
   );
   const models = data?.models ?? [];
@@ -439,7 +483,7 @@ export function PerformancePanel({ loadedAt }: { loadedAt: number }) {
     [
       ...new Set([
         ...models.flatMap((model) => Object.keys(model.mix[key])),
-        ...(current === "all" ? [] : [current]),
+        ...(current === ANY ? [] : [current]),
       ]),
     ]
       .filter((name) => name !== NONE)
@@ -451,6 +495,7 @@ export function PerformancePanel({ loadedAt }: { loadedAt: number }) {
   ) => (
     <Select
       aria-label={label}
+      className={FIT}
       value={filters[name]}
       onChange={(event) => {
         setFilters({ ...filters, [name]: event.target.value });
@@ -465,7 +510,7 @@ export function PerformancePanel({ loadedAt }: { loadedAt: number }) {
     </Select>
   );
   const named = (names: string[], all: string) => [
-    ["all", all] as const,
+    [ANY, all] as const,
     ...names.map((name) => [name, name] as const),
   ];
   return (
@@ -476,10 +521,10 @@ export function PerformancePanel({ loadedAt }: { loadedAt: number }) {
           ["7", "7 days"],
           ["30", "30 days"],
           ["90", "90 days"],
-          ["all", "All"],
+          [ANY, "All"],
         ])}
         {filterSelect("place", "Place", [
-          ["all", "All places"],
+          [ANY, "All places"],
           ["local", "Local"],
           ["cloud", "Cloud"],
         ])}
@@ -487,6 +532,7 @@ export function PerformancePanel({ loadedAt }: { loadedAt: number }) {
         {filterSelect("stage", "Stage", named(choices("stages", filters.stage), "All stages"))}
       </div>
       {error && <Notice tone="fail">{error}</Notice>}
+      {!data && !error && <Loading />}
       {data && (
         <>
           <p className="mt-0 mb-2 text-xs text-muted">
@@ -560,11 +606,18 @@ export function PerformancePanel({ loadedAt }: { loadedAt: number }) {
             </>
           )}
           {trendOf && (
-            <TrendView key={trendOf} model={trendOf} query={query} minSample={minSample} />
+            <TrendView
+              model={trendOf}
+              query={query}
+              reload={loadedAt}
+              bucket={bucket}
+              setBucket={setBucket}
+              minSample={minSample}
+            />
           )}
           <div className="mt-4 flex flex-col gap-2">
             <SectionLabel>Compare</SectionLabel>
-            <Compare models={models} minSample={minSample} />
+            <Compare models={models} minSample={minSample} picked={picked} setPicked={setPicked} />
           </div>
         </>
       )}
