@@ -2831,7 +2831,7 @@ export const pipelinesModule: ServerModule = {
         );
     };
 
-    // A user may close the worker while the cut starts, so the insert checks it again.
+    // A user may close the worker while the cut starts, so the insert checks it.
     const requireWorker = (run: RunRow) => {
       const worker = run.worker_agent_id;
       if (worker === null || (unlessGone(() => agents.isClosed(worker)) ?? true))

@@ -4605,10 +4605,6 @@ describe("leftover cuts of a passed run", () => {
     expect(second.state).toBe("passed");
     expect(await errorOf(await cut(server, ids, second.id), 409)).toBe("cut_limit");
     expect(await errorOf(await cut(server, other, second.id), 403)).toBe("not_your_run");
-    await until(
-      async () =>
-        (await server.request("POST", `/api/agents/${second.workerAgentId}/close`)).status === 200,
-    );
     const gone = await passedRun(server, "cut-refusals-gone");
     const closeGone = `/api/agents/${gone.passed.workerAgentId}/close`;
     await until(async () => (await server.request("POST", closeGone)).status === 200);

@@ -754,8 +754,8 @@ fail_first = "artifact"
   built-in `cut` pipeline, never a user or project file with that id, with `previousRunId` and `testsFrom` the passed
   run, its `bugFix`, the name `Cuts: <name>` (or `Cuts`), the numbered cuts as the brief, and `cuts` (column `cuts`,
   JSON; view `cuts`, set only on a cut run). `start`'s own refusals still apply, and they include 409
-  `run_not_newest` when a later run of the workspace started (by insertion order) and 409 `worker_gone` when the run
-  has no worker agent, or retention deleted it, or it was closed; both are checked again in the insert's transaction.
+  `run_not_newest` when a later run of the workspace started (by insertion order) and 409 `worker_gone` when the
+  worker agent was closed or deleted by retention. Both are checked in the insert's transaction.
   The task turn of a run with cuts gets the cut prompt instead of the brief: the numbered cuts, "Make only these cuts.
   No new code.", and the gates that follow. Its report answers each cut number in `responses` (`fixed` or `declined`
   with a reason), checked as a polish turn's, with the same one 409 `missing_responses`. A red gate fails the cut run.
@@ -849,8 +849,7 @@ fail_first = "artifact"
   the brief" one (the cut prompt on a cut run); the local-implementer question is not asked again. Reviewers get no
   note. A restart or another wake does not mark the turn, so it only blocks again. Retry also works while such a wake
   runs the blocked step again: it marks the turn and wakes the job, so the step runs once more after it settles.
-  Failed turns do not count as
-  rounds.
+  Failed turns do not count as rounds.
 - **Review rounds** (R6.3, R6.4). Round r starts a fresh reviewer with the brief, the manifest with proof paths, and
   a diff artifact `pipelines/<run>/<stage>-<r>.diff` (commits since the base, then uncommitted and untracked files,
   from the provider's `changes`). The prompt names the run's kind (bug fix or not) and asks for each test the brief
