@@ -127,13 +127,14 @@ section, update this map in the same change.
 - [0130](decisions/0130-merge-on-the-users-word.md): An agent merges a PR only on the user's word. Accepted.
 - [0140](decisions/0140-pipeline-stage-agents.md): Pipeline stages run on stage agents; Jev answers inside the
   report tool. Accepted; superseded in part by 0152 and 0169; changed in part by 0198.
-- [0141](decisions/0141-router-ladders.md): The router picks a rung on a ladder of cloud plans. Accepted.
+- [0141](decisions/0141-router-ladders.md): The router picks a rung on a ladder of cloud plans. Accepted;
+  changed by 0213.
 - [0142](decisions/0142-merge-button.md): pi-spore merges a PR only when the user clicks Merge and confirms.
   Accepted; superseded in part by 0164.
 - [0143](decisions/0143-phone-over-tailscale-serve.md): A phone reaches pi-spore through `tailscale serve`, checked
   by Tailscale login. Accepted; changed in part by 0202.
 - [0144](decisions/0144-routing-calibration.md): Calibrate the router's local choice from recorded outcomes.
-  Accepted; changed by 0173.
+  Accepted; changed by 0173 and 0213.
 - [0150](decisions/0150-run-worktree-and-green-merges.md): The coordinator works in the run's worktree; a merge
   commits only after its gates pass. Accepted; coordinator card tools in 0154.
 - [0151](decisions/0151-run-cancel-handover-and-pr-approval.md): A run can be cancelled, follows the active chat,
@@ -252,6 +253,9 @@ section, update this map in the same change.
   surprising, and a real trade-off, in every project. Accepted.
 - [0212](decisions/0212-provider-flow-adds-a-model-to-an-existing-provider.md): The provider flow adds a model to a
   Pi provider that already exists, when its endpoint and api match. Accepted; changes 0205.
+- [0213](decisions/0213-router-reads-measured-local-speed.md): The router reads a measured snapshot of local prefill
+  speed and passes the local target over when the first token would come too late; calibration splits outcomes by
+  model. Accepted; changes 0141 and 0144.
 - [0214](decisions/0214-last-fix-answers-each-finding.md): The last fix answers each finding, fixed or declined with a
   reason, so out-of-scope findings cost no extra run. Accepted; changes 0209 and narrows 0207.
 

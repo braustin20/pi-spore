@@ -14,7 +14,6 @@ import { parse, UsagePlansResponse } from "@pi-spore/shared";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { fakeKanban } from "./fake-kanban.js";
 import { fakePipelines } from "./fake-pipelines.js";
-import { DAY_MS } from "./model-calls.js";
 import { createUsageModule } from "./server.js";
 
 const FAKE_PI = fileURLToPath(new URL("../../agents/test-fixtures/fake-pi.mjs", import.meta.url));
@@ -66,8 +65,8 @@ let answers: Answer[];
 
 const timer: JobTimer = (run, ms) => {
   const entry = { run, ms, cancelled: false };
-  // The daily model-call prune is not under test here.
-  if (Math.abs(ms - DAY_MS) > 1_000) timers.push(entry);
+  // Only the poll is under test: the daily model-call prune and the router stats write schedule other delays.
+  if (Math.abs(ms - POLL_MS) <= 1_000) timers.push(entry);
   return () => {
     entry.cancelled = true;
   };

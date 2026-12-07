@@ -21,7 +21,7 @@ import {
 import { contentText, estimateTokens } from "./estimate.js";
 import { type JevAnswers, MAX_PROMPT_CHARS, QUESTIONS, readAnswers } from "./jev.js";
 import type { LocalLocks } from "./lock.js";
-import { appendRecord, type RoutingRecord } from "./records.js";
+import { appendRecord, type Measured, type RoutingRecord } from "./records.js";
 import {
   type LadderEntry,
   type LocalTarget,
@@ -30,6 +30,7 @@ import {
   splitModel,
   type ThinkingLevel,
 } from "./settings.js";
+import { measureLocal, readRouterStats } from "./stats.js";
 import {
   type PlanState,
   planState,
@@ -272,11 +273,29 @@ export class Router {
     const jev = await this.classify(settings, brief, ctx, request.signal);
     let budget: number | undefined;
     let local: DecideInput["local"] = { missing: "no local target in the catalog" };
+    let measured: Measured | undefined;
+    const statsReasons: string[] = [];
     if (target) {
+      try {
+        const stats = await readRouterStats(this.deps.home);
+        if (stats) measured = measureLocal(stats, target.model, estimate.total, this.deps.now());
+      } catch (error) {
+        measured = { model: target.model, ignored: errorText(error) };
+        statsReasons.push(`router stats ignored: ${errorText(error)}`);
+      }
       budget = Math.floor(target.contextWindow * target.budget);
       try {
         const queue = await this.deps.locks().queue(target.model, target.concurrency);
-        local = { model: target.model, budget, thinking: target.thinking, queue };
+        const { calls, prefillTps, firstTokenSeconds } = measured ?? {};
+        local = {
+          model: target.model,
+          budget,
+          thinking: target.thinking,
+          queue,
+          ...(calls !== undefined && prefillTps !== undefined && firstTokenSeconds !== undefined
+            ? { measured: { calls, prefillTps, firstTokenSeconds } }
+            : {}),
+        };
       } catch (error) {
         local = { missing: errorText(error) };
       }
@@ -292,6 +311,9 @@ export class Router {
       explore:
         this.deps.env.PI_SPORE_STAGE_ROLE === "worker" && this.deps.random() < settings.explore,
     });
+    if (statsReasons.length > 0) {
+      decision = { ...decision, reasons: [...decision.reasons, ...statsReasons] };
+    }
     if (decision.route === "local" && target) {
       try {
         await this.holdLocal(target, ctx, request.signal);
@@ -323,6 +345,7 @@ export class Router {
       heavyThreshold: settings.heavyThreshold,
       pressure: decision.pressure,
       ...(decision.explore ? { explore: true } : {}),
+      ...(measured ? { measured } : {}),
       usage: Object.values(plans).flatMap((plan) => plan.notes),
     });
     return this.finish(ctx, decision);

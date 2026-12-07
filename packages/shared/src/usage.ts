@@ -148,6 +148,16 @@ export const CalibrationRung = Type.Object({
 });
 export type CalibrationRung = Static<typeof CalibrationRung>;
 
+/** How the local outcomes of one local model ended. The means are over its outcomes. */
+export const CalibrationModel = Type.Object({
+  model: Type.String(),
+  outcomes: Type.Integer(),
+  passed: Type.Integer(),
+  reviewRounds: Type.Number(),
+  fixPasses: Type.Number(),
+});
+export type CalibrationModel = Static<typeof CalibrationModel>;
+
 export const CalibrationResponse = Type.Object({
   /** `router.threshold` now. */
   threshold: Type.Number(),
@@ -158,7 +168,9 @@ export const CalibrationResponse = Type.Object({
   minSample: Type.Integer(),
   /** Router decisions with Jev answers. */
   decisions: Type.Integer(),
-  /** Local decisions that a pipeline run with a verdict joined. */
+  /** The model the buckets, bars, and suggested bar count: the first local target now. Absent with no local target. */
+  model: Type.Optional(Type.String()),
+  /** Local decisions of `model` that a pipeline run with a verdict joined. */
   outcomes: Type.Integer(),
   buckets: Type.Object({
     bounded: Type.Array(CalibrationBucket),
@@ -170,6 +182,8 @@ export const CalibrationResponse = Type.Object({
   }),
   bars: Type.Array(CalibrationBar),
   rungs: Type.Array(CalibrationRung),
+  /** One row per local model with outcomes, most outcomes first. */
+  localModels: Type.Array(CalibrationModel),
   /** The lowest bar with enough local outcomes and at least 90% passed. Absent when none qualifies. */
   suggestedBar: Type.Optional(Type.Number()),
   /** Lines of the decision file that did not parse. */

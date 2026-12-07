@@ -57,6 +57,7 @@ import {
   runsPerformance,
   splitModel,
 } from "./performance.js";
+import { writeRouterStats } from "./router-stats.js";
 import { declareUsageSettings } from "./settings.js";
 import { SessionIndex } from "./tokens.js";
 
@@ -106,6 +107,9 @@ export function warningsFor(
 const CODEX_POLL_JOB = "usage.codex-poll";
 /** ChatGPT's usage endpoint is asked once a minute (ADR 0153). */
 const CODEX_POLL_MS = 60_000;
+const ROUTER_STATS_JOB = "usage.router-stats";
+/** The router's measured-speed snapshot is rewritten this often, and once at server start. */
+const ROUTER_STATS_MS = 10 * 60_000;
 const MODEL_CALLS_PRUNE_JOB = "usage.model-calls-prune";
 const MODEL_CALLS_BACKFILL_JOB = "usage.model-calls-backfill";
 const NOT_ENDED = ["running", "waiting", "interrupted"] as const;
@@ -132,6 +136,8 @@ interface OutcomeRow {
   agent_id: string;
   verdict: Outcome["verdict"];
   ended_at: number;
+  review_rounds: number;
+  fix_passes: number;
 }
 
 /**
@@ -195,6 +201,13 @@ export function createUsageModule(options: UsageModuleOptions = {}): ServerModul
         if (count > 0) host.log.info("Retention deleted routing decisions", { count });
       });
 
+      /** Ends the jobs of this kind and key that have not ended, so one from before a restart gives way. */
+      const cancelUnended = (kind: string, key: string) => {
+        for (const job of host.jobs.list({ kind, key, states: NOT_ENDED })) {
+          host.jobs.cancel(job.id);
+        }
+      };
+
       /** The last poll failure, shown on `/plans`; undefined once a poll answers. */
       let codexError: string | undefined;
       // ADR 0153: the Codex CLI login works on ChatGPT's usage endpoint, where the user's Pi `openai` login gets 401.
@@ -213,6 +226,23 @@ export function createUsageModule(options: UsageModuleOptions = {}): ServerModul
               codexError = message;
             }
             return { next: "poll", after: CODEX_POLL_MS };
+          },
+        },
+      ]);
+
+      host.jobs.define<Record<string, never>, never>(ROUTER_STATS_JOB, [
+        {
+          name: "write",
+          run: async () => {
+            try {
+              await writeRouterStats(host.store, host.home.root, host.now());
+            } catch (error) {
+              // A failed write never ends the job: the router keeps its old rule for a missing or old file.
+              host.log.warn("Writing router stats failed", {
+                message: error instanceof Error ? error.message : String(error),
+              });
+            }
+            return { next: "write", after: ROUTER_STATS_MS };
           },
         },
       ]);
@@ -256,16 +286,7 @@ export function createUsageModule(options: UsageModuleOptions = {}): ServerModul
         },
       ]);
 
-      /** Ends the prune jobs that have not ended; one from before a restart gives way to a new one. */
-      const cancelPrunes = () => {
-        for (const job of host.jobs.list({
-          kind: MODEL_CALLS_PRUNE_JOB,
-          key: "model-calls",
-          states: NOT_ENDED,
-        })) {
-          host.jobs.cancel(job.id);
-        }
-      };
+      const cancelPrunes = () => cancelUnended(MODEL_CALLS_PRUNE_JOB, "model-calls");
       const startPrune = () => {
         cancelPrunes();
         host.jobs.start(MODEL_CALLS_PRUNE_JOB, {}, { key: "model-calls", after: 0 });
@@ -306,10 +327,10 @@ export function createUsageModule(options: UsageModuleOptions = {}): ServerModul
 
       // The server polls once at start, then every interval. Jobs from before the restart give way to the new one.
       host.onStarted(() => {
-        for (const job of host.jobs.list({ kind: CODEX_POLL_JOB, key: "all", states: NOT_ENDED })) {
-          host.jobs.cancel(job.id);
-        }
+        cancelUnended(CODEX_POLL_JOB, "all");
         host.jobs.start(CODEX_POLL_JOB, {}, { key: "all", after: 0 });
+        cancelUnended(ROUTER_STATS_JOB, "all");
+        host.jobs.start(ROUTER_STATS_JOB, {}, { key: "all", after: 0 });
         if (host.store.get("SELECT 1 FROM usage_state WHERE key = ?", BACKFILL_KEY)) {
           startPrune();
           return;
@@ -482,15 +503,28 @@ export function createUsageModule(options: UsageModuleOptions = {}): ServerModul
       });
 
       host.routes.get("/calibration", async (c) => {
-        const { threshold, heavyThreshold, explore } = await settings();
+        const { threshold, heavyThreshold, explore, localTargets } = await settings();
         const { records, skipped } = await readRecords(host.home.root, Number.POSITIVE_INFINITY);
         const outcomes = host.store
           .all<OutcomeRow>(
-            "SELECT agent_id, verdict, ended_at FROM usage_outcomes WHERE verdict IS NOT NULL",
+            "SELECT agent_id, verdict, ended_at, review_rounds, fix_passes FROM usage_outcomes WHERE verdict IS NOT NULL",
           )
-          .map((row) => ({ agentId: row.agent_id, verdict: row.verdict, endedAt: row.ended_at }));
+          .map((row) => ({
+            agentId: row.agent_id,
+            verdict: row.verdict,
+            endedAt: row.ended_at,
+            reviewRounds: row.review_rounds,
+            fixPasses: row.fix_passes,
+          }));
         const body: CalibrationResponse = {
-          ...calibration(records, outcomes, threshold, heavyThreshold, skipped),
+          ...calibration(
+            records,
+            outcomes,
+            threshold,
+            heavyThreshold,
+            localTargets[0]?.model,
+            skipped,
+          ),
           explore,
         };
         return c.json(body);
