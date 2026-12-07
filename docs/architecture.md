@@ -1404,6 +1404,12 @@ See [ADR 0022](decisions/0022-usage-tracking.md).
   and "suggested" chips, the per-rung table, and the buckets). Under the report, "Apply suggested bar" shows when
   the suggested bar differs from the bar now, and "Turn off explore" shows when `explore` is above 0. Each opens a
   confirm dialog (ADR 0029) and sends the request only on yes. It loads on open and on Refresh.
+- The page's "Model performance" section (`performance-panel.tsx`) reads only `GET usage/models` and its trend
+  route, with its own filters (since 7, 30, or 90 days, or all; place; role and stage from the loaded models'
+  `mix`) and reloads on Refresh. Its table (10 rows a page) shows each model's calls, speed p50 / p90 with `n`
+  (muted with a title under `minSample`), cache share, failures, cost, a `backfilled` note, and its mix. `Trend`
+  opens six small plain SVG charts (`TrendChart`, no chart library) by day or week: hollow points are
+  `approximate`, muted ones under `minSample`. The compare table puts two picked models side by side.
 - CLI: `pi-spore usage calibration [--json]` prints the same report.
 
 ## 11b. Home and questions (attention module)

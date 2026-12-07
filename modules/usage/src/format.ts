@@ -26,6 +26,33 @@ export function formatTokens(count: number): string {
   return `${(count / 1_000_000).toFixed(2)}M`;
 }
 
+/** Tokens per second, whole: "42"; "–" when there is no value. */
+export function formatRate(tps: number | null): string {
+  return tps === null ? "–" : String(Math.round(tps));
+}
+
+/** Milliseconds as seconds: "1.2"; "–" when there is no value. */
+export function formatSeconds(ms: number | null): string {
+  return ms === null ? "–" : (ms / 1000).toFixed(1);
+}
+
+/** A 0 to 1 share: "45%"; "–" when there is no value. */
+export function formatPercent(share: number | null): string {
+  return share === null ? "–" : `${Math.round(share * 100)}%`;
+}
+
+/** "$1.23"; four places under a cent, so a small cost does not read as zero. */
+export function formatDollars(cost: number): string {
+  return `$${cost.toFixed(cost > 0 && cost < 0.01 ? 4 : 2)}`;
+}
+
+/** "950 B", "12.3 KB", "4.5 MB". */
+export function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
 /** Window names as people say them. */
 export function windowTitle(name: string): string {
   if (name === "5h") return "5-hour";
