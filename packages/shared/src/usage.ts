@@ -191,16 +191,9 @@ export const CalibrationResponse = Type.Object({
 });
 export type CalibrationResponse = Static<typeof CalibrationResponse>;
 
-/**
- * Apply a suggested bar, or turn exploring off (ADR 0144). Exploring can only be turned off here. `model` is the
- * local model the bar was suggested for; the request fails when the first local target is another model now.
- */
+/** Apply a suggested bar, or turn exploring off (ADR 0144). Exploring can only be turned off here. */
 export const UsageRouterRequest = Type.Object(
-  {
-    threshold: Type.Optional(Type.Number()),
-    model: Type.Optional(Type.String()),
-    explore: Type.Optional(Type.Literal(0)),
-  },
+  { threshold: Type.Optional(Type.Number()), explore: Type.Optional(Type.Literal(0)) },
   { additionalProperties: false },
 );
 export type UsageRouterRequest = Static<typeof UsageRouterRequest>;

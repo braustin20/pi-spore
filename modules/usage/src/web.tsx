@@ -140,7 +140,7 @@ function CalibrationPanel({
     title: string,
     message: string,
     confirmLabel: string,
-    body: { threshold: number; model?: string } | { explore: 0 },
+    body: { threshold: number } | { explore: 0 },
   ) => {
     if (!(await confirm({ title, message, confirmLabel }))) return;
     try {
@@ -264,10 +264,7 @@ function CalibrationPanel({
                   "Apply suggested bar?",
                   `Set router.threshold from ${threshold} to ${suggestedBar}?`,
                   "Apply",
-                  {
-                    threshold: suggestedBar,
-                    ...(calibration.model ? { model: calibration.model } : {}),
-                  },
+                  { threshold: suggestedBar },
                 )
               }
             >

@@ -1,4 +1,5 @@
 import { mkdirSync, watch } from "node:fs";
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join, sep } from "node:path";
 import { AgentsKey } from "@pi-spore/mod-agents/server";
@@ -566,37 +567,51 @@ export function createUsageModule(options: UsageModuleOptions = {}): ServerModul
         return c.json(body);
       });
 
-      // Each key goes through the settings writer, the same queue as the Settings page, so a save made there while
-      // this one runs is not lost. The model check runs on the file about to be written.
+      // Edits only the two keys it was asked about. `resolveSettings` is the one check of the new file (ADR 0144).
+      // The whole read, check, and write runs one request at a time, so the temp file name is safe and no change is lost.
+      let patching: Promise<unknown> = Promise.resolve();
       const patchRouter = async (request: UsageRouterRequest) => {
-        const guard = (data: Record<string, unknown>, path: string): void => {
-          const resolved = resolveSettings(data, path);
-          if (request.model !== undefined && resolved.localTargets[0]?.model !== request.model) {
-            throw new ApiError(
-              409,
-              "target_changed",
-              `The first local target is no longer ${request.model}. Refresh the report.`,
-            );
-          }
-        };
-        if (request.threshold !== undefined) {
-          await host.settings.write(
-            { file: "global" },
-            "router.threshold",
-            { value: request.threshold },
-            guard,
-          );
+        const path = join(host.home.root, "settings.json");
+        const bad = (message: string) => new ApiError(422, "bad_settings", message);
+        const isObject = (value: unknown): value is Record<string, unknown> =>
+          typeof value === "object" && value !== null && !Array.isArray(value);
+        const text = await readFile(path, "utf8").catch((error: NodeJS.ErrnoException) => {
+          if (error.code === "ENOENT") return "{}";
+          throw error;
+        });
+        let file: unknown;
+        try {
+          file = JSON.parse(text);
+        } catch {
+          throw bad(`${path} is not valid JSON`);
         }
-        if (request.explore === 0) {
-          await host.settings.write({ file: "global" }, "router.explore", { unset: true }, guard);
+        // Spreading a null, array, or number would turn a bad file into a valid one.
+        if (!isObject(file)) throw bad(`${path} must hold a JSON object`);
+        if (file.router !== undefined && !isObject(file.router)) {
+          throw bad(`"router" in ${path} must be a JSON object`);
         }
-        const { threshold, explore } = await settings();
-        return { threshold, explore };
+        const router = { ...file.router };
+        if (request.threshold !== undefined) router.threshold = request.threshold;
+        if (request.explore === 0) delete router.explore;
+        const next = { ...file, router };
+        let resolved: ReturnType<typeof resolveSettings>;
+        try {
+          resolved = resolveSettings(next, path);
+        } catch (error) {
+          throw bad((error as Error).message);
+        }
+        await mkdir(host.home.root, { recursive: true });
+        const temp = `${path}.${process.pid}.tmp`;
+        await writeFile(temp, `${JSON.stringify(next, null, 2)}\n`);
+        await rename(temp, path);
+        return { threshold: resolved.threshold, explore: resolved.explore };
       };
 
       host.routes.patch("/router", async (c) => {
         const request = parseJsonBody(UsageRouterRequest, await c.req.text(), "router request");
-        return c.json(await patchRouter(request));
+        const result = patching.then(() => patchRouter(request));
+        patching = result.catch(() => undefined);
+        return c.json(await result);
       });
     },
   };
