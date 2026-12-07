@@ -1163,7 +1163,7 @@ See [ADR 0009](decisions/0009-model-routing.md), [ADR 0010](decisions/0010-local
      and the reason says so. Explore never overrides it. The router ignores the measurement, and decides as
      before, when the file does not exist, is older than 60 minutes or more than 5 minutes ahead of the clock, has
      fewer than 10 cold calls for the model, or gives no usable speed. A file that cannot be read (not valid, not a
-     regular file) adds the reason `router stats ignored: <error>` and never sends the task to rung 3. The router
+     regular file, over 1 MiB) adds the reason `router stats ignored: <error>` and never sends the task to rung 3. The router
      only reads the file.
   7. Store the choice (rung, plan, model, thinking level) as router state on the session branch. Later requests stay
      on it, to keep the prompt cache. Requests outside the agent loop (`direct`, such as compaction) go to the model
