@@ -749,18 +749,17 @@ fail_first = "artifact"
   returns a run's view, with `workerAgentId`.
 - **Cut run.** `PipelinesKey.cut(runId, cuts, askingAgentId)` sends leftover cuts of a passed run to that run's
   worker agent. The passed run never changes. It refuses, in this order: 404 `run_not_found`; 409 `run_not_passed`;
-  409 `run_not_newest` when a later run of the workspace started (by insertion order, checked again in the insert's
-  transaction); 409 `worker_gone` when the run has no worker agent, or retention deleted it, or it was closed (also
-  checked again in that transaction); 409 `cut_limit` when the run is itself the second cut run in a row (counted
-  along `previous_run_id` while each run has cuts). Each message says to start a new pipeline run with a brief instead. Then it starts the built-in `cut`
-  pipeline, never a user or project file with that id, with `previousRunId` and `testsFrom` the passed run, its
-  `bugFix`, the name `Cuts: <name>` (or `Cuts`), the numbered cuts as the brief, and `cuts` (column `cuts`, JSON; view
-  `cuts`, set only on a cut run). `start`'s own refusals still apply. The task turn of a run with cuts gets the cut
-  prompt instead of the brief: the numbered cuts, "Make only these cuts. No new code.", and the gates that follow. A
-  cut run keeps its worker: Fresh agent answers 409 `cut_keeps_worker`, and its block message offers Retry, or a stop
-  and a new run. Its report answers each cut number in `responses` (`fixed` or `declined` with a reason), checked as a
-  polish turn's, with the same one 409 `missing_responses`. A red gate fails the cut run. Its end message adds
-  `Cuts:`, one line per cut ending `. Done`, `. Declined: <reason>`, or `. No response`.
+  409 `cut_limit` when the run is itself the second cut run in a row (counted along `previous_run_id` while each run
+  has cuts). Each message says to start a new pipeline run with a brief instead. Then it calls `start` with the
+  built-in `cut` pipeline, never a user or project file with that id, with `previousRunId` and `testsFrom` the passed
+  run, its `bugFix`, the name `Cuts: <name>` (or `Cuts`), the numbered cuts as the brief, and `cuts` (column `cuts`,
+  JSON; view `cuts`, set only on a cut run). `start`'s own refusals still apply, and they include 409
+  `run_not_newest` when a later run of the workspace started (by insertion order) and 409 `worker_gone` when the run
+  has no worker agent, or retention deleted it, or it was closed; both are checked again in the insert's transaction.
+  The task turn of a run with cuts gets the cut prompt instead of the brief: the numbered cuts, "Make only these cuts.
+  No new code.", and the gates that follow. Its report answers each cut number in `responses` (`fixed` or `declined`
+  with a reason), checked as a polish turn's, with the same one 409 `missing_responses`. A red gate fails the cut run.
+  Its end message adds `Cuts:`, one line per cut ending `. Done`, `. Declined: <reason>`, or `. No response`.
 - **Stage jobs.** Each group is a `pipelines.stage` job keyed by the workspace; a stage alone is a group of one. The
   job's `stageIndex`, and the run's `stage_index` while it runs, is the group's first stage. Steps: `advance` (start
   the next turns), `await` (wait for every open turn of the group and run its gates), `decide` (apply the
@@ -847,9 +846,10 @@ fail_first = "artifact"
   results), and the worktree now from the provider's `changes` (uncommitted files, then files committed since the
   base, 30 each). The new turn row has `attempts` one more than the failed one, so the row and the note say the same
   N. A failed task of a `worker = "reuse"` stage also goes to a fresh worker, whose prompt is the normal "Implement
-  the brief" one; the local-implementer question is not asked again. Reviewers get no note. A restart or
-  another wake does not mark the turn, so it only blocks again. Retry also works while such a wake runs the blocked step
-  again: it marks the turn and wakes the job, so the step runs once more after it settles. Failed turns do not count as
+  the brief" one (the cut prompt on a cut run); the local-implementer question is not asked again. Reviewers get no
+  note. A restart or another wake does not mark the turn, so it only blocks again. Retry also works while such a wake
+  runs the blocked step again: it marks the turn and wakes the job, so the step runs once more after it settles.
+  Failed turns do not count as
   rounds.
 - **Review rounds** (R6.3, R6.4). Round r starts a fresh reviewer with the brief, the manifest with proof paths, and
   a diff artifact `pipelines/<run>/<stage>-<r>.diff` (commits since the base, then uncommitted and untracked files,
@@ -885,9 +885,9 @@ fail_first = "artifact"
   one line; a red gate is always fixed. Its numbered findings are, for each member in `fix_for` in stage order, every
   finding of that member's live review of the turn's round. `answerableCount` counts them, as it counts a polish
   turn's and a cut run's cuts, and `checkResponses` validates all three the same way: `responses` on any other turn
-  (a fix that is not last, a task of a run without cuts, a review) is 400 `bad_report`, and the first last-fix report that leaves a number out gets the one 409
-  `missing_responses`. Any severity may be declined. The gates still run once more after it, and a red one still
-  fails the run.
+  (a fix that is not last, a task of a run without cuts, a review) is 400 `bad_report`, and the first last-fix report
+  that leaves a number out gets the one 409 `missing_responses`. Any severity may be declined. The gates still run once
+  more after it, and a red one still fails the run.
 - **Polish turn** (ADR 0209). When `decide` finds no REVISE and no red gate in the group's round, and every
   reviewer member's last live review is an APPROVE, it collects the `important` and `minor` findings of those reviews
   from the members whose stage has polish on, in stage order. With none the group ends. Otherwise the run's worker

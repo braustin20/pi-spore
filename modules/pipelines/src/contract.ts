@@ -42,8 +42,8 @@ export interface Pipelines {
   /**
    * Sends leftover cuts of a passed run to that run's worker agent: starts a run of the built-in `cut` pipeline linked
    * to it, asked by `askingAgentId`. The passed run stays passed. Throws 404 `run_not_found`; 409 `run_not_passed`;
-   * 409 `run_not_newest` when a later run of the workspace started; 409 `worker_gone` when its worker agent is missing,
-   * deleted, or closed; 409 `cut_limit` when the run is the second cut run in a row; and `start`'s errors.
+   * 409 `cut_limit` when the run is the second cut run in a row; and `start`'s errors, including 409 `run_not_newest`
+   * when a later run of the workspace started and 409 `worker_gone` when its worker agent is missing, deleted, or closed.
    */
   cut(runId: string, cuts: string[], askingAgentId: string): Promise<PipelineRun>;
   /**

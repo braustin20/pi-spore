@@ -29,11 +29,11 @@ import {
   pipelinesModule,
   type StartRunRequest,
 } from "@pi-spore/mod-pipelines/server";
-import { ProjectsKey, projectsModule } from "@pi-spore/mod-projects/server";
+import { projectsModule } from "@pi-spore/mod-projects/server";
 import { runsModule } from "@pi-spore/mod-runs/server";
 import { createUsageModule } from "@pi-spore/mod-usage/server";
 import { vcsFolderModule } from "@pi-spore/mod-vcs-folder/server";
-import { createGitProvider, vcsGitModule } from "@pi-spore/mod-vcs-git/server";
+import { vcsGitModule } from "@pi-spore/mod-vcs-git/server";
 import { workspacesModule } from "@pi-spore/mod-workspaces/server";
 import type { JobView, ServerModule } from "@pi-spore/module-api";
 import { createTestServer, type TestServer } from "@pi-spore/server-core/testing";
@@ -4584,7 +4584,7 @@ describe("leftover cuts of a passed run", () => {
 
   it("refuses another chat's run, a run that has not passed, a closed worker, and a third cut in a row", async () => {
     const server = await start({
-      env: scriptEnv({ worker: [DONE, ANSWERED, ANSWERED, "hang"] }),
+      env: scriptEnv({ worker: [DONE, ANSWERED, ANSWERED, DONE, "hang"] }),
     });
     const { ids, passed } = await passedRun(server, "cut-refusals");
     const cutUntilEnded = async (runId: string) =>
@@ -4609,7 +4609,10 @@ describe("leftover cuts of a passed run", () => {
       async () =>
         (await server.request("POST", `/api/agents/${second.workerAgentId}/close`)).status === 200,
     );
-    expect(await errorOf(await cut(server, ids, second.id), 409)).toBe("worker_gone");
+    const gone = await passedRun(server, "cut-refusals-gone");
+    const closeGone = `/api/agents/${gone.passed.workerAgentId}/close`;
+    await until(async () => (await server.request("POST", closeGone)).status === 200);
+    expect(await errorOf(await cut(server, gone.ids, gone.passed.id), 409)).toBe("worker_gone");
     const { run: stopped } = await json<{ run: PipelineRun }>(
       await startRun(server, ids.workspaceId),
       201,
@@ -4617,78 +4620,6 @@ describe("leftover cuts of a passed run", () => {
     await json(await server.request("POST", `/api/pipelines/runs/${stopped.id}/cancel`));
     // The new worker chat is the active one, so it asked for this run.
     expect(await errorOf(await cut(server, other, stopped.id), 409)).toBe("run_not_passed");
-  });
-
-  it("refuses a cut whose worker was closed while the cut read the workspace head", async () => {
-    let hold = false;
-    let entered = false;
-    let release = () => {};
-    const released = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    // Git, but its head read waits while `hold` is set, for projects whose folder name ends with "-held".
-    const heldGit: ServerModule = {
-      id: "held-git",
-      requires: ["projects"],
-      core: false,
-      setup(host) {
-        const git = createGitProvider(host.exec, host.home.worktrees);
-        const changes = git.changes as NonNullable<typeof git.changes>;
-        host.use(ProjectsKey).registerVcs({
-          ...git,
-          kind: "held-git",
-          priority: 20,
-          detect: async (path) => path.endsWith("-held") && git.detect(path),
-          changes: {
-            ...changes,
-            head: async (location) => {
-              if (hold) {
-                entered = true;
-                await released;
-              }
-              return changes.head(location);
-            },
-          },
-        });
-      },
-    };
-    const server = await start({ env: scriptEnv({ worker: [DONE] }), extraModules: [heldGit] });
-    const ids = await workspace(server, "cut-held", {
-      git: true,
-      config: config({ check: "pass", test: "pass" }),
-    });
-    userPipeline(server.paths.root, "p", IMPLEMENT);
-    const { run } = await json<{ run: PipelineRun }>(await startRun(server, ids.workspaceId), 201);
-    const passed = await untilEnded(server, run.id);
-    hold = true;
-
-    const pending = cut(server, ids, passed.id);
-    await until(() => entered);
-    await until(
-      async () =>
-        (await server.request("POST", `/api/agents/${passed.workerAgentId}/close`)).status === 200,
-    );
-    release();
-
-    expect(await errorOf(await pending, 409)).toBe("worker_gone");
-    const { runs } = await json<{ runs: PipelineRun[] }>(
-      await server.request("GET", `/api/pipelines/workspaces/${ids.workspaceId}/runs`),
-    );
-    expect(runs.map((found) => found.id)).toEqual([passed.id]);
-  });
-
-  it("keeps a blocked cut run on its worker: Fresh agent is refused", async () => {
-    const server = await start({ env: scriptEnv({ worker: [DONE, { error: LIMIT }] }) });
-    const { ids, passed } = await passedRun(server, "cut-fresh");
-    const { run } = await json<{ run: PipelineRun }>(await cut(server, ids, passed.id), 201);
-    await until(async () => (await getRun(server, run.id)).blocked !== undefined);
-
-    const fresh = await server.request("POST", `/api/pipelines/runs/${run.id}/fresh`);
-
-    expect(await errorOf(fresh, 409)).toBe("cut_keeps_worker");
-    const blocked = await getRun(server, run.id);
-    expect(blocked.blocked).toContain("A cut run keeps its worker");
-    expect(blocked.turns.map((turn) => turn.agentId)).toEqual([passed.workerAgentId]);
   });
 });
 

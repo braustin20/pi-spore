@@ -670,11 +670,9 @@ const fixPrompt = (
   ].join("\n");
 };
 
-/** The last sentence of a block message: what Retry and Fresh agent do. A cut run has no Fresh agent. */
-const choicesOf = (role: StageRole, cut = false) =>
-  cut
-    ? "Retry tells the same agent to continue. A cut run keeps its worker: if it cannot go on, stop the run and start a new pipeline run with a brief."
-    : `Retry tells the same agent to continue. Fresh agent starts a fresh ${role} agent for this turn.`;
+/** The last sentence of a block message: what Retry and Fresh agent do. */
+const choicesOf = (role: StageRole) =>
+  `Retry tells the same agent to continue. Fresh agent starts a fresh ${role} agent for this turn.`;
 
 /** How many files of each scope the handoff note lists. */
 const HANDOFF_FILES = 30;
@@ -1974,7 +1972,7 @@ export const pipelinesModule: ServerModule = {
         provider === undefined
           ? `${agent} ${problem}`
           : `the model server ${provider} failed for ${agent}: ${problem}`;
-      return `stage ${turn.stage}: ${what}. ${choicesOf(turn.role, requireRun(turn.run_id).cuts !== null)}`;
+      return `stage ${turn.stage}: ${what}. ${choicesOf(turn.role)}`;
     };
 
     /**
@@ -2975,8 +2973,6 @@ export const pipelinesModule: ServerModule = {
           "run_not_passed",
           `Pipeline run ${run.id} is ${run.state}; only a passed run takes cuts. ${NEW_RUN}`,
         );
-      requireNewest(run);
-      requireWorker(run);
       let cutRuns = 0;
       let link: RunRow | undefined = run;
       while (link && link.cuts !== null) {
@@ -3116,16 +3112,9 @@ export const pipelinesModule: ServerModule = {
     );
 
     // Fresh agent: the failed turn gets `error`, and a fresh agent of its role takes it over (ADR 0140).
-    host.routes.post("/runs/:id/fresh", async (c) => {
-      const runId = c.req.param("id");
-      if (requireRun(runId).cuts !== null)
-        throw new ApiError(
-          409,
-          "cut_keeps_worker",
-          `A cut run keeps the worker of the run it cuts. Retry it, or stop it. ${NEW_RUN}`,
-        );
-      return c.json({ run: await retryRun(runId, "error") });
-    });
+    host.routes.post("/runs/:id/fresh", async (c) =>
+      c.json({ run: await retryRun(c.req.param("id"), "error") }),
+    );
 
     // The user steps away (ADR 0187). The open turn goes on; the stage job starts nothing until Resume.
     host.routes.post("/runs/:id/pause", (c) => {
