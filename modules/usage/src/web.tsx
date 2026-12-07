@@ -532,6 +532,8 @@ function UsagePage() {
   const [data, setData] = useState<Data | undefined>();
   const [error, setError] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
+  // Apart from `load`, so the performance panel refreshes even when another panel's request fails.
+  const [refreshedAt, setRefreshedAt] = useState(() => Date.now());
 
   const load = useCallback(() => {
     setBusy(true);
@@ -562,7 +564,13 @@ function UsagePage() {
   return (
     <Page>
       <PageHeader title="Usage">
-        <Button onClick={load} disabled={busy}>
+        <Button
+          onClick={() => {
+            setRefreshedAt(Date.now());
+            load();
+          }}
+          disabled={busy}
+        >
           <RefreshCw className="size-4" aria-hidden="true" />
           Refresh
         </Button>
@@ -610,9 +618,11 @@ function UsagePage() {
           </p>
 
           <TokenPanel tokens={data.tokens} />
-
-          <PerformancePanel loadedAt={data.loadedAt} />
-
+        </>
+      )}
+      <PerformancePanel refreshedAt={refreshedAt} />
+      {data && (
+        <>
           <RoutingPanel routing={data.routing} loadedAt={data.loadedAt} />
 
           <CalibrationPanel calibration={data.calibration} reload={load} onError={setError} />

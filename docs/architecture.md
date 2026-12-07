@@ -1406,12 +1406,14 @@ See [ADR 0022](decisions/0022-usage-tracking.md).
   confirm dialog (ADR 0029) and sends the request only on yes. It loads on open and on Refresh.
 - The page's "Model performance" section (`performance-panel.tsx`) reads only `GET usage/models` and its trend
   route, with its own filters (since 7, 30, or 90 days, or all; place; role and stage from the loaded models'
-  `mix`) and reloads on Refresh. Its table (10 rows a page) shows each model's calls, speed p50 / p90 with `n`
-  (muted with a title under `minSample`), cache share, failures, cost, a `backfilled` note, and its mix. `Trend`
-  opens six small plain SVG charts (`TrendChart`, no chart library) by day or week: hollow points are
-  `approximate`, muted ones under `minSample` or with unpriced calls (a bucket with no priced call has no cost
-  point). While a request runs, the panel shows "Loading…", never figures read under other filters. The compare
-  table puts two picked models side by side.
+  `mix`). Refresh reloads it even when another panel's request fails. Its table (10 rows a page) shows each model's
+  calls, speed p50 / p90 with `n` (muted with a title under `minSample`), cache share, failures, cost (`free` only
+  for a local model with every call priced), a `backfilled` note, and its mix. `Trend` opens six small plain SVG
+  charts (`TrendChart`, no chart library) by day or week: hollow points are `approximate`, muted ones under
+  `minSample` or with unpriced calls. A bucket with calls but no value (such as no priced call) breaks the line, and
+  the headline is the latest bucket's value, `–` when unknown. While a request runs, the panel shows "Loading…",
+  never figures read under other filters or before a refresh. The compare table puts two picked models side by
+  side; picking the other column's model swaps the columns.
 - CLI: `pi-spore usage calibration [--json]` prints the same report.
 
 ## 11b. Home and questions (attention module)

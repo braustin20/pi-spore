@@ -59,25 +59,27 @@ function queryOf(filters: Filters, now: number): string {
 
 /**
  * Loads `path?query`, and again when the URL or `reload` changes. An answer to an older request is dropped, and an
- * answer is returned only while its URL is the current one, so a figure never shows under a filter it was not read
- * with.
+ * answer is returned only while its URL and `reload` are the current ones, so a figure never shows under a filter
+ * or a refresh it was not read with.
  */
 function useLoad<T>(path: string, query: string, reload: number, read: (body: unknown) => T) {
   const api = useApi();
   const url = query ? `${path}?${query}` : path;
-  const [state, setState] = useState<{ url: string; data?: T; error?: string }>();
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `read` is a plain parse, and `reload` only triggers
+  const [state, setState] = useState<{ url: string; reload: number; data?: T; error?: string }>();
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `read` is a plain parse
   useEffect(() => {
     let live = true;
     api
       .get(url)
-      .then((body) => live && setState({ url, data: read(body) }))
-      .catch((caught: unknown) => live && setState({ url, error: messageOf(caught) }));
+      .then((body) => live && setState({ url, reload, data: read(body) }))
+      .catch((caught: unknown) => live && setState({ url, reload, error: messageOf(caught) }));
     return () => {
       live = false;
     };
   }, [api, url, reload]);
-  return state?.url === url ? state : { data: undefined, error: undefined };
+  return state?.url === url && state.reload === reload
+    ? state
+    : { data: undefined, error: undefined };
 }
 
 const topCounts = (counts: Record<string, number>) =>
@@ -127,7 +129,9 @@ const failuresOf = (model: ModelPerformance) => (
 // A call without a price adds 0, so a partly priced cost says how many calls it covers.
 const costOf = (model: ModelPerformance) => (
   <>
-    {model.local && model.cost === 0 ? "free" : formatDollars(model.cost)}
+    {model.local && model.cost === 0 && model.pricedCalls === model.calls
+      ? "free"
+      : formatDollars(model.cost)}
     {model.pricedCalls < model.calls && (
       <div className="text-[11px] text-muted">
         {model.pricedCalls} of {model.calls} priced
@@ -229,13 +233,22 @@ function TrendChart({
     span === 0 ? WIDTH / 2 : PAD + ((start - first) / span) * (WIDTH - 2 * PAD);
   const y = (value: number) =>
     max === min ? HEIGHT / 2 : HEIGHT - PAD - ((value - min) / (max - min)) * (HEIGHT - 2 * PAD);
-  const last = shown.at(-1);
+  const latest = points.at(-1);
+  const latestValue = latest ? chart.value(latest) : null;
+  // A bucket with calls but no value breaks the line, so the line never bridges an unknown.
+  let path = "";
+  let drawing = false;
+  for (const point of points) {
+    const value = chart.value(point);
+    if (value !== null) path += `${drawing ? "L" : "M"}${x(point.start)},${y(value)} `;
+    drawing = value !== null;
+  }
   const note = chart.note?.(points);
   return (
     <figure className="m-0 flex min-w-0 flex-col gap-1 rounded-lg border border-line p-2">
       <figcaption className="flex justify-between gap-2 text-xs">
         <span className="text-muted">{chart.label}</span>
-        <span className="font-mono">{last ? chart.format(last.value) : "–"}</span>
+        <span className="font-mono">{latestValue === null ? "–" : chart.format(latestValue)}</span>
       </figcaption>
       <svg
         viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
@@ -243,14 +256,7 @@ function TrendChart({
         role="img"
         aria-label={`${chart.label} of ${model}`}
       >
-        {shown.length > 1 && (
-          <polyline
-            points={shown.map(({ point, value }) => `${x(point.start)},${y(value)}`).join(" ")}
-            fill="none"
-            stroke="currentColor"
-            strokeWidth={1.5}
-          />
-        )}
+        <path d={path} fill="none" stroke="currentColor" strokeWidth={1.5} />
         {shown.map(({ point, value }) => (
           <circle
             key={point.start}
@@ -265,7 +271,7 @@ function TrendChart({
         ))}
       </svg>
       <p className="m-0 text-[11px] text-muted">
-        {last ? `${chart.format(min)} – ${chart.format(max)}` : "no values"}
+        {shown.length > 0 ? `${chart.format(min)} – ${chart.format(max)}` : "no values"}
         {note && `, ${note}`}
       </p>
     </figure>
@@ -391,8 +397,12 @@ function Compare({
   const first = chosen[0] ?? other(chosen[1]);
   const pair = [first, chosen[1] ?? other(first)] as const;
   const pick = (index: 0 | 1) => (event: ChangeEvent<HTMLSelectElement>) => {
-    const next: Pair = [refOf(pair[0]), refOf(pair[1])];
+    const current: Pair = [refOf(pair[0]), refOf(pair[1])];
+    const facing = index === 0 ? 1 : 0;
+    // Picking the other column's model swaps the columns, so a model is never compared with itself.
+    const next = [...current] as Pair;
     next[index] = event.target.value;
+    if (event.target.value === current[facing]) next[facing] = current[index];
     setPicked(next);
   };
   return (
@@ -462,7 +472,7 @@ const Loading = () => <p className="m-0 text-sm text-muted">Loading…</p>;
 const SPEED_HEADS = ["Decode tok/s", "Prefill tok/s", "First token s"];
 
 /** Per-model speeds, use, and cost from the stored model calls, with a trend and a compare of two models. */
-export function PerformancePanel({ loadedAt }: { loadedAt: number }) {
+export function PerformancePanel({ refreshedAt }: { refreshedAt: number }) {
   const [filters, setFilters] = useState<Filters>({
     days: "30",
     place: ANY,
@@ -472,8 +482,8 @@ export function PerformancePanel({ loadedAt }: { loadedAt: number }) {
   const [trendOf, setTrendOf] = useState<string>();
   const [bucket, setBucket] = useState<UsageTrendBucket>("day");
   const [picked, setPicked] = useState<Pair>(["", ""]);
-  const query = queryOf(filters, loadedAt);
-  const { data, error } = useLoad("usage/models", query, loadedAt, (body) =>
+  const query = queryOf(filters, refreshedAt);
+  const { data, error } = useLoad("usage/models", query, refreshedAt, (body) =>
     parse(ModelsPerformanceResponse, body, "model performance"),
   );
   const models = data?.models ?? [];
@@ -609,7 +619,7 @@ export function PerformancePanel({ loadedAt }: { loadedAt: number }) {
             <TrendView
               model={trendOf}
               query={query}
-              reload={loadedAt}
+              reload={refreshedAt}
               bucket={bucket}
               setBucket={setBucket}
               minSample={minSample}

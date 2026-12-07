@@ -47,6 +47,7 @@ const models: ModelsPerformanceResponse = {
       timedCalls: 4,
       decodeTps: speed(30, 4),
       cost: 0,
+      pricedCalls: 12,
       mix: { roles: { scout: 12 }, stages: { "(none)": 12 } },
     }),
   ],
@@ -55,13 +56,13 @@ const models: ModelsPerformanceResponse = {
   table: { rows: 52, bytes: 20_480 },
 };
 
-const point = (start: number, approximate: boolean): ModelTrendPoint => ({
+const point = (start: number, approximate: boolean, pricedCalls: number): ModelTrendPoint => ({
   start,
   calls: 6,
   failures: 0,
   output: 500,
-  cost: 0,
-  pricedCalls: 6,
+  cost: pricedCalls * 0.5,
+  pricedCalls,
   cacheShare: 0.5,
   decodeTps: speed(30, 6),
   prefillTps: speed(800, 6),
@@ -93,7 +94,7 @@ async function renderPanel() {
           provider,
           model: name,
           bucket,
-          points: [point(Date.UTC(2026, 10, 2), true), point(Date.UTC(2026, 10, 3), false)],
+          points: [point(Date.UTC(2026, 10, 2), true, 6), point(Date.UTC(2026, 10, 3), false, 0)],
         };
       }
       throw new Error(`unexpected GET ${path}`);
@@ -105,7 +106,7 @@ async function renderPanel() {
     act(async () => {
       reactRoot.render(
         <ApiContext value={api}>
-          <PerformancePanel loadedAt={loadedAt} />
+          <PerformancePanel refreshedAt={loadedAt} />
         </ApiContext>,
       );
     });
@@ -175,7 +176,10 @@ it("greys thin speeds, notes backfilled calls, shows the mix, and refetches on f
   await choose(root.querySelector("select[aria-label=Since]"), "");
   const allTime = gets.at(-1);
   expect(allTime).toBe("usage/models?place=local&stage=all");
+  hold();
   await render(LOADED_AT + 60_000);
+  expect(root.querySelector("tbody")).toBeNull();
+  await release();
   expect(gets.at(-1)).toBe(allTime);
   expect(gets.filter((each) => each === allTime)).toHaveLength(2);
 });
@@ -196,6 +200,10 @@ it("loads a model's trend into six charts and refetches by week", async () => {
   // Six decode samples are under the minimum of ten, so the points are muted.
   expect(charts[0]?.querySelector("circle")?.getAttribute("class")).toBe("text-muted");
   expect(charts[3]?.querySelector("circle")?.getAttribute("class")).toBeNull();
+  // The latest bucket has calls but no price: its cost is unknown, not the older bucket's.
+  const cost = charts[5]?.closest("figure");
+  expect(cost?.querySelector("figcaption")?.textContent).toBe("Cost–");
+  expect(cost?.textContent).toContain("6 of 12 calls priced");
 
   const week = [...root.querySelectorAll("button")].find((each) => each.textContent === "Week");
   await act(async () => week?.click());
@@ -207,7 +215,7 @@ it("compares the two picked models side by side with their sample sizes", async 
   const second = root.querySelector<HTMLSelectElement>("select[aria-label='Second model']");
   expect(second?.value).toBe("lmstudio/qwen/coder");
   await choose(root.querySelector("select[aria-label='First model']"), "lmstudio/qwen/coder");
-  await choose(second, "anthropic/claude");
+  expect(second?.value).toBe("anthropic/claude");
   const compare = [...root.querySelectorAll("table")].at(-1) as HTMLTableElement;
   expect([...compare.querySelectorAll("thead th")].map((each) => each.textContent)).toEqual([
     "",
