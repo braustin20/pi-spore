@@ -200,84 +200,25 @@ interface SpeedRow {
   prefill_tps: number | null;
 }
 
-const yieldToServer = () => new Promise<void>((resolve) => setImmediate(resolve));
-
-/**
- * Calls `visit` for each UTC day that has matching calls, with that day's WHERE clause and its parameters, and lets
- * the event loop run between days. A read of the whole history is a series of one-day queries, so no query holds the
- * server for long, and nothing is capped.
- */
-async function eachDay(
+/** The speeds of the matching calls, per `key`: three numbers a call. */
+function speedsOf(
   store: Store,
   filter: CallFilter,
   extra: string[],
   extraParams: SqlValue[],
-  visit: (where: string, params: SqlValue[], dayStart: number) => void,
-): Promise<void> {
-  let from = Number.MIN_SAFE_INTEGER;
-  for (;;) {
-    const next = whereOf(filter, [...extra, "started_at >= ?"], [...extraParams, from]);
-    const first = store.get<{ first: number | null }>(
-      `SELECT MIN(started_at) AS first FROM usage_model_calls ${next.where}`,
-      ...next.params,
-    )?.first;
-    if (first === null || first === undefined) return;
-    const start = Math.floor(first / DAY_MS) * DAY_MS;
-    // A start time too large for the next day to differ from this one would find the same row again forever.
-    if (!(start + DAY_MS > first)) {
-      throw new Error(`usage_model_calls has a start time out of range: ${first}`);
-    }
-    const day = whereOf(
-      filter,
-      [...extra, "started_at >= ?", "started_at < ?"],
-      [...extraParams, start, start + DAY_MS],
-    );
-    visit(day.where, day.params, start);
-    from = start + DAY_MS;
-    await yieldToServer();
-  }
-}
-
-/** Adds the rows of one day's groups to the groups found so far; a group seen on two days is summed. */
-function collect<T extends Sums>(
-  found: Map<string, T>,
-  rows: T[],
-  key: (row: T) => string,
-  also: (same: T, row: T) => void = () => {},
-) {
-  for (const row of rows) {
-    const same = found.get(key(row));
-    if (same === undefined) {
-      found.set(key(row), row);
-      continue;
-    }
-    same.calls += row.calls;
-    same.input += row.input;
-    same.cache_read += row.cache_read;
-    same.cache_write += row.cache_write;
-    same.output += row.output;
-    same.reasoning += row.reasoning;
-    same.duration_ms += row.duration_ms;
-    same.costed += row.costed;
-    if (row.cost !== null) same.cost = (same.cost ?? 0) + row.cost;
-    also(same, row);
-  }
-}
-
-/** Adds the speeds of one day's calls to `found`, per `key`: three numbers a call. */
-function addSpeeds(
-  store: Store,
-  where: string,
-  params: SqlValue[],
-  found: Map<string, SpeedValues>,
   key: (row: SpeedRow) => string,
-) {
+): Map<string, SpeedValues> {
+  const { where, params } = whereOf(
+    filter,
+    [...extra, "(first_token_at IS NOT NULL OR decode_tps IS NOT NULL OR prefill_tps IS NOT NULL)"],
+    extraParams,
+  );
   const rows = store.all<SpeedRow>(
     `SELECT provider, model, started_at, first_token_at - started_at AS first_token_ms, decode_tps, prefill_tps
-     FROM usage_model_calls ${where}
-      AND (first_token_at IS NOT NULL OR decode_tps IS NOT NULL OR prefill_tps IS NOT NULL)`,
+     FROM usage_model_calls ${where}`,
     ...params,
   );
+  const found = new Map<string, SpeedValues>();
   for (const row of rows) {
     const values = found.get(key(row)) ?? { decodeTps: [], prefillTps: [], firstTokenMs: [] };
     found.set(key(row), values);
@@ -285,6 +226,7 @@ function addSpeeds(
     if (row.prefill_tps !== null) values.prefillTps.push(row.prefill_tps);
     if (row.first_token_ms !== null) values.firstTokenMs.push(row.first_token_ms);
   }
+  return found;
 }
 
 interface ModelGroup extends Sums {
@@ -329,37 +271,17 @@ function tableOf(store: Store) {
   return { rows, bytes };
 }
 
-export async function modelsPerformance(
-  store: Store,
-  filter: CallFilter,
-): Promise<ModelsPerformanceResponse> {
+export function modelsPerformance(store: Store, filter: CallFilter): ModelsPerformanceResponse {
   const modelKey = (row: { provider: string; model: string }) =>
     JSON.stringify([row.provider, row.model]);
-  const found = new Map<string, ModelGroup>();
-  const values = new Map<string, SpeedValues>();
-  await eachDay(store, filter, [], [], (where, params) => {
-    collect(
-      found,
-      store.all<ModelGroup>(
-        `SELECT provider, model, role, stage, stop_reason, local, backfilled, first_token_at IS NOT NULL AS timed, ${SUMS}
-         FROM usage_model_calls ${where}
-         GROUP BY provider, model, role, stage, stop_reason, local, backfilled, timed`,
-        ...params,
-      ),
-      (row) =>
-        JSON.stringify([
-          modelKey(row),
-          row.role,
-          row.stage,
-          row.stop_reason,
-          row.local,
-          row.backfilled,
-          row.timed,
-        ]),
-    );
-    addSpeeds(store, where, params, values, modelKey);
-  });
-  const groups = [...found.values()];
+  const { where, params } = whereOf(filter);
+  const groups = store.all<ModelGroup>(
+    `SELECT provider, model, role, stage, stop_reason, local, backfilled, first_token_at IS NOT NULL AS timed, ${SUMS}
+     FROM usage_model_calls ${where}
+     GROUP BY provider, model, role, stage, stop_reason, local, backfilled, timed`,
+    ...params,
+  );
+  const values = speedsOf(store, filter, [], [], modelKey);
   const models = [...groupBy(groups, modelKey)]
     .map(([key, modelGroups]) => modelPerformance(modelGroups, values.get(key)))
     .sort(
@@ -381,9 +303,8 @@ interface DayRow extends TokenColumns {
   local: number;
   calls: number;
   errors: number;
-  /** Null for a day summed before the column existed. */
-  aborted: number | null;
-  priced_calls: number | null;
+  aborted: number;
+  priced_calls: number;
   timed_calls: number;
   decode_p50: number | null;
   decode_p90: number | null;
@@ -477,11 +398,10 @@ function trendPoint(start: number, found: Bucket): ModelTrendPoint {
     calls: sum(groups.map((group) => group.calls)) + sum(days.map((day) => day.calls)),
     failures:
       sum(groups.filter((group) => failed(group.stop_reason)).map((group) => group.calls)) +
-      sum(days.map((day) => day.errors + (day.aborted ?? 0))),
-    failuresExact: days.every((day) => day.aborted !== null),
+      sum(days.map((day) => day.errors + day.aborted)),
     output: tokens.output,
     cost: costOf([...groups, ...days]),
-    pricedCalls: pricedOf(groups) + sum(days.map((day) => day.priced_calls ?? 0)),
+    pricedCalls: pricedOf(groups) + sum(days.map((day) => day.priced_calls)),
     cacheShare: cacheShare(tokens),
     decodeTps: speed(
       (s) => s.decodeTps,
@@ -502,32 +422,22 @@ function trendPoint(start: number, found: Bucket): ModelTrendPoint {
   };
 }
 
-export async function modelTrend(
+export function modelTrend(
   store: Store,
   ref: { provider: string; model: string },
   filter: CallFilter,
   bucket: UsageTrendBucket,
-): Promise<ModelTrendResponse> {
+): ModelTrendResponse {
   const extra = ["provider = ?", "model = ?"];
-  const extraParams = [ref.provider, ref.model];
-  const found = new Map<string, TrendGroup>();
-  const values = new Map<string, SpeedValues>();
-  const valuesKey = (row: SpeedRow) => String(bucketStart(row.started_at, bucket));
-  const scanned = new Set<number>();
-  await eachDay(store, filter, extra, extraParams, (where, params, start) => {
-    scanned.add(start);
-    collect(
-      found,
-      store.all<TrendGroup>(
-        `SELECT started_at / ${DAY_MS} AS day, stop_reason, local, ${SUMS}
-         FROM usage_model_calls ${where} GROUP BY day, stop_reason, local`,
-        ...params,
-      ),
-      (row) => JSON.stringify([row.day, row.stop_reason, row.local]),
-    );
-    addSpeeds(store, where, params, values, valuesKey);
-  });
-  const groups = [...found.values()];
+  const { where, params } = whereOf(filter, extra, [ref.provider, ref.model]);
+  const groups = store.all<TrendGroup>(
+    `SELECT started_at / ${DAY_MS} AS day, stop_reason, local, ${SUMS}
+     FROM usage_model_calls ${where} GROUP BY day, stop_reason, local`,
+    ...params,
+  );
+  const values = speedsOf(store, filter, extra, [ref.provider, ref.model], (row) =>
+    String(bucketStart(row.started_at, bucket)),
+  );
   const buckets = new Map<number, Bucket>();
   const at = (start: number) => {
     const found = buckets.get(start) ?? {
@@ -539,9 +449,8 @@ export async function modelTrend(
     return found;
   };
   for (const group of groups) at(bucketStart(group.day * DAY_MS, bucket)).groups.push(group);
-  // A prune can roll up a day the scan has read while it yields: that day counts once, from its raw rows.
   for (const day of rollupDays(store, ref.provider, ref.model, filter)) {
-    if (!scanned.has(dayStart(day))) at(bucketStart(dayStart(day), bucket)).days.push(day);
+    at(bucketStart(dayStart(day), bucket)).days.push(day);
   }
   const points = [...buckets]
     .sort(([a], [b]) => a - b)
@@ -618,28 +527,11 @@ function turnsOf(groups: RunGroup[], run: PipelineRun | undefined): RunTurnPerfo
     .map((turn) => turn.entry);
 }
 
-/** Runs per query of a model-filtered read. */
-const RUN_BATCH = 200;
-
-function eligibleRuns(store: Store, filter: RunFilter, model: { provider: string; model: string }) {
-  const { where, params } = whereOf(
-    filter,
-    ["run_id IS NOT NULL", "provider = ?", "model = ?"],
-    [model.provider, model.model],
-  );
-  return store
-    .all<{ run_id: string }>(
-      `SELECT DISTINCT run_id FROM usage_model_calls ${where} ORDER BY run_id`,
-      ...params,
-    )
-    .map((row) => row.run_id);
-}
-
-export async function runsPerformance(
+export function runsPerformance(
   store: Store,
   deps: { pipelines: Pipelines; cards: Cards; now: number },
   filter: RunFilter,
-): Promise<RunsPerformanceResponse> {
+): RunsPerformanceResponse {
   const outcomes = new Map(
     store
       .all<OutcomeRow>(
@@ -647,52 +539,30 @@ export async function runsPerformance(
       )
       .map((row) => [row.run_id, row]),
   );
-  const found = new Map<string, RunGroup>();
-  const visit = (where: string, params: SqlValue[]) =>
-    collect(
-      found,
-      store.all<RunGroup>(
-        `SELECT run_id, workspace_id, project_id, agent_id, turn_id, stage, turn_kind, provider, model, local,
-          MIN(started_at) AS first_at, ${SUMS}
-         FROM usage_model_calls ${where}
-         GROUP BY run_id, workspace_id, project_id, agent_id, turn_id, stage, turn_kind, provider, model, local`,
-        ...params,
-      ),
-      (row) =>
-        JSON.stringify([
-          row.run_id,
-          row.workspace_id,
-          row.project_id,
-          row.agent_id,
-          row.turn_id,
-          row.stage,
-          row.turn_kind,
-          row.provider,
-          row.model,
-          row.local,
-        ]),
-      (same, row) => {
-        same.first_at = Math.min(same.first_at, row.first_at);
-      },
-    );
-  if (filter.model) {
-    // A run counts when any of its calls in range is on the model, and then all its calls in range are summed. Only
-    // those runs are read, in batches.
-    const ids = eligibleRuns(store, filter, filter.model);
-    for (let at = 0; at < ids.length; at += RUN_BATCH) {
-      const batch = ids.slice(at, at + RUN_BATCH);
-      const { where, params } = whereOf(
-        filter,
-        [`run_id IN (${batch.map(() => "?").join(", ")})`],
-        batch,
-      );
-      visit(where, params);
-      await yieldToServer();
-    }
-  } else {
-    await eachDay(store, filter, ["run_id IS NOT NULL"], [], visit);
-  }
-  const groups = [...found.values()].sort((a, b) => a.first_at - b.first_at);
+  const model = filter.model;
+  // A run counts when any of its calls in range is on the model, and then all its calls in range are summed.
+  const inModel =
+    model === undefined
+      ? undefined
+      : whereOf(filter, ["provider = ?", "model = ?"], [model.provider, model.model]);
+  const { where, params } = whereOf(
+    filter,
+    [
+      "run_id IS NOT NULL",
+      ...(inModel === undefined
+        ? []
+        : [`run_id IN (SELECT run_id FROM usage_model_calls ${inModel.where})`]),
+    ],
+    inModel?.params ?? [],
+  );
+  const groups = store.all<RunGroup>(
+    `SELECT run_id, workspace_id, project_id, agent_id, turn_id, stage, turn_kind, provider, model, local,
+      MIN(started_at) AS first_at, ${SUMS}
+     FROM usage_model_calls ${where}
+     GROUP BY run_id, workspace_id, project_id, agent_id, turn_id, stage, turn_kind, provider, model, local
+     ORDER BY first_at`,
+    ...params,
+  );
   const runs = [...groupBy(groups, (group) => group.run_id)]
     .sort(([, a], [, b]) => (b[0]?.first_at ?? 0) - (a[0]?.first_at ?? 0))
     .map(([runId, runGroups]): RunPerformance => {

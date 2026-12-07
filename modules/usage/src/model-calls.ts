@@ -55,9 +55,6 @@ CREATE INDEX usage_model_calls_agent ON usage_model_calls (agent_id);
 
 const ERROR_LENGTH = 200;
 
-/** The largest time a Date holds, in ms: past it a day has no name, and the day scans cannot step on. */
-export const MAX_DATE = 8.64e15;
-
 /**
  * A call's duration and speeds in tokens per second. Pi's `input` is already the uncached part; cache writes are
  * processed too, so both count toward prefill. A speed is null without a first token or over an empty span.
@@ -340,7 +337,6 @@ export function recordModelCalls(
   };
 
   const store = async (call: ModelCall): Promise<void> => {
-    if (Math.abs(call.startedAt) > MAX_DATE) throw new RangeError("startedAt is out of range");
     const local = await localModel(call.provider, call.model);
     const rung =
       call.requestedModel === "spore/auto"
@@ -412,15 +408,10 @@ ALTER TABLE usage_model_calls ADD COLUMN cost REAL;
 ALTER TABLE usage_model_days ADD COLUMN cost REAL;
 `;
 
-/**
- * Aborted and priced calls of a day, added after the other columns existed: null means unknown, because the row was
- * summed before the columns did. A later sum into a row with a null stays null. A row without a price on any call
- * has none priced; one with a price on some calls is left unknown.
- */
+/** Aborted and priced calls of a day. */
 export const MODEL_DAYS_COUNTS_MIGRATION = `
-ALTER TABLE usage_model_days ADD COLUMN aborted INTEGER;
-ALTER TABLE usage_model_days ADD COLUMN priced_calls INTEGER;
-UPDATE usage_model_days SET priced_calls = CASE WHEN local = 1 THEN calls WHEN cost IS NULL THEN 0 END;
+ALTER TABLE usage_model_days ADD COLUMN aborted INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE usage_model_days ADD COLUMN priced_calls INTEGER NOT NULL DEFAULT 0;
 `;
 
 /**
@@ -575,8 +566,7 @@ function rollUp(host: ServerHost, cutoff: number, total: RollUpTotal): void {
             duration_ms = duration_ms + excluded.duration_ms, timed_calls = timed_calls + excluded.timed_calls,
             cost = CASE WHEN cost IS NULL AND excluded.cost IS NULL THEN NULL
               ELSE COALESCE(cost, 0) + COALESCE(excluded.cost, 0) END,
-            aborted = CASE WHEN aborted IS NULL THEN NULL ELSE aborted + excluded.aborted END,
-            priced_calls = CASE WHEN priced_calls IS NULL THEN NULL ELSE priced_calls + excluded.priced_calls END`,
+            aborted = aborted + excluded.aborted, priced_calls = priced_calls + excluded.priced_calls`,
           day,
           g.provider,
           g.model,

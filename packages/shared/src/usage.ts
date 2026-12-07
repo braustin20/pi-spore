@@ -293,8 +293,6 @@ export const ModelTrendPoint = Type.Object({
   calls: Type.Integer(),
   /** `error` and `aborted` calls. */
   failures: Type.Integer(),
-  /** False when a rolled-up day was summed before the rollup counted `aborted`: `failures` may be short. */
-  failuresExact: Type.Boolean(),
   output: Type.Number(),
   /** Dollars. Calls without a price add 0: compare `pricedCalls` with `calls`. */
   cost: Type.Number(),

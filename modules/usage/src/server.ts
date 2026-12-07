@@ -497,7 +497,7 @@ export function createUsageModule(options: UsageModuleOptions = {}): ServerModul
       });
 
       host.routes.get("/models", async (c) => {
-        const body: ModelsPerformanceResponse = await modelsPerformance(
+        const body: ModelsPerformanceResponse = modelsPerformance(
           host.store,
           parseFilter((name) => c.req.query(name)),
         );
@@ -511,7 +511,7 @@ export function createUsageModule(options: UsageModuleOptions = {}): ServerModul
         if (bucket !== "day" && bucket !== "week") {
           throw new ApiError(400, "bad_filter", "bucket must be day or week");
         }
-        const body: ModelTrendResponse = await modelTrend(host.store, ref, filter, bucket);
+        const body: ModelTrendResponse = modelTrend(host.store, ref, filter, bucket);
         return c.json(body);
       });
 
@@ -521,7 +521,7 @@ export function createUsageModule(options: UsageModuleOptions = {}): ServerModul
           ["since", "projectId"],
         );
         const model = c.req.query("model");
-        const body: RunsPerformanceResponse = await runsPerformance(
+        const body: RunsPerformanceResponse = runsPerformance(
           host.store,
           { pipelines, cards, now: host.now() },
           {

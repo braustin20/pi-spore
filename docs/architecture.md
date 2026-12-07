@@ -1339,10 +1339,9 @@ See [ADR 0022](decisions/0022-usage-tracking.md).
     `n` is 0. `cacheShare` is cache read ÷ (input + cache read + cache write), null when that is 0. A local row
     counts 0 dollars, and a row with no price adds 0 and is not in `pricedCalls`, so a client compares `pricedCalls`
     with `calls` before it reads a cost as the whole. A failure is a stop reason `error` or `aborted`. A route reads
-    the table one UTC day at a time (sums grouped in SQL, plus the three speeds of each call for the percentiles),
-    with the event loop free between days: nothing is capped, and no query holds the server for more than a day's
-    rows. A million rows took about 4 s for `/models` and 0.7 s for one model's trend. A start time past the Date
-    range is refused when a call is stored, and a stored one makes the scan fail with a 500 instead of looping.
+    with plain queries, run back to back with no `await` between them: sums grouped in SQL, plus the three speeds of
+    each call for the percentiles. Nothing is capped. On 200,000 rows the per-model query took about 180 ms, the
+    speeds about 150 ms, and the per-run query about 75 ms.
   - `GET /api/usage/models`: one entry per `provider/model`, most calls first: calls, backfilled and timed calls
     (a first token), decode, prefill, and first-token percentiles, token sums, cache share, stop reasons,
     failures, cost, priced calls, and a `mix` of call counts per role and per stage (`(none)` when null), so a
@@ -1354,14 +1353,12 @@ See [ADR 0022](decisions/0022-usage-tracking.md).
     route reads `usage_model_days`, and only for a UTC day with no raw row of that model: it adds the day's counts
     and tokens, and takes its percentiles as the mean of the day rows' p50 and p90 weighted by `timed_calls`. Its
     `n` is the timed calls. A rolled-up day's failures are its `errors` plus `aborted`, and its priced calls are
-    `priced_calls`; a day summed before those two columns existed has them null, counts 0 priced and no aborted,
-    and makes its point `failuresExact: false`. A day the scan read as raw rows is never also taken from the rollup, so a prune that lands during the
-    request cannot count it twice. A point with any rolled-up day is `approximate`; in a week that mixes raw and rolled-up days, the raw days count as
-    one exact part in that mean. The rollup has no project or stage, so with `projectId` or `stage` it is not read.
+    `priced_calls`. A point with any rolled-up day is `approximate`; in a week that mixes raw and rolled-up days, the
+    raw days count as one exact part in that mean. The rollup has no project or stage, so with `projectId` or `stage` it is not read.
     With `since`, a rolled-up day counts when it starts at or after it.
   - `GET /api/usage/runs`: filters `since`, `projectId`, and `model` (`provider/model`: only runs with a call on it);
-    `role`, `place`, and `stage` are refused with 400 `bad_filter`. With `model`, one query lists the runs with a call
-    on it and only those runs are summed, in batches.
+    `role`, `place`, and `stage` are refused with 400 `bad_filter`. With `model`, a run counts when any of its calls in
+    range is on the model, and then all its calls in range are summed.
     One entry per `run_id` among the matching rows, newest first by the run's first call: its calls, tokens, cache
     share, cost, distinct models, and `modelMs` (the sum of its calls' `duration_ms`). `PipelinesKey.get` adds the
     name, pipeline, state, times, `wallMs` (end, or now, minus start), and `retries` (the sum of each turn's

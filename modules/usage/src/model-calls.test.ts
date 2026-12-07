@@ -357,19 +357,6 @@ describe("usage_model_calls", () => {
     expect(errorsLogged("A model call was not stored")).toEqual([]);
   });
 
-  it("refuses a start time past the Date range, and the next call is stored", async () => {
-    await setup({ FAKE_PI_CALL: callFile() });
-    const { agentId } = await chat();
-    // Past the Date range a day has no name, so the prune and the day scans could not step over the row.
-    await call(agentId, { timestamp: 2 ** 60 }, false);
-    await call(agentId, { timestamp: START + 10 });
-
-    expect(rows().map((row) => row.started_at)).toEqual([START + 10]);
-    expect(errorsLogged("A model call was not stored")).toEqual([
-      { agent: agentId, error: "RangeError" },
-    ]);
-  });
-
   it("stores a call with null fields when its lookups fail, and the chat goes on after a refused write", async () => {
     const lookupMarker = "LOOKUP-MARKER-7e21";
     const insertMarker = "INSERT-MARKER-0c3f";

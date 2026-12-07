@@ -388,19 +388,15 @@ describe("model call rollup", () => {
     expect(rawAt()).toEqual([dayAt(2), dayAt(2, NOON), dayAt(0, NOON)]);
   });
 
-  it("counts aborted and priced calls in a day row, and leaves a day row from before those counts unknown", async () => {
+  it("counts aborted and priced calls in a day row", async () => {
     settingsFile({ usage: { modelCalls: { keepDays: 2 } } });
     await start();
     insertCall({ at: dayAt(3, NOON), stop: "aborted", cost: 0.5 });
     insertCall({ at: dayAt(3, NOON + 1000), stop: "error" });
     insertCall({ at: dayAt(3, NOON + 2000), local: 1 });
-    // A day row summed before the counts existed, and a late call on its day.
-    insertRollup(dateOf(4));
-    insertCall({ at: dayAt(4, NOON), stop: "aborted", cost: 0.5 });
     await runPrune();
 
     expect(days().map((row) => [row.day, row.local, row.aborted, row.priced_calls])).toEqual([
-      [dateOf(4), 0, null, null],
       [dateOf(3), 0, 1, 1],
       [dateOf(3), 1, 0, 1],
     ]);
