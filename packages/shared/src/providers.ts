@@ -109,6 +109,11 @@ export const ProviderApplySubject = Type.Object(
     baseSha256: Type.Union([Type.String(), Type.Null()]),
     entry: PiProviderEntry,
     /**
+     * With it, apply appends `entry.models[0]` to the provider the file already has, and uses no other field of
+     * `entry`: the endpoint, the api, the key, and the other models there stay as the user wrote them.
+     */
+    existing: Type.Optional(Type.Literal(true)),
+    /**
      * What the probe ran with: the window it filled and the sessions it ran at once. The route approval takes its
      * target from here rather than from the manifest artifact, which any agent can rewrite between the two yeses
      * (ADR 0205, decision 7).

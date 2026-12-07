@@ -8,7 +8,9 @@ import {
   APPLY_BACKUP,
   type ConfigFile,
   errnoOf,
+  insertModel,
   insertProvider,
+  modelOf,
   readConfigFile,
   sha256Of,
   writeAtomic,
@@ -195,7 +197,9 @@ export async function applyProvider(
       `${subject.path} changed since this change was built: decline it and propose again`,
     );
   }
-  const after = insertProvider(file, subject.provider, subject.entry);
+  const after = subject.existing
+    ? insertModel(file, subject.provider, modelOf(subject.entry))
+    : insertProvider(file, subject.provider, subject.entry);
   const existed = file.bytes !== null;
   // A dotfile manager can keep models.json as a link. Write the file it points to, so the link stays.
   const target = existed ? await realpath(subject.path) : subject.path;
@@ -230,13 +234,16 @@ export async function applyProvider(
   } catch {
     failure = { check: "setup", detail: "the Pi checks could not run" };
   }
+  const what = subject.existing
+    ? `model ${subject.model} to provider ${subject.provider} in Pi`
+    : `provider ${subject.provider} to Pi`;
   if (failure === undefined) {
-    const message = `Added provider ${subject.provider} to Pi: Pi lists ${subject.provider}/${subject.model}, and a Pi run streamed text and called read`;
+    const message = `Added ${what}: Pi lists ${subject.provider}/${subject.model}, and a Pi run streamed text and called read`;
     options.settled(id, "applied", message);
     return message;
   }
 
-  const failed = `Did not add provider ${subject.provider} to Pi: the ${failure.check} check failed (${failure.detail}).`;
+  const failed = `Did not add ${what}: the ${failure.check} check failed (${failure.detail}).`;
   const keep = (why: string) => {
     const message = `${failed} ${why}; its bytes before the apply are in ${backupDir} (apply ${id}).`;
     options.settled(id, "failed", message);

@@ -2312,21 +2312,26 @@ the apply and its route back.
 - **Propose.** `POST /api/bridge/providers/proposals` `{ manifest, reason }` (the `propose_provider` tool, workspace
   and planner chats only; the bridge refuses side and lane chats). It runs the probe for the caller's project; a
   failed probe files nothing and is 422 `provider_probe_failed` with each check's name and detail. Then it reads
-  `<agentDir>/models.json` (no file reads as `{}`). The Pi provider name is the manifest `id`; a name the file has is
-  409 `provider_exists`, and a file that is not a JSON object is 422 `provider_config_invalid`. The entry is
+  `<agentDir>/models.json` (no file reads as `{}`). The Pi provider name is the manifest `id`, and a file that is not a JSON object is 422
+  `provider_config_invalid`. A name the file already has makes the proposal add-model (ADR 0212): the entry must be
+  an object with a `models` array (422 `provider_config_invalid`), with the manifest's `baseUrl` and `api` (409
+  `provider_mismatch`, naming the field), and without the manifest's model id (409 `provider_model_exists`). The entry is
   `{ baseUrl, api, apiKey, models: [{ id, name, reasoning, input, contextWindow, maxTokens }] }` from the manifest,
   with `apiKey` `!cat '<pi-spore home>/providers/<name>.key'` or `none`, never a key value. The new text is a
   `jsonc-parser` insert, so every other byte stays; no file becomes a new 2-space JSON file. The diff is
   `createTwoFilesPatch` over redacted views, where every `apiKey` and `headers` value reads `<redacted>`. It files a
-  `provider-apply` approval, title `Add provider <id> (<model>) to Pi`, subject
-  `{ projectId, manifestPath, probeId, provider, model, path, baseSha256, entry, tested, healthUrl, diff }`, and
+  `provider-apply` approval, title `Add provider <id> (<model>) to Pi`, or for add-model
+  `Add model <model> to existing provider <id> in Pi`, subject
+  `{ projectId, manifestPath, probeId, provider, model, path, baseSha256, entry, existing?, tested, healthUrl, diff }`,
+  and
   answers `{ approval, probe }` with 201. Nothing is written. `tested` is the window and the session count the probe
   ran with, and `healthUrl` the URL it watched: the route takes them from here, so no later manifest read is needed.
 - **Approve.** Only the user's approve on Home runs it, one apply at a time. A changed subject is 422
   `approval_subject_changed`. A file whose sha256 is not `baseSha256` is 409 `provider_config_changed` ("propose
   again"), and the approval stays open. Then it keeps the before bytes (or `before.absent`) in
   `<pi-spore home>/providers/applies/<applyId>/` (0700, files 0600), writes the file through a temp file and a rename
-  with the old mode (0600 for a new file), keeps the after bytes, and stores the apply as `checking`. A linked
+  with the old mode (0600 for a new file); with `existing` the new text is `entry.models[0]` appended to
+  `providers.<id>.models` and nothing else from `entry`. It keeps the after bytes, and stores the apply as `checking`. A linked
   `models.json` keeps its link: pi-spore writes the file it points to. If the after bytes or the row cannot be stored,
   it restores the file and the approve fails, so the approval stays open. It checks through Pi with `execFile`,
   `PI_CODING_AGENT_DIR=<agentDir>`, and a temp cwd that holds `probe.txt`:

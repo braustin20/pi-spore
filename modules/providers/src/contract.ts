@@ -19,9 +19,12 @@ export interface Providers extends ProviderProposer {
   probe(projectId: string, manifestPath: string): Promise<ProviderProbe>;
   /**
    * Probes the manifest for the caller's project and, when every check passed, files a `provider-apply` approval with
-   * the exact `models.json` change and its redacted diff. It writes no file. Throws 422 `provider_probe_failed`
-   * (nothing filed) with each check's name and detail, 409 `provider_exists` for a name `models.json` already has,
-   * and 422 `provider_config_invalid` for a `models.json` that is not a JSON object.
+   * the exact `models.json` change and its redacted diff. It writes no file. When `models.json` already has a
+   * provider with the manifest's id, endpoint, and api, the change adds the manifest's model to it. Throws 422
+   * `provider_probe_failed` (nothing filed) with each check's name and detail, 409 `provider_mismatch` when the
+   * existing provider's `baseUrl` or `api` is not the manifest's, 409 `provider_model_exists` when it already has the
+   * manifest's model, and 422 `provider_config_invalid` for a `models.json` that is not a JSON object, a `providers`
+   * value that is not an object, or a provider entry with no `models` array.
    */
   propose: ProviderProposer["propose"];
 }

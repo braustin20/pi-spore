@@ -26,10 +26,12 @@ import {
   APPLY_BACKUP,
   entryOf,
   errnoOf,
+  existingProvider,
+  insertModel,
   insertProvider,
+  modelOf,
   readConfigFile,
   redactedDiff,
-  refuseExisting,
   sha256Of,
 } from "./pi-config.js";
 import { type ProbeOutcome, probeProvider } from "./probe.js";
@@ -314,12 +316,14 @@ export function createProvidersModule(options: ProvidersModuleOptions = {}): Ser
           }
           // Nothing is written here: the file is read, and the change is built and shown (ADR 0205, decision 6).
           const file = await readConfigFile(modelsPath);
-          refuseExisting(file, manifest.id);
+          const existing = existingProvider(file, manifest);
           const entry = entryOf(
             manifest,
             manifest.secretRef === "none" ? undefined : keyPathOf(manifest.secretRef),
           );
-          const after = insertProvider(file, manifest.id, entry);
+          const after = existing
+            ? insertModel(file, manifest.id, modelOf(entry))
+            : insertProvider(file, manifest.id, entry);
           const subject: ProviderApplySubject = {
             projectId,
             manifestPath: request.manifest,
@@ -329,6 +333,7 @@ export function createProvidersModule(options: ProvidersModuleOptions = {}): Ser
             path: modelsPath,
             baseSha256: sha256Of(file.bytes),
             entry,
+            ...(existing ? { existing: true } : {}),
             tested: {
               contextWindow: manifest.tested.contextWindow,
               concurrency: manifest.tested.concurrency,
@@ -338,7 +343,9 @@ export function createProvidersModule(options: ProvidersModuleOptions = {}): Ser
           };
           const approval = approvals.file(caller, {
             kind: PROVIDER_APPLY,
-            title: `Add provider ${manifest.id} (${manifest.model}) to Pi`,
+            title: existing
+              ? `Add model ${manifest.model} to existing provider ${manifest.id} in Pi`
+              : `Add provider ${manifest.id} (${manifest.model}) to Pi`,
             reason: request.reason,
             subject,
           });
@@ -402,7 +409,7 @@ export function createProvidersModule(options: ProvidersModuleOptions = {}): Ser
             {
               kind: PROVIDER_ROUTE,
               title: `Route spore/auto to ${route.target.model} as a local target`,
-              reason: `Added ${subject.provider} to Pi and probed it: the probe tested a ${contextWindow} token context window with ${concurrency} ${concurrency === 1 ? "session" : "sessions"} at once. Approving adds the target to "router.localTargets" in ${settingsPath} and keeps every other byte of that file; until then pi-spore routes to nothing new.`,
+              reason: `Added ${subject.provider}/${subject.model} to Pi and probed it: the probe tested a ${contextWindow} token context window with ${concurrency} ${concurrency === 1 ? "session" : "sessions"} at once. Approving adds the target to "router.localTargets" in ${settingsPath} and keeps every other byte of that file; until then pi-spore routes to nothing new.`,
               subject: route,
             },
           );

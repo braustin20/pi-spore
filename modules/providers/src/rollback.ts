@@ -75,5 +75,5 @@ export async function rollbackApply(apply: ProviderApply): Promise<string> {
       `${done.length === 0 ? "Nothing was restored" : done.join("; ")}; pi-spore could not finish rolling back apply ${apply.id}${errnoOf(error)}: make that folder writable and roll it back again`,
     );
   }
-  return `Rolled back provider ${apply.provider}: ${done.join("; ")} (apply ${apply.id}).`;
+  return `Rolled back ${apply.provider}/${apply.model}: ${done.join("; ")} (apply ${apply.id}).`;
 }
