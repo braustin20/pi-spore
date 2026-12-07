@@ -103,12 +103,12 @@ export const BridgeStartPipelineRequest = Type.Object(
 export type BridgeStartPipelineRequest = Static<typeof BridgeStartPipelineRequest>;
 
 /** The leftover cuts of a passed run, for its worker: one removal or simplification each. */
-export const BridgeCutRunRequest = Type.Object(
-  {
-    cuts: Type.Array(Type.String({ minLength: 1, maxLength: 500 }), { minItems: 1, maxItems: 20 }),
-  },
-  { additionalProperties: false },
-);
+export const Cuts = Type.Array(Type.String({ minLength: 1, maxLength: 500 }), {
+  minItems: 1,
+  maxItems: 20,
+});
+
+export const BridgeCutRunRequest = Type.Object({ cuts: Cuts }, { additionalProperties: false });
 export type BridgeCutRunRequest = Static<typeof BridgeCutRunRequest>;
 
 const Finding = Type.Object(
@@ -337,6 +337,27 @@ export const PipelineRun = Type.Object({
   endedAt: Type.Optional(Type.Integer()),
 });
 export type PipelineRun = Static<typeof PipelineRun>;
+
+/** The lines that tell how the worker answered a cut run's cuts; none for a run without cuts. */
+export const cutAnswerLines = (run: PipelineRun): string[] => {
+  if (!run.cuts) return [];
+  const task = run.turns.findLast(
+    (turn) => turn.kind === "task" && !turn.error && turn.report !== undefined,
+  );
+  return [
+    "Cuts:",
+    ...run.cuts.map((cut, index) => {
+      const response = task?.report?.responses?.find((r) => r.finding === index + 1);
+      const answer =
+        response === undefined
+          ? "No response"
+          : response.status === "fixed"
+            ? "Done"
+            : `Declined: ${response.reason}`;
+      return `- ${index + 1}. ${cut}. ${answer}`;
+    }),
+  ];
+};
 
 export const PipelineRunList = Type.Object({ runs: Type.Array(PipelineRun) });
 export type PipelineRunList = Static<typeof PipelineRunList>;

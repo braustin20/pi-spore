@@ -19,6 +19,8 @@ import {
   type Approval,
   type AskCoordinatorRequest,
   CreateRunRequest,
+  type CutLaneRequest,
+  cutAnswerLines,
   DeclineLaneBody,
   type Lane,
   type LaneState,
@@ -62,6 +64,7 @@ export const COORDINATOR_TOOLS: readonly string[] = [
   "kanban_add_card",
   "start_lane",
   "revise_lane",
+  "cut_lane",
   "merge_lane",
   "decline_lane",
   "answer_lane",
@@ -278,8 +281,11 @@ const answerMessage = (question: QuestionRow, answer: string) =>
     `Answer: ${answer}`,
   ].join("\n");
 
-const passedMessage = (lane: LaneRow, diffPath: string) =>
-  `Lane "${lane.name}" (${lane.id}) passed its pipeline. Its diff is the artifact ${diffPath}. Review it, then call merge_lane to merge it or revise_lane to send it back.`;
+const passedMessage = (lane: LaneRow, diffPath: string, cutLines: readonly string[]) =>
+  [
+    `Lane "${lane.name}" (${lane.id}) passed its pipeline. Its diff is the artifact ${diffPath}. Review it, then call merge_lane to merge it or revise_lane to send it back.`,
+    ...cutLines,
+  ].join("\n");
 
 const failedMessage = (lane: LaneRow) =>
   [
@@ -763,6 +769,43 @@ export const runsModule: ServerModule = {
       return laneView(loadLane(lane.id) as LaneRow);
     };
 
+    const notPassed = (lane: LaneRow) =>
+      new ApiError(
+        409,
+        "lane_not_passed",
+        `Lane ${lane.id} is ${lane.state}; only a passed lane takes cuts`,
+      );
+
+    const cutLane = async (caller: BridgeCaller, request: CutLaneRequest): Promise<Lane> => {
+      const run = runOfCaller(caller);
+      const lane = loadLane(request.laneId);
+      if (lane?.run_id !== run.id) {
+        throw new ApiError(404, "lane_not_found", `No lane ${request.laneId} in run ${run.id}`);
+      }
+      if (lane.state !== "passed") throw notPassed(lane);
+      const cutRun = await pipelines.cut(
+        lane.pipeline_run_id as string,
+        request.cuts,
+        run.coordinator_agent_id,
+      );
+      const moved = host.store.transaction(() => {
+        const { changes } = host.store.run(
+          "UPDATE runs_lanes SET state = 'running', pipeline_run_id = ?, message = NULL WHERE id = ? AND state = 'passed'",
+          cutRun.id,
+          lane.id,
+        );
+        if (changes === 0) {
+          pipelines.stop(cutRun.id, "The lane moved on before its cuts started");
+          return false;
+        }
+        startLaneJob(lane.id);
+        return true;
+      });
+      if (!moved) throw notPassed(loadLane(lane.id) as LaneRow);
+      publish();
+      return laneView(loadLane(lane.id) as LaneRow);
+    };
+
     const mergeLane = async (caller: BridgeCaller, request: MergeLaneRequest): Promise<Lane> => {
       const run = runOfCaller(caller);
       const lane = loadLane(request.laneId);
@@ -1049,7 +1092,9 @@ export const runsModule: ServerModule = {
     const ready = async ({ subject }: { subject: LaneSubject }): Promise<StepOutcome<never>> => {
       const lane = loadLane(subject.laneId);
       // A revise keeps the lane's workspace; a build a restart cut short has none, so it builds one again.
-      if (lane?.state === "starting" && lane.workspace_id !== null) return {};
+      if ((lane?.state === "starting" || lane?.state === "running") && lane.workspace_id !== null) {
+        return {};
+      }
       if (lane?.state !== "waiting" && lane?.state !== "starting") return { next: null };
       if (waitsFor(lane)) {
         // A build that failed, or that a restart cut short, holds the lane as `starting`, and only a
@@ -1192,7 +1237,15 @@ export const runsModule: ServerModule = {
       await artifacts.write({ scope: "workspace", id: run.workspace_id }, path, diff);
       return {
         next: null,
-        commit: () => agents.deliver(coordinatorOf(run.id), passedMessage(lane, path)),
+        commit: () =>
+          agents.deliver(
+            coordinatorOf(run.id),
+            passedMessage(
+              lane,
+              path,
+              cutAnswerLines(pipelines.get(lane.pipeline_run_id as string)),
+            ),
+          ),
       };
     };
 
@@ -1610,6 +1663,7 @@ export const runsModule: ServerModule = {
       create: createRun,
       startLane,
       reviseLane,
+      cutLane,
       mergeLane,
       declineLane: (caller, request) =>
         declineLane(runOfCaller(caller), request.laneId, request.reason, false),

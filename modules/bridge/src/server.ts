@@ -27,6 +27,7 @@ import {
   CARD_COLUMNS,
   type Card,
   type CardColumn,
+  CutLaneRequest,
   DeclineLaneRequest,
   FileQuestionRequest,
   MergeLaneRequest,
@@ -462,6 +463,13 @@ export const bridgeModule: ServerModule = {
       refuseReadOnly(caller, "revise lanes");
       const request = parseJsonBody(ReviseLaneRequest, await c.req.text(), "lane revision");
       return c.json({ lane: await runs.reviseLane(caller, request) });
+    });
+
+    host.routes.post("/lanes/cut", async (c) => {
+      const caller = bridgeCaller(c);
+      refuseReadOnly(caller, "send lane cuts");
+      const request = parseJsonBody(CutLaneRequest, await c.req.text(), "lane cuts");
+      return c.json({ lane: await runs.cutLane(caller, request) });
     });
 
     host.routes.post("/lanes/merge", async (c) => {

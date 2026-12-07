@@ -256,7 +256,7 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     it, and adds `earlyStop: { stop, probability }` (stop at P >= 0.7), or `{ stop: false, error }` when the
     classifier fails (ADR 0140).
   - Run tools (R7, ADR 0150), by `PI_SPORE_RUN_ROLE`. The coordinator gets `start_lane` `{ name, brief, wave,
-    dependsOn?, cardId?, pipeline?, model?, bugFix? }`, `revise_lane` `{ laneId, brief, model? }`, `merge_lane` `{ laneId }`, and
+    dependsOn?, cardId?, pipeline?, model?, bugFix? }`, `revise_lane` `{ laneId, brief, model? }`, `cut_lane` `{ laneId, cuts }`, `merge_lane` `{ laneId }`, and
     `answer_lane` `{ questionId, answer }`, and coordinator rules in place of the orchestrator rules. Of the card
     tools it gets only `kanban_list_cards`, `kanban_read_card`, and `kanban_add_card` (ADR 0154). A lane agent
     gets `ask_coordinator` `{ question }` in place of `request_human_input`; it files the question and ends the turn
@@ -1036,7 +1036,7 @@ The `runs` module (not core, requires `projects`, `workspaces`, `agents`, `artif
   the run's settings override (section 13); the run workspace and every lane workspace get it, with source `run`.
 - **Coordinator.** A launch hook gives a `worker`-kind chat in a run workspace `PI_SPORE_RUN_ROLE=coordinator` and
   the allowlist `read,grep,find,ls,request_human_input,artifacts_list,artifacts_read,artifacts_write,
-  kanban_list_cards,kanban_read_card,kanban_add_card,start_lane,revise_lane,merge_lane,decline_lane,
+  kanban_list_cards,kanban_read_card,kanban_add_card,start_lane,revise_lane,cut_lane,merge_lane,decline_lane,
   answer_lane,open_run_pr,run_status,start_helper`: no write or shell tools, and no `subagent` (ADR 0194). Its token is not read-only, so it writes artifacts and calls the
   run routes. The hook also gives `role: "coordinator"` (`LaunchContext.role`, ADR 0181), so the coordinator starts
   on `subagents.agentOverrides.coordinator`, else `orchestrator`, else Pi's default. The chat row's role stays
@@ -1067,10 +1067,19 @@ The `runs` module (not core, requires `projects`, `workspaces`, `agents`, `artif
     workspace and delivers it to the coordinator, or delivers the failure.
   - `afterRunEnded` moves the lane to `passed` or `failed` in the pipeline's own transaction.
   - `revise_lane` sends a `passed` or `failed` lane back with a new brief (409 `lane_not_revisable` otherwise). It
-    is the answer to a conflict, a red gate, or a cut. `launch` starts the built-in `revise` pipeline with the
+    is the answer to a conflict, a red gate, new work, or missing tests. `launch` starts the built-in `revise` pipeline with the
     lane's last pipeline run as `previousRunId` (ADR 0158): the lane's worker chat gets the brief, then one
     reviewer and the gates check it. When that worker chat is gone (deleted or closed) or the lane has no earlier
     run, the lane's own pipeline runs from the first stage, and the coordinator is told why.
+  - `cut_lane { laneId, cuts }` (bridge `POST /api/bridge/lanes/cut`) sends the leftover cuts of a `passed` lane to
+    that lane's worker, with no review, then the gates. It calls `PipelinesKey.cut` on the lane's last pipeline run
+    (section 8), so the lane gets a linked cut run and goes back to `running` with `pipeline_run_id` set to it; the
+    passed run never changes. The state change is a compare-and-set from `passed`: 409 `lane_not_passed` naming the
+    state for any other lane, and for one that merged or was declined while the cut started (the cut run is then
+    stopped). The cut run's own refusals (`worker_gone`, `cut_limit`, `run_not_newest`) go up as they are, with no
+    fallback to `revise_lane`. The lane job runs again: `ready` lets a `running` lane with a workspace go on, and
+    `await` and `report` are as for any run. The cut run passes or fails like any lane run, and a red gate fails it.
+    The passed message then lists each cut as `Done`, `Declined: <reason>`, or `No response`.
   - `revise_lane` with a `model` moves the lane to that model (ADR 0182). The model gets the same checks as a new
     lane's: 400 `unknown_model` when Pi cannot run it, and a `lane-model` approval for a higher tier, with the lane
     in `approval` (approve makes it `starting`; decline makes it `failed`, keeps its model, and tells the
@@ -1149,7 +1158,7 @@ The `runs` module (not core, requires `projects`, `workspaces`, `agents`, `artif
   message, and the diff path once it has one. Only an agent in the run workspace or in one of its lanes' may call
   it (403 `not_in_run`), read-only chats too. The coordinator and lane agents have the tool. The coordinator's rules
   say to check it before calling a lane lost, and after a user message that names a lane.
-- Bridge routes: `POST /api/bridge/lanes`, `/lanes/revise`, `/lanes/merge`, `/coordinator/answers`, `/coordinator/pr` (not for
+- Bridge routes: `POST /api/bridge/lanes`, `/lanes/revise`, `/lanes/cut`, `/lanes/merge`, `/coordinator/answers`, `/coordinator/pr` (not for
   read-only callers), `/coordinator/questions` (lane reviewers too), and `GET /run-status/:id`. The runs module
   checks who may call each.
 - Routes: `GET /api/runs?projectId=`, `GET /api/runs/:id` (with lanes and open questions), `POST /api/runs`,

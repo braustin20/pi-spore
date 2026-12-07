@@ -834,7 +834,7 @@ describe("spore-bridge", () => {
     expect(oneLine(COORDINATOR_RULES)).toContain(briefItem);
     expect(oneLine(COORDINATOR_RULES)).toContain("read its diff artifact, then check its tests");
     expect(oneLine(COORDINATOR_RULES)).toContain(
-      "Missing tests go back with revise_lane, and its brief names the exact tests to add",
+      "cut_lane and the exact cuts: it gives them to the lane's worker, then the gates run. Then call merge_lane. Use revise_lane with a new brief for new work, missing tests (its brief names the exact tests to add)",
     );
   });
 
@@ -1198,6 +1198,7 @@ describe("spore-bridge run tools", () => {
   const RUN_TOOLS = [
     "start_lane",
     "revise_lane",
+    "cut_lane",
     "merge_lane",
     "decline_lane",
     "answer_lane",
@@ -1209,7 +1210,7 @@ describe("spore-bridge run tools", () => {
     return options.sections[RULES_SECTION];
   };
 
-  it("gives the coordinator the five run tools, request_human_input, and the coordinator rules", async () => {
+  it("gives the coordinator the run tools, request_human_input, and the coordinator rules", async () => {
     vi.stubEnv("PI_SPORE_RUN_ROLE", "coordinator");
     vi.stubEnv("PI_SPORE_RUN_ID", "U1");
     const pi = fakePi();

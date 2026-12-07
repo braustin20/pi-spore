@@ -27,6 +27,7 @@ import {
   type AnswerStageRequest,
   type AskStageRequest,
   type ChangedFileList,
+  cutAnswerLines,
   GATE_LOG_HEADING,
   logTail,
   type PipelineEvent,
@@ -1041,24 +1042,7 @@ export const pipelinesModule: ServerModule = {
         }
       }
       if (reviews.length > 0) lines.push("Reviews:", ...reviews);
-      if (ended.cuts) {
-        const task = ended.turns.findLast(
-          (turn) => turn.kind === "task" && !turn.error && turn.report !== undefined,
-        );
-        lines.push(
-          "Cuts:",
-          ...numbered(ended.cuts).map((cut, index) => {
-            const response = task?.report?.responses?.find((r) => r.finding === index + 1);
-            const answer =
-              response === undefined
-                ? "No response"
-                : response.status === "fixed"
-                  ? "Done"
-                  : `Declined: ${response.reason}`;
-            return `- ${cut}. ${answer}`;
-          }),
-        );
-      }
+      lines.push(...cutAnswerLines(ended));
       if (ended.state === "passed") lines.push("Read the diff before the next slice.");
       return lines.join("\n");
     };

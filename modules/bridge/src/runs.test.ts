@@ -3316,6 +3316,63 @@ describe("revising a lane (ADR 0158)", () => {
     expect(revised.tests).toEqual(first.tests);
   });
 
+  describe("cutting a passed lane", () => {
+    const CUT_ANSWERS = {
+      summary: "Cut",
+      responses: [
+        { finding: 1, status: "fixed" },
+        { finding: 2, status: "declined", reason: "the test guards the null check" },
+      ],
+    };
+
+    it("gives the cuts to the lane's own worker with no review, runs the gates, and the lane merges after", async () => {
+      const { server, run, coordinator, lane, first, newRun, untilLane, ofRole, coordinatorSaid } =
+        await passedLane("cut", { worker: [DONE, CUT_ANSWERS], reviewer: [LOOKS_FINE] });
+      const reviewers = await ofRole("reviewer");
+
+      const cutting = await runs.cutLane(coordinator, {
+        laneId: lane.id,
+        cuts: ["a.txt: drop the restating comment", "b.test.ts: remove the getter test"],
+      });
+      const cut = await newRun();
+      await untilLane("passed");
+
+      expect(cutting.state).toBe("running");
+      expect(cut).toMatchObject({ pipelineId: "cut", workerAgentId: first.workerAgentId });
+      expect(cut.turns[0]).toMatchObject({ kind: "task", agentId: first.workerAgentId });
+      expect(await ofRole("worker")).toEqual([first.workerAgentId]);
+      expect(await ofRole("reviewer")).toEqual(reviewers);
+      expect((await laneOf(server, run.id, lane.id)).pipelineRunId).toBe(cut.id);
+      await until(async () => (await coordinatorSaid("passed its pipeline")).length === 2);
+      const message = (await coordinatorSaid("Cuts:")).join("\n");
+      expect(message).toContain("- 1. a.txt: drop the restating comment. Done");
+      expect(message).toContain(
+        "- 2. b.test.ts: remove the getter test. Declined: the test guards the null check",
+      );
+
+      const workspace = await workspaceOf(server, lane.workspaceId as string);
+      writeFileSync(join(workspace.path, "feature.txt"), "lane change\n");
+      git(workspace.path, "add", ".");
+      git(workspace.path, "commit", "-q", "-m", "change feature.txt");
+      await runs.mergeLane(coordinator, { laneId: lane.id });
+      await untilLane("merged");
+    });
+
+    it("refuses a lane that is not passed and leaves it as it was", async () => {
+      const server = await start();
+      const { projectId } = await project(server, "cut-running", GREEN);
+      const { run, coordinator } = await createRun(server, projectId, "cut-running");
+      const lane = await startLane(run, coordinator, "busy");
+      await until(async () => (await laneOf(server, run.id, lane.id)).state === "running");
+
+      await expect(
+        runs.cutLane(coordinator, { laneId: lane.id, cuts: ["a.txt: drop the comment"] }),
+      ).rejects.toMatchObject({ status: 409, code: "lane_not_passed" });
+
+      expect((await laneOf(server, run.id, lane.id)).state).toBe("running");
+    });
+  });
+
   describe("on a new model (ADR 0182)", () => {
     /** The value after --model in an agent's first launch. */
     const launchedModel = async (agentId: string) => {
