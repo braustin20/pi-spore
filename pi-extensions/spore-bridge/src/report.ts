@@ -158,7 +158,7 @@ export function registerReportTool(pi: ExtensionAPI, client: BridgeClient, env: 
       "End every turn by calling report once, alone, as your last tool call. Then stop.",
       "Reviewers: give a verdict (approve or revise) and list each finding with a severity. Mark a finding blocking only if the work must not pass with it.",
       "Worker: list every new test in tests. On a bug-fix run, mark each test that reproduces the bug regression: true, with the artifact path of a run that shows it can fail.",
-      "Worker, on a polish turn or the last fix (the prompt says no review follows): give responses, one per finding number, fixed or declined, with a one-line reason for each decline. Decline only what the brief puts out of scope or what is wrong.",
+      "Worker, on a polish turn or the last fix (the prompt says no review follows): give responses, one per finding number, fixed or declined, with a one-line reason for each decline. On the last fix, decline only what the brief puts out of scope or what is wrong.",
     ],
     parameters: ReportParams,
     async execute(toolCallId, params: ReportParams, signal, _onUpdate, ctx) {

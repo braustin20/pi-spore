@@ -4131,7 +4131,11 @@ fail_first = "artifact"
       ],
     };
     const server = await start({
-      env: scriptEnv({ worker: [DONE, answered], reviewer: [reviseTwice] }),
+      env: scriptEnv({
+        worker: [DONE, answered],
+        reviewer: [reviseTwice],
+        "adversarial-reviewer": [SOLID],
+      }),
     });
     const { workspaceId, agentId } = await workspace(server, "lastfix-answers", {
       config: config({ check: "pass", test: "pass" }),
@@ -4139,14 +4143,14 @@ fail_first = "artifact"
     userPipeline(
       server.paths.root,
       "p",
-      `${withReview("fix_passes = 1")}\n[[stage]]\nname = "gates"\nwith_previous = true\ngates = ["check"]\n`,
+      `${withReview("fix_passes = 1")}\n[[stage]]\nname = "gates"\nwith_previous = true\ngates = ["check"]\n\n[[stage]]\nname = "later"\nrole = "adversarial-reviewer"\n`,
     );
 
     const { run } = await json<{ run: PipelineRun }>(await startRun(server, workspaceId), 201);
     const done = await untilEnded(server, run.id);
 
     expect(done.state).toBe("passed");
-    expect(kinds(done)).toEqual(["task1", "review1", "fix1"]);
+    expect(kinds(done)).toEqual(["task1", "review1", "fix1", "review1"]);
     const fix = done.turns[2] as PipelineTurn;
     expect(fix.report?.responses).toEqual(answered.responses);
     const prompt = (await chat(server, fix.agentId)).find((message) =>
@@ -4160,6 +4164,7 @@ fail_first = "artifact"
     const ended = said(server, agentId).find(
       (m) => m.startsWith("user: ") && m.includes("ended passed"),
     );
+    expect(ended).toContain('- Stage "later", round 1: approve');
     expect(ended).toContain("  - important: Missing null check (a.txt:2). Fixed");
     expect(ended).toContain(
       "  - important: Rewrite the module (b.txt:2). Declined: Out of scope per the brief",

@@ -976,9 +976,14 @@ export const pipelinesModule: ServerModule = {
       const answers = new Map<string, string>();
       for (const [at, turn] of ended.turns.entries()) {
         const polish = turn.kind === "polish";
+        const group = stageGroups(ended.stages).find((members) =>
+          members.includes(turn.stageIndex),
+        );
         const lastFix =
           turn.kind === "fix" &&
-          !ended.turns.slice(at + 1).some((later) => later.kind === "review");
+          !ended.turns
+            .slice(at + 1)
+            .some((later) => later.kind === "review" && group?.includes(later.stageIndex));
         if (!(polish || lastFix) || turn.error || turn.report === undefined) continue;
         let number = 0;
         for (const name of turn.fixFor ?? []) {
