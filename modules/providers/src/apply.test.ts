@@ -64,9 +64,13 @@ const OTHER_MODEL = `        {
           "maxTokens": 100
         }`;
 
+/** The provider's literal key and header, as the lines after the `models` list. */
+const SECRET_LINES = `      "headers": { "x-secret": "${OTHER_HEADER}" },
+      "apiKey": "${OTHER_KEY}"`;
+
 /**
- * models.json that already holds the manifest's provider, with a literal key, a header, and one other model. The
- * key is the line after the `models` list, so it falls in the diff's context lines next to an insert.
+ * models.json that already holds the manifest's provider, with a literal key, a header, and one other model. The key
+ * and the header are the lines after the `models` list, so they fall in the diff's context lines next to an insert.
  */
 function sameProvider(
   overrides: {
@@ -83,13 +87,10 @@ function sameProvider(
       "baseUrl": "${overrides.endpoint ?? `${fake.url}/v1`}",
       "api": "${overrides.api ?? "openai-completions"}",
       "compat": { "supportsStore": false },
-      "headers": {
-        "x-secret": "${OTHER_HEADER}"
-      },
       "models": [
 ${overrides.models ?? OTHER_MODEL}
       ],
-${overrides.afterModels ?? `      "apiKey": "${OTHER_KEY}"`}
+${overrides.afterModels ?? SECRET_LINES}
     }
   }
 }
@@ -422,7 +423,9 @@ describe("provider proposal (FAKE model server)", () => {
       .join("\n");
     expect(added).toContain(`"id": "${MODEL}"`);
     expect(added).not.toMatch(/baseUrl|apiKey|headers|compat|other-model/);
+    // The hunk's context lines hold the existing key and header, and both read hidden there.
     expect(diff).toContain('"apiKey": "<redacted>"');
+    expect(diff).toContain('"x-secret": "<redacted>"');
     expect(diff).not.toContain(OTHER_KEY);
     expect(diff).not.toContain(OTHER_HEADER);
   });
@@ -462,7 +465,7 @@ describe("provider proposal (FAKE model server)", () => {
       "the endpoint again as a second baseUrl",
       () =>
         sameProvider({
-          afterModels: `      "apiKey": "${OTHER_KEY}",
+          afterModels: `${SECRET_LINES},
       "baseUrl": "https://elsewhere.example/v1"`,
         }),
       422,
