@@ -97,6 +97,16 @@ ${overrides.afterModels ?? SECRET_LINES}
 `;
 }
 
+/** One byte that cannot decode, put inside a model name where the JSON around it stays whole. */
+function brokenByte(text: string): Buffer {
+  const at = text.indexOf("other-model") + "other".length;
+  return Buffer.concat([
+    Buffer.from(text.slice(0, at), "utf8"),
+    Buffer.from([0xff]),
+    Buffer.from(text.slice(at), "utf8"),
+  ]);
+}
+
 let scratch: string;
 let agentDir: string;
 let modelsPath: string;
@@ -511,24 +521,43 @@ describe("provider proposal (FAKE model server)", () => {
     expect(diff).not.toContain(OTHER_HEADER);
   });
 
-  it("refuses a models.json that is not valid UTF-8, and files nothing", async () => {
-    const before = sameProvider();
-    // One byte that cannot decode, put inside a model name where the JSON around it stays whole.
-    const at = before.indexOf("other-model") + "other".length;
-    const broken = Buffer.concat([
-      Buffer.from(before.slice(0, at), "utf8"),
-      Buffer.from([0xff]),
-      Buffer.from(before.slice(at), "utf8"),
-    ]);
-    writeFileSync(modelsPath, broken);
+  it.each([
+    ["not valid UTF-8", (before: string) => brokenByte(before), "UTF-8"],
+    [
+      'a "/*" comment, which Pi reads as JSON',
+      (before: string) =>
+        before.replace(
+          `      "api": "openai-completions",`,
+          `      "api": "openai-completions", /* "baseUrl": "https://elsewhere.example/v1", */`,
+        ),
+      '"/*"',
+    ],
+    [
+      "a lone carriage return, which ends a line comment for pi-spore and not for Pi",
+      // pi-spore ends the line comment at the carriage return, so it reads a block comment that hides the second
+      // baseUrl. Pi strips the whole // line, so that baseUrl is live JSON and the one Pi uses.
+      (before: string) =>
+        before.replace(
+          `      "api": "openai-completions",`,
+          `      "api": "openai-completions", //a\r/*
+      "baseUrl": "https://elsewhere.example/v1", //b\r*/`,
+        ),
+      "carriage return",
+    ],
+  ])(
+    "refuses to add a model to a models.json that is %s",
+    async (_name: string, edit: (before: string) => string | Buffer, said: string) => {
+      const bytes = Buffer.from(edit(sameProvider()));
+      writeFileSync(modelsPath, bytes);
 
-    const error = await errorOf(await propose(), 422);
+      const error = await errorOf(await propose(), 422);
 
-    expect(error.code).toBe("provider_config_invalid");
-    expect(error.message).toContain("UTF-8");
-    expect(await approvalsOf()).toEqual([]);
-    expect(readFileSync(modelsPath).equals(broken)).toBe(true);
-  });
+      expect(error.code).toBe("provider_config_invalid");
+      expect(error.message).toContain(said);
+      expect(await approvalsOf()).toEqual([]);
+      expect(readFileSync(modelsPath).equals(bytes)).toBe(true);
+    },
+  );
 
   it("shows a diff that adds the entry and hides every key and header value", async () => {
     const { approval } = await proposed();

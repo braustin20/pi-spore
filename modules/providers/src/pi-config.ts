@@ -86,19 +86,19 @@ export const sha256Of = (bytes: Buffer | null): string | null =>
   bytes === null ? null : createHash("sha256").update(bytes).digest("hex");
 
 /**
- * The file's text. A decode that had to replace bytes would write the replacements back, so a file that is not valid
- * UTF-8 is refused before anything is built from its text.
+ * The file's text, refused when pi-spore and Pi would not read the same JSON out of it. Pi strips `//` comments to
+ * the next line feed and knows no block comment; jsonc-parser ends a line comment at a lone carriage return and skips
+ * a block comment. Either in the file can hide a key from one reader and leave it live for the other, and a decode
+ * that had to replace bytes would write those replacements back.
  */
 function textOf(file: ConfigFile): string {
   const bytes = file.bytes ?? Buffer.alloc(0);
   const text = bytes.toString("utf8");
-  if (!Buffer.from(text, "utf8").equals(bytes)) {
-    throw new ApiError(
-      422,
-      "provider_config_invalid",
-      `${file.path} is not valid UTF-8: fix it and propose again`,
-    );
-  }
+  const bad = (said: string) =>
+    new ApiError(422, "provider_config_invalid", `${file.path} ${said}: fix it and propose again`);
+  if (!Buffer.from(text, "utf8").equals(bytes)) throw bad("is not valid UTF-8");
+  if (/\r(?!\n)/.test(text)) throw bad("has a line that ends with a lone carriage return");
+  if (text.includes("/*")) throw bad('has a "/*" comment, which Pi reads as JSON');
   return text;
 }
 
