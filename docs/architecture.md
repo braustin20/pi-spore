@@ -1288,8 +1288,8 @@ See [ADR 0022](decisions/0022-usage-tracking.md).
   never refreshes it. `readUsageEndpoint` (router) turns the body into `5h` and `7d` windows and `writeReading` merges
   them into `codex.json`. A failed poll sets a message that `GET /api/usage/plans` returns in `errors`
   (`Codex usage: ...`) and the job goes on. It also counts use from the Codex CLI, which the tap cannot see.
-- The `usage` module (`modules/usage/`, not core, requires `projects`, `workspaces`, `pipelines`, `attention`, and
-  `agents`) reads the router's files on each request through `@pi-spore/router`, so file formats have one
+- The `usage` module (`modules/usage/`, not core, requires `projects`, `workspaces`, `pipelines`, `attention`,
+  `agents`, and `kanban`) reads the router's files on each request through `@pi-spore/router`, so file formats have one
   definition. It owns `usage_outcomes`, `usage_model_calls`, `usage_model_days`, and `usage_state`. `usage_outcomes` (ADR 0144): on `PipelinesKey.afterRunEnded`, a run with a worker
   agent stores its state,
   the verdict of the last review of its first reviewer stage, its review rounds, and its fix passes. Retention
@@ -1331,6 +1331,36 @@ See [ADR 0022](decisions/0022-usage-tracking.md).
     decode speed, prefill speed, and first-token time) and their raw rows deleted, one day per transaction. It waits
     for the backfill mark, so it never sums rows whose cost the refill has not read. Rollup rows older than
     `usage.modelDays.keepDays` (default `0`, forever) are deleted. `retention.days` touches neither table.
+  - Model performance (read-only; every number is a query over `usage_model_calls` or JS over the rows it returns,
+    with nothing stored). The routes share the filters `since` (epoch ms, 0 or more), `projectId`, `role`, `place`
+    (`local` or `cloud`), and `stage`; a bad one is 400 `bad_filter` naming it. A percentile is the nearest rank
+    (one `percentile`, also used by the prune) over the non-null values, shown as `{ p50, p90, n }`, both null when
+    `n` is 0. `cacheShare` is cache read ÷ (input + cache read + cache write), null when that is 0. A local row
+    counts 0 dollars, and a row with no price and not local is not in `pricedCalls`. A failure is a stop reason
+    `error` or `aborted`.
+  - `GET /api/usage/models`: one entry per `provider/model`, most calls first: calls, backfilled and timed calls
+    (a first token), decode, prefill, and first-token percentiles, token sums, cache share, stop reasons,
+    failures, cost, priced calls, and a `mix` of call counts per role and per stage (`(none)` when null), so a
+    model that did mostly small work shows. Also `minSample` (10, the fewest values before a percentile means
+    much), `oldestRawAt` (the oldest raw row of the whole table), and the table's row count and bytes.
+  - `GET /api/usage/models/:model/trend?bucket=day|week`: `:model` is `encodeURIComponent("provider/model")`, split
+    at the first `/` (400 `bad_model` without one). One point per UTC day, or per week starting Monday, that has
+    calls, oldest first: calls, failures, output tokens, cost, cache share, and the three percentiles. Only this
+    route reads `usage_model_days`, and only for a UTC day with no raw row of that model: it adds the day's counts
+    and tokens, and takes its percentiles as the mean of the day rows' p50 and p90 weighted by `timed_calls`. Its
+    `n` is the timed calls, and its failures are the rollup's `errors` (`error` only; `aborted` is not kept). A
+    point with any such day is `approximate`; in a week that mixes raw and rolled-up days, the raw days count as
+    one exact part in that mean. The rollup has no project or stage, so with `projectId` or `stage` it is not read.
+    With `since`, a rolled-up day counts when it starts at or after it.
+  - `GET /api/usage/runs`: filters `since`, `projectId`, and `model` (`provider/model`: only runs with a call on it).
+    One entry per `run_id` among the matching rows, newest first by the run's first call: its calls, tokens, cache
+    share, cost, distinct models, and `modelMs` (the sum of its calls' `duration_ms`). `PipelinesKey.get` adds the
+    name, pipeline, state, times, `wallMs` (end, or now, minus start), and `retries` (the sum of each turn's
+    `attempts − 1`); `workerModelMs` is the sum for the calls of the run's worker agent and `workerWaitMs` is
+    `wallMs` minus it. A run that `get` no longer has (404) keeps its entry without those fields. `CardsKey`
+    `forWorkspace` adds the first card (`id`, `title`); `usage_outcomes` adds the outcome (state, verdict, review
+    rounds, fix passes). `turns` has one entry per `turn_id` among the calls, in the order the run created them:
+    stage, kind, agent, round, attempts, and the same sums. No response holds prompt, reply, or tool text.
   - `GET /api/usage/plans`: each plan's windows with age and staleness, warnings, the thresholds, and plan files that
     did not read. A warning is a fresh window that is full, a weekly window above `router.pressure.weekly`, or a
     5-hour window at or above `router.pressure.fiveHour` (R18.4).
@@ -3010,6 +3040,8 @@ row and is tried again on the next sweep. Each kind of data deleted gets one log
   (403 `run_coordinator`), and a workspace without its own branch of a Git project (422 `not_supported`). A
   rejected push is 409 `push_failed`.
 - Run routes for spore-bridge are in section 9.
+- Usage routes under `/api/usage/`: `plans`, `tokens`, `routing`, `calibration`, `models`, `models/:model/trend`, and
+  `runs` (all `GET`), and `PATCH router` (section 11a).
 - CLI for jobs: `pi-spore jobs [--all]` (id, kind, state, step, error), `pi-spore jobs retry <id>`, `pi-spore jobs
   cancel <id>`.
 - `GET /api/health` returns status, version, uptime, and enabled modules. Store status is added with the store.
