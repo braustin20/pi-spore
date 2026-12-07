@@ -21,6 +21,12 @@ export {
   tierOf,
 } from "./settings.js";
 export {
+  COLD_PREFILL_MIN_TOKENS,
+  RouterStats,
+  routerStatsFile,
+  STATS_WINDOW_MS,
+} from "./stats.js";
+export {
   type PlanSnapshot,
   planState,
   readPlans,

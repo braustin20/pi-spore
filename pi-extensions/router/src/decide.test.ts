@@ -370,3 +370,51 @@ describe("escalation", () => {
     });
   });
 });
+
+describe("local first token", () => {
+  const slow = { calls: 42, prefillTps: 1372, firstTokenSeconds: 123 };
+  const measuredLocal = {
+    model: STRATA,
+    budget: 200_000,
+    thinking: "high",
+    queue: idle,
+    measured: slow,
+  } as const;
+
+  it("sends a rung-1 task to Haiku when the local first token is over the limit, and says why", () => {
+    const decision = decide(
+      input({
+        local: measuredLocal,
+        estimate: 90_000,
+        plans: { claude: full("claude"), codex: room("codex"), openrouter: room("openrouter") },
+      }),
+    );
+    expect(decision).toMatchObject({
+      route: "cloud",
+      rung: 1,
+      plan: "codex",
+      model: "openai/gpt-6-luna",
+    });
+    expect(decision.reasons).toContain(
+      "local first token about 123 s (90000 tokens at 1372 tok/s over 42 calls) is over router.localMaxFirstTokenSeconds 120",
+    );
+    expect(decide(input({ local: measuredLocal, estimate: 90_000 })).model).toBe(
+      "claude-bridge/claude-haiku-5-5",
+    );
+  });
+
+  it("stays local when the limit is 0 or the time is within it", () => {
+    const noLimit = { ...settings, localMaxFirstTokenSeconds: 0 };
+    expect(decide(input({ settings: noLimit, local: measuredLocal })).route).toBe("local");
+    const within = { ...measuredLocal, measured: { ...slow, firstTokenSeconds: 120 } };
+    expect(decide(input({ local: within })).route).toBe("local");
+  });
+
+  it("does not bring a too-slow task back to local with the explore draw", () => {
+    const decision = decide(
+      input({ local: measuredLocal, jev: { ...good, straightforward: 0.41 }, explore: true }),
+    );
+    expect(decision).toMatchObject({ route: "cloud", rung: 2 });
+    expect(decision.explore).toBeUndefined();
+  });
+});
