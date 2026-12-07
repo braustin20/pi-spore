@@ -18,6 +18,7 @@ import {
   type BridgeArtifactFile,
   type BridgeArtifactList,
   type BridgeCardList,
+  BridgeCutRunRequest,
   type BridgeRunLog,
   BridgeStartCardRequest,
   BridgeStartPipelineRequest,
@@ -26,6 +27,7 @@ import {
   CARD_COLUMNS,
   type Card,
   type CardColumn,
+  CutLaneRequest,
   DeclineLaneRequest,
   FileQuestionRequest,
   MergeLaneRequest,
@@ -438,11 +440,36 @@ export const bridgeModule: ServerModule = {
       return c.json({ run }, 201);
     });
 
+    host.routes.post("/pipelines/:id/cut", async (c) => {
+      const caller = bridgeCaller(c);
+      refuseReadOnly(caller, "send cuts");
+      const request = parseJsonBody(BridgeCutRunRequest, await c.req.text(), "cuts");
+      const id = c.req.param("id");
+      const passed = pipelines.runsOf(caller.workspaceId).find((run) => run.id === id);
+      if (!passed)
+        throw new ApiError(
+          404,
+          "run_not_found",
+          `No pipeline run ${id} in this workspace. Start a new pipeline run with a brief.`,
+        );
+      if (passed.askingAgentId !== caller.agentId)
+        throw new ApiError(403, "not_your_run", `Pipeline run ${id} was started by another chat`);
+      const run = await pipelines.cut(id, request.cuts, caller.agentId);
+      return c.json({ run }, 201);
+    });
+
     host.routes.post("/lanes/revise", async (c) => {
       const caller = bridgeCaller(c);
       refuseReadOnly(caller, "revise lanes");
       const request = parseJsonBody(ReviseLaneRequest, await c.req.text(), "lane revision");
       return c.json({ lane: await runs.reviseLane(caller, request) });
+    });
+
+    host.routes.post("/lanes/cut", async (c) => {
+      const caller = bridgeCaller(c);
+      refuseReadOnly(caller, "send lane cuts");
+      const request = parseJsonBody(CutLaneRequest, await c.req.text(), "lane cuts");
+      return c.json({ lane: await runs.cutLane(caller, request) });
     });
 
     host.routes.post("/lanes/merge", async (c) => {

@@ -74,7 +74,8 @@ Build
 - Check for conciseness. Extra validation, duplicated types, code that skips an existing seam, changes outside the
   brief, tests of trivial behavior, and comments that restate the code or cite documents are too much. The
   reviewers and the last fix check this too: read the end message first, and plan a cut only for what they left.
-  Start a new pipeline run whose brief has the goal, the current diff, and the exact cuts.
+  Send the exact cuts with \`cut_run\`. It gives them to the run's worker, then the gates. A new run is only for new
+  work, or when \`cut_run\` refuses.
   After three runs without success, split the slice again or take it over.
 - A run that fails or stops is a fix: a new pipeline run with the goal, the current diff, and the newest failure
   output. A blocked run tells you once; fix the cause, or ask the user to press Retry on the Pipeline tab.
@@ -249,9 +250,10 @@ ${interviewRules("the spec", "the spec and the lane brief that uses it")}
   user with request_human_input first, then answer.
 - When a lane passes, read its diff artifact, then check its tests. Each test the lane brief suggested, or a better
   one the report names, is there. They cover the golden path and the failures that would do real harm, not every
-  edge case. Send back tests of trivial behavior and comments that restate the code or cite documents, with the
-  exact cuts. Then call merge_lane, or revise_lane with a new brief. Missing tests go back with revise_lane, and
-  its brief names the exact tests to add.
+  edge case. Send back tests of trivial behavior and comments that restate the code or cite documents with
+  cut_lane and the exact cuts: it gives them to the lane's worker, then the gates run. Then call merge_lane.
+  Use revise_lane with a new brief for new work, missing tests (its brief names the exact tests to add), a merge
+  conflict, a failed gate, or when cut_lane refuses.
 - A merge conflict or a failed gate comes back as a message. Use revise_lane to fix it.
 - Call run_status before you say a lane is lost or stuck, and after any user message that names a lane. A blocked
   lane comes as a message; the user fixes the cause and presses Retry.

@@ -86,6 +86,23 @@ gates = ["check", "test"]
 fail_first = "artifact"
 `;
 
+/**
+ * Only `Pipelines.cut` starts it, never through the workspace's list, and a file with the id `cut` never replaces it:
+ * the worker of a passed run makes leftover cuts, then the gates.
+ */
+export const BUILT_IN_CUT = `id = "cut"
+
+[[stage]]
+name = "cut"
+role = "worker"
+worker = "reuse"
+
+[[stage]]
+name = "gates"
+gates = ["check", "test"]
+fail_first = "artifact"
+`;
+
 const BUILT_INS = [
   { id: "default", text: BUILT_IN_DEFAULT },
   { id: "light", text: BUILT_IN_LIGHT },
@@ -262,8 +279,12 @@ export async function loadPipelines(userDir: string, projectDir: string): Promis
   for (const entry of await readFolder(userDir, "user")) byId.set(entry.id, entry);
   for (const entry of await readFolder(projectDir, "project")) byId.set(entry.id, entry);
   for (const { id, text } of BUILT_INS) {
-    if (!byId.has(id))
-      byId.set(id, parsePipeline(Buffer.from(text), id, "built-in", `built-in ${id}`));
+    if (!byId.has(id)) byId.set(id, builtInPipeline(id, text));
   }
   return [...byId.values()].sort((a, b) => a.id.localeCompare(b.id));
 }
+
+const builtInPipeline = (id: string, text: string) =>
+  parsePipeline(Buffer.from(text), id, "built-in", `built-in ${id}`);
+
+export const cutPipeline = (): Pipeline => builtInPipeline("cut", BUILT_IN_CUT);

@@ -1,5 +1,6 @@
 import Type, { type Static } from "typebox";
 import { ModelRef } from "./agents.js";
+import { Cuts } from "./pipelines.js";
 import { SettingsOverrideValues } from "./projects.js";
 
 /** Where a lane is (R7.1, ADR 0007). `approval`: its model waits for the user. `waiting`: its wave has not come. */
@@ -171,6 +172,12 @@ export const ReviseLaneRequest = Type.Object(
   { additionalProperties: false },
 );
 export type ReviseLaneRequest = Static<typeof ReviseLaneRequest>;
+
+export const CutLaneRequest = Type.Object(
+  { laneId: Type.String({ minLength: 1 }), cuts: Cuts },
+  { additionalProperties: false },
+);
+export type CutLaneRequest = Static<typeof CutLaneRequest>;
 
 export const MergeLaneRequest = Type.Object(
   { laneId: Type.String({ minLength: 1 }) },

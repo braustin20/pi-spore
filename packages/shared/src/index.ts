@@ -195,7 +195,10 @@ export {
 export {
   AnswerStageRequest,
   AskStageRequest,
+  BridgeCutRunRequest,
   BridgeStartPipelineRequest,
+  Cuts,
+  cutAnswerLines,
   GATE_LOG_HEADING,
   PIPELINE_ID_PATTERN,
   PipelineEvent,
@@ -270,6 +273,7 @@ export {
   AnswerLaneRequest,
   AskCoordinatorRequest,
   CreateRunRequest,
+  CutLaneRequest,
   DeclineLaneBody,
   DeclineLaneRequest,
   Lane,

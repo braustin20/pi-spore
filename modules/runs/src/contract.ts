@@ -4,6 +4,7 @@ import type {
   Approval,
   AskCoordinatorRequest,
   CreateRunRequest,
+  CutLaneRequest,
   DeclineLaneRequest,
   Lane,
   MergeLaneRequest,
@@ -35,6 +36,13 @@ export interface Runs {
    * `lane_not_revisable` for a lane in another state.
    */
   reviseLane(caller: BridgeCaller, request: ReviseLaneRequest): Promise<Lane>;
+  /**
+   * Sends leftover cuts of a `passed` lane of the caller's run to that lane's worker agent, with no review, then the
+   * gates. The lane's last pipeline run gets a linked cut run, and the lane is `running` until it ends. 404
+   * `lane_not_found` for a lane outside the run; 409 `lane_not_passed` for a lane in another state; the cut run's own
+   * refusals (`worker_gone`, `cut_limit`, `run_not_newest`) go up as they are.
+   */
+  cutLane(caller: BridgeCaller, request: CutLaneRequest): Promise<Lane>;
   /**
    * Merges a `passed` lane of the caller's run into the run line, but commits the merge only when the run's gates
    * pass on the merged tree (ADR 0150). The lane is `merging` until then, and `merged` after. A conflict or a failed

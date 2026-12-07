@@ -29,6 +29,8 @@ export interface StartRunRequest {
    * proofs (ADR 0206). A missing run, or one of another workspace, is 404 `run_not_found`.
    */
   testsFrom?: string;
+  /** A cut run's cuts: its worker gets them in place of the brief and answers each one in `responses`. */
+  cuts?: string[];
 }
 
 export interface Pipelines {
@@ -37,6 +39,13 @@ export interface Pipelines {
    * 409 `pipeline_running`, 404 `pipeline_not_found`, 422 `bad_pipeline`.
    */
   start(workspaceId: string, request: StartRunRequest): Promise<PipelineRun>;
+  /**
+   * Sends leftover cuts of a passed run to that run's worker agent: starts a run of the built-in `cut` pipeline linked
+   * to it, asked by `askingAgentId`. The passed run stays passed. Throws 404 `run_not_found`; 409 `run_not_passed`;
+   * 409 `cut_limit` when the run is the second cut run in a row; and `start`'s errors, including 409 `run_not_newest`
+   * when a later run of the workspace started and 409 `worker_gone` when its worker agent was deleted or closed.
+   */
+  cut(runId: string, cuts: string[], askingAgentId: string): Promise<PipelineRun>;
   /**
    * Refuses a model (`provider/id`) Pi cannot run: 400 `unknown_model`, naming the model and any model Pi has with
    * the same id under another provider. `spore/auto` always passes. Pi's 502 `models_unavailable` goes up as it is.

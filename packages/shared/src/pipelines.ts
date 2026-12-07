@@ -102,6 +102,15 @@ export const BridgeStartPipelineRequest = Type.Object(
 );
 export type BridgeStartPipelineRequest = Static<typeof BridgeStartPipelineRequest>;
 
+/** The leftover cuts of a passed run, for its worker: one removal or simplification each. */
+export const Cuts = Type.Array(Type.String({ minLength: 1, maxLength: 500 }), {
+  minItems: 1,
+  maxItems: 20,
+});
+
+export const BridgeCutRunRequest = Type.Object({ cuts: Cuts }, { additionalProperties: false });
+export type BridgeCutRunRequest = Static<typeof BridgeCutRunRequest>;
+
 const Finding = Type.Object(
   {
     severity: Type.Union([
@@ -132,7 +141,10 @@ export const TestProof = Type.Object(
 );
 export type TestProof = Static<typeof TestProof>;
 
-/** The worker's answer to one finding of a polish turn or a last fix, by its 1-based number in the prompt. */
+/**
+ * The worker's answer to one finding of a polish turn or a last fix, or to one cut of a cut task, by its 1-based
+ * number in the prompt.
+ */
 export const PolishResponse = Type.Object(
   {
     finding: Type.Integer({ minimum: 1 }),
@@ -154,7 +166,7 @@ export const StageReport = Type.Object(
     findings: Type.Optional(Type.Array(Finding)),
     /** Worker only. */
     tests: Type.Optional(Type.Array(TestProof)),
-    /** Polish turn or last fix only: one response per finding number. */
+    /** Polish turn, last fix, or cut task only: one response per finding or cut number. */
     responses: Type.Optional(Type.Array(PolishResponse)),
     /** Reviewer only: Jev's answer on stopping early. */
     earlyStop: Type.Optional(
@@ -311,6 +323,8 @@ export const PipelineRun = Type.Object({
   paused: Type.Optional(Type.Literal(true)),
   /** The run fixes an observed bug, so its regression tests need fail-first proofs (ADR 0206). Set only when true. */
   bugFix: Type.Optional(Type.Literal(true)),
+  /** The cuts a cut run sends to the worker of the passed run it follows. Set only on a cut run. */
+  cuts: Type.Optional(Type.Array(Type.String())),
   /** Every test a worker reported, with its proof path when it has one. */
   tests: Type.Array(TestProof),
   turns: Type.Array(PipelineTurn),
@@ -323,6 +337,27 @@ export const PipelineRun = Type.Object({
   endedAt: Type.Optional(Type.Integer()),
 });
 export type PipelineRun = Static<typeof PipelineRun>;
+
+/** The lines that tell how the worker answered a cut run's cuts; none for a run without cuts. */
+export const cutAnswerLines = (run: PipelineRun): string[] => {
+  if (!run.cuts) return [];
+  const task = run.turns.findLast(
+    (turn) => turn.kind === "task" && !turn.error && turn.report !== undefined,
+  );
+  return [
+    "Cuts:",
+    ...run.cuts.map((cut, index) => {
+      const response = task?.report?.responses?.find((r) => r.finding === index + 1);
+      const answer =
+        response === undefined
+          ? "No response"
+          : response.status === "fixed"
+            ? "Done"
+            : `Declined: ${response.reason}`;
+      return `- ${index + 1}. ${cut}. ${answer}`;
+    }),
+  ];
+};
 
 export const PipelineRunList = Type.Object({ runs: Type.Array(PipelineRun) });
 export type PipelineRunList = Static<typeof PipelineRunList>;

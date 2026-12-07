@@ -45,9 +45,10 @@ agents across Git projects, with first-class Unity support. Read these before ch
   fail command. One run per workspace at a time; wait for its end message.
 - After each run that passes, read the real diff and check it for conciseness: extra validation, duplicated types,
   code that skips an existing seam, changes outside the brief, tests of trivial behavior, and comments that restate
-  the code or cite documents go back as a new run with the exact cuts. The reviewers and the last fix check
-  conciseness too, so read the end message first and cut only what they left. After three runs, re-split the task
-  or take it over.
+  the code or cite documents are cuts. The reviewers and the last fix check conciseness too, so read the end message
+  first and cut only what they left. Send the exact cuts with `cut_run`. It gives them to the run's worker, then the
+  gates. A new run is only for new work, or when `cut_run` refuses. After three runs, re-split the task or take it
+  over.
 
 ## Module rules
 

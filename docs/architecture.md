@@ -238,6 +238,9 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     assistant message one by one, in order, so an `artifacts_write` of the brief earlier in the same message is done
     first. The rules also say to call them in the next step after the write's result, in the same turn, and never
     to end a turn to wait for the user without `request_human_input`.
+  - `cut_run` `{ run, cuts }`, in the same chats as `start_pipeline`, sends leftover cuts of a passed run to that
+    run's worker, then the gates (section 15). The rules say to send leftover cuts with it, and to start a new run
+    only for new work or when it refuses.
   - Stage questions (ADR 0179). A stage agent outside a lane gets `ask_orchestrator` `{ question }` in place of
     `request_human_input`. It posts `POST /api/bridge/stage-questions` with the tool call id as receipt and ends the
     turn with `terminate: true`. The orchestrator chat (the chats that get `start_pipeline`) gets `answer_stage`
@@ -253,7 +256,7 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     it, and adds `earlyStop: { stop, probability }` (stop at P >= 0.7), or `{ stop: false, error }` when the
     classifier fails (ADR 0140).
   - Run tools (R7, ADR 0150), by `PI_SPORE_RUN_ROLE`. The coordinator gets `start_lane` `{ name, brief, wave,
-    dependsOn?, cardId?, pipeline?, model?, bugFix? }`, `revise_lane` `{ laneId, brief, model? }`, `merge_lane` `{ laneId }`, and
+    dependsOn?, cardId?, pipeline?, model?, bugFix? }`, `revise_lane` `{ laneId, brief, model? }`, `cut_lane` `{ laneId, cuts }`, `merge_lane` `{ laneId }`, and
     `answer_lane` `{ questionId, answer }`, and coordinator rules in place of the orchestrator rules. Of the card
     tools it gets only `kanban_list_cards`, `kanban_read_card`, and `kanban_add_card` (ADR 0154). A lane agent
     gets `ask_coordinator` `{ question }` in place of `request_human_input`; it files the question and ends the turn
@@ -689,6 +692,23 @@ gates = ["check", "test"]
 fail_first = "artifact"
 ```
 
+A built-in `cut` is not in the workspace's list, and a file with id `cut` never replaces it. Only `Pipelines.cut`
+starts it, for `cut_run` (see "Cut run" below):
+
+```toml
+id = "cut"
+
+[[stage]]
+name = "cut"
+role = "worker"
+worker = "reuse"          # the passed run's worker makes the cuts; no review
+
+[[stage]]
+name = "gates"
+gates = ["check", "test"]
+fail_first = "artifact"
+```
+
 - Checks: unknown keys, keys of the other stage kind, and bad values are 422 `bad_pipeline` naming the file. The
   first stage, and only it, is the `worker` stage. A stage sets `model` (`provider/id`) or `tier`, or neither (the
   role default). Only `tier = "route"` is built; other tiers are an error that says so. `model` is refused in
@@ -727,6 +747,19 @@ fail_first = "artifact"
   previous run's last review, and are told to check that the brief's asks are met and nothing broke, with the same
   REVISE rule as round 2. Runs never stop their agents, and a delivery starts a stopped one. `PipelinesKey.get`
   returns a run's view, with `workerAgentId`.
+- **Cut run.** `PipelinesKey.cut(runId, cuts, askingAgentId)` sends leftover cuts of a passed run to that run's
+  worker agent. The passed run never changes. It refuses, in this order: 404 `run_not_found`; 409 `run_not_passed`;
+  409 `cut_limit` when the run is itself the second cut run in a row (counted along `previous_run_id` while each run
+  has cuts). Each message says to start a new pipeline run with a brief instead. Then it calls `start` with the
+  built-in `cut` pipeline, never a user or project file with that id, with `previousRunId` and `testsFrom` the passed
+  run, its `bugFix`, the name `Cuts: <name>` (or `Cuts`), the numbered cuts as the brief, and `cuts` (column `cuts`,
+  JSON; view `cuts`, set only on a cut run). `start`'s own refusals still apply, and they include 409
+  `run_not_newest` when a later run of the workspace started (by insertion order) and 409 `worker_gone` when the
+  worker agent was closed or deleted by retention. Both are checked in the insert's transaction.
+  The task turn of a run with cuts gets the cut prompt instead of the brief: the numbered cuts, "Make only these cuts.
+  No new code.", and the gates that follow. Its report answers each cut number in `responses` (`fixed` or `declined`
+  with a reason), checked as a polish turn's, with the same one 409 `missing_responses`. A red gate fails the cut run.
+  Its end message adds `Cuts:`, one line per cut ending `. Done`, `. Declined: <reason>`, or `. No response`.
 - **Stage jobs.** Each group is a `pipelines.stage` job keyed by the workspace; a stage alone is a group of one. The
   job's `stageIndex`, and the run's `stage_index` while it runs, is the group's first stage. Steps: `advance` (start
   the next turns), `await` (wait for every open turn of the group and run its gates), `decide` (apply the
@@ -813,10 +846,10 @@ fail_first = "artifact"
   results), and the worktree now from the provider's `changes` (uncommitted files, then files committed since the
   base, 30 each). The new turn row has `attempts` one more than the failed one, so the row and the note say the same
   N. A failed task of a `worker = "reuse"` stage also goes to a fresh worker, whose prompt is the normal "Implement
-  the brief" one; the local-implementer question is not asked again. Reviewers get no note. A restart or
-  another wake does not mark the turn, so it only blocks again. Retry also works while such a wake runs the blocked step
-  again: it marks the turn and wakes the job, so the step runs once more after it settles. Failed turns do not count as
-  rounds.
+  the brief" one (the cut prompt on a cut run); the local-implementer question is not asked again. Reviewers get no
+  note. A restart or another wake does not mark the turn, so it only blocks again. Retry also works while such a wake
+  runs the blocked step again: it marks the turn and wakes the job, so the step runs once more after it settles.
+  Failed turns do not count as rounds.
 - **Review rounds** (R6.3, R6.4). Round r starts a fresh reviewer with the brief, the manifest with proof paths, and
   a diff artifact `pipelines/<run>/<stage>-<r>.diff` (commits since the base, then uncommitted and untracked files,
   from the provider's `changes`). The prompt names the run's kind (bug fix or not) and asks for each test the brief
@@ -849,11 +882,11 @@ fail_first = "artifact"
   column holds it. Every fix prompt numbers its findings across stages, and a last fix with findings asks the worker
   to fix each finding inside the brief's scope and to decline one the brief puts out of scope, or that is wrong, with
   one line; a red gate is always fixed. Its numbered findings are, for each member in `fix_for` in stage order, every
-  finding of that member's live review of the turn's round. `answerableFindings` gives them, as it gives a polish
-  turn's, and `checkResponses` validates both the same way: `responses` on any other turn (a fix that is not last, a
-  task, a review) is 400 `bad_report`, and the first last-fix report that leaves a number out gets the one 409
-  `missing_responses`. Any severity may be declined. The gates still run once more after it, and a red one still
-  fails the run.
+  finding of that member's live review of the turn's round. `answerableCount` counts them, as it counts a polish
+  turn's and a cut run's cuts, and `checkResponses` validates all three the same way: `responses` on any other turn
+  (a fix that is not last, a task of a run without cuts, a review) is 400 `bad_report`, and the first last-fix report
+  that leaves a number out gets the one 409 `missing_responses`. Any severity may be declined. The gates still run once
+  more after it, and a red one still fails the run.
 - **Polish turn** (ADR 0209). When `decide` finds no REVISE and no red gate in the group's round, and every
   reviewer member's last live review is an APPROVE, it collects the `important` and `minor` findings of those reviews
   from the members whose stage has polish on, in stage order. With none the group ends. Otherwise the run's worker
@@ -1003,7 +1036,7 @@ The `runs` module (not core, requires `projects`, `workspaces`, `agents`, `artif
   the run's settings override (section 13); the run workspace and every lane workspace get it, with source `run`.
 - **Coordinator.** A launch hook gives a `worker`-kind chat in a run workspace `PI_SPORE_RUN_ROLE=coordinator` and
   the allowlist `read,grep,find,ls,request_human_input,artifacts_list,artifacts_read,artifacts_write,
-  kanban_list_cards,kanban_read_card,kanban_add_card,start_lane,revise_lane,merge_lane,decline_lane,
+  kanban_list_cards,kanban_read_card,kanban_add_card,start_lane,revise_lane,cut_lane,merge_lane,decline_lane,
   answer_lane,open_run_pr,run_status,start_helper`: no write or shell tools, and no `subagent` (ADR 0194). Its token is not read-only, so it writes artifacts and calls the
   run routes. The hook also gives `role: "coordinator"` (`LaunchContext.role`, ADR 0181), so the coordinator starts
   on `subagents.agentOverrides.coordinator`, else `orchestrator`, else Pi's default. The chat row's role stays
@@ -1034,10 +1067,19 @@ The `runs` module (not core, requires `projects`, `workspaces`, `agents`, `artif
     workspace and delivers it to the coordinator, or delivers the failure.
   - `afterRunEnded` moves the lane to `passed` or `failed` in the pipeline's own transaction.
   - `revise_lane` sends a `passed` or `failed` lane back with a new brief (409 `lane_not_revisable` otherwise). It
-    is the answer to a conflict, a red gate, or a cut. `launch` starts the built-in `revise` pipeline with the
+    is the answer to a conflict, a red gate, new work, or missing tests. `launch` starts the built-in `revise` pipeline with the
     lane's last pipeline run as `previousRunId` (ADR 0158): the lane's worker chat gets the brief, then one
     reviewer and the gates check it. When that worker chat is gone (deleted or closed) or the lane has no earlier
     run, the lane's own pipeline runs from the first stage, and the coordinator is told why.
+  - `cut_lane { laneId, cuts }` (bridge `POST /api/bridge/lanes/cut`) sends the leftover cuts of a `passed` lane to
+    that lane's worker, with no review, then the gates. It calls `PipelinesKey.cut` on the lane's last pipeline run
+    (section 8), so the lane gets a linked cut run and goes back to `running` with `pipeline_run_id` set to it; the
+    passed run never changes. The state change is a compare-and-set from `passed`: 409 `lane_not_passed` naming the
+    state for any other lane, and for one that merged, was declined, or was revised while the cut started (the cut run is then
+    stopped, and its end leaves the lane alone). The cut run's own refusals (`worker_gone`, `cut_limit`, `run_not_newest`) go up as they are, with no
+    fallback to `revise_lane`. The lane job runs again: `ready` lets a `running` lane with a workspace go on, and
+    `await` and `report` are as for any run. The cut run passes or fails like any lane run, and a red gate fails it.
+    The passed message then lists each cut as `Done`, `Declined: <reason>`, or `No response`.
   - `revise_lane` with a `model` moves the lane to that model (ADR 0182). The model gets the same checks as a new
     lane's: 400 `unknown_model` when Pi cannot run it, and a `lane-model` approval for a higher tier, with the lane
     in `approval` (approve makes it `starting`; decline makes it `failed`, keeps its model, and tells the
@@ -1116,7 +1158,7 @@ The `runs` module (not core, requires `projects`, `workspaces`, `agents`, `artif
   message, and the diff path once it has one. Only an agent in the run workspace or in one of its lanes' may call
   it (403 `not_in_run`), read-only chats too. The coordinator and lane agents have the tool. The coordinator's rules
   say to check it before calling a lane lost, and after a user message that names a lane.
-- Bridge routes: `POST /api/bridge/lanes`, `/lanes/revise`, `/lanes/merge`, `/coordinator/answers`, `/coordinator/pr` (not for
+- Bridge routes: `POST /api/bridge/lanes`, `/lanes/revise`, `/lanes/cut`, `/lanes/merge`, `/coordinator/answers`, `/coordinator/pr` (not for
   read-only callers), `/coordinator/questions` (lane reviewers too), and `GET /run-status/:id`. The runs module
   checks who may call each.
 - Routes: `GET /api/runs?projectId=`, `GET /api/runs/:id` (with lanes and open questions), `POST /api/runs`,
@@ -3082,6 +3124,14 @@ row and is tried again on the next sweep. Each kind of data deleted gets one log
 - CLI for approvals: `pi-spore approvals list [--all]`, `pi-spore approvals approve <id>`, `pi-spore approvals
   decline <id> [--note text]`.
 - `POST /api/bridge/reports` takes a stage agent's `report` (section 8), read-only callers included.
+- `POST /api/bridge/pipelines/:id/cut` `{ cuts }` (1 to 20 cuts, each 1 to 500 characters) sends leftover cuts of a
+  passed run to its worker through `PipelinesKey.cut` (section 8, "Cut run") and answers 201 `{ run }`. It refuses a
+  read-only chat (403 `read_only_chat`), a run of another workspace (404 `run_not_found`), and a run another chat
+  started (403 `not_your_run`). The orchestrator chat's tool `cut_run` `{ run, cuts }` posts it with the tool call
+  id as receipt, `executionMode: "sequential"`, and ends the turn with `terminate: true`; the cut run's end arrives
+  as a message.
+- `POST /api/bridge/lanes/cut` `{ laneId, cuts }` is the coordinator's `cut_lane`: the same cuts, sent to a passed
+  lane's worker (section 9, "cut_lane"). It refuses a read-only chat (403 `read_only_chat`) and answers `{ lane }`.
 - `POST /api/bridge/workspace/pr` `{ title, body }` files a `workspace-pr` approval through the requester github-pr
   sets (section 11e); without one it is 422 `not_supported`.
 - `POST /api/bridge/hermes/asks` `{ kind, text, title? }` and `POST /api/bridge/hermes/asks/:id/cancel` answer

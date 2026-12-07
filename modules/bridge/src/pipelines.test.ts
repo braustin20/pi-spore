@@ -4508,6 +4508,117 @@ describe("a revise run", () => {
   });
 });
 
+describe("leftover cuts of a passed run", () => {
+  const CUTS = ["a.txt: drop the null check that cannot fire", "b.txt: inline the helper"];
+  const ANSWERED = {
+    summary: "Made one cut",
+    responses: [
+      { finding: 1, status: "fixed" },
+      { finding: 2, status: "declined", reason: "The helper has two callers" },
+    ],
+  };
+  const cut = (server: TestServer, ids: { agentId: string; workspaceId: string }, runId: string) =>
+    asAgent(server, ids.agentId, ids.workspaceId)("POST", `pipelines/${runId}/cut`, { cuts: CUTS });
+  const errorOf = async (response: Response, status: number) =>
+    (await json<{ error: { code: string } }>(response, status)).error.code;
+
+  /** A workspace whose gates pass, and its first run of a worker-only pipeline, passed. */
+  async function passedRun(server: TestServer, name: string) {
+    const ids = await workspace(server, name, { config: config({ check: "pass", test: "pass" }) });
+    userPipeline(server.paths.root, "p", IMPLEMENT);
+    const { run } = await json<{ run: PipelineRun }>(await startRun(server, ids.workspaceId), 201);
+    return { ids, passed: await untilEnded(server, run.id) };
+  }
+
+  it("gives the cuts to the passed run's worker, runs the gates, and tells the asking chat each answer", async () => {
+    const server = await start({ env: scriptEnv({ worker: [DONE, ANSWERED] }) });
+    const { ids, passed } = await passedRun(server, "cuts");
+    // A user file with the id cut and no gates does not replace the built-in.
+    userPipeline(
+      server.paths.root,
+      "cut",
+      'id = "cut"\n\n[[stage]]\nname = "cut"\nrole = "worker"\nworker = "reuse"\n',
+    );
+    const stageAgents = async () =>
+      (
+        await json<{ agents: { id: string; kind: string }[] }>(
+          await server.request("GET", `/api/agents?workspaceId=${ids.workspaceId}`),
+        )
+      ).agents
+        .filter((agent) => agent.kind === "stage")
+        .map((agent) => agent.id);
+    const before = await stageAgents();
+
+    const { run } = await json<{ run: PipelineRun }>(await cut(server, ids, passed.id), 201);
+    const done = await untilEnded(server, run.id);
+
+    expect(done).toMatchObject({
+      state: "passed",
+      pipelineId: "cut",
+      cuts: CUTS,
+      workerAgentId: passed.workerAgentId,
+    });
+    expect(kinds(done)).toEqual(["task1"]);
+    const task = done.turns[0] as PipelineTurn;
+    expect(task).toMatchObject({
+      agentId: passed.workerAgentId,
+      report: { responses: ANSWERED.responses },
+    });
+    expect(await stageAgents()).toEqual(before);
+    expect(ran()).toEqual(["check", "test"]);
+    expect((await getRun(server, passed.id)).state).toBe("passed");
+    const prompt = (await chat(server, task.agentId)).find((message) =>
+      message.includes(`Turn: ${task.id}`),
+    );
+    expect(prompt).toContain(`1. ${CUTS[0]}\n2. ${CUTS[1]}`);
+    expect(prompt).toContain("Make only these cuts. No new code.");
+    const endOf = () =>
+      said(server, ids.agentId).find(
+        (m) => m.startsWith("user: ") && m.includes(`run ${run.id}`) && m.includes("ended passed"),
+      );
+    await until(() => endOf() !== undefined);
+    expect(endOf()).toContain(
+      `Cuts:\n- 1. ${CUTS[0]}. Done\n- 2. ${CUTS[1]}. Declined: The helper has two callers`,
+    );
+  });
+
+  it("refuses another chat's run, a run that has not passed, a closed worker, and a third cut in a row", async () => {
+    const server = await start({
+      env: scriptEnv({ worker: [DONE, ANSWERED, ANSWERED, DONE, "hang"] }),
+    });
+    const { ids, passed } = await passedRun(server, "cut-refusals");
+    const cutUntilEnded = async (runId: string) =>
+      untilEnded(
+        server,
+        (await json<{ run: PipelineRun }>(await cut(server, ids, runId), 201)).run.id,
+      );
+    const second = await cutUntilEnded((await cutUntilEnded(passed.id)).id);
+    const { agent: newChat } = await json<{ agent: { id: string } }>(
+      await server.request("POST", "/api/agents/chats", {
+        workspaceId: ids.workspaceId,
+        kind: "worker",
+      }),
+      201,
+    );
+    const other = { agentId: newChat.id, workspaceId: ids.workspaceId };
+
+    expect(second.state).toBe("passed");
+    expect(await errorOf(await cut(server, ids, second.id), 409)).toBe("cut_limit");
+    expect(await errorOf(await cut(server, other, second.id), 403)).toBe("not_your_run");
+    const gone = await passedRun(server, "cut-refusals-gone");
+    const closeGone = `/api/agents/${gone.passed.workerAgentId}/close`;
+    await until(async () => (await server.request("POST", closeGone)).status === 200);
+    expect(await errorOf(await cut(server, gone.ids, gone.passed.id), 409)).toBe("worker_gone");
+    const { run: stopped } = await json<{ run: PipelineRun }>(
+      await startRun(server, ids.workspaceId),
+      201,
+    );
+    await json(await server.request("POST", `/api/pipelines/runs/${stopped.id}/cancel`));
+    // The new worker chat is the active one, so it asked for this run.
+    expect(await errorOf(await cut(server, other, stopped.id), 409)).toBe("run_not_passed");
+  });
+});
+
 describe("starting a run from the orchestrator chat (ADR 0162)", () => {
   /** The chat's own call, with the tool call id as its receipt. */
   const startAsChat = (

@@ -1,5 +1,5 @@
 /**
- * Run tools (R7, ADR 0150, ADR 0183): the coordinator of a run starts, revises, merges, and declines lanes and
+ * Run tools (R7, ADR 0150, ADR 0183): the coordinator of a run starts, revises, cuts, merges, and declines lanes and
  * answers their questions; an agent in a lane asks its coordinator. The server checks who may call each route.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -190,7 +190,7 @@ export function registerRunTools(pi: ExtensionAPI, client: BridgeClient, env: Br
     promptSnippet: "Send a lane back with a new brief",
     executionMode: "sequential",
     promptGuidelines: [
-      "Use revise_lane for a small, exact change: a cut, a conflict, a red gate. Name each ask in the brief, since the reviewer checks the brief's asks.",
+      "Use revise_lane for a small, exact change: a conflict, a red gate. Name each ask in the brief, since the reviewer checks the brief's asks.",
     ],
     parameters: Type.Object({
       laneId: Type.String({ minLength: 1 }),
@@ -210,6 +210,40 @@ export function registerRunTools(pi: ExtensionAPI, client: BridgeClient, env: Br
         toolCallId,
         signal,
         "was sent back",
+      );
+      return { content: text(summary), details: { laneId: lane.id } };
+    },
+  });
+
+  pi.registerTool({
+    name: "cut_lane",
+    label: "Cut lane",
+    description:
+      "Send leftover cuts of a passed lane to that lane's worker. It makes only those cuts, with no review, then the " +
+      "gates run. The result arrives later as a message.",
+    promptSnippet: "Send leftover cuts of a passed lane to its worker",
+    executionMode: "sequential",
+    promptGuidelines: [
+      "Use cut_lane for leftover conciseness cuts on a passed lane before merge_lane: only removals or simplifications. Use revise_lane for real fixes, missing tests, or when cut_lane refuses.",
+    ],
+    parameters: Type.Object({
+      laneId: Type.String({ minLength: 1 }),
+      cuts: Type.Array(
+        Type.String({
+          minLength: 1,
+          maxLength: 500,
+          description: "One cut: the file, what to remove or simplify, and why",
+        }),
+        { minItems: 1, maxItems: 20 },
+      ),
+    }),
+    async execute(toolCallId, params, signal) {
+      const { summary, lane } = await laneCall(
+        "lanes/cut",
+        params,
+        toolCallId,
+        signal,
+        "was sent its cuts",
       );
       return { content: text(summary), details: { laneId: lane.id } };
     },
