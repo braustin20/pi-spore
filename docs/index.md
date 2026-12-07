@@ -252,6 +252,9 @@ section, update this map in the same change.
   surprising, and a real trade-off, in every project. Accepted.
 - [0212](decisions/0212-provider-flow-adds-a-model-to-an-existing-provider.md): The provider flow adds a model to a
   Pi provider that already exists, when its endpoint and api match. Accepted; changes 0205.
+- [0213](decisions/0213-router-reads-measured-local-speed.md): The router reads a measured snapshot of local prefill
+  speed and passes the local target over when the first token would come too late; calibration splits outcomes by
+  model. Proposed; changes 0141 and 0144.
 
 ## Hermes operator docs
 
