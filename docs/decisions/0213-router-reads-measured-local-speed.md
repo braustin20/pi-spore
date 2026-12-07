@@ -88,7 +88,7 @@ calls with times, 2 days):
 
 ### Records
 
-- Each `initial` record of a decision that weighed the snapshot gets `measured`:
+- Each `initial` record gets `measured` when a local target is in the catalog and the file exists:
 
   ```json
   "measured": {
