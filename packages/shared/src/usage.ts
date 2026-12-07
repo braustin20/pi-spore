@@ -1,5 +1,6 @@
 import Type, { type Static } from "typebox";
 import { AgentRole } from "./agents.js";
+import { PipelineRunState } from "./pipelines.js";
 
 /** One plan window as the Usage screen shows it (R18.1). */
 export const UsageWindow = Type.Object({
@@ -218,3 +219,157 @@ export const CallStatsEvent = Type.Union([
   Type.Object({ type: Type.Literal("call"), call: CallStats }),
 ]);
 export type CallStatsEvent = Static<typeof CallStatsEvent>;
+
+const NumberOrNull = Type.Union([Type.Number(), Type.Null()]);
+
+/** The nearest-rank p50 and p90 of `n` values; both null when `n` is 0. */
+export const SpeedSummary = Type.Object({
+  p50: NumberOrNull,
+  p90: NumberOrNull,
+  n: Type.Integer(),
+});
+export type SpeedSummary = Static<typeof SpeedSummary>;
+
+export const UsageTokens = Type.Object({
+  input: Type.Number(),
+  cacheRead: Type.Number(),
+  cacheWrite: Type.Number(),
+  output: Type.Number(),
+  reasoning: Type.Number(),
+});
+export type UsageTokens = Static<typeof UsageTokens>;
+
+/** How many calls a model made, per role and per stage (a call without one counts under `(none)`). */
+export const ModelMix = Type.Object({
+  roles: Type.Record(Type.String(), Type.Integer()),
+  stages: Type.Record(Type.String(), Type.Integer()),
+});
+export type ModelMix = Static<typeof ModelMix>;
+
+export const ModelPerformance = Type.Object({
+  provider: Type.String(),
+  model: Type.String(),
+  /** Any of its rows is local. */
+  local: Type.Boolean(),
+  calls: Type.Integer(),
+  /** Rows read back from session files: no first token, no speeds. */
+  backfilledCalls: Type.Integer(),
+  /** Rows with a first token. */
+  timedCalls: Type.Integer(),
+  decodeTps: SpeedSummary,
+  prefillTps: SpeedSummary,
+  firstTokenMs: SpeedSummary,
+  tokens: UsageTokens,
+  /** cacheRead ÷ (input + cacheRead + cacheWrite); null when that sum is 0. */
+  cacheShare: NumberOrNull,
+  stopReasons: Type.Record(Type.String(), Type.Integer()),
+  /** Calls that ended in `error` or `aborted`. */
+  failures: Type.Integer(),
+  /** Dollars; a local row counts 0. */
+  cost: Type.Number(),
+  /** Rows with a price, or local. */
+  pricedCalls: Type.Integer(),
+  mix: ModelMix,
+});
+export type ModelPerformance = Static<typeof ModelPerformance>;
+
+export const ModelsPerformanceResponse = Type.Object({
+  /** Most calls first. */
+  models: Type.Array(ModelPerformance),
+  /** Fewest calls before a percentile means much. */
+  minSample: Type.Integer(),
+  /** The oldest `startedAt` still held as a raw row, whatever the filters; null for an empty table. */
+  oldestRawAt: Type.Union([Type.Integer(), Type.Null()]),
+  table: Type.Object({ rows: Type.Integer(), bytes: Type.Number() }),
+});
+export type ModelsPerformanceResponse = Static<typeof ModelsPerformanceResponse>;
+
+export const UsageTrendBucket = Type.Union([Type.Literal("day"), Type.Literal("week")]);
+export type UsageTrendBucket = Static<typeof UsageTrendBucket>;
+
+export const ModelTrendPoint = Type.Object({
+  /** UTC start of the day, or of the week (Monday), in epoch ms. */
+  start: Type.Integer(),
+  calls: Type.Integer(),
+  failures: Type.Integer(),
+  output: Type.Number(),
+  cost: Type.Number(),
+  cacheShare: NumberOrNull,
+  decodeTps: SpeedSummary,
+  prefillTps: SpeedSummary,
+  firstTokenMs: SpeedSummary,
+  /** Some of its days come from the daily rollup: its percentiles are call-weighted means of day percentiles. */
+  approximate: Type.Boolean(),
+});
+export type ModelTrendPoint = Static<typeof ModelTrendPoint>;
+
+export const ModelTrendResponse = Type.Object({
+  provider: Type.String(),
+  model: Type.String(),
+  bucket: UsageTrendBucket,
+  /** Oldest first; a bucket without calls has no point. */
+  points: Type.Array(ModelTrendPoint),
+});
+export type ModelTrendResponse = Static<typeof ModelTrendResponse>;
+
+export const RunTurnPerformance = Type.Object({
+  turnId: Type.String(),
+  stage: Type.String(),
+  kind: Type.String(),
+  agentId: Type.Optional(Type.String()),
+  /** From the run's turn; absent when the run is gone. */
+  round: Type.Optional(Type.Integer()),
+  attempts: Type.Optional(Type.Integer()),
+  calls: Type.Integer(),
+  modelMs: Type.Number(),
+  tokens: UsageTokens,
+  cacheShare: NumberOrNull,
+  cost: Type.Number(),
+  /** Distinct `provider/model`. */
+  models: Type.Array(Type.String()),
+});
+export type RunTurnPerformance = Static<typeof RunTurnPerformance>;
+
+export const RunPerformance = Type.Object({
+  runId: Type.String(),
+  workspaceId: Type.Optional(Type.String()),
+  projectId: Type.Optional(Type.String()),
+  /** `name` to `retries` come from the run itself and are absent when it is gone. */
+  name: Type.Optional(Type.String()),
+  pipelineId: Type.Optional(Type.String()),
+  state: Type.Optional(PipelineRunState),
+  createdAt: Type.Optional(Type.Integer()),
+  endedAt: Type.Optional(Type.Integer()),
+  /** Ended or now, minus created. */
+  wallMs: Type.Optional(Type.Number()),
+  /** Σ of each turn's attempts − 1. */
+  retries: Type.Optional(Type.Integer()),
+  card: Type.Optional(Type.Object({ id: Type.String(), title: Type.String() })),
+  outcome: Type.Optional(
+    Type.Object({
+      state: Type.String(),
+      verdict: Type.Union([Type.String(), Type.Null()]),
+      reviewRounds: Type.Integer(),
+      fixPasses: Type.Integer(),
+    }),
+  ),
+  calls: Type.Integer(),
+  tokens: UsageTokens,
+  cacheShare: NumberOrNull,
+  cost: Type.Number(),
+  models: Type.Array(Type.String()),
+  /** Σ of `durationMs` of all its calls. */
+  modelMs: Type.Number(),
+  /** Σ of `durationMs` of the worker's calls; absent when the run is gone or has no worker. */
+  workerModelMs: Type.Optional(Type.Number()),
+  /** `wallMs` − `workerModelMs`. */
+  workerWaitMs: Type.Optional(Type.Number()),
+  turns: Type.Array(RunTurnPerformance),
+});
+export type RunPerformance = Static<typeof RunPerformance>;
+
+export const RunsPerformanceResponse = Type.Object({
+  /** Newest first, by the run's first call. */
+  runs: Type.Array(RunPerformance),
+});
+export type RunsPerformanceResponse = Static<typeof RunsPerformanceResponse>;
