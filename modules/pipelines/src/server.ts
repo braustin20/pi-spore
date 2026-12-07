@@ -454,7 +454,7 @@ const bullets = (tests: readonly TestProof[]) =>
       );
 
 const REVISE_ONLY = [
-  "Answer revise only for a finding that is a bug, a wrong test, a missing test of the golden path or of a harmful failure, a regression, or a break of the brief.",
+  "Answer revise only for a finding that is a bug, a wrong test, a missing test of the golden path or of a harmful failure, a regression, a break of the brief, or code the brief did not ask for.",
   "List anything else (style, naming, wording, taste) as minor.",
 ];
 
@@ -485,6 +485,7 @@ const reviewPrompt = (
     `Turn: ${turnId}`,
     "",
     `The brief is the workspace artifact ${paths.brief}.`,
+    "Read the brief's Out of scope part: the trust boundary, the defences and features not to add, and the code to match. Code the brief did not ask for is an important finding with the exact cut, and your verdict is revise.",
     `The diff is the workspace artifact ${paths.diff}: the commits since the base, then the uncommitted and untracked files. A note marks any file whose diff is cut short; read that file.`,
     ...(added
       ? [
@@ -506,7 +507,7 @@ const reviewPrompt = (
     ...(taskReport ? [`The worker's report: ${taskReport}`] : []),
     ...(stage.role === "adversarial-reviewer"
       ? [
-          "Name the edge cases and failure paths that could do real harm (data loss, security, money, a crash) and are not handled or not tested. Do not ask for tests of minor cases.",
+          "Hunt for real harm (data loss, security, money, a crash) within the brief's scope that is not handled or not tested. Never ask for a defence that the brief puts out of scope, or that the code beside it does not have. If you think the scope itself is wrong, say so in one minor finding addressed to the orchestrator, not as a fix. Do not ask for tests of minor cases.",
         ]
       : []),
     ...(earlier

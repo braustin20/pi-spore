@@ -2876,7 +2876,7 @@ describe("an adversarial stage", () => {
   });
 
   // Only the adversarial reviewer asks about untested failure paths, and only the harmful ones.
-  it("asks the adversarial reviewer only for edge cases and failure paths that do real harm", async () => {
+  it("has both reviewers check the brief's scope and the adversarial one hunt harm only within it", async () => {
     const server = await start({
       env: scriptEnv({
         worker: [DONE, DONE],
@@ -2890,10 +2890,14 @@ describe("an adversarial stage", () => {
 
     const plainPrompt = (await chat(server, (plain.run.turns[1] as PipelineTurn).agentId))[0];
     expect(plainPrompt).not.toContain("no test covers");
-    expect(plainPrompt).not.toContain("could do real harm");
+    const outOfScope = "Read the brief's Out of scope part";
+    expect(plainPrompt).toContain(outOfScope);
+    expect(plainPrompt).not.toContain("within the brief's scope");
     const prompt = (await chat(server, (adversarial.run.turns[1] as PipelineTurn).agentId))[0];
+    expect(prompt).toContain(outOfScope);
+    expect(prompt).toContain("within the brief's scope that is not handled or not tested");
     expect(prompt).toContain(
-      "Name the edge cases and failure paths that could do real harm (data loss, security, money, a crash) and are not handled or not tested. Do not ask for tests of minor cases.",
+      "If you think the scope itself is wrong, say so in one minor finding addressed to the orchestrator, not as a fix.",
     );
     expect(prompt).not.toContain("no test covers");
     expect(prompt).toContain("Check that each test the brief suggests is there");
@@ -4305,7 +4309,7 @@ describe("a revise run", () => {
     expect(prompt).toContain("Looks fine");
     expect(prompt).toContain("1. [important] Missing null check (a.txt:2)");
     expect(prompt).toContain(
-      "Answer revise only for a finding that is a bug, a wrong test, a missing test of the golden path or of a harmful failure, a regression, or a break of the brief.",
+      "Answer revise only for a finding that is a bug, a wrong test, a missing test of the golden path or of a harmful failure, a regression, a break of the brief, or code the brief did not ask for.",
     );
     const diff = await json<BridgeArtifactFile>(
       await asAgent(

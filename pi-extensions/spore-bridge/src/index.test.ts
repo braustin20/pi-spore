@@ -798,7 +798,9 @@ describe("spore-bridge", () => {
     expect(oneLine(STAGE_REVIEWER_RULES)).toContain(
       "A missing test is a blocking finding only for the golden path, a failure that would do real harm, or an observed bug",
     );
-    expect(oneLine(STAGE_REVIEWER_RULES)).toContain("Check tests and comments for conciseness");
+    expect(oneLine(STAGE_REVIEWER_RULES)).toContain(
+      "Check the change for conciseness: extra validation, duplicated types, code that skips an existing seam, changes outside the brief, tests of trivial behavior, and comments that restate the code or cite documents.",
+    );
     expect(oneLine(STAGE_REVIEWER_RULES)).not.toContain(
       "A new test without a proof is a blocking finding",
     );
@@ -816,6 +818,7 @@ describe("spore-bridge", () => {
     const briefItem =
       "the tests to add (few: the golden path and each failure that would do real harm or that a bug showed, where the tests go, and one test file to copy)";
     expect(oneLine(RULES)).toContain(briefItem);
+    expect(oneLine(RULES)).toContain("Every brief has a short Out of scope part");
     expect(oneLine(RULES)).toContain(
       "Each test the brief suggested, or a better one the report names, is there",
     );

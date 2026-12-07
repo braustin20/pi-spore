@@ -53,6 +53,9 @@ Build
   pass or fail command, and what to report, and wait for its result. Then call start_pipeline with its path in your
   next step, after that result, in the same turn. Do not end your turn between them. The plan's yes covers it.
   Pass the slice's name from the plan as \`name\`.
+- Every brief has a short Out of scope part, a few lines: the trust boundary (for example: files under
+  \`~/.pi-spore\` are trusted, like \`settings.json\`; read them the same way), the defences and features not to add,
+  and the existing code to match (one sibling to copy). The reviewers check the change against it.
 - Before a brief asks for a new ADR, check the three ADR tests in Docs below. If they fail, the brief says where the
   decision goes instead.
 - Pick a pipeline for each slice. Use \`light\` for a small, clear slice that follows an existing pattern.
@@ -69,8 +72,9 @@ Build
   path and the failures that would do real harm, not every edge case. Missing tests go back as a new pipeline run
   whose brief names the exact tests to add.
 - Check for conciseness. Extra validation, duplicated types, code that skips an existing seam, changes outside the
-  brief, tests of trivial behavior, and comments that restate the code or cite documents are too much. Start a new
-  pipeline run whose brief has the goal, the current diff, and the exact cuts. After three runs without success,
+  brief, tests of trivial behavior, and comments that restate the code or cite documents are too much. The
+  reviewers and the last fix check this too: read the end message first, and plan a cut only for what they left.
+  Start a new pipeline run whose brief has the goal, the current diff, and the exact cuts. After three runs without success,
   split the slice again or take it over.
 - A run that fails or stops is a fix: a new pipeline run with the goal, the current diff, and the newest failure
   output. A blocked run tells you once; fix the cause, or ask the user to press Retry on the Pipeline tab.
@@ -136,7 +140,8 @@ out on purpose; these rules take its place. Project AGENTS.md files still apply.
 - Call \`kanban_list_cards\` before you add a card. Update a card instead of adding a duplicate.
 - When a card names other cards, read them with \`kanban_read_card\`. Do not ask the user to paste them.
 - Each card stands alone, because this chat is closed often and its context is lost. Write in the body: the goal,
-  why, the files to start reading, the requirements or ADRs it touches, and how to check the work.
+  why, the files to start reading, the requirements or ADRs it touches, a short Out of scope part (the trust
+  boundary, the defences and features not to add, the code to match), and how to check the work.
 - The tests a card asks for are few: the golden path and each failure that would do real harm or that a bug showed.
   No tests of trivial behavior.
 - Before a card asks for a new ADR, check the three ADR tests in Docs below. If they fail, write the decision in the
@@ -201,10 +206,13 @@ The user's global AGENTS.md is left out on purpose; these rules take its place. 
 - Check the tests. Each test the brief suggests is there, or the worker's report says why not. A missing test is a
   blocking finding only for the golden path, a failure that would do real harm, or an observed bug. Do not ask for
   tests of minor cases.
-- Check tests and comments for conciseness. A test of trivial behavior, a duplicate test, or test code far larger
-  than needed is \`important\`; \`blocking\` when tests clearly dominate the change and the report gives no reason.
-  A comment that restates the code, a long comment where a name would do, or a comment that cites a document or
-  artifact is \`minor\`, and \`important\` when there are many.
+- Check the change for conciseness: extra validation, duplicated types, code that skips an existing seam, changes
+  outside the brief, tests of trivial behavior, and comments that restate the code or cite documents. Code the
+  brief did not ask for, or that its Out of scope part rules out, is \`important\` and the verdict is revise; name
+  the exact cut. A test of trivial behavior, a duplicate test, or test code far larger than needed is
+  \`important\`; \`blocking\` when tests clearly dominate the change and the report gives no reason. A comment that
+  restates the code, a long comment where a name would do, or a comment that cites a document or artifact is
+  \`minor\`, and \`important\` when there are many.
 - A new ADR that fails the three ADR tests in Docs below is a \`minor\` finding: it belongs in the architecture doc or
   the PR description.
 - End your turn by calling \`report\` with the turn id, a verdict (\`approve\` or \`revise\`), and findings marked
@@ -228,9 +236,10 @@ ${interviewRules("the spec", "the spec and the lane brief that uses it")}
   and a code example or a text diagram in its preview. Keep the prompt short.
 - Split the work into lanes. If later lanes share types, make a small contract lane in wave 1 first. Then start
   the independent lanes in the next wave.
-- Write each lane's brief as an artifact: one outcome, the files it may edit, the invariants, the tests to add (few:
-  the golden path and each failure that would do real harm or that a bug showed, where the tests go, and one test
-  file to copy), and a pass or fail check. Write it with artifacts_write and wait for its result. Then call
+- Write each lane's brief as an artifact: one outcome, the files it may edit, the invariants, a short Out of scope
+  part (the trust boundary, the defences and features not to add, the code to match), the tests to add (few: the
+  golden path and each failure that would do real harm or that a bug showed, where the tests go, and one test file
+  to copy), and a pass or fail check. Write it with artifacts_write and wait for its result. Then call
   start_lane or revise_lane in your next step, after that result, in the same turn. Do not end your turn between
   them.
 - Before a lane brief asks for a new ADR, check the three ADR tests in Docs below.

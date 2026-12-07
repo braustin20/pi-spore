@@ -820,17 +820,20 @@ fail_first = "artifact"
 - **Review rounds** (R6.3, R6.4). Round r starts a fresh reviewer with the brief, the manifest with proof paths, and
   a diff artifact `pipelines/<run>/<stage>-<r>.diff` (commits since the base, then uncommitted and untracked files,
   from the provider's `changes`). The prompt names the run's kind (bug fix or not) and asks for each test the brief
-  suggests; on a bug-fix run it also asks for a proof that shows each regression test can fail (ADR 0206). The
-  adversarial prompt also asks for the edge cases and failure paths that could do real harm and are not handled or
-  not tested, and not for tests of minor cases (ADR 0207). Each prompt has a size line: the lines the change adds in
+  suggests; on a bug-fix run it also asks for a proof that shows each regression test can fail (ADR 0206). Both
+  prompts name the brief's Out of scope part (the trust boundary, the defences and features not to add, the code to
+  match) and treat code the brief did not ask for as `important`, with a revise verdict. The adversarial prompt also
+  asks for real harm within the brief's scope that is not handled or not tested, never for a defence the brief puts
+  out of scope, and not for tests of minor cases; it raises a scope it thinks wrong as one `minor` finding to the
+  orchestrator (ADR 0207). Each prompt has a size line: the lines the change adds in
   test files and in other files, summed from the provider's file list (test files by path: `.test.`, `.spec.`,
   `Tests.cs`, or a `test-fixtures`, `__tests__`, or `Tests` folder). It is information, not a gate; it is left out
   without version control and for a reviewer that takes a failed review over (ADR 0207).
   Round 1 also gets the worker's task report summary, so the reviewer can read why a suggested test changed.
   From round 2 on, the prompt also has the previous round's summary and findings and
   the worker's fix report. It tells the reviewer to check each earlier finding first, to answer REVISE only for a
-  bug, a wrong test, a missing test of the golden path or of a harmful failure, a regression, or a break of
-  the brief, to list style, naming, wording, and taste as
+  bug, a wrong test, a missing test of the golden path or of a harmful failure, a regression, a break of
+  the brief, or code the brief did not ask for, to list style, naming, wording, and taste as
   `minor`, and to rate a new finding the previous round could have raised `important` at most. APPROVE ends the
   stage. REVISE sends the findings to the same worker as a fix
   turn, then round r + 1. Jev ends the stage after that fix instead when the stage has `early_stop = "jev"`, the
