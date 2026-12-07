@@ -199,7 +199,7 @@ const AssistantCall = Type.Object({
     cacheRead: Type.Number(),
     cacheWrite: Type.Number(),
     reasoning: Type.Optional(Type.Number()),
-    // Read only by `priceOf`, so anything unusable here costs nothing rather than losing the call.
+    // A message with an unusable price is still a call: `priceOf` gives up on the price, never on the call.
     cost: Type.Optional(Type.Unknown()),
   }),
   durationMs: Type.Optional(Type.Number()),
