@@ -410,7 +410,7 @@ describe("provider route approval (FAKE pi)", () => {
     const route = await routeApproval();
     expect(routeSubjectOf(route).target.model).toBe(Routed);
     expect(route.title).toBe(`Route spore/auto to ${Routed} as a local target`);
-    expect(route.reason).toContain(`Added ${PROVIDER} to Pi and probed it`);
+    expect(route.reason).toContain(`Added ${Routed} to Pi and probed it`);
     expect(existsSync(settingsPath)).toBe(false);
   });
 

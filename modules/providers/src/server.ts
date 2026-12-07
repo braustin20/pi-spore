@@ -409,7 +409,7 @@ export function createProvidersModule(options: ProvidersModuleOptions = {}): Ser
             {
               kind: PROVIDER_ROUTE,
               title: `Route spore/auto to ${route.target.model} as a local target`,
-              reason: `Added ${subject.provider} to Pi and probed it: the probe tested a ${contextWindow} token context window with ${concurrency} ${concurrency === 1 ? "session" : "sessions"} at once. Approving adds the target to "router.localTargets" in ${settingsPath} and keeps every other byte of that file; until then pi-spore routes to nothing new.`,
+              reason: `Added ${subject.provider}/${subject.model} to Pi and probed it: the probe tested a ${contextWindow} token context window with ${concurrency} ${concurrency === 1 ? "session" : "sessions"} at once. Approving adds the target to "router.localTargets" in ${settingsPath} and keeps every other byte of that file; until then pi-spore routes to nothing new.`,
               subject: route,
             },
           );
