@@ -70,7 +70,8 @@ These rules are also in the prompt.
      call `propose_provider` with `providers/<id>.json`.
 6. **Approve on Home.** pi-spore probes the service from the desktop: health, the model list, one streaming
    generation, one tool call. If the probe fails, nothing is filed and the chat hears which check failed. If it
-   passes, Home shows an "Add provider" approval (yes 1, Pi's `models.json`). After a good apply, Home shows a
+   passes, Home shows an "Add provider" approval (yes 1, Pi's `models.json`). When Pi already has a provider with
+   the manifest `id`, the same endpoint, and the same api, it is an "Add model" approval that adds only the model. After a good apply, Home shows a
    separate "Route spore/auto" approval (yes 2, `router.localTargets`). Each yes is its own decision.
 7. **Write down the try.** Add a row to [Tries](#tries).
 
