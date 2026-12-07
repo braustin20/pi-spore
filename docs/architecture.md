@@ -1156,14 +1156,12 @@ See [ADR 0009](decisions/0009-model-routing.md), [ADR 0010](decisions/0010-local
      names the first reset, and no state is stored, so the next message routes again.
   5. Rung 1 goes local when the first local target is in the catalog, the estimate fits its budget (default 50% of
      its context), and the queue is short (below). Otherwise it goes to the plan's rung-1 cloud model.
-  6. First-token check (ADR 0213): the router reads `~/.pi-spore/router-stats.json` and divides the local target's
-     cold prefill tokens by its seconds (milliseconds ÷ 1000) to get a speed in tokens per second. The estimate
-     divided by that speed is the expected time to the first token, in seconds. Over
-     `router.localMaxFirstTokenSeconds` (0 = no limit), the local target is passed over like one over its budget,
-     and the reason says so. Explore never overrides it. The router ignores the measurement, and decides as
-     before, when the file does not exist, is older than 60 minutes or more than 5 minutes ahead of the clock, has
-     fewer than 10 cold calls for the model, or gives no usable speed. A file that cannot be read (not valid, not a
-     regular file, over 1 MiB) adds the reason `router stats ignored: <error>` and never sends the task to rung 3. The router
+  6. First-token check (ADR 0213): the router reads `~/.pi-spore/router-stats.json`. The local target's cold prefill
+     speed is its tokens ÷ its seconds, and the estimate ÷ that speed is the expected first-token time. Over
+     `router.localMaxFirstTokenSeconds` (0 = no limit), the local target is passed over like one over its budget, and
+     the reason says so. Explore never overrides it. The router ignores the measurement, and decides as before, when
+     the file does not exist, is older than 60 minutes, or has fewer than 10 cold calls for the model. A file that
+     does not parse adds the reason `router stats ignored: <error>` and never sends the task to rung 3. The router
      only reads the file.
   7. Store the choice (rung, plan, model, thinking level) as router state on the session branch. Later requests stay
      on it, to keep the prompt cache. Requests outside the agent loop (`direct`, such as compaction) go to the model
@@ -1177,7 +1175,8 @@ See [ADR 0009](decisions/0009-model-routing.md), [ADR 0010](decisions/0010-local
   route (`local`, `cloud`, `wait`; old lines may say `spill`), rung, plan, model, thinking level, reasons, Jev's
   good-answer probabilities, the estimate and budget, `threshold` and `heavyThreshold`, `explore`, `measured` (the
   local target's model, the stats time, the calls, `prefillTps`, and `firstTokenSeconds`, or `ignored` with the
-  reason; absent when there is no stats file), the plan windows it saw, and the session id, file, and folder. Inside pi-spore it also has the agent and workspace ids. The chat shows
+  reason; absent when there is no stats file), the plan windows it saw, and the session id, file, and folder. Inside
+  pi-spore it also has the agent and workspace ids. The chat shows
   each decision as a notice (`spore/auto: rung 2 claude → <model> (high) (...)`), which is live only. A new `info`
   notice replaces earlier `info` notices, so one shows; `warning` and `error` notices stay, up to 5. A notice with
   the same level and text as one shown replaces it at the newest place, so a repeated warning shows once. The model
