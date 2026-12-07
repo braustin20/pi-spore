@@ -47,7 +47,6 @@ import {
   RunsPerformanceResponse,
   type SettingEntry,
   SettingsView,
-  type SpeedSummary,
   StartCardResponse,
   type StepReport,
   type Workspace,
@@ -1470,7 +1469,6 @@ const TOO_LITTLE = "  too little data";
 const DAY_MS = 86_400_000;
 const DEFAULT_SINCE = "30d";
 
-/** Builds the query of a performance route: `since` from `--since`, and `projectId` from `--project`. */
 async function performanceQuery(
   api: Api,
   deps: CliDeps,
@@ -1486,7 +1484,7 @@ async function performanceQuery(
     query.set("since", String(deps.now() - days * DAY_MS));
   }
   if (options.project) query.set("projectId", (await api.project(options.project)).id);
-  for (const name of names) if (options[name]) query.set(name, options[name]);
+  for (const name of names) if (options[name] !== undefined) query.set(name, options[name]);
   return query;
 }
 
@@ -1501,16 +1499,11 @@ const rounded = (value: number | null) => (value === null ? "-" : String(Math.ro
 const speed = (values: (number | null)[], n: number, minSample: number, format = rounded) =>
   `${values.map(format).join("/")} (n=${n})${n < minSample ? "*" : ""}`;
 
-const speedsOf = (model: ModelPerformance) =>
-  [
-    { label: "decode", summary: model.decodeTps, format: rounded },
-    { label: "prefill", summary: model.prefillTps, format: rounded },
-    {
-      label: "first token",
-      summary: model.firstTokenMs,
-      format: (ms: number | null) => seconds(ms),
-    },
-  ] satisfies { label: string; summary: SpeedSummary; format: (value: number | null) => string }[];
+const SPEEDS = [
+  { label: "decode", key: "decodeTps", format: rounded },
+  { label: "prefill", key: "prefillTps", format: rounded },
+  { label: "first token", key: "firstTokenMs", format: seconds },
+] as const;
 
 /** Left-aligned columns; the last one is not padded. */
 function table(rows: string[][]): string[] {
@@ -1547,8 +1540,8 @@ function modelLines(models: ModelPerformance[], minSample: number, oldestRawAt: 
     ["model", "calls", "decode tok/s", "prefill tok/s", "first token s", "cache", "failed", "cost"],
   ];
   for (const model of models) {
-    const [decode, prefill, first] = speedsOf(model).map(({ summary, format }) =>
-      speed([summary.p50, summary.p90], summary.n, minSample, format),
+    const [decode, prefill, first] = SPEEDS.map(({ key, format }) =>
+      speed([model[key].p50, model[key].p90], model[key].n, minSample, format),
     ) as [string, string, string];
     rows.push([
       refOf(model),
@@ -1566,9 +1559,7 @@ function modelLines(models: ModelPerformance[], minSample: number, oldestRawAt: 
   models.forEach((model, index) => {
     out.push(lines[index + 1] as string, mixLine(model));
   });
-  const small = models.some((model) =>
-    speedsOf(model).some(({ summary }) => summary.n < minSample),
-  );
+  const small = models.some((model) => SPEEDS.some(({ key }) => model[key].n < minSample));
   if (small) out.push(`* fewer than ${minSample} samples`);
   if (oldestRawAt !== null) out.push(`Raw rows since ${day(oldestRawAt)}`);
   return out;
@@ -1607,12 +1598,12 @@ async function usageCompare(api: Api, deps: CliDeps, args: string[], json: boole
     cell(a),
     cell(b),
   ];
-  const speedRows = speedsOf(a).flatMap(({ label }, index) =>
+  const speedRows = SPEEDS.flatMap(({ label, key, format }) =>
     (["p50", "p90"] as const).map((percentile) =>
-      both((model) => {
-        const { summary, format } = speedsOf(model)[index] as ReturnType<typeof speedsOf>[number];
-        return speed([summary[percentile]], summary.n, minSample, format);
-      }, `${label} ${percentile}`),
+      both(
+        (model) => speed([model[key][percentile]], model[key].n, minSample, format),
+        `${label} ${percentile}`,
+      ),
     ),
   );
   const rows = [
