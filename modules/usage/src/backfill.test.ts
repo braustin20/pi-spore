@@ -586,22 +586,14 @@ describe("model call backfill", () => {
     expect(rows()).toEqual(filled);
   });
 
-  it("adds no row for a day the prune summed up already, though the keep window still holds it", async () => {
+  it("adds no row on the pass that follows the first backfill, even with nothing left of those calls", async () => {
     await start();
-    const rolled = TODAY - 5 * DAY_MS;
-    store().run(
-      `INSERT INTO usage_model_days (day, provider, model, role, local, calls, errors, input, cache_read,
-        cache_write, output, reasoning, duration_ms, timed_calls, cost)
-       VALUES (?, 'anthropic', 'sonnet', 'worker', 0, 1, 0, 10, 100, 2, 5, 0, 1500, 1, 0.01)`,
-      iso(rolled).slice(0, 10),
-    );
-    session("ws-a", "old.jsonl", [
-      header(rolled - 60_000),
-      assistant({ at: rolled, durationMs: 1500 }),
-    ]);
+    // A server that finished the first backfill, and a session file whose calls retention has since dropped: no raw
+    // row and no day row are left of them, so the pass adds none.
+    store().run("UPDATE usage_state SET key = 'model-calls-backfill'");
+    session("ws-a", "old.jsonl", [header(T - 60_000), assistant({ at: T, durationMs: 1500 })]);
 
-    // The default keep window still holds that day, so only its rollup row keeps it from being counted twice.
-    expect(await runAgain()).toMatchObject({ files: 1, rows: 0, costs: 0, skipped: 1 });
+    expect(await runAgain()).toMatchObject({ files: 1, rows: 0, costs: 0 });
     expect(rows()).toEqual([]);
   });
 

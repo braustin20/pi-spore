@@ -422,7 +422,7 @@ interface RollUpTotal {
   groups: number;
 }
 
-export const utcDate = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
+const utcDate = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
 
 interface CallRow {
   provider: string;

@@ -14,7 +14,6 @@ import {
   routingSize,
   rungOf,
   turnOf,
-  utcDate,
 } from "./model-calls.js";
 import { count, listDir, type SessionSeen, sessionMessages } from "./tokens.js";
 
@@ -23,6 +22,8 @@ export const STATE_MIGRATION =
   "CREATE TABLE usage_state (key TEXT PRIMARY KEY, value TEXT NOT NULL)";
 /** A new key makes a server that ran the first backfill run it once more, to fill the cost column. */
 export const BACKFILL_KEY = "model-calls-backfill-2";
+/** The first backfill's mark: a server that has it gets a pass that only fills costs. */
+const FIRST_BACKFILL_KEY = "model-calls-backfill";
 
 export interface BackfillTotal {
   files: number;
@@ -30,7 +31,7 @@ export interface BackfillTotal {
   rows: number;
   /** Rows that had no cost and got one from the session file. */
   costs: number;
-  /** Messages and lines left out: not JSON, no usage or times, past the keep window, or of a summed-up day. */
+  /** Messages and lines left out: not JSON, no usage or times, past the keep window, or a pass that adds no row. */
   skipped: number;
   /** The size of `usage_model_calls` and its indexes after the backfill. */
   bytes: number;
@@ -123,9 +124,10 @@ export async function fillCostsOfChat(host: ServerHost, agentId: string): Promis
 /**
  * Fills `usage_model_calls` from every assistant message in `<sessions>/<workspace id>/*.jsonl`, with
  * `backfilled = 1` and no first token or speeds. A message whose row exists already keeps every other column, and a
- * row with no cost yet gets one from the file, so it is safe to run again. A message past the raw keep window, or of
- * a day the prune summed up, gets no row of its own: that day is counted once already, and its price still goes to a
- * raw row that survived. One transaction per file. Settings and routing decisions are read
+ * row with no cost yet gets one from the file, so it is safe to run again. A server that finished the first backfill
+ * gets a pass that adds no row at all: usage that retention deleted stays deleted, and a day summed up under a
+ * shorter keep window does not come back. A message past the raw keep window gets no row of its own for the same
+ * reason. One transaction per file. Settings and routing decisions are read
  * once, runs once per workspace. It writes no marker and logs nothing: the job does both once its run is committed.
  */
 export async function backfillModelCalls(
@@ -138,12 +140,8 @@ export async function backfillModelCalls(
   // Only for its check: it refuses a FIFO, which the read would wait on forever.
   await routingSize(host.home.root);
   const { records } = await readRecords(host.home.root, Number.POSITIVE_INFINITY);
-  // A day summed into `usage_model_days` has no raw rows left: a fresh row for it would be summed a second time.
-  const rolledUp = new Set(
-    host.store
-      .all<{ day: string }>("SELECT DISTINCT day FROM usage_model_days")
-      .map((row) => row.day),
-  );
+  const updateOnly =
+    host.store.get("SELECT 1 FROM usage_state WHERE key = ?", FIRST_BACKFILL_KEY) !== undefined;
   const total = { files: 0, rows: 0, costs: 0, skipped: 0 };
   for (const workspaceId of await listDir(host.home.sessions)) {
     const dir = join(host.home.sessions, workspaceId);
@@ -189,8 +187,8 @@ export async function backfillModelCalls(
           total.skipped++;
           continue;
         }
-        // Past the keep window, or of a summed-up day: no row of its own, and a row that survived takes only its cost.
-        if (startedAt < cutoff || rolledUp.has(utcDate(startedAt))) {
+        // Past the keep window, or a pass that adds no row: no row of its own, and a row that survived takes its cost.
+        if (updateOnly || startedAt < cutoff) {
           total.skipped++;
           const cost = costOf(usage);
           if (cost !== null) past.push({ at: startedAt, cost });

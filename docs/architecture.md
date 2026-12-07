@@ -1318,14 +1318,14 @@ See [ADR 0022](decisions/0022-usage-tracking.md).
     short model name, decode and prefill speed, first token, tokens in (cached) and out (reasoning), time, cost from
     the message's `usage.cost.total` when above 0, and an `error`, `aborted`, or `length` stop reason.
   - Backfill: the job `usage.model-calls-backfill` runs once (marker row `model-calls-backfill-2` in
-    `usage_state`; a server that holds only the older key runs it once more, which is how existing rows got a cost).
-    It writes a row with `backfilled = 1` for each assistant message in
+    `usage_state`). A server that holds only the older mark runs it once more to fill the cost column, and that pass
+    adds no row at all: usage retention has deleted stays deleted, and a day summed up under a shorter keep window
+    does not come back. The first pass writes a row with `backfilled = 1` for each assistant message in
     `~/.pi-spore/sessions/<workspace>/*.jsonl`: tokens, cost, start, end (`timestamp + durationMs`), no first token
     or speeds. A message whose row exists already leaves that row alone: only a null cost gets the file's one, so a
     run never overwrites a cost that is set, and a second run changes nothing. A message past
-    `usage.modelCalls.keepDays`, or of a day the prune summed up already, gets no row of its own: that day is counted
-    once, and a new raw row would be summed a second time. Such a message still gives its cost to a raw row that
-    survived, and counts as skipped. It skips a fork's copied entries, symlinks, and messages that lack a provider,
+    `usage.modelCalls.keepDays` gets no row of its own and counts as skipped, but still gives its cost to a raw row
+    that survived. It skips a fork's copied entries, symlinks, and messages that lack a provider,
     model, integer timestamp, usage, or stop reason. Settings and `routing.jsonl` are read once a run, `runsOf` once a
     workspace. It logs files, rows added, costs filled, messages skipped, and the table's bytes.
   - Prune: the job `usage.model-calls-prune` starts after the backfill and runs once a day. Whole UTC days older than
