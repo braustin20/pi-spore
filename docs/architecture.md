@@ -1322,17 +1322,21 @@ See [ADR 0022](decisions/0022-usage-tracking.md).
     It writes a row with `backfilled = 1` for each assistant message in
     `~/.pi-spore/sessions/<workspace>/*.jsonl`: tokens, cost, start, end (`timestamp + durationMs`), no first token
     or speeds. A message whose row exists already leaves that row alone: only a null cost gets the file's one, so a
-    run never overwrites a cost that is set, and a second run changes nothing.
-    It skips a fork's copied entries,
-    symlinks, messages that lack a provider, model, integer timestamp, usage, or stop reason, and messages older
-    than `usage.modelCalls.keepDays`. Settings and `routing.jsonl` are read once a run, `runsOf` once a workspace.
-    It logs files, rows added, costs filled, messages skipped, and the table's bytes.
+    run never overwrites a cost that is set, and a second run changes nothing. A message past
+    `usage.modelCalls.keepDays`, or of a day the prune summed up already, gets no row of its own: that day is counted
+    once, and a new raw row would be summed a second time. Such a message still gives its cost to a raw row that
+    survived, and counts as skipped. It skips a fork's copied entries, symlinks, and messages that lack a provider,
+    model, integer timestamp, usage, or stop reason. Settings and `routing.jsonl` are read once a run, `runsOf` once a
+    workspace. It logs files, rows added, costs filled, messages skipped, and the table's bytes.
   - Prune: the job `usage.model-calls-prune` starts after the backfill and runs once a day. Whole UTC days older than
     `usage.modelCalls.keepDays` (default 180, `0` keeps all) are summed into `usage_model_days` (one row per day,
     `provider/model`, role, and local: calls, errors, token sums, duration, cost, and nearest-rank p50 and p90 of
     decode speed, prefill speed, and first-token time) and their raw rows deleted, one day per transaction. A day's
-    cost is null only when none of the rows summed into it had one. Rollup rows
-    older than `usage.modelDays.keepDays` (default `0`, forever) are deleted. `retention.days` touches neither table.
+    cost is null only when none of the rows summed into it had one. The step checks the backfill mark before it
+    touches a row, and does nothing while it is missing: core resumes a stored job before the start listeners run, so
+    a prune saved by an earlier version can be due at once, and it must not sum up rows whose cost the refill has not
+    read. Rollup rows older than `usage.modelDays.keepDays` (default `0`, forever) are deleted.
+    `retention.days` touches neither table.
   - `GET /api/usage/plans`: each plan's windows with age and staleness, warnings, the thresholds, and plan files that
     did not read. A warning is a fresh window that is full, a weekly window above `router.pressure.weekly`, or a
     5-hour window at or above `router.pressure.fiveHour` (R18.4).

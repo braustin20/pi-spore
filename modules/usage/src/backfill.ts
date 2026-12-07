@@ -14,6 +14,7 @@ import {
   routingSize,
   rungOf,
   turnOf,
+  utcDate,
 } from "./model-calls.js";
 import { count, listDir, type SessionSeen, sessionMessages } from "./tokens.js";
 
@@ -29,7 +30,7 @@ export interface BackfillTotal {
   rows: number;
   /** Rows that had no cost and got one from the session file. */
   costs: number;
-  /** Messages and lines left out: not JSON, no usage or times, or older than the keep window. */
+  /** Messages and lines left out: not JSON, no usage or times, past the keep window, or of a summed-up day. */
   skipped: number;
   /** The size of `usage_model_calls` and its indexes after the backfill. */
   bytes: number;
@@ -63,10 +64,31 @@ const costOf = (usage: { [field: string]: unknown }): number | null => {
 };
 
 /**
+ * The cost of a message whose row exists already: only a row with no cost gets one, and no other column moves.
+ * Nothing happens when the message reports no price, or no row of it is still without one.
+ */
+const fillCost = (
+  host: ServerHost,
+  sessionFile: string,
+  startedAt: number,
+  cost: number | null,
+): number =>
+  cost === null
+    ? 0
+    : host.store.run(
+        `UPDATE usage_model_calls SET cost = ?
+         WHERE session_file = ? AND started_at = ? AND cost IS NULL`,
+        cost,
+        sessionFile,
+        startedAt,
+      ).changes;
+
+/**
  * Fills `usage_model_calls` from every assistant message in `<sessions>/<workspace id>/*.jsonl`, with
  * `backfilled = 1` and no first token or speeds. A message whose row exists already keeps every other column, and a
- * row with no cost yet gets one from the file, so it is safe to run again. Messages before the raw keep window are
- * skipped: the prune rolled up those days already. One transaction per file. Settings and routing decisions are read
+ * row with no cost yet gets one from the file, so it is safe to run again. A message past the raw keep window, or of
+ * a day the prune summed up, gets no row of its own: that day is counted once already, and its price still goes to a
+ * raw row that survived. One transaction per file. Settings and routing decisions are read
  * once, runs once per workspace. It writes no marker and logs nothing: the job does both once its run is committed.
  */
 export async function backfillModelCalls(
@@ -79,6 +101,12 @@ export async function backfillModelCalls(
   // Only for its check: it refuses a FIFO, which the read would wait on forever.
   await routingSize(host.home.root);
   const { records } = await readRecords(host.home.root, Number.POSITIVE_INFINITY);
+  // A day summed into `usage_model_days` has no raw rows left: a fresh row for it would be summed a second time.
+  const rolledUp = new Set(
+    host.store
+      .all<{ day: string }>("SELECT DISTINCT day FROM usage_model_days")
+      .map((row) => row.day),
+  );
   const total = { files: 0, rows: 0, costs: 0, skipped: 0 };
   for (const workspaceId of await listDir(host.home.sessions)) {
     const dir = join(host.home.sessions, workspaceId);
@@ -104,6 +132,7 @@ export async function backfillModelCalls(
       const agent = agents.get(path);
       const seen: SessionSeen = { skippedLines: 0 };
       const calls: CallValues[] = [];
+      const past: { at: number; cost: number }[] = [];
       for (const { entry, message: raw } of sessionMessages(text, seen)) {
         const message = raw as SessionCall;
         if (message.role !== "assistant") continue;
@@ -118,10 +147,16 @@ export async function backfillModelCalls(
           typeof usage !== "object" ||
           usage === null ||
           Array.isArray(usage) ||
-          typeof message.stopReason !== "string" ||
-          startedAt < cutoff
+          typeof message.stopReason !== "string"
         ) {
           total.skipped++;
+          continue;
+        }
+        // Past the keep window, or of a summed-up day: no row of its own, and a row that survived takes only its cost.
+        if (startedAt < cutoff || rolledUp.has(utcDate(startedAt))) {
+          total.skipped++;
+          const cost = costOf(usage);
+          if (cost !== null) past.push({ at: startedAt, cost });
           continue;
         }
         // Pi writes the entry when the message ends.
@@ -172,17 +207,9 @@ export async function backfillModelCalls(
             rows++;
             continue;
           }
-          // A row written before the cost column: it gets its cost, and nothing else changes.
-          const cost = call.usage.cost;
-          if (cost !== undefined)
-            costs += host.store.run(
-              `UPDATE usage_model_calls SET cost = ?
-               WHERE session_file = ? AND started_at = ? AND cost IS NULL`,
-              cost,
-              path,
-              call.startedAt,
-            ).changes;
+          costs += fillCost(host, path, call.startedAt, call.usage.cost ?? null);
         }
+        for (const message of past) costs += fillCost(host, path, message.at, message.cost);
         return { rows, costs };
       });
       total.rows += filled.rows;

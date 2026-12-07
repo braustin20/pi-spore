@@ -275,6 +275,10 @@ const days = () =>
   store().all<{ day: string; calls: number }>(
     "SELECT day, calls FROM usage_model_days ORDER BY day",
   );
+const dayCosts = () =>
+  store().all<{ day: string; cost: number | null }>(
+    "SELECT day, cost FROM usage_model_days ORDER BY day",
+  );
 
 /** Sends a model call as the agents module does at a message's end, so the live path writes its row. */
 const liveCall = (sessionFile: string, startedAt: number) =>
@@ -565,12 +569,11 @@ describe("model call backfill", () => {
     ]);
     await start();
     expect(rows()).toHaveLength(2);
-    // One row as it was written before the cost column, one that carries a price of its own.
+    // Rows as they stand on a server that had no cost column, one of them with a price of its own.
     store().run("UPDATE usage_model_calls SET cost = NULL WHERE started_at = ?", T);
     store().run("UPDATE usage_model_calls SET cost = 0.5 WHERE started_at = ?", T + 1000);
     const before = rows();
 
-    // The file's own cost is 0.01: it fills the row that had none and leaves the other one.
     expect(await runAgain()).toMatchObject({ files: 1, rows: 0, costs: 1 });
     expect(rows()).toEqual(
       before.map((row) => ({ ...row, cost: row.started_at === T ? 0.01 : 0.5 })),
@@ -579,6 +582,61 @@ describe("model call backfill", () => {
     const filled = rows();
     expect(await runAgain()).toMatchObject({ files: 1, rows: 0, costs: 0 });
     expect(rows()).toEqual(filled);
+  });
+
+  it("adds no row for a day the prune summed up already, though the keep window still holds it", async () => {
+    await start();
+    const rolled = TODAY - 5 * DAY_MS;
+    store().run(
+      `INSERT INTO usage_model_days (day, provider, model, role, local, calls, errors, input, cache_read,
+        cache_write, output, reasoning, duration_ms, timed_calls, cost)
+       VALUES (?, 'anthropic', 'sonnet', 'worker', 0, 1, 0, 10, 100, 2, 5, 0, 1500, 1, 0.01)`,
+      iso(rolled).slice(0, 10),
+    );
+    session("ws-a", "old.jsonl", [
+      header(rolled - 60_000),
+      assistant({ at: rolled, durationMs: 1500 }),
+    ]);
+
+    // The default keep window still holds that day, so only its rollup row keeps it from being counted twice.
+    expect(await runAgain()).toMatchObject({ files: 1, rows: 0, costs: 0, skipped: 1 });
+    expect(rows()).toEqual([]);
+  });
+
+  it("refills an expired row's cost before an upgrade's due prune sums its day up", async () => {
+    settingsFile({ usage: { modelCalls: { keepDays: 2 } } });
+    const longAgo = TODAY - 3 * DAY_MS + 3600_000;
+    const path = join(home, "sessions", "ws-a", "old.jsonl");
+    session("ws-a", "old.jsonl", [
+      header(longAgo - 60_000),
+      assistant({
+        at: longAgo,
+        durationMs: 1500,
+        usage: { input: 10, output: 5, cacheRead: 100, cacheWrite: 2, cost: { total: 0.02 } },
+      }),
+    ]);
+    await start();
+    // The row of that message as a server before the cost column wrote it, and its mark as that server left it.
+    liveCall(path, longAgo);
+    await waitFor(() => rows().length === 1, "the live row");
+    store().run("UPDATE usage_state SET key = 'model-calls-backfill'");
+    // Its day came round while the server was off, so the stored prune job is due at the next start.
+    store().run(
+      "UPDATE core_jobs SET run_at = ? WHERE kind = 'usage.model-calls-prune'",
+      START - DAY_MS,
+    );
+
+    const held = gate();
+    hooks.holdBackfill = held.promise;
+    stop();
+    await start({ firstId: 1000, until: () => hooks.settingsReads === 1 });
+    expect(dayCosts()).toEqual([]);
+    expect(rows().map((row) => row.started_at)).toEqual([longAgo]);
+
+    held.release();
+    await waitFor(() => dayCosts().length > 0, "the day rollup");
+    expect(dayCosts()).toEqual([{ day: iso(longAgo).slice(0, 10), cost: 0.02 }]);
+    expect(rows()).toEqual([]);
   });
 
   it("copies no content, thinking, tool arguments, or user text into a row or a log line", async () => {

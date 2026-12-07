@@ -220,6 +220,11 @@ export function createUsageModule(options: UsageModuleOptions = {}): ServerModul
         {
           name: "prune",
           run: async () => {
+            // Core resumes a stored job before the start listeners run, so a prune from before this version can be
+            // due at once. It waits for the backfill mark: rows whose cost the refill has not read must not be
+            // summed up and deleted. The backfill starts the prune again when it ends.
+            if (!host.store.get("SELECT 1 FROM usage_state WHERE key = ?", BACKFILL_KEY))
+              return { next: "prune", after: DAY_MS };
             try {
               const resolved = await host.settings.resolve();
               pruneModelCalls(host, {
