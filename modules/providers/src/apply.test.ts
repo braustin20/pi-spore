@@ -559,6 +559,21 @@ describe("provider proposal (FAKE model server)", () => {
     },
   );
 
+  it("refuses a model Pi already has in its own list, and files nothing", async () => {
+    const before = sameProvider();
+    writeFileSync(modelsPath, before);
+    // Pi holds a model the file does not list, so writing this one would replace Pi's own entry for that id.
+    vi.stubEnv("FAKE_PI_EXTRA_ROWS", JSON.stringify([[PROVIDER, MODEL]]));
+
+    const error = await errorOf(await propose(), 409);
+
+    expect(error.code).toBe("provider_model_exists");
+    expect(error.message).toContain(`${PROVIDER}/${MODEL}`);
+    expect(error.message).not.toContain(OTHER_KEY);
+    expect(await approvalsOf()).toEqual([]);
+    expect(readFileSync(modelsPath, "utf8")).toBe(before);
+  });
+
   it("shows a diff that adds the entry and hides every key and header value", async () => {
     const { approval } = await proposed();
     const { diff } = subjectOf(approval);
@@ -806,6 +821,23 @@ describe("provider apply (FAKE pi)", () => {
     expect(rolled.apply.state).toBe("rolled_back");
     expect(rolled.apply.message).toContain(`Rolled back ${PROVIDER}/${MODEL}`);
     expect(readFileSync(modelsPath, "utf8")).toBe(before);
+  });
+
+  it("refuses to add a model Pi gained after the approval was filed, and writes nothing", async () => {
+    const before = sameProvider();
+    writeFileSync(modelsPath, before);
+    const { approval } = await proposed();
+    // Pi came to have the model on its own terms, so appending it now would replace what Pi holds for that id.
+    vi.stubEnv("FAKE_PI_EXTRA_ROWS", JSON.stringify([[PROVIDER, MODEL]]));
+
+    const error = await errorOf(await approve(approval.id), 409);
+
+    expect(error.code).toBe("provider_model_exists");
+    expect(error.message).toContain(`${PROVIDER}/${MODEL}`);
+    expect(error.message).not.toContain(OTHER_KEY);
+    expect(readFileSync(modelsPath, "utf8")).toBe(before);
+    expect(await applies()).toEqual([]);
+    expect((await approvalsOf())[0]?.state).toBe("open");
   });
 
   it("with a failed check puts back a provider it was asked to add a model to", async () => {

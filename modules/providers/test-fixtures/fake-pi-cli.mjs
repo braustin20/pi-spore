@@ -15,6 +15,8 @@
 //   it made the agent folder read-only, so no file there can be replaced), `lock-file` (list nothing, after it made
 //   models.json unreadable).
 // - FAKE_PI_RECORD: a file it appends its argv, cwd, and agent dir to, one JSON line per run.
+// - FAKE_PI_EXTRA_ROWS: a JSON array of [provider, model] pairs it lists as well, for a model Pi has from its own
+//   model list and the file does not name.
 // - FAKE_PI_RELEASE: a file `--list-models` waits for (up to 10 s) before it answers, so a test can look at an apply
 //   while its checks run.
 import { appendFileSync, chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -53,6 +55,9 @@ const providers = JSON.parse(readModels()).providers ?? {};
 const rows = [];
 for (const [provider, entry] of Object.entries(providers)) {
   for (const model of entry.models ?? []) rows.push({ provider, model });
+}
+for (const [provider, id] of JSON.parse(process.env.FAKE_PI_EXTRA_ROWS ?? "[]")) {
+  rows.push({ provider, model: { id, contextWindow: 1000, maxTokens: 100 } });
 }
 
 if (args.includes("--list-models")) {

@@ -20,12 +20,13 @@ export interface Providers extends ProviderProposer {
   /**
    * Probes the manifest for the caller's project and, when every check passed, files a `provider-apply` approval with
    * the exact `models.json` change and its redacted diff. It writes no file. When `models.json` already has a
-   * provider with the manifest's id, endpoint, and api, the change adds the manifest's model to it. Throws 422
-   * `provider_probe_failed` (nothing filed) with each check's name and detail, 409 `provider_mismatch` when the
-   * existing provider's `baseUrl` or `api` is not the manifest's, 409 `provider_model_exists` when it already has the
-   * manifest's model, and 422 `provider_config_invalid` for a `models.json` that is not a JSON object, is not valid
-   * UTF-8, has a `providers` value that is not an object, or has a provider entry with no `models` array or with the
-   * same key twice.
+   * provider with the manifest's id, endpoint, and api, the change adds the manifest's model to it, and only when Pi
+   * does not already list that model under that provider. Throws 422 `provider_probe_failed` (nothing filed) with
+   * each check's name and detail, 409 `provider_mismatch` when the existing provider's `baseUrl` or `api` is not the
+   * manifest's, 409 `provider_model_exists` when the file or Pi's own model list already has the manifest's model,
+   * 422 `provider_list_failed` when Pi did not answer that question, and 422 `provider_config_invalid` for a
+   * `models.json` that is not a JSON object or that pi-spore and Pi would not read the same way, or for a provider
+   * entry with no `models` array or with the same key twice.
    */
   propose: ProviderProposer["propose"];
 }

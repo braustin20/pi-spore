@@ -2,7 +2,7 @@ import { chmod, mkdir, mkdtemp, realpath, rm, stat, unlink, writeFile } from "no
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { ApiError, type Exec } from "@pi-spore/module-api";
+import { ApiError, type Exec, type ExecResult } from "@pi-spore/module-api";
 import type { Approval, ProviderApplyState, ProviderApplySubject } from "@pi-spore/shared";
 import {
   APPLY_BACKUP,
@@ -70,6 +70,35 @@ const notRun = (what: string, timeoutMs: number, error: unknown): string =>
   String(error).includes("timed out")
     ? `${what} did not finish in ${timeoutMs} ms`
     : `${what} could not start`;
+
+/**
+ * Whether Pi's own model list already holds `provider/model`. Pi starts from its built-in catalog, and a
+ * `models.json` entry with the same model id replaces that catalog entry, so a model Pi has is not an addition.
+ * Pi not answering is `undefined`, which the caller refuses rather than reads as absent.
+ */
+export async function listedByPi(
+  options: Pick<ApplyOptions, "exec" | "pi" | "piTimeoutMs" | "agentDir">,
+  provider: string,
+  model: string,
+): Promise<boolean | undefined> {
+  let listed: ExecResult;
+  try {
+    listed = await options.exec(
+      options.pi.command,
+      [...options.pi.args, "--offline", "--list-models", model],
+      {
+        cwd: options.agentDir,
+        env: { PI_CODING_AGENT_DIR: options.agentDir },
+        timeoutMs: options.piTimeoutMs,
+      },
+    );
+  } catch {
+    return undefined;
+  }
+  if (listed.code !== 0) return undefined;
+  const rows = listed.stdout.split("\n").map((line) => line.trim().split(/\s+/));
+  return rows.some(([name, id]) => name === provider && id === model);
+}
 
 /**
  * Checks the new entry through Pi itself (ADR 0205, decision 6): Pi lists the model, and a short JSON-mode run with
@@ -173,9 +202,10 @@ async function checkThroughPi(
 }
 
 /**
- * The `provider-apply` approve (ADR 0205, decisions 6 and 8): refuse a changed subject or a changed file, back up the
- * file, write the new text, check it through Pi, and restore the backup on any failed check. It returns what
- * happened, so the approval closes and the agent hears it; it throws only when nothing was written.
+ * The `provider-apply` approve (ADR 0205, decisions 6 and 8): refuse a changed subject, a changed file, or a model Pi
+ * has come to have itself, then back up the file, write the new text, check it through Pi, and restore the backup on
+ * any failed check. It returns what happened, so the approval closes and the agent hears it; it throws only when
+ * nothing was written.
  */
 export async function applyProvider(
   options: ApplyOptions,
@@ -196,6 +226,25 @@ export async function applyProvider(
       "provider_config_changed",
       `${subject.path} changed since this change was built: decline it and propose again`,
     );
+  }
+  if (subject.existing) {
+    // Pi starts from its own model list, so a model Pi gained after this change was filed would be replaced, not
+    // added. Only Pi can answer that, and it has to be asked before anything is written.
+    const listed = await listedByPi(options, subject.provider, subject.model);
+    if (listed === undefined) {
+      throw new ApiError(
+        422,
+        "provider_list_failed",
+        `pi --list-models did not answer, so pi-spore cannot tell whether Pi already has ${subject.provider}/${subject.model}: fix Pi and approve again`,
+      );
+    }
+    if (listed) {
+      throw new ApiError(
+        409,
+        "provider_model_exists",
+        `Pi has ${subject.provider}/${subject.model} in its own list, where this change would replace it: decline it and propose again`,
+      );
+    }
   }
   const after = subject.existing
     ? insertModel(file, subject.provider, modelOf(subject.entry))

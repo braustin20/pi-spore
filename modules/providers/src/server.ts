@@ -20,7 +20,7 @@ import {
   parseJsonBody,
   parseProviderManifest,
 } from "@pi-spore/shared";
-import { applyProvider, type PiCommand } from "./apply.js";
+import { applyProvider, listedByPi, type PiCommand } from "./apply.js";
 import { type Providers, ProvidersKey } from "./contract.js";
 import {
   APPLY_BACKUP,
@@ -185,6 +185,8 @@ export function createProvidersModule(options: ProvidersModuleOptions = {}): Ser
       const agentDir =
         options.agentDir ?? process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent");
       const modelsPath = join(agentDir, "models.json");
+      const piCommand = options.pi ?? { command: "pi", args: [] };
+      const piTimeoutMs = options.piTimeoutMs ?? 180_000;
       // The router's own file, which only the second yes changes (ADR 0205, decision 7).
       const settingsPath = join(host.home.root, "settings.json");
       const appliesDir = join(host.home.root, "providers", "applies");
@@ -317,6 +319,30 @@ export function createProvidersModule(options: ProvidersModuleOptions = {}): Ser
           // Nothing is written here: the file is read, and the change is built and shown (ADR 0205, decision 6).
           const file = await readConfigFile(modelsPath);
           const existing = existingProvider(file, manifest);
+          if (existing) {
+            // Pi starts from its own model list, and a models.json entry for a model Pi already has replaces that
+            // entry and the cost and compatibility metadata Pi holds for it. So only a model Pi does not list is an
+            // addition, and only Pi itself can say that: the file is not the whole list.
+            const listed = await listedByPi(
+              { exec: host.exec, pi: piCommand, piTimeoutMs, agentDir },
+              manifest.id,
+              manifest.model,
+            );
+            if (listed === undefined) {
+              throw new ApiError(
+                422,
+                "provider_list_failed",
+                `pi --list-models did not answer, so pi-spore cannot tell whether Pi already has ${manifest.id}/${manifest.model}: fix Pi and propose again`,
+              );
+            }
+            if (listed) {
+              throw new ApiError(
+                409,
+                "provider_model_exists",
+                `Pi already has ${manifest.id}/${manifest.model} in its own list, where this change would replace it: pi-spore does not change it`,
+              );
+            }
+          }
           const entry = entryOf(
             manifest,
             manifest.secretRef === "none" ? undefined : keyPathOf(manifest.secretRef),
@@ -438,8 +464,8 @@ export function createProvidersModule(options: ProvidersModuleOptions = {}): Ser
             const message = await applyProvider(
               {
                 exec: host.exec,
-                pi: options.pi ?? { command: "pi", args: [] },
-                piTimeoutMs: options.piTimeoutMs ?? 180_000,
+                pi: piCommand,
+                piTimeoutMs,
                 agentDir,
                 appliesDir,
                 newId: host.newId,
