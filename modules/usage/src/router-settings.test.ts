@@ -49,12 +49,15 @@ describe("PATCH /api/usage/router", () => {
     const s = await start();
     writeFileSync(
       settingsPath(s),
-      JSON.stringify({ other: { keep: true }, router: { ladders, threshold: 0.7 } }),
+      JSON.stringify({ usage: { replyStats: false }, router: { ladders, threshold: 0.7 } }),
     );
     const response = await s.request("PATCH", "/api/usage/router", { threshold: 0.4 });
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ threshold: 0.4, explore: 0 });
-    expect(readSettings(s)).toEqual({ other: { keep: true }, router: { ladders, threshold: 0.4 } });
+    expect(readSettings(s)).toEqual({
+      usage: { replyStats: false },
+      router: { ladders, threshold: 0.4 },
+    });
   });
 
   it("turns explore off by removing the key", async () => {
@@ -131,6 +134,31 @@ describe("PATCH /api/usage/router", () => {
     });
     expect(stale.status).toBe(409);
     expect(readSettings(s)).toEqual({ router: { threshold: 0.4 } });
+  });
+
+  it("keeps a target saved on the Settings page while a bar for the old target is applied", async () => {
+    const s = await start();
+    const target = {
+      model: "strata/other",
+      thinking: "high",
+      contextWindow: 131072,
+      budget: 0.5,
+      concurrency: 1,
+      healthUrl: "http://127.0.0.1:8080/health",
+    };
+    const [save, apply] = await Promise.all([
+      s.request("PUT", "/api/projects/settings", {
+        key: "router.localTargets",
+        value: [target],
+      }),
+      s.request("PATCH", "/api/usage/router", {
+        threshold: 0.4,
+        model: "strata/qwen3.8-flash-next-unsloth-ud-iq2_xs",
+      }),
+    ]);
+    expect(save.status).toBe(200);
+    expect(apply.status).toBe(409);
+    expect(readSettings(s)).toEqual({ router: { localTargets: [target] } });
   });
 
   it("rejects explore other than 0 with 400", async () => {

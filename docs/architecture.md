@@ -1409,10 +1409,11 @@ See [ADR 0022](decisions/0022-usage-tracking.md).
     `localModels` has one row per local model with outcomes (outcomes, passed, mean review rounds and fix passes from
     `usage_outcomes`), most outcomes first. The router does not read them.
   - `PATCH /api/usage/router` with `{ threshold?: number, model?: string, explore?: 0 }`: sets `router.threshold` or
-    removes `router.explore` in `settings.json` (ADR 0144). With `model` (the Usage page sends the report's), a first
-    local target that is another model answers 409 `target_changed` and changes nothing. Every other key stays. The router's own parser checks the new
-    file before the write; a bad file answers 422 `bad_settings` and is not changed. The write goes to a temp file,
-    then a rename, so the router never reads half a file. A missing file counts as `{}`.
+    removes `router.explore` in `settings.json` (ADR 0144). Each key is saved through the settings writer (section
+    13), the same one-at-a-time queue as the Settings page, so a save made there is never overwritten. With `model`
+    (the Usage page sends the report's), a first local target that is another model in the file about to be written
+    answers 409 `target_changed` and changes nothing. Every other key stays. The router's own parser checks the new
+    file before the write; a bad file answers 422 `bad_settings` and is not changed.
   - Wrong router settings answer 422 `bad_settings`.
 - Router stats: the job `usage.router-stats` writes `~/.pi-spore/router-stats.json` once at startup and then every 10
   minutes, so the router can tell how long the local target takes on a big prompt (ADR 0213). Per `provider/model`
