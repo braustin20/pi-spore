@@ -256,6 +256,8 @@ section, update this map in the same change.
 - [0213](decisions/0213-router-reads-measured-local-speed.md): The router reads a measured snapshot of local prefill
   speed and passes the local target over when the first token would come too late; calibration splits outcomes by
   model. Accepted; changes 0141 and 0144.
+- [0214](decisions/0214-last-fix-answers-each-finding.md): The last fix answers each finding, fixed or declined with a
+  reason, so out-of-scope findings cost no extra run. Accepted; changes 0209 and narrows 0207.
 
 ## Hermes operator docs
 

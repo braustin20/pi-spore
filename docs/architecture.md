@@ -716,7 +716,7 @@ fail_first = "artifact"
 - **End message** (ADR 0162). When a run that is not a lane ends (`passed`, `failed`, or `stopped`), its asking chat
   gets one message in the transaction that ends it: the run, its workspace, the state, the failure or stop text, and
   under `Reviews:` each reviewer stage's last review (stage, round, verdict) with its findings. A finding a polish
-  turn covered ends with `. Fixed`, `. Declined: <reason>`, or `. No response` (ADR 0209). A passed run's message
+  turn or a last fix covered ends with `. Fixed`, `. Declined: <reason>`, or `. No response` (ADR 0209, ADR 0214). A passed run's message
   says to read the diff. A lane run gets none: the
   runs module tells its coordinator (section 9).
 - **Reuse** (ADR 0158). `PipelinesKey.start` takes `previousRunId`, a run of the same workspace with a worker. A
@@ -820,27 +820,40 @@ fail_first = "artifact"
 - **Review rounds** (R6.3, R6.4). Round r starts a fresh reviewer with the brief, the manifest with proof paths, and
   a diff artifact `pipelines/<run>/<stage>-<r>.diff` (commits since the base, then uncommitted and untracked files,
   from the provider's `changes`). The prompt names the run's kind (bug fix or not) and asks for each test the brief
-  suggests; on a bug-fix run it also asks for a proof that shows each regression test can fail (ADR 0206). The
-  adversarial prompt also asks for the edge cases and failure paths that could do real harm and are not handled or
-  not tested, and not for tests of minor cases (ADR 0207). Each prompt has a size line: the lines the change adds in
+  suggests; on a bug-fix run it also asks for a proof that shows each regression test can fail (ADR 0206). Both
+  prompts name the brief's Out of scope part (the trust boundary, the defences and features not to add, the code to
+  match) and treat code the brief did not ask for as `important`, with a revise verdict. The adversarial prompt also
+  asks for real harm within the brief's scope that is not handled or not tested, never for a defence the brief puts
+  out of scope, and not for tests of minor cases; it raises a scope it thinks wrong as one `minor` finding to the
+  orchestrator (ADR 0207). Each prompt has a size line: the lines the change adds in
   test files and in other files, summed from the provider's file list (test files by path: `.test.`, `.spec.`,
   `Tests.cs`, or a `test-fixtures`, `__tests__`, or `Tests` folder). It is information, not a gate; it is left out
   without version control and for a reviewer that takes a failed review over (ADR 0207).
   Round 1 also gets the worker's task report summary, so the reviewer can read why a suggested test changed.
   From round 2 on, the prompt also has the previous round's summary and findings and
   the worker's fix report. It tells the reviewer to check each earlier finding first, to answer REVISE only for a
-  bug, a wrong test, a missing test of the golden path or of a harmful failure, a regression, or a break of
-  the brief, to list style, naming, wording, and taste as
+  bug, a wrong test, a missing test of the golden path or of a harmful failure, a regression, a break of
+  the brief, or code the brief did not ask for, to list style, naming, wording, and taste as
   `minor`, and to rate a new finding the previous round could have raised `important` at most. APPROVE ends the
   stage. REVISE sends the findings to the same worker as a fix
   turn, then round r + 1. Jev ends the stage after that fix instead when the stage has `early_stop = "jev"`, the
   report's `earlyStop.stop` is true, and no finding is blocking. A REVISE on the last round gets one last fix with
-  `fix_passes = 1`; otherwise the run is `waiting_user` with a `pipeline-round-limit` approval on Home for the asking
+  `fix_passes = 1` (it answers each finding, see "Last fix" below); otherwise the run is `waiting_user` with a `pipeline-round-limit` approval on Home for the asking
   chat. Its title names the workspace, and for a lane the run and the lane id; the runs module gives pipelines that
   lookup through `Pipelines.setLaneLookup`, because runs requires pipelines. The reason lists the findings with their
   severity. The subject is `{ runId, stage, action }`, filed with `action: "fix"`. Its `decided` hook, in the
   decision's transaction, acts on the choice: `fix` starts one last fix turn with no review after it, then the stage
   ends; `accept` ends the stage without a fix; decline stops the run. Home shows the three as buttons, fix first.
+- **Last fix** (ADR 0214). A fix turn is last when no member is open in the round after it
+  (`openMembers(..., round + 1)` is empty); `startFix` callers and the report check compute it the same way, so no
+  column holds it. Every fix prompt numbers its findings across stages, and a last fix with findings asks the worker
+  to fix each finding inside the brief's scope and to decline one the brief puts out of scope, or that is wrong, with
+  one line; a red gate is always fixed. Its numbered findings are, for each member in `fix_for` in stage order, every
+  finding of that member's live review of the turn's round. `answerableFindings` gives them, as it gives a polish
+  turn's, and `checkResponses` validates both the same way: `responses` on any other turn (a fix that is not last, a
+  task, a review) is 400 `bad_report`, and the first last-fix report that leaves a number out gets the one 409
+  `missing_responses`. Any severity may be declined. The gates still run once more after it, and a red one still
+  fails the run.
 - **Polish turn** (ADR 0209). When `decide` finds no REVISE and no red gate in the group's round, and every
   reviewer member's last live review is an APPROVE, it collects the `important` and `minor` findings of those reviews
   from the members whose stage has polish on, in stage order. With none the group ends. Otherwise the run's worker
@@ -948,7 +961,7 @@ fail_first = "artifact"
   members side by side, each with its own state), the notices
   (message up to `GATE_LOG_HEADING`, so a gate failure shows its headline and failed tests; `blocked` with Retry, and Fresh agent when the run has an open turn),
   and a numbered timeline: every turn by `createdAt`, plus a Gates row that holds a failed gate's log in a closed
-  block, ANSI codes removed. A fix or polish row belongs to the worker stage and names the stages it answers; a polish row lists each
+  block, ANSI codes removed. A fix or polish row belongs to the worker stage and names the stages it answers; a polish row or a last fix row lists each
   response (`<n>. Fixed` or `<n>. Declined: <reason>`), and the worker step counts it as `polishing` or `polished`. Each row is one line (kind and
   round, verdict, finding counts, `model`, duration, `attempt N` from 2) and opens to the summary, findings by severity (minor closed),
   tests with proofs, the route, Jev's answer, and a link to the agent's chat. Only the newest or running row is open

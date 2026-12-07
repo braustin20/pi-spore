@@ -270,7 +270,7 @@ function TurnBody({ turn, workspaceId }: { turn: PipelineTurn; workspaceId: stri
           <FindingItems findings={minor} />
         </CollapsibleSection>
       )}
-      {turn.kind === "polish" && report?.responses && (
+      {(turn.kind === "polish" || turn.kind === "fix") && report?.responses && (
         <ul className="m-0 flex list-none flex-col gap-0.5 p-0 text-xs">
           {report.responses
             .toSorted((a, b) => a.finding - b.finding)

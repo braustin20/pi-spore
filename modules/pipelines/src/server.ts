@@ -454,7 +454,7 @@ const bullets = (tests: readonly TestProof[]) =>
       );
 
 const REVISE_ONLY = [
-  "Answer revise only for a finding that is a bug, a wrong test, a missing test of the golden path or of a harmful failure, a regression, or a break of the brief.",
+  "Answer revise only for a finding that is a bug, a wrong test, a missing test of the golden path or of a harmful failure, a regression, a break of the brief, or code the brief did not ask for.",
   "List anything else (style, naming, wording, taste) as minor.",
 ];
 
@@ -485,6 +485,7 @@ const reviewPrompt = (
     `Turn: ${turnId}`,
     "",
     `The brief is the workspace artifact ${paths.brief}.`,
+    "Read the brief's Out of scope part: the trust boundary, the defences and features not to add, and the code to match. Code the brief did not ask for is an important finding with the exact cut, and your verdict is revise.",
     `The diff is the workspace artifact ${paths.diff}: the commits since the base, then the uncommitted and untracked files. A note marks any file whose diff is cut short; read that file.`,
     ...(added
       ? [
@@ -506,7 +507,7 @@ const reviewPrompt = (
     ...(taskReport ? [`The worker's report: ${taskReport}`] : []),
     ...(stage.role === "adversarial-reviewer"
       ? [
-          "Name the edge cases and failure paths that could do real harm (data loss, security, money, a crash) and are not handled or not tested. Do not ask for tests of minor cases.",
+          "Hunt for real harm (data loss, security, money, a crash) within the brief's scope that is not handled or not tested. Never ask for a defence that the brief puts out of scope, or that the code beside it does not have. If you think the scope itself is wrong, say so in one minor finding addressed to the orchestrator, not as a fix. Do not ask for tests of minor cases.",
         ]
       : []),
     ...(earlier
@@ -563,8 +564,8 @@ const findingText = (number: number, finding: Finding, stage?: string) => {
   ];
 };
 
-const findingLines = (report: StageReport) =>
-  (report.findings ?? []).flatMap((finding, index) => findingText(index + 1, finding));
+const findingLines = (report: StageReport, first = 1) =>
+  (report.findings ?? []).flatMap((finding, index) => findingText(first + index, finding));
 
 /** The polish prompt: the approved reviews' findings, numbered across stages. `gated` as in `fixPrompt`. */
 const polishPrompt = (findings: readonly PolishFinding[], turnId: string, gated: boolean) =>
@@ -582,7 +583,8 @@ const polishPrompt = (findings: readonly PolishFinding[], turnId: string, gated:
 
 /**
  * The fix prompt of one group round: the findings of each member that said REVISE and each red gate, under its stage
- * name. `gated` says the group has gate members, which run again after the fix (ADR 0178 rules 8-10).
+ * name. The findings are numbered across stages. `gated` says the group has gate members, which run again after the
+ * fix (ADR 0178 rules 8-10). The last fix answers each finding in `responses`.
  */
 const fixPrompt = (
   reviews: readonly { name: string; report: StageReport }[],
@@ -593,6 +595,12 @@ const fixPrompt = (
   bugFix: boolean,
 ) => {
   const named = reviews.length + reds.length > 1;
+  const firsts = reviews.map(
+    (_, index) =>
+      reviews.slice(0, index).reduce((sum, { report }) => sum + (report.findings?.length ?? 0), 0) +
+      1,
+  );
+  const answers = last && reviews.some(({ report }) => report.findings?.length);
   return [
     ...(reviews.length === 0
       ? []
@@ -605,13 +613,16 @@ const fixPrompt = (
     "",
     `Turn: ${turnId}`,
     "",
-    ...reviews.flatMap(({ name, report }) => [
-      ...(named ? [`Stage "${name}":`] : []),
-      `Reviewer summary: ${report.summary}`,
-      "Findings:",
-      ...(findingLines(report).length > 0 ? findingLines(report) : ["(none listed)"]),
-      "",
-    ]),
+    ...reviews.flatMap(({ name, report }, index) => {
+      const lines = findingLines(report, firsts[index]);
+      return [
+        ...(named ? [`Stage "${name}":`] : []),
+        `Reviewer summary: ${report.summary}`,
+        "Findings:",
+        ...(lines.length > 0 ? lines : ["(none listed)"]),
+        "",
+      ];
+    }),
     // The log tail stays in the log: the worker gets its path instead.
     ...reds.flatMap((red) => [
       ...(named ? [`Stage "${red.stage}":`] : []),
@@ -619,9 +630,14 @@ const fixPrompt = (
       ...(red.logPath ? [`Log: ${red.logPath}`] : []),
       "",
     ]),
-    bugFix
-      ? "Fix what the findings ask for. This run fixes an observed bug: prove each new regression test can fail, as before: a failing run before the fix, or one with the fix reverted on purpose and then restored. Keep that run as a workspace artifact."
+    answers
+      ? 'Fix each finding inside the brief\'s scope. You may decline a finding that asks for something the brief puts out of scope, or that is wrong, with one line ("Out of scope per the brief" is a valid reason). Always fix a red gate.'
       : "Fix what the findings ask for.",
+    ...(bugFix
+      ? [
+          "This run fixes an observed bug: prove each new regression test can fail, as before: a failing run before the fix, or one with the fix reverted on purpose and then restored. Keep that run as a workspace artifact.",
+        ]
+      : []),
     gated
       ? last
         ? "This is the last fix: no review follows it. The gates run once more after it."
@@ -629,9 +645,7 @@ const fixPrompt = (
       : last
         ? "This is the last fix: no review follows it."
         : "A fresh reviewer checks the result next.",
-    bugFix
-      ? `When you are done, call report with turn ${turnId}, a short summary, and tests: one entry for each test you added in this turn, and for a regression test regression: true and the artifact path of its proof.`
-      : `When you are done, call report with turn ${turnId}, a short summary, and tests: one entry for each test you added in this turn.`,
+    `When you are done, call report with turn ${turnId}, a short summary, and tests: one entry for each test you added in this turn${bugFix ? ", and for a regression test regression: true and the artifact path of its proof" : ""}${answers ? ", and responses: one entry per finding number, status fixed or declined, and a one-line reason for each decline" : ""}.`,
     "Your turn ends only with that report.",
   ].join("\n");
 };
@@ -957,20 +971,31 @@ export const pipelinesModule: ServerModule = {
             !turn.error &&
             turn.report !== undefined,
         );
-      // Each group polishes once. Numbered as its prompt numbered them: its stages in order, each one's non-blocking
-      // findings.
+      // A polish or a last fix answers findings numbered as its prompt numbered them: its stages in order, a polish
+      // with each one's non-blocking findings of its last review, a fix with all findings of its round's review.
       const answers = new Map<string, string>();
-      const polishes = ended.turns.filter(
-        (turn) => turn.kind === "polish" && !turn.error && turn.report !== undefined,
-      );
-      for (const polish of polishes) {
+      const run = requireRun(ended.id);
+      const rows = turnRows(ended.id);
+      for (const turn of ended.turns) {
+        const polish = turn.kind === "polish";
+        const lastFix = isLastFix(run, rows.find((row) => row.id === turn.id) as TurnRow);
+        if (!(polish || lastFix) || turn.error || turn.report === undefined) continue;
         let number = 0;
-        for (const name of polish.fixFor ?? []) {
-          const review = lastReview(name);
+        for (const name of turn.fixFor ?? []) {
+          const review = polish
+            ? lastReview(name)
+            : ended.turns.findLast(
+                (other) =>
+                  other.stage === name &&
+                  other.kind === "review" &&
+                  other.round === turn.round &&
+                  !other.error &&
+                  other.report !== undefined,
+              );
           for (const [index, finding] of (review?.report?.findings ?? []).entries()) {
-            if (finding.severity === "blocking") continue;
+            if (polish && finding.severity === "blocking") continue;
             number += 1;
-            const response = polish.report?.responses?.find((r) => r.finding === number);
+            const response = turn.report.responses?.find((r) => r.finding === number);
             answers.set(
               `${review?.id}:${index}`,
               response === undefined
@@ -1448,6 +1473,37 @@ export const pipelinesModule: ServerModule = {
         }
       }
       return findings;
+    };
+
+    /** A fix is last when no member is open in the round after it. */
+    const isLastFix = (run: RunRow, turn: TurnRow) => {
+      const group = groupOf(run, turn.stage_index);
+      return (
+        turn.kind === "fix" &&
+        openMembers(run, group, groupTurns(run, group), turn.round + 1).length === 0
+      );
+    };
+
+    /**
+     * The findings a worker turn answers in `responses`, numbered by their place in the list: a polish turn's, or a
+     * last fix's (no later review round). `undefined` for any other turn.
+     */
+    const answerableFindings = (run: RunRow, turn: TurnRow): PolishFinding[] | undefined => {
+      const group = groupOf(run, turn.stage_index);
+      if (turn.kind === "polish") return polishFindings(run, group);
+      if (!isLastFix(run, turn)) return undefined;
+      const turns = groupTurns(run, group);
+      // A fix row from before parallel groups names its one member in `stage`.
+      const names = turn.fix_for === null ? [turn.stage] : (JSON.parse(turn.fix_for) as string[]);
+      return group
+        .filter((index) => names.includes(stageOf(run, index).name))
+        .flatMap((index) => {
+          const review = liveTurn(turns, "review", turn.round, index);
+          return (review?.report ? (reportOf(review).findings ?? []) : []).map((finding) => ({
+            stage: stageOf(run, index).name,
+            finding,
+          }));
+        });
     };
 
     /** Starts the worker's polish turn in the group's review round. `fresh` as in `startFix`. */
@@ -2367,23 +2423,28 @@ export const pipelinesModule: ServerModule = {
     host.jobs.define(STAGE_JOB, steps);
 
     /**
-     * Refuses with 400 responses on a turn that is not a polish, a number with no finding, a number given twice, and a
-     * decline without a reason. Returns the polish turn's finding count.
+     * Refuses with 400 responses on a turn that is not a polish or a last fix, a number with no finding, a number given
+     * twice, and a decline without a reason. Returns the turn's finding count.
      */
     const checkResponses = (
       run: RunRow,
       turn: TurnRow,
       responses: readonly PolishResponse[],
     ): number => {
-      if (turn.kind !== "polish")
-        throw new ApiError(400, "bad_report", "Only a polish turn's report has responses");
-      const count = polishFindings(run, groupOf(run, turn.stage_index)).length;
+      const findings = answerableFindings(run, turn);
+      if (findings === undefined)
+        throw new ApiError(
+          400,
+          "bad_report",
+          "Only the report of a polish turn or the last fix has responses",
+        );
+      const count = findings.length;
       const unknown = responses.find((response) => response.finding > count);
       if (unknown)
         throw new ApiError(
           400,
           "bad_report",
-          `No finding ${unknown.finding}: the polish turn has ${count} finding(s)`,
+          `No finding ${unknown.finding}: the turn has ${count} finding(s)`,
         );
       const numbers = responses.map((response) => response.finding);
       if (new Set(numbers).size < numbers.length)
@@ -2425,12 +2486,14 @@ export const pipelinesModule: ServerModule = {
           );
         }
       }
-      // A polish report that leaves a finding out is told once, by number; its next report is taken as it is.
+      // A polish or last-fix report that leaves a finding out is told once, by number; its next report is taken as it
+      // is. The reminder is for a turn that takes responses; `checkResponses` refuses the others.
       if (
-        open?.kind === "polish" &&
+        (open?.kind === "polish" || open?.kind === "fix") &&
         open.agent_id === caller.agentId &&
         open.report === null &&
-        open.responses_reminded === 0
+        open.responses_reminded === 0 &&
+        answerableFindings(requireRun(open.run_id), open) !== undefined
       ) {
         const run = requireRun(open.run_id);
         // A bad report must not spend the reminder, so it is refused first.

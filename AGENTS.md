@@ -40,12 +40,14 @@ agents across Git projects, with first-class Unity support. Read these before ch
   its worker on `spore/auto`. The chat may write failing tests first, edit docs, and make tiny corrections.
 - `scout`, `researcher`, and `reviewer` are always allowed. Ask the user before the first run, with the plan.
   That yes covers every pipeline run of the plan.
-- One brief per run: one outcome, the files it may edit, one example of the pattern, the invariants, the tests to
-  add (few), one pass or fail command. One run per workspace at a time; wait for its end message.
+- One brief per run: one outcome, the files it may edit, one example of the pattern, the invariants, a short Out of
+  scope part (trust boundary, defences and features not to add, code to match), the tests to add (few), one pass or
+  fail command. One run per workspace at a time; wait for its end message.
 - After each run that passes, read the real diff and check it for conciseness: extra validation, duplicated types,
   code that skips an existing seam, changes outside the brief, tests of trivial behavior, and comments that restate
-  the code or cite documents go back as a new run with the exact cuts. After
-  three runs, re-split the task or take it over.
+  the code or cite documents go back as a new run with the exact cuts. The reviewers and the last fix check
+  conciseness too, so read the end message first and cut only what they left. After three runs, re-split the task
+  or take it over.
 
 ## Module rules
 

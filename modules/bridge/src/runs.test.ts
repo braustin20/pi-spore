@@ -3055,6 +3055,7 @@ describe("revising a lane (ADR 0158)", () => {
   const FINDING = { severity: "important", title: "Missing null check", file: "a.txt", line: 2 };
   const DONE = { summary: "Done" };
   const FIX = { summary: "Fixed" };
+  const LAST_FIX = { ...FIX, responses: [{ finding: 1, status: "fixed" }] };
   /** The report of a bug fix's fix turn: one regression test with its proof, so the revise's gates check passes. */
   const FIX_PROVED = {
     summary: "Fixed",
@@ -3240,7 +3241,7 @@ describe("revising a lane (ADR 0158)", () => {
 
   it("makes one last fix after a REVISE, with no second reviewer and no approval", async () => {
     const { server, first, revise, untilLane, ofRole } = await passedLane("lastfix", {
-      worker: [DONE, FIX, FIX],
+      worker: [DONE, FIX, LAST_FIX],
       reviewer: [LOOKS_FINE, REVISE],
     });
     const reviewers = await ofRole("reviewer");

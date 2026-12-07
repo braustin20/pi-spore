@@ -707,6 +707,8 @@ describe("a restart in the middle of a stage (R6.6)", () => {
 });
 
 const FIX = { summary: "Fixed the findings" };
+/** The last fix of one finding answers it. */
+const LAST_FIX = { ...FIX, responses: [{ finding: 1, status: "fixed" }] };
 const FINDING = { severity: "important", title: "Missing null check", file: "a.txt", line: 2 };
 const TIERS = {
   "spore/auto": "local",
@@ -1191,7 +1193,7 @@ describe("the round limit", () => {
 
   it("fix starts one last worker fix with the findings, and the run passes with no review after it", async () => {
     const server = await start({
-      env: scriptEnv({ worker: [DONE, FIX, FIX], reviewer: [REVISE, REVISE] }),
+      env: scriptEnv({ worker: [DONE, FIX, LAST_FIX], reviewer: [REVISE, REVISE] }),
     });
     const { run } = await runUntil(server, "fixlast", withReview("rounds = 2"), "waiting_user");
     const [approval] = await openApprovals(server);
@@ -2799,7 +2801,10 @@ describe("the Jev early stop (ADR 0015)", () => {
 
   it("ends the stage after one fix when Jev stops a REVISE with minor findings", async () => {
     const server = await start({
-      env: reviewer({ summary: "Nits", verdict: "revise", findings: [MINOR], earlyStop: STOP }),
+      env: scriptEnv({
+        worker: [DONE, LAST_FIX],
+        reviewer: [{ summary: "Nits", verdict: "revise", findings: [MINOR], earlyStop: STOP }],
+      }),
     });
 
     const { run } = await runUntil(
@@ -2858,7 +2863,7 @@ describe("an adversarial stage", () => {
   it("ends after one worker fix on REVISE, with no second adversarial reviewer", async () => {
     const server = await start({
       env: scriptEnv({
-        worker: [DONE, FIX],
+        worker: [DONE, LAST_FIX],
         "adversarial-reviewer": [{ summary: "Broken", verdict: "revise", findings: [FINDING] }],
       }),
     });
@@ -2875,8 +2880,7 @@ describe("an adversarial stage", () => {
     expect(stage.agent).toMatchObject({ role: "adversarial-reviewer", title: "Adversarial 1" });
   });
 
-  // Only the adversarial reviewer asks about untested failure paths, and only the harmful ones.
-  it("asks the adversarial reviewer only for edge cases and failure paths that do real harm", async () => {
+  it("has both reviewers check the brief's scope and the adversarial one hunt harm only within it", async () => {
     const server = await start({
       env: scriptEnv({
         worker: [DONE, DONE],
@@ -2890,10 +2894,14 @@ describe("an adversarial stage", () => {
 
     const plainPrompt = (await chat(server, (plain.run.turns[1] as PipelineTurn).agentId))[0];
     expect(plainPrompt).not.toContain("no test covers");
-    expect(plainPrompt).not.toContain("could do real harm");
+    const outOfScope = "Read the brief's Out of scope part";
+    expect(plainPrompt).toContain(outOfScope);
+    expect(plainPrompt).not.toContain("within the brief's scope");
     const prompt = (await chat(server, (adversarial.run.turns[1] as PipelineTurn).agentId))[0];
+    expect(prompt).toContain(outOfScope);
+    expect(prompt).toContain("within the brief's scope that is not handled or not tested");
     expect(prompt).toContain(
-      "Name the edge cases and failure paths that could do real harm (data loss, security, money, a crash) and are not handled or not tested. Do not ask for tests of minor cases.",
+      "If you think the scope itself is wrong, say so in one minor finding addressed to the orchestrator, not as a fix.",
     );
     expect(prompt).not.toContain("no test covers");
     expect(prompt).toContain("Check that each test the brief suggests is there");
@@ -3119,7 +3127,10 @@ describe("a gate stage", () => {
               { name: "b", regression: true, proof: "proofs/b.md" },
             ],
           },
-          { summary: "Fixed", tests: [{ name: "a", regression: true, proof: "proofs/a.md" }] },
+          {
+            ...LAST_FIX,
+            tests: [{ name: "a", regression: true, proof: "proofs/a.md" }],
+          },
         ],
         reviewer: [{ summary: "Not yet", verdict: "revise", findings: [FINDING] }],
       }),
@@ -3151,7 +3162,7 @@ describe("a gate stage", () => {
               { name: "b", regression: true, proof: "proofs/b.md" },
             ],
           },
-          { summary: "Fixed", tests: [{ name: "b" }] },
+          { ...LAST_FIX, tests: [{ name: "b" }] },
         ],
         reviewer: [{ summary: "Not yet", verdict: "revise", findings: [FINDING] }],
       }),
@@ -3505,7 +3516,9 @@ describe("gates in a parallel group (ADR 0178)", () => {
   });
 
   it("runs the gates once more, alone, after the last fix", async () => {
-    const server = await start({ env: scriptEnv({ worker: [DONE, FIX], reviewer: [REVISE] }) });
+    const server = await start({
+      env: scriptEnv({ worker: [DONE, LAST_FIX], reviewer: [REVISE] }),
+    });
 
     const { runId } = await startGates(
       server,
@@ -3620,7 +3633,9 @@ describe("gates in a parallel group (ADR 0178)", () => {
   });
 
   it("gives a REVISE and a red gate of one round one fix with both", async () => {
-    const server = await start({ env: scriptEnv({ worker: [DONE, FIX], reviewer: [REVISE] }) });
+    const server = await start({
+      env: scriptEnv({ worker: [DONE, LAST_FIX], reviewer: [REVISE] }),
+    });
 
     const { runId } = await startGates(
       server,
@@ -4102,6 +4117,112 @@ fail_first = "artifact"
     );
   });
 
+  it("has the last fix answer each finding, and tells the asking chat what it fixed and declined", async () => {
+    const reviseTwice = {
+      summary: "Two problems",
+      verdict: "revise",
+      findings: [FINDING, { ...FINDING, title: "Rewrite the module", file: "b.txt" }],
+    };
+    const answered = {
+      summary: "Fixed one",
+      responses: [
+        { finding: 1, status: "fixed" },
+        { finding: 2, status: "declined", reason: "Out of scope per the brief" },
+      ],
+    };
+    const server = await start({
+      env: scriptEnv({
+        worker: [DONE, answered],
+        reviewer: [reviseTwice],
+        "adversarial-reviewer": [SOLID],
+      }),
+    });
+    const { workspaceId, agentId } = await workspace(server, "lastfix-answers", {
+      config: config({ check: "pass", test: "pass" }),
+    });
+    userPipeline(
+      server.paths.root,
+      "p",
+      `${withReview("fix_passes = 1")}\n[[stage]]\nname = "gates"\nwith_previous = true\ngates = ["check"]\n\n[[stage]]\nname = "later"\nrole = "adversarial-reviewer"\n`,
+    );
+
+    const { run } = await json<{ run: PipelineRun }>(await startRun(server, workspaceId), 201);
+    const done = await untilEnded(server, run.id);
+
+    expect(done.state).toBe("passed");
+    expect(kinds(done)).toEqual(["task1", "review1", "fix1", "review1"]);
+    const fix = done.turns[2] as PipelineTurn;
+    expect(fix.report?.responses).toEqual(answered.responses);
+    const prompt = (await chat(server, fix.agentId)).find((message) =>
+      message.includes(`Turn: ${fix.id}`),
+    );
+    expect(prompt).toContain("2. [important] Rewrite the module (b.txt:2)");
+    expect(prompt).toContain("and responses: one entry per finding number");
+    await until(() =>
+      said(server, agentId).some((m) => m.startsWith("user: ") && m.includes("ended passed")),
+    );
+    const ended = said(server, agentId).find(
+      (m) => m.startsWith("user: ") && m.includes("ended passed"),
+    );
+    expect(ended).toContain('- Stage "later", round 1: approve');
+    expect(ended).toContain("  - important: Missing null check (a.txt:2). Fixed");
+    expect(ended).toContain(
+      "  - important: Rewrite the module (b.txt:2). Declined: Out of scope per the brief",
+    );
+  });
+
+  it("refuses responses on a fix that is not the last", async () => {
+    const server = await start({
+      env: scriptEnv({ worker: [DONE, "hang"], reviewer: [REVISE] }),
+    });
+    const { workspaceId } = await workspace(server, "early-fix");
+    userPipeline(server.paths.root, "p", withReview("rounds = 2"));
+    const { run } = await json<{ run: PipelineRun }>(await startRun(server, workspaceId), 201);
+    const fixOf = async () =>
+      (await getRun(server, run.id)).turns.find((turn) => turn.kind === "fix");
+    await until(async () => (await fixOf()) !== undefined);
+    const fix = (await fixOf()) as PipelineTurn;
+    holdJobs(server);
+
+    const response = await asAgent(server, fix.agentId, workspaceId)("POST", "reports", {
+      turn: fix.id,
+      summary: "Fixed",
+      responses: [{ finding: 1, status: "fixed" }],
+    });
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: { code: "bad_report" } });
+  });
+
+  it("marks no finding as unanswered for a fix that was not the last when the run stops before the next review", async () => {
+    const server = await start({
+      env: scriptEnv({ worker: [DONE, FIX], reviewer: [REVISE] }),
+    });
+    const { workspaceId, agentId } = await workspace(server, "stopped-early");
+    userPipeline(server.paths.root, "p", withReview("rounds = 2"));
+    const { run } = await json<{ run: PipelineRun }>(await startRun(server, workspaceId), 201);
+    await until(async () =>
+      (await getRun(server, run.id)).turns.some((turn) => turn.kind === "fix"),
+    );
+    const fix = (await getRun(server, run.id)).turns.find((turn) => turn.kind === "fix");
+    holdJobs(server);
+    await asAgent(server, fix?.agentId as string, workspaceId)("POST", "reports", {
+      turn: fix?.id,
+      summary: "Fixed",
+    });
+
+    await server.request("POST", `/api/pipelines/runs/${run.id}/cancel`);
+
+    await until(() =>
+      said(server, agentId).some((m) => m.startsWith("user: ") && m.includes("ended stopped")),
+    );
+    const ended = said(server, agentId).find(
+      (m) => m.startsWith("user: ") && m.includes("ended stopped"),
+    );
+    expect(ended).toContain("  - important: Missing null check (a.txt:2)");
+    expect(ended).not.toContain("No response");
+  });
+
   it("fails the run when the grouped gates turn red after the polish, with no turn after it", async () => {
     const fixed = { summary: "Fixed it", responses: [{ finding: 1, status: "fixed" }] };
     const server = await start({
@@ -4305,7 +4426,7 @@ describe("a revise run", () => {
     expect(prompt).toContain("Looks fine");
     expect(prompt).toContain("1. [important] Missing null check (a.txt:2)");
     expect(prompt).toContain(
-      "Answer revise only for a finding that is a bug, a wrong test, a missing test of the golden path or of a harmful failure, a regression, or a break of the brief.",
+      "Answer revise only for a finding that is a bug, a wrong test, a missing test of the golden path or of a harmful failure, a regression, a break of the brief, or code the brief did not ask for.",
     );
     const diff = await json<BridgeArtifactFile>(
       await asAgent(
@@ -4333,7 +4454,7 @@ describe("a revise run", () => {
 
   it("makes one last fix after a REVISE, then runs the gates, with no second review or approval", async () => {
     const { server, first, revise, stageAgents } = await afterFirstRun("lastfix", {
-      worker: [DONE, FIX, FIX],
+      worker: [DONE, FIX, LAST_FIX],
       reviewer: [LOOKS_FINE, REVISE],
     });
     const before = await stageAgents();
@@ -4857,7 +4978,7 @@ fix_passes = 1
     expect(prompt).toContain('Stage "review":');
     expect(prompt).toContain('Stage "adversarial":');
     expect(prompt).toContain("1. [important] A");
-    expect(prompt).toContain("1. [important] B");
+    expect(prompt).toContain("2. [important] B");
     expect(prompt).toContain("A fresh reviewer checks the result next.");
     expect(run.turns[4]?.stage).toBe("review");
   });
