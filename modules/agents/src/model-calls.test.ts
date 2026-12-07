@@ -195,6 +195,29 @@ describe("onModelCall", () => {
     });
   });
 
+  it("reports a reply whose message has an unusable price, with its tokens and no cost", async () => {
+    const callFile = join(scratch, "call.json");
+    writeFileSync(
+      callFile,
+      JSON.stringify({
+        usage: { input: 10, output: 2, cacheRead: 5, cacheWrite: 1, reasoning: 0, cost: null },
+      }),
+    );
+    await setup({ FAKE_PI_CALL: callFile });
+    const { agentId } = await makeAgent();
+    await prompt(agentId, "hello");
+    await until(() => calls.length === 1);
+
+    expect(calls[0]?.usage).toEqual({
+      input: 10,
+      output: 2,
+      cacheRead: 5,
+      cacheWrite: 1,
+      reasoning: 0,
+    });
+    expect(calls[0]?.stopReason).toBe("stop");
+  });
+
   it("reports a refused reply after a streamed one with its error and no first token", async () => {
     const script = join(scratch, "script.json");
     writeFileSync(script, JSON.stringify({ worker: ["silent", { error: "usage limit reached" }] }));
