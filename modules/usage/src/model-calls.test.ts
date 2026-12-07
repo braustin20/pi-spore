@@ -17,6 +17,7 @@ import { workspacesModule } from "@pi-spore/mod-workspaces/server";
 import type { ServerModule } from "@pi-spore/module-api";
 import { createTestServer, type TestServer } from "@pi-spore/server-core/testing";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fakeKanban } from "./fake-kanban.js";
 import { fakePipelines } from "./fake-pipelines.js";
 import { speeds } from "./model-calls.js";
 import { createUsageModule } from "./server.js";
@@ -52,6 +53,7 @@ async function setup(env: Record<string, string> = {}) {
   server = await createTestServer(
     [
       pipelines.module,
+      fakeKanban().module,
       projectsModule,
       vcsGitModule,
       vcsFolderModule,

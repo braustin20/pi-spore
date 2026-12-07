@@ -1,5 +1,5 @@
 import { type Pipelines, PipelinesKey } from "@pi-spore/mod-pipelines/server";
-import type { ServerModule } from "@pi-spore/module-api";
+import { ApiError, type ServerModule } from "@pi-spore/module-api";
 import type { PipelineRun, PipelineTurn } from "@pi-spore/shared";
 
 /** A turn that matters to the usage module: its kind, its stage, and the verdict of its report. */
@@ -27,19 +27,34 @@ export interface FakeRunOf {
   turns: Pick<PipelineTurn, "id" | "stage" | "kind" | "agentId" | "createdAt">[];
 }
 
+/** A run as `get` gives it: only the fields the performance queries read. */
+export type FakeRunDetail = Pick<
+  PipelineRun,
+  "id" | "workspaceId" | "pipelineId" | "state" | "createdAt"
+> &
+  Partial<Pick<PipelineRun, "name" | "endedAt" | "workerAgentId">> & {
+    turns: Pick<
+      PipelineTurn,
+      "id" | "stage" | "round" | "kind" | "agentId" | "createdAt" | "attempts"
+    >[];
+  };
+
 /**
  * A module with id `pipelines` in place of the real one. `end` calls the listeners the usage module registered, as the
  * pipelines module does when a run ends. `setRuns` sets what `runsOf` returns for a workspace (none by default), or an
- * error it throws. `runsOfCalls` lists the workspace ids it was asked for.
+ * error it throws. `runsOfCalls` lists the workspace ids it was asked for. `setRun` sets what `get` returns for a run;
+ * `get` answers 404 for any other.
  */
 export function fakePipelines(): {
   module: ServerModule;
   end: (run: FakeRun) => void;
   setRuns: (workspaceId: string, runs: FakeRunOf[] | Error) => void;
+  setRun: (run: FakeRunDetail) => void;
   runsOfCalls: string[];
 } {
   const listeners: ((run: PipelineRun) => void)[] = [];
   const runs = new Map<string, PipelineRun[] | Error>();
+  const known = new Map<string, PipelineRun>();
   const runsOfCalls: string[] = [];
   const implementation: Pipelines = {
     start: THROWS,
@@ -51,7 +66,11 @@ export function fakePipelines(): {
     setLaneLookup: THROWS,
     refreshWorking: THROWS,
     laneQuestionChanged: THROWS,
-    get: THROWS,
+    get: (runId) => {
+      const run = known.get(runId);
+      if (!run) throw new ApiError(404, "run_not_found", `Run ${runId} not found`);
+      return run;
+    },
     runsOf: (workspaceId) => {
       runsOfCalls.push(workspaceId);
       const result = runs.get(workspaceId) ?? [];
@@ -73,6 +92,8 @@ export function fakePipelines(): {
       },
     },
     runsOfCalls,
+    // SAFETY: the performance queries read only the fields of `FakeRunDetail`.
+    setRun: (run) => known.set(run.id, run as unknown as PipelineRun),
     setRuns: (workspaceId, fakes) => {
       if (fakes instanceof Error) {
         runs.set(workspaceId, fakes);

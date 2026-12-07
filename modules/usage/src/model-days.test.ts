@@ -10,6 +10,7 @@ import type { JobTimer } from "@pi-spore/module-api";
 import { createTestServer, type TestServer } from "@pi-spore/server-core/testing";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fakeAttention } from "./fake-attention.js";
+import { fakeKanban } from "./fake-kanban.js";
 import { fakePipelines } from "./fake-pipelines.js";
 import { DAY_MS } from "./model-calls.js";
 import { createUsageModule } from "./server.js";
@@ -58,6 +59,7 @@ async function start(options: StartOptions = {}) {
   server = await createTestServer(
     [
       fakePipelines().module,
+      fakeKanban().module,
       projectsModule,
       vcsGitModule,
       vcsFolderModule,

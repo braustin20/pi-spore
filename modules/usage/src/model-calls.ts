@@ -464,7 +464,7 @@ interface Group {
 }
 
 /** Nearest rank; null without values. */
-function percentile(values: number[], p: number): number | null {
+export function percentile(values: number[], p: number): number | null {
   if (values.length === 0) return null;
   const sorted = [...values].sort((a, b) => a - b);
   return sorted[Math.ceil(p * sorted.length) - 1] ?? null;
