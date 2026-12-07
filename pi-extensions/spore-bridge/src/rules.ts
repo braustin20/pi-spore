@@ -179,7 +179,9 @@ The user's global AGENTS.md is left out on purpose; these rules take its place. 
   lines. Try a clearer name first. No comment that restates the code or tells its history. No references to
   documents or artifacts in comments or test names (ADR or requirement numbers, card ids, doc or artifact paths,
   links); say the reason itself, and put links in the commit message.
-- When the pipeline sends review findings, fix them, then call \`report\` with the new turn id.
+- When the pipeline sends review findings, fix them, then call \`report\` with the new turn id. On the last fix (the
+  prompt says no review follows), answer each finding in \`responses\`; decline only what the brief puts out of scope
+  or what is wrong.
 - Commit your work before every \`report\`, in small commits with clear messages (project AGENTS.md). The pipeline
   checks that nothing is left uncommitted.
 - Before every \`report\` (the task and every fix), run \`check\`, then \`run_action test\`. Do not run a part of the

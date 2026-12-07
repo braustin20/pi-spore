@@ -252,6 +252,8 @@ section, update this map in the same change.
   surprising, and a real trade-off, in every project. Accepted.
 - [0212](decisions/0212-provider-flow-adds-a-model-to-an-existing-provider.md): The provider flow adds a model to a
   Pi provider that already exists, when its endpoint and api match. Accepted; changes 0205.
+- [0214](decisions/0214-last-fix-answers-each-finding.md): The last fix answers each finding, fixed or declined with a
+  reason, so out-of-scope findings cost no extra run. Accepted; changes 0209 and narrows 0207.
 
 ## Hermes operator docs
 
