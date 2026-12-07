@@ -1409,6 +1409,13 @@ See [ADR 0022](decisions/0022-usage-tracking.md).
     file before the write; a bad file answers 422 `bad_settings` and is not changed. The write goes to a temp file,
     then a rename, so the router never reads half a file. A missing file counts as `{}`.
   - Wrong router settings answer 422 `bad_settings`.
+- Router stats: the job `usage.router-stats` writes `~/.pi-spore/router-stats.json` once at startup and then every 10
+  minutes, so the router can tell how long the local target takes on a big prompt (ADR 0213). Per `provider/model`
+  with `local = 1` it sums the live (`backfilled = 0`) calls of the last 7 days that have a first token after their
+  start and at least 5,000 uncached tokens (input + cache write): their count, their uncached tokens, and their
+  milliseconds to the first token. A local model with no such call is left out, so the router keeps its old rule for
+  it. The write is a temp file and a rename, like the plan files. This module only writes the file and the router only
+  reads it. A failed write logs a warning and the job goes on.
 - The Usage page (`#/usage`, rail icon) shows the plan windows with bars, reset times, age, and a stale chip; the
   warnings at the top; the token table, grouped by workspace or by role and filtered by role; the routing decisions
   with their rung, plan, model, thinking level, and reasons (both tables show 10 rows a page, with Previous and
@@ -2990,6 +2997,7 @@ open flags are not touched. The archive button shows on touch screens. Diffs are
 ```text
 ~/.pi-spore/
   settings.json          global settings and disabled modules (projects live in the store)
+  router-stats.json      local cold prefill sums per model: written by the usage module, read by the router (ADR 0213)
   token                  API token (0600)
   data/pi-spore.sqlite   store (+ .lock)
   sessions/<workspace>/  Pi session JSONL files
