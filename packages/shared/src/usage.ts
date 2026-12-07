@@ -296,7 +296,7 @@ export const ModelTrendPoint = Type.Object({
   output: Type.Number(),
   /** Dollars. Calls without a price add 0: compare `pricedCalls` with `calls`. */
   cost: Type.Number(),
-  /** Calls with a price, or local. A rolled-up day of unknown coverage counts 0. */
+  /** Calls with a price, or local; a rolled-up day adds its `priced_calls`. */
   pricedCalls: Type.Integer(),
   cacheShare: NumberOrNull,
   decodeTps: SpeedSummary,

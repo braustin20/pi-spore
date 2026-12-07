@@ -375,23 +375,23 @@ interface TrendGroup extends Sums {
 interface Bucket {
   groups: TrendGroup[];
   days: DayRow[];
-  values: SpeedValues;
+  values: SpeedValues | undefined;
 }
 
 function trendPoint(start: number, found: Bucket): ModelTrendPoint {
   const { groups, days, values } = found;
   const tokens = tokensOf([...groups, ...days]);
   const raw = speedSummaries(values);
-  const speed = (
-    pick: (speeds: typeof raw) => SpeedSummary,
-    p50: (day: DayRow) => number | null,
-    p90: (day: DayRow) => number | null,
-  ) =>
+  const speed = (name: keyof typeof raw, column: "decode" | "prefill" | "first_token") =>
     days.length === 0
-      ? pick(raw)
+      ? raw[name]
       : weighted([
-          pick(raw),
-          ...days.map((day) => ({ p50: p50(day), p90: p90(day), n: day.timed_calls })),
+          raw[name],
+          ...days.map((day) => ({
+            p50: day[`${column}_p50`],
+            p90: day[`${column}_p90`],
+            n: day.timed_calls,
+          })),
         ]);
   return {
     start,
@@ -403,21 +403,9 @@ function trendPoint(start: number, found: Bucket): ModelTrendPoint {
     cost: costOf([...groups, ...days]),
     pricedCalls: pricedOf(groups) + sum(days.map((day) => day.priced_calls)),
     cacheShare: cacheShare(tokens),
-    decodeTps: speed(
-      (s) => s.decodeTps,
-      (d) => d.decode_p50,
-      (d) => d.decode_p90,
-    ),
-    prefillTps: speed(
-      (s) => s.prefillTps,
-      (d) => d.prefill_p50,
-      (d) => d.prefill_p90,
-    ),
-    firstTokenMs: speed(
-      (s) => s.firstTokenMs,
-      (d) => d.first_token_p50,
-      (d) => d.first_token_p90,
-    ),
+    decodeTps: speed("decodeTps", "decode"),
+    prefillTps: speed("prefillTps", "prefill"),
+    firstTokenMs: speed("firstTokenMs", "first_token"),
     approximate: days.length > 0,
   };
 }
@@ -443,7 +431,7 @@ export function modelTrend(
     const found = buckets.get(start) ?? {
       groups: [],
       days: [],
-      values: values.get(String(start)) ?? { decodeTps: [], prefillTps: [], firstTokenMs: [] },
+      values: values.get(String(start)),
     };
     buckets.set(start, found);
     return found;
