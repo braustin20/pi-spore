@@ -1075,8 +1075,8 @@ The `runs` module (not core, requires `projects`, `workspaces`, `agents`, `artif
     that lane's worker, with no review, then the gates. It calls `PipelinesKey.cut` on the lane's last pipeline run
     (section 8), so the lane gets a linked cut run and goes back to `running` with `pipeline_run_id` set to it; the
     passed run never changes. The state change is a compare-and-set from `passed`: 409 `lane_not_passed` naming the
-    state for any other lane, and for one that merged or was declined while the cut started (the cut run is then
-    stopped). The cut run's own refusals (`worker_gone`, `cut_limit`, `run_not_newest`) go up as they are, with no
+    state for any other lane, and for one that merged, was declined, or was revised while the cut started (the cut run is then
+    stopped, and its end leaves the lane alone). The cut run's own refusals (`worker_gone`, `cut_limit`, `run_not_newest`) go up as they are, with no
     fallback to `revise_lane`. The lane job runs again: `ready` lets a `running` lane with a workspace go on, and
     `await` and `report` are as for any run. The cut run passes or fails like any lane run, and a red gate fails it.
     The passed message then lists each cut as `Done`, `Declined: <reason>`, or `No response`.
@@ -3130,6 +3130,8 @@ row and is tried again on the next sweep. Each kind of data deleted gets one log
   started (403 `not_your_run`). The orchestrator chat's tool `cut_run` `{ run, cuts }` posts it with the tool call
   id as receipt, `executionMode: "sequential"`, and ends the turn with `terminate: true`; the cut run's end arrives
   as a message.
+- `POST /api/bridge/lanes/cut` `{ laneId, cuts }` is the coordinator's `cut_lane`: the same cuts, sent to a passed
+  lane's worker (section 9, "cut_lane"). It refuses a read-only chat (403 `read_only_chat`) and answers `{ lane }`.
 - `POST /api/bridge/workspace/pr` `{ title, body }` files a `workspace-pr` approval through the requester github-pr
   sets (section 11e); without one it is 422 `not_supported`.
 - `POST /api/bridge/hermes/asks` `{ kind, text, title? }` and `POST /api/bridge/hermes/asks/:id/cancel` answer

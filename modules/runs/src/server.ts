@@ -283,7 +283,7 @@ const answerMessage = (question: QuestionRow, answer: string) =>
 
 const passedMessage = (lane: LaneRow, diffPath: string, cutLines: readonly string[]) =>
   [
-    `Lane "${lane.name}" (${lane.id}) passed its pipeline. Its diff is the artifact ${diffPath}. Review it, then call merge_lane to merge it or revise_lane to send it back.`,
+    `Lane "${lane.name}" (${lane.id}) passed its pipeline. Its diff is the artifact ${diffPath}. Review it, then call merge_lane to merge it, cut_lane to send leftover cuts, or revise_lane for a real fix.`,
     ...cutLines,
   ].join("\n");
 
@@ -1270,6 +1270,8 @@ export const runsModule: ServerModule = {
         ended.workspaceId,
       );
       if (!lane) return;
+      // A cut run that lost the race with a revise is stopped without the lane ever pointing at it.
+      if (ended.cuts && lane.pipeline_run_id !== ended.id) return;
       host.store.run(
         "UPDATE runs_lanes SET state = ?, message = ? WHERE id = ?",
         ended.state === "passed" ? "passed" : "failed",

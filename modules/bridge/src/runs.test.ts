@@ -18,7 +18,7 @@ import { attentionModule } from "@pi-spore/mod-attention/server";
 import { createGithubPrModule } from "@pi-spore/mod-github-pr/server";
 import { type Cards, CardsKey, kanbanModule } from "@pi-spore/mod-kanban/server";
 import { pipelinesModule } from "@pi-spore/mod-pipelines/server";
-import { projectsModule } from "@pi-spore/mod-projects/server";
+import { type Projects, ProjectsKey, projectsModule } from "@pi-spore/mod-projects/server";
 import { COORDINATOR_TOOLS, type Runs, RunsKey, runsModule } from "@pi-spore/mod-runs/server";
 import { vcsFolderModule } from "@pi-spore/mod-vcs-folder/server";
 import { vcsGitModule } from "@pi-spore/mod-vcs-git/server";
@@ -37,7 +37,7 @@ import type {
   StartLaneRequest,
   Workspace,
 } from "@pi-spore/shared";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { bridgeModule } from "./server.js";
 import { asAgent, chat, json, until } from "./testing.js";
 
@@ -51,6 +51,7 @@ let scratch: string;
 let servers: { server: TestServer; agents: ReturnType<typeof createAgentsModule> }[];
 let runs: Runs;
 let artifacts: Artifacts;
+let projects: Projects;
 let cards: Cards;
 
 beforeEach(() => {
@@ -58,6 +59,7 @@ beforeEach(() => {
   servers = [];
 });
 afterEach(async () => {
+  vi.restoreAllMocks();
   for (const { server, agents } of servers) {
     // A job could start an agent after stopAll; it would exit after the store closed.
     server.services.jobs.stop();
@@ -71,10 +73,11 @@ afterEach(async () => {
 /** A module that hands the tests the interfaces the bridge will call in slice 4. */
 const probe: ServerModule = {
   id: "runs-probe",
-  requires: ["runs", "artifacts", "kanban"],
+  requires: ["runs", "artifacts", "kanban", "projects"],
   core: false,
   setup(host) {
     runs = host.use(RunsKey);
+    projects = host.use(ProjectsKey);
     artifacts = host.use(ArtifactsKey);
     cards = host.use(CardsKey);
   },
@@ -3329,6 +3332,7 @@ describe("revising a lane (ADR 0158)", () => {
       const { server, run, coordinator, lane, first, newRun, untilLane, ofRole, coordinatorSaid } =
         await passedLane("cut", { worker: [DONE, CUT_ANSWERS], reviewer: [LOOKS_FINE] });
       const reviewers = await ofRole("reviewer");
+      const gatesBefore = counterLines().length;
 
       const cutting = await runs.cutLane(coordinator, {
         laneId: lane.id,
@@ -3338,6 +3342,7 @@ describe("revising a lane (ADR 0158)", () => {
       await untilLane("passed");
 
       expect(cutting.state).toBe("running");
+      expect(counterLines().slice(gatesBefore)).toEqual(["check", "test"]);
       expect(cut).toMatchObject({ pipelineId: "cut", workerAgentId: first.workerAgentId });
       expect(cut.turns[0]).toMatchObject({ kind: "task", agentId: first.workerAgentId });
       expect(await ofRole("worker")).toEqual([first.workerAgentId]);
@@ -3356,6 +3361,70 @@ describe("revising a lane (ADR 0158)", () => {
       git(workspace.path, "commit", "-q", "-m", "change feature.txt");
       await runs.mergeLane(coordinator, { laneId: lane.id });
       await untilLane("merged");
+    });
+
+    it("fails the lane on a red gate after the cut, with no fix turn, so it cannot merge", async () => {
+      const { coordinator, lane, newRun, untilLane } = await passedLane(
+        "cut-red",
+        {
+          worker: [DONE, { summary: "Cut", responses: [{ finding: 1, status: "fixed" }] }],
+          reviewer: [LOOKS_FINE],
+        },
+        { check: "pass", test: "fail" },
+      );
+      const gatesBefore = counterLines().length;
+
+      await runs.cutLane(coordinator, { laneId: lane.id, cuts: ["a.txt: drop the comment"] });
+      const cut = await newRun();
+      await untilLane("failed");
+
+      expect(counterLines().slice(gatesBefore)).toEqual(["check", "test"]);
+      expect(cut.turns.map((turn) => turn.kind)).toEqual(["task"]);
+      await expect(runs.mergeLane(coordinator, { laneId: lane.id })).rejects.toMatchObject({
+        status: 409,
+        code: "lane_not_mergeable",
+      });
+    });
+
+    // The head read is held so that the revise is queued before the cut run exists; the cut then loses its
+    // compare-and-set and is stopped, and that stop must not fail the revise.
+    it("leaves a revise that won the race alone when its own cut run is stopped", async () => {
+      const { run, coordinator, lane, writeFix, untilLane, coordinatorSaid } = await passedLane(
+        "cut-race",
+        { worker: [DONE, FIX, FIX], reviewer: [LOOKS_FINE, APPROVE] },
+      );
+      await until(async () => (await coordinatorSaid("passed its pipeline")).length === 1);
+      await writeFix();
+      const changes = projects.vcsFor(await projects.get(run.projectId)).changes;
+      const head = changes?.head;
+      if (!changes || !head) throw new Error("the project's VCS reads no head");
+      const held: (() => void)[] = [];
+      const hold = async (...args: Parameters<typeof head>) => {
+        await new Promise<void>((release) => held.push(release));
+        return head(...args);
+      };
+      const spy = vi
+        .spyOn(changes, "head")
+        .mockImplementationOnce(hold)
+        .mockImplementationOnce(hold);
+
+      const cutting = runs.cutLane(coordinator, {
+        laneId: lane.id,
+        cuts: ["a.txt: drop the comment"],
+      });
+      const refused = expect(cutting).rejects.toMatchObject({
+        status: 409,
+        code: "lane_not_passed",
+      });
+      await until(async () => held.length === 1);
+      await runs.reviseLane(coordinator, { laneId: lane.id, brief: "briefs/fix.md" });
+      await until(async () => held.length === 2);
+      held[0]?.();
+      await refused;
+      held[1]?.();
+      await untilLane("passed");
+
+      expect(spy).toHaveBeenCalled();
     });
 
     it("refuses a lane that is not passed and leaves it as it was", async () => {
