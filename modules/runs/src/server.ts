@@ -441,7 +441,9 @@ export const runsModule: ServerModule = {
     };
     // Coordinators that carry a "merging" working label. In memory only, so boot sets it again.
     const labelled = new Set<string>();
-    agents.beforeDeleteChat((agentId) => labelled.delete(agentId));
+    agents.beforeDeleteChat((agentId) => {
+      labelled.delete(agentId);
+    });
     /**
      * Marks the coordinator of each run that merges a lane as working (ADR 0150), so Home does not show it as done.
      * A run merges one lane at a time; the lane with a step is the active one. Every label that no longer has a merging lane is cleared, with the lane's step.

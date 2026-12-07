@@ -2979,7 +2979,9 @@ With `retention.days = N` (N > 0), it deletes data older than N days:
 
 It never deletes active or parked workspaces, git branches, kanban cards, artifacts, the folder of an in-place
 workspace, or anything outside `~/.pi-spore`. Modules take part through `WorkspacesKey.onRetention(cutoff)` and
-`WorkspacesKey.beforeDeleteWorkspace(workspace)`, and attention through `AgentsKey.beforeDeleteChat(agentId)`. Each
+`WorkspacesKey.beforeDeleteWorkspace(workspace)`, and attention through `AgentsKey.beforeDeleteChat(agentId)`.
+`beforeDeleteChat` listeners run, and are awaited, while the chat's row and session file are still there, so a module
+can finish with what it holds: the usage module reads a chat's call prices off its session file before it goes. Each
 deletes its own rows and files. A listener that fails is logged; a workspace or chat whose cleanup failed keeps its
 row and is tried again on the next sweep. Each kind of data deleted gets one log line with a count.
 

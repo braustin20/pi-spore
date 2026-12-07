@@ -90,18 +90,20 @@ async function waitFor(done: () => boolean, what: string) {
   }
 }
 
-/** The agents module's two calls the usage module makes here: session roles and model calls. */
+/** The agents module's three calls the usage module makes here: session roles, model calls, chat deletes. */
 const fakeAgents: ServerModule = {
   id: "agents",
   requires: [],
   core: false,
   setup(host) {
-    // SAFETY: the usage module calls only these two methods of the agents interface.
+    // SAFETY: the usage module calls only these three methods of the agents interface, and no test of this file
+    // deletes a chat.
     host.provide(AgentsKey, {
       sessionRoles: (workspaceId: string) => roles.get(workspaceId) ?? [],
       onModelCall: (listener: (call: ModelCall) => void) => {
         modelCall = listener;
       },
+      beforeDeleteChat: () => {},
     } as unknown as Agents);
   },
 };

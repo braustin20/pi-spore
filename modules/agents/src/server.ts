@@ -210,7 +210,7 @@ export function createAgentsModule(
         options.agentDir ?? process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent");
       const exclude = options.excludeExtensions ?? ["npm:pi-lens"];
       const listeners: ((agentId: string, change: AgentChange) => void)[] = [];
-      const chatDeleteListeners: ((agentId: string) => void)[] = [];
+      const chatDeleteListeners: ((agentId: string) => void | Promise<void>)[] = [];
       const workerChangeListeners: ((agent: Agent) => void)[] = [];
       const modelCallListeners: ((call: ModelCall) => void)[] = [];
       const workspaceWorkingListeners: ((workspaceId: string) => void)[] = [];
@@ -593,8 +593,11 @@ export function createAgentsModule(
       };
       host.provide(AgentsKey, api);
 
-      // ADR 0121. Deliveries go first: a send already running for a forgotten chat only fails on its next read.
-      const dropChat = async (row: Row) => {
+      // The listeners run while the chat's row and its session file are still there, so a module can finish with
+      // what it holds for the chat. Deliveries go first: a send already running for a forgotten chat only fails on
+      // its next read.
+      const dropChat = async (row: Row): Promise<void> => {
+        for (const listener of chatDeleteListeners) await listener(row.id);
         queue.cancelJobs(row.id);
         host.store.run("DELETE FROM agents_deliveries WHERE agent_id = ?", row.id);
         host.store.run("DELETE FROM agents_agents WHERE id = ?", row.id);
@@ -612,9 +615,8 @@ export function createAgentsModule(
         let count = 0;
         for (const row of old) {
           try {
-            for (const listener of chatDeleteListeners) listener(row.id);
-            if (row.session_file) await removeInside(host.home.sessions, row.session_file);
             await dropChat(row);
+            if (row.session_file) await removeInside(host.home.sessions, row.session_file);
             count++;
           } catch (error) {
             host.log.error("Retention could not delete a closed chat", {

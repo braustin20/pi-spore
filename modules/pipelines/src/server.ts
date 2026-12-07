@@ -802,7 +802,9 @@ export const pipelinesModule: ServerModule = {
     // it again.
     const labelled = new Set<string>();
     const labelledWorkspaces = new Set<string>();
-    agents.beforeDeleteChat((agentId) => labelled.delete(agentId));
+    agents.beforeDeleteChat((agentId) => {
+      labelled.delete(agentId);
+    });
     /**
      * The physical model an agent's newest answer ran on, else the model its stage started it on. The agents module
      * keeps both in memory, so a running turn's model costs no session file read.

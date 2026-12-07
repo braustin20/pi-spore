@@ -247,10 +247,11 @@ export interface Agents {
    */
   onModelCall(listener: (call: ModelCall) => void): void;
   /**
-   * Runs before retention deletes a closed chat's row (ADR 0121), so a module drops what it holds for that agent. It
-   * must be safe to run again: a throw is logged and the chat stays for the next sweep.
+   * Runs before retention deletes a closed chat's row, so a module drops or finishes what it holds for that agent.
+   * It may be async, and the sweep waits for it: the chat's row and its session file are still there while it runs.
+   * It must be safe to run again: a throw is logged and the chat stays for the next sweep.
    */
-  beforeDeleteChat(listener: (agentId: string) => void): void;
+  beforeDeleteChat(listener: (agentId: string) => void | Promise<void>): void;
   /**
    * Runs at each launch of an agent's process, so a module can add environment variables, replace the tools, and name
    * the role whose defaults it uses. It also runs when a chat's history first loads, to show that role's model. It
