@@ -935,11 +935,12 @@ describe("Router: measured local speed", () => {
     const record = (await readRecords(home, 1)).records[0];
 
     expect(ref(route)).toBe(HAIKU);
-    expect(record?.measured).toMatchObject({
+    expect(record?.measured).toEqual({
       model: STRATA,
       statsAt: NOW - 60_000,
       calls: 42,
       prefillTps: 1000,
+      firstTokenSeconds: Math.round((record?.estimate as number) / 1000),
     });
     expect(record?.reasons).toContainEqual(
       expect.stringMatching(
@@ -958,5 +959,21 @@ describe("Router: measured local speed", () => {
     const message = `${routerStatsFile(home)} is not valid JSON`;
     expect(record?.reasons).toContain(`router stats ignored: ${message}`);
     expect(record?.measured).toEqual({ model: STRATA, ignored: message });
+  });
+
+  it("keeps the route and the record when a snapshot gives no usable speed", async () => {
+    writeFileSync(
+      routerStatsFile(home),
+      JSON.stringify({
+        writtenAt: NOW - 60_000,
+        models: { [STRATA]: { coldPrefill: { calls: 42, tokens: 1e-308, ms: 100_000 } } },
+      }),
+    );
+    const route = await harness().router.route(userRequest(BRIEF), fakeContext(cwd).ctx);
+    const { records, skipped } = await readRecords(home, 1);
+
+    expect(ref(route)).toBe(STRATA);
+    expect(skipped).toBe(0);
+    expect(records[0]?.measured).toMatchObject({ model: STRATA, ignored: "speed not usable" });
   });
 });

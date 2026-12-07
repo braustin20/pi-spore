@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import Type, { type Static } from "typebox";
 import type { Measured } from "./records.js";
@@ -8,6 +8,8 @@ import { parse } from "./settings.js";
 export const MIN_COLD_CALLS = 10;
 /** A snapshot older than this was written while the server was not running. */
 export const MAX_STATS_AGE_MS = 60 * 60_000;
+/** Clock skew allowed between the writer and the router. */
+export const MAX_STATS_SKEW_MS = 5 * 60_000;
 /** A call counts as cold when it added at least this many uncached tokens. */
 export const COLD_PREFILL_MIN_TOKENS = 5000;
 /** The writer sums the calls of this long a window. */
@@ -36,6 +38,8 @@ export async function readRouterStats(home: string): Promise<RouterStats | undef
   const path = routerStatsFile(home);
   let text: string;
   try {
+    // A read of a FIFO waits for a writer, and the router would wait with it.
+    if (!(await stat(path)).isFile()) throw new Error(`${path} is not a regular file`);
     text = await readFile(path, "utf8");
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
@@ -62,6 +66,9 @@ export function measureLocal(
   if (age > MAX_STATS_AGE_MS) {
     return { ...base, ignored: `written ${Math.round(age / 60_000)} min ago` };
   }
+  if (age < -MAX_STATS_SKEW_MS) {
+    return { ...base, ignored: `written ${Math.round(-age / 60_000)} min in the future` };
+  }
   const cold = stats.models[model]?.coldPrefill;
   if (!cold || cold.calls === 0 || cold.ms === 0 || cold.tokens === 0) {
     return { ...base, ignored: "no cold calls" };
@@ -70,10 +77,10 @@ export function measureLocal(
     return { ...base, ignored: `${cold.calls} cold calls, fewer than ${MIN_COLD_CALLS}` };
   }
   const tps = cold.tokens / (cold.ms / 1000);
-  return {
-    ...base,
-    calls: cold.calls,
-    prefillTps: Math.round(tps),
-    firstTokenSeconds: Math.round(estimate / tps),
-  };
+  const prefillTps = Math.round(tps);
+  const firstTokenSeconds = Math.round(estimate / tps);
+  if (prefillTps < 1 || !Number.isFinite(prefillTps) || !Number.isFinite(firstTokenSeconds)) {
+    return { ...base, ignored: "speed not usable" };
+  }
+  return { ...base, calls: cold.calls, prefillTps, firstTokenSeconds };
 }

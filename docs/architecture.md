@@ -1157,12 +1157,14 @@ See [ADR 0009](decisions/0009-model-routing.md), [ADR 0010](decisions/0010-local
   5. Rung 1 goes local when the first local target is in the catalog, the estimate fits its budget (default 50% of
      its context), and the queue is short (below). Otherwise it goes to the plan's rung-1 cloud model.
   6. First-token check (ADR 0213): the router reads `~/.pi-spore/router-stats.json` and divides the local target's
-     cold prefill tokens by its milliseconds to get a speed. The estimate divided by that speed is the expected time
-     to the first token. Over `router.localMaxFirstTokenSeconds` (0 = no limit), the local target is passed over like
-     one over its budget, and the reason says so. Explore never overrides it. The router ignores the file, and
-     decides as before, when it does not exist, is older than 60 minutes, or has fewer than 10 cold calls for the
-     model. A file that is not valid adds the reason `router stats ignored: <error>` and never sends the task to
-     rung 3. The router only reads the file.
+     cold prefill tokens by its seconds (milliseconds ÷ 1000) to get a speed in tokens per second. The estimate
+     divided by that speed is the expected time to the first token, in seconds. Over
+     `router.localMaxFirstTokenSeconds` (0 = no limit), the local target is passed over like one over its budget,
+     and the reason says so. Explore never overrides it. The router ignores the measurement, and decides as
+     before, when the file does not exist, is older than 60 minutes or more than 5 minutes ahead of the clock, has
+     fewer than 10 cold calls for the model, or gives no usable speed. A file that cannot be read (not valid, not a
+     regular file) adds the reason `router stats ignored: <error>` and never sends the task to rung 3. The router
+     only reads the file.
   7. Store the choice (rung, plan, model, thinking level) as router state on the session branch. Later requests stay
      on it, to keep the prompt cache. Requests outside the agent loop (`direct`, such as compaction) go to the model
      that answered last, at its level.
