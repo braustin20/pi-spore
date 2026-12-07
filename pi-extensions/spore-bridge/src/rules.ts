@@ -74,8 +74,8 @@ Build
 - Check for conciseness. Extra validation, duplicated types, code that skips an existing seam, changes outside the
   brief, tests of trivial behavior, and comments that restate the code or cite documents are too much. The
   reviewers and the last fix check this too: read the end message first, and plan a cut only for what they left.
-  Start a new pipeline run whose brief has the goal, the current diff, and the exact cuts. After three runs without success,
-  split the slice again or take it over.
+  Start a new pipeline run whose brief has the goal, the current diff, and the exact cuts.
+  After three runs without success, split the slice again or take it over.
 - A run that fails or stops is a fix: a new pipeline run with the goal, the current diff, and the newest failure
   output. A blocked run tells you once; fix the cause, or ask the user to press Retry on the Pipeline tab.
 - New work that a run reports is yours to decide.

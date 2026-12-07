@@ -2875,7 +2875,6 @@ describe("an adversarial stage", () => {
     expect(stage.agent).toMatchObject({ role: "adversarial-reviewer", title: "Adversarial 1" });
   });
 
-  // Only the adversarial reviewer asks about untested failure paths, and only the harmful ones.
   it("has both reviewers check the brief's scope and the adversarial one hunt harm only within it", async () => {
     const server = await start({
       env: scriptEnv({
