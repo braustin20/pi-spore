@@ -43,6 +43,7 @@ import {
   DAY_MS,
   MODEL_CALLS_MIGRATION,
   MODEL_COST_MIGRATION,
+  MODEL_DAYS_COUNTS_MIGRATION,
   MODEL_DAYS_MIGRATION,
   pruneModelCalls,
   recordModelCalls,
@@ -124,6 +125,7 @@ const MIGRATIONS = [
   MODEL_DAYS_MIGRATION,
   STATE_MIGRATION,
   MODEL_COST_MIGRATION,
+  MODEL_DAYS_COUNTS_MIGRATION,
 ];
 
 interface OutcomeRow {
@@ -494,29 +496,32 @@ export function createUsageModule(options: UsageModuleOptions = {}): ServerModul
         return c.json(body);
       });
 
-      host.routes.get("/models", (c) => {
-        const body: ModelsPerformanceResponse = modelsPerformance(
+      host.routes.get("/models", async (c) => {
+        const body: ModelsPerformanceResponse = await modelsPerformance(
           host.store,
           parseFilter((name) => c.req.query(name)),
         );
         return c.json(body);
       });
 
-      host.routes.get("/models/:model/trend", (c) => {
+      host.routes.get("/models/:model/trend", async (c) => {
         const ref = splitModel(c.req.param("model"), "bad_model", "The model");
         const filter = parseFilter((name) => c.req.query(name));
         const bucket = c.req.query("bucket") ?? "day";
         if (bucket !== "day" && bucket !== "week") {
           throw new ApiError(400, "bad_filter", "bucket must be day or week");
         }
-        const body: ModelTrendResponse = modelTrend(host.store, ref, filter, bucket);
+        const body: ModelTrendResponse = await modelTrend(host.store, ref, filter, bucket);
         return c.json(body);
       });
 
-      host.routes.get("/runs", (c) => {
-        const { since, projectId } = parseFilter((name) => c.req.query(name));
+      host.routes.get("/runs", async (c) => {
+        const { since, projectId } = parseFilter(
+          (name) => c.req.query(name),
+          ["since", "projectId"],
+        );
         const model = c.req.query("model");
-        const body: RunsPerformanceResponse = runsPerformance(
+        const body: RunsPerformanceResponse = await runsPerformance(
           host.store,
           { pipelines, cards, now: host.now() },
           {

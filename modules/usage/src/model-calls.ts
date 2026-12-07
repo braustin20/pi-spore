@@ -409,6 +409,17 @@ ALTER TABLE usage_model_days ADD COLUMN cost REAL;
 `;
 
 /**
+ * Aborted and priced calls of a day, added after the other columns existed: null means unknown, because the row was
+ * summed before the columns did. A later sum into a row with a null stays null. A row without a price on any call
+ * has none priced; one with a price on some calls is left unknown.
+ */
+export const MODEL_DAYS_COUNTS_MIGRATION = `
+ALTER TABLE usage_model_days ADD COLUMN aborted INTEGER;
+ALTER TABLE usage_model_days ADD COLUMN priced_calls INTEGER;
+UPDATE usage_model_days SET priced_calls = CASE WHEN local = 1 THEN calls WHEN cost IS NULL THEN 0 END;
+`;
+
+/**
  * The UTC midnight before which raw rows go: `keepDays` whole days before today's midnight. Undefined when
  * `keepDays` is 0, which keeps everything. Whole days, so a day is rolled up once.
  */
@@ -450,6 +461,9 @@ interface Group {
   local: number;
   calls: number;
   errors: number;
+  aborted: number;
+  /** Calls with a price, or local. */
+  priced: number;
   input: number;
   cacheRead: number;
   cacheWrite: number;
@@ -484,6 +498,8 @@ function groupCalls(rows: CallRow[]): Group[] {
         local: row.local,
         calls: 0,
         errors: 0,
+        aborted: 0,
+        priced: 0,
         input: 0,
         cacheRead: 0,
         cacheWrite: 0,
@@ -499,6 +515,8 @@ function groupCalls(rows: CallRow[]): Group[] {
     }
     group.calls += 1;
     if (row.stop_reason === "error") group.errors += 1;
+    if (row.stop_reason === "aborted") group.aborted += 1;
+    if (row.local === 1 || row.cost !== null) group.priced += 1;
     group.input += row.input;
     group.cacheRead += row.cache_read;
     group.cacheWrite += row.cache_write;
@@ -544,15 +562,17 @@ function rollUp(host: ServerHost, cutoff: number, total: RollUpTotal): void {
         host.store.run(
           `INSERT INTO usage_model_days (day, provider, model, role, local, calls, errors, input, cache_read,
             cache_write, output, reasoning, duration_ms, timed_calls, decode_p50, decode_p90, prefill_p50,
-            prefill_p90, first_token_p50, first_token_p90, cost)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            prefill_p90, first_token_p50, first_token_p90, cost, aborted, priced_calls)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT (day, provider, model, role, local) DO UPDATE SET
             calls = calls + excluded.calls, errors = errors + excluded.errors, input = input + excluded.input,
             cache_read = cache_read + excluded.cache_read, cache_write = cache_write + excluded.cache_write,
             output = output + excluded.output, reasoning = reasoning + excluded.reasoning,
             duration_ms = duration_ms + excluded.duration_ms, timed_calls = timed_calls + excluded.timed_calls,
             cost = CASE WHEN cost IS NULL AND excluded.cost IS NULL THEN NULL
-              ELSE COALESCE(cost, 0) + COALESCE(excluded.cost, 0) END`,
+              ELSE COALESCE(cost, 0) + COALESCE(excluded.cost, 0) END,
+            aborted = CASE WHEN aborted IS NULL THEN NULL ELSE aborted + excluded.aborted END,
+            priced_calls = CASE WHEN priced_calls IS NULL THEN NULL ELSE priced_calls + excluded.priced_calls END`,
           day,
           g.provider,
           g.model,
@@ -574,6 +594,8 @@ function rollUp(host: ServerHost, cutoff: number, total: RollUpTotal): void {
           percentile(g.firstToken, 0.5),
           percentile(g.firstToken, 0.9),
           g.cost,
+          g.aborted,
+          g.priced,
         );
       }
       host.store.run(

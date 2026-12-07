@@ -265,7 +265,7 @@ export const ModelPerformance = Type.Object({
   stopReasons: Type.Record(Type.String(), Type.Integer()),
   /** Calls that ended in `error` or `aborted`. */
   failures: Type.Integer(),
-  /** Dollars; a local row counts 0. */
+  /** Dollars; a local row counts 0, and a row without a price adds 0. */
   cost: Type.Number(),
   /** Rows with a price, or local. */
   pricedCalls: Type.Integer(),
@@ -291,9 +291,15 @@ export const ModelTrendPoint = Type.Object({
   /** UTC start of the day, or of the week (Monday), in epoch ms. */
   start: Type.Integer(),
   calls: Type.Integer(),
+  /** `error` and `aborted` calls. */
   failures: Type.Integer(),
+  /** False when a rolled-up day was summed before the rollup counted `aborted`: `failures` may be short. */
+  failuresExact: Type.Boolean(),
   output: Type.Number(),
+  /** Dollars. Calls without a price add 0: compare `pricedCalls` with `calls`. */
   cost: Type.Number(),
+  /** Calls with a price, or local. A rolled-up day of unknown coverage counts 0. */
+  pricedCalls: Type.Integer(),
   cacheShare: NumberOrNull,
   decodeTps: SpeedSummary,
   prefillTps: SpeedSummary,
@@ -325,6 +331,7 @@ export const RunTurnPerformance = Type.Object({
   tokens: UsageTokens,
   cacheShare: NumberOrNull,
   cost: Type.Number(),
+  pricedCalls: Type.Integer(),
   /** Distinct `provider/model`. */
   models: Type.Array(Type.String()),
 });
@@ -357,6 +364,7 @@ export const RunPerformance = Type.Object({
   tokens: UsageTokens,
   cacheShare: NumberOrNull,
   cost: Type.Number(),
+  pricedCalls: Type.Integer(),
   models: Type.Array(Type.String()),
   /** Σ of `durationMs` of all its calls. */
   modelMs: Type.Number(),

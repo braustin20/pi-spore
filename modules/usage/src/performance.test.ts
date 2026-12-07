@@ -218,7 +218,8 @@ function seedSonnet() {
   });
   insertCall(at + 4000, {
     role: "reviewer",
-    stage: "review",
+    // A name every object already has.
+    stage: "constructor",
     firstTokenMs: null,
     input: 10,
     cacheRead: 0,
@@ -264,7 +265,7 @@ describe("GET /api/usage/models", () => {
       pricedCalls: 4,
       mix: {
         roles: { worker: 2, reviewer: 2, "(none)": 1 },
-        stages: { implement: 2, review: 2, "(none)": 1 },
+        stages: { implement: 2, review: 1, constructor: 1, "(none)": 1 },
       },
     });
 
@@ -274,7 +275,7 @@ describe("GET /api/usage/models", () => {
       calls: 2,
       timedCalls: 1,
       failures: 1,
-      mix: { roles: { reviewer: 2 }, stages: { review: 2 } },
+      mix: { roles: { reviewer: 2 }, stages: { review: 1, constructor: 1 } },
     });
     const sinceLast = await models(`?since=${START - DAY / 2}`);
     expect(sinceLast.models).toHaveLength(0);
@@ -284,7 +285,13 @@ describe("GET /api/usage/models", () => {
 
 describe("GET /api/usage/models/:model/trend", () => {
   function seedDays() {
-    // Monday exists only as a rollup row, as after a prune.
+    // Sunday and Monday exist only as rollup rows, as after a prune. Sunday was summed with the aborted and priced
+    // counts; Monday before them.
+    server.store.run(
+      `INSERT INTO usage_model_days (day, provider, model, role, local, calls, errors, input, cache_read,
+        cache_write, output, reasoning, duration_ms, timed_calls, cost, aborted, priced_calls)
+       VALUES ('2026-06-14', 'anthropic', 'sonnet', 'worker', 0, 5, 1, 10, 0, 0, 5, 0, 5000, 0, 0.5, 2, 4)`,
+    );
     server.store.run(
       `INSERT INTO usage_model_days (day, provider, model, role, local, calls, errors, input, cache_read,
         cache_write, output, reasoning, duration_ms, timed_calls, decode_p50, decode_p90, first_token_p50,
@@ -302,12 +309,17 @@ describe("GET /api/usage/models/:model/trend", () => {
 
     const days = (await trend()).points;
     expect(days.map((p) => [p.start, p.calls, p.approximate])).toEqual([
+      [MONDAY - DAY, 5, true],
       [MONDAY, 4, true],
       [MONDAY + DAY, 2, false],
       [MONDAY + 2 * DAY, 1, false],
     ]);
-    expect(days[0]).toMatchObject({
+    // Errors and aborted calls both count; Monday's row has no aborted count, so its failures may be short.
+    expect(days[0]).toMatchObject({ failures: 3, failuresExact: true, pricedCalls: 4 });
+    expect(days[1]).toMatchObject({
       failures: 1,
+      failuresExact: false,
+      pricedCalls: 0,
       output: 50,
       cost: 1,
       cacheShare: 0.5,
@@ -315,7 +327,9 @@ describe("GET /api/usage/models/:model/trend", () => {
       prefillTps: { p50: null, p90: null, n: 0 },
       firstTokenMs: { p50: 200, p90: 400, n: 3 },
     });
-    expect(days[1]).toMatchObject({
+    expect(days[2]).toMatchObject({
+      failuresExact: true,
+      pricedCalls: 2,
       output: 10,
       cost: 0.5,
       cacheShare: 2 / 26,
@@ -326,6 +340,7 @@ describe("GET /api/usage/models/:model/trend", () => {
     expect(weeks.bucket).toBe("week");
     // The raw days' values (20, 30, 40 and 100, 200, 300) and the rollup day weigh 3 values each.
     expect(weeks.points).toEqual([
+      expect.objectContaining({ start: MONDAY - 7 * DAY, calls: 5, approximate: true }),
       expect.objectContaining({
         start: MONDAY,
         calls: 7,
@@ -337,6 +352,7 @@ describe("GET /api/usage/models/:model/trend", () => {
 
     // The rollup has no project column, so a project filter reads raw rows only.
     expect((await trend("?projectId=p1")).points.map((p) => p.approximate)).toEqual([false, false]);
+    expect((await trend("?role=reviewer")).points).toEqual([]);
   });
 });
 
@@ -462,6 +478,7 @@ describe("GET /api/usage/runs", () => {
       tokens: { input: 400, cacheRead: 100, cacheWrite: 100, output: 80, reasoning: 0 },
       cacheShare: 1 / 6,
       cost: 3.5,
+      pricedCalls: 3,
       models: ["openai/gpt", "anthropic/opus"],
       modelMs: 9000,
       workerModelMs: 6000,
@@ -479,6 +496,7 @@ describe("GET /api/usage/runs", () => {
           tokens: { input: 200, cacheRead: 100, cacheWrite: 100, output: 70, reasoning: 0 },
           cacheShare: 0.25,
           cost: 1.5,
+          pricedCalls: 2,
           models: ["openai/gpt"],
         },
         {
@@ -493,12 +511,20 @@ describe("GET /api/usage/runs", () => {
           tokens: { input: 200, cacheRead: 0, cacheWrite: 0, output: 10, reasoning: 0 },
           cacheShare: 0,
           cost: 2,
+          pricedCalls: 1,
           models: ["anthropic/opus"],
         },
       ],
     });
     // The entry of a run that is gone keeps its calls and has no run, card, or outcome fields.
-    expect(body.runs[1]).toMatchObject({ runId: "run-2", workspaceId: "ws-2", calls: 1 });
+    // Its one call has no price: the cost is 0 and `pricedCalls` says why.
+    expect(body.runs[1]).toMatchObject({
+      runId: "run-2",
+      workspaceId: "ws-2",
+      calls: 1,
+      cost: 0,
+      pricedCalls: 0,
+    });
     expect(body.runs[1]).not.toHaveProperty("wallMs");
     expect(body.runs[1]).not.toHaveProperty("card");
     expect(body.runs[1]).not.toHaveProperty("outcome");
@@ -519,5 +545,39 @@ describe("filters", () => {
     await bad("/models/anthropic%2Fsonnet/trend?bucket=hour", "bad_filter", "bucket");
     await bad("/models/sonnet/trend", "bad_model", "provider/model");
     await bad("/runs?model=sonnet", "bad_filter", "model");
+    // A filter the route cannot apply is refused, not ignored.
+    await bad("/runs?place=local", "bad_filter", "place");
+    await bad("/runs?role=worker", "bad_filter", "role");
+    await bad("/runs?stage=review", "bad_filter", "stage");
+  });
+});
+
+describe("a long history", () => {
+  it("reads every call, one day at a time, with no cap", async () => {
+    const calls = 25_000;
+    // Three days; the decode speed of call i is i, so the nearest ranks are known.
+    server.store.run(
+      `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?)
+       INSERT INTO usage_model_calls (id, session_file, provider, model, started_at, first_token_at, ended_at,
+        duration_ms, input, cache_read, cache_write, output, reasoning, decode_tps, stop_reason, local)
+       SELECT 'big-' || i, 'big-' || i, 'anthropic', 'sonnet', ? - (i % 3) * ? + i, ? - (i % 3) * ? + i + 10,
+        ? - (i % 3) * ? + i + 20, 20, 1, 1, 1, 1, 0, i, 'stop', 0 FROM n`,
+      calls,
+      START,
+      DAY,
+      START,
+      DAY,
+      START,
+      DAY,
+    );
+
+    const [model] = (await models()).models;
+    expect(model).toMatchObject({
+      calls,
+      timedCalls: calls,
+      decodeTps: { p50: 12_500, p90: 22_500, n: calls },
+      firstTokenMs: { p50: 10, p90: 10, n: calls },
+    });
+    expect((await trend()).points.map((p) => p.calls)).toEqual([8333, 8334, 8333]);
   });
 });

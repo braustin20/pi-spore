@@ -467,7 +467,7 @@ export interface ServerHost {
 | RoutingDecision | One router choice (a line in `usage/routing.jsonl`, not a table) | kind, route, model, reasons, Jev answers, token estimate, plan windows seen, explore, session, agent, workspace |
 | Outcome | How a pipeline run with a worker ended (`usage_outcomes`, ADR 0144) | run, workspace, worker agent, state, verdict of the first reviewer stage, review rounds, fix passes, ended at |
 | ModelCall | One assistant message of an agent (`usage_model_calls`, ADR 0208); no content | agent, workspace, project, session file, role, chat kind, run, stage, turn, provider, model, requested model, router rung, thinking level, started, first token, ended, duration, tokens (input, cache read, cache write, output, reasoning), cost, prefill and decode speeds, stop reason, error (200 characters), local, backfilled |
-| ModelDay | One UTC day of one model, role, and place (`usage_model_days`, ADR 0208), summed from model calls older than `usage.modelCalls.keepDays` | day, provider, model, role, local, calls, errors, token sums, duration, cost, timed calls, p50 and p90 of decode, prefill, and first-token time |
+| ModelDay | One UTC day of one model, role, and place (`usage_model_days`, ADR 0208), summed from model calls older than `usage.modelCalls.keepDays` | day, provider, model, role, local, calls, errors, aborted, token sums, duration, cost, priced calls, timed calls, p50 and p90 of decode, prefill, and first-token time |
 | UsageSnapshot | Latest plan window numbers (a file per plan, `usage/<plan>.json`) | plan, window (5h, 7d), utilization, resets at, seen at, source |
 | Job | A durable unit of background work (`core_jobs`) | id, kind, key, subject, state (running, waiting, interrupted, done, cancelled), step, checkpoint, run at, started at, attempts, error |
 
@@ -1327,8 +1327,9 @@ See [ADR 0022](decisions/0022-usage-tracking.md).
     It logs files, rows added, costs filled, messages skipped, and the table's bytes.
   - Prune: the job `usage.model-calls-prune` starts after the backfill and runs once a day. Whole UTC days older than
     `usage.modelCalls.keepDays` (default 180, `0` keeps all) are summed into `usage_model_days` (one row per day,
-    `provider/model`, role, and local: calls, errors, token sums, duration, cost, and nearest-rank p50 and p90 of
-    decode speed, prefill speed, and first-token time) and their raw rows deleted, one day per transaction. It waits
+    `provider/model`, role, and local: calls, errors, aborted calls, token sums, duration, cost, priced calls, and
+    nearest-rank p50 and p90 of decode speed, prefill speed, and first-token time) and their raw rows deleted, one
+    day per transaction. It waits
     for the backfill mark, so it never sums rows whose cost the refill has not read. Rollup rows older than
     `usage.modelDays.keepDays` (default `0`, forever) are deleted. `retention.days` touches neither table.
   - Model performance (read-only; every number is a query over `usage_model_calls` or JS over the rows it returns,
@@ -1336,8 +1337,11 @@ See [ADR 0022](decisions/0022-usage-tracking.md).
     (`local` or `cloud`), and `stage`; a bad one is 400 `bad_filter` naming it. A percentile is the nearest rank
     (one `percentile`, also used by the prune) over the non-null values, shown as `{ p50, p90, n }`, both null when
     `n` is 0. `cacheShare` is cache read ÷ (input + cache read + cache write), null when that is 0. A local row
-    counts 0 dollars, and a row with no price and not local is not in `pricedCalls`. A failure is a stop reason
-    `error` or `aborted`.
+    counts 0 dollars, and a row with no price adds 0 and is not in `pricedCalls`, so a client compares `pricedCalls`
+    with `calls` before it reads a cost as the whole. A failure is a stop reason `error` or `aborted`. A route reads
+    the table one UTC day at a time (sums grouped in SQL, plus the three speeds of each call for the percentiles),
+    with the event loop free between days: nothing is capped, and no query holds the server for more than a day's
+    rows. A million rows took about 4 s for `/models` and 0.7 s for one model's trend.
   - `GET /api/usage/models`: one entry per `provider/model`, most calls first: calls, backfilled and timed calls
     (a first token), decode, prefill, and first-token percentiles, token sums, cache share, stop reasons,
     failures, cost, priced calls, and a `mix` of call counts per role and per stage (`(none)` when null), so a
@@ -1348,11 +1352,13 @@ See [ADR 0022](decisions/0022-usage-tracking.md).
     calls, oldest first: calls, failures, output tokens, cost, cache share, and the three percentiles. Only this
     route reads `usage_model_days`, and only for a UTC day with no raw row of that model: it adds the day's counts
     and tokens, and takes its percentiles as the mean of the day rows' p50 and p90 weighted by `timed_calls`. Its
-    `n` is the timed calls, and its failures are the rollup's `errors` (`error` only; `aborted` is not kept). A
-    point with any such day is `approximate`; in a week that mixes raw and rolled-up days, the raw days count as
+    `n` is the timed calls. A rolled-up day's failures are its `errors` plus `aborted`, and its priced calls are
+    `priced_calls`; a day summed before those two columns existed has them null, counts 0 priced and no aborted,
+    and makes its point `failuresExact: false`. A point with any rolled-up day is `approximate`; in a week that mixes raw and rolled-up days, the raw days count as
     one exact part in that mean. The rollup has no project or stage, so with `projectId` or `stage` it is not read.
     With `since`, a rolled-up day counts when it starts at or after it.
-  - `GET /api/usage/runs`: filters `since`, `projectId`, and `model` (`provider/model`: only runs with a call on it).
+  - `GET /api/usage/runs`: filters `since`, `projectId`, and `model` (`provider/model`: only runs with a call on it);
+    `role`, `place`, and `stage` are refused with 400 `bad_filter`.
     One entry per `run_id` among the matching rows, newest first by the run's first call: its calls, tokens, cache
     share, cost, distinct models, and `modelMs` (the sum of its calls' `duration_ms`). `PipelinesKey.get` adds the
     name, pipeline, state, times, `wallMs` (end, or now, minus start), and `retries` (the sum of each turn's

@@ -27,6 +27,8 @@ export interface CallFilter {
   stage?: string;
 }
 
+const FILTER_NAMES = ["since", "projectId", "role", "place", "stage"] as const;
+
 const badFilter = (name: string, rule: string) =>
   new ApiError(400, "bad_filter", `${name} must be ${rule}`);
 
@@ -36,8 +38,19 @@ const text = (name: string, value: string | undefined): string | undefined => {
   return value;
 };
 
-/** The filters every route shares, read from query values; a bad one answers 400 naming it. */
-export function parseFilter(query: (name: string) => string | undefined): CallFilter {
+/**
+ * The filters of a route, read from query values; a bad one answers 400 naming it. A filter the route does not
+ * support is refused too, so a total is never scoped by a filter that was ignored.
+ */
+export function parseFilter(
+  query: (name: string) => string | undefined,
+  supported: readonly (typeof FILTER_NAMES)[number][] = FILTER_NAMES,
+): CallFilter {
+  for (const name of FILTER_NAMES) {
+    if (!supported.includes(name) && query(name) !== undefined) {
+      throw new ApiError(400, "bad_filter", `${name} is not a filter of this route`);
+    }
+  }
   const filter: CallFilter = {};
   const since = query("since");
   if (since !== undefined) {
@@ -69,37 +82,6 @@ export function splitModel(ref: string, errorCode: string, what: string) {
   return { provider: ref.slice(0, slash), model: ref.slice(slash + 1) };
 }
 
-interface CallRow {
-  run_id: string | null;
-  workspace_id: string | null;
-  project_id: string | null;
-  agent_id: string | null;
-  role: string | null;
-  stage: string | null;
-  turn_id: string | null;
-  turn_kind: string | null;
-  provider: string;
-  model: string;
-  local: number;
-  started_at: number;
-  first_token_at: number | null;
-  duration_ms: number;
-  input: number;
-  cache_read: number;
-  cache_write: number;
-  output: number;
-  reasoning: number;
-  prefill_tps: number | null;
-  decode_tps: number | null;
-  stop_reason: string;
-  backfilled: number;
-  cost: number | null;
-}
-
-const CALL_COLUMNS = `run_id, workspace_id, project_id, agent_id, role, stage, turn_id, turn_kind, provider, model,
-  local, started_at, first_token_at, duration_ms, input, cache_read, cache_write, output, reasoning, prefill_tps,
-  decode_tps, stop_reason, backfilled, cost`;
-
 /** The WHERE clause of the filters, with `extra` clauses first. Values only ever go in as parameters. */
 function whereOf(filter: CallFilter, extra: string[] = [], extraParams: SqlValue[] = []) {
   const clauses = [...extra];
@@ -117,17 +99,36 @@ function whereOf(filter: CallFilter, extra: string[] = [], extraParams: SqlValue
   return { where: clauses.length === 0 ? "" : `WHERE ${clauses.join(" AND ")}`, params };
 }
 
-function selectCalls(
-  store: Store,
-  filter: CallFilter,
-  extra: string[] = [],
-  params: SqlValue[] = [],
-) {
-  const { where, params: all } = whereOf(filter, extra, params);
-  return store.all<CallRow>(
-    `SELECT ${CALL_COLUMNS} FROM usage_model_calls ${where} ORDER BY started_at`,
-    ...all,
-  );
+interface TokenColumns {
+  input: number;
+  cache_read: number;
+  cache_write: number;
+  output: number;
+  reasoning: number;
+}
+
+/** What one SQL group of calls adds up to. `cost` is null when none of its calls has a price. */
+interface Sums extends TokenColumns {
+  calls: number;
+  duration_ms: number;
+  cost: number | null;
+  /** Calls with a price. */
+  costed: number;
+  local: number;
+}
+
+const SUMS = `COUNT(*) AS calls, SUM(input) AS input, SUM(cache_read) AS cache_read,
+  SUM(cache_write) AS cache_write, SUM(output) AS output, SUM(reasoning) AS reasoning,
+  SUM(duration_ms) AS duration_ms, SUM(cost) AS cost, COUNT(cost) AS costed`;
+
+const sum = (numbers: number[]) => numbers.reduce((total, n) => total + n, 0);
+const failed = (reason: string) => reason === "error" || reason === "aborted";
+
+/** Counts per key, as a plain object with own keys only: a stage called `constructor` is a key like any other. */
+function tally<T extends { calls: number }>(groups: T[], key: (group: T) => string) {
+  const counts = new Map<string, number>();
+  for (const group of groups) counts.set(key(group), (counts.get(key(group)) ?? 0) + group.calls);
+  return Object.fromEntries(counts);
 }
 
 function groupBy<T>(items: T[], key: (item: T) => string): Map<string, T[]> {
@@ -139,17 +140,6 @@ function groupBy<T>(items: T[], key: (item: T) => string): Map<string, T[]> {
   }
   return groups;
 }
-
-const count = (map: Record<string, number>, key: string) => {
-  map[key] = (map[key] ?? 0) + 1;
-};
-const sum = (numbers: number[]) => numbers.reduce((total, n) => total + n, 0);
-const modelRef = (row: CallRow) => `${row.provider}/${row.model}`;
-const distinctModels = (rows: CallRow[]) => [...new Set(rows.map(modelRef))];
-const failed = (row: Pick<CallRow, "stop_reason">) =>
-  row.stop_reason === "error" || row.stop_reason === "aborted";
-
-type TokenColumns = Pick<CallRow, "input" | "cache_read" | "cache_write" | "output" | "reasoning">;
 
 const tokensOf = (rows: TokenColumns[]): UsageTokens => ({
   input: sum(rows.map((row) => row.input)),
@@ -165,13 +155,22 @@ const cacheShare = (tokens: UsageTokens): number | null => {
 };
 
 /** A local row counts 0 whatever its price. */
-const costOf = (rows: Pick<CallRow, "local" | "cost">[]) =>
+const costOf = (rows: Pick<Sums, "local" | "cost">[]) =>
   sum(rows.map((row) => (row.local === 1 ? 0 : (row.cost ?? 0))));
 
-/** Tokens, cache share, and cost: the same three numbers for a model, a run, and a turn. */
-function totals(rows: CallRow[]) {
-  const tokens = tokensOf(rows);
-  return { tokens, cacheShare: cacheShare(tokens), cost: costOf(rows) };
+/** Calls whose price is known or not needed: a local call counts as priced. */
+const pricedOf = (groups: Sums[]) =>
+  sum(groups.map((group) => (group.local === 1 ? group.calls : group.costed)));
+
+/** Tokens, cache share, cost, and priced calls: the same four numbers for a model, a run, and a turn. */
+function totals(groups: Sums[]) {
+  const tokens = tokensOf(groups);
+  return {
+    tokens,
+    cacheShare: cacheShare(tokens),
+    cost: costOf(groups),
+    pricedCalls: pricedOf(groups),
+  };
 }
 
 const summary = (values: number[]): SpeedSummary => ({
@@ -179,45 +178,137 @@ const summary = (values: number[]): SpeedSummary => ({
   p90: percentile(values, 0.9),
   n: values.length,
 });
-const present = (values: (number | null)[]) => values.filter((value) => value !== null);
 
-function speedsOf(rows: CallRow[]) {
-  return {
-    decodeTps: summary(present(rows.map((row) => row.decode_tps))),
-    prefillTps: summary(present(rows.map((row) => row.prefill_tps))),
-    firstTokenMs: summary(
-      present(
-        rows.map((row) =>
-          row.first_token_at === null ? null : row.first_token_at - row.started_at,
-        ),
-      ),
-    ),
-  };
+interface SpeedValues {
+  decodeTps: number[];
+  prefillTps: number[];
+  firstTokenMs: number[];
 }
 
-function modelPerformance(rows: CallRow[]): ModelPerformance {
-  const [first] = rows as [CallRow];
-  const stopReasons: Record<string, number> = {};
-  const roles: Record<string, number> = {};
-  const stages: Record<string, number> = {};
-  for (const row of rows) {
-    count(stopReasons, row.stop_reason);
-    count(roles, row.role ?? NONE);
-    count(stages, row.stage ?? NONE);
+const speedSummaries = (values: SpeedValues | undefined) => ({
+  decodeTps: summary(values?.decodeTps ?? []),
+  prefillTps: summary(values?.prefillTps ?? []),
+  firstTokenMs: summary(values?.firstTokenMs ?? []),
+});
+
+interface SpeedRow {
+  provider: string;
+  model: string;
+  started_at: number;
+  first_token_ms: number | null;
+  decode_tps: number | null;
+  prefill_tps: number | null;
+}
+
+/**
+ * Calls `visit` for each UTC day that has matching calls, with that day's WHERE clause and its parameters, and lets
+ * the event loop run between days. A read of the whole history is a series of one-day queries, so no query holds the
+ * server for long, and nothing is capped.
+ */
+async function eachDay(
+  store: Store,
+  filter: CallFilter,
+  extra: string[],
+  extraParams: SqlValue[],
+  visit: (where: string, params: SqlValue[]) => void,
+): Promise<void> {
+  let from = Number.MIN_SAFE_INTEGER;
+  for (;;) {
+    const next = whereOf(filter, [...extra, "started_at >= ?"], [...extraParams, from]);
+    const first = store.get<{ first: number | null }>(
+      `SELECT MIN(started_at) AS first FROM usage_model_calls ${next.where}`,
+      ...next.params,
+    )?.first;
+    if (first === null || first === undefined) return;
+    const start = Math.floor(first / DAY_MS) * DAY_MS;
+    const day = whereOf(
+      filter,
+      [...extra, "started_at >= ?", "started_at < ?"],
+      [...extraParams, start, start + DAY_MS],
+    );
+    visit(day.where, day.params);
+    from = start + DAY_MS;
+    await new Promise<void>((resolve) => setImmediate(resolve));
   }
+}
+
+/** Adds the rows of one day's groups to the groups found so far; a group seen on two days is summed. */
+function collect<T extends Sums>(
+  found: Map<string, T>,
+  rows: T[],
+  key: (row: T) => string,
+  also: (same: T, row: T) => void = () => {},
+) {
+  for (const row of rows) {
+    const same = found.get(key(row));
+    if (same === undefined) {
+      found.set(key(row), row);
+      continue;
+    }
+    same.calls += row.calls;
+    same.input += row.input;
+    same.cache_read += row.cache_read;
+    same.cache_write += row.cache_write;
+    same.output += row.output;
+    same.reasoning += row.reasoning;
+    same.duration_ms += row.duration_ms;
+    same.costed += row.costed;
+    if (row.cost !== null) same.cost = (same.cost ?? 0) + row.cost;
+    also(same, row);
+  }
+}
+
+/** Adds the speeds of one day's calls to `found`, per `key`: three numbers a call. */
+function addSpeeds(
+  store: Store,
+  where: string,
+  params: SqlValue[],
+  found: Map<string, SpeedValues>,
+  key: (row: SpeedRow) => string,
+) {
+  const rows = store.all<SpeedRow>(
+    `SELECT provider, model, started_at, first_token_at - started_at AS first_token_ms, decode_tps, prefill_tps
+     FROM usage_model_calls ${where}
+      AND (first_token_at IS NOT NULL OR decode_tps IS NOT NULL OR prefill_tps IS NOT NULL)`,
+    ...params,
+  );
+  for (const row of rows) {
+    const values = found.get(key(row)) ?? { decodeTps: [], prefillTps: [], firstTokenMs: [] };
+    found.set(key(row), values);
+    if (row.decode_tps !== null) values.decodeTps.push(row.decode_tps);
+    if (row.prefill_tps !== null) values.prefillTps.push(row.prefill_tps);
+    if (row.first_token_ms !== null) values.firstTokenMs.push(row.first_token_ms);
+  }
+}
+
+interface ModelGroup extends Sums {
+  provider: string;
+  model: string;
+  role: string | null;
+  stage: string | null;
+  stop_reason: string;
+  backfilled: number;
+  timed: number;
+}
+
+function modelPerformance(groups: ModelGroup[], values: SpeedValues | undefined): ModelPerformance {
+  const [first] = groups as [ModelGroup];
+  const calls = (picked: ModelGroup[]) => sum(picked.map((group) => group.calls));
   return {
     provider: first.provider,
     model: first.model,
-    local: rows.some((row) => row.local === 1),
-    calls: rows.length,
-    backfilledCalls: rows.filter((row) => row.backfilled === 1).length,
-    timedCalls: rows.filter((row) => row.first_token_at !== null).length,
-    ...speedsOf(rows),
-    ...totals(rows),
-    stopReasons,
-    failures: rows.filter(failed).length,
-    pricedCalls: rows.filter((row) => row.local === 1 || row.cost !== null).length,
-    mix: { roles, stages },
+    local: groups.some((group) => group.local === 1),
+    calls: calls(groups),
+    backfilledCalls: calls(groups.filter((group) => group.backfilled === 1)),
+    timedCalls: calls(groups.filter((group) => group.timed === 1)),
+    ...speedSummaries(values),
+    ...totals(groups),
+    stopReasons: tally(groups, (group) => group.stop_reason),
+    failures: calls(groups.filter((group) => failed(group.stop_reason))),
+    mix: {
+      roles: tally(groups, (group) => group.role ?? NONE),
+      stages: tally(groups, (group) => group.stage ?? NONE),
+    },
   };
 }
 
@@ -232,12 +323,39 @@ function tableOf(store: Store) {
   return { rows, bytes };
 }
 
-export function modelsPerformance(store: Store, filter: CallFilter): ModelsPerformanceResponse {
-  const groups = groupBy(selectCalls(store, filter), (row) =>
-    JSON.stringify([row.provider, row.model]),
-  );
-  const models = [...groups.values()]
-    .map(modelPerformance)
+export async function modelsPerformance(
+  store: Store,
+  filter: CallFilter,
+): Promise<ModelsPerformanceResponse> {
+  const modelKey = (row: { provider: string; model: string }) =>
+    JSON.stringify([row.provider, row.model]);
+  const found = new Map<string, ModelGroup>();
+  const values = new Map<string, SpeedValues>();
+  await eachDay(store, filter, [], [], (where, params) => {
+    collect(
+      found,
+      store.all<ModelGroup>(
+        `SELECT provider, model, role, stage, stop_reason, local, backfilled, first_token_at IS NOT NULL AS timed, ${SUMS}
+         FROM usage_model_calls ${where}
+         GROUP BY provider, model, role, stage, stop_reason, local, backfilled, timed`,
+        ...params,
+      ),
+      (row) =>
+        JSON.stringify([
+          modelKey(row),
+          row.role,
+          row.stage,
+          row.stop_reason,
+          row.local,
+          row.backfilled,
+          row.timed,
+        ]),
+    );
+    addSpeeds(store, where, params, values, modelKey);
+  });
+  const groups = [...found.values()];
+  const models = [...groupBy(groups, modelKey)]
+    .map(([key, modelGroups]) => modelPerformance(modelGroups, values.get(key)))
     .sort(
       (a, b) =>
         b.calls - a.calls || a.provider.localeCompare(b.provider) || a.model.localeCompare(b.model),
@@ -257,6 +375,9 @@ interface DayRow extends TokenColumns {
   local: number;
   calls: number;
   errors: number;
+  /** Null for a day summed before the column existed. */
+  aborted: number | null;
+  priced_calls: number | null;
   timed_calls: number;
   decode_p50: number | null;
   decode_p90: number | null;
@@ -266,6 +387,8 @@ interface DayRow extends TokenColumns {
   first_token_p90: number | null;
   cost: number | null;
 }
+
+const dayStart = (row: DayRow) => Date.parse(`${row.day}T00:00:00Z`);
 
 /**
  * The day rows of one model that have no raw row of that model on the same UTC day. The filters `projectId` and
@@ -284,9 +407,9 @@ function rollupDays(store: Store, provider: string, model: string, filter: CallF
     params.push(filter.place === "local" ? 1 : 0);
   }
   const rows = store.all<DayRow>(
-    `SELECT d.day, d.local, d.calls, d.errors, d.input, d.cache_read, d.cache_write, d.output, d.reasoning,
-      d.timed_calls, d.decode_p50, d.decode_p90, d.prefill_p50, d.prefill_p90, d.first_token_p50,
-      d.first_token_p90, d.cost
+    `SELECT d.day, d.local, d.calls, d.errors, d.aborted, d.priced_calls, d.input, d.cache_read, d.cache_write,
+      d.output, d.reasoning, d.timed_calls, d.decode_p50, d.decode_p90, d.prefill_p50, d.prefill_p90,
+      d.first_token_p50, d.first_token_p90, d.cost
      FROM usage_model_days d
      WHERE ${clauses.join(" AND ")}
       AND NOT EXISTS (
@@ -299,8 +422,6 @@ function rollupDays(store: Store, provider: string, model: string, filter: CallF
   );
   return rows.filter((row) => filter.since === undefined || dayStart(row) >= filter.since);
 }
-
-const dayStart = (row: DayRow) => Date.parse(`${row.day}T00:00:00Z`);
 
 /** UTC midnight of the bucket's first day; a week starts on Monday, and day 0 of the epoch was a Thursday. */
 function bucketStart(at: number, bucket: UsageTrendBucket): number {
@@ -318,9 +439,22 @@ function weighted(parts: SpeedSummary[]): SpeedSummary {
   return { p50: mean((part) => part.p50), p90: mean((part) => part.p90), n };
 }
 
-function trendPoint(start: number, rows: CallRow[], days: DayRow[]): ModelTrendPoint {
-  const tokens = tokensOf([...rows, ...days]);
-  const raw = speedsOf(rows);
+interface TrendGroup extends Sums {
+  /** Days since the epoch. */
+  day: number;
+  stop_reason: string;
+}
+
+interface Bucket {
+  groups: TrendGroup[];
+  days: DayRow[];
+  values: SpeedValues;
+}
+
+function trendPoint(start: number, found: Bucket): ModelTrendPoint {
+  const { groups, days, values } = found;
+  const tokens = tokensOf([...groups, ...days]);
+  const raw = speedSummaries(values);
   const speed = (
     pick: (speeds: typeof raw) => SpeedSummary,
     p50: (day: DayRow) => number | null,
@@ -334,10 +468,14 @@ function trendPoint(start: number, rows: CallRow[], days: DayRow[]): ModelTrendP
         ]);
   return {
     start,
-    calls: rows.length + sum(days.map((day) => day.calls)),
-    failures: rows.filter(failed).length + sum(days.map((day) => day.errors)),
+    calls: sum(groups.map((group) => group.calls)) + sum(days.map((day) => day.calls)),
+    failures:
+      sum(groups.filter((group) => failed(group.stop_reason)).map((group) => group.calls)) +
+      sum(days.map((day) => day.errors + (day.aborted ?? 0))),
+    failuresExact: days.every((day) => day.aborted !== null),
     output: tokens.output,
-    cost: costOf([...rows, ...days]),
+    cost: costOf([...groups, ...days]),
+    pricedCalls: pricedOf(groups) + sum(days.map((day) => day.priced_calls ?? 0)),
     cacheShare: cacheShare(tokens),
     decodeTps: speed(
       (s) => s.decodeTps,
@@ -358,25 +496,47 @@ function trendPoint(start: number, rows: CallRow[], days: DayRow[]): ModelTrendP
   };
 }
 
-export function modelTrend(
+export async function modelTrend(
   store: Store,
   ref: { provider: string; model: string },
   filter: CallFilter,
   bucket: UsageTrendBucket,
-): ModelTrendResponse {
-  const raw = selectCalls(store, filter, ["provider = ?", "model = ?"], [ref.provider, ref.model]);
-  const days = rollupDays(store, ref.provider, ref.model, filter);
-  const buckets = new Map<number, { rows: CallRow[]; days: DayRow[] }>();
+): Promise<ModelTrendResponse> {
+  const extra = ["provider = ?", "model = ?"];
+  const extraParams = [ref.provider, ref.model];
+  const found = new Map<string, TrendGroup>();
+  const values = new Map<string, SpeedValues>();
+  const valuesKey = (row: SpeedRow) => String(bucketStart(row.started_at, bucket));
+  await eachDay(store, filter, extra, extraParams, (where, params) => {
+    collect(
+      found,
+      store.all<TrendGroup>(
+        `SELECT started_at / ${DAY_MS} AS day, stop_reason, local, ${SUMS}
+         FROM usage_model_calls ${where} GROUP BY day, stop_reason, local`,
+        ...params,
+      ),
+      (row) => JSON.stringify([row.day, row.stop_reason, row.local]),
+    );
+    addSpeeds(store, where, params, values, valuesKey);
+  });
+  const groups = [...found.values()];
+  const buckets = new Map<number, Bucket>();
   const at = (start: number) => {
-    const found = buckets.get(start) ?? { rows: [], days: [] };
+    const found = buckets.get(start) ?? {
+      groups: [],
+      days: [],
+      values: values.get(String(start)) ?? { decodeTps: [], prefillTps: [], firstTokenMs: [] },
+    };
     buckets.set(start, found);
     return found;
   };
-  for (const row of raw) at(bucketStart(row.started_at, bucket)).rows.push(row);
-  for (const day of days) at(bucketStart(dayStart(day), bucket)).days.push(day);
+  for (const group of groups) at(bucketStart(group.day * DAY_MS, bucket)).groups.push(group);
+  for (const day of rollupDays(store, ref.provider, ref.model, filter)) {
+    at(bucketStart(dayStart(day), bucket)).days.push(day);
+  }
   const points = [...buckets]
     .sort(([a], [b]) => a - b)
-    .map(([start, found]) => trendPoint(start, found.rows, found.days));
+    .map(([start, found]) => trendPoint(start, found));
   return { ...ref, bucket, points };
 }
 
@@ -392,6 +552,24 @@ interface OutcomeRow {
   fix_passes: number;
 }
 
+/** The calls of one run on one model and agent, in one turn. */
+interface RunGroup extends Sums {
+  run_id: string;
+  workspace_id: string | null;
+  project_id: string | null;
+  agent_id: string | null;
+  turn_id: string | null;
+  stage: string | null;
+  turn_kind: string | null;
+  provider: string;
+  model: string;
+  first_at: number;
+}
+
+const distinctModels = (groups: RunGroup[]) => [
+  ...new Set(groups.map((group) => `${group.provider}/${group.model}`)),
+];
+
 function runOf(pipelines: Pipelines, runId: string): PipelineRun | undefined {
   try {
     return pipelines.get(runId);
@@ -401,29 +579,29 @@ function runOf(pipelines: Pipelines, runId: string): PipelineRun | undefined {
   }
 }
 
-function turnsOf(rows: CallRow[], run: PipelineRun | undefined): RunTurnPerformance[] {
+function turnsOf(groups: RunGroup[], run: PipelineRun | undefined): RunTurnPerformance[] {
   const known = new Map((run?.turns ?? []).map((turn) => [turn.id, turn]));
-  const groups = groupBy(
-    rows.filter((row) => row.turn_id !== null),
-    (row) => row.turn_id as string,
+  const byTurn = groupBy(
+    groups.filter((group) => group.turn_id !== null),
+    (group) => group.turn_id as string,
   );
-  return [...groups]
-    .map(([turnId, turnRows]) => {
-      const [first] = turnRows as [CallRow];
+  return [...byTurn]
+    .map(([turnId, turnGroups]) => {
+      const [first] = turnGroups as [RunGroup];
       const turn = known.get(turnId);
       const agentId = turn?.agentId ?? first.agent_id;
       return {
-        at: turn?.createdAt ?? first.started_at,
+        at: turn?.createdAt ?? first.first_at,
         entry: {
           turnId,
           stage: turn?.stage ?? first.stage ?? NONE,
           kind: turn?.kind ?? first.turn_kind ?? NONE,
           ...(agentId === null ? {} : { agentId }),
           ...(turn === undefined ? {} : { round: turn.round, attempts: turn.attempts ?? 1 }),
-          calls: turnRows.length,
-          modelMs: sum(turnRows.map((row) => row.duration_ms)),
-          ...totals(turnRows),
-          models: distinctModels(turnRows),
+          calls: sum(turnGroups.map((group) => group.calls)),
+          modelMs: sum(turnGroups.map((group) => group.duration_ms)),
+          ...totals(turnGroups),
+          models: distinctModels(turnGroups),
         },
       };
     })
@@ -431,11 +609,24 @@ function turnsOf(rows: CallRow[], run: PipelineRun | undefined): RunTurnPerforma
     .map((turn) => turn.entry);
 }
 
-export function runsPerformance(
+function eligibleRuns(store: Store, filter: RunFilter, model: { provider: string; model: string }) {
+  const { where, params } = whereOf(
+    filter,
+    ["run_id IS NOT NULL", "provider = ?", "model = ?"],
+    [model.provider, model.model],
+  );
+  return new Set(
+    store
+      .all<{ run_id: string }>(`SELECT DISTINCT run_id FROM usage_model_calls ${where}`, ...params)
+      .map((row) => row.run_id),
+  );
+}
+
+export async function runsPerformance(
   store: Store,
   deps: { pipelines: Pipelines; cards: Cards; now: number },
   filter: RunFilter,
-): RunsPerformanceResponse {
+): Promise<RunsPerformanceResponse> {
   const outcomes = new Map(
     store
       .all<OutcomeRow>(
@@ -443,20 +634,44 @@ export function runsPerformance(
       )
       .map((row) => [row.run_id, row]),
   );
-  const { model } = filter;
-  const groups = groupBy(
-    selectCalls(store, filter, ["run_id IS NOT NULL"]),
-    (row) => row.run_id as string,
-  );
-  const runs = [...groups]
-    .filter(
-      ([, rows]) =>
-        model === undefined ||
-        rows.some((row) => row.provider === model.provider && row.model === model.model),
-    )
-    .sort(([, a], [, b]) => (b[0]?.started_at ?? 0) - (a[0]?.started_at ?? 0))
-    .map(([runId, rows]): RunPerformance => {
-      const [first] = rows as [CallRow];
+  // A run counts when any of its calls in range is on the model; its other calls are summed too.
+  const eligible = filter.model && eligibleRuns(store, filter, filter.model);
+  const found = new Map<string, RunGroup>();
+  await eachDay(store, filter, ["run_id IS NOT NULL"], [], (where, params) => {
+    collect(
+      found,
+      store
+        .all<RunGroup>(
+          `SELECT run_id, workspace_id, project_id, agent_id, turn_id, stage, turn_kind, provider, model, local,
+          MIN(started_at) AS first_at, ${SUMS}
+         FROM usage_model_calls ${where}
+         GROUP BY run_id, workspace_id, project_id, agent_id, turn_id, stage, turn_kind, provider, model, local`,
+          ...params,
+        )
+        .filter((row) => eligible === undefined || eligible.has(row.run_id)),
+      (row) =>
+        JSON.stringify([
+          row.run_id,
+          row.workspace_id,
+          row.project_id,
+          row.agent_id,
+          row.turn_id,
+          row.stage,
+          row.turn_kind,
+          row.provider,
+          row.model,
+          row.local,
+        ]),
+      (same, row) => {
+        same.first_at = Math.min(same.first_at, row.first_at);
+      },
+    );
+  });
+  const groups = [...found.values()].sort((a, b) => a.first_at - b.first_at);
+  const runs = [...groupBy(groups, (group) => group.run_id)]
+    .sort(([, a], [, b]) => (b[0]?.first_at ?? 0) - (a[0]?.first_at ?? 0))
+    .map(([runId, runGroups]): RunPerformance => {
+      const [first] = runGroups as [RunGroup];
       const run = runOf(deps.pipelines, runId);
       const card =
         first.workspace_id === null ? undefined : deps.cards.forWorkspace(first.workspace_id)[0];
@@ -466,15 +681,15 @@ export function runsPerformance(
         run?.workerAgentId === undefined
           ? undefined
           : sum(
-              rows
-                .filter((row) => row.agent_id === run.workerAgentId)
-                .map((row) => row.duration_ms),
+              runGroups
+                .filter((group) => group.agent_id === run.workerAgentId)
+                .map((group) => group.duration_ms),
             );
       return {
         runId,
         ...(first.workspace_id === null ? {} : { workspaceId: first.workspace_id }),
         ...(first.project_id === null ? {} : { projectId: first.project_id }),
-        ...(run === undefined
+        ...(run === undefined || wallMs === undefined
           ? {}
           : {
               ...(run.name === undefined ? {} : { name: run.name }),
@@ -482,7 +697,7 @@ export function runsPerformance(
               state: run.state,
               createdAt: run.createdAt,
               ...(run.endedAt === undefined ? {} : { endedAt: run.endedAt }),
-              wallMs: wallMs as number,
+              wallMs,
               retries: sum(run.turns.map((turn) => (turn.attempts ?? 1) - 1)),
             }),
         ...(card === undefined ? {} : { card: { id: card.id, title: card.title } }),
@@ -496,14 +711,14 @@ export function runsPerformance(
                 fixPasses: outcome.fix_passes,
               },
             }),
-        calls: rows.length,
-        ...totals(rows),
-        models: distinctModels(rows),
-        modelMs: sum(rows.map((row) => row.duration_ms)),
+        calls: sum(runGroups.map((group) => group.calls)),
+        ...totals(runGroups),
+        models: distinctModels(runGroups),
+        modelMs: sum(runGroups.map((group) => group.duration_ms)),
         ...(workerModelMs === undefined || wallMs === undefined
           ? {}
           : { workerModelMs, workerWaitMs: wallMs - workerModelMs }),
-        turns: turnsOf(rows, run),
+        turns: turnsOf(runGroups, run),
       };
     });
   return { runs };
