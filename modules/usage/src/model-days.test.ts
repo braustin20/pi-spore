@@ -164,13 +164,14 @@ function insertCall(over: Partial<Call> & { at: number }) {
   );
 }
 
-const insertRollup = (day: string, calls = 1) =>
+const insertRollup = (day: string, calls = 1, cost: number | null = null) =>
   store().run(
     `INSERT INTO usage_model_days (day, provider, model, role, local, calls, errors, input, cache_read,
-      cache_write, output, reasoning, duration_ms, timed_calls)
-     VALUES (?, 'anthropic', 'sonnet', 'worker', 0, ?, 0, 1, 0, 0, 1, 0, 1, 0)`,
+      cache_write, output, reasoning, duration_ms, timed_calls, cost)
+     VALUES (?, 'anthropic', 'sonnet', 'worker', 0, ?, 0, 1, 0, 0, 1, 0, 1, 0, ?)`,
     day,
     calls,
+    cost,
   );
 
 /** Makes SQLite refuse a delete, so a test can break one step of a prune. */
@@ -395,7 +396,7 @@ describe("model call rollup", () => {
     settingsFile({ usage: { modelCalls: { keepDays: 2 } } });
     await start();
     insertFixture();
-    insertRollup(dateOf(4), 7);
+    insertRollup(dateOf(4), 7, 0.25);
     const raw = rawAt();
     const id = "block_oldest";
     blockDelete(id, "usage_model_calls", `OLD.started_at < ${dayAt(3)}`);
@@ -403,6 +404,8 @@ describe("model call rollup", () => {
     expect(await runPrune()).toEqual([DAY_MS]);
     expect(rawAt()).toEqual(raw);
     expect(days().map((row) => [row.day, row.calls])).toEqual([[dateOf(4), 7]]);
+    // The undone attempt left the dollars the day row held.
+    expect(days()[0]?.cost).toBe(0.25);
     expect(log.error).toHaveBeenCalledWith(
       "Pruning model calls failed",
       expect.objectContaining({ message: expect.stringContaining("blocked") }),
@@ -411,8 +414,8 @@ describe("model call rollup", () => {
     unblock(id);
     await runPrune();
     expect(days().find((row) => row.day === dateOf(4) && row.model === "sonnet")?.calls).toBe(11);
-    // The day row that was there had no cost: the summed cost of the raw rows takes its place.
-    expect(days().find((row) => row.day === dateOf(4) && row.model === "sonnet")?.cost).toBe(0.875);
+    // The retry adds the raw rows' cost to what the day row held, once.
+    expect(days().find((row) => row.day === dateOf(4) && row.model === "sonnet")?.cost).toBe(1.125);
     expect(days().find((row) => row.day === dateOf(3) && row.model === "sonnet")?.calls).toBe(4);
     expect(rawCount()).toBe(2);
   });
