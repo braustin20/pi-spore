@@ -109,6 +109,8 @@ export interface ModelCall {
     cacheRead: number;
     cacheWrite: number;
     reasoning: number;
+    /** Pi's `usage.cost.total`: dollars for this call. Undefined when Pi reported none. */
+    cost?: number;
   };
   stopReason: string;
   errorMessage?: string;

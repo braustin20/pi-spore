@@ -28,6 +28,9 @@
       "path": "../attention"
     },
     {
+      "path": "../kanban"
+    },
+    {
       "path": "../pipelines"
     },
     {

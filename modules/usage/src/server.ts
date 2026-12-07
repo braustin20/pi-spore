@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { basename, join, sep } from "node:path";
 import { AgentsKey } from "@pi-spore/mod-agents/server";
 import { HomeItemsKey } from "@pi-spore/mod-attention/server";
+import { CardsKey } from "@pi-spore/mod-kanban/server";
 import { PipelinesKey } from "@pi-spore/mod-pipelines/server";
 import { ProjectsKey } from "@pi-spore/mod-projects/server";
 import { WorkspacesKey } from "@pi-spore/mod-workspaces/server";
@@ -23,8 +24,11 @@ import {
   type CalibrationResponse,
   type CallStatsEvent,
   type HomeNotice,
+  type ModelsPerformanceResponse,
+  type ModelTrendResponse,
   parseJsonBody,
   type RoutingDecisionsResponse,
+  type RunsPerformanceResponse,
   type TokenUseResponse,
   type TokenUseRow,
   type UsagePlansResponse,
@@ -38,12 +42,21 @@ import {
   callStats,
   DAY_MS,
   MODEL_CALLS_MIGRATION,
+  MODEL_COST_MIGRATION,
+  MODEL_DAYS_COUNTS_MIGRATION,
   MODEL_DAYS_MIGRATION,
   pruneModelCalls,
   recordModelCalls,
   STATS_COLUMNS,
   type StatsRow,
 } from "./model-calls.js";
+import {
+  modelsPerformance,
+  modelTrend,
+  parseFilter,
+  runsPerformance,
+  splitModel,
+} from "./performance.js";
 import { declareUsageSettings } from "./settings.js";
 import { SessionIndex } from "./tokens.js";
 
@@ -111,6 +124,8 @@ const MIGRATIONS = [
   MODEL_CALLS_MIGRATION,
   MODEL_DAYS_MIGRATION,
   STATE_MIGRATION,
+  MODEL_COST_MIGRATION,
+  MODEL_DAYS_COUNTS_MIGRATION,
 ];
 
 interface OutcomeRow {
@@ -132,7 +147,7 @@ export function createUsageModule(options: UsageModuleOptions = {}): ServerModul
   const fetchFn = options.fetch ?? globalThis.fetch;
   return {
     id: "usage",
-    requires: ["projects", "workspaces", "pipelines", "attention", "agents"],
+    requires: ["projects", "workspaces", "pipelines", "attention", "agents", "kanban"],
     core: false,
     setup(host) {
       const projects = host.use(ProjectsKey);
@@ -140,6 +155,7 @@ export function createUsageModule(options: UsageModuleOptions = {}): ServerModul
       const pipelines = host.use(PipelinesKey);
       const homeItems = host.use(HomeItemsKey);
       const agents = host.use(AgentsKey);
+      const cards = host.use(CardsKey);
       const agentDir =
         options.agentDir ?? process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent");
       const sessions = new SessionIndex(host.home.sessions, join(agentDir, "sessions"));
@@ -218,6 +234,11 @@ export function createUsageModule(options: UsageModuleOptions = {}): ServerModul
         {
           name: "prune",
           run: async () => {
+            // Core resumes a stored job before the start listeners run, so a prune from before this version can be
+            // due at once. It waits for the backfill mark: rows whose cost the refill has not read must not be
+            // summed up and deleted. The backfill starts the prune again when it ends.
+            if (!host.store.get("SELECT 1 FROM usage_state WHERE key = ?", BACKFILL_KEY))
+              return { next: "prune", after: DAY_MS };
             try {
               const resolved = await host.settings.resolve();
               pruneModelCalls(host, {
@@ -472,6 +493,43 @@ export function createUsageModule(options: UsageModuleOptions = {}): ServerModul
           ...calibration(records, outcomes, threshold, heavyThreshold, skipped),
           explore,
         };
+        return c.json(body);
+      });
+
+      host.routes.get("/models", async (c) => {
+        const body: ModelsPerformanceResponse = modelsPerformance(
+          host.store,
+          parseFilter((name) => c.req.query(name)),
+        );
+        return c.json(body);
+      });
+
+      host.routes.get("/models/:model/trend", async (c) => {
+        const ref = splitModel(c.req.param("model"), "bad_model", "The model");
+        const filter = parseFilter((name) => c.req.query(name));
+        const bucket = c.req.query("bucket") ?? "day";
+        if (bucket !== "day" && bucket !== "week") {
+          throw new ApiError(400, "bad_filter", "bucket must be day or week");
+        }
+        const body: ModelTrendResponse = modelTrend(host.store, ref, filter, bucket);
+        return c.json(body);
+      });
+
+      host.routes.get("/runs", async (c) => {
+        const { since, projectId } = parseFilter(
+          (name) => c.req.query(name),
+          ["since", "projectId"],
+        );
+        const model = c.req.query("model");
+        const body: RunsPerformanceResponse = runsPerformance(
+          host.store,
+          { pipelines, cards, now: host.now() },
+          {
+            ...(since === undefined ? {} : { since }),
+            ...(projectId === undefined ? {} : { projectId }),
+            ...(model === undefined ? {} : { model: splitModel(model, "bad_filter", "model") }),
+          },
+        );
         return c.json(body);
       });
 

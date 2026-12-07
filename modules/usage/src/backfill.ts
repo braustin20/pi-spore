@@ -20,13 +20,18 @@ import { count, listDir, type SessionSeen, sessionMessages } from "./tokens.js";
 /** Marks a done backfill, so it never runs again (jobs that ended are pruned, so the job list cannot tell). */
 export const STATE_MIGRATION =
   "CREATE TABLE usage_state (key TEXT PRIMARY KEY, value TEXT NOT NULL)";
-export const BACKFILL_KEY = "model-calls-backfill";
+/** A new key makes a server that ran the first backfill run it once more, to fill the cost column. */
+export const BACKFILL_KEY = "model-calls-backfill-2";
+/** The first backfill's mark: a server that has it gets a pass that only fills costs. */
+const FIRST_BACKFILL_KEY = "model-calls-backfill";
 
 export interface BackfillTotal {
   files: number;
   /** Rows added. */
   rows: number;
-  /** Messages and lines left out: not JSON, no usage or times, or older than the keep window. */
+  /** Rows that had no cost and got one from the session file. */
+  costs: number;
+  /** Messages and lines left out: not JSON, no usage or times, past the keep window, or a pass that adds no row. */
   skipped: number;
   /** The size of `usage_model_calls` and its indexes after the backfill. */
   bytes: number;
@@ -53,12 +58,40 @@ interface SessionCall {
   usage?: { [field: string]: unknown };
 }
 
+/** The dollars a session message reports, null when it has no finite `usage.cost.total`. */
+const costOf = (usage: { [field: string]: unknown }): number | null => {
+  const total = (usage.cost as { total?: unknown } | undefined)?.total;
+  return typeof total === "number" && Number.isFinite(total) ? total : null;
+};
+
+/**
+ * The cost of a message whose row exists already: only a row with no cost gets one, and no other column moves.
+ * Nothing happens when the message reports no price, or no row of it is still without one.
+ */
+const fillCost = (
+  host: ServerHost,
+  sessionFile: string,
+  startedAt: number,
+  cost: number | null,
+): number =>
+  cost === null
+    ? 0
+    : host.store.run(
+        `UPDATE usage_model_calls SET cost = ?
+         WHERE session_file = ? AND started_at = ? AND cost IS NULL`,
+        cost,
+        sessionFile,
+        startedAt,
+      ).changes;
+
 /**
  * Fills `usage_model_calls` from every assistant message in `<sessions>/<workspace id>/*.jsonl`, with
- * `backfilled = 1` and no first token or speeds. Messages that have a row already, live or backfilled, are left as
- * they are, so it is safe to run again. Messages before the raw keep window are skipped: the prune rolled up those
- * days already. One transaction per file. Settings and routing decisions are read once, runs once per workspace.
- * It writes no marker and logs nothing: the job does both once its run is committed.
+ * `backfilled = 1` and no first token or speeds. A message whose row exists already keeps every other column, and a
+ * row with no cost yet gets one from the file, so it is safe to run again. A server that finished the first backfill
+ * gets a pass that adds no row at all: usage that retention deleted stays deleted, and a day summed up under a
+ * shorter keep window does not come back. A message past the raw keep window gets no row of its own for the same
+ * reason. One transaction per file. Settings and routing decisions are read
+ * once, runs once per workspace. It writes no marker and logs nothing: the job does both once its run is committed.
  */
 export async function backfillModelCalls(
   host: ServerHost,
@@ -70,7 +103,9 @@ export async function backfillModelCalls(
   // Only for its check: it refuses a FIFO, which the read would wait on forever.
   await routingSize(host.home.root);
   const { records } = await readRecords(host.home.root, Number.POSITIVE_INFINITY);
-  const total = { files: 0, rows: 0, skipped: 0 };
+  const updateOnly =
+    host.store.get("SELECT 1 FROM usage_state WHERE key = ?", FIRST_BACKFILL_KEY) !== undefined;
+  const total = { files: 0, rows: 0, costs: 0, skipped: 0 };
   for (const workspaceId of await listDir(host.home.sessions)) {
     const dir = join(host.home.sessions, workspaceId);
     // Not through a link: it could lead to Pi's plain sessions, or to a file read under another name already.
@@ -95,6 +130,7 @@ export async function backfillModelCalls(
       const agent = agents.get(path);
       const seen: SessionSeen = { skippedLines: 0 };
       const calls: CallValues[] = [];
+      const past: { at: number; cost: number }[] = [];
       for (const { entry, message: raw } of sessionMessages(text, seen)) {
         const message = raw as SessionCall;
         if (message.role !== "assistant") continue;
@@ -109,15 +145,22 @@ export async function backfillModelCalls(
           typeof usage !== "object" ||
           usage === null ||
           Array.isArray(usage) ||
-          typeof message.stopReason !== "string" ||
-          startedAt < cutoff
+          typeof message.stopReason !== "string"
         ) {
           total.skipped++;
+          continue;
+        }
+        // Past the keep window, or a pass that adds no row: no row of its own, and a row that survived takes its cost.
+        if (updateOnly || startedAt < cutoff) {
+          total.skipped++;
+          const cost = costOf(usage);
+          if (cost !== null) past.push({ at: startedAt, cost });
           continue;
         }
         // Pi writes the entry when the message ends.
         const written =
           typeof entry.timestamp === "string" ? Date.parse(entry.timestamp) : Number.NaN;
+        const cost = costOf(usage);
         calls.push({
           workspaceId,
           sessionFile: path,
@@ -140,6 +183,7 @@ export async function backfillModelCalls(
             cacheRead: count(usage.cacheRead),
             cacheWrite: count(usage.cacheWrite),
             reasoning: count(usage.reasoning),
+            ...(cost === null ? {} : { cost }),
           },
           stopReason: message.stopReason,
           ...(typeof message.errorMessage === "string"
@@ -153,9 +197,21 @@ export async function backfillModelCalls(
         });
       }
       total.skipped += seen.skippedLines;
-      total.rows += host.store.transaction(
-        () => calls.filter((call) => insertCall(host, call)).length,
-      );
+      const filled = host.store.transaction(() => {
+        let rows = 0;
+        let costs = 0;
+        for (const call of calls) {
+          if (insertCall(host, call)) {
+            rows++;
+            continue;
+          }
+          costs += fillCost(host, path, call.startedAt, call.usage.cost ?? null);
+        }
+        for (const message of past) costs += fillCost(host, path, message.at, message.cost);
+        return { rows, costs };
+      });
+      total.rows += filled.rows;
+      total.costs += filled.costs;
     }
   }
   const bytes =

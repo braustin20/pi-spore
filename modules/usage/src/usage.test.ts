@@ -28,6 +28,7 @@ import {
   UsagePlansResponse,
 } from "@pi-spore/shared";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { fakeKanban } from "./fake-kanban.js";
 import { fakePipelines } from "./fake-pipelines.js";
 import { formatAge, formatTokens, formatUntil, roleLabel, sumByRole } from "./format.js";
 import { createUsageModule, warningsFor } from "./server.js";
@@ -65,6 +66,7 @@ beforeEach(async () => {
   server = await createTestServer(
     [
       fakePipelines().module,
+      fakeKanban().module,
       projectsModule,
       vcsGitModule,
       vcsFolderModule,

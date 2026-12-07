@@ -12,6 +12,7 @@ import { createTestServer, type TestServer } from "@pi-spore/server-core/testing
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { backfillModelCalls } from "./backfill.js";
 import { fakeAttention } from "./fake-attention.js";
+import { fakeKanban } from "./fake-kanban.js";
 import { fakePipelines } from "./fake-pipelines.js";
 import { DAY_MS } from "./model-calls.js";
 import { createUsageModule } from "./server.js";
@@ -134,6 +135,7 @@ async function start(options: StartOptions = {}) {
   server = await createTestServer(
     [
       pipelines.module,
+      fakeKanban().module,
       projectsModule,
       vcsGitModule,
       vcsFolderModule,
@@ -275,6 +277,10 @@ const days = () =>
   store().all<{ day: string; calls: number }>(
     "SELECT day, calls FROM usage_model_days ORDER BY day",
   );
+const dayCosts = () =>
+  store().all<{ day: string; cost: number | null }>(
+    "SELECT day, cost FROM usage_model_days ORDER BY day",
+  );
 
 /** Sends a model call as the agents module does at a message's end, so the live path writes its row. */
 const liveCall = (sessionFile: string, startedAt: number) =>
@@ -409,6 +415,7 @@ describe("model call backfill", () => {
       decode_tps: null,
       local: 0,
       backfilled: 1,
+      cost: null,
     };
     expect(rows()).toEqual([
       {
@@ -461,6 +468,7 @@ describe("model call backfill", () => {
         chat_kind: "worker",
         project_id: projectId,
         rung: 2,
+        cost: 0.01,
       },
       {
         ...common,
@@ -468,6 +476,7 @@ describe("model call backfill", () => {
         workspace_id: workspaceId,
         session_file: join(home, "sessions", workspaceId, "fork.jsonl"),
         project_id: projectId,
+        cost: 0.01,
         provider: "anthropic",
         model: "sonnet",
         thinking_level: null,
@@ -508,7 +517,7 @@ describe("model call backfill", () => {
     session("ws-a", "one.jsonl", [header(), assistant({ at: T }), assistant({ at: T + 1000 })]);
     await start();
     expect(rows()).toHaveLength(2);
-    expect(marker()).toEqual([{ key: "model-calls-backfill" }]);
+    expect(marker()).toEqual([{ key: "model-calls-backfill-2" }]);
     expect(await runAgain()).toMatchObject({ files: 1, rows: 0 });
 
     stop();
@@ -552,6 +561,76 @@ describe("model call backfill", () => {
     });
     // A backfill after it leaves the live row alone.
     expect(await runAgain()).toMatchObject({ rows: 0 });
+  });
+
+  it("fills a null cost on rows that exist already, and nothing on a second run", async () => {
+    session("ws-a", "one.jsonl", [
+      header(),
+      assistant({ at: T, durationMs: 1500 }),
+      assistant({ at: T + 1000, durationMs: 1500 }),
+    ]);
+    await start();
+    expect(rows()).toHaveLength(2);
+    // Rows as they stand on a server that had no cost column, one of them with a price of its own.
+    store().run("UPDATE usage_model_calls SET cost = NULL WHERE started_at = ?", T);
+    store().run("UPDATE usage_model_calls SET cost = 0.5 WHERE started_at = ?", T + 1000);
+    const before = rows();
+
+    expect(await runAgain()).toMatchObject({ files: 1, rows: 0, costs: 1 });
+    expect(rows()).toEqual(
+      before.map((row) => ({ ...row, cost: row.started_at === T ? 0.01 : 0.5 })),
+    );
+
+    const filled = rows();
+    expect(await runAgain()).toMatchObject({ files: 1, rows: 0, costs: 0 });
+    expect(rows()).toEqual(filled);
+  });
+
+  it("adds no row on the pass that follows the first backfill, even with nothing left of those calls", async () => {
+    await start();
+    // A server that finished the first backfill, and a session file whose calls retention has since dropped: no raw
+    // row and no day row are left of them, so the pass adds none.
+    store().run("UPDATE usage_state SET key = 'model-calls-backfill'");
+    session("ws-a", "old.jsonl", [header(T - 60_000), assistant({ at: T, durationMs: 1500 })]);
+
+    expect(await runAgain()).toMatchObject({ files: 1, rows: 0, costs: 0 });
+    expect(rows()).toEqual([]);
+  });
+
+  it("refills an expired row's cost before an upgrade's due prune sums its day up", async () => {
+    settingsFile({ usage: { modelCalls: { keepDays: 2 } } });
+    const longAgo = TODAY - 3 * DAY_MS + 3600_000;
+    const path = join(home, "sessions", "ws-a", "old.jsonl");
+    session("ws-a", "old.jsonl", [
+      header(longAgo - 60_000),
+      assistant({
+        at: longAgo,
+        durationMs: 1500,
+        usage: { input: 10, output: 5, cacheRead: 100, cacheWrite: 2, cost: { total: 0.02 } },
+      }),
+    ]);
+    await start();
+    // The row of that message as a server before the cost column wrote it, and its mark as that server left it.
+    liveCall(path, longAgo);
+    await waitFor(() => rows().length === 1, "the live row");
+    store().run("UPDATE usage_state SET key = 'model-calls-backfill'");
+    // Its day came round while the server was off, so the stored prune job is due at the next start.
+    store().run(
+      "UPDATE core_jobs SET run_at = ? WHERE kind = 'usage.model-calls-prune'",
+      START - DAY_MS,
+    );
+
+    const held = gate();
+    hooks.holdBackfill = held.promise;
+    stop();
+    await start({ firstId: 1000, until: () => hooks.settingsReads === 1 });
+    expect(dayCosts()).toEqual([]);
+    expect(rows().map((row) => row.started_at)).toEqual([longAgo]);
+
+    held.release();
+    await waitFor(() => dayCosts().length > 0, "the day rollup");
+    expect(dayCosts()).toEqual([{ day: iso(longAgo).slice(0, 10), cost: 0.02 }]);
+    expect(rows()).toEqual([]);
   });
 
   it("copies no content, thinking, tool arguments, or user text into a row or a log line", async () => {

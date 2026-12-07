@@ -9,6 +9,7 @@ import { workspacesModule } from "@pi-spore/mod-workspaces/server";
 import { createTestServer, type TestServer } from "@pi-spore/server-core/testing";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { fakeAttention } from "./fake-attention.js";
+import { fakeKanban } from "./fake-kanban.js";
 import { fakePipelines } from "./fake-pipelines.js";
 import { createUsageModule } from "./server.js";
 
@@ -41,6 +42,7 @@ async function startWithLog(days: number): Promise<void> {
   server = await createTestServer(
     [
       fakePipelines().module,
+      fakeKanban().module,
       projectsModule,
       vcsGitModule,
       vcsFolderModule,
@@ -64,6 +66,7 @@ async function startWithOutcomes(days: number): Promise<void> {
   const before = await createTestServer(
     [
       first.module,
+      fakeKanban().module,
       projectsModule,
       vcsGitModule,
       vcsFolderModule,
@@ -86,6 +89,7 @@ async function startWithOutcomes(days: number): Promise<void> {
   server = await createTestServer(
     [
       second.module,
+      fakeKanban().module,
       projectsModule,
       vcsGitModule,
       vcsFolderModule,

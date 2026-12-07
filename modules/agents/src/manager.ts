@@ -199,6 +199,8 @@ const AssistantCall = Type.Object({
     cacheRead: Type.Number(),
     cacheWrite: Type.Number(),
     reasoning: Type.Optional(Type.Number()),
+    // A message with an unusable price is still a call: `priceOf` gives up on the price, never on the call.
+    cost: Type.Optional(Type.Unknown()),
   }),
   durationMs: Type.Optional(Type.Number()),
   thinkingLevel: Type.Optional(Type.String()),
@@ -208,6 +210,12 @@ const AssistantCall = Type.Object({
 /** The chat's model as `provider/id`: the one in memory, else the one stored on its row. */
 const chatModel = (live: Live): string | undefined =>
   live.model ? `${live.model.provider}/${live.model.id}` : (live.record.model ?? undefined);
+
+/** Pi's dollars for a call, from `usage.cost.total`. Null when the message reports no usable price. */
+const priceOf = (cost: unknown): number | null => {
+  const total = (cost as { total?: unknown } | null | undefined)?.total;
+  return typeof total === "number" && Number.isFinite(total) ? total : null;
+};
 
 const isAssistant = (message: unknown): boolean =>
   (message as { role?: unknown } | undefined)?.role === "assistant";
@@ -1263,6 +1271,7 @@ export class AgentManager {
     const { record } = live;
     const requestedModel = chatModel(live);
     const { usage } = checked;
+    const cost = priceOf(usage.cost);
     this.options.onModelCall({
       agentId: record.id,
       workspaceId: record.workspaceId,
@@ -1285,6 +1294,7 @@ export class AgentManager {
         cacheRead: usage.cacheRead,
         cacheWrite: usage.cacheWrite,
         reasoning: usage.reasoning ?? 0,
+        ...(cost === null ? {} : { cost }),
       },
       stopReason: checked.stopReason,
       ...(checked.errorMessage === undefined ? {} : { errorMessage: checked.errorMessage }),

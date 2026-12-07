@@ -10,6 +10,7 @@ import type { JobTimer } from "@pi-spore/module-api";
 import { createTestServer, type TestServer } from "@pi-spore/server-core/testing";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fakeAttention } from "./fake-attention.js";
+import { fakeKanban } from "./fake-kanban.js";
 import { fakePipelines } from "./fake-pipelines.js";
 import { DAY_MS } from "./model-calls.js";
 import { createUsageModule } from "./server.js";
@@ -58,6 +59,7 @@ async function start(options: StartOptions = {}) {
   server = await createTestServer(
     [
       fakePipelines().module,
+      fakeKanban().module,
       projectsModule,
       vcsGitModule,
       vcsFolderModule,
@@ -113,6 +115,7 @@ interface Call {
   prefill: number | null;
   decode: number | null;
   stop: string;
+  cost: number | null;
 }
 
 let nextId = 0;
@@ -132,13 +135,15 @@ function insertCall(over: Partial<Call> & { at: number }) {
     prefill: null,
     decode: null,
     stop: "stop",
+    cost: null,
     ...over,
   };
   nextId += 1;
   store().run(
     `INSERT INTO usage_model_calls (id, session_file, role, provider, model, started_at, first_token_at, ended_at,
-      duration_ms, input, cache_read, cache_write, output, reasoning, prefill_tps, decode_tps, stop_reason, local)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      duration_ms, input, cache_read, cache_write, output, reasoning, prefill_tps, decode_tps, stop_reason, local,
+      cost)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     `call-${nextId}`,
     `session-${nextId}`,
     call.role,
@@ -157,16 +162,18 @@ function insertCall(over: Partial<Call> & { at: number }) {
     call.decode,
     call.stop,
     call.local,
+    call.cost,
   );
 }
 
-const insertRollup = (day: string, calls = 1) =>
+const insertRollup = (day: string, calls = 1, cost: number | null = null) =>
   store().run(
     `INSERT INTO usage_model_days (day, provider, model, role, local, calls, errors, input, cache_read,
-      cache_write, output, reasoning, duration_ms, timed_calls)
-     VALUES (?, 'anthropic', 'sonnet', 'worker', 0, ?, 0, 1, 0, 0, 1, 0, 1, 0)`,
+      cache_write, output, reasoning, duration_ms, timed_calls, cost)
+     VALUES (?, 'anthropic', 'sonnet', 'worker', 0, ?, 0, 1, 0, 0, 1, 0, 1, 0, ?)`,
     day,
     calls,
+    cost,
   );
 
 /** Makes SQLite refuse a delete, so a test can break one step of a prune. */
@@ -199,13 +206,14 @@ const NOON = 12 * 3600_000;
  */
 function insertFixture() {
   for (const n of [3, 4]) {
-    // sonnet / worker / cloud: four calls, one error, one without first token.
+    // sonnet / worker / cloud: four calls, one error, one without first token, one without a cost.
     insertCall({
       at: dayAt(n, NOON),
       decode: 40,
       prefill: 1000,
       firstTokenMs: 300,
       input: 100,
+      cost: 0.25,
     });
     insertCall({
       at: dayAt(n, NOON + 1000),
@@ -213,6 +221,7 @@ function insertFixture() {
       prefill: 3000,
       firstTokenMs: 100,
       stop: "error",
+      cost: 0.5,
     });
     insertCall({
       at: dayAt(n, NOON + 2000),
@@ -221,7 +230,13 @@ function insertFixture() {
       firstTokenMs: 200,
       durationMs: 500,
     });
-    insertCall({ at: dayAt(n, NOON + 3000), decode: null, prefill: null, firstTokenMs: null });
+    insertCall({
+      at: dayAt(n, NOON + 3000),
+      decode: null,
+      prefill: null,
+      firstTokenMs: null,
+      cost: 0.125,
+    });
     // qwen / no role / local: one call.
     insertCall({
       at: dayAt(n, NOON + 4000),
@@ -233,6 +248,7 @@ function insertFixture() {
       prefill: 500,
       firstTokenMs: 50,
       reasoning: 7,
+      cost: 0.5,
     });
   }
   // Inside the window: stay.
@@ -281,6 +297,9 @@ describe("model call rollup", () => {
       reasoning: 0,
       duration_ms: 3500,
       timed_calls: 3,
+      cost: 0.875,
+      aborted: 0,
+      priced_calls: 3,
       decode_p50: 30,
       decode_p90: 40,
       prefill_p50: 2000,
@@ -298,6 +317,9 @@ describe("model call rollup", () => {
       reasoning: 7,
       duration_ms: 1000,
       timed_calls: 1,
+      cost: 0.5,
+      aborted: 0,
+      priced_calls: 1,
       decode_p50: 70,
       decode_p90: 70,
       prefill_p50: 500,
@@ -320,6 +342,9 @@ describe("model call rollup", () => {
       reasoning: 0,
       duration_ms: 1000,
       timed_calls: 1,
+      cost: null,
+      aborted: 0,
+      priced_calls: 0,
       decode_p50: null,
       decode_p90: null,
       prefill_p50: null,
@@ -351,7 +376,7 @@ describe("model call rollup", () => {
       one(dateOf(3), { model: "haiku" }),
       one(dateOf(3), { role: "reviewer" }),
       cloud(3),
-      one(dateOf(3), { local: 1 }),
+      one(dateOf(3), { local: 1, priced_calls: 1 }),
       one(dateOf(3), { provider: "edge" }),
       qwen(3),
       one(dateOf(3), { provider: "openai" }),
@@ -361,6 +386,20 @@ describe("model call rollup", () => {
     await runPrune();
     expect(days()).toEqual(rollups);
     expect(rawAt()).toEqual([dayAt(2), dayAt(2, NOON), dayAt(0, NOON)]);
+  });
+
+  it("counts aborted and priced calls in a day row", async () => {
+    settingsFile({ usage: { modelCalls: { keepDays: 2 } } });
+    await start();
+    insertCall({ at: dayAt(3, NOON), stop: "aborted", cost: 0.5 });
+    insertCall({ at: dayAt(3, NOON + 1000), stop: "error" });
+    insertCall({ at: dayAt(3, NOON + 2000), local: 1 });
+    await runPrune();
+
+    expect(days().map((row) => [row.day, row.local, row.aborted, row.priced_calls])).toEqual([
+      [dateOf(3), 0, 1, 1],
+      [dateOf(3), 1, 0, 1],
+    ]);
   });
 
   it("keeps every raw row at keepDays 0, and deletes rollup rows older than modelDays.keepDays", async () => {
@@ -379,7 +418,7 @@ describe("model call rollup", () => {
     settingsFile({ usage: { modelCalls: { keepDays: 2 } } });
     await start();
     insertFixture();
-    insertRollup(dateOf(4), 7);
+    insertRollup(dateOf(4), 7, 0.25);
     const raw = rawAt();
     const id = "block_oldest";
     blockDelete(id, "usage_model_calls", `OLD.started_at < ${dayAt(3)}`);
@@ -387,6 +426,8 @@ describe("model call rollup", () => {
     expect(await runPrune()).toEqual([DAY_MS]);
     expect(rawAt()).toEqual(raw);
     expect(days().map((row) => [row.day, row.calls])).toEqual([[dateOf(4), 7]]);
+    // The undone attempt left the dollars the day row held.
+    expect(days()[0]?.cost).toBe(0.25);
     expect(log.error).toHaveBeenCalledWith(
       "Pruning model calls failed",
       expect.objectContaining({ message: expect.stringContaining("blocked") }),
@@ -395,6 +436,8 @@ describe("model call rollup", () => {
     unblock(id);
     await runPrune();
     expect(days().find((row) => row.day === dateOf(4) && row.model === "sonnet")?.calls).toBe(11);
+    // The retry adds the raw rows' cost to what the day row held, once.
+    expect(days().find((row) => row.day === dateOf(4) && row.model === "sonnet")?.cost).toBe(1.125);
     expect(days().find((row) => row.day === dateOf(3) && row.model === "sonnet")?.calls).toBe(4);
     expect(rawCount()).toBe(2);
   });

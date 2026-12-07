@@ -7,6 +7,7 @@ import { createTestServer, type TestServer } from "@pi-spore/server-core/testing
 import { CalibrationResponse, parse } from "@pi-spore/shared";
 import { afterEach, describe, expect, it } from "vitest";
 import { fakeAttention } from "./fake-attention.js";
+import { fakeKanban } from "./fake-kanban.js";
 import { fakePipelines } from "./fake-pipelines.js";
 import { createUsageModule } from "./server.js";
 
@@ -17,6 +18,7 @@ async function start(): Promise<TestServer> {
   server = await createTestServer(
     [
       fakePipelines().module,
+      fakeKanban().module,
       fakeAttention,
       projectsModule,
       workspacesModule,
