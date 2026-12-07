@@ -135,12 +135,19 @@ const sessionFile = (agentId: string) =>
   )?.session_file;
 
 describe("onModelCall", () => {
-  it("reports a streamed reply with its times, tokens, answering model, and agent", async () => {
+  it("reports a streamed reply with its times, tokens, cost, answering model, and agent", async () => {
     const callFile = join(scratch, "call.json");
     await setup({ FAKE_PI_CALL: callFile });
     const { agentId, workspaceId, folder } = await makeAgent();
     const T = START + 50_000;
-    const usage = { input: 1200, output: 300, cacheRead: 800, cacheWrite: 100, reasoning: 40 };
+    const usage = {
+      input: 1200,
+      output: 300,
+      cacheRead: 800,
+      cacheWrite: 100,
+      reasoning: 40,
+      cost: { input: 0.001, output: 0.002, cacheRead: 0, cacheWrite: 0, total: 0.0042 },
+    };
     writeFileSync(
       callFile,
       JSON.stringify({
@@ -176,7 +183,14 @@ describe("onModelCall", () => {
       startedAt: T,
       firstTokenAt: call?.firstTokenAt,
       endedAt: T + 5000.25,
-      usage,
+      usage: {
+        input: 1200,
+        output: 300,
+        cacheRead: 800,
+        cacheWrite: 100,
+        reasoning: 40,
+        cost: 0.0042,
+      },
       stopReason: "stop",
     });
   });

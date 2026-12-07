@@ -199,6 +199,8 @@ const AssistantCall = Type.Object({
     cacheRead: Type.Number(),
     cacheWrite: Type.Number(),
     reasoning: Type.Optional(Type.Number()),
+    // Pi's price for the call; only `total` is read.
+    cost: Type.Optional(Type.Object({ total: Type.Optional(Type.Number()) })),
   }),
   durationMs: Type.Optional(Type.Number()),
   thinkingLevel: Type.Optional(Type.String()),
@@ -1263,6 +1265,7 @@ export class AgentManager {
     const { record } = live;
     const requestedModel = chatModel(live);
     const { usage } = checked;
+    const cost = usage.cost?.total;
     this.options.onModelCall({
       agentId: record.id,
       workspaceId: record.workspaceId,
@@ -1285,6 +1288,7 @@ export class AgentManager {
         cacheRead: usage.cacheRead,
         cacheWrite: usage.cacheWrite,
         reasoning: usage.reasoning ?? 0,
+        ...(cost === undefined || !Number.isFinite(cost) ? {} : { cost }),
       },
       stopReason: checked.stopReason,
       ...(checked.errorMessage === undefined ? {} : { errorMessage: checked.errorMessage }),
