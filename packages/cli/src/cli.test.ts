@@ -1952,6 +1952,158 @@ describe("pi-spore usage calibration", () => {
   });
 });
 
+describe("pi-spore usage models, runs, and compare", () => {
+  const summary = (p50: number | null, p90: number | null, n: number) => ({ p50, p90, n });
+  const performance = (name: string, over: Record<string, unknown> = {}) => ({
+    provider: "local",
+    model: name,
+    local: true,
+    calls: 92,
+    backfilledCalls: 0,
+    timedCalls: 90,
+    decodeTps: summary(41.2, 55.9, 90),
+    prefillTps: summary(800, 1200, 90),
+    firstTokenMs: summary(1234, 2500, 90),
+    tokens: { input: 100, cacheRead: 300, cacheWrite: 0, output: 5000, reasoning: 0 },
+    cacheShare: 0.75,
+    stopReasons: { stop: 92 },
+    failures: 2,
+    cost: 0,
+    pricedCalls: 92,
+    mix: { roles: { reviewer: 12, worker: 80 }, stages: { review: 40, work: 52 } },
+    ...over,
+  });
+  const big = performance("qwen");
+  const small = performance("gemma", {
+    calls: 4,
+    backfilledCalls: 3,
+    decodeTps: summary(30, 31, 3),
+    cost: 1.5,
+    mix: { roles: { worker: 4 }, stages: { work: 4 } },
+  });
+  const models = {
+    models: [big, small],
+    minSample: 20,
+    oldestRawAt: Date.UTC(2026, 0, 5),
+    table: { rows: 96, bytes: 1 },
+  };
+  const answer = (key: string) =>
+    key === "GET /api/projects"
+      ? Response.json({ projects: [project] })
+      : Response.json(key.startsWith("GET /api/usage/runs") ? runsBody : models);
+  const startedAt = new Date(2026, 0, 5, 9, 30).getTime();
+  const runsBody = {
+    runs: [
+      {
+        runId: "R1",
+        name: "big-feature",
+        state: "passed",
+        createdAt: startedAt,
+        wallMs: 750_000,
+        workerModelMs: 480_000,
+        workerWaitMs: 270_000,
+        outcome: { state: "done", verdict: "approve", reviewRounds: 2, fixPasses: 1 },
+        card: { id: "C1", title: "Add stats" },
+        calls: 14,
+        tokens: big.tokens,
+        cacheShare: null,
+        cost: 0.256,
+        pricedCalls: 14,
+        models: ["local/qwen"],
+        modelMs: 500_000,
+        turns: [],
+      },
+      {
+        runId: "R2",
+        calls: 1,
+        tokens: big.tokens,
+        cacheShare: null,
+        cost: 0,
+        pricedCalls: 1,
+        models: [],
+        modelMs: 10,
+        turns: [],
+      },
+    ],
+  };
+
+  it("usage models sends the default window and project, and marks small samples", async () => {
+    const { deps, out, sent } = fakeDeps(answer);
+    expect(await run(["usage", "models", "--project", "game", "--role", "worker"], deps)).toBe(0);
+    const url = new URL(sent.at(-1)?.url ?? "");
+    expect(url.pathname).toBe("/api/usage/models");
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      since: String(NOW - 30 * 86_400_000),
+      projectId: "P1",
+      role: "worker",
+    });
+    expect(out).toEqual([
+      "model        calls  decode tok/s  prefill tok/s    first token s   cache  failed  cost",
+      "local/qwen   92     41/56 (n=90)  800/1200 (n=90)  1.2/2.5 (n=90)  75%    2       $0.00",
+      "  roles worker 80, reviewer 12; stages work 52, review 40",
+      "local/gemma  4      30/31 (n=3)*  800/1200 (n=90)  1.2/2.5 (n=90)  75%    2       $1.50",
+      "  roles worker 4; stages work 4  backfilled 3",
+      "* fewer than 20 samples",
+      "Raw rows since 2026-01-05",
+    ]);
+  });
+
+  it("usage compare prints both columns, or both models with --json, and names a missing model", async () => {
+    const { deps, out } = fakeDeps(answer);
+    expect(
+      await run(["usage", "compare", "local/qwen", "local/gemma", "--since", "all"], deps),
+    ).toBe(0);
+    expect(out).toEqual([
+      "                 local/qwen   local/gemma",
+      "calls            92           4",
+      "timed calls      90           90",
+      "decode p50       41 (n=90)    30 (n=3)*",
+      "decode p90       56 (n=90)    31 (n=3)*",
+      "prefill p50      800 (n=90)   800 (n=90)",
+      "prefill p90      1200 (n=90)  1200 (n=90)",
+      "first token p50  1.2 (n=90)   1.2 (n=90)",
+      "first token p90  2.5 (n=90)   2.5 (n=90)",
+      "cache share      75%          75%",
+      "failures         2            2",
+      "output tokens    5000         5000",
+      "cost             $0.00        $1.50",
+      "local/qwen",
+      "  roles worker 80, reviewer 12; stages work 52, review 40",
+      "local/gemma",
+      "  roles worker 4; stages work 4  backfilled 3",
+    ]);
+    out.length = 0;
+    expect(await run(["usage", "compare", "local/qwen", "local/gemma", "--json"], deps)).toBe(0);
+    expect(JSON.parse(out.join("\n"))).toEqual({ models: [big, small], minSample: 20 });
+    const failing = fakeDeps(answer);
+    expect(await run(["usage", "compare", "local/qwen", "x/y"], failing.deps)).toBe(1);
+    expect(failing.err.at(-1)).toContain("No calls of x/y in this range");
+  });
+
+  it("usage runs sends the model and prints the body unchanged with --json", async () => {
+    const { deps, out, sent } = fakeDeps(answer);
+    expect(
+      await run(["usage", "runs", "--model", "local/qwen", "--since", "all", "--json"], deps),
+    ).toBe(0);
+    expect(sent.at(-1)?.url).toBe("http://127.0.0.1:7420/api/usage/runs?model=local%2Fqwen");
+    expect(JSON.parse(out.join("\n"))).toEqual(runsBody);
+    out.length = 0;
+    expect(await run(["usage", "runs"], deps)).toBe(0);
+    expect(out).toEqual([
+      "started           run          state   wall min  worker min/wait  calls  cost   verdict/rounds  card",
+      "2026-01-05 09:30  big-feature  passed  12.5      8.0/4.5          14     $0.26  approve/2       Add stats",
+      "-                 R2           -       -         -/-              1      $0.00  -",
+    ]);
+  });
+
+  it("exits 2 on a bad --since", async () => {
+    const { deps, sent } = fakeDeps(answer);
+    expect(await run(["usage", "models", "--since", "30x"], deps)).toBe(2);
+    expect(await run(["usage", "runs", "--since", "0d"], deps)).toBe(2);
+    expect(sent).toEqual([]);
+  });
+});
+
 describe("pi-spore inbox", () => {
   const place = {
     workspace: { id: "W1", name: "Fix UI", projectName: "Game", state: "active" },

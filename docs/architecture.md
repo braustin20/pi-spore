@@ -3048,6 +3048,11 @@ row and is tried again on the next sweep. Each kind of data deleted gets one log
 - Run routes for spore-bridge are in section 9.
 - Usage routes under `/api/usage/`: `plans`, `tokens`, `routing`, `calibration`, `models`, `models/:model/trend`, and
   `runs` (all `GET`), and `PATCH router` (section 11a).
+- CLI for usage: `pi-spore usage calibration`, `usage models`, `usage runs`, and `usage compare <provider/model>
+  <provider/model>`. The last three print the model performance routes as tables; `--json` prints the response body
+  (`compare --json`: `{ models: [a, b], minSample }`). Options: `--since <n>d|all` (default `30d`), `--project`,
+  `--role`, `--place`, `--stage` (`runs` takes `--model` instead of the last three). A speed shows its sample size, and
+  `*` when the sample is under `minSample`.
 - CLI for jobs: `pi-spore jobs [--all]` (id, kind, state, step, error), `pi-spore jobs retry <id>`, `pi-spore jobs
   cancel <id>`.
 - `GET /api/health` returns status, version, uptime, and enabled modules. Store status is added with the store.

@@ -28,6 +28,8 @@ import {
   Job,
   JobList,
   JobState,
+  type ModelPerformance,
+  ModelsPerformanceResponse,
   PipelineList,
   type PipelineRun,
   PipelineRunList,
@@ -42,8 +44,10 @@ import {
   RunList,
   type RunningItem,
   Run as RunSchema,
+  RunsPerformanceResponse,
   type SettingEntry,
   SettingsView,
+  type SpeedSummary,
   StartCardResponse,
   type StepReport,
   type Workspace,
@@ -167,6 +171,14 @@ Commands:
                                            Nothing is deleted
   usage calibration                        Routing calibration (ADR 0144): how Jev's answers spread, how
                                            local runs turned out, and a suggested bar. Never changes it
+  usage models [--since <n>d|all] [--project <project>] [--role <r>] [--place local|cloud] [--stage <s>]
+                                           Per model: calls, decode and prefill speed, first token,
+                                           cache share, failures, cost. --since defaults to 30d
+  usage runs [--since <n>d|all] [--project <project>] [--model <provider/model>]
+                                           Per run: time, worker model time and wait, calls, cost, verdict
+  usage compare <provider/model> <provider/model> [--since <n>d|all] [--project <project>] [--role <r>]
+                [--place local|cloud] [--stage <s>]
+                                           Two models side by side
   pr status <workspace>                    Show the workspace's PR, its checks, and the watch
   pr open <workspace> [--title <t>] [--body <b>] [--base <branch>] [--draft]
                                            Push the branch and open a PR on GitHub (outward-facing)
@@ -1455,8 +1467,220 @@ const share = (count: number, total: number) =>
 
 const TOO_LITTLE = "  too little data";
 
+const DAY_MS = 86_400_000;
+const DEFAULT_SINCE = "30d";
+
+/** Builds the query of a performance route: `since` from `--since`, and `projectId` from `--project`. */
+async function performanceQuery(
+  api: Api,
+  deps: CliDeps,
+  options: Record<string, string>,
+  names: readonly string[],
+): Promise<URLSearchParams> {
+  const query = new URLSearchParams();
+  const since = options.since ?? DEFAULT_SINCE;
+  if (since !== "all") {
+    const days = /^\d+d$/.test(since) ? Number.parseInt(since, 10) : 0;
+    if (days < 1)
+      throw usageError(`--since takes <n>d with n of 1 or more, or all, got "${since}"`);
+    query.set("since", String(deps.now() - days * DAY_MS));
+  }
+  if (options.project) query.set("projectId", (await api.project(options.project)).id);
+  for (const name of names) if (options[name]) query.set(name, options[name]);
+  return query;
+}
+
+const dollars = (value: number) => `$${value.toFixed(2)}`;
+const percent = (fraction: number | null) =>
+  fraction === null ? "-" : `${Math.round(fraction * 100)}%`;
+const minutes = (ms: number | undefined) => (ms === undefined ? "-" : (ms / 60_000).toFixed(1));
+const seconds = (ms: number | null) => (ms === null ? "-" : (ms / 1000).toFixed(1));
+const rounded = (value: number | null) => (value === null ? "-" : String(Math.round(value)));
+
+/** Values joined by "/", then the sample size; a sample under `minSample` ends with "*". */
+const speed = (values: (number | null)[], n: number, minSample: number, format = rounded) =>
+  `${values.map(format).join("/")} (n=${n})${n < minSample ? "*" : ""}`;
+
+const speedsOf = (model: ModelPerformance) =>
+  [
+    { label: "decode", summary: model.decodeTps, format: rounded },
+    { label: "prefill", summary: model.prefillTps, format: rounded },
+    {
+      label: "first token",
+      summary: model.firstTokenMs,
+      format: (ms: number | null) => seconds(ms),
+    },
+  ] satisfies { label: string; summary: SpeedSummary; format: (value: number | null) => string }[];
+
+/** Left-aligned columns; the last one is not padded. */
+function table(rows: string[][]): string[] {
+  const widths = rows[0]?.map((_, column) =>
+    Math.max(...rows.map((row) => row[column]?.length ?? 0)),
+  );
+  return rows.map((row) =>
+    row
+      .map((cell, column) =>
+        column === row.length - 1 ? cell : cell.padEnd((widths?.[column] ?? 0) + 2),
+      )
+      .join("")
+      .trimEnd(),
+  );
+}
+
+const ranked = (counts: Record<string, number>) =>
+  Object.entries(counts)
+    .sort(([a, x], [b, y]) => y - x || a.localeCompare(b))
+    .map(([name, count]) => `${name} ${count}`)
+    .join(", ");
+
+function mixLine(model: ModelPerformance): string {
+  const parts = [`roles ${ranked(model.mix.roles)}; stages ${ranked(model.mix.stages)}`];
+  if (model.backfilledCalls > 0) parts.push(`backfilled ${model.backfilledCalls}`);
+  return `  ${parts.join("  ")}`;
+}
+
+const refOf = (model: ModelPerformance) => `${model.provider}/${model.model}`;
+const day = (at: number) => new Date(at).toISOString().slice(0, 10);
+
+function modelLines(models: ModelPerformance[], minSample: number, oldestRawAt: number | null) {
+  const rows = [
+    ["model", "calls", "decode tok/s", "prefill tok/s", "first token s", "cache", "failed", "cost"],
+  ];
+  for (const model of models) {
+    const [decode, prefill, first] = speedsOf(model).map(({ summary, format }) =>
+      speed([summary.p50, summary.p90], summary.n, minSample, format),
+    ) as [string, string, string];
+    rows.push([
+      refOf(model),
+      String(model.calls),
+      decode,
+      prefill,
+      first,
+      percent(model.cacheShare),
+      String(model.failures),
+      dollars(model.cost),
+    ]);
+  }
+  const lines = table(rows);
+  const out = [lines[0] as string];
+  models.forEach((model, index) => {
+    out.push(lines[index + 1] as string, mixLine(model));
+  });
+  const small = models.some((model) =>
+    speedsOf(model).some(({ summary }) => summary.n < minSample),
+  );
+  if (small) out.push(`* fewer than ${minSample} samples`);
+  if (oldestRawAt !== null) out.push(`Raw rows since ${day(oldestRawAt)}`);
+  return out;
+}
+
+const MODEL_FILTERS = ["role", "place", "stage"] as const;
+
+async function usageModels(api: Api, deps: CliDeps, args: string[], json: boolean) {
+  const { positional, options } = parseArgs(args, ["since", "project", ...MODEL_FILTERS]);
+  if (positional.length > 0) throw usageError("usage models takes no positional arguments");
+  const query = await performanceQuery(api, deps, options, MODEL_FILTERS);
+  const body = await api.call("GET", `usage/models?${query}`, ModelsPerformanceResponse);
+  if (json) return deps.out(JSON.stringify(body));
+  if (body.models.length === 0) return deps.out("No calls in this range.");
+  for (const line of modelLines(body.models, body.minSample, body.oldestRawAt)) deps.out(line);
+}
+
+async function usageCompare(api: Api, deps: CliDeps, args: string[], json: boolean) {
+  const { positional, options } = parseArgs(args, ["since", "project", ...MODEL_FILTERS]);
+  if (positional.length !== 2) throw usageError("usage compare takes two models");
+  const query = await performanceQuery(api, deps, options, MODEL_FILTERS);
+  const { models, minSample } = await api.call(
+    "GET",
+    `usage/models?${query}`,
+    ModelsPerformanceResponse,
+  );
+  const pair = positional.map((ref) => {
+    const found = models.find((model) => refOf(model) === ref);
+    if (!found) throw new CliError(`No calls of ${ref} in this range`, 1);
+    return found;
+  }) as [ModelPerformance, ModelPerformance];
+  if (json) return deps.out(JSON.stringify({ models: pair, minSample }));
+  const [a, b] = pair;
+  const both = (cell: (model: ModelPerformance) => string, label: string) => [
+    label,
+    cell(a),
+    cell(b),
+  ];
+  const speedRows = speedsOf(a).flatMap(({ label }, index) =>
+    (["p50", "p90"] as const).map((percentile) =>
+      both((model) => {
+        const { summary, format } = speedsOf(model)[index] as ReturnType<typeof speedsOf>[number];
+        return speed([summary[percentile]], summary.n, minSample, format);
+      }, `${label} ${percentile}`),
+    ),
+  );
+  const rows = [
+    ["", refOf(a), refOf(b)],
+    both((model) => String(model.calls), "calls"),
+    both((model) => String(model.timedCalls), "timed calls"),
+    ...speedRows,
+    both((model) => percent(model.cacheShare), "cache share"),
+    both((model) => String(model.failures), "failures"),
+    both((model) => String(model.tokens.output), "output tokens"),
+    both((model) => dollars(model.cost), "cost"),
+  ];
+  for (const line of table(rows)) deps.out(line);
+  for (const model of pair) {
+    deps.out(refOf(model));
+    deps.out(mixLine(model));
+  }
+}
+
+const localMinute = (at: number | undefined) => {
+  if (at === undefined) return "-";
+  const date = new Date(at);
+  const two = (value: number) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())} ${two(date.getHours())}:${two(date.getMinutes())}`;
+};
+
+async function usageRuns(api: Api, deps: CliDeps, args: string[], json: boolean) {
+  const { positional, options } = parseArgs(args, ["since", "project", "model"]);
+  if (positional.length > 0) throw usageError("usage runs takes no positional arguments");
+  const query = await performanceQuery(api, deps, options, ["model"]);
+  const body = await api.call("GET", `usage/runs?${query}`, RunsPerformanceResponse);
+  if (json) return deps.out(JSON.stringify(body));
+  if (body.runs.length === 0) return deps.out("No runs in this range.");
+  const rows = [
+    [
+      "started",
+      "run",
+      "state",
+      "wall min",
+      "worker min/wait",
+      "calls",
+      "cost",
+      "verdict/rounds",
+      "card",
+    ],
+  ];
+  for (const run of body.runs) {
+    rows.push([
+      localMinute(run.createdAt),
+      run.name ?? run.runId,
+      run.state ?? "-",
+      minutes(run.wallMs),
+      `${minutes(run.workerModelMs)}/${minutes(run.workerWaitMs)}`,
+      String(run.calls),
+      dollars(run.cost),
+      run.outcome ? `${run.outcome.verdict ?? "-"}/${run.outcome.reviewRounds}` : "-",
+      run.card?.title ?? "",
+    ]);
+  }
+  for (const line of table(rows)) deps.out(line);
+}
+
 async function usageCommand(api: Api, deps: CliDeps, args: string[], json: boolean): Promise<void> {
-  if (args.length !== 1 || args[0] !== "calibration")
+  const [sub, ...rest] = args;
+  if (sub === "models") return usageModels(api, deps, rest, json);
+  if (sub === "runs") return usageRuns(api, deps, rest, json);
+  if (sub === "compare") return usageCompare(api, deps, rest, json);
+  if (args.length !== 1 || sub !== "calibration")
     throw usageError(`Unknown command: usage ${args.join(" ")}`);
   const report = await api.call("GET", "usage/calibration", CalibrationResponse);
   if (json) return deps.out(JSON.stringify(report));
