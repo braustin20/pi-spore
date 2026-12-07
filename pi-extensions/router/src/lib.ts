@@ -23,6 +23,7 @@ export {
 export {
   COLD_PREFILL_MIN_TOKENS,
   RouterStats,
+  readRouterStats,
   routerStatsFile,
   STATS_WINDOW_MS,
 } from "./stats.js";
