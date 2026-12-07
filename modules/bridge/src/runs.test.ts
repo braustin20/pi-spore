@@ -3364,7 +3364,7 @@ describe("revising a lane (ADR 0158)", () => {
     });
 
     it("fails the lane on a red gate after the cut, with no fix turn, so it cannot merge", async () => {
-      const { coordinator, lane, newRun, untilLane } = await passedLane(
+      const { coordinator, lane, newRun, untilLane, pipelineRuns } = await passedLane(
         "cut-red",
         {
           worker: [DONE, { summary: "Cut", responses: [{ finding: 1, status: "fixed" }] }],
@@ -3375,9 +3375,11 @@ describe("revising a lane (ADR 0158)", () => {
       const gatesBefore = counterLines().length;
 
       await runs.cutLane(coordinator, { laneId: lane.id, cuts: ["a.txt: drop the comment"] });
-      const cut = await newRun();
+      const started = await newRun();
       await untilLane("failed");
+      const cut = (await pipelineRuns()).find((entry) => entry.id === started.id) as PipelineRun;
 
+      expect(cut.state).toBe("failed");
       expect(counterLines().slice(gatesBefore)).toEqual(["check", "test"]);
       expect(cut.turns.map((turn) => turn.kind)).toEqual(["task"]);
       await expect(runs.mergeLane(coordinator, { laneId: lane.id })).rejects.toMatchObject({
