@@ -31,7 +31,7 @@ import {
   UsageRouterRequest,
   type UsageWarning,
 } from "@pi-spore/shared";
-import { BACKFILL_KEY, backfillModelCalls, fillCostsOfChat, STATE_MIGRATION } from "./backfill.js";
+import { BACKFILL_KEY, backfillModelCalls, STATE_MIGRATION } from "./backfill.js";
 import { calibration, type Outcome } from "./calibration.js";
 import { fetchCodexUsage, readCodexLogin } from "./codex.js";
 import {
@@ -179,12 +179,6 @@ export function createUsageModule(options: UsageModuleOptions = {}): ServerModul
         host.store.run("DELETE FROM usage_outcomes WHERE ended_at < ?", cutoff);
         const count = await pruneRecords(host.home.root, cutoff);
         if (count > 0) host.log.info("Retention deleted routing decisions", { count });
-      });
-
-      // Retention deletes a chat's session file, the only record of the price of rows written before the cost
-      // column, and it can do so on the first start after an upgrade. Price what it can while the file is there.
-      agents.beforeDeleteChat(async (agentId) => {
-        await fillCostsOfChat(host, agentId);
       });
 
       /** The last poll failure, shown on `/plans`; undefined once a poll answers. */

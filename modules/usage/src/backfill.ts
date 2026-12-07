@@ -85,43 +85,6 @@ const fillCost = (
       ).changes;
 
 /**
- * The cost of a chat's rows that have none, read from the session files named on them. Retention deletes a chat's
- * session file, so a caller runs this while the file is still on disk. It returns the rows it priced.
- */
-export async function fillCostsOfChat(host: ServerHost, agentId: string): Promise<number> {
-  const files = host.store
-    .all<{ session_file: string }>(
-      `SELECT DISTINCT session_file FROM usage_model_calls
-       WHERE agent_id = ? AND cost IS NULL AND session_file IS NOT NULL`,
-      agentId,
-    )
-    .map((row) => row.session_file);
-  let costs = 0;
-  for (const file of files) {
-    // The chat may never have had a file, and retention can be the one taking it away.
-    const text = await readFile(file, "utf8").catch(vanished);
-    if (text === undefined) continue;
-    const seen: SessionSeen = { skippedLines: 0 };
-    for (const { message: raw } of sessionMessages(text, seen)) {
-      const message = raw as SessionCall;
-      const startedAt = message.timestamp;
-      if (
-        message.role !== "assistant" ||
-        typeof startedAt !== "number" ||
-        !Number.isInteger(startedAt) ||
-        typeof message.usage !== "object" ||
-        message.usage === null ||
-        Array.isArray(message.usage)
-      ) {
-        continue;
-      }
-      costs += fillCost(host, file, startedAt, costOf(message.usage));
-    }
-  }
-  return costs;
-}
-
-/**
  * Fills `usage_model_calls` from every assistant message in `<sessions>/<workspace id>/*.jsonl`, with
  * `backfilled = 1` and no first token or speeds. A message whose row exists already keeps every other column, and a
  * row with no cost yet gets one from the file, so it is safe to run again. A server that finished the first backfill
