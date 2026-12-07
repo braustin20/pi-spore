@@ -312,6 +312,28 @@ describe("GET /api/usage/calibration", () => {
         enough: true,
       });
       expect(body.buckets.bounded[8]).toMatchObject({ answers: 25, localOutcomes: 20, passed: 20 });
+
+      writeFileSync(
+        join((server as TestServer).paths.root, "settings.json"),
+        JSON.stringify({
+          router: {
+            localTargets: [
+              {
+                model: other,
+                thinking: "high",
+                contextWindow: 131072,
+                budget: 0.5,
+                concurrency: 1,
+                healthUrl: "http://127.0.0.1:8080/health",
+              },
+            ],
+          },
+        }),
+      );
+      const switched = await report();
+      expect(switched).toMatchObject({ model: other, decisions: 25, outcomes: 5 });
+      expect(switched.suggestedBar).toBeUndefined();
+      expect(switched.bars[0]).toMatchObject({ localOutcomes: 5, passed: 0, enough: false });
     });
 
     it("lists one row per local model with its passes and mean rounds and fix passes", async () => {

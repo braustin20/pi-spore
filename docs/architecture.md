@@ -1408,8 +1408,9 @@ See [ADR 0022](decisions/0022-usage-tracking.md).
     target in the settings (ADR 0213); with no local target they count none. The report names that `model`, and
     `localModels` has one row per local model with outcomes (outcomes, passed, mean review rounds and fix passes from
     `usage_outcomes`), most outcomes first. The router does not read them.
-  - `PATCH /api/usage/router` with `{ threshold?: number, explore?: 0 }`: sets `router.threshold` or removes
-    `router.explore` in `settings.json` (ADR 0144). Every other key stays. The router's own parser checks the new
+  - `PATCH /api/usage/router` with `{ threshold?: number, model?: string, explore?: 0 }`: sets `router.threshold` or
+    removes `router.explore` in `settings.json` (ADR 0144). With `model` (the Usage page sends the report's), a first
+    local target that is another model answers 409 `target_changed` and changes nothing. Every other key stays. The router's own parser checks the new
     file before the write; a bad file answers 422 `bad_settings` and is not changed. The write goes to a temp file,
     then a rename, so the router never reads half a file. A missing file counts as `{}`.
   - Wrong router settings answer 422 `bad_settings`.

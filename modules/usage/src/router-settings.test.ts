@@ -120,6 +120,19 @@ describe("PATCH /api/usage/router", () => {
     expect(readSettings(s)).toEqual({ router: { threshold: 0.4 } });
   });
 
+  it("applies a bar for the first local target, and refuses it for another model", async () => {
+    const s = await start();
+    const target = "strata/qwen3.8-flash-next-unsloth-ud-iq2_xs";
+    const ok = await s.request("PATCH", "/api/usage/router", { threshold: 0.4, model: target });
+    expect(ok.status).toBe(200);
+    const stale = await s.request("PATCH", "/api/usage/router", {
+      threshold: 0.2,
+      model: "strata/other",
+    });
+    expect(stale.status).toBe(409);
+    expect(readSettings(s)).toEqual({ router: { threshold: 0.4 } });
+  });
+
   it("rejects explore other than 0 with 400", async () => {
     const s = await start();
     const response = await s.request("PATCH", "/api/usage/router", { explore: 0.2 });

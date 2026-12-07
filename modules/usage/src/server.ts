@@ -600,6 +600,13 @@ export function createUsageModule(options: UsageModuleOptions = {}): ServerModul
         } catch (error) {
           throw bad((error as Error).message);
         }
+        if (request.model !== undefined && resolved.localTargets[0]?.model !== request.model) {
+          throw new ApiError(
+            409,
+            "target_changed",
+            `The first local target is no longer ${request.model}. Refresh the report.`,
+          );
+        }
         await mkdir(host.home.root, { recursive: true });
         const temp = `${path}.${process.pid}.tmp`;
         await writeFile(temp, `${JSON.stringify(next, null, 2)}\n`);

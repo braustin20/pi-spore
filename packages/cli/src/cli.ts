@@ -1699,14 +1699,18 @@ async function usageCommand(api: Api, deps: CliDeps, args: string[], json: boole
   }
   if (report.model) deps.out(`Pass shares count ${report.model}`);
   if (report.localModels.length > 0) {
-    deps.out(
-      `${"local model".padEnd(48)}${"outcomes".padEnd(10)}${"passed".padEnd(8)}${"rounds".padEnd(8)}fix passes`,
-    );
-    for (const row of report.localModels) {
-      deps.out(
-        `${row.model.padEnd(48)}${String(row.outcomes).padEnd(10)}${String(row.passed).padEnd(8)}${row.reviewRounds.toFixed(1).padEnd(8)}${row.fixPasses.toFixed(1)}`,
-      );
-    }
+    const rows = report.localModels.map((row) => [
+      row.model,
+      String(row.outcomes),
+      String(row.passed),
+      row.reviewRounds.toFixed(1),
+      row.fixPasses.toFixed(1),
+    ]);
+    for (const line of table([
+      ["local model", "outcomes", "passed", "rounds", "fix passes"],
+      ...rows,
+    ]))
+      deps.out(line);
   }
   for (const [question, buckets] of Object.entries(report.buckets)) {
     deps.out(question);

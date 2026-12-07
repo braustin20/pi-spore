@@ -1874,6 +1874,7 @@ describe("pi-spore run", () => {
 });
 
 describe("pi-spore usage calibration", () => {
+  const LONG_MODEL = `strata/${"q".repeat(44)}`;
   const emptyBuckets = Array.from({ length: 10 }, (_, index) => ({
     from: index / 10,
     to: (index + 1) / 10,
@@ -1907,9 +1908,9 @@ describe("pi-spore usage calibration", () => {
       { rung: 1, place: "local", decisions: 30, outcomes: 30, passed: 23 },
       { rung: 1, place: "claude", decisions: 4, outcomes: 3, passed: 3 },
     ],
-    model: "strata/q4",
+    model: LONG_MODEL,
     localModels: [
-      { model: "strata/q4", outcomes: 26, passed: 21, reviewRounds: 2.04, fixPasses: 0.5 },
+      { model: LONG_MODEL, outcomes: 26, passed: 21, reviewRounds: 2.04, fixPasses: 0.5 },
       { model: "strata/iq2", outcomes: 4, passed: 2, reviewRounds: 3, fixPasses: 1 },
     ],
     skipped: 0,
@@ -1932,9 +1933,9 @@ describe("pi-spore usage calibration", () => {
       "1    claude      4          3/3 (100%)  too little data",
     ]);
     expect(out.slice(8, 12)).toEqual([
-      "Pass shares count strata/q4",
-      expect.stringMatching(/^local model {37}outcomes {2}passed {2}rounds {2}fix passes$/),
-      expect.stringMatching(/^strata\/q4 +26 +21 +2\.0 +0\.5$/),
+      `Pass shares count ${LONG_MODEL}`,
+      expect.stringMatching(/^local model +outcomes +passed +rounds +fix passes$/),
+      expect.stringMatching(/^strata\/q{44} {2}26 +21 +2\.0 +0\.5$/),
       expect.stringMatching(/^strata\/iq2 +4 +2 +3\.0 +1\.0$/),
     ]);
     expect(out[12]).toBe("bounded");

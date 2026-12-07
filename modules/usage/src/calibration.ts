@@ -94,7 +94,9 @@ export function calibration(
   for (const entry of allLocal) {
     const name = entry.decision.record.model;
     if (name === undefined) continue;
-    perModel.set(name, [...(perModel.get(name) ?? []), entry]);
+    const group = perModel.get(name);
+    if (group) group.push(entry);
+    else perModel.set(name, [entry]);
   }
   const mean = (entries: typeof allLocal, pick: (outcome: Outcome) => number) =>
     entries.reduce((sum, entry) => sum + pick(entry.outcome), 0) / entries.length;

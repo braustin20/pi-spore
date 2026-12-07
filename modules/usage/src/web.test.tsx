@@ -105,6 +105,7 @@ describe("calibration buttons", () => {
     const { sent, pageButton, dialogButton } = await renderPage({
       suggestedBar: 0.4,
       threshold: 0.7,
+      model: "strata/q4",
     });
     await act(async () => pageButton("Apply suggested bar")?.click());
     expect(document.querySelector("[role=alertdialog]")?.textContent).toContain(
@@ -112,7 +113,9 @@ describe("calibration buttons", () => {
     );
     expect(sent).toEqual([]);
     await act(async () => dialogButton("Apply")?.click());
-    expect(sent).toEqual([{ method: "PATCH", path: "usage/router", body: { threshold: 0.4 } }]);
+    expect(sent).toEqual([
+      { method: "PATCH", path: "usage/router", body: { threshold: 0.4, model: "strata/q4" } },
+    ]);
   });
 
   it("offers Turn off explore before any decisions exist", async () => {
