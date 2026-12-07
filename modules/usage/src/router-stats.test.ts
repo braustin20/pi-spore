@@ -7,7 +7,6 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { MODEL_CALLS_MIGRATION } from "./model-calls.js";
 import { writeRouterStats } from "./router-stats.js";
 
-/** A Wednesday noon, UTC. */
 const START = Date.UTC(2026, 5, 17, 12, 0, 0);
 const DAY = 86_400_000;
 const LOCAL = { provider: "unraid", model: "qwen-flash" };

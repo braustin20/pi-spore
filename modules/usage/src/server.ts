@@ -228,7 +228,6 @@ export function createUsageModule(options: UsageModuleOptions = {}): ServerModul
         },
       ]);
 
-      // The router reads this snapshot to tell how long the local target takes on a big prompt.
       host.jobs.define<Record<string, never>, never>(ROUTER_STATS_JOB, [
         {
           name: "write",

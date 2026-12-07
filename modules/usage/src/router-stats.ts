@@ -1,4 +1,4 @@
-import { mkdir, rename, writeFile } from "node:fs/promises";
+import { rename, writeFile } from "node:fs/promises";
 import type { Store } from "@pi-spore/module-api";
 import {
   COLD_PREFILL_MIN_TOKENS,
@@ -45,7 +45,6 @@ export async function writeRouterStats(store: Store, home: string, now: number):
   }
   const stats: RouterStats = { writtenAt: now, models };
   const path = routerStatsFile(home);
-  await mkdir(home, { recursive: true });
   const temp = `${path}.${process.pid}.tmp`;
   await writeFile(temp, `${JSON.stringify(stats, null, 2)}\n`);
   await rename(temp, path);
