@@ -6,6 +6,7 @@ import { projectsModule } from "@pi-spore/mod-projects/server";
 import { vcsFolderModule } from "@pi-spore/mod-vcs-folder/server";
 import { vcsGitModule } from "@pi-spore/mod-vcs-git/server";
 import { workspacesModule } from "@pi-spore/mod-workspaces/server";
+import type { Store } from "@pi-spore/module-api";
 import { createTestServer, type TestServer } from "@pi-spore/server-core/testing";
 import {
   ModelsPerformanceResponse,
@@ -17,6 +18,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { fakeAttention } from "./fake-attention.js";
 import { fakeKanban } from "./fake-kanban.js";
 import { fakePipelines } from "./fake-pipelines.js";
+import { modelsPerformance, modelTrend } from "./performance.js";
 import { createUsageModule } from "./server.js";
 
 /** A Wednesday noon, UTC. */
@@ -299,6 +301,12 @@ describe("GET /api/usage/models/:model/trend", () => {
        VALUES ('2026-06-15', 'anthropic', 'sonnet', 'worker', 0, 4, 1, 100, 100, 0, 50, 0, 4000, 3, 10, 20,
         200, 400, 1)`,
     );
+    // A second Monday row with 1 timed call: the day's percentiles are weighted by timed calls, not averaged.
+    server.store.run(
+      `INSERT INTO usage_model_days (day, provider, model, role, local, calls, errors, input, cache_read,
+        cache_write, output, reasoning, duration_ms, timed_calls, decode_p50, decode_p90)
+       VALUES ('2026-06-15', 'anthropic', 'sonnet', 'reviewer', 0, 1, 0, 0, 0, 0, 0, 0, 1000, 1, 48, 58)`,
+    );
     insertCall(MONDAY + DAY + 1000, { decode: 20, firstTokenMs: 100, cost: 0.25 });
     insertCall(MONDAY + DAY + 2000, { decode: 40, firstTokenMs: 300, cost: 0.25 });
     insertCall(MONDAY + 2 * DAY + 1000, { decode: 30, firstTokenMs: 200 });
@@ -310,7 +318,7 @@ describe("GET /api/usage/models/:model/trend", () => {
     const days = (await trend()).points;
     expect(days.map((p) => [p.start, p.calls, p.approximate])).toEqual([
       [MONDAY - DAY, 5, true],
-      [MONDAY, 4, true],
+      [MONDAY, 5, true],
       [MONDAY + DAY, 2, false],
       [MONDAY + 2 * DAY, 1, false],
     ]);
@@ -323,7 +331,8 @@ describe("GET /api/usage/models/:model/trend", () => {
       output: 50,
       cost: 1,
       cacheShare: 0.5,
-      decodeTps: { p50: 10, p90: 20, n: 3 },
+      // (10 * 3 + 48) / 4 and (20 * 3 + 58) / 4: the plain means would be 29 and 39.
+      decodeTps: { p50: 19.5, p90: 29.5, n: 4 },
       prefillTps: { p50: null, p90: null, n: 0 },
       firstTokenMs: { p50: 200, p90: 400, n: 3 },
     });
@@ -338,21 +347,71 @@ describe("GET /api/usage/models/:model/trend", () => {
 
     const weeks = await trend("?bucket=week");
     expect(weeks.bucket).toBe("week");
-    // The raw days' values (20, 30, 40 and 100, 200, 300) and the rollup day weigh 3 values each.
+    // The raw days' decode values (20, 30, 40) weigh 3, the rollup rows 3 and 1: (30 * 3 + 10 * 3 + 48) / 7.
     expect(weeks.points).toEqual([
       expect.objectContaining({ start: MONDAY - 7 * DAY, calls: 5, approximate: true }),
       expect.objectContaining({
         start: MONDAY,
-        calls: 7,
+        calls: 8,
         approximate: true,
-        decodeTps: { p50: 20, p90: 30, n: 6 },
+        decodeTps: { p50: 24, p90: 34, n: 7 },
         firstTokenMs: { p50: 200, p90: 350, n: 6 },
       }),
     ]);
 
     // The rollup has no project column, so a project filter reads raw rows only.
     expect((await trend("?projectId=p1")).points.map((p) => p.approximate)).toEqual([false, false]);
-    expect((await trend("?role=reviewer")).points).toEqual([]);
+    expect((await trend("?role=reviewer")).points).toEqual([
+      expect.objectContaining({ start: MONDAY, calls: 1, approximate: true }),
+    ]);
+  });
+
+  it("counts a day once when a prune rolls it up between the raw read and the rollup read", async () => {
+    insertCall(MONDAY + DAY + 1000, { cost: 0.25 });
+    insertCall(MONDAY + DAY + 2000, { cost: 0.25 });
+    const prune = () => {
+      const day = [MONDAY + DAY, MONDAY + 2 * DAY];
+      server.store.run(
+        `INSERT INTO usage_model_days (day, provider, model, role, local, calls, errors, input, cache_read,
+          cache_write, output, reasoning, duration_ms, timed_calls, cost)
+         SELECT '2026-06-16', provider, model, role, local, COUNT(*), 0, SUM(input), SUM(cache_read),
+          SUM(cache_write), SUM(output), SUM(reasoning), SUM(duration_ms), COUNT(first_token_at), SUM(cost)
+         FROM usage_model_calls WHERE started_at >= ? AND started_at < ? GROUP BY provider, model, role, local`,
+        ...day,
+      );
+      server.store.run(
+        "DELETE FROM usage_model_calls WHERE started_at >= ? AND started_at < ?",
+        ...day,
+      );
+    };
+    // The prune lands as the rollup is read: the scan has already counted the day's raw rows.
+    const store: Store = {
+      migrate: (id, migrations) => server.store.migrate(id, migrations),
+      run: (sql, ...params) => server.store.run(sql, ...params),
+      get: (sql, ...params) => server.store.get(sql, ...params),
+      transaction: (fn) => server.store.transaction(fn),
+      all: (sql, ...params) => {
+        if (sql.includes("FROM usage_model_days")) prune();
+        return server.store.all(sql, ...params);
+      },
+    };
+
+    const { points } = await modelTrend(
+      store,
+      { provider: "anthropic", model: "sonnet" },
+      {},
+      "day",
+    );
+
+    expect(points.map((p) => [p.start, p.calls, p.cost, p.approximate])).toEqual([
+      [MONDAY + DAY, 2, 0.5, false],
+    ]);
+  });
+
+  it("fails when a start time is too large for the scan to step past", async () => {
+    insertCall(DAY * 2 ** 54);
+
+    await expect(modelsPerformance(server.store, {})).rejects.toThrow("out of range");
   });
 });
 
@@ -530,6 +589,9 @@ describe("GET /api/usage/runs", () => {
     expect(body.runs[1]).not.toHaveProperty("outcome");
 
     expect((await runs("?model=anthropic%2Fopus")).runs.map((r) => r.runId)).toEqual(["run-1"]);
+    // The run's other calls stay in the sums of a run found through one model, and no run has this one.
+    expect((await runs("?model=anthropic%2Fopus")).runs[0]).toMatchObject({ calls: 3, cost: 3.5 });
+    expect((await runs("?model=anthropic%2Fnone")).runs).toEqual([]);
   });
 });
 

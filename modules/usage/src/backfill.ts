@@ -10,6 +10,7 @@ import {
   insertCall,
   isLocal,
   keepCutoff,
+  MAX_DATE,
   projectOf,
   routingSize,
   rungOf,
@@ -36,9 +37,6 @@ export interface BackfillTotal {
   /** The size of `usage_model_calls` and its indexes after the backfill. */
   bytes: number;
 }
-
-/** The largest time a Date holds, in ms. */
-const MAX_DATE = 8.64e15;
 
 const vanished = (error: NodeJS.ErrnoException): undefined => {
   if (error.code === "ENOENT") return undefined;

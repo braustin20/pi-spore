@@ -55,6 +55,9 @@ CREATE INDEX usage_model_calls_agent ON usage_model_calls (agent_id);
 
 const ERROR_LENGTH = 200;
 
+/** The largest time a Date holds, in ms: past it a day has no name, and the day scans cannot step on. */
+export const MAX_DATE = 8.64e15;
+
 /**
  * A call's duration and speeds in tokens per second. Pi's `input` is already the uncached part; cache writes are
  * processed too, so both count toward prefill. A speed is null without a first token or over an empty span.
@@ -337,6 +340,7 @@ export function recordModelCalls(
   };
 
   const store = async (call: ModelCall): Promise<void> => {
+    if (Math.abs(call.startedAt) > MAX_DATE) throw new RangeError("startedAt is out of range");
     const local = await localModel(call.provider, call.model);
     const rung =
       call.requestedModel === "spore/auto"
