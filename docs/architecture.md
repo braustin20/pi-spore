@@ -1317,26 +1317,21 @@ See [ADR 0022](decisions/0022-usage-tracking.md).
     smaller, under each assistant message that ends a run (stop reason not `toolUse`, not the streaming message):
     short model name, decode and prefill speed, first token, tokens in (cached) and out (reasoning), time, cost from
     the message's `usage.cost.total` when above 0, and an `error`, `aborted`, or `length` stop reason.
-  - Backfill: the job `usage.model-calls-backfill` runs once (marker row `model-calls-backfill-2` in
-    `usage_state`). A server that holds only the older mark runs it once more to fill the cost column, and that pass
-    adds no row at all: usage retention has deleted stays deleted, and a day summed up under a shorter keep window
-    does not come back. The first pass writes a row with `backfilled = 1` for each assistant message in
-    `~/.pi-spore/sessions/<workspace>/*.jsonl`: tokens, cost, start, end (`timestamp + durationMs`), no first token
-    or speeds. A message whose row exists already leaves that row alone: only a null cost gets the file's one, so a
-    run never overwrites a cost that is set, and a second run changes nothing. A message past
-    `usage.modelCalls.keepDays` gets no row of its own and counts as skipped, but still gives its cost to a raw row
-    that survived. It skips a fork's copied entries, symlinks, and messages that lack a provider,
-    model, integer timestamp, usage, or stop reason. Settings and `routing.jsonl` are read once a run, `runsOf` once a
-    workspace. It logs files, rows added, costs filled, messages skipped, and the table's bytes.
+  - Backfill: the job `usage.model-calls-backfill` runs once (marker row `model-calls-backfill-2` in `usage_state`)
+    and writes a row with `backfilled = 1` for each assistant message in `~/.pi-spore/sessions/<workspace>/*.jsonl`:
+    tokens, cost, start, end (`timestamp + durationMs`), no first token or speeds. A server with only the older mark
+    runs it once more to fill costs, and that pass adds no row. A message whose row exists then only fills a null
+    cost on it; a message older than `usage.modelCalls.keepDays` gets no row, but gives its cost to a raw row that
+    survived. It skips a fork's copied entries, symlinks, and messages that lack a provider, model, integer
+    timestamp, usage, or stop reason. Settings and `routing.jsonl` are read once a run, `runsOf` once a workspace.
+    It logs files, rows added, costs filled, messages skipped, and the table's bytes.
   - Prune: the job `usage.model-calls-prune` starts after the backfill and runs once a day. Whole UTC days older than
     `usage.modelCalls.keepDays` (default 180, `0` keeps all) are summed into `usage_model_days` (one row per day,
     `provider/model`, role, and local: calls, errors, token sums, duration, cost, and nearest-rank p50 and p90 of
     decode speed, prefill speed, and first-token time) and their raw rows deleted, one day per transaction. A day's
-    cost is null only when none of the rows summed into it had one. The step checks the backfill mark before it
-    touches a row, and does nothing while it is missing: core resumes a stored job before the start listeners run, so
-    a prune saved by an earlier version can be due at once, and it must not sum up rows whose cost the refill has not
-    read. Rollup rows older than `usage.modelDays.keepDays` (default `0`, forever) are deleted.
-    `retention.days` touches neither table.
+    cost is null only when none of the rows summed into it had one. It waits for the backfill mark, so it never sums
+    rows whose cost the refill has not read. Rollup rows older than `usage.modelDays.keepDays` (default `0`, forever)
+    are deleted. `retention.days` touches neither table.
   - `GET /api/usage/plans`: each plan's windows with age and staleness, warnings, the thresholds, and plan files that
     did not read. A warning is a fresh window that is full, a weekly window above `router.pressure.weekly`, or a
     5-hour window at or above `router.pressure.fiveHour` (R18.4).
@@ -2979,9 +2974,7 @@ With `retention.days = N` (N > 0), it deletes data older than N days:
 
 It never deletes active or parked workspaces, git branches, kanban cards, artifacts, the folder of an in-place
 workspace, or anything outside `~/.pi-spore`. Modules take part through `WorkspacesKey.onRetention(cutoff)` and
-`WorkspacesKey.beforeDeleteWorkspace(workspace)`, and attention through `AgentsKey.beforeDeleteChat(agentId)`.
-`beforeDeleteChat` listeners run, and are awaited, while the chat's row and session file are still there, so a module
-can finish with what it holds: the usage module reads a chat's call prices off its session file before it goes. Each
+`WorkspacesKey.beforeDeleteWorkspace(workspace)`, and attention through `AgentsKey.beforeDeleteChat(agentId)`. Each
 deletes its own rows and files. A listener that fails is logged; a workspace or chat whose cleanup failed keeps its
 row and is tried again on the next sweep. Each kind of data deleted gets one log line with a count.
 
