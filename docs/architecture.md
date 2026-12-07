@@ -1317,12 +1317,16 @@ See [ADR 0022](decisions/0022-usage-tracking.md).
     smaller, under each assistant message that ends a run (stop reason not `toolUse`, not the streaming message):
     short model name, decode and prefill speed, first token, tokens in (cached) and out (reasoning), time, cost from
     the message's `usage.cost.total` when above 0, and an `error`, `aborted`, or `length` stop reason.
-  - Backfill: the job `usage.model-calls-backfill` runs once (marker row `model-calls-backfill` in `usage_state`)
-    and writes a row with `backfilled = 1` for each assistant message in `~/.pi-spore/sessions/<workspace>/*.jsonl`:
-    tokens, cost, start, end (`timestamp + durationMs`), no first token or speeds. It skips a fork's copied entries,
+  - Backfill: the job `usage.model-calls-backfill` runs once (marker row `model-calls-backfill-2` in
+    `usage_state`; a server that holds only the older key runs it once more, which is how existing rows got a cost).
+    It writes a row with `backfilled = 1` for each assistant message in
+    `~/.pi-spore/sessions/<workspace>/*.jsonl`: tokens, cost, start, end (`timestamp + durationMs`), no first token
+    or speeds. A message whose row exists already leaves that row alone: only a null cost gets the file's one, so a
+    run never overwrites a cost that is set, and a second run changes nothing.
+    It skips a fork's copied entries,
     symlinks, messages that lack a provider, model, integer timestamp, usage, or stop reason, and messages older
     than `usage.modelCalls.keepDays`. Settings and `routing.jsonl` are read once a run, `runsOf` once a workspace.
-    It logs files, rows added, messages skipped, and the table's bytes.
+    It logs files, rows added, costs filled, messages skipped, and the table's bytes.
   - Prune: the job `usage.model-calls-prune` starts after the backfill and runs once a day. Whole UTC days older than
     `usage.modelCalls.keepDays` (default 180, `0` keeps all) are summed into `usage_model_days` (one row per day,
     `provider/model`, role, and local: calls, errors, token sums, duration, cost, and nearest-rank p50 and p90 of

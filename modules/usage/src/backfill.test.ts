@@ -511,7 +511,7 @@ describe("model call backfill", () => {
     session("ws-a", "one.jsonl", [header(), assistant({ at: T }), assistant({ at: T + 1000 })]);
     await start();
     expect(rows()).toHaveLength(2);
-    expect(marker()).toEqual([{ key: "model-calls-backfill" }]);
+    expect(marker()).toEqual([{ key: "model-calls-backfill-2" }]);
     expect(await runAgain()).toMatchObject({ files: 1, rows: 0 });
 
     stop();
@@ -555,6 +555,30 @@ describe("model call backfill", () => {
     });
     // A backfill after it leaves the live row alone.
     expect(await runAgain()).toMatchObject({ rows: 0 });
+  });
+
+  it("fills a null cost on rows that exist already, and nothing on a second run", async () => {
+    session("ws-a", "one.jsonl", [
+      header(),
+      assistant({ at: T, durationMs: 1500 }),
+      assistant({ at: T + 1000, durationMs: 1500 }),
+    ]);
+    await start();
+    expect(rows()).toHaveLength(2);
+    // One row as it was written before the cost column, one that carries a price of its own.
+    store().run("UPDATE usage_model_calls SET cost = NULL WHERE started_at = ?", T);
+    store().run("UPDATE usage_model_calls SET cost = 0.5 WHERE started_at = ?", T + 1000);
+    const before = rows();
+
+    // The file's own cost is 0.01: it fills the row that had none and leaves the other one.
+    expect(await runAgain()).toMatchObject({ files: 1, rows: 0, costs: 1 });
+    expect(rows()).toEqual(
+      before.map((row) => ({ ...row, cost: row.started_at === T ? 0.01 : 0.5 })),
+    );
+
+    const filled = rows();
+    expect(await runAgain()).toMatchObject({ files: 1, rows: 0, costs: 0 });
+    expect(rows()).toEqual(filled);
   });
 
   it("copies no content, thinking, tool arguments, or user text into a row or a log line", async () => {
