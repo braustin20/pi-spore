@@ -692,8 +692,8 @@ gates = ["check", "test"]
 fail_first = "artifact"
 ```
 
-A built-in `cut` is used the same way when no file has id `cut`. `Pipelines.cut` starts it for `cut_run` (see
-"Cut run" below):
+A built-in `cut` is not in the workspace's list, and a file with id `cut` never replaces it. Only `Pipelines.cut`
+starts it, for `cut_run` (see "Cut run" below):
 
 ```toml
 id = "cut"
@@ -750,9 +750,9 @@ fail_first = "artifact"
 - **Cut run.** `PipelinesKey.cut(runId, cuts, askingAgentId)` sends leftover cuts of a passed run to that run's
   worker agent. The passed run never changes. It refuses, in this order: 404 `run_not_found`; 409 `run_not_passed`;
   409 `run_not_newest` when a later run of the workspace started (by insertion order, checked again in the insert's
-  transaction); 409 `worker_gone` when the run has no worker agent, or retention deleted it, or it was closed; 409
-  `cut_limit` when the run is itself the second cut run in a row (counted along `previous_run_id` while each run has
-  cuts). Each message says to start a new pipeline run with a brief instead. Then it starts the built-in `cut`
+  transaction); 409 `worker_gone` when the run has no worker agent, or retention deleted it, or it was closed (also
+  checked again in that transaction); 409 `cut_limit` when the run is itself the second cut run in a row (counted
+  along `previous_run_id` while each run has cuts). Each message says to start a new pipeline run with a brief instead. Then it starts the built-in `cut`
   pipeline, never a user or project file with that id, with `previousRunId` and `testsFrom` the passed run, its
   `bugFix`, the name `Cuts: <name>` (or `Cuts`), the numbered cuts as the brief, and `cuts` (column `cuts`, JSON; view
   `cuts`, set only on a cut run). `start`'s own refusals still apply. The task turn of a run with cuts gets the cut

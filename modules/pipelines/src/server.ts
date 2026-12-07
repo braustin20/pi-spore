@@ -50,7 +50,7 @@ import {
 import Type, { type Static } from "typebox";
 import { type Pipelines, PipelinesKey, type StartRunRequest } from "./contract.js";
 import { type AddedLines, type DiffRender, NO_DIFF, renderDiff } from "./diff.js";
-import { builtInPipeline, loadPipelines, ROUTE_MODEL } from "./files.js";
+import { cutPipeline, loadPipelines, ROUTE_MODEL } from "./files.js";
 
 export * from "./contract.js";
 
@@ -2833,7 +2833,21 @@ export const pipelinesModule: ServerModule = {
         );
     };
 
-    /** `cutOf` starts a cut run of that passed run: always the built-in `cut`, and only while that run is the newest. */
+    // A user may close the worker while the cut starts, so the insert checks it again.
+    const requireWorker = (run: RunRow) => {
+      const worker = run.worker_agent_id;
+      if (worker === null || (unlessGone(() => agents.isClosed(worker)) ?? true))
+        throw new ApiError(
+          409,
+          "worker_gone",
+          `The worker agent of pipeline run ${run.id} is gone. ${NEW_RUN}`,
+        );
+    };
+
+    /**
+     * `cutOf` starts a cut run of that passed run: always the built-in `cut`, and only while that run is the newest
+     * and its worker is there.
+     */
     const start = async (
       workspaceId: string,
       request: StartRunRequest,
@@ -2849,7 +2863,7 @@ export const pipelinesModule: ServerModule = {
       }
       requireNoActiveRun(workspace.id);
       const entry = cutOf
-        ? builtInPipeline("cut")
+        ? cutPipeline()
         : (await entriesOf(workspace.id)).find((found) => found.id === request.pipeline);
       if (!entry)
         throw new ApiError(404, "pipeline_not_found", `No pipeline "${request.pipeline}"`);
@@ -2913,7 +2927,10 @@ export const pipelinesModule: ServerModule = {
       const askingAgentId = request.askingAgentId ?? (await agents.activeWorker(workspace.id)).id;
       const runId = host.store.transaction(() => {
         requireNoActiveRun(workspace.id);
-        if (cutOf) requireNewest(cutOf);
+        if (cutOf) {
+          requireNewest(cutOf);
+          requireWorker(cutOf);
+        }
         const id = host.newId();
         host.store.run(
           `INSERT INTO pipelines_runs (id, workspace_id, pipeline_id, source, path, hash, stages, brief,
@@ -2959,13 +2976,7 @@ export const pipelinesModule: ServerModule = {
           `Pipeline run ${run.id} is ${run.state}; only a passed run takes cuts. ${NEW_RUN}`,
         );
       requireNewest(run);
-      const worker = run.worker_agent_id;
-      if (worker === null || (unlessGone(() => agents.isClosed(worker)) ?? true))
-        throw new ApiError(
-          409,
-          "worker_gone",
-          `The worker agent of pipeline run ${run.id} is gone. ${NEW_RUN}`,
-        );
+      requireWorker(run);
       let cutRuns = 0;
       let link: RunRow | undefined = run;
       while (link && link.cuts !== null) {
