@@ -1123,7 +1123,8 @@ The `runs` module (not core, requires `projects`, `workspaces`, `agents`, `artif
 
 See [ADR 0009](decisions/0009-model-routing.md), [ADR 0010](decisions/0010-local-model-queue.md),
 [ADR 0023](decisions/0023-model-tiers.md), [ADR 0024](decisions/0024-routing-thresholds.md),
-[ADR 0141](decisions/0141-router-ladders.md), and [ADR 0144](decisions/0144-routing-calibration.md).
+[ADR 0141](decisions/0141-router-ladders.md), [ADR 0144](decisions/0144-routing-calibration.md), and
+[ADR 0213](decisions/0213-router-reads-measured-local-speed.md).
 
 - `pi-extensions/router/` (package `@pi-spore/router`) registers the virtual model `spore/auto` with
   `pi.registerVirtualModel`. pi-spore agents load it with one more `-e` (section 2). Plain `pi` loads it with
@@ -1155,7 +1156,14 @@ See [ADR 0009](decisions/0009-model-routing.md), [ADR 0010](decisions/0010-local
      names the first reset, and no state is stored, so the next message routes again.
   5. Rung 1 goes local when the first local target is in the catalog, the estimate fits its budget (default 50% of
      its context), and the queue is short (below). Otherwise it goes to the plan's rung-1 cloud model.
-  6. Store the choice (rung, plan, model, thinking level) as router state on the session branch. Later requests stay
+  6. First-token check (ADR 0213): the router reads `~/.pi-spore/router-stats.json`. The local target's cold prefill
+     speed is its tokens ÷ its seconds, and the estimate ÷ that speed is the expected first-token time. Over
+     `router.localMaxFirstTokenSeconds` (0 = no limit), the local target is passed over like one over its budget, and
+     the reason says so. Explore never overrides it. The router ignores the measurement, and decides as before, when
+     the file does not exist, is older than 60 minutes, or has fewer than 10 cold calls for the model. A file that
+     does not parse adds the reason `router stats ignored: <error>` and never sends the task to rung 3. The router
+     only reads the file.
+  7. Store the choice (rung, plan, model, thinking level) as router state on the session branch. Later requests stay
      on it, to keep the prompt cache. Requests outside the agent loop (`direct`, such as compaction) go to the model
      that answered last, at its level.
 - Escalation is the only move: on any rung below 3, a context overflow or the second failed request in a row moves
@@ -1165,8 +1173,10 @@ See [ADR 0009](decisions/0009-model-routing.md), [ADR 0010](decisions/0010-local
   `kind: "error"` with the message, and shows a warning.
 - Every decision is appended to `~/.pi-spore/usage/routing.jsonl`: time, kind (`initial`, `escalation`, `error`),
   route (`local`, `cloud`, `wait`; old lines may say `spill`), rung, plan, model, thinking level, reasons, Jev's
-  good-answer probabilities, the estimate and budget, `threshold` and `heavyThreshold`, `explore`, the plan windows it
-  saw, and the session id, file, and folder. Inside pi-spore it also has the agent and workspace ids. The chat shows
+  good-answer probabilities, the estimate and budget, `threshold` and `heavyThreshold`, `explore`, `measured` (the
+  local target's model, the stats time, the calls, `prefillTps`, and `firstTokenSeconds`, or `ignored` with the
+  reason; absent when there is no stats file), the plan windows it saw, and the session id, file, and folder. Inside
+  pi-spore it also has the agent and workspace ids. The chat shows
   each decision as a notice (`spore/auto: rung 2 claude → <model> (high) (...)`), which is live only. A new `info`
   notice replaces earlier `info` notices, so one shows; `warning` and `error` notices stay, up to 5. A notice with
   the same level and text as one shown replaces it at the newest place, so a repeated warning shows once. The model
@@ -1228,6 +1238,7 @@ defaults apply to every key left out. Unknown `router` keys and wrong values are
     "heavyThreshold": 0.7,
     "large": 100000,
     "maxQueued": 1,
+    "localMaxFirstTokenSeconds": 120,
     "explore": 0,
     "pressureThreshold": 0.55,
     "pressure": { "weekly": 0.75, "fiveHour": 1 },
@@ -1249,7 +1260,9 @@ defaults apply to every key left out. Unknown `router` keys and wrong values are
   422 `bad_settings` with the parser's message, which names the key and the file. These keys are read only from
   `settings.json`, never from `config.toml` (R17.3).
 - `threshold` is the rung-1 bar, `heavyThreshold` the rung-3 bar for visual, design, and foundational, `large` the
-  rung-3 token estimate, and `maxQueued` the most sessions that may wait for a busy local target.
+  rung-3 token estimate, `maxQueued` the most sessions that may wait for a busy local target, and
+  `localMaxFirstTokenSeconds` the longest expected wait for the local target's first token (whole seconds, 0 = no
+  limit).
 - `explore` (0 to 1, default 0) is the chance of the explore route above. pi-spore never changes a bar by itself;
   the calibration report (section 11a) only suggests a `threshold`. The user sets it by hand, or with the confirmed
   button on the Usage page. Its outcomes come from pipeline runs: lanes, and
@@ -1390,18 +1403,30 @@ See [ADR 0022](decisions/0022-usage-tracking.md).
     explicit, and straightforward answers reach it and its visual, design, and foundational answers reach
     `heavyThreshold` (ADR 0141). A share under 20 local outcomes has `enough: false`. `suggestedBar` is the lowest bar
     with 20 local outcomes and 90% passed. It is only a suggestion. `rungs` counts decisions, outcomes, and passes per
-    rung and place (`local` or the plan), for every decision with a rung. It also returns `explore`.
+    rung and place (`local` or the plan), for every decision with a rung. It also returns `explore`. The buckets,
+    bars, `outcomes`, and `suggestedBar` count only the local outcomes whose decision names `model`, the first local
+    target in the settings (ADR 0213); with no local target they count none. The report names that `model`, and
+    `localModels` has one row per local model with outcomes (outcomes, passed, mean review rounds and fix passes from
+    `usage_outcomes`), most outcomes first. The router does not read them.
   - `PATCH /api/usage/router` with `{ threshold?: number, explore?: 0 }`: sets `router.threshold` or removes
     `router.explore` in `settings.json` (ADR 0144). Every other key stays. The router's own parser checks the new
     file before the write; a bad file answers 422 `bad_settings` and is not changed. The write goes to a temp file,
     then a rename, so the router never reads half a file. A missing file counts as `{}`.
   - Wrong router settings answer 422 `bad_settings`.
+- Router stats: the job `usage.router-stats` writes `~/.pi-spore/router-stats.json` once at startup and then every 10
+  minutes, so the router can tell how long the local target takes on a big prompt (ADR 0213). Per `provider/model`
+  with `local = 1` it sums the live (`backfilled = 0`) calls of the last 7 days that have a first token after their
+  start and at least 5,000 uncached tokens (input + cache write): their count, their uncached tokens, and their
+  milliseconds to the first token. A local model with no such call is left out, so the router keeps its old rule for
+  it. The write is a temp file and a rename, like the plan files. This module only writes the file and the router only
+  reads it. A failed write logs a warning and the job goes on.
 - The Usage page (`#/usage`, rail icon) shows the plan windows with bars, reset times, age, and a stale chip; the
   warnings at the top; the token table, grouped by workspace or by role and filtered by role; the routing decisions
   with their rung, plan, model, thinking level, and reasons (both tables show 10 rows a page, with Previous and
   Next when there are more; the browser pages the rows it already has, and the "by role" view sums all rows
   before it pages); and the routing calibration (the bars table with "now"
-  and "suggested" chips, the per-rung table, and the buckets). Under the report, "Apply suggested bar" shows when
+  and "suggested" chips, the per-rung table, the local models table, and the buckets; it says which model the pass
+  shares count). Under the report, "Apply suggested bar" shows when
   the suggested bar differs from the bar now, and "Turn off explore" shows when `explore` is above 0. Each opens a
   confirm dialog (ADR 0029) and sends the request only on yes. It loads on open and on Refresh.
 - The page's "Model performance" section (`performance-panel.tsx`) reads only `GET usage/models` and its trend
@@ -1414,7 +1439,7 @@ See [ADR 0022](decisions/0022-usage-tracking.md).
   the headline is the latest bucket's value, `–` when unknown. While a request runs, the panel shows "Loading…",
   never figures read under other filters or before a refresh. The compare table puts two picked models side by
   side; picking the other column's model swaps the columns.
-- CLI: `pi-spore usage calibration [--json]` prints the same report.
+- CLI: `pi-spore usage calibration [--json]` prints the same report, with the model line and the local models table.
 
 ## 11b. Home and questions (attention module)
 
@@ -2977,6 +3002,7 @@ open flags are not touched. The archive button shows on touch screens. Diffs are
 ```text
 ~/.pi-spore/
   settings.json          global settings and disabled modules (projects live in the store)
+  router-stats.json      local cold prefill sums per model: written by the usage module, read by the router (ADR 0213)
   token                  API token (0600)
   data/pi-spore.sqlite   store (+ .lock)
   sessions/<workspace>/  Pi session JSONL files

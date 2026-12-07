@@ -312,6 +312,7 @@ export {
 export {
   CalibrationBar,
   CalibrationBucket,
+  CalibrationModel,
   CalibrationResponse,
   CalibrationRung,
   CallStats,

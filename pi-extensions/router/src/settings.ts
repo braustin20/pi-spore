@@ -198,6 +198,14 @@ const RouterSection = Type.Object(
           "Most sessions that may wait for a busy local target. When that many already wait, the task goes to the cloud. 0 never waits.",
       }),
     ),
+    localMaxFirstTokenSeconds: Type.Optional(
+      Type.Integer({
+        minimum: 0,
+        title: "Local first-token limit",
+        description:
+          "Most seconds the local target may take to read a task before it writes anything, estimated from its measured speed on big prompts. A task that would take longer goes to the cloud. 0 means no limit.",
+      }),
+    ),
     explore: Type.Optional(
       fraction({
         title: "Explore chance",
@@ -296,6 +304,8 @@ export interface RouterSettings {
   large: number;
   /** Most sessions that may wait for a busy local target; more go to the cloud (ADR 0141). */
   maxQueued: number;
+  /** Local first-token time, in whole seconds, above which the cloud takes a rung-1 task. 0 means no limit. */
+  localMaxFirstTokenSeconds: number;
   /** Chance a pipeline worker task goes local when "straightforward" or "visual" is its only blocker (ADR 0144, 0173). */
   explore: number;
   /** The same under usage pressure. The visual question keeps `threshold`. */
@@ -373,6 +383,7 @@ export const DEFAULT_SETTINGS: Readonly<RouterSettings> = {
   heavyThreshold: 0.7,
   large: 100_000,
   maxQueued: 1,
+  localMaxFirstTokenSeconds: 120,
   explore: 0,
   pressureThreshold: 0.55,
   pressure: { weekly: 0.75, fiveHour: 1 },
@@ -430,6 +441,8 @@ export function resolveSettings(file: unknown, path: string): RouterSettings {
     heavyThreshold: router.heavyThreshold ?? DEFAULT_SETTINGS.heavyThreshold,
     large: router.large ?? DEFAULT_SETTINGS.large,
     maxQueued: router.maxQueued ?? DEFAULT_SETTINGS.maxQueued,
+    localMaxFirstTokenSeconds:
+      router.localMaxFirstTokenSeconds ?? DEFAULT_SETTINGS.localMaxFirstTokenSeconds,
     explore: router.explore ?? DEFAULT_SETTINGS.explore,
     pressureThreshold: router.pressureThreshold ?? DEFAULT_SETTINGS.pressureThreshold,
     pressure: { ...DEFAULT_SETTINGS.pressure, ...router.pressure },

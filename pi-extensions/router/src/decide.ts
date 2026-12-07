@@ -12,6 +12,8 @@ export interface DecideInput {
         thinking: ThinkingLevel;
         /** Sessions using the target's slots, and sessions waiting for one (ADR 0141). */
         queue: { busy: boolean; waiting: number };
+        /** The target's measured cold prefill speed and the estimated first-token time of this task. */
+        measured?: { calls: number; prefillTps: number; firstTokenSeconds: number };
       }
     | { missing: string };
   /** Token estimate of the task (brief, named files, conversation). */
@@ -133,6 +135,11 @@ function localBlock({ local, estimate, settings }: DecideInput): string | undefi
   }
   if (local.queue.busy && local.queue.waiting >= settings.maxQueued) {
     return `queue for ${local.model} is ${local.queue.waiting}; router.maxQueued is ${settings.maxQueued}`;
+  }
+  const { measured } = local;
+  const limit = settings.localMaxFirstTokenSeconds;
+  if (measured && limit > 0 && measured.firstTokenSeconds > limit) {
+    return `local first token about ${measured.firstTokenSeconds} s (${estimate} tokens at ${measured.prefillTps} tok/s over ${measured.calls} calls) is over router.localMaxFirstTokenSeconds ${limit}`;
   }
   return undefined;
 }

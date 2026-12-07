@@ -6,6 +6,17 @@ import { usageDir } from "./usage.js";
 
 const Probability = Type.Number({ minimum: 0, maximum: 1 });
 
+/** What the router read from the local speed stats, or why it ignored them. */
+export const Measured = Type.Object({
+  model: Type.String(),
+  statsAt: Type.Optional(Type.Number()),
+  calls: Type.Optional(Type.Number()),
+  prefillTps: Type.Optional(Type.Number()),
+  firstTokenSeconds: Type.Optional(Type.Number()),
+  ignored: Type.Optional(Type.String()),
+});
+export type Measured = Static<typeof Measured>;
+
 /** One routing decision (R4.7), one JSON line in `<home>/usage/routing.jsonl`. */
 export const RoutingRecord = Type.Object({
   at: Type.Number(),
@@ -55,6 +66,8 @@ export const RoutingRecord = Type.Object({
   pressure: Type.Optional(Type.Boolean()),
   /** Set when the task went local only because of the `router.explore` draw (ADR 0144). */
   explore: Type.Optional(Type.Boolean()),
+  /** The local target's measured speed. Absent when there was no stats file. */
+  measured: Type.Optional(Measured),
   /** The plan windows the decision saw, one line each. */
   usage: Type.Optional(Type.Array(Type.String())),
   resetsAt: Type.Optional(Type.Number()),

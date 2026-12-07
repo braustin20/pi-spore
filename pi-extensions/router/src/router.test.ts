@@ -12,6 +12,7 @@ import {
   type RouterState,
 } from "./router.js";
 import { DEFAULT_SETTINGS } from "./settings.js";
+import { routerStatsFile } from "./stats.js";
 import {
   ASTRA,
   DEEPSEEK,
@@ -887,5 +888,76 @@ describe("Router: usage tap", () => {
     expect(JSON.parse(readFileSync(join(home, "usage", "claude.json"), "utf8")).source).toBe(
       "anthropic-ratelimit-unified headers",
     );
+  });
+});
+
+describe("Router: measured local speed", () => {
+  const writeStats = (calls: number, writtenAt = NOW - 60_000) =>
+    writeFileSync(
+      routerStatsFile(home),
+      JSON.stringify({
+        writtenAt,
+        models: { [STRATA]: { coldPrefill: { calls, tokens: 100_000, ms: 100_000 } } },
+      }),
+    );
+  // About 50,000 tokens: 50 s at 1,000 tok/s, under the budget.
+  const bigPrompt = { systemPrompt: "s".repeat(200_000) };
+
+  it("decides as without stats, and records why, when the snapshot has too few calls", async () => {
+    writeSettings({ localMaxFirstTokenSeconds: 30 });
+    const without = await harness().router.route(
+      userRequest(BRIEF),
+      fakeContext(cwd, bigPrompt).ctx,
+    );
+    const base = (await readRecords(home, 1)).records[0];
+    expect(base?.measured).toBeUndefined();
+
+    rmSync(join(home, "usage"), { recursive: true });
+    writeStats(8);
+    const route = await harness().router.route(userRequest(BRIEF), fakeContext(cwd, bigPrompt).ctx);
+    const record = (await readRecords(home, 1)).records[0];
+
+    expect(ref(route)).toBe(ref(without));
+    expect(route.state?.route).toBe("local");
+    expect(record?.reasons).toEqual(base?.reasons);
+    expect(record?.measured).toEqual({
+      model: STRATA,
+      statsAt: NOW - 60_000,
+      ignored: "8 cold calls, fewer than 10",
+    });
+  });
+
+  it("sends a big rung-1 task to Haiku when the local first token is over the limit", async () => {
+    writeSettings({ localMaxFirstTokenSeconds: 30 });
+    writeStats(42);
+    const { router } = harness();
+    const route = await router.route(userRequest(BRIEF), fakeContext(cwd, bigPrompt).ctx);
+    const record = (await readRecords(home, 1)).records[0];
+
+    expect(ref(route)).toBe(HAIKU);
+    expect(record?.measured).toEqual({
+      model: STRATA,
+      statsAt: NOW - 60_000,
+      calls: 42,
+      prefillTps: 1000,
+      firstTokenSeconds: Math.round((record?.estimate as number) / 1000),
+    });
+    expect(record?.reasons).toContainEqual(
+      expect.stringMatching(
+        /^local first token about \d+ s \(\d+ tokens at 1000 tok\/s over 42 calls\) is over router.localMaxFirstTokenSeconds 30$/,
+      ),
+    );
+  });
+
+  it("adds a reason and still routes local when the stats file is broken", async () => {
+    writeFileSync(routerStatsFile(home), "{ nope");
+    const { router } = harness();
+    const route = await router.route(userRequest(BRIEF), fakeContext(cwd).ctx);
+    const record = (await readRecords(home, 1)).records[0];
+
+    expect(ref(route)).toBe(STRATA);
+    const message = `${routerStatsFile(home)} is not valid JSON`;
+    expect(record?.reasons).toContain(`router stats ignored: ${message}`);
+    expect(record?.measured).toEqual({ model: STRATA, ignored: message });
   });
 });
