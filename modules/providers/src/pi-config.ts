@@ -85,23 +85,6 @@ export function errnoOf(error: unknown): string {
 export const sha256Of = (bytes: Buffer | null): string | null =>
   bytes === null ? null : createHash("sha256").update(bytes).digest("hex");
 
-/**
- * The file's text, refused when pi-spore and Pi would not read the same JSON out of it. Pi strips `//` comments to
- * the next line feed and knows no block comment; jsonc-parser ends a line comment at a lone carriage return and skips
- * a block comment. Either in the file can hide a key from one reader and leave it live for the other, and a decode
- * that had to replace bytes would write those replacements back.
- */
-function textOf(file: ConfigFile): string {
-  const bytes = file.bytes ?? Buffer.alloc(0);
-  const text = bytes.toString("utf8");
-  const bad = (said: string) =>
-    new ApiError(422, "provider_config_invalid", `${file.path} ${said}: fix it and propose again`);
-  if (!Buffer.from(text, "utf8").equals(bytes)) throw bad("is not valid UTF-8");
-  if (/\r(?!\n)/.test(text)) throw bad("has a line that ends with a lone carriage return");
-  if (text.includes("/*")) throw bad('has a "/*" comment, which Pi reads as JSON');
-  return text;
-}
-
 /** The root object of a config file, or 422 naming the file. The message never quotes the file. */
 function rootOf(file: ConfigFile, text: string): Node {
   const errors: ParseError[] = [];
@@ -119,23 +102,6 @@ function rootOf(file: ConfigFile, text: string): Node {
 const childOf = (node: Node | undefined, key: string): Node | undefined =>
   node?.children?.find((property) => property.children?.[0]?.value === key)?.children?.[1];
 
-/**
- * The value of `key` in an object node, refusing a file that names it twice: the edit jsonc-parser makes lands on the
- * first and Pi's own `JSON.parse` keeps the last, so a repeated key would have pi-spore check one value and change
- * another.
- */
-function once(node: Node | undefined, key: string, named: string): Node | undefined {
-  const found = (node?.children ?? []).filter((property) => property.children?.[0]?.value === key);
-  if (found.length > 1) {
-    throw new ApiError(
-      422,
-      "provider_config_invalid",
-      `${named} has the "${key}" key twice: fix it and propose again`,
-    );
-  }
-  return found[0]?.children?.[1];
-}
-
 /** One entry of a provider's `models` list. */
 type PiModel = PiProviderEntry["models"][number];
 
@@ -150,13 +116,13 @@ const notAddable = (file: ConfigFile, provider: string): ApiError =>
 /**
  * Whether `providers.<id>` is already in the file, which decides whether a proposal adds a provider or a model to it.
  * A file that has the name can only gain a model, so an entry nothing can be appended to, a `baseUrl` or `api` other
- * than the manifest's, a model id the entry already has, and a repeated key on any of that path are each refused. A
- * `providers` value that is not an object is refused too. Every message names the field it conflicts on and never
- * quotes the file, so nothing read out of it, such as a key, comes back.
+ * than the manifest's, and a model id the entry already has are each refused. A `providers` value that is not an
+ * object is refused too. Every message names the field it conflicts on and never quotes the file, so nothing read
+ * out of it, such as a key, comes back.
  */
 export function existingProvider(file: ConfigFile, manifest: ProviderManifest): boolean {
   if (file.bytes === null) return false;
-  const providers = once(rootOf(file, textOf(file)), "providers", file.path);
+  const providers = childOf(rootOf(file, file.bytes.toString("utf8")), "providers");
   if (providers === undefined) return false;
   if (providers.type !== "object") {
     throw new ApiError(
@@ -166,9 +132,9 @@ export function existingProvider(file: ConfigFile, manifest: ProviderManifest): 
     );
   }
   const provider = `provider "${manifest.id}" in ${file.path}`;
-  const entry = once(providers, manifest.id, `"providers" in ${file.path}`);
+  const entry = childOf(providers, manifest.id);
   if (entry === undefined) return false;
-  const models = once(entry, "models", provider);
+  const models = childOf(entry, "models");
   if (entry.type !== "object" || models?.type !== "array") {
     throw notAddable(file, manifest.id);
   }
@@ -176,7 +142,7 @@ export function existingProvider(file: ConfigFile, manifest: ProviderManifest): 
     ["baseUrl", manifest.endpoint],
     ["api", manifest.api],
   ] as const) {
-    if (once(entry, field, provider)?.value !== wanted) {
+    if (childOf(entry, field)?.value !== wanted) {
       throw new ApiError(
         409,
         "provider_mismatch",
@@ -184,14 +150,12 @@ export function existingProvider(file: ConfigFile, manifest: ProviderManifest): 
       );
     }
   }
-  for (const model of models.children ?? []) {
-    if (once(model, "id", `a model of ${provider}`)?.value === manifest.model) {
-      throw new ApiError(
-        409,
-        "provider_model_exists",
-        `${provider} already has a model "${manifest.model}", so there is nothing to add`,
-      );
-    }
+  if (models.children?.some((model) => childOf(model, "id")?.value === manifest.model)) {
+    throw new ApiError(
+      409,
+      "provider_model_exists",
+      `${provider} already has a model "${manifest.model}", so there is nothing to add`,
+    );
   }
   return true;
 }
@@ -265,7 +229,7 @@ export function insertProvider(file: ConfigFile, provider: string, entry: PiProv
   if (file.bytes === null) {
     return `${JSON.stringify({ providers: { [provider]: entry } }, null, 2)}\n`;
   }
-  const before = textOf(file);
+  const before = file.bytes.toString("utf8");
   rootOf(file, before);
   return insertValue(before, ["providers", provider], entry);
 }
@@ -275,7 +239,7 @@ export function insertProvider(file: ConfigFile, provider: string, entry: PiProv
  * kept. `existingProvider` is what said the provider is there and can take one.
  */
 export function insertModel(file: ConfigFile, provider: string, model: PiModel): string {
-  const before = textOf(file);
+  const before = file.bytes === null ? "" : file.bytes.toString("utf8");
   const models = childOf(childOf(childOf(rootOf(file, before), "providers"), provider), "models");
   if (models?.type !== "array") throw notAddable(file, provider);
   return insertValue(
