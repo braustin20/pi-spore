@@ -50,7 +50,7 @@ import {
 import Type, { type Static } from "typebox";
 import { type Pipelines, PipelinesKey, type StartRunRequest } from "./contract.js";
 import { type AddedLines, type DiffRender, NO_DIFF, renderDiff } from "./diff.js";
-import { loadPipelines, ROUTE_MODEL } from "./files.js";
+import { builtInPipeline, loadPipelines, ROUTE_MODEL } from "./files.js";
 
 export * from "./contract.js";
 
@@ -670,9 +670,11 @@ const fixPrompt = (
   ].join("\n");
 };
 
-/** The last sentence of a block message: what Retry and Fresh agent do. */
-const choicesOf = (role: StageRole) =>
-  `Retry tells the same agent to continue. Fresh agent starts a fresh ${role} agent for this turn.`;
+/** The last sentence of a block message: what Retry and Fresh agent do. A cut run has no Fresh agent. */
+const choicesOf = (role: StageRole, cut = false) =>
+  cut
+    ? "Retry tells the same agent to continue. A cut run keeps its worker: if it cannot go on, stop the run and start a new pipeline run with a brief."
+    : `Retry tells the same agent to continue. Fresh agent starts a fresh ${role} agent for this turn.`;
 
 /** How many files of each scope the handoff note lists. */
 const HANDOFF_FILES = 30;
@@ -1972,7 +1974,7 @@ export const pipelinesModule: ServerModule = {
         provider === undefined
           ? `${agent} ${problem}`
           : `the model server ${provider} failed for ${agent}: ${problem}`;
-      return `stage ${turn.stage}: ${what}. ${choicesOf(turn.role)}`;
+      return `stage ${turn.stage}: ${what}. ${choicesOf(turn.role, requireRun(turn.run_id).cuts !== null)}`;
     };
 
     /**
@@ -2814,7 +2816,29 @@ export const pipelinesModule: ServerModule = {
       );
     };
 
-    const start = async (workspaceId: string, request: StartRunRequest): Promise<PipelineRun> => {
+    const NEW_RUN = "Start a new pipeline run with a brief.";
+    // Runs are ordered by insertion: ids that share a timestamp do not sort by start.
+    const requireNewest = (run: RunRow) => {
+      if (
+        host.store.get(
+          "SELECT 1 FROM pipelines_runs WHERE workspace_id = ? AND rowid > (SELECT rowid FROM pipelines_runs WHERE id = ?)",
+          run.workspace_id,
+          run.id,
+        )
+      )
+        throw new ApiError(
+          409,
+          "run_not_newest",
+          `A later run of the workspace started after pipeline run ${run.id}. ${NEW_RUN}`,
+        );
+    };
+
+    /** `cutOf` starts a cut run of that passed run: always the built-in `cut`, and only while that run is the newest. */
+    const start = async (
+      workspaceId: string,
+      request: StartRunRequest,
+      cutOf?: RunRow,
+    ): Promise<PipelineRun> => {
       const workspace = workspaces.get(workspaceId);
       if (workspace.state !== "active") {
         throw new ApiError(
@@ -2824,7 +2848,9 @@ export const pipelinesModule: ServerModule = {
         );
       }
       requireNoActiveRun(workspace.id);
-      const entry = (await entriesOf(workspace.id)).find((found) => found.id === request.pipeline);
+      const entry = cutOf
+        ? builtInPipeline("cut")
+        : (await entriesOf(workspace.id)).find((found) => found.id === request.pipeline);
       if (!entry)
         throw new ApiError(404, "pipeline_not_found", `No pipeline "${request.pipeline}"`);
       if ("error" in entry) throw new ApiError(422, "bad_pipeline", entry.error);
@@ -2887,6 +2913,7 @@ export const pipelinesModule: ServerModule = {
       const askingAgentId = request.askingAgentId ?? (await agents.activeWorker(workspace.id)).id;
       const runId = host.store.transaction(() => {
         requireNoActiveRun(workspace.id);
+        if (cutOf) requireNewest(cutOf);
         const id = host.newId();
         host.store.run(
           `INSERT INTO pipelines_runs (id, workspace_id, pipeline_id, source, path, hash, stages, brief,
@@ -2923,33 +2950,21 @@ export const pipelinesModule: ServerModule = {
       cuts: string[],
       askingAgentId: string,
     ): Promise<PipelineRun> => {
-      const instead = "Start a new pipeline run with a brief.";
-      const run = requireRun(runId);
+      const run = loadRun(runId);
+      if (!run) throw new ApiError(404, "run_not_found", `No pipeline run ${runId}. ${NEW_RUN}`);
       if (run.state !== "passed")
         throw new ApiError(
           409,
           "run_not_passed",
-          `Pipeline run ${run.id} is ${run.state}; only a passed run takes cuts. ${instead}`,
+          `Pipeline run ${run.id} is ${run.state}; only a passed run takes cuts. ${NEW_RUN}`,
         );
-      const later = host.store.get(
-        "SELECT 1 FROM pipelines_runs WHERE workspace_id = ? AND (created_at > ? OR (created_at = ? AND id > ?))",
-        run.workspace_id,
-        run.created_at,
-        run.created_at,
-        run.id,
-      );
-      if (later)
-        throw new ApiError(
-          409,
-          "run_not_newest",
-          `A later run of the workspace started after pipeline run ${run.id}. ${instead}`,
-        );
+      requireNewest(run);
       const worker = run.worker_agent_id;
       if (worker === null || (unlessGone(() => agents.isClosed(worker)) ?? true))
         throw new ApiError(
           409,
           "worker_gone",
-          `The worker agent of pipeline run ${run.id} is gone. ${instead}`,
+          `The worker agent of pipeline run ${run.id} is gone. ${NEW_RUN}`,
         );
       let cutRuns = 0;
       let link: RunRow | undefined = run;
@@ -2961,18 +2976,22 @@ export const pipelinesModule: ServerModule = {
         throw new ApiError(
           409,
           "cut_limit",
-          `Pipeline run ${run.id} is the second cut run in a row; there is no third. ${instead}`,
+          `Pipeline run ${run.id} is the second cut run in a row; there is no third. ${NEW_RUN}`,
         );
-      return start(run.workspace_id, {
-        pipeline: "cut",
-        brief: numbered(cuts).join("\n"),
-        name: run.name === null ? "Cuts" : `Cuts: ${run.name}`,
-        ...(run.bug_fix === 1 ? { bugFix: true } : {}),
-        askingAgentId,
-        previousRunId: run.id,
-        testsFrom: run.id,
-        cuts,
-      });
+      return start(
+        run.workspace_id,
+        {
+          pipeline: "cut",
+          brief: numbered(cuts).join("\n"),
+          name: run.name === null ? "Cuts" : `Cuts: ${run.name}`,
+          ...(run.bug_fix === 1 ? { bugFix: true } : {}),
+          askingAgentId,
+          previousRunId: run.id,
+          testsFrom: run.id,
+          cuts,
+        },
+        run,
+      );
     };
 
     const stop = (runId: string, message: string) => {
@@ -3086,9 +3105,16 @@ export const pipelinesModule: ServerModule = {
     );
 
     // Fresh agent: the failed turn gets `error`, and a fresh agent of its role takes it over (ADR 0140).
-    host.routes.post("/runs/:id/fresh", async (c) =>
-      c.json({ run: await retryRun(c.req.param("id"), "error") }),
-    );
+    host.routes.post("/runs/:id/fresh", async (c) => {
+      const runId = c.req.param("id");
+      if (requireRun(runId).cuts !== null)
+        throw new ApiError(
+          409,
+          "cut_keeps_worker",
+          `A cut run keeps the worker of the run it cuts. Retry it, or stop it. ${NEW_RUN}`,
+        );
+      return c.json({ run: await retryRun(runId, "error") });
+    });
 
     // The user steps away (ADR 0187). The open turn goes on; the stage job starts nothing until Resume.
     host.routes.post("/runs/:id/pause", (c) => {

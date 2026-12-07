@@ -4533,6 +4533,12 @@ describe("leftover cuts of a passed run", () => {
   it("gives the cuts to the passed run's worker, runs the gates, and tells the asking chat each answer", async () => {
     const server = await start({ env: scriptEnv({ worker: [DONE, ANSWERED] }) });
     const { ids, passed } = await passedRun(server, "cuts");
+    // A user file with the id cut and no gates does not replace the built-in.
+    userPipeline(
+      server.paths.root,
+      "cut",
+      'id = "cut"\n\n[[stage]]\nname = "cut"\nrole = "worker"\nworker = "reuse"\n',
+    );
     const stageAgents = async () =>
       (
         await json<{ agents: { id: string; kind: string }[] }>(
@@ -4611,6 +4617,20 @@ describe("leftover cuts of a passed run", () => {
     await json(await server.request("POST", `/api/pipelines/runs/${stopped.id}/cancel`));
     // The new worker chat is the active one, so it asked for this run.
     expect(await errorOf(await cut(server, other, stopped.id), 409)).toBe("run_not_passed");
+  });
+
+  it("keeps a blocked cut run on its worker: Fresh agent is refused", async () => {
+    const server = await start({ env: scriptEnv({ worker: [DONE, { error: LIMIT }] }) });
+    const { ids, passed } = await passedRun(server, "cut-fresh");
+    const { run } = await json<{ run: PipelineRun }>(await cut(server, ids, passed.id), 201);
+    await until(async () => (await getRun(server, run.id)).blocked !== undefined);
+
+    const fresh = await server.request("POST", `/api/pipelines/runs/${run.id}/fresh`);
+
+    expect(await errorOf(fresh, 409)).toBe("cut_keeps_worker");
+    const blocked = await getRun(server, run.id);
+    expect(blocked.blocked).toContain("A cut run keeps its worker");
+    expect(blocked.turns.map((turn) => turn.agentId)).toEqual([passed.workerAgentId]);
   });
 });
 

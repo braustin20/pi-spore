@@ -141,7 +141,10 @@ export const TestProof = Type.Object(
 );
 export type TestProof = Static<typeof TestProof>;
 
-/** The worker's answer to one finding of a polish turn or a last fix, by its 1-based number in the prompt. */
+/**
+ * The worker's answer to one finding of a polish turn or a last fix, or to one cut of a cut task, by its 1-based
+ * number in the prompt.
+ */
 export const PolishResponse = Type.Object(
   {
     finding: Type.Integer({ minimum: 1 }),
@@ -163,7 +166,7 @@ export const StageReport = Type.Object(
     findings: Type.Optional(Type.Array(Finding)),
     /** Worker only. */
     tests: Type.Optional(Type.Array(TestProof)),
-    /** Polish turn or last fix only: one response per finding number. */
+    /** Polish turn, last fix, or cut task only: one response per finding or cut number. */
     responses: Type.Optional(Type.Array(PolishResponse)),
     /** Reviewer only: Jev's answer on stopping early. */
     earlyStop: Type.Optional(

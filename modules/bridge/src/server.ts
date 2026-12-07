@@ -444,9 +444,13 @@ export const bridgeModule: ServerModule = {
       refuseReadOnly(caller, "send cuts");
       const request = parseJsonBody(BridgeCutRunRequest, await c.req.text(), "cuts");
       const id = c.req.param("id");
-      const passed = pipelines.get(id);
-      if (passed.workspaceId !== caller.workspaceId)
-        throw new ApiError(404, "run_not_found", `No pipeline run ${id} in this workspace`);
+      const passed = pipelines.runsOf(caller.workspaceId).find((run) => run.id === id);
+      if (!passed)
+        throw new ApiError(
+          404,
+          "run_not_found",
+          `No pipeline run ${id} in this workspace. Start a new pipeline run with a brief.`,
+        );
       if (passed.askingAgentId !== caller.agentId)
         throw new ApiError(403, "not_your_run", `Pipeline run ${id} was started by another chat`);
       const run = await pipelines.cut(id, request.cuts, caller.agentId);

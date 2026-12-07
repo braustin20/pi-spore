@@ -82,7 +82,8 @@ const ReportParams = Type.Object({
   tests: Type.Optional(Type.Array(TestProof, { description: "Worker only: every test you added" })),
   responses: Type.Optional(
     Type.Array(PolishResponse, {
-      description: "Worker, polish turn or last fix only: one entry per finding number",
+      description:
+        "Worker, polish turn, last fix, or cut task only: one entry per finding or cut number",
     }),
   ),
 });

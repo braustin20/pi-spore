@@ -276,9 +276,15 @@ export async function loadPipelines(userDir: string, projectDir: string): Promis
   const byId = new Map<string, PipelineEntry>();
   for (const entry of await readFolder(userDir, "user")) byId.set(entry.id, entry);
   for (const entry of await readFolder(projectDir, "project")) byId.set(entry.id, entry);
-  for (const { id, text } of BUILT_INS) {
-    if (!byId.has(id))
-      byId.set(id, parsePipeline(Buffer.from(text), id, "built-in", `built-in ${id}`));
+  for (const { id } of BUILT_INS) {
+    if (!byId.has(id)) byId.set(id, builtInPipeline(id));
   }
   return [...byId.values()].sort((a, b) => a.id.localeCompare(b.id));
+}
+
+/** The built-in pipeline with this id, whatever user or project files say. */
+export function builtInPipeline(id: string): Pipeline {
+  const found = BUILT_INS.find((builtIn) => builtIn.id === id);
+  if (!found) throw new Error(`No built-in pipeline ${id}`);
+  return parsePipeline(Buffer.from(found.text), id, "built-in", `built-in ${id}`);
 }
