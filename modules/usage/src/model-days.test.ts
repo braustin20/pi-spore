@@ -113,6 +113,7 @@ interface Call {
   prefill: number | null;
   decode: number | null;
   stop: string;
+  cost: number | null;
 }
 
 let nextId = 0;
@@ -132,13 +133,15 @@ function insertCall(over: Partial<Call> & { at: number }) {
     prefill: null,
     decode: null,
     stop: "stop",
+    cost: null,
     ...over,
   };
   nextId += 1;
   store().run(
     `INSERT INTO usage_model_calls (id, session_file, role, provider, model, started_at, first_token_at, ended_at,
-      duration_ms, input, cache_read, cache_write, output, reasoning, prefill_tps, decode_tps, stop_reason, local)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      duration_ms, input, cache_read, cache_write, output, reasoning, prefill_tps, decode_tps, stop_reason, local,
+      cost)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     `call-${nextId}`,
     `session-${nextId}`,
     call.role,
@@ -157,6 +160,7 @@ function insertCall(over: Partial<Call> & { at: number }) {
     call.decode,
     call.stop,
     call.local,
+    call.cost,
   );
 }
 
@@ -199,13 +203,14 @@ const NOON = 12 * 3600_000;
  */
 function insertFixture() {
   for (const n of [3, 4]) {
-    // sonnet / worker / cloud: four calls, one error, one without first token.
+    // sonnet / worker / cloud: four calls, one error, one without first token, one without a cost.
     insertCall({
       at: dayAt(n, NOON),
       decode: 40,
       prefill: 1000,
       firstTokenMs: 300,
       input: 100,
+      cost: 0.25,
     });
     insertCall({
       at: dayAt(n, NOON + 1000),
@@ -213,6 +218,7 @@ function insertFixture() {
       prefill: 3000,
       firstTokenMs: 100,
       stop: "error",
+      cost: 0.5,
     });
     insertCall({
       at: dayAt(n, NOON + 2000),
@@ -221,7 +227,13 @@ function insertFixture() {
       firstTokenMs: 200,
       durationMs: 500,
     });
-    insertCall({ at: dayAt(n, NOON + 3000), decode: null, prefill: null, firstTokenMs: null });
+    insertCall({
+      at: dayAt(n, NOON + 3000),
+      decode: null,
+      prefill: null,
+      firstTokenMs: null,
+      cost: 0.125,
+    });
     // qwen / no role / local: one call.
     insertCall({
       at: dayAt(n, NOON + 4000),
@@ -233,6 +245,7 @@ function insertFixture() {
       prefill: 500,
       firstTokenMs: 50,
       reasoning: 7,
+      cost: 0.5,
     });
   }
   // Inside the window: stay.
@@ -281,6 +294,7 @@ describe("model call rollup", () => {
       reasoning: 0,
       duration_ms: 3500,
       timed_calls: 3,
+      cost: 0.875,
       decode_p50: 30,
       decode_p90: 40,
       prefill_p50: 2000,
@@ -298,6 +312,7 @@ describe("model call rollup", () => {
       reasoning: 7,
       duration_ms: 1000,
       timed_calls: 1,
+      cost: 0.5,
       decode_p50: 70,
       decode_p90: 70,
       prefill_p50: 500,
@@ -320,6 +335,7 @@ describe("model call rollup", () => {
       reasoning: 0,
       duration_ms: 1000,
       timed_calls: 1,
+      cost: null,
       decode_p50: null,
       decode_p90: null,
       prefill_p50: null,
@@ -395,6 +411,8 @@ describe("model call rollup", () => {
     unblock(id);
     await runPrune();
     expect(days().find((row) => row.day === dateOf(4) && row.model === "sonnet")?.calls).toBe(11);
+    // The day row that was there had no cost: the summed cost of the raw rows takes its place.
+    expect(days().find((row) => row.day === dateOf(4) && row.model === "sonnet")?.cost).toBe(0.875);
     expect(days().find((row) => row.day === dateOf(3) && row.model === "sonnet")?.calls).toBe(4);
     expect(rawCount()).toBe(2);
   });

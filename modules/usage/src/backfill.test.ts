@@ -409,6 +409,7 @@ describe("model call backfill", () => {
       decode_tps: null,
       local: 0,
       backfilled: 1,
+      cost: null,
     };
     expect(rows()).toEqual([
       {
@@ -461,6 +462,7 @@ describe("model call backfill", () => {
         chat_kind: "worker",
         project_id: projectId,
         rung: 2,
+        cost: 0.01,
       },
       {
         ...common,
@@ -468,6 +470,7 @@ describe("model call backfill", () => {
         workspace_id: workspaceId,
         session_file: join(home, "sessions", workspaceId, "fork.jsonl"),
         project_id: projectId,
+        cost: 0.01,
         provider: "anthropic",
         model: "sonnet",
         thinking_level: null,

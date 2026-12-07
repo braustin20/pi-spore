@@ -177,6 +177,7 @@ const COLUMNS = [
   "error",
   "local",
   "backfilled",
+  "cost",
 ];
 // A live row replaces a backfilled one: the backfill can read a message from the file before its live write lands,
 // and only the live row has the first token and the chat's model. Any other repeat is left as it is.
@@ -267,6 +268,7 @@ function insertParams(host: ServerHost, call: CallValues): SqlValue[] {
       : Array.from(call.errorMessage).slice(0, ERROR_LENGTH).join(""),
     call.local ? 1 : 0,
     call.backfilled ? 1 : 0,
+    usage.cost ?? null,
   ];
 }
 
@@ -398,6 +400,15 @@ CREATE INDEX usage_model_calls_started ON usage_model_calls (started_at);
 `;
 
 /**
+ * Dollars per call, added after both tables existed: null means unknown, either because Pi reported no price or
+ * because the row predates the column. The backfill fills the null costs of rows it cannot write again.
+ */
+export const MODEL_COST_MIGRATION = `
+ALTER TABLE usage_model_calls ADD COLUMN cost REAL;
+ALTER TABLE usage_model_days ADD COLUMN cost REAL;
+`;
+
+/**
  * The UTC midnight before which raw rows go: `keepDays` whole days before today's midnight. Undefined when
  * `keepDays` is 0, which keeps everything. Whole days, so a day is rolled up once.
  */
@@ -429,6 +440,7 @@ interface CallRow {
   prefill_tps: number | null;
   decode_tps: number | null;
   stop_reason: string;
+  cost: number | null;
 }
 
 interface Group {
@@ -444,6 +456,8 @@ interface Group {
   output: number;
   reasoning: number;
   durationMs: number;
+  /** Dollars; null only when no row of the group had a cost. */
+  cost: number | null;
   decode: number[];
   prefill: number[];
   firstToken: number[];
@@ -476,6 +490,7 @@ function groupCalls(rows: CallRow[]): Group[] {
         output: 0,
         reasoning: 0,
         durationMs: 0,
+        cost: null,
         decode: [],
         prefill: [],
         firstToken: [],
@@ -490,6 +505,7 @@ function groupCalls(rows: CallRow[]): Group[] {
     group.output += row.output;
     group.reasoning += row.reasoning;
     group.durationMs += row.duration_ms;
+    if (row.cost !== null) group.cost = (group.cost ?? 0) + row.cost;
     if (row.decode_tps !== null) group.decode.push(row.decode_tps);
     if (row.prefill_tps !== null) group.prefill.push(row.prefill_tps);
     if (row.first_token_at !== null) group.firstToken.push(row.first_token_at - row.started_at);
@@ -518,7 +534,7 @@ function rollUp(host: ServerHost, cutoff: number, total: RollUpTotal): void {
     const done = host.store.transaction(() => {
       const rows = host.store.all<CallRow>(
         `SELECT provider, model, role, local, started_at, first_token_at, duration_ms, input, cache_read, cache_write,
-          output, reasoning, prefill_tps, decode_tps, stop_reason
+          output, reasoning, prefill_tps, decode_tps, stop_reason, cost
          FROM usage_model_calls WHERE started_at >= ? AND started_at < ?`,
         dayStart,
         dayEnd,
@@ -528,13 +544,15 @@ function rollUp(host: ServerHost, cutoff: number, total: RollUpTotal): void {
         host.store.run(
           `INSERT INTO usage_model_days (day, provider, model, role, local, calls, errors, input, cache_read,
             cache_write, output, reasoning, duration_ms, timed_calls, decode_p50, decode_p90, prefill_p50,
-            prefill_p90, first_token_p50, first_token_p90)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            prefill_p90, first_token_p50, first_token_p90, cost)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT (day, provider, model, role, local) DO UPDATE SET
             calls = calls + excluded.calls, errors = errors + excluded.errors, input = input + excluded.input,
             cache_read = cache_read + excluded.cache_read, cache_write = cache_write + excluded.cache_write,
             output = output + excluded.output, reasoning = reasoning + excluded.reasoning,
-            duration_ms = duration_ms + excluded.duration_ms, timed_calls = timed_calls + excluded.timed_calls`,
+            duration_ms = duration_ms + excluded.duration_ms, timed_calls = timed_calls + excluded.timed_calls,
+            cost = CASE WHEN cost IS NULL AND excluded.cost IS NULL THEN NULL
+              ELSE COALESCE(cost, 0) + COALESCE(excluded.cost, 0) END`,
           day,
           g.provider,
           g.model,
@@ -555,6 +573,7 @@ function rollUp(host: ServerHost, cutoff: number, total: RollUpTotal): void {
           percentile(g.prefill, 0.9),
           percentile(g.firstToken, 0.5),
           percentile(g.firstToken, 0.9),
+          g.cost,
         );
       }
       host.store.run(

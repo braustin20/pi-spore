@@ -53,12 +53,18 @@ interface SessionCall {
   usage?: { [field: string]: unknown };
 }
 
+/** The dollars a session message reports, null when it has no finite `usage.cost.total`. */
+const costOf = (usage: { [field: string]: unknown }): number | null => {
+  const total = (usage.cost as { total?: unknown } | undefined)?.total;
+  return typeof total === "number" && Number.isFinite(total) ? total : null;
+};
+
 /**
  * Fills `usage_model_calls` from every assistant message in `<sessions>/<workspace id>/*.jsonl`, with
  * `backfilled = 1` and no first token or speeds. Messages that have a row already, live or backfilled, are left as
- * they are, so it is safe to run again. Messages before the raw keep window are skipped: the prune rolled up those
- * days already. One transaction per file. Settings and routing decisions are read once, runs once per workspace.
- * It writes no marker and logs nothing: the job does both once its run is committed.
+ * they are, so it is safe to run again. Messages before the raw keep window are
+ * skipped: the prune rolled up those days already. One transaction per file. Settings and routing decisions are read
+ * once, runs once per workspace. It writes no marker and logs nothing: the job does both once its run is committed.
  */
 export async function backfillModelCalls(
   host: ServerHost,
@@ -118,6 +124,7 @@ export async function backfillModelCalls(
         // Pi writes the entry when the message ends.
         const written =
           typeof entry.timestamp === "string" ? Date.parse(entry.timestamp) : Number.NaN;
+        const cost = costOf(usage);
         calls.push({
           workspaceId,
           sessionFile: path,
@@ -140,6 +147,7 @@ export async function backfillModelCalls(
             cacheRead: count(usage.cacheRead),
             cacheWrite: count(usage.cacheWrite),
             reasoning: count(usage.reasoning),
+            ...(cost === null ? {} : { cost }),
           },
           stopReason: message.stopReason,
           ...(typeof message.errorMessage === "string"

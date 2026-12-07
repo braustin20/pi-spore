@@ -194,13 +194,20 @@ describe("usage_model_calls", () => {
     rmSync(scratch, { recursive: true, force: true });
   });
 
-  it("stores a streamed reply with its tokens, times, speeds, model, and chat", async () => {
+  it("stores a streamed reply with its tokens, cost, times, speeds, model, and chat", async () => {
     await setup({ FAKE_PI_CALL: callFile() });
     const { agentId, workspaceId, projectId, folder } = await chat();
     const T = START + 1000;
     // A chat on a fixed model reads no routing file: this folder would fail the read and log it.
     mkdirSync(routingFile());
-    const usage = { input: 1200, output: 300, cacheRead: 800, cacheWrite: 100, reasoning: 40 };
+    const usage = {
+      input: 1200,
+      output: 300,
+      cacheRead: 800,
+      cacheWrite: 100,
+      reasoning: 40,
+      cost: { total: 0.0042 },
+    };
     nextCall({
       timestamp: T,
       durationMs: 10_000.5,
@@ -247,6 +254,7 @@ describe("usage_model_calls", () => {
       cache_write: 100,
       output: 300,
       reasoning: 40,
+      cost: 0.0042,
       stop_reason: "stop",
       error: null,
       local: 0,

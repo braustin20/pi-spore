@@ -466,8 +466,8 @@ export interface ServerHost {
 | EditorLease | Who holds the Unity editor of a project | project, worktree path, owner (user or agent), pid |
 | RoutingDecision | One router choice (a line in `usage/routing.jsonl`, not a table) | kind, route, model, reasons, Jev answers, token estimate, plan windows seen, explore, session, agent, workspace |
 | Outcome | How a pipeline run with a worker ended (`usage_outcomes`, ADR 0144) | run, workspace, worker agent, state, verdict of the first reviewer stage, review rounds, fix passes, ended at |
-| ModelCall | One assistant message of an agent (`usage_model_calls`, ADR 0208); no content | agent, workspace, project, session file, role, chat kind, run, stage, turn, provider, model, requested model, router rung, thinking level, started, first token, ended, duration, tokens (input, cache read, cache write, output, reasoning), prefill and decode speeds, stop reason, error (200 characters), local, backfilled |
-| ModelDay | One UTC day of one model, role, and place (`usage_model_days`, ADR 0208), summed from model calls older than `usage.modelCalls.keepDays` | day, provider, model, role, local, calls, errors, token sums, duration, timed calls, p50 and p90 of decode, prefill, and first-token time |
+| ModelCall | One assistant message of an agent (`usage_model_calls`, ADR 0208); no content | agent, workspace, project, session file, role, chat kind, run, stage, turn, provider, model, requested model, router rung, thinking level, started, first token, ended, duration, tokens (input, cache read, cache write, output, reasoning), cost, prefill and decode speeds, stop reason, error (200 characters), local, backfilled |
+| ModelDay | One UTC day of one model, role, and place (`usage_model_days`, ADR 0208), summed from model calls older than `usage.modelCalls.keepDays` | day, provider, model, role, local, calls, errors, token sums, duration, cost, timed calls, p50 and p90 of decode, prefill, and first-token time |
 | UsageSnapshot | Latest plan window numbers (a file per plan, `usage/<plan>.json`) | plan, window (5h, 7d), utilization, resets at, seen at, source |
 | Job | A durable unit of background work (`core_jobs`) | id, kind, key, subject, state (running, waiting, interrupted, done, cancelled), step, checkpoint, run at, started at, attempts, error |
 
@@ -1305,7 +1305,8 @@ See [ADR 0022](decisions/0022-usage-tracking.md).
   `(input + cache write) / (first token − start)`, decode speed `output / (end − first token)`, in tokens per
   second. A lookup that fails leaves its field null and logs the agent, the field, and the error's name; a bad
   settings file stores `local = 0` and warns once per distinct error. `error` is the provider's error text cut to 200
-  characters, so it can quote what a provider echoed. Writes chain on one promise, so rows land in call order; a
+  characters, so it can quote what a provider echoed. `cost` is the message's `usage.cost.total` in dollars, null
+  when the message reported no price. Writes chain on one promise, so rows land in call order; a
   failed write logs the agent and the error's name only. A write still waiting at shutdown is lost: the server exits
   without waiting for it.
   - Reply stats: the topic `usage:calls:<agentId>` sends the agent's model-call rows as stats (model, speed, first
@@ -1318,14 +1319,15 @@ See [ADR 0022](decisions/0022-usage-tracking.md).
     the message's `usage.cost.total` when above 0, and an `error`, `aborted`, or `length` stop reason.
   - Backfill: the job `usage.model-calls-backfill` runs once (marker row `model-calls-backfill` in `usage_state`)
     and writes a row with `backfilled = 1` for each assistant message in `~/.pi-spore/sessions/<workspace>/*.jsonl`:
-    tokens, start, end (`timestamp + durationMs`), no first token or speeds. It skips a fork's copied entries,
+    tokens, cost, start, end (`timestamp + durationMs`), no first token or speeds. It skips a fork's copied entries,
     symlinks, messages that lack a provider, model, integer timestamp, usage, or stop reason, and messages older
     than `usage.modelCalls.keepDays`. Settings and `routing.jsonl` are read once a run, `runsOf` once a workspace.
     It logs files, rows added, messages skipped, and the table's bytes.
   - Prune: the job `usage.model-calls-prune` starts after the backfill and runs once a day. Whole UTC days older than
     `usage.modelCalls.keepDays` (default 180, `0` keeps all) are summed into `usage_model_days` (one row per day,
-    `provider/model`, role, and local: calls, errors, token sums, duration, and nearest-rank p50 and p90 of decode
-    speed, prefill speed, and first-token time) and their raw rows deleted, one day per transaction. Rollup rows
+    `provider/model`, role, and local: calls, errors, token sums, duration, cost, and nearest-rank p50 and p90 of
+    decode speed, prefill speed, and first-token time) and their raw rows deleted, one day per transaction. A day's
+    cost is null only when none of the rows summed into it had one. Rollup rows
     older than `usage.modelDays.keepDays` (default `0`, forever) are deleted. `retention.days` touches neither table.
   - `GET /api/usage/plans`: each plan's windows with age and staleness, warnings, the thresholds, and plan files that
     did not read. A warning is a fresh window that is full, a weekly window above `router.pressure.weekly`, or a
@@ -2936,8 +2938,8 @@ open flags are not touched. The archive button shows on touch screens. Diffs are
   pipelines/             user pipelines
   usage/<plan>.json      latest plan usage snapshots (written by the usage tap)
   usage/routing.jsonl    routing decisions (written by the router)
-  data/pi-spore.sqlite   also holds usage_model_calls (one row per model call, about 640 bytes) and
-                         usage_model_days (daily rollup) (ADR 0208)
+  data/pi-spore.sqlite   also holds usage_model_calls (one row per model call, with its cost in
+                         dollars, about 640 bytes) and usage_model_days (daily rollup) (ADR 0208)
   logs/actions/<workspace>/<run>.log   action run output
   hermes/                (0700) Hermes key and MCP listener token, read by the hermes module (ADR 0202)
     pi-spore.key         Hermes profile key (0600)

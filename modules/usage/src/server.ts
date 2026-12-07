@@ -38,6 +38,7 @@ import {
   callStats,
   DAY_MS,
   MODEL_CALLS_MIGRATION,
+  MODEL_COST_MIGRATION,
   MODEL_DAYS_MIGRATION,
   pruneModelCalls,
   recordModelCalls,
@@ -111,6 +112,7 @@ const MIGRATIONS = [
   MODEL_CALLS_MIGRATION,
   MODEL_DAYS_MIGRATION,
   STATE_MIGRATION,
+  MODEL_COST_MIGRATION,
 ];
 
 interface OutcomeRow {
