@@ -8,8 +8,6 @@ import { parse } from "./settings.js";
 export const MIN_COLD_CALLS = 10;
 /** A snapshot older than this was written while the server was not running. */
 export const MAX_STATS_AGE_MS = 60 * 60_000;
-/** Clock skew allowed between the writer and the router. */
-export const MAX_STATS_SKEW_MS = 5 * 60_000;
 /** A call counts as cold when it added at least this many uncached tokens. */
 export const COLD_PREFILL_MIN_TOKENS = 5000;
 /** The writer sums the calls of this long a window. */
@@ -64,9 +62,6 @@ export function measureLocal(
   if (age > MAX_STATS_AGE_MS) {
     return { ...base, ignored: `written ${Math.round(age / 60_000)} min ago` };
   }
-  if (age < -MAX_STATS_SKEW_MS) {
-    return { ...base, ignored: `written ${Math.round(-age / 60_000)} min in the future` };
-  }
   const cold = stats.models[model]?.coldPrefill;
   if (!cold || cold.calls === 0 || cold.ms === 0 || cold.tokens === 0) {
     return { ...base, ignored: "no cold calls" };
@@ -77,8 +72,5 @@ export function measureLocal(
   const tps = cold.tokens / (cold.ms / 1000);
   const prefillTps = Math.round(tps);
   const firstTokenSeconds = Math.round(estimate / tps);
-  if (prefillTps < 1 || !Number.isFinite(prefillTps) || !Number.isFinite(firstTokenSeconds)) {
-    return { ...base, ignored: "speed not usable" };
-  }
   return { ...base, calls: cold.calls, prefillTps, firstTokenSeconds };
 }

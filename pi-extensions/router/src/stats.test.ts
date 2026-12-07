@@ -6,14 +6,9 @@ import { measureLocal, type RouterStats, readRouterStats, routerStatsFile } from
 
 const MODEL = "unraid-strata/qwen3.8-flash-next-unsloth-ud-q4_k_xl";
 const NOW = 1_794_000_000_000;
-const stats = (
-  calls: number,
-  ms = 828_107,
-  writtenAt = NOW - 60_000,
-  tokens = 1_135_830,
-): RouterStats => ({
+const stats = (calls: number, ms = 828_107, writtenAt = NOW - 60_000): RouterStats => ({
   writtenAt,
-  models: { [MODEL]: { coldPrefill: { calls, tokens, ms } } },
+  models: { [MODEL]: { coldPrefill: { calls, tokens: 1_135_830, ms } } },
 });
 
 describe("measureLocal", () => {
@@ -32,18 +27,6 @@ describe("measureLocal", () => {
     ["too few calls", stats(8), MODEL, "8 cold calls, fewer than 10"],
     ["an absent model", stats(42), "other/model", "no cold calls"],
     ["no time", stats(42, 0), MODEL, "no cold calls"],
-    [
-      "a time far ahead",
-      stats(42, 828_107, NOW + 3 * 60 * 60_000),
-      MODEL,
-      "written 180 min in the future",
-    ],
-    [
-      "a speed too small to use",
-      stats(42, 828_107, NOW - 60_000, 1e-308),
-      MODEL,
-      "speed not usable",
-    ],
   ])("ignores %s", (_name, snapshot, model, ignored) => {
     expect(measureLocal(snapshot, model, 100_000, NOW)).toEqual({
       model,
