@@ -974,16 +974,11 @@ export const pipelinesModule: ServerModule = {
       // A polish or a last fix answers findings numbered as its prompt numbered them: its stages in order, a polish
       // with each one's non-blocking findings of its last review, a fix with all findings of its round's review.
       const answers = new Map<string, string>();
-      for (const [at, turn] of ended.turns.entries()) {
+      const run = requireRun(ended.id);
+      const rows = turnRows(ended.id);
+      for (const turn of ended.turns) {
         const polish = turn.kind === "polish";
-        const group = stageGroups(ended.stages).find((members) =>
-          members.includes(turn.stageIndex),
-        );
-        const lastFix =
-          turn.kind === "fix" &&
-          !ended.turns
-            .slice(at + 1)
-            .some((later) => later.kind === "review" && group?.includes(later.stageIndex));
+        const lastFix = isLastFix(run, rows.find((row) => row.id === turn.id) as TurnRow);
         if (!(polish || lastFix) || turn.error || turn.report === undefined) continue;
         let number = 0;
         for (const name of turn.fixFor ?? []) {
@@ -1480,6 +1475,15 @@ export const pipelinesModule: ServerModule = {
       return findings;
     };
 
+    /** A fix is last when no member is open in the round after it. */
+    const isLastFix = (run: RunRow, turn: TurnRow) => {
+      const group = groupOf(run, turn.stage_index);
+      return (
+        turn.kind === "fix" &&
+        openMembers(run, group, groupTurns(run, group), turn.round + 1).length === 0
+      );
+    };
+
     /**
      * The findings a worker turn answers in `responses`, numbered by their place in the list: a polish turn's, or a
      * last fix's (no later review round). `undefined` for any other turn.
@@ -1487,9 +1491,8 @@ export const pipelinesModule: ServerModule = {
     const answerableFindings = (run: RunRow, turn: TurnRow): PolishFinding[] | undefined => {
       const group = groupOf(run, turn.stage_index);
       if (turn.kind === "polish") return polishFindings(run, group);
+      if (!isLastFix(run, turn)) return undefined;
       const turns = groupTurns(run, group);
-      if (turn.kind !== "fix" || openMembers(run, group, turns, turn.round + 1).length > 0)
-        return undefined;
       // A fix row from before parallel groups names its one member in `stage`.
       const names = turn.fix_for === null ? [turn.stage] : (JSON.parse(turn.fix_for) as string[]);
       return group

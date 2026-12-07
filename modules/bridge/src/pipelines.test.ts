@@ -4194,6 +4194,35 @@ fail_first = "artifact"
     expect(await response.json()).toMatchObject({ error: { code: "bad_report" } });
   });
 
+  it("marks no finding as unanswered for a fix that was not the last when the run stops before the next review", async () => {
+    const server = await start({
+      env: scriptEnv({ worker: [DONE, FIX], reviewer: [REVISE] }),
+    });
+    const { workspaceId, agentId } = await workspace(server, "stopped-early");
+    userPipeline(server.paths.root, "p", withReview("rounds = 2"));
+    const { run } = await json<{ run: PipelineRun }>(await startRun(server, workspaceId), 201);
+    await until(async () =>
+      (await getRun(server, run.id)).turns.some((turn) => turn.kind === "fix"),
+    );
+    const fix = (await getRun(server, run.id)).turns.find((turn) => turn.kind === "fix");
+    holdJobs(server);
+    await asAgent(server, fix?.agentId as string, workspaceId)("POST", "reports", {
+      turn: fix?.id,
+      summary: "Fixed",
+    });
+
+    await server.request("POST", `/api/pipelines/runs/${run.id}/cancel`);
+
+    await until(() =>
+      said(server, agentId).some((m) => m.startsWith("user: ") && m.includes("ended stopped")),
+    );
+    const ended = said(server, agentId).find(
+      (m) => m.startsWith("user: ") && m.includes("ended stopped"),
+    );
+    expect(ended).toContain("  - important: Missing null check (a.txt:2)");
+    expect(ended).not.toContain("No response");
+  });
+
   it("fails the run when the grouped gates turn red after the polish, with no turn after it", async () => {
     const fixed = { summary: "Fixed it", responses: [{ finding: 1, status: "fixed" }] };
     const server = await start({
