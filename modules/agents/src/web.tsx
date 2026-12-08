@@ -239,7 +239,7 @@ function ChatPane({ workspace, chatId }: { workspace: Workspace; chatId?: string
   );
 }
 
-/** Panels other modules added to the chat page, shown above the composer. */
+/** Panels other modules added to the chat page, shown at the end of the chat. */
 const chatPanels = new Map<string, ComponentType<{ chatId: string }>>();
 
 /** The chat the chat pane shows now, so attention can leave it alone. */
@@ -540,6 +540,9 @@ function ChatView({
               onAnswer={(answer) => void call("POST", "dialog", { dialogId: dialog.id, ...answer })}
             />
           ))}
+          {active &&
+            !older &&
+            [...chatPanels].map(([id, ChatPanel]) => <ChatPanel key={id} chatId={agentId} />)}
         </div>
       </div>
 
@@ -564,8 +567,6 @@ function ChatView({
       )}
       {!older && (
         <div className="shrink-0 px-4 pb-4 xl:px-6">
-          {active &&
-            [...chatPanels].map(([id, ChatPanel]) => <ChatPanel key={id} chatId={agentId} />)}
           {agent && <WorkingIndicator label={activity(state)} since={agent.statusSince} />}
           <Composer
             chatId={agentId}

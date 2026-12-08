@@ -306,14 +306,14 @@ function ItemCard({
   );
 }
 
-/** The chat's open questions and approvals above its composer: the same cards as Home, so an answer leaves both. */
+/** The chat's open questions and approvals at the end of the chat: the same cards as Home, so an answer leaves both. */
 function ChatAsks({ store, chatId }: { store: InboxStore; chatId: string }) {
   const inbox = useSyncExternalStore(store.subscribe, store.get);
   const [error, setError] = useState<string | undefined>();
   const asks = chatAsks(inbox, chatId);
   if (asks.length === 0) return null;
   return (
-    <div className="mb-3 flex flex-col gap-3">
+    <div className="flex flex-col gap-3">
       {error && (
         <Notice tone="fail">
           <div className="flex items-start gap-2">

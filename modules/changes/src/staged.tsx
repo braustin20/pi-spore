@@ -75,12 +75,12 @@ export function StagedComments({ chatId }: { chatId: string }) {
   if (staged.length === 0 && !error) return null;
   if (staged.length === 0)
     return (
-      <Panel aria-label="Comments for the next message" className="mb-3">
+      <Panel aria-label="Comments for the next message">
         <p className="m-0 text-sm text-fail">{error}</p>
       </Panel>
     );
   return (
-    <Panel aria-label="Comments for the next message" className="mb-3">
+    <Panel aria-label="Comments for the next message">
       <div className="flex flex-col gap-1.5">
         <div className="flex items-center gap-2 text-sm">
           <span className="flex-1 font-semibold">

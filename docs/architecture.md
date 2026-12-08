@@ -999,8 +999,8 @@ fail_first = "artifact"
   round, verdict, finding counts, `model`, duration, `attempt N` from 2) and opens to the summary, findings by severity (minor closed),
   tests with proofs, the route, Jev's answer, and a link to the agent's chat. Only the newest or running row is open
   at first; the user's open and close choices stay when new data comes. A Details panel shows the latest run and its
-  open findings. The current stage of a paused run shows a pause icon, not a spinner. A chat panel shows, above a
-  stage chat's composer while its turn is open on a running run that is not paused: "The pipeline goes on after this
+  open findings. The current stage of a paused run shows a pause icon, not a spinner. A chat panel shows, at the end of a
+  stage chat while its turn is open on a running run that is not paused: "The pipeline goes on after this
   turn. To stop it, use Pause on the Pipeline tab."
 - CLI: `pi-spore pipeline list <workspace>`, `pipeline start <workspace> <pipeline> (--brief <text> | --brief-file
   <path>) [--name <text>]`, `pipeline runs <workspace>`, `pipeline show <run>` (both print the name when set),
@@ -1574,9 +1574,11 @@ See [ADR 0008](decisions/0008-questions-up-the-chain.md). Requirements R3.5, R5.
   name, a row shows its chat's `activity` as a muted line, cut to the row's width, with the full text as its title;
   on a phone that line takes the whole row. The Home rail
   icon shows the count of items and interrupted jobs through `RailItem.useBadge`.
-- The chat page shows its own open questions and approvals above the composer, so the user need not go to Home. The
+- The chat page shows its own open questions and approvals at the end of the chat, so the user need not go to Home. The
   agents web interface has `AgentsWebKey.addChatPanel(id, component)`: the chat page renders each added component,
-  given the chat's id, above the composer of an active chat. With none added, the chat looks as before. The attention
+  given the chat's id, at the end of an active chat's scrolling list, after the messages and dialogs. The user can
+  scroll up to read the chat before answering. The chat follows a panel that grows (`useFollowBottom` watches the
+  list's size) only while the user is at the bottom. With none added, the chat looks as before. The attention
   web module adds one. It reads the same `attention:inbox` store as Home, keeps the items of this chat with
   `chatAsks(inbox, chatId)` (open questions and approvals, in inbox order), and renders them with Home's
   `QuestionCard` and approval views. An answer is the same call from both places, and the inbox update removes the
@@ -1780,7 +1782,7 @@ counts, then its hunks in unified form.
   file list left of the diff. The tab keeps the state and renders the view in one place only, so there is one
   `changes:<id>` subscription. While the dialog is open, the tab shows a note with a button that closes it.
   Escape in a field does not close the dialog, so a comment form can use Escape to cancel.
-- The module adds a chat panel (`AgentsWeb.addChatPanel`) above the composer of an orchestrator chat. It shows the
+- The module adds a chat panel (`AgentsWeb.addChatPanel`) at the end of an orchestrator chat. It shows the
   staged comments with a count, Drop on each, and Drop all. It follows the `changes:<workspace id>` topic. The panel
   and the Changes tab each also load the open comments when they mount. A newer event wins over a late load.
 
