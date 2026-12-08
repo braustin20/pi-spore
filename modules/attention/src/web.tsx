@@ -15,6 +15,7 @@ import {
   Button,
   Chip,
   EmptyState,
+  Markdown,
   Notice,
   Page,
   PageHeader,
@@ -158,7 +159,7 @@ function PlainApprovalView({ approval, busy, approve, decline }: ApprovalViewPro
   return (
     <div className="flex flex-col gap-2.5">
       <p className="m-0 text-sm font-medium">{approval.title}</p>
-      <p className="m-0 text-sm whitespace-pre-wrap">{approval.reason}</p>
+      <Markdown text={approval.reason} className="text-sm" />
       <DeclineNote note={note} onChange={setNote} />
       <div className="flex gap-2 max-md:flex-wrap">
         <Button variant="primary" disabled={busy} onClick={() => approve()}>

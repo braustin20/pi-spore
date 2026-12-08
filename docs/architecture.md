@@ -1170,7 +1170,7 @@ The `runs` module (not core, requires `projects`, `workspaces`, `agents`, `artif
   on a run workspace (the same card) or a lane workspace (a link to its run). A blocked lane shows `Blocked`, the
   error, and Retry, which calls the pipeline's retry route. A running run's card has Cancel, with
   a confirm that names what stops. Home shows a `run-pr` approval with the head and base and an editable title and
-  body.
+  body. The body shows as rendered Markdown, with Preview and Edit buttons.
 - CLI: `pi-spore run start <project> <name> [--base <line>] [--gate <action>]...`, `run list [--project <id>]`,
   `run show <run>`, `run cancel <run>`.
 
@@ -1662,7 +1662,7 @@ See [ADR 0008](decisions/0008-questions-up-the-chain.md). Requirements R3.5, R5.
   - These routes take only the user's token, and no bridge route decides an approval, so an agent cannot approve
     its own request.
   - Home shows an approval with the view its kind's web module adds through `AttentionWebKey.addApprovalView`, or a
-    plain one (title, reason, approve, decline with a note).
+    plain one (title, reason, approve, decline with a note). Reasons render as Markdown.
 - The CLI reads the same route: `pi-spore inbox list` prints each item and each running workspace row with an id,
   its kind (`question`, `approval`, `dialog`, `failed`, `finished`, `running`, `notice`), age,
   `project / workspace`, and the chat link. `pi-spore inbox show <id>` prints one in full: a question's text and choices (a question with steps: each
@@ -1899,7 +1899,8 @@ CLI: `pi-spore pr status <workspace>`, `pi-spore pr open <workspace> [--title t]
   `mergeBlocked` is set it is off, with the reason in its tooltip. The Details panel shows the number, state,
   failing checks, conflicts, and "Waiting for you". With the choice on, the watch shows "Will merge when checks
   pass" and Turn off, with no confirm. Home shows a `workspace-pr` approval with the title and description to edit,
-  and Open PR, Open and merge when checks pass, and Decline.
+  and Open PR, Open and merge when checks pass, and Decline. The description opens as rendered Markdown; Edit
+  shows a tall, resizable textarea, and Preview renders it again.
 - "Waiting for you" is also a Home item (a `github-pr` Home source, ADR 0155). Not built yet: PR tools for agents
   (they come through spore-bridge).
 

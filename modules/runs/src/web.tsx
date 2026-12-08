@@ -24,6 +24,7 @@ import {
   EmptyState,
   Field,
   Input,
+  MarkdownEditor,
   Notice,
   Page,
   PageHeader,
@@ -436,9 +437,7 @@ function RunPrView({ approval, busy, approve, decline }: ApprovalViewProps) {
       <Field label="Title">
         <Input value={title} onChange={(event) => setTitle(event.target.value)} maxLength={256} />
       </Field>
-      <Field label="Description">
-        <Textarea rows={6} value={body} onChange={(event) => setBody(event.target.value)} />
-      </Field>
+      <MarkdownEditor label="Description" value={body} onChange={setBody} />
       <Notice>pi-spore never merges this PR. A human does.</Notice>
       <Note note={note} onChange={setNote} />
       <div className="flex gap-2">
