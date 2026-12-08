@@ -118,7 +118,7 @@ async function renderPanel(
 }
 
 describe("comments as a second subscriber", () => {
-  it("shows the staged batch above the composer without a new event", async () => {
+  it("shows the staged batch in the chat without a new event", async () => {
     const { root } = await renderPanel("chat");
     expect(root.textContent).toContain("1 diff comment will go with your next message");
   });

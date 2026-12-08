@@ -8,7 +8,7 @@ import { Type } from "typebox";
 const AgentResponse = Type.Object({ agent: Agent });
 
 /**
- * The comments staged for a chat's next message (R8.3), above its composer. The server adds them to the next message
+ * The comments staged for a chat's next message (R8.3), at the end of the chat. The server adds them to the next message
  * typed in the workspace's active orchestrator chat. A drop only takes a comment out of the batch; it stays open in
  * Changes.
  */
