@@ -7,7 +7,7 @@ export function newItems(seen: ReadonlySet<string>, inbox: Inbox): InboxItem[] {
   return inbox.items.filter((item) => !seen.has(itemKey(item)));
 }
 
-/** The open questions and approvals of one chat, in inbox order. The chat page shows these above its composer. */
+/** The open questions and approvals of one chat, in inbox order. The chat page shows these at the end of the chat. */
 export function chatAsks(
   inbox: Inbox | undefined,
   chatId: string,

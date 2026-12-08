@@ -10,7 +10,7 @@ export { Checkbox, Field, Input, Select, Textarea } from "./components/field.js"
 export { HelpTip } from "./components/help-tip.js";
 export { ImageViewer } from "./components/image-viewer.js";
 export { ListRow } from "./components/list-row.js";
-export { Markdown } from "./components/markdown.js";
+export { Markdown, MarkdownEditor } from "./components/markdown.js";
 export { Menu, MenuItem, MenuLabel } from "./components/menu.js";
 export { ModelPicker, type PickerModel } from "./components/model-picker.js";
 export { Notice } from "./components/notice.js";

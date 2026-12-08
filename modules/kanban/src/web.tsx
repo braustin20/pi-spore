@@ -36,6 +36,7 @@ import {
   EmptyState,
   Field,
   Input,
+  Markdown as MarkdownText,
   ModelPicker,
   Notice,
   SectionLabel,
@@ -1447,10 +1448,10 @@ function CardStartView({ approval, busy, approve, decline }: ApprovalViewProps) 
       ) : (
         <Notice tone="warn">The card is gone. Decline this request.</Notice>
       )}
-      <p className="m-0">
-        <span className="text-muted">Reason: </span>
-        <span className="whitespace-pre-wrap">{approval.reason}</span>
-      </p>
+      <div className="flex flex-col gap-1">
+        <span className="text-xs text-muted">Reason</span>
+        <MarkdownText text={approval.reason} />
+      </div>
       <Field label="Start in">
         <Select value={choice} onChange={(event) => setChoice(event.target.value)}>
           {choices.map((candidate) => (

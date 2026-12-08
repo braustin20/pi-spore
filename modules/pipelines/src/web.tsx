@@ -363,7 +363,7 @@ function PipelinePanel({ workspace, onLoaded }: { workspace: Workspace; onLoaded
 
 const AgentResponse = Type.Object({ agent: Agent });
 
-/** Above a stage chat's composer while its turn is open: a message there cannot stop the run (ADR 0187). */
+/** At the end of a stage chat while its turn is open: a message there cannot stop the run (ADR 0187). */
 function StageChatNote({ chatId }: { chatId: string }) {
   const api = useApi();
   const [workspaceId, setWorkspaceId] = useState<string | undefined>();

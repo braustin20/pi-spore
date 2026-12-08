@@ -86,7 +86,7 @@ async function mount(element: React.ReactElement, api: Partial<ApiClient> = {}) 
 describe("the workspace-pr approval view", () => {
   const subject = { workspaceId: "W1", title: "Add thing", body: "Why", base: "main" };
 
-  async function renderApproval(busy = false) {
+  async function renderApproval(busy = false, body = subject.body) {
     const { approvalView } = setup();
     if (!approvalView) throw new Error("the github-pr module did not add an approval view");
     expect(approvalView.kind).toBe("workspace-pr");
@@ -94,7 +94,12 @@ describe("the workspace-pr approval view", () => {
     const approve = vi.fn();
     const decline = vi.fn();
     const root = await mount(
-      <View approval={{ subject }} busy={busy} approve={approve} decline={decline} />,
+      <View
+        approval={{ subject: { ...subject, body } }}
+        busy={busy}
+        approve={approve}
+        decline={decline}
+      />,
     );
     return { root, approve, decline };
   }
@@ -116,6 +121,23 @@ describe("the workspace-pr approval view", () => {
     });
     await act(async () => button(root, "Open and merge when checks pass")?.click());
     expect(approve).toHaveBeenCalledWith({ ...subject, title: "New title", mergeWhenReady: true });
+  });
+
+  it("shows the description as Markdown and approves the body edited in Edit", async () => {
+    const { root, approve } = await renderApproval(false, "## Summary\n\n- one");
+    expect(root.querySelector("h2")?.textContent).toBe("Summary");
+    expect(root.querySelector("textarea")).toBeNull();
+    await act(async () => button(root, "Edit")?.click());
+    const textarea = root.querySelector("textarea") as HTMLTextAreaElement;
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+      setter?.call(textarea, "## Changed");
+      textarea.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => button(root, "Preview")?.click());
+    expect(root.querySelector("h2")?.textContent).toBe("Changed");
+    await act(async () => button(root, "Open PR")?.click());
+    expect(approve).toHaveBeenCalledWith({ ...subject, body: "## Changed" });
   });
 
   it("Decline declines", async () => {

@@ -8,7 +8,7 @@ import { Type } from "typebox";
 const AgentResponse = Type.Object({ agent: Agent });
 
 /**
- * The comments staged for a chat's next message (R8.3), above its composer. The server adds them to the next message
+ * The comments staged for a chat's next message (R8.3), at the end of the chat. The server adds them to the next message
  * typed in the workspace's active orchestrator chat. A drop only takes a comment out of the batch; it stays open in
  * Changes.
  */
@@ -75,12 +75,12 @@ export function StagedComments({ chatId }: { chatId: string }) {
   if (staged.length === 0 && !error) return null;
   if (staged.length === 0)
     return (
-      <Panel aria-label="Comments for the next message" className="mb-3">
+      <Panel aria-label="Comments for the next message">
         <p className="m-0 text-sm text-fail">{error}</p>
       </Panel>
     );
   return (
-    <Panel aria-label="Comments for the next message" className="mb-3">
+    <Panel aria-label="Comments for the next message">
       <div className="flex flex-col gap-1.5">
         <div className="flex items-center gap-2 text-sm">
           <span className="flex-1 font-semibold">

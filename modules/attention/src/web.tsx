@@ -15,6 +15,7 @@ import {
   Button,
   Chip,
   EmptyState,
+  Markdown,
   Notice,
   Page,
   PageHeader,
@@ -158,7 +159,7 @@ function PlainApprovalView({ approval, busy, approve, decline }: ApprovalViewPro
   return (
     <div className="flex flex-col gap-2.5">
       <p className="m-0 text-sm font-medium">{approval.title}</p>
-      <p className="m-0 text-sm whitespace-pre-wrap">{approval.reason}</p>
+      <Markdown text={approval.reason} className="text-sm" />
       <DeclineNote note={note} onChange={setNote} />
       <div className="flex gap-2 max-md:flex-wrap">
         <Button variant="primary" disabled={busy} onClick={() => approve()}>
@@ -305,14 +306,14 @@ function ItemCard({
   );
 }
 
-/** The chat's open questions and approvals above its composer: the same cards as Home, so an answer leaves both. */
+/** The chat's open questions and approvals at the end of the chat: the same cards as Home, so an answer leaves both. */
 function ChatAsks({ store, chatId }: { store: InboxStore; chatId: string }) {
   const inbox = useSyncExternalStore(store.subscribe, store.get);
   const [error, setError] = useState<string | undefined>();
   const asks = chatAsks(inbox, chatId);
   if (asks.length === 0) return null;
   return (
-    <div className="mb-3 flex flex-col gap-3">
+    <div className="flex flex-col gap-3">
       {error && (
         <Notice tone="fail">
           <div className="flex items-start gap-2">
