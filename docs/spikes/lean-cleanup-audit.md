@@ -5,6 +5,16 @@
   Card 2 makes the cuts the user approves.
 - Every cut has an id, such as `BR-3`. The user may drop or keep any id or any batch.
 
+## User decision, 2026-12-11
+
+- Section 5: every test cut is approved.
+- D1: D1-a, one table of key phrases, is approved.
+- Section 6: 6.1 to 6.3 are approved, including CM-1 to CM-13.
+- Speed: S1, the split of the three slowest test files, is approved. S2 and S3 are not.
+- Card 2 runs the batches of section 8, each through the `light` pipeline. T4, T5, C1, and C6 cover more than
+  three small units each. Before a test is deleted, `git log -S` shows that no fix commit added it. Agent-facing
+  rule and prompt strings, and everything under `docs/`, keep their references.
+
 ## 1. Method
 
 - **Lines** are non-blank lines of `.ts`, `.tsx`, `.mjs`, `.js` files tracked by Git, without `dist/`. CSS, TOML, and
@@ -548,7 +558,7 @@ Test batches and comment batches are kept apart. Each batch is one pipeline run 
 T4, T5, C1, and C6 span more than three units, because the edits per small unit are a few lines each. The size
 stays inside one lane.
 
-Optional speed batches, not cuts:
+Speed batches, not cuts (the user approved S1 only):
 
 - **S1**: split `modules/bridge/src/pipelines.test.ts` into three files and `modules/bridge/src/runs.test.ts` into
   three, along their `describe` blocks, with the shared setup in `modules/bridge/src/testing.ts`; split
