@@ -293,6 +293,9 @@ these docs is applied by pi-spore.
 - [hermes-acceptance.md](spikes/hermes-acceptance.md): live acceptance against the real profile `pi-spore`,
   with screenshots in `spikes/hermes-acceptance/`. Phase 1 is handoffs in both directions (card Hermes 1.5). Phase 2
   is the Hermes chat page (card Hermes 2.3). Phase 3 is the provider flow on Strata, a dry run (card Hermes 3.4).
+- [lean-cleanup-audit.md](spikes/lean-cleanup-audit.md): tests and comments measured per module (lines, run time,
+  references to documents), the proposed cuts with reasons, what is protected, and the batches for the cleanup.
+  (ADR 0207)
 - [pi-lens-value.md](spikes/pi-lens-value.md): is pi-lens worth its memory cost for pi-spore agents? (ADR 0025)
 - [qwen4-local.md](spikes/qwen4-local.md): Qwen4-35B-A3B on the local RTX 4090 through Strata 0.2.27: pack, launch,
   smoke tests with Pi, speed, and the new Pi provider `strata-desktop`. (card Qwen 4 bench 1)
