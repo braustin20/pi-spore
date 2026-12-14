@@ -2249,6 +2249,9 @@ describe("cancelling a run (ADR 0150)", () => {
       runs.reviseLane(coordinator, { laneId: lane.id, brief: "briefs/one.md" }),
     ).rejects.toMatchObject(refused);
     await expect(runs.mergeLane(coordinator, { laneId: lane.id })).rejects.toMatchObject(refused);
+    await expect(runs.requestPr(coordinator, { title: "Ship it", body: "" })).rejects.toMatchObject(
+      refused,
+    );
     expect(() => runs.answerLane(coordinator, { questionId: "q", answer: "a" })).toThrow(
       expect.objectContaining(refused),
     );
@@ -2732,7 +2735,7 @@ describe("the run PR (ADR 0100, ADR 0130)", () => {
     );
   });
 
-  // Both requests read the run before the workspace check awaits, so without one re-read only one would file.
+  // The workspace check awaits, so both requests reach the file step; the fresh read is what keeps one approval.
   it("files one approval when two requests come in together, and the other answers run_pr_asked", async () => {
     const { server, coordinator } = await mergedRun("pr-race");
 
@@ -2748,6 +2751,20 @@ describe("the run PR (ADR 0100, ADR 0130)", () => {
     expect(filed).toHaveLength(1);
     expect(codes).toEqual(["run_pr_asked"]);
     expect((await openApprovals(server)).map((approval) => approval.id)).toEqual([filed[0]?.id]);
+  });
+
+  // A cancel leaves its merged lanes merged, so only the fresh read before filing stops a request that was still
+  // reading the workspace when the user cancelled. The row write stands for the one `cancelRun` makes, so it lands
+  // inside that read.
+  it("refuses with 409 run_cancelled a request whose workspace check ran across a cancel", async () => {
+    const { server, run, coordinator } = await mergedRun("pr-cancel-midcheck");
+    const asked = runs.requestPr(coordinator, { title: "Ship it", body: "" });
+    server.store.run("UPDATE runs_runs SET state = 'cancelled' WHERE id = ?", run.id);
+
+    await expect(asked).rejects.toThrow(
+      expect.objectContaining({ status: 409, code: "run_cancelled" }),
+    );
+    expect(await openApprovals(server)).toEqual([]);
   });
 
   it("refuses a run with a lane that is not merged or declined with 409 run_not_finished", async () => {

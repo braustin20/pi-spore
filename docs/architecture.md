@@ -1147,7 +1147,8 @@ The `runs` module (not core, requires `projects`, `workspaces`, `agents`, `artif
   (409 `uncommitted_changes`, which names them; gitignored files do not count). A run's gates run on the merged tree
   in that workspace and only the merge is committed, so what a gate's tool changed there stays behind, and the
   coordinator cannot commit it. The check runs when the coordinator asks, not when the user approves, and pi-spore
-  never commits, stages, or reverts those files itself. It files a `run-pr` approval with the title, body, base, and
+  never commits, stages, or reverts those files itself. The refusals run again when it files, so a cancel or a second
+  request in between leaves one approval and no orphan. It files a `run-pr` approval with the title, body, base, and
   head (the run line); its reason names each declined lane and its reason, and the tool ends the turn. On approve,
   where the user may edit the title and body only (422 `approval_run_changed`), the runs module opens the PR through
   the opener the github-pr module sets with `RunsKey.setPrOpener`, the same path as the PR tab's publish, and the run

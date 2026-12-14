@@ -1007,9 +1007,9 @@ export const runsModule: ServerModule = {
       refuseAsk(run);
       await refuseUncommitted(run);
       const approval = host.store.transaction(() => {
-        // The workspace check awaits, so a second request can ask meanwhile. Refuse on the fresh row, and only one
-        // request files.
-        const now = requireRun(run.id);
+        // The workspace check awaits, so a second request can ask and the user can cancel meanwhile. Refuse on the
+        // fresh row, so one request files and a cancelled run files nothing.
+        const now = runOfCaller(caller);
         const lanes = refuseAsk(now);
         const filed = approvals.file(caller, {
           kind: RUN_PR,
