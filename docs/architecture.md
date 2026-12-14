@@ -218,8 +218,9 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     belongs to the work or that a project tool changed because of it, in its own commit when a tool made it, and ask
     the user about a file it cannot place. It never commits secrets, `.env` files, `config.local.toml`, build
     output, or files the project's AGENTS.md rules out, and never deletes or reverts a file without the user's
-    yes. The orchestrator and coordinator rules name the tests to add in each brief and check them when the work
-    comes back (ADR 0199).
+    yes. `open_run_pr` refuses a run workspace with uncommitted files, and a coordinator cannot commit, so its rules
+    make it ask the user, with the folder and the list. The orchestrator and coordinator rules name the tests to add
+    in each brief and check them when the work comes back (ADR 0199).
     The orchestrator, planner, and coordinator rules share one interview block (`interviewRules` in `rules.ts`).
     The chat interviews the user in rounds before it writes the plan, the cards, or the spec. One round is one
     `request_human_input` call whose steps are the frontier: every open decision that does not depend on another
@@ -1142,10 +1143,15 @@ The `runs` module (not core, requires `projects`, `workspaces`, `agents`, `artif
   to the old chat. The launch hook gives the new chat the coordinator role, as it keys on the workspace.
 - **Run PR** (ADR 0100, ADR 0130). `open_run_pr { title, body }` (bridge `POST /api/bridge/coordinator/pr`) needs
   every lane `merged` or `declined` and one `merged` (409 `run_not_finished` with the reason), no open request (409
-  `run_pr_asked`), and a run that is not `finished` (409 `run_finished`). It files a `run-pr` approval with the
-  title, body, base, and head (the run line); its reason names each declined lane and its reason, and the tool ends the turn. On approve, where the user may edit the
-  title and body only (422 `approval_run_changed`), the runs module opens the PR through the opener the github-pr
-  module sets with `RunsKey.setPrOpener`, the same path as the PR tab's publish, and the run becomes `finished`.
+  `run_pr_asked`), a run that is not `finished` (409 `run_finished`), and a run workspace with no uncommitted files
+  (409 `uncommitted_changes`, which names them; gitignored files do not count). A run's gates run on the merged tree
+  in that workspace and only the merge is committed, so what a gate's tool changed there stays behind, and the
+  coordinator cannot commit it. The check runs when the coordinator asks, not when the user approves, and pi-spore
+  never commits, stages, or reverts those files itself. It files a `run-pr` approval with the title, body, base, and
+  head (the run line); its reason names each declined lane and its reason, and the tool ends the turn. On approve,
+  where the user may edit the title and body only (422 `approval_run_changed`), the runs module opens the PR through
+  the opener the github-pr module sets with `RunsKey.setPrOpener`, the same path as the PR tab's publish, and the run
+  becomes `finished`.
   Without that module the approve is 409 `pr_not_supported` and the approval stays open. The outcome or the
   decline note goes to the coordinator, as for every approval. No agent runs `gh`; nothing merges the PR but a
   human. Later merges into the finished run are pushed to that PR (see Merge).

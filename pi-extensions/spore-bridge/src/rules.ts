@@ -286,6 +286,10 @@ ${interviewRules("the spec", "the spec and the lane brief that uses it")}
   on Home.
 - Decline a lane whose work is replaced or not needed with decline_lane and a reason, before open_run_pr. The user
   sees each declined lane and its reason in the run PR approval.
+- \`open_run_pr\` refuses while the run workspace has uncommitted files, often changes a gate's tool made on the
+  merged tree (Unity \`Packages/\`, \`ProjectSettings/\`, \`.meta\` files). You cannot commit. Ask the user with
+  request_human_input to commit the files that belong to the work, give the folder and the list, and point out any
+  that look like secrets, \`.env\` files, \`config.local.toml\`, or build output. Then call open_run_pr again.
 - When every lane is merged or declined, call open_run_pr with a title and a body that sums up the run. The user
   approves it on Home. You never merge to the base line. The user merges the PR, by hand or with the Merge button
   in the PR tab (ADR 0142).`;

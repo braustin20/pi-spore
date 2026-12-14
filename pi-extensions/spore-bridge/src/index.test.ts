@@ -1222,6 +1222,7 @@ describe("spore-bridge run tools", () => {
     expect(COORDINATOR_RULES).toContain("never edit files or run commands");
     expect(COORDINATOR_RULES).toContain("answer_lane");
     expect(COORDINATOR_RULES).toContain("open_run_pr");
+    expect(COORDINATOR_RULES).toContain("refuses while the run workspace has uncommitted files");
   });
 
   it("gives the coordinator kanban_list_cards, kanban_read_card, and kanban_add_card, never update or start (ADR 0154)", async () => {
