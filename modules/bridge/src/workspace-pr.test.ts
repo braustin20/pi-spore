@@ -282,7 +282,6 @@ describe("a chat asks to open its workspace's PR", () => {
   it("answers 409 uncommitted_changes naming the files, and files and pushes nothing", async () => {
     const server = await start();
     const { call, origin, line, workspace } = await branchWorkspace(server, "dirty");
-    // What a Unity project leaves behind when the editor opens it: a tracked file no commit took.
     writeFileSync(join(workspace.path, "Packages.meta"), "new\n");
 
     const response = await ask(call);
