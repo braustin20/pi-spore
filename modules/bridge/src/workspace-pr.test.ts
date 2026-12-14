@@ -279,6 +279,23 @@ describe("a chat asks to open its workspace's PR", () => {
     expect(await openApprovals(server)).toEqual([]);
   });
 
+  it("answers 409 uncommitted_changes naming the files, and files and pushes nothing", async () => {
+    const server = await start();
+    const { call, origin, line, workspace } = await branchWorkspace(server, "dirty");
+    // What a Unity project leaves behind when the editor opens it: a tracked file no commit took.
+    writeFileSync(join(workspace.path, "Packages.meta"), "new\n");
+
+    const response = await ask(call);
+
+    expect(response.status).toBe(409);
+    const body = (await response.json()) as { error: { code: string; message: string } };
+    expect(body.error.code).toBe("uncommitted_changes");
+    expect(body.error.message).toContain("Packages.meta");
+    expect(await openApprovals(server)).toEqual([]);
+    expect(prCreates()).toEqual([]);
+    expect(remoteHas(origin, line)).toBe(false);
+  });
+
   it("answers 422 not_supported without the github-pr module", async () => {
     const server = await start({ withoutGithubPr: true });
     const { call } = await branchWorkspace(server, "nomod");

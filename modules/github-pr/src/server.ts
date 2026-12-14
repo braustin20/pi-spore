@@ -116,6 +116,9 @@ const NOT_ENDED = ["running", "waiting", "interrupted"] as const;
 const LOG_MESSAGE_CHARS = 200;
 /** The approval kind a chat files to ask the user to open its workspace's PR (ADR 0100). */
 const WORKSPACE_PR = "workspace-pr";
+/** How many uncommitted files the `open_pr` refusal reads, and how many it names. */
+const UNCOMMITTED_LIMIT = 1000;
+const LISTED_FILES = 20;
 
 export interface GithubPrModuleOptions {
   gh?: GhCommand;
@@ -813,6 +816,30 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
         return existing;
       };
 
+      /**
+       * Refuse with 409 `uncommitted_changes` while the worktree holds files no commit names, and name them. None
+       * without a VCS that shows them.
+       */
+      const refuseUncommitted = async (workspace: Workspace): Promise<void> => {
+        const changes = (await providerOf(workspace)).changes;
+        if (!changes) return;
+        const paths = (
+          await changes.files({ path: workspace.path }, { kind: "uncommitted" }, UNCOMMITTED_LIMIT)
+        ).files
+          .map((file) => file.path)
+          .sort();
+        if (paths.length === 0) return;
+        const listed =
+          paths.length > LISTED_FILES
+            ? `${paths.slice(0, LISTED_FILES).join(", ")} and ${paths.length - LISTED_FILES} more`
+            : paths.join(", ");
+        throw new ApiError(
+          409,
+          "uncommitted_changes",
+          `The workspace has uncommitted files: ${listed}. Commit them, or ask the user about them, then call open_pr again.`,
+        );
+      };
+
       /** The one path for the publish route and the `PullRequestsKey` interface. */
       const openPullRequest = async (
         workspaceId: string,
@@ -860,6 +887,7 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
       ): Promise<Approval> => {
         const { workspace } = await publishable(caller.workspaceId);
         refuseOpenPr(workspace.id);
+        await refuseUncommitted(workspace);
         const base = await baseOf(workspace);
         if (!base) {
           throw new ApiError(

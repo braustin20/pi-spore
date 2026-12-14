@@ -1820,8 +1820,10 @@ Requirements R9.
 - Workspace PR by approval (ADR 0163). The module sets the bridge's requester with `BridgeKey.setPrRequester`, so
   the bridge does not depend on it. `open_pr` (bridge `POST /api/bridge/workspace/pr`, not for read-only callers)
   refuses, before it files anything, a workspace that cannot be published or has no base (422 `not_supported`), an
-  open PR (409 `pr_exists`), and an open request (409 `workspace_pr_asked`, naming it). Otherwise it files a
-  `workspace-pr` approval with the base the tab shows (the workspace's base, else the project's default) and
+  open PR (409 `pr_exists`), and an open request (409 `workspace_pr_asked`, naming it). A worktree with uncommitted
+  files is 409 `uncommitted_changes`, which names them; gitignored files do not count. The check runs when the chat
+  asks, not when the user approves, and pi-spore never commits, stages, or reverts those files itself. Otherwise it
+  files a `workspace-pr` approval with the base the tab shows (the workspace's base, else the project's default) and
   records it in `github_pr_asks`. On approve, where the user may edit only the title and body (422
   `approval_workspace_changed`), it opens the PR through the Publish path. `decided` deletes the ask row. Nothing is
   pushed before approve; decline pushes nothing. Without this module the route answers 422 `not_supported`.
