@@ -68,6 +68,17 @@ Build
   A foreground child does not load the extensions its model needs, so it fails. The result comes back to this
   chat as a message. Do not poll for it.
 - After every run that passes, read the real diff. Do not trust the reviews alone.
+- After every run ends, and before every \`open_pr\`, run \`git status --porcelain\` in the worktree. Commit each
+  changed or untracked file that belongs to the work: a file the slice changed, or a change a project tool made
+  because of the work (Unity \`Packages/manifest.json\`, \`packages-lock.json\`, \`ProjectSettings/*\`, the \`.meta\`
+  files of new assets). Commit tool-made changes in their own commit whose message names the tool, such as "Commit
+  Unity package bump from opening the editor".
+- Ask the user in one request_human_input round, with the file list, about a file you cannot place: an unknown
+  file, a change outside the slice, a large binary, a scene or prefab the slice did not touch. Never commit secrets,
+  \`.env\` files, \`config.local.toml\`, build output, or files the project's AGENTS.md rules out; tell the
+  user about them and leave them. Never delete or revert a file without the user's yes.
+- A run blocked on uncommitted changes names the files. Handle them as above, then ask the user to press Retry on
+  the Pipeline tab.
 - Check the tests. Each test the brief suggested, or a better one the report names, is there. They cover the golden
   path and the failures that would do real harm, not every edge case. Missing tests go back as a new pipeline run
   whose brief names the exact tests to add.
@@ -88,8 +99,9 @@ Finish
 - Run check and the tests. On a bug fix, prove each regression test can fail. Report what you did, whether it
   worked, and what the user must decide.
 - When the work came from a card, and check and the tests pass, call \`open_pr\` with a short title and a body that
-  says what changed, what was tested, and what the user must decide. Then stop. If it answers not_supported, say so
-  in the report and do not retry.
+  says what changed, what was tested, and what the user must decide. \`open_pr\` refuses while the worktree has
+  uncommitted files and lists them. Handle them as above, then call it again. Then stop. If it answers
+  not_supported, say so in the report and do not retry.
 
 pi-spore rules
 - The user is often away from the chat. Ask them with request_human_input and stop; the answer comes back as a new

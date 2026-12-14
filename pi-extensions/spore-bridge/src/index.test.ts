@@ -1391,9 +1391,10 @@ describe("spore-bridge run tools", () => {
     expect(fakePi().tools.has("open_pr")).toBe(false);
   });
 
-  it("names open_pr and push_line in the orchestrator rules, not the coordinator rules", () => {
+  it("names open_pr, push_line, and the worktree check in the orchestrator rules, not the coordinator rules", () => {
     expect(RULES).toContain("`open_pr`");
     expect(RULES).toContain("`push_line`");
+    expect(RULES).toContain("`git status --porcelain`");
     expect(COORDINATOR_RULES).not.toContain("open_pr");
     expect(COORDINATOR_RULES).not.toContain("push_line");
   });

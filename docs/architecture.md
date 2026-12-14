@@ -213,9 +213,12 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     the full `run_action test`, before every `report`, and puts both results in it, so a break shows up before the
     reviewers, not at the final gates. The orchestrator rules say to start
     every subagent with `async: true`, because a foreground child does not load the chat's extensions (ADR 0120),
-    and to send each slice of feature code through the workspace pipeline, not a `worker` subagent (ADR 0162). The
-    orchestrator and coordinator rules name the tests to add in each brief and check them when the work comes back
-    (ADR 0199).
+    and to send each slice of feature code through the workspace pipeline, not a `worker` subagent (ADR 0162). They
+    also make the chat look at the worktree after every run ends and before every `open_pr`: commit each file that
+    belongs to the work or that a project tool changed because of it, in its own commit when a tool made it, and ask
+    the user about a file it cannot place. It never commits secrets, config, or build output, and never deletes or
+    reverts a file without the user's yes. The orchestrator and coordinator rules name the tests to add in each brief
+    and check them when the work comes back (ADR 0199).
     The orchestrator, planner, and coordinator rules share one interview block (`interviewRules` in `rules.ts`).
     The chat interviews the user in rounds before it writes the plan, the cards, or the spec. One round is one
     `request_human_input` call whose steps are the frontier: every open decision that does not depend on another
