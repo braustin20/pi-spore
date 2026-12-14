@@ -2732,6 +2732,24 @@ describe("the run PR (ADR 0100, ADR 0130)", () => {
     );
   });
 
+  // Both requests read the run before the workspace check awaits, so without one re-read only one would file.
+  it("files one approval when two requests come in together, and the other answers run_pr_asked", async () => {
+    const { server, coordinator } = await mergedRun("pr-race");
+
+    const outcomes = await Promise.allSettled([
+      runs.requestPr(coordinator, { title: "Ship it", body: "" }),
+      runs.requestPr(coordinator, { title: "Again", body: "" }),
+    ]);
+    const filed = outcomes.flatMap((entry) => (entry.status === "fulfilled" ? [entry.value] : []));
+    const codes = outcomes.flatMap((entry) =>
+      entry.status === "rejected" ? [(entry.reason as { code: string }).code] : [],
+    );
+
+    expect(filed).toHaveLength(1);
+    expect(codes).toEqual(["run_pr_asked"]);
+    expect((await openApprovals(server)).map((approval) => approval.id)).toEqual([filed[0]?.id]);
+  });
+
   it("refuses a run with a lane that is not merged or declined with 409 run_not_finished", async () => {
     const server = await start();
     const { projectId } = await project(server, "pr-early", GREEN);
