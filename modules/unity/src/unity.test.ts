@@ -403,14 +403,14 @@ describe("Open in Unity", () => {
     await json(
       await server.request("POST", `/api/agents/${agent.id}/prompt`, { message: "hello" }),
     );
-    expect(await statusOf()).not.toBe("stopped");
+    expect(["idle", "busy"]).toContain(await statusOf());
 
     const error = await errorOf(
       await server.request("POST", `/api/workspaces/${a.id}/archive`, { force: true }),
       409,
     );
     expect(error.code).toBe("editor_open");
-    expect(await statusOf()).not.toBe("stopped");
+    expect(["idle", "busy"]).toContain(await statusOf());
     const { workspace } = (await json(await server.request("GET", `/api/workspaces/${a.id}`))) as {
       workspace: { state: string };
     };
