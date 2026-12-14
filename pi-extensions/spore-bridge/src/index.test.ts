@@ -1222,6 +1222,7 @@ describe("spore-bridge run tools", () => {
     expect(COORDINATOR_RULES).toContain("never edit files or run commands");
     expect(COORDINATOR_RULES).toContain("answer_lane");
     expect(COORDINATOR_RULES).toContain("open_run_pr");
+    expect(COORDINATOR_RULES).toContain("refuses while the run workspace has uncommitted files");
   });
 
   it("gives the coordinator kanban_list_cards, kanban_read_card, and kanban_add_card, never update or start (ADR 0154)", async () => {
@@ -1391,9 +1392,10 @@ describe("spore-bridge run tools", () => {
     expect(fakePi().tools.has("open_pr")).toBe(false);
   });
 
-  it("names open_pr and push_line in the orchestrator rules, not the coordinator rules", () => {
+  it("names open_pr, push_line, and the worktree check in the orchestrator rules, not the coordinator rules", () => {
     expect(RULES).toContain("`open_pr`");
     expect(RULES).toContain("`push_line`");
+    expect(RULES).toContain("`git status --porcelain`");
     expect(COORDINATOR_RULES).not.toContain("open_pr");
     expect(COORDINATOR_RULES).not.toContain("push_line");
   });

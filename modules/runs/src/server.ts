@@ -222,6 +222,10 @@ const DEPENDENCY_FILES = ["package.json", "package-lock.json"];
 /** How many files of a merge to list. A truncated list runs `setup`, so a big merge plays safe. */
 const MERGE_FILES_LIMIT = 500;
 
+/** How many uncommitted files the `open_run_pr` refusal reads, and how many it names. */
+const UNCOMMITTED_LIMIT = 1000;
+const LISTED_FILES = 20;
+
 /** `blocked` comes from the lane's pipeline run, which the pipelines module owns. */
 const laneToView = (row: LaneRow, blocked: string | undefined): Lane => ({
   id: row.id,
@@ -942,8 +946,35 @@ export const runsModule: ServerModule = {
       return answered;
     };
 
-    const requestPr = (caller: BridgeCaller, request: OpenRunPrRequest): Approval => {
-      const run = runOfCaller(caller);
+    /**
+     * Refuse with 409 `uncommitted_changes` and name the files while the run's worktree holds files no commit names.
+     * A lane's gates run on the merged tree there and only the merge is committed, so what a gate's tool changed
+     * stays behind. A VCS with no `changes` reports none.
+     */
+    const refuseUncommitted = async (run: RunRow): Promise<void> => {
+      const changes = projects.vcsFor(await projects.get(run.project_id)).changes;
+      if (!changes) return;
+      const path = workspaces.get(run.workspace_id).path;
+      const { files } = await changes.files(
+        { path, line: run.line },
+        { kind: "uncommitted" },
+        UNCOMMITTED_LIMIT,
+      );
+      const paths = files.map((file) => file.path).sort();
+      if (paths.length === 0) return;
+      const listed =
+        paths.length > LISTED_FILES
+          ? `${paths.slice(0, LISTED_FILES).join(", ")} and ${paths.length - LISTED_FILES} more`
+          : paths.join(", ");
+      throw new ApiError(
+        409,
+        "uncommitted_changes",
+        `The run workspace ${path} has uncommitted files: ${listed}. Ask the user to commit them, then call open_run_pr again.`,
+      );
+    };
+
+    /** The 409 refusals that need no reading of the workspace, in their order. The lanes come back for the reason. */
+    const refuseAsk = (run: RunRow): LaneRow[] => {
       if (run.state === "finished") {
         throw new ApiError(409, "run_finished", `The PR of run ${run.id} is open`);
       }
@@ -965,10 +996,24 @@ export const runsModule: ServerModule = {
           `Approval ${run.pr_approval_id} already asks the user to open the PR of run ${run.id}`,
         );
       }
+      return lanes;
+    };
+
+    const requestPr = async (
+      caller: BridgeCaller,
+      request: OpenRunPrRequest,
+    ): Promise<Approval> => {
+      const run = runOfCaller(caller);
+      refuseAsk(run);
+      await refuseUncommitted(run);
       const approval = host.store.transaction(() => {
+        // The workspace check awaits, so a second request can ask and the user can cancel meanwhile. Refuse on the
+        // fresh row, so one request files and a cancelled run files nothing.
+        const now = runOfCaller(caller);
+        const lanes = refuseAsk(now);
         const filed = approvals.file(caller, {
           kind: RUN_PR,
-          title: `Open the PR of run "${workspaces.get(run.workspace_id).name}"`,
+          title: `Open the PR of run "${workspaces.get(now.workspace_id).name}"`,
           // ADR 0183: the user reads each declined lane and its reason here, before the PR opens.
           reason: [
             "Opening a PR sends the run's branch and this text to GitHub. pi-spore never merges it; a human does (ADR 0130).",
@@ -980,14 +1025,14 @@ export const runsModule: ServerModule = {
               ),
           ].join(" "),
           subject: {
-            runId: run.id,
+            runId: now.id,
             title: request.title,
             body: request.body,
-            base: run.base,
-            head: run.line,
+            base: now.base,
+            head: now.line,
           } satisfies RunPrSubject,
         });
-        host.store.run("UPDATE runs_runs SET pr_approval_id = ? WHERE id = ?", filed.id, run.id);
+        host.store.run("UPDATE runs_runs SET pr_approval_id = ? WHERE id = ?", filed.id, now.id);
         return filed;
       });
       publish();
