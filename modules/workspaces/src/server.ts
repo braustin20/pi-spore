@@ -21,6 +21,7 @@ import {
   type CopyCreatedListener,
   type DeleteListener,
   type LeaveListener,
+  type RemoveCopyCheck,
   type RemoveCopyListener,
   type ResumeListener,
   type RetentionListener,
@@ -311,6 +312,7 @@ export const workspacesModule: ServerModule = {
     const leaveListeners: LeaveListener[] = [];
     const createdListeners: CopyCreatedListener[] = [];
     const removeListeners: RemoveCopyListener[] = [];
+    const removeChecks: RemoveCopyCheck[] = [];
     const resumeListeners: ResumeListener[] = [];
     const stateListeners: StateChangeListener[] = [];
     const retentionListeners: RetentionListener[] = [];
@@ -337,6 +339,9 @@ export const workspacesModule: ServerModule = {
       },
       beforeRemoveCopy: (listener) => {
         removeListeners.push(listener);
+      },
+      checkRemoveCopy: (check) => {
+        removeChecks.push(check);
       },
       afterResume: (listener) => {
         resumeListeners.push(listener);
@@ -454,12 +459,14 @@ export const workspacesModule: ServerModule = {
         const copy = copyOf(row);
         // A copy that still holds work is refused by the removal below, and leaving active cannot be undone: it
         // stops the chats, terminals, and runs of the workspace. Ask the copy first, in the same words the
-        // removal would use, so a refused archive stops nothing.
+        // removal would use, so a refused archive stops nothing. The checks of other modules refuse the same way,
+        // even when forced.
         if (copy && !force) {
           const project = await projects.get(row.project_id);
           const reason = await projects.vcsFor(project).lostWork(project, copy);
           if (reason) throw new ApiError(409, "uncommitted_work", reason);
         }
+        if (copy) for (const check of removeChecks) await check(toWorkspace(row));
         if (row.state === "active") await leaveActive(row, "archived");
         const steps: StepReport[] = [];
         if (copy) {

@@ -387,6 +387,36 @@ describe("Open in Unity", () => {
     expect(existsSync(a.path)).toBe(false);
   });
 
+  it("keeps the chats of a workspace running when Unity refuses its archive", async () => {
+    const { a } = await setup();
+    await json(await open(a));
+    const { agent } = (await json(
+      await server.request("POST", "/api/agents", { workspaceId: a.id }),
+      201,
+    )) as { agent: { id: string } };
+    const statusOf = async () =>
+      (
+        (await json(await server.request("GET", `/api/agents/${agent.id}`))) as {
+          agent: { status: string };
+        }
+      ).agent.status;
+    await json(
+      await server.request("POST", `/api/agents/${agent.id}/prompt`, { message: "hello" }),
+    );
+    expect(await statusOf()).not.toBe("stopped");
+
+    const error = await errorOf(
+      await server.request("POST", `/api/workspaces/${a.id}/archive`, { force: true }),
+      409,
+    );
+    expect(error.code).toBe("editor_open");
+    expect(await statusOf()).not.toBe("stopped");
+    const { workspace } = (await json(await server.request("GET", `/api/workspaces/${a.id}`))) as {
+      workspace: { state: string };
+    };
+    expect(workspace.state).toBe("active");
+  });
+
   it("archives a worktree whose editor was seen and then closed outside pi-spore", async () => {
     const { a } = await setup();
     await json(await open(a));

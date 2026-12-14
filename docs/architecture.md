@@ -2575,7 +2575,7 @@ See [ADR 0011](decisions/0011-unity-support.md).
   - The lease is reconciled on every read. An editor that was seen and is gone drops the lease. A lease whose
     editor was never seen counts as a starting editor for 10 minutes, then is dropped. The archive check skips
     `unity status`; it still drops a lease whose editor was seen and is gone, where processes can be listed.
-  - Archiving a workspace whose folder has an editor open fails with 409 `editor_open`, even with force.
+  - Archiving a workspace whose folder has an editor open fails with 409 `editor_open`, even with force, and stops nothing.
   - Other modules use the `UnityEditorsKey` interface: `editors(projectId)`, `open(workspaceId, owner)`,
     `close(projectId, path)`.
   - Later: an agent that needs the editor (for unity-mcp work) creates an Approval and opens Unity only after a
@@ -2981,8 +2981,9 @@ See [ADR 0161](decisions/0161-dev-server-for-the-user.md). pi-spore's own `[acti
 
 The workspaces module calls other modules around a copy through its contract: `afterCopyCreated` and
 `beforeRemoveCopy` return step reports, which the create and archive responses list in `steps`. A failed
-`beforeRemoveCopy` step answers 409 `<step>_failed` unless the archive is forced. An archive asks the provider
-`lostWork` before it stops anything: a copy that holds work answers 409 `uncommitted_work`, and the chats,
+`beforeRemoveCopy` step answers 409 `<step>_failed` unless the archive is forced. `checkRemoveCopy` registers a
+check that runs before the archive stops anything, even when forced; a refusal leaves the chats, terminals, and
+runs running. An archive asks the provider `lostWork` before it stops anything: a copy that holds work answers 409 `uncommitted_work`, and the chats,
 terminals, and runs of the workspace keep running, because the removal would refuse anyway and leaving active
 cannot be undone. While an archive runs, `archiving()` names the workspace, so a module that reads its worktree
 can tell a removal in progress from a broken copy. `afterStateChange` runs after every park, resume, and archive;
