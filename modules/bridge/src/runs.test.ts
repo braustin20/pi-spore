@@ -1408,7 +1408,7 @@ describe("decline_lane (ADR 0183)", () => {
   it("opens the way to the run PR when a failed lane is declined, and names it on the approval", async () => {
     const { server, coordinator, dropped } = await mergedAndFailed("decline-pr");
 
-    expect(() => runs.requestPr(coordinator, { title: "Ship it", body: "" })).toThrow(
+    await expect(runs.requestPr(coordinator, { title: "Ship it", body: "" })).rejects.toThrow(
       expect.objectContaining({
         status: 409,
         code: "run_not_finished",
@@ -1426,7 +1426,7 @@ describe("decline_lane (ADR 0183)", () => {
       state: "declined",
       message: "redone in the kept lane",
     });
-    const filed = runs.requestPr(coordinator, { title: "Ship it", body: "" });
+    const filed = await runs.requestPr(coordinator, { title: "Ship it", body: "" });
     const [approval] = await openApprovals(server);
     expect(approval?.id).toBe(filed.id);
     expect(approval?.reason).toContain('Declined lane "dropped": redone in the kept lane.');
@@ -2538,7 +2538,10 @@ describe("the run PR (ADR 0100, ADR 0130)", () => {
   it("files one run-pr approval and opens nothing until the user approves", async () => {
     const { server, run, coordinator, origin } = await mergedRun("pr-file");
 
-    const filed = runs.requestPr(coordinator, { title: "Ship it", body: "All lanes merged." });
+    const filed = await runs.requestPr(coordinator, {
+      title: "Ship it",
+      body: "All lanes merged.",
+    });
 
     expect(await openApprovals(server)).toEqual([
       expect.objectContaining({
@@ -2558,9 +2561,31 @@ describe("the run PR (ADR 0100, ADR 0130)", () => {
     expect(remoteHas(origin, run.line)).toBe(false);
   });
 
+  // A run's gates run on the merged tree in its own workspace and only the merge is committed, so a file a gate's
+  // tool changed there stays behind and later blocks archiving that workspace.
+  it("refuses a run workspace with uncommitted files with 409 uncommitted_changes, and files nothing", async () => {
+    const { server, run, coordinator } = await mergedRun("pr-dirty");
+    const workspace = await workspaceOf(server, run.workspaceId);
+    writeFileSync(join(workspace.path, "Packages.meta"), "new\n");
+
+    await expect(runs.requestPr(coordinator, { title: "Ship it", body: "" })).rejects.toThrow(
+      expect.objectContaining({
+        status: 409,
+        code: "uncommitted_changes",
+        message: expect.stringContaining(
+          `${workspace.path} has uncommitted files: Packages.meta. Ask the user to commit them`,
+        ),
+      }),
+    );
+    expect(await openApprovals(server)).toEqual([]);
+  });
+
   it("opens the PR once on approve, with the edited title, and finishes the run", async () => {
     const { server, run, coordinator, origin } = await mergedRun("pr-approve");
-    const filed = runs.requestPr(coordinator, { title: "Ship it", body: "All lanes merged." });
+    const filed = await runs.requestPr(coordinator, {
+      title: "Ship it",
+      body: "All lanes merged.",
+    });
 
     await json(
       await decide(server, filed.id, "approve", {
@@ -2592,7 +2617,7 @@ describe("the run PR (ADR 0100, ADR 0130)", () => {
       gates: { ...GREEN, lint: "fail" },
     });
     writeFileSync(join(server.paths.root, "pipelines", "lint.toml"), LINT_PIPELINE);
-    const filed = runs.requestPr(coordinator, { title: "Ship it", body: "" });
+    const filed = await runs.requestPr(coordinator, { title: "Ship it", body: "" });
     await json(await decide(server, filed.id, "approve", {}));
     await deliveredWith(server, run.coordinatorAgentId, "Opened PR #1");
     await stopped(server, run.coordinatorAgentId);
@@ -2638,7 +2663,7 @@ describe("the run PR (ADR 0100, ADR 0130)", () => {
   /** A run whose PR is open, with a new chat as its coordinator and a second lane that passed. */
   async function finishedRunWithLane(name: string) {
     const { server, run, coordinator, origin, folder } = await mergedRun(name);
-    const filed = runs.requestPr(coordinator, { title: "Ship it", body: "" });
+    const filed = await runs.requestPr(coordinator, { title: "Ship it", body: "" });
     await json(await decide(server, filed.id, "approve", {}));
     await deliveredWith(server, run.coordinatorAgentId, "Opened PR #1");
     await stopped(server, run.coordinatorAgentId);
@@ -2686,7 +2711,7 @@ describe("the run PR (ADR 0100, ADR 0130)", () => {
 
   it("answers 409 pr_not_supported on approve without the github-pr module, and the approval stays open", async () => {
     const { server, coordinator } = await mergedRun("pr-no-module", { withoutGithubPr: true });
-    const filed = runs.requestPr(coordinator, { title: "Ship it", body: "" });
+    const filed = await runs.requestPr(coordinator, { title: "Ship it", body: "" });
 
     const response = await decide(server, filed.id, "approve", {});
 
@@ -2697,12 +2722,14 @@ describe("the run PR (ADR 0100, ADR 0130)", () => {
 
   it("refuses a second request while one is open with 409 run_pr_asked", async () => {
     const { coordinator } = await mergedRun("pr-twice");
-    const filed = runs.requestPr(coordinator, { title: "Ship it", body: "" });
+    const filed = await runs.requestPr(coordinator, { title: "Ship it", body: "" });
 
-    expect(() => runs.requestPr(coordinator, { title: "Again", body: "" })).toThrow(
+    await expect(runs.requestPr(coordinator, { title: "Again", body: "" })).rejects.toThrow(
       expect.objectContaining({ status: 409, code: "run_pr_asked" }),
     );
-    expect(() => runs.requestPr(coordinator, { title: "Again", body: "" })).toThrow(filed.id);
+    await expect(runs.requestPr(coordinator, { title: "Again", body: "" })).rejects.toThrow(
+      filed.id,
+    );
   });
 
   it("refuses a run with a lane that is not merged or declined with 409 run_not_finished", async () => {
@@ -2710,7 +2737,7 @@ describe("the run PR (ADR 0100, ADR 0130)", () => {
     const { projectId } = await project(server, "pr-early", GREEN);
     const { run, coordinator } = await createRun(server, projectId, "pr-early");
 
-    expect(() => runs.requestPr(coordinator, { title: "x", body: "" })).toThrow(
+    await expect(runs.requestPr(coordinator, { title: "x", body: "" })).rejects.toThrow(
       expect.objectContaining({
         status: 409,
         code: "run_not_finished",
@@ -2720,7 +2747,7 @@ describe("the run PR (ADR 0100, ADR 0130)", () => {
     const lane = await startLane(run, coordinator, "early");
     await laneChanges(server, run, lane.id, "feature.txt", "x\n");
 
-    expect(() => runs.requestPr(coordinator, { title: "x", body: "" })).toThrow(
+    await expect(runs.requestPr(coordinator, { title: "x", body: "" })).rejects.toThrow(
       expect.objectContaining({
         status: 409,
         code: "run_not_finished",
@@ -2732,7 +2759,7 @@ describe("the run PR (ADR 0100, ADR 0130)", () => {
 
   it("gives the coordinator the decline note, opens nothing, and lets it ask again", async () => {
     const { server, run, coordinator, origin } = await mergedRun("pr-decline");
-    const filed = runs.requestPr(coordinator, { title: "Ship it", body: "" });
+    const filed = await runs.requestPr(coordinator, { title: "Ship it", body: "" });
 
     await json(await decide(server, filed.id, "decline", { note: "Reword the title" }));
 
@@ -2741,12 +2768,14 @@ describe("the run PR (ADR 0100, ADR 0130)", () => {
     expect(ghCalls()).toEqual([]);
     expect(remoteHas(origin, run.line)).toBe(false);
     expect((await getRun(server, run.id)).state).toBe("running");
-    expect(runs.requestPr(coordinator, { title: "Better", body: "" }).id).not.toBe(filed.id);
+    expect((await runs.requestPr(coordinator, { title: "Better", body: "" })).id).not.toBe(
+      filed.id,
+    );
   });
 
   it("keeps the approval open when approve changes the head, with 422 approval_run_changed", async () => {
     const { server, coordinator } = await mergedRun("pr-head");
-    const filed = runs.requestPr(coordinator, { title: "Ship it", body: "" });
+    const filed = await runs.requestPr(coordinator, { title: "Ship it", body: "" });
 
     const response = await decide(server, filed.id, "approve", {
       subject: { ...(filed.subject as RunPrSubject), head: "main" },

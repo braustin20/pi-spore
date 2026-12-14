@@ -73,9 +73,10 @@ export interface Runs {
    * Files a `run-pr` approval for the caller's run, so the user decides whether its one PR opens (ADR 0100, ADR 0130).
    * The PR opens on approve; pi-spore never merges it. 403 `not_coordinator` and 409 `run_cancelled` as above; 409
    * `run_finished` when the PR is already open; 409 `run_not_finished` while a lane is not `merged` or `declined`, or
-   * none is `merged`; 409 `run_pr_asked` while an earlier request waits for the user.
+   * none is `merged`; 409 `run_pr_asked` while an earlier request waits for the user; 409 `uncommitted_changes`, which
+   * names them, while the run's workspace has files no commit names.
    */
-  requestPr(caller: BridgeCaller, request: OpenRunPrRequest): Approval;
+  requestPr(caller: BridgeCaller, request: OpenRunPrRequest): Promise<Approval>;
   /**
    * The run's state and each lane's status, for its coordinator and lane agents, in every run state. 403 `not_in_run`
    * when the caller's workspace is not the run's or one of its lanes'; 404 `run_not_found` for an unknown run.

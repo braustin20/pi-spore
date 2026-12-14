@@ -490,7 +490,7 @@ export const bridgeModule: ServerModule = {
       const caller = bridgeCaller(c);
       refuseReadOnly(caller, "open the run's PR");
       const request = parseJsonBody(OpenRunPrRequest, await c.req.text(), "run PR request");
-      return c.json({ approval: runs.requestPr(caller, request) }, 201);
+      return c.json({ approval: await runs.requestPr(caller, request) }, 201);
     });
 
     host.routes.post("/workspace/pr", async (c) => {

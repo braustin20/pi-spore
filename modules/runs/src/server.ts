@@ -222,6 +222,10 @@ const DEPENDENCY_FILES = ["package.json", "package-lock.json"];
 /** How many files of a merge to list. A truncated list runs `setup`, so a big merge plays safe. */
 const MERGE_FILES_LIMIT = 500;
 
+/** How many uncommitted files the `open_run_pr` refusal reads, and how many it names. */
+const UNCOMMITTED_LIMIT = 1000;
+const LISTED_FILES = 20;
+
 /** `blocked` comes from the lane's pipeline run, which the pipelines module owns. */
 const laneToView = (row: LaneRow, blocked: string | undefined): Lane => ({
   id: row.id,
@@ -942,7 +946,37 @@ export const runsModule: ServerModule = {
       return answered;
     };
 
-    const requestPr = (caller: BridgeCaller, request: OpenRunPrRequest): Approval => {
+    /**
+     * Refuse with 409 `uncommitted_changes` and name the files while the run's worktree holds files no commit names.
+     * A lane's gates run on the merged tree there and only the merge is committed, so what a gate's tool changed
+     * stays behind. A VCS with no `changes` reports none.
+     */
+    const refuseUncommitted = async (run: RunRow): Promise<void> => {
+      const changes = projects.vcsFor(await projects.get(run.project_id)).changes;
+      if (!changes) return;
+      const path = workspaces.get(run.workspace_id).path;
+      const { files } = await changes.files(
+        { path, line: run.line },
+        { kind: "uncommitted" },
+        UNCOMMITTED_LIMIT,
+      );
+      const paths = files.map((file) => file.path).sort();
+      if (paths.length === 0) return;
+      const listed =
+        paths.length > LISTED_FILES
+          ? `${paths.slice(0, LISTED_FILES).join(", ")} and ${paths.length - LISTED_FILES} more`
+          : paths.join(", ");
+      throw new ApiError(
+        409,
+        "uncommitted_changes",
+        `The run workspace ${path} has uncommitted files: ${listed}. Ask the user to commit them, then call open_run_pr again.`,
+      );
+    };
+
+    const requestPr = async (
+      caller: BridgeCaller,
+      request: OpenRunPrRequest,
+    ): Promise<Approval> => {
       const run = runOfCaller(caller);
       if (run.state === "finished") {
         throw new ApiError(409, "run_finished", `The PR of run ${run.id} is open`);
@@ -965,6 +999,7 @@ export const runsModule: ServerModule = {
           `Approval ${run.pr_approval_id} already asks the user to open the PR of run ${run.id}`,
         );
       }
+      await refuseUncommitted(run);
       const approval = host.store.transaction(() => {
         const filed = approvals.file(caller, {
           kind: RUN_PR,
