@@ -26,6 +26,12 @@ export type RemoveCopyListener = (
   options: { force: boolean },
 ) => Promise<StepReport | undefined>;
 
+/**
+ * Runs before an archive stops anything, with no side effects. It refuses by throwing ApiError, and runs even when
+ * the archive is forced.
+ */
+export type RemoveCopyCheck = (workspace: Workspace) => Promise<void>;
+
 /** Runs after a parked workspace is active again, so work that waited for it can go on. */
 export type ResumeListener = (workspace: Workspace) => void;
 
@@ -78,6 +84,7 @@ export interface Workspaces {
   beforeLeaveActive(listener: LeaveListener): void;
   afterCopyCreated(listener: CopyCreatedListener): void;
   beforeRemoveCopy(listener: RemoveCopyListener): void;
+  checkRemoveCopy(check: RemoveCopyCheck): void;
   afterResume(listener: ResumeListener): void;
   afterStateChange(listener: StateChangeListener): void;
   onRetention(listener: RetentionListener): void;

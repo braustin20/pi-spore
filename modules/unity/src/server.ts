@@ -113,9 +113,9 @@ export function createUnityModule(options: UnityModuleOptions = {}): ServerModul
       });
 
       // Archiving removes the folder, which must not happen under an open editor. Force does not skip this.
-      workspaces.beforeRemoveCopy(async (workspace) => {
+      workspaces.checkRemoveCopy(async (workspace) => {
         const project = await projects.get(workspace.projectId);
-        if (!project.traits.some((trait) => trait.id === "unity")) return undefined;
+        if (!project.traits.some((trait) => trait.id === "unity")) return;
         const { editors: open } = await editors.scan(project.id, { status: false });
         if (open.some((editor) => editor.path === resolve(workspace.path))) {
           throw new ApiError(
@@ -124,7 +124,6 @@ export function createUnityModule(options: UnityModuleOptions = {}): ServerModul
             `Unity has ${workspace.path} open. Save and close it in Unity before archiving.`,
           );
         }
-        return undefined;
       });
 
       // ADR 0121: the lease of a deleted workspace goes with it.
