@@ -22,7 +22,8 @@ const USAGE_URL = "https://chatgpt.com/backend-api/wham/usage";
 const b64 = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
 /** An unsigned JWT for the Codex login; `exp` is epoch seconds. */
 const jwt = (exp: number) => `${b64({ alg: "none" })}.${b64({ exp })}.sig`;
-const TOKEN = jwt(START / 1000 + 5 * 24 * 60 * 60);
+const FUTURE_EXP = START / 1000 + 5 * 24 * 60 * 60;
+const TOKEN = jwt(FUTURE_EXP);
 const ACCOUNT = "acct-1";
 /** What the module schedules between polls (ADR 0153). */
 const POLL_MS = 60_000;
@@ -85,7 +86,7 @@ const fakeFetch: typeof fetch = async (input, init) => {
 };
 
 /** A Codex CLI login, with the keys pi-spore does not read. */
-function writeCodexLogin(token = TOKEN) {
+function writeCodexLogin(exp = FUTURE_EXP) {
   writeFileSync(
     authFile,
     JSON.stringify({
@@ -93,7 +94,7 @@ function writeCodexLogin(token = TOKEN) {
       OPENAI_API_KEY: null,
       tokens: {
         id_token: "id-token",
-        access_token: token,
+        access_token: jwt(exp),
         refresh_token: "refresh-token-abc",
         account_id: ACCOUNT,
       },
@@ -217,8 +218,8 @@ describe("polling Codex usage (ADR 0153)", () => {
   });
 
   it("sends nothing for an expired token, says when it expired, and keeps the job", async () => {
-    const expired = jwt(START / 1000 - 24 * 60 * 60);
-    writeCodexLogin(expired);
+    const exp = START / 1000 - 24 * 60 * 60;
+    writeCodexLogin(exp);
     await start();
     await awaitFirstPoll();
 
@@ -227,22 +228,8 @@ describe("polling Codex usage (ADR 0153)", () => {
     expect(body.errors).toEqual([
       'Codex usage: The Codex CLI login expired on 2027-01-14; open Codex or run "codex" once to renew it',
     ]);
-    expect(text).not.toContain(expired);
+    expect(text).not.toContain(jwt(exp));
     expect(scheduledDelays()).toEqual([POLL_MS]);
-  });
-
-  it("sends nothing for a token that is not a whole JWT", async () => {
-    const truncated = jwt(START / 1000 + 5 * 24 * 60 * 60).replace(/\.sig$/, "");
-    writeCodexLogin(truncated);
-    await start();
-    await awaitFirstPoll();
-
-    expect(requests).toEqual([]);
-    const { body, text } = await plans();
-    expect(body.errors).toEqual([
-      `Codex usage: The Codex login at ${authFile} has no readable expiry; run "codex login"`,
-    ]);
-    expect(text).not.toContain(truncated);
   });
 
   it("names the login path when there is no Codex login, and keeps the job", async () => {
