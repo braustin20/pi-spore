@@ -283,6 +283,8 @@ these docs is applied by pi-spore.
 
 ## Spikes
 
+- [codex-usage-login.md](spikes/codex-usage-login.md): why the Codex usage poll answers 401 while the user is
+  logged in, how long each login's token lasts, and whether Pi's `openai-codex` login would help. (ADR 0153)
 - [hermes-setup.md](spikes/hermes-setup.md): runbook and evidence for the Hermes API server of profile
   `homelab-maintainer`, reachable from the desktop over Tailscale only. (card Hermes 0.1)
 - [hermes-protocol.md](spikes/hermes-protocol.md): how the Hermes API server really behaves (runs, SSE,
