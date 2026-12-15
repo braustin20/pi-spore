@@ -1364,7 +1364,8 @@ See [ADR 0022](decisions/0022-usage-tracking.md).
 - Claude is passive (ADR 0022). Codex is polled (ADR 0153), because the `openai` login sends no headers. The `usage`
   module's job `usage.codex-poll` asks `GET https://chatgpt.com/backend-api/wham/usage` once a minute, started in
   `onStarted`. It reads the Codex CLI login from `$CODEX_HOME/auth.json` (default `~/.codex/auth.json`) read-only and
-  never refreshes it. `readUsageEndpoint` (router) turns the body into `5h` and `7d` windows and `writeReading` merges
+  never refreshes it. It reads the access token's `exp` claim and sends nothing once the token has expired or will
+  within a minute; the error then says the login expired and on which day. `readUsageEndpoint` (router) turns the body into `5h` and `7d` windows and `writeReading` merges
   them into `codex.json`. A failed poll sets a message that `GET /api/usage/plans` returns in `errors`
   (`Codex usage: ...`) and the job goes on. It also counts use from the Codex CLI, which the tap cannot see.
 - The `usage` module (`modules/usage/`, not core, requires `projects`, `workspaces`, `pipelines`, `attention`,

@@ -216,7 +216,7 @@ export function createUsageModule(options: UsageModuleOptions = {}): ServerModul
           name: "poll",
           run: async () => {
             try {
-              const body = await fetchCodexUsage(readCodexLogin(codexHome), fetchFn);
+              const body = await fetchCodexUsage(readCodexLogin(codexHome), fetchFn, host.now());
               await writeReading(host.home.root, readUsageEndpoint(body), host.now());
               codexError = undefined;
             } catch (error) {
