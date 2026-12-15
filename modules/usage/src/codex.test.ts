@@ -19,7 +19,11 @@ import { createUsageModule } from "./server.js";
 const FAKE_PI = fileURLToPath(new URL("../../agents/test-fixtures/fake-pi.mjs", import.meta.url));
 const START = 1_800_000_000_000;
 const USAGE_URL = "https://chatgpt.com/backend-api/wham/usage";
-const TOKEN = "test-token-xyz";
+const b64 = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
+/** An unsigned JWT for the Codex login; `exp` is epoch seconds. */
+const jwt = (exp: number) => `${b64({ alg: "none" })}.${b64({ exp })}.sig`;
+const FUTURE_EXP = START / 1000 + 5 * 24 * 60 * 60;
+const TOKEN = jwt(FUTURE_EXP);
 const ACCOUNT = "acct-1";
 /** What the module schedules between polls (ADR 0153). */
 const POLL_MS = 60_000;
@@ -82,7 +86,7 @@ const fakeFetch: typeof fetch = async (input, init) => {
 };
 
 /** A Codex CLI login, with the keys pi-spore does not read. */
-function writeCodexLogin() {
+function writeCodexLogin(exp = FUTURE_EXP) {
   writeFileSync(
     authFile,
     JSON.stringify({
@@ -90,7 +94,7 @@ function writeCodexLogin() {
       OPENAI_API_KEY: null,
       tokens: {
         id_token: "id-token",
-        access_token: TOKEN,
+        access_token: jwt(exp),
         refresh_token: "refresh-token-abc",
         account_id: ACCOUNT,
       },
@@ -197,8 +201,9 @@ describe("polling Codex usage (ADR 0153)", () => {
 
     const failed = await plans();
     expect(failed.body.errors).toHaveLength(1);
-    expect(failed.body.errors[0]).toContain("HTTP 401");
-    expect(failed.body.errors[0]).toContain('run "codex"');
+    expect(failed.body.errors[0]).toBe(
+      `Codex usage: ChatGPT's usage endpoint rejected the Codex CLI login before it expired; run "codex login"`,
+    );
     expect(failed.text).not.toContain(TOKEN);
     expect(failed.body.plans).toEqual([]);
     // The failed poll did not end the job.
@@ -210,6 +215,21 @@ describe("polling Codex usage (ADR 0153)", () => {
     expect(codexWindow(healed.body, "7d")?.utilization).toBe(0.27);
     expect(healed.body.errors).toEqual([]);
     expect(healed.text).not.toContain(TOKEN);
+  });
+
+  it("sends nothing for an expired token, says when it expired, and keeps the job", async () => {
+    const exp = START / 1000 - 24 * 60 * 60;
+    writeCodexLogin(exp);
+    await start();
+    await awaitFirstPoll();
+
+    expect(requests).toEqual([]);
+    const { body, text } = await plans();
+    expect(body.errors).toEqual([
+      'Codex usage: The Codex CLI login expired on 2027-01-14; open Codex or run "codex" once to renew it',
+    ]);
+    expect(text).not.toContain(jwt(exp));
+    expect(scheduledDelays()).toEqual([POLL_MS]);
   });
 
   it("names the login path when there is no Codex login, and keeps the job", async () => {
