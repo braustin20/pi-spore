@@ -231,6 +231,20 @@ describe("polling Codex usage (ADR 0153)", () => {
     expect(scheduledDelays()).toEqual([POLL_MS]);
   });
 
+  it("sends nothing for a token that is not a whole JWT", async () => {
+    const truncated = jwt(START / 1000 + 5 * 24 * 60 * 60).replace(/\.sig$/, "");
+    writeCodexLogin(truncated);
+    await start();
+    await awaitFirstPoll();
+
+    expect(requests).toEqual([]);
+    const { body, text } = await plans();
+    expect(body.errors).toEqual([
+      `Codex usage: The Codex login at ${authFile} has no readable expiry; run "codex login"`,
+    ]);
+    expect(text).not.toContain(truncated);
+  });
+
   it("names the login path when there is no Codex login, and keeps the job", async () => {
     rmSync(authFile);
     await start();
