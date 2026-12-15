@@ -39,9 +39,7 @@ export function readCodexLogin(codexHome: string): CodexLogin {
   const token = auth.tokens.access_token;
   let exp: number;
   try {
-    const parts = token.split(".");
-    if (parts.length !== 3) throw new Error("not a JWT");
-    const payload = parts[1] ?? "";
+    const payload = token.split(".")[1] ?? "";
     exp = parse(
       TokenClaims,
       JSON.parse(Buffer.from(payload, "base64url").toString("utf8")),
