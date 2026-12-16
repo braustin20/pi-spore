@@ -260,7 +260,7 @@ describe("Pipeline tab", () => {
   });
 });
 
-describe("Pause and Resume (ADR 0187)", () => {
+describe("Pause and Resume", () => {
   const buttons = (root: HTMLElement) =>
     [...header(card(root, "default")).querySelectorAll("button")].map((b) => b.textContent);
   const click = (root: HTMLElement, text: string) =>
@@ -320,7 +320,7 @@ describe("Retry and Fresh agent", () => {
   });
 });
 
-describe("Stage chat note (ADR 0187)", () => {
+describe("Stage chat note", () => {
   const NOTE = "The pipeline goes on after this turn. To stop it, use Pause on the Pipeline tab.";
   const OPEN = turn({ id: "t-open", agentId: "stage" });
 

@@ -171,7 +171,7 @@ async function workspace(
 
 /**
  * What a worker leaves in a git workspace: a commit that adds a file, then one that edits a tracked file and adds a
- * new one. A run with uncommitted files blocks, so the worker commits everything (card 01M7G34F).
+ * new one. A run with uncommitted files blocks, so the worker commits everything.
  */
 function workerChange(folder: string) {
   const commit = (...paths: string[]) => {
@@ -232,7 +232,7 @@ const startRun = (server: TestServer, workspaceId: string, pipeline = "p") =>
     brief: "Build the thing",
   });
 
-/** A bug-fix run (ADR 0206): only its regression tests need fail-first proofs. */
+/** A bug-fix run: only its regression tests need fail-first proofs. */
 const startBugFix = (server: TestServer, workspaceId: string, pipeline = "p") =>
   server.request("POST", `/api/pipelines/workspaces/${workspaceId}/runs`, {
     pipeline,
@@ -267,7 +267,7 @@ const REGRESSION = {
 
 /**
  * A provider refusal the stage blocks on at once: a usage limit gets no nudge, because a retry would fail the same
- * way (ADR 0201).
+ * way.
  */
 const LIMIT = "The ChatGPT user has reached their Subscription Sharing usage limit";
 
@@ -420,7 +420,7 @@ describe("a pipeline run", () => {
     expect(await second.json()).toMatchObject({ error: { code: "pipeline_running" } });
   });
 
-  // ADR 0206: a run started with bugFix false, or without it, is not a bug fix; a bugFix that is not a boolean is refused.
+  // A run started with bugFix false, or without it, is not a bug fix; a bugFix that is not a boolean is refused.
   it("takes bugFix false as a run that is not a bug fix, and refuses a bugFix that is not a boolean", async () => {
     const server = await start({ env: scriptEnv({ worker: ["hang"] }) });
     const { workspaceId } = await workspace(server, "bugfixfalse");
@@ -528,7 +528,7 @@ describe("report rules", () => {
     expect(await responses.json()).toMatchObject({ error: { code: "bad_report" } });
   });
 
-  // ADR 0206: a regression test without a proof is refused by name; a proof on any other test is taken.
+  // A regression test without a proof is refused by name; a proof on any other test is taken.
   it("refuses a regression test with no proof with 400, and takes a proof on another test", async () => {
     const { server, worker, runId, turn } = await waiting("regression");
     holdJobs(server);
@@ -554,7 +554,7 @@ describe("report rules", () => {
     ]);
   });
 
-  // ADR 0206: a later report must not turn a regression test into a plain one, or drop its proof.
+  // A later report must not turn a regression test into a plain one, or drop its proof.
   it("keeps a regression test and its proof when a later report lists it again without them", async () => {
     const { server, worker, runId, turn } = await waiting("keepregression");
     holdJobs(server);
@@ -669,7 +669,7 @@ describe("report rules", () => {
   });
 });
 
-describe("a restart in the middle of a stage (R6.6)", () => {
+describe("a restart in the middle of a stage", () => {
   it("tells the worker once, and the run passes when it reports", async () => {
     const home = join(scratch, "home");
     const env = scriptEnv({ worker: ["hang", { summary: "Done after restart" }] });
@@ -1213,11 +1213,11 @@ describe("the round limit", () => {
   });
 });
 
-describe("min_strength_over (R4.4)", () => {
+describe("min_strength_over", () => {
   const WEAK_REVIEW = withReview('model = "fake/weak"', 'min_strength_over = "implement"');
 
   it("starts no reviewer of a local worker's own tier, and a settings fix plus a retry starts it", async () => {
-    // A local worker still needs a strictly higher tier (R4.4, ADR 0152).
+    // A local worker still needs a strictly higher tier.
     const server = await start({
       env: scriptEnv({ worker: [DONE], reviewer: [{ summary: "Good", verdict: "approve" }] }),
     });
@@ -1346,7 +1346,7 @@ describe("min_strength_over (R4.4)", () => {
 });
 
 describe("a stage agent whose turn failed", () => {
-  /** A model server failure of the moment: Pi is alive, and its next request works (ADR 0201). */
+  /** A model server failure of the moment: Pi is alive, and its next request works. */
   const ENGINE = "the engine stopped unexpectedly (exit code 1); the next request restarts it";
   const APPROVE = { summary: "Good", verdict: "approve" };
 
@@ -1527,7 +1527,7 @@ describe("a stage agent whose turn failed", () => {
     await until(async () => (await getRun(server, run.id)).blocked !== undefined);
     const failed = (await getRun(server, run.id)).turns[0] as PipelineTurn;
 
-    // Committed, so the uncommitted check (card 01M7G34F) lets the fresh worker's report through.
+    // Committed, so the uncommitted check lets the fresh worker's report through.
     writeFileSync(join(folder, "half-done.txt"), "the failed agent's work\n");
     execFileSync("git", ["add", "half-done.txt"], { cwd: folder });
     execFileSync(
@@ -1654,7 +1654,7 @@ describe("a stage agent whose turn failed", () => {
     expect(continued?.report?.summary).toBe("Done");
     expect(await continues(server, turn.agentId)).toEqual([continueOf(turn.id, LIMIT, 2)]);
     expect((await agentOf(server, turn.agentId)).title).toBe("implement");
-    // A usage limit blocks at once: a nudge would fail the same way (ADR 0201).
+    // A usage limit blocks at once: a nudge would fail the same way.
     expect(await nudges(server, turn.agentId)).toEqual([]);
   });
 
@@ -1849,7 +1849,7 @@ describe("a stage agent whose turn failed", () => {
 const reminderOf = (turnId: string) =>
   `user: You ended your turn without calling report. Finish the work, then call report with this turn.\n\nTurn: ${turnId}`;
 
-describe("a stage agent that ends its turn without a report (ADR 0169)", () => {
+describe("a stage agent that ends its turn without a report", () => {
   const reminders = async (server: TestServer, agentId: string, turnId: string) =>
     (await chat(server, agentId)).filter((message) => message === reminderOf(turnId));
 
@@ -1947,7 +1947,7 @@ describe("a stage agent that ends its turn without a report (ADR 0169)", () => {
 const resumeMessage = (turnId: string) =>
   `user: The user resumed the pipeline. Finish the work, then call report with this turn.\n\nTurn: ${turnId}`;
 
-describe("pause and resume (ADR 0187)", () => {
+describe("pause and resume", () => {
   const APPROVE = { summary: "Good", verdict: "approve" };
   const pause = (server: TestServer, runId: string) =>
     server.request("POST", `/api/pipelines/runs/${runId}/pause`);
@@ -2045,7 +2045,7 @@ describe("pause and resume (ADR 0187)", () => {
     expect(kinds(await getRun(second, run.id))).toEqual(["task1", "review1", "fix1", "review2"]);
   });
 
-  it("sends no ADR 0169 reminder to a turn that ends without a report during the pause, and one resume message after Resume", async () => {
+  it("sends no reminder to a turn that ends without a report during the pause, and one resume message after Resume", async () => {
     const server = await start({ env: scriptEnv({ worker: ["silent", DONE] }) });
     const { workspaceId, folder } = await workspace(server, "pause-silent");
     userPipeline(server.paths.root, "p", IMPLEMENT);
@@ -2229,7 +2229,7 @@ describe("pause and resume (ADR 0187)", () => {
     expect(messages).not.toContain(reminderOf(turnId));
   });
 
-  it("raises no ADR 0169 block when Pause lands while await reads the second end of a turn", async () => {
+  it("raises no missing-report block when Pause lands while await reads the second end of a turn", async () => {
     const server = await start({ env: scriptEnv({ worker: ["silent", "silent", DONE] }) });
 
     const { run, workspaceId } = await pauseDuringEndedRun(server, "pause-block", 2);
@@ -2294,7 +2294,7 @@ describe("pause and resume (ADR 0187)", () => {
   });
 });
 
-describe("uncommitted work (card 01M7G34F)", () => {
+describe("uncommitted work", () => {
   const commitAll = (folder: string) => {
     execFileSync("git", ["add", "."], { cwd: folder });
     execFileSync(
@@ -2421,7 +2421,7 @@ describe("uncommitted work (card 01M7G34F)", () => {
   });
 });
 
-describe("the local implementer question (R4.10)", () => {
+describe("the local implementer question", () => {
   const PINNED = `id = "p"
 
 [[stage]]
@@ -2728,7 +2728,7 @@ describe("a reviewer default on a full plan", () => {
   });
 });
 
-describe("the Jev early stop (ADR 0015)", () => {
+describe("the Jev early stop", () => {
   const MINOR = { severity: "minor", title: "Naming" };
   const STOP = { stop: true, probability: 0.9 };
   const reviewer = (...entries: unknown[]) => scriptEnv({ worker: [DONE, FIX], reviewer: entries });
@@ -2965,7 +2965,7 @@ describe("a gate stage", () => {
     },
   );
 
-  // ADR 0206: a run that fixes no observed bug needs no proof, even under fail_first = "artifact".
+  // A run that fixes no observed bug needs no proof, even under fail_first = "artifact".
   it("passes a run that is not a bug fix whose tests have no proofs", async () => {
     const server = await start({
       env: scriptEnv({ worker: [{ summary: "Done", tests: [{ name: "adds" }] }] }),
@@ -3066,7 +3066,7 @@ describe("a gate stage", () => {
     expect(ran()).toEqual([]);
   });
 
-  // ADR 0206: listing a regression test again as a plain test must not turn a red gate green.
+  // Listing a regression test again as a plain test must not turn a red gate green.
   it("keeps a regression test's proof check when a later report lists it again as a plain test", async () => {
     const server = await start({
       env: scriptEnv({
@@ -3306,7 +3306,7 @@ fail_first = "artifact"
   });
 });
 
-describe("gates in a parallel group (ADR 0178)", () => {
+describe("gates in a parallel group", () => {
   const APPROVE = { summary: "Good", verdict: "approve" };
   /** A review stage with `review` keys, and a gate stage in its group. */
   const gated = (...review: string[]) =>
@@ -3761,7 +3761,7 @@ describe("the pipelines interface (start, afterRunEnded)", () => {
     });
   });
 
-  // ADR 0206: `testsFrom` seeds the manifest, so a redo of a bug fix keeps the tests and proofs it already listed.
+  // `testsFrom` seeds the manifest, so a redo of a bug fix keeps the tests and proofs it already listed.
   it("starts with the tests of the run named by testsFrom, and refuses a run of another workspace", async () => {
     const { module, startThrough, runsOfThrough } = probe();
     const server = await start({
@@ -4397,7 +4397,7 @@ describe("a revise run", () => {
       await server.request("GET", "/api/attention/approvals"),
     );
     expect(approvals).toEqual([]);
-    // The gates run in review's group (ADR 0178 rule 21), then once more after the last fix.
+    // The gates run in review's group, then once more after the last fix.
     expect(ran()).toEqual(["check", "test", "check", "test"]);
   });
 
@@ -4541,7 +4541,7 @@ describe("leftover cuts of a passed run", () => {
   });
 });
 
-describe("starting a run from the orchestrator chat (ADR 0162)", () => {
+describe("starting a run from the orchestrator chat", () => {
   /** The chat's own call, with the tool call id as its receipt. */
   const startAsChat = (
     server: TestServer,
@@ -4600,7 +4600,7 @@ describe("starting a run from the orchestrator chat (ADR 0162)", () => {
     expect(missing.error.message).toContain("briefs/none.md");
   });
 
-  // ADR 0206: the chat says when a slice fixes an observed bug, and the run keeps it.
+  // The chat says when a slice fixes an observed bug, and the run keeps it.
   it("passes bugFix of a chat start to the run, and a run started without it has none", async () => {
     const server = await start({ env: scriptEnv({ worker: ["hang"] }) });
     const ids = await workspace(server, "chatbug");
@@ -4773,7 +4773,7 @@ describe("the run's chat while the run works", () => {
 
     expect((await getRun(server, run.id)).state).toBe("running");
     expect(await workingFor(server, agentId)).toBe("Pipeline: gates");
-    // The workspace row says the same, even with no worker chat of its own (R7).
+    // The workspace row says the same, even with no worker chat of its own.
     await untilWorkspaceLabel(server, workspaceId, "Pipeline: gates");
     expect(await finishedFor(server, agentId)).toBe(false);
   });
@@ -4921,7 +4921,7 @@ describe("the run's chat while the run works", () => {
   });
 });
 
-describe("a parallel review group (ADR 0178)", () => {
+describe("a parallel review group", () => {
   const GROUP = `${IMPLEMENT}
 [[stage]]
 name = "review"
@@ -5121,7 +5121,7 @@ fix_passes = 1
     await until(async () => (await getRun(server, run.id)).blocked !== undefined);
 
     writeFileSync(join(folder, "later.txt"), "written while the group was blocked\n");
-    // Committed, so the uncommitted check (card 01M7G34F) lets the run pass, and a new diff would list it.
+    // Committed, so the uncommitted check lets the run pass, and a new diff would list it.
     execFileSync("git", ["add", "later.txt"], { cwd: folder });
     execFileSync(
       "git",
@@ -5147,7 +5147,7 @@ fix_passes = 1
   });
 });
 
-describe("a stage agent's question to the asking chat (ADR 0179)", () => {
+describe("a stage agent's question to the asking chat", () => {
   const ASK = { ask: "Which color?" };
   const APPROVE = { summary: "Good", verdict: "approve" };
   const restartOf = (turnId: string) =>
@@ -5296,7 +5296,7 @@ describe("a stage agent's question to the asking chat (ADR 0179)", () => {
     await until(async () => (await getRun(server, run.id)).state === "passed");
   });
 
-  it("holds only the member that asked in a parallel review group (ADR 0178)", async () => {
+  it("holds only the member that asked in a parallel review group", async () => {
     const server = await start({
       env: scriptEnv({
         worker: [DONE],

@@ -290,7 +290,7 @@ async function passLane(server: TestServer, runId: string, laneId: string) {
 
 /**
  * The workspace labels the agents module published last on `agents:working`, which the workspace list row shows
- * while a pipeline run works in that workspace (R7).
+ * while a pipeline run works in that workspace.
  */
 const workspaceLabels = (server: TestServer): Record<string, string> =>
   (server.events.eventsOf("agents:working") as { workspaces?: Record<string, string> }[]).at(-1)
@@ -338,7 +338,7 @@ describe("creating a run", () => {
     expect(listed.runs.map((entry) => entry.id)).toEqual([run.id]);
   });
 
-  it("gives its settings override to the run workspace and every lane workspace (R17.2)", async () => {
+  it("gives its settings override to the run workspace and every lane workspace", async () => {
     const server = await start();
     const { projectId } = await project(server, "override");
     const created = await json<{ run: Run }>(
@@ -434,7 +434,7 @@ describe("launch context", () => {
     );
     expect(COORDINATOR_TOOLS).not.toContain("kanban_update_card");
     expect(COORDINATOR_TOOLS).not.toContain("kanban_start_card");
-    // A coordinator starts read-only helpers; the raw `subagent` tool could start a worker (ADR 0194).
+    // A coordinator starts read-only helpers; the raw `subagent` tool could start a worker.
     expect(COORDINATOR_TOOLS).toContain("start_helper");
     expect(COORDINATOR_TOOLS).not.toContain("subagent");
     expect(launchOf(worker.agentId)?.env).toMatchObject({
@@ -445,7 +445,7 @@ describe("launch context", () => {
   });
 });
 
-describe("coordinator role (ADR 0181)", () => {
+describe("coordinator role", () => {
   const withSettings = (overrides: Record<string, unknown>) => {
     const agentDir = join(scratch, "pi-agent");
     mkdirSync(agentDir, { recursive: true });
@@ -596,11 +596,11 @@ describe("a lane", () => {
 
     // A lane's workspace has no worker chat of its own, so its row reads the workspace label.
     expect(workspaceLabels(server)[lane.workspaceId as string]).toBe("Pipeline: implement");
-    // The coordinator keeps its chat label, unchanged by the workspace label (ADR 0030).
+    // The coordinator keeps its chat label, unchanged by the workspace label.
     expect(await workingFor(run.coordinatorAgentId)).toBe("Pipeline: implement");
   });
 
-  it("sends the coordinator no pipelines end message for its lane's run (ADR 0162)", async () => {
+  it("sends the coordinator no pipelines end message for its lane's run", async () => {
     const server = await start();
     const { projectId } = await project(server, "laneend");
     const { run, coordinator } = await createRun(server, projectId, "laneend");
@@ -613,7 +613,7 @@ describe("a lane", () => {
     expect(messages.filter((message) => message.includes("ended passed"))).toEqual([]);
   });
 
-  it("does not report a lane as passed while its pipeline run is paused (ADR 0187)", async () => {
+  it("does not report a lane as passed while its pipeline run is paused", async () => {
     const server = await start();
     const { projectId } = await project(server, "lanepause");
     const { run, coordinator } = await createRun(server, projectId, "lanepause");
@@ -767,7 +767,7 @@ describe("the review round limit of a lane", () => {
   });
 });
 
-describe("the lane model approval (R4.8)", () => {
+describe("the lane model approval", () => {
   it("files a lane-model approval for a tier above the worker default; approve starts the lane", async () => {
     const server = await start();
     const { projectId } = await project(server, "approve");
@@ -873,7 +873,7 @@ const deliveredWith = async (server: TestServer, agentId: string, text: string) 
   return found as string;
 };
 
-describe("merging a lane (ADR 0150)", () => {
+describe("merging a lane", () => {
   const GREEN = { check: "pass", test: "pass" };
 
   it("merges a passed lane into the run line after its gates pass, then starts the next wave from it", async () => {
@@ -1359,7 +1359,7 @@ describe("merging a lane (ADR 0150)", () => {
   });
 });
 
-describe("decline_lane (ADR 0183)", () => {
+describe("decline_lane", () => {
   const GREEN = { check: "pass", test: "pass" };
   /** The `lint` gate fails, so a lane on the `lint` pipeline ends `failed`. */
   const RED_LINT = { ...GREEN, lint: "fail" };
@@ -1503,7 +1503,7 @@ describe("decline_lane (ADR 0183)", () => {
     );
     expect(await laneOf(server, run.id, first.id)).toMatchObject({ state: "running" });
 
-    // A cancelled run refuses a decline from anyone (ADR 0183).
+    // A cancelled run refuses a decline from anyone.
     await json(await server.request("POST", `/api/runs/${run.id}/cancel`));
     const refused = await server.request("POST", `/api/runs/${run.id}/lanes/${first.id}/decline`, {
       reason: "too late",
@@ -1598,7 +1598,7 @@ describe("decline_lane (ADR 0183)", () => {
     const later = await startLane(run, coordinator, "later", { wave: 2 });
     await until(() => laneJob(server, later.id).state === "waiting");
     // `startLane` checks the run before it reads the brief, so a start still in flight when the user cancels
-    // lands a lane that the cancel never saw: `waiting`, in a cancelled run (ADR 0183). The cancel knows only
+    // lands a lane that the cancel never saw: `waiting`, in a cancelled run. The cancel knows only
     // the lanes it read, so the row is put back by hand rather than raced.
     await json(await server.request("POST", `/api/runs/${run.id}/cancel`));
     server.store.run(
@@ -1633,7 +1633,7 @@ describe("decline_lane (ADR 0183)", () => {
     await laneChanges(server, run, lane.id, "feature.txt", "x\n");
     await artifacts.write({ scope: "workspace", id: run.workspaceId }, "briefs/fix.md", "Fix it");
 
-    // A revise reads the brief first, so a decline can land in that read (ADR 0183). The decline is the
+    // A revise reads the brief first, so a decline can land in that read. The decline is the
     // later word on the lane, and the revise must lose.
     const revising = runs.reviseLane(coordinator, { laneId: lane.id, brief: "briefs/fix.md" });
     const declined = runs.declineLane(coordinator, {
@@ -1679,7 +1679,7 @@ describe("decline_lane (ADR 0183)", () => {
       return job.state === "waiting" && job.error === null;
     });
 
-    // The wave-1 lane's work is then dropped, and that wake must reach the build that yielded (ADR 0183).
+    // The wave-1 lane's work is then dropped, and that wake must reach the build that yielded.
     await laneChanges(server, run, first.id, "feature.txt", "x\n");
     runs.declineLane(coordinator, { laneId: first.id, reason: "not needed" });
 
@@ -1693,7 +1693,7 @@ describe("decline_lane (ADR 0183)", () => {
     const { run, coordinator } = await createRun(server, projectId, "decline-building");
     // A lane's `ready` step builds its workspace, which needs the project config. Break it, so the build
     // stops with the lane taken for building: the state a decline must not accept, since a decline that
-    // landed during a build would leave a workspace on a lane that has none (ADR 0183).
+    // landed during a build would leave a workspace on a lane that has none.
     writeFileSync(join(folder, ".pi-spore", "config.toml"), "[actions\n");
 
     const lane = await startLane(run, coordinator, "builder");
@@ -1759,7 +1759,7 @@ async function laneWithWorker(server: TestServer, run: Run, coordinator: BridgeC
   };
 }
 
-describe("bridge routes for a run (R7.3)", () => {
+describe("bridge routes for a run", () => {
   it("lets the coordinator start a lane, and refuses a lane agent with 403 not_coordinator", async () => {
     const server = await start();
     const { projectId } = await project(server, "route-start");
@@ -1783,7 +1783,7 @@ describe("bridge routes for a run (R7.3)", () => {
     expect(await refused.json()).toMatchObject({ error: { code: "not_coordinator" } });
   });
 
-  it("refuses ask_hermes in a lane chat, so Hermes is no side channel between lanes (ADR 0202, R7.5)", async () => {
+  it("refuses ask_hermes in a lane chat, so Hermes is no side channel between lanes", async () => {
     const server = await start();
     const { projectId } = await project(server, "lane-hermes");
     const { run, coordinator } = await createRun(server, projectId, "lane-hermes");
@@ -1811,7 +1811,7 @@ describe("bridge routes for a run (R7.3)", () => {
     expect(await coordinatorAsk.json()).toMatchObject({ error: { code: "not_supported" } });
   });
 
-  it("refuses propose_provider in a lane chat, so a provider proposal is no side channel (ADR 0205, R7.5)", async () => {
+  it("refuses propose_provider in a lane chat, so a provider proposal is no side channel", async () => {
     const server = await start();
     const { projectId } = await project(server, "lane-provider");
     const { run, coordinator } = await createRun(server, projectId, "lane-provider");
@@ -1840,7 +1840,7 @@ describe("bridge routes for a run (R7.3)", () => {
   });
 });
 
-describe("questions up the chain (R7.5, ADR 0008)", () => {
+describe("questions up the chain", () => {
   it("delivers a lane agent's question to the coordinator's chat with no call from the coordinator", async () => {
     const server = await start();
     const { projectId } = await project(server, "ask");
@@ -1940,7 +1940,7 @@ describe("questions up the chain (R7.5, ADR 0008)", () => {
     await json(await asCoordinator("POST", "questions", { question: "Which hash?" }), 201);
   });
 
-  it("holds the lane's pipeline while its stage question is open, then reminds as before (ADR 0179)", async () => {
+  it("holds the lane's pipeline while its stage question is open, then reminds as before", async () => {
     const server = await start({
       script: { worker: [{ askCoordinator: "Which hash?" }, "silent", { summary: "Done" }] },
     });
@@ -2134,7 +2134,7 @@ describe("the runs onChange listener", () => {
   });
 });
 
-describe("cancelling a run (ADR 0150)", () => {
+describe("cancelling a run", () => {
   const NOT_ENDED = ["running", "waiting", "interrupted"] as const;
   const cancel = (server: TestServer, runId: string) =>
     server.request("POST", `/api/runs/${runId}/cancel`);
@@ -2296,7 +2296,7 @@ const stopped = async (server: TestServer, agentId: string) => {
   await json(await server.request("POST", `/api/agents/${agentId}/stop`));
 };
 
-describe("a new coordinator chat (ADR 0030)", () => {
+describe("a new coordinator chat", () => {
   const isAsked = (message: string) =>
     message.startsWith("user: ") && message.includes("asks (question");
   const pendingOf = (server: TestServer, agentId: string) =>
@@ -2505,7 +2505,7 @@ describe("a new coordinator chat (ADR 0030)", () => {
   });
 });
 
-describe("the run PR (ADR 0100, ADR 0130)", () => {
+describe("the run PR", () => {
   const GREEN = { check: "pass", test: "pass" };
   const ghCalls = () =>
     (JSON.parse(readFileSync(ghState(), "utf8")) as { calls?: string[][] }).calls ?? [];
@@ -2672,7 +2672,7 @@ describe("the run PR (ADR 0100, ADR 0130)", () => {
     return { server, run, chatId, caller, origin, lane, folder };
   }
 
-  // ADR 0165: the user approved this branch on GitHub when they approved the PR, so pi-spore pushes each green merge.
+  // The user approved this branch on GitHub when they approved the PR, so pi-spore pushes each green merge.
   it("pushes a lane merged into a finished run to its open PR, and does not ask for open_run_pr", async () => {
     const { server, run, chatId, caller, origin, lane, folder } =
       await finishedRunWithLane("pr-push");
@@ -2818,7 +2818,7 @@ describe("the run PR (ADR 0100, ADR 0130)", () => {
   });
 });
 
-describe("cards from a run's coordinator (ADR 0154)", () => {
+describe("cards from a run's coordinator", () => {
   it("adds a card to the run's project in backlog with a from-run label, and lists only that project", async () => {
     const server = await start();
     const { projectId } = await project(server, "cards");
@@ -2883,7 +2883,7 @@ describe("cards from a run's coordinator (ADR 0154)", () => {
   });
 });
 
-describe("lanes that name their card (ADR 0180)", () => {
+describe("lanes that name their card", () => {
   interface BoardCard {
     id: string;
     column: string;
@@ -3025,8 +3025,8 @@ describe("lanes that name their card (ADR 0180)", () => {
   });
 });
 
-// ADR 0206: a lane carries a bug-fix flag, from the request or from a `bug` card, and gives it to every run it starts.
-describe("a lane's bug fix flag (ADR 0206)", () => {
+// A lane carries a bug-fix flag, from the request or from a `bug` card, and gives it to every run it starts.
+describe("a lane's bug fix flag", () => {
   const addCard = async (
     server: TestServer,
     projectId: string,
@@ -3105,7 +3105,7 @@ describe("a lane's bug fix flag (ADR 0206)", () => {
   });
 });
 
-describe("revising a lane (ADR 0158)", () => {
+describe("revising a lane", () => {
   const GREEN = { check: "pass", test: "pass" };
   const FINDING = { severity: "important", title: "Missing null check", file: "a.txt", line: 2 };
   const DONE = { summary: "Done" };
@@ -3219,7 +3219,7 @@ describe("revising a lane (ADR 0158)", () => {
     expect(await ofRole("adversarial-reviewer")).toEqual([]);
   });
 
-  // ADR 0206: a revise keeps the lane's flag, so the new run is a bug fix too.
+  // A revise keeps the lane's flag, so the new run is a bug fix too.
   it("starts a bug-fix run for the revise of a bug-fix lane", async () => {
     const { server, run, lane, first, revise, untilLane } = await passedLane(
       "bugfix-revise",
@@ -3242,7 +3242,7 @@ describe("revising a lane (ADR 0158)", () => {
     expect((await laneOf(server, run.id, lane.id)).bugFix).toBe(true);
   });
 
-  // ADR 0206: a revise starts with the earlier run's manifest, so a fix that only cleans up keeps the lane's
+  // A revise starts with the earlier run's manifest, so a fix that only cleans up keeps the lane's
   // regression test and its proof, and the revise's gate still passes.
   it("keeps the first run's regression tests for a revise that reports none", async () => {
     const { lane, first, revise, untilLane, pipelineRuns } = await passedLane(
@@ -3312,7 +3312,7 @@ describe("revising a lane (ADR 0158)", () => {
   it("fails the lane on a red gate and tells the coordinator", async () => {
     const { revise, untilLane, coordinatorSaid } = await passedLane(
       "redgate",
-      // The red gate gets one fix (ADR 0178 rule 8); the final gate run is still red.
+      // The red gate gets one fix; the final gate run is still red.
       { worker: [DONE, FIX, FIX], reviewer: [LOOKS_FINE, APPROVE] },
       { check: "pass", test: "fail" },
     );
@@ -3345,7 +3345,7 @@ describe("revising a lane (ADR 0158)", () => {
     expect(gone).toContain('"rv"');
   });
 
-  // ADR 0206: the re-run on a new worker keeps the earlier tests too, not only the reuse revise.
+  // The re-run on a new worker keeps the earlier tests too, not only the reuse revise.
   it("keeps the earlier regression tests for a new worker of a bug-fix lane", async () => {
     const { server, lane, first, revise, untilLane } = await passedLane(
       "closed-keeptests",
@@ -3496,7 +3496,7 @@ describe("revising a lane (ADR 0158)", () => {
     });
   });
 
-  describe("on a new model (ADR 0182)", () => {
+  describe("on a new model", () => {
     /** The value after --model in an agent's first launch. */
     const launchedModel = async (agentId: string) => {
       await until(() => launchOf(agentId) !== undefined);

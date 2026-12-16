@@ -11,7 +11,7 @@ import type {
 } from "@pi-spore/shared";
 
 /**
- * Handoffs from Pi chats to Hermes (ADR 0202, card Hermes 1.2). The bridge refuses read-only side chats and lane
+ * Handoffs from Pi chats to Hermes. The bridge refuses read-only side chats and lane
  * chats first; the hermes module refuses stage chats, a chat that works on a Hermes request (the hop rule), and a
  * Hermes that is off or set up wrong. A chat reaches only its own handoffs.
  */
@@ -21,7 +21,7 @@ export interface HermesAsker {
   /** Stops the handoff's run. Steps Hermes already did are not undone. */
   cancel(caller: BridgeCaller, id: string): Promise<HermesHandoff>;
   /**
-   * Stores the result of a request from Hermes (card Hermes 1.3), which Hermes reads with `get_request`. Only the chat
+   * Stores the result of a request from Hermes, which Hermes reads with `get_request`. Only the chat
    * the user gave the request to may reply, once, while it works on it.
    */
   reply(
@@ -31,7 +31,7 @@ export interface HermesAsker {
 }
 
 /**
- * Files a `provider-apply` approval for a manifest after its probe passed (ADR 0205, decisions 3 and 6). It changes no
+ * Files a `provider-apply` approval for a manifest after its probe passed. It changes no
  * file: the user's approve on Home does. The bridge refuses read-only side chats and lane chats first.
  */
 export interface ProviderProposer {

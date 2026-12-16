@@ -46,7 +46,7 @@ import { type Runs, RunsKey } from "./contract.js";
 export * from "./contract.js";
 
 /**
- * The coordinator's tools (ADR 0150, ADR 0154, ADR 0194): read tools, artifacts, questions, the run tools, the
+ * The coordinator's tools: read tools, artifacts, questions, the run tools, the
  * kanban tools that list, read, and add cards, and `start_helper` for read-only scouts and researchers. No write or
  * shell tool, no tool that changes or starts a card, and no `subagent`: that could start a writing `worker`.
  */
@@ -117,11 +117,11 @@ const MIGRATIONS = [
   "ALTER TABLE runs_runs ADD COLUMN state TEXT NOT NULL DEFAULT 'running'",
   "ALTER TABLE runs_runs ADD COLUMN pr_approval_id TEXT",
   "ALTER TABLE runs_runs ADD COLUMN settings TEXT",
-  // ADR 0180: the card this lane does, from kanban. NULL when the lane names none.
+  // The card this lane does, from kanban. NULL when the lane names none.
   "ALTER TABLE runs_lanes ADD COLUMN card_id TEXT",
-  // ADR 0182: the model a revise moves the lane to. `launch` moves it into `model`. NULL when none is pending.
+  // The model a revise moves the lane to. `launch` moves it into `model`. NULL when none is pending.
   "ALTER TABLE runs_lanes ADD COLUMN new_model TEXT",
-  // ADR 0206: the lane fixes an observed bug, so each run it starts needs fail-first proofs.
+  // The lane fixes an observed bug, so each run it starts needs fail-first proofs.
   "ALTER TABLE runs_lanes ADD COLUMN bug_fix INTEGER NOT NULL DEFAULT 0",
 ];
 
@@ -201,12 +201,12 @@ interface MergeCheckpoint {
 /** How much of a failed gate's log goes to the coordinator. */
 const LOG_TAIL_CHARS = 4096;
 
-/** The approval kind filed when a lane asks for a model above the worker role default (R4.8, ADR 0014). */
+/** The approval kind filed when a lane asks for a model above the worker role default. */
 const LANE_MODEL = "lane-model";
 const LaneModelSubject = Type.Object({ laneId: Type.String() }, { additionalProperties: false });
 type LaneModelSubject = Static<typeof LaneModelSubject>;
 
-/** The approval kind filed when the coordinator asks to open the run's PR (ADR 0100, ADR 0130). */
+/** The approval kind filed when the coordinator asks to open the run's PR. */
 const RUN_PR = "run-pr";
 
 const DEFAULT_GATES = ["check", "test"];
@@ -304,7 +304,7 @@ const workerGoneMessage = (lane: LaneRow) =>
 const modelMovedMessage = (lane: LaneRow, model: string) =>
   `Lane "${lane.name}" (${lane.id}): the revise moves it to model ${model}, so it runs the full pipeline "${lane.pipeline}" with a new worker.`;
 
-/** The built-in pipeline that gives a revise brief to the lane's own worker chat (ADR 0158). */
+/** The built-in pipeline that gives a revise brief to the lane's own worker chat. */
 const REVISE_PIPELINE = "revise";
 
 const conflictMessage = (lane: LaneRow, line: string, files: readonly string[]) =>
@@ -331,11 +331,11 @@ const gateFailedMessage = (
     "You can call revise_lane with a new brief to fix it.",
   ].join("\n");
 
-/** What the coordinator of a `running` run is told once every lane is merged or declined (ADR 0150, ADR 0183). */
+/** What the coordinator of a `running` run is told once every lane is merged or declined. */
 const OPEN_PR_MESSAGE =
   "All lanes of the run are merged or declined. Call open_run_pr with a title and a body to ask the user to open the run's one PR. pi-spore never merges to the base line.";
 
-/** The user's decline of a lane, as the coordinator hears it (ADR 0183). */
+/** The user's decline of a lane, as the coordinator hears it. */
 const userDeclineMessage = (lane: LaneRow, reason: string) =>
   `The user declined lane "${lane.name}" (${lane.id}): ${reason}`;
 
@@ -344,7 +344,7 @@ const laneDiffPath = (runId: string, laneId: string) => `runs/${runId}/lanes/${l
 
 const HAS_LANE_DIFF: readonly LaneState[] = ["passed", "merging", "merged"];
 
-/** The states a lane can be declined from (ADR 0183). The others are asked about, at work, merging, or over. */
+/** The states a lane can be declined from. The others are asked about, at work, merging, or over. */
 const DECLINABLE: readonly LaneState[] = ["waiting", "passed", "failed"];
 
 /** The states a lane can be revised from: a revise sends a lane that finished its run back for one more turn. */
@@ -453,7 +453,7 @@ export const runsModule: ServerModule = {
     const labelled = new Set<string>();
     agents.beforeDeleteChat((agentId) => labelled.delete(agentId));
     /**
-     * Marks the coordinator of each run that merges a lane as working (ADR 0150), so Home does not show it as done.
+     * Marks the coordinator of each run that merges a lane as working, so Home does not show it as done.
      * A run merges one lane at a time; the lane with a step is the active one. Every label that no longer has a merging lane is cleared, with the lane's step.
      */
     const syncMerging = () => {
@@ -630,7 +630,7 @@ export const runsModule: ServerModule = {
       }
     };
 
-    /** The reason a model needs approval (R4.8): its tier is above the worker role default's. Undefined when it does not. */
+    /** The reason a model needs approval: its tier is above the worker role default's. Undefined when it does not. */
     const aboveWorkerTier = async (model: string): Promise<string | undefined> => {
       const defaults = await agents.roleDefaults("worker");
       if (!defaults.provider || !defaults.modelId) {
@@ -646,7 +646,7 @@ export const runsModule: ServerModule = {
       return `${model} is tier ${modelTier}; the worker default ${worker} is tier ${workerTier}`;
     };
 
-    /** R4.8: a lane model above the worker default needs the user's approval (ADR 0014). */
+    /** A lane model above the worker default needs the user's approval. */
     const fileLaneModel = (
       run: RunRow,
       laneId: string,
@@ -700,7 +700,7 @@ export const runsModule: ServerModule = {
       }
       const laneId = host.store.transaction(() => {
         const id = host.newId();
-        // ADR 0180: a refusal here rolls the lane back, so no lane starts on a bad card link.
+        // A refusal here rolls the lane back, so no lane starts on a bad card link.
         let linked: { labels: string[] } | undefined;
         if (request.cardId && linkCard) {
           linked = linkCard({
@@ -724,7 +724,7 @@ export const runsModule: ServerModule = {
           approval ? "approval" : "waiting",
           approval?.id ?? null,
           request.cardId ?? null,
-          // ADR 0206: an explicit `bugFix` wins; else a card labeled `bug` makes the lane a bug fix.
+          // An explicit `bugFix` wins; else a card labeled `bug` makes the lane a bug fix.
           (request.bugFix ?? linked?.labels.includes("bug") ?? false) ? 1 : 0,
           host.now(),
         );
@@ -755,7 +755,7 @@ export const runsModule: ServerModule = {
       const higher = request.model ? await aboveWorkerTier(request.model) : undefined;
       host.store.transaction(() => {
         // The brief and the model are checked outside the transaction, so the lane may have been declined or
-        // cancelled meanwhile, and a revise must not bring it back (ADR 0183).
+        // cancelled meanwhile, and a revise must not bring it back.
         const now = loadLane(lane.id) as LaneRow;
         if (!REVISABLE.includes(now.state)) throw notRevisable(now);
         const approval = fileLaneModel(run, lane.id, lane.name, request.model, higher);
@@ -834,7 +834,7 @@ export const runsModule: ServerModule = {
       return laneView(loadLane(lane.id) as LaneRow);
     };
 
-    /** A lane that is not in a state a decline accepts, named as it is now (ADR 0183). */
+    /** A lane that is not in a state a decline accepts, named as it is now. */
     const notDeclinable = (lane: LaneRow) =>
       new ApiError(
         409,
@@ -843,7 +843,7 @@ export const runsModule: ServerModule = {
       );
 
     /**
-     * Drops a lane that will not merge (ADR 0183). It merges and deletes nothing: the lane's workspace and branch
+     * Drops a lane that will not merge. It merges and deletes nothing: the lane's workspace and branch
      * stay, and only its own waiting lane job is cancelled, so it never gets one. Lanes that waited on it wake. The
      * coordinator hears of a user decline, and of a decline that leaves the run with nothing to do but ask for its PR.
      */
@@ -1014,7 +1014,7 @@ export const runsModule: ServerModule = {
         const filed = approvals.file(caller, {
           kind: RUN_PR,
           title: `Open the PR of run "${workspaces.get(now.workspace_id).name}"`,
-          // ADR 0183: the user reads each declined lane and its reason here, before the PR opens.
+          // The user reads each declined lane and its reason here, before the PR opens.
           reason: [
             "Opening a PR sends the run's branch and this text to GitHub. pi-spore never merges it; a human does (ADR 0130).",
             ...lanes
@@ -1096,7 +1096,7 @@ export const runsModule: ServerModule = {
         // A decision for a lane that has moved on is ignored.
         if (lane?.state !== "approval" || lane.approval_id !== approval.id) return;
         if (lane.new_model) {
-          // A revise on a new model (ADR 0182): the lane has its workspace, so it starts, or fails and keeps its model.
+          // A revise on a new model: the lane has its workspace, so it starts, or fails and keeps its model.
           if (approved) {
             host.store.run("UPDATE runs_lanes SET state = 'starting' WHERE id = ?", lane.id);
             startLaneJob(lane.id);
@@ -1144,7 +1144,7 @@ export const runsModule: ServerModule = {
       if (waitsFor(lane)) {
         // A build that failed, or that a restart cut short, holds the lane as `starting`, and only a
         // `waiting` lane is woken: give it back the state that a merged or declined lane can release, so a
-        // lane that arrives later in that wave cannot strand it (ADR 0183).
+        // lane that arrives later in that wave cannot strand it.
         host.store.run(
           "UPDATE runs_lanes SET state = 'waiting' WHERE id = ? AND state = 'starting' AND workspace_id IS NULL",
           lane.id,
@@ -1152,7 +1152,7 @@ export const runsModule: ServerModule = {
         return { wait: true };
       }
       const run = requireRun(lane.run_id);
-      // Take the lane for building before the build starts (ADR 0183): the build is the step's async work, so
+      // Take the lane for building before the build starts: the build is the step's async work, so
       // a decline cannot be undone once it is under way, and a declined lane must never get a workspace. From
       // here a decline answers 409 `lane_not_declinable`, as it does for a lane that is already running. A
       // decline or a cancel that got here first wins the same compare-and-set, and the step stops.
@@ -1184,7 +1184,7 @@ export const runsModule: ServerModule = {
       };
     };
 
-    /** False when retention deleted the chat (404) or the user closed it (ADR 0110). */
+    /** False when retention deleted the chat (404) or the user closed it. */
     const workerPresent = (agentId: string): boolean => {
       try {
         return !agents.isClosed(agentId);
@@ -1200,7 +1200,7 @@ export const runsModule: ServerModule = {
       const run = requireRun(lane.run_id);
       const brief = await readBrief(run, lane.brief);
       // A lane that ran before is a revise. It needs its last run's worker chat, so a deleted or closed one is gone.
-      // A new model (ADR 0182) never reuses it: a reused chat keeps its model.
+      // A new model never reuses it: a reused chat keeps its model.
       const worker =
         lane.pipeline_run_id && !lane.new_model
           ? pipelines.get(lane.pipeline_run_id).workerAgentId
@@ -1213,7 +1213,7 @@ export const runsModule: ServerModule = {
           brief,
           name: lane.name,
           askingAgentId: run.coordinator_agent_id,
-          // ADR 0206: a revise of a bug-fix lane is still a bug fix, so both branches carry the flag, and it keeps
+          // A revise of a bug-fix lane is still a bug fix, so both branches carry the flag, and it keeps
           // the earlier run's test manifest, so a revise that adds no test still has the lane's regression proof.
           bugFix: lane.bug_fix === 1,
           ...(lane.pipeline_run_id ? { testsFrom: lane.pipeline_run_id } : {}),
@@ -1515,7 +1515,7 @@ export const runsModule: ServerModule = {
       if ((await integrate.diff(location, laneLine)) !== "") {
         await integrate.commit(location, `Merge lane ${lane.name} (${lane.id})`);
       }
-      // ADR 0165: the user approved this branch on GitHub with the run PR, so each green merge goes to it. A failed
+      // The user approved this branch on GitHub with the run PR, so each green merge goes to it. A failed
       // push leaves the lane merged and goes into the message.
       let pushError: string | undefined;
       if (run.state === "finished") {
@@ -1580,7 +1580,7 @@ export const runsModule: ServerModule = {
           ? {
               env: { PI_SPORE_RUN_ID: run.id, PI_SPORE_RUN_ROLE: "coordinator" },
               tools: COORDINATOR_TOOLS,
-              // The coordinator runs on its own role model, else the orchestrator's (ADR 0181).
+              // The coordinator runs on its own role model, else the orchestrator's.
               role: "coordinator",
             }
           : undefined;
@@ -1591,8 +1591,8 @@ export const runsModule: ServerModule = {
         : undefined;
     });
 
-    // A new or reactivated worker chat takes over the run (ADR 0030: the old chat is read-only history). A finished
-    // run too, as its PR can need more lanes, whose reports must reach a chat that runs (ADR 0157). A cancelled run
+    // A new or reactivated worker chat takes over the run; the old chat is read-only history. A finished
+    // run too, as its PR can need more lanes, whose reports must reach a chat that runs. A cancelled run
     // keeps its coordinator.
     agents.afterWorkerChange((agent) => {
       const run = runByWorkspace(agent.workspaceId);
@@ -1619,7 +1619,7 @@ export const runsModule: ServerModule = {
       publish();
     });
 
-    /** Stops a run (ADR 0150). It deletes nothing and never merges, pushes, or opens a PR. */
+    /** Stops a run. It deletes nothing and never merges, pushes, or opens a PR. */
     const cancelRun = async (id: string): Promise<Run> => {
       const run = requireRun(id);
       if (run.state === "cancelled") return viewOf(run);
@@ -1778,7 +1778,7 @@ export const runsModule: ServerModule = {
       c.json({ run: await cancelRun(c.req.param("id")) }),
     );
 
-    // The user's Decline button on the Runs page (ADR 0183).
+    // The user's Decline button on the Runs page.
     host.routes.post("/:id/lanes/:laneId/decline", async (c) => {
       const body = parseJsonBody(DeclineLaneBody, await c.req.text(), "lane decline");
       const run = requireRun(c.req.param("id"));

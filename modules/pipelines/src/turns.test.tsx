@@ -54,7 +54,7 @@ async function mount(element: React.ReactElement) {
   return container;
 }
 
-// ADR 0206: only a bug fix's regression test needs a proof; any test may carry one.
+// Only a bug fix's regression test needs a proof; any test may carry one.
 describe("TestList", () => {
   it("shows a test with no proof, marks a regression test, and shows a proof only where there is one", async () => {
     const list = await mount(

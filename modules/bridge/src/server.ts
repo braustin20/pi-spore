@@ -66,7 +66,7 @@ export function tail(text: string): { text: string; truncated: boolean } {
 /**
  * The server side of spore-bridge (architecture 2): routes under `/api/bridge/` that agents call with their own
  * token. Every route acts for the calling agent and its workspace only. Mutating calls carry the tool call id as
- * their Idempotency-Key, which the server scopes to the agent (receipts, R16.3).
+ * their Idempotency-Key, which the server scopes to the agent (receipts).
  */
 export const bridgeModule: ServerModule = {
   id: "bridge",
@@ -116,14 +116,14 @@ export const bridgeModule: ServerModule = {
       return run;
     };
 
-    /** A read-only chat changes nothing (ADR 0033); the tools leave it out, and the routes refuse it as well. */
+    /** A read-only chat changes nothing; the tools leave it out, and the routes refuse it as well. */
     const refuseReadOnly = (caller: BridgeCaller, what: string) => {
       if (caller.readOnly)
         throw new ApiError(403, "read_only_chat", `A read-only chat cannot ${what}`);
     };
 
     /**
-     * A planner chat is read-only too, but writing cards is its whole job, so it may (ADR 0174). It moves a card
+     * A planner chat is read-only too, but writing cards is its whole job, so it may. It moves a card
      * only within the columns the user works from; the user moves a card into `in-progress`, `review`, or `done`
      * themselves, and they start it. `columns` are the column the request asks for and, for a move, the card's column
      * now, so a planner cannot pull a card out of work either.
@@ -141,7 +141,7 @@ export const bridgeModule: ServerModule = {
       refuseReadOnly(caller, what);
     };
 
-    /** ADR 0154: a run's coordinator lists and adds cards; the user changes and starts them. */
+    /** A run's coordinator lists and adds cards; the user changes and starts them. */
     const refuseCoordinator = (caller: BridgeCaller) => {
       if (runs.runOf(caller.workspaceId))
         throw new ApiError(
@@ -169,7 +169,7 @@ export const bridgeModule: ServerModule = {
 
     const projectOf = (caller: BridgeCaller) => workspaces.get(caller.workspaceId).projectId;
 
-    /** A card of the caller's project. Other cards look like they do not exist (ADR 0100). */
+    /** A card of the caller's project. Other cards look like they do not exist. */
     const ownCard = (caller: BridgeCaller, id: string): Card => {
       const card = cards.get(id);
       if (card.projectId !== projectOf(caller))
@@ -198,7 +198,7 @@ export const bridgeModule: ServerModule = {
           ...(label ? { label } : {}),
           ...(column ? { column: column as CardColumn } : {}),
         }),
-        // The planner workspace is not a place to work, so no chat is offered it as a start target (ADR 0174).
+        // The planner workspace is not a place to work, so no chat is offered it as a start target.
         workspaces: workspaces
           .list({ projectId, state: "active" })
           .filter((workspace) => !workspace.planner)
@@ -217,7 +217,7 @@ export const bridgeModule: ServerModule = {
       refuseReadOnlyUnlessPlanner(caller, "add cards", request.column);
       const { blockedBy: ids, ...fields } = request;
       const blockedBy = blockers(caller, ids);
-      // ADR 0154: a coordinator's card waits in the backlog, marked with its run, until the user moves it.
+      // A coordinator's card waits in the backlog, marked with its run, until the user moves it.
       const run = runs.runOf(caller.workspaceId);
       if (run) {
         const label = `from-run:${slugify(workspaces.get(run.workspaceId).name, 31)}`;
@@ -231,7 +231,7 @@ export const bridgeModule: ServerModule = {
       return c.json({ card }, 201);
     });
 
-    /** Reading a card changes nothing, so every role and a read-only token may (ADR 0100). */
+    /** Reading a card changes nothing, so every role and a read-only token may. */
     host.routes.get("/cards/:id", (c) => {
       const caller = bridgeCaller(c);
       return c.json({ card: ownCard(caller, c.req.param("id")) });
@@ -324,7 +324,7 @@ export const bridgeModule: ServerModule = {
           "Agents in a run ask their coordinator: use ask_coordinator",
         );
       }
-      // ADR 0200: every Read button on the question must open a real file, so a stale path is the agent's
+      // Every Read button on the question must open a real file, so a stale path is the agent's
       // mistake, not the user's. One listing per scope the request uses.
       const listed = new Map<string, Set<string>>();
       for (const artifact of request.artifacts ?? []) {
@@ -345,8 +345,8 @@ export const bridgeModule: ServerModule = {
     });
 
     /**
-     * ADR 0202 decision 9: workspace chats and the planner chat may hand work to Hermes. A read-only side chat and a
-     * lane chat may not, so Hermes is no side channel between lanes (R7.5). The hermes module refuses the rest.
+     * Workspace chats and the planner chat may hand work to Hermes. A read-only side chat and a
+     * lane chat may not, so Hermes is no side channel between lanes. The hermes module refuses the rest.
      */
     const refuseHermes = (caller: BridgeCaller): HermesAsker => {
       if (caller.readOnly && !workspaces.get(caller.workspaceId).planner)
@@ -392,7 +392,7 @@ export const bridgeModule: ServerModule = {
       return c.json({ request: await asker.reply(caller, request) });
     });
 
-    // ADR 0205: like Hermes, workspace chats and the planner chat may propose a provider; a read-only side chat and a
+    // Like Hermes, workspace chats and the planner chat may propose a provider; a read-only side chat and a
     // lane chat may not. The approve on Home is the user's alone.
     host.routes.post("/providers/proposals", async (c) => {
       const caller = bridgeCaller(c);
@@ -511,7 +511,7 @@ export const bridgeModule: ServerModule = {
       return c.json({ approval: await requestWorkspacePr(caller, request) }, 201);
     });
 
-    // It never forces (R9.3), and `publish.push` throws 409 push_failed itself when the remote refuses.
+    // It never forces, and `publish.push` throws 409 push_failed itself when the remote refuses.
     host.routes.post("/workspace/push", async (c) => {
       const caller = bridgeCaller(c);
       refuseReadOnly(caller, "push the branch");
@@ -557,7 +557,7 @@ export const bridgeModule: ServerModule = {
       return c.json(await pipelines.report(caller, request));
     });
 
-    // A stage agent asks its run's asking chat (ADR 0179). Reviewers are read-only and may ask.
+    // A stage agent asks its run's asking chat. Reviewers are read-only and may ask.
     host.routes.post("/stage-questions", async (c) => {
       const caller = bridgeCaller(c);
       const request = parseJsonBody(AskStageRequest, await c.req.text(), "question");
