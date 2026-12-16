@@ -451,17 +451,17 @@ describe("StepBar", () => {
   it.each([
     [
       "the current stage of a paused run as paused, not running",
-      { stageIndex: 1, paused: true },
+      { stageIndex: 1, paused: true as const },
       ["implement: done", "review: paused", "verify: not started"],
     ],
     [
       "the worker of a paused run as paused during a fix",
-      { turns: [TASK, REVIEW1, FIXING], paused: true },
+      { turns: [TASK, REVIEW1, FIXING], paused: true as const },
       ["implement: paused", "review: waiting for the fix", "verify: not started"],
     ],
     [
       "a blocked paused run as blocked",
-      { stageIndex: 1, paused: true, blocked: "no report" },
+      { stageIndex: 1, paused: true as const, blocked: "no report" },
       ["implement: done", "review: blocked", "verify: not started"],
     ],
   ])("shows %s", async (_what, fields, expected) => {

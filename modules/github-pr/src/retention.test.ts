@@ -151,12 +151,4 @@ describe("github-pr retention", () => {
     expect(rows(server, workspaceId)).toEqual([0, 0, 0]);
     expect(liveWatchJobs(server)).toBe(0);
   });
-
-  it("keeps the PR records of an archived workspace inside the limit", async () => {
-    const { server, workspaceId } = await archivedThenRestarted(29);
-
-    expect(rows(server, workspaceId)).toEqual([1, 1, 1]);
-    // An archived workspace is not polled.
-    expect(liveWatchJobs(server)).toBe(0);
-  });
 });

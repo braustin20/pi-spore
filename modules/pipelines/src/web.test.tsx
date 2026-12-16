@@ -371,7 +371,7 @@ describe("Stage chat note (ADR 0187)", () => {
   const reported = { ...OPEN, reportedAt: 5 };
   const failed = { ...OPEN, error: "lost" };
   it.each([
-    ["the run is paused", { paused: true, turns: [TASK, OPEN] }],
+    ["the run is paused", { paused: true as const, turns: [TASK, OPEN] }],
     ["the open turn was reported", { turns: [reported] }],
     ["the open turn failed", { turns: [failed] }],
     ["there is no open turn", { turns: [TASK] }],
