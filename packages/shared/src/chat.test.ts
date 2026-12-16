@@ -128,34 +128,19 @@ describe("toolActivity (R15)", () => {
     expect(toolActivity("Running", "bash", "npm test")).toBe("Running bash");
   });
 
-  it("keeps one line, trimmed", () => {
-    expect(toolActivity("Running", "bash", { command: "echo one\ngit status" })).toBe(
-      "Running bash: echo one",
-    );
-    expect(toolActivity("Running", "bash", { command: "  ls -la  \ngit status" })).toBe(
-      "Running bash: ls -la",
-    );
-  });
-
-  it("cuts the argument at any line break, not only a line feed", () => {
-    expect(toolActivity("Running", "bash", { command: "echo one\r\ngit status" })).toBe(
-      "Running bash: echo one",
-    );
-    expect(toolActivity("Running", "bash", { command: "echo one\rgit status" })).toBe(
-      "Running bash: echo one",
-    );
-    expect(toolActivity("Running", "read", { path: "a\u2028b" })).toBe("Running read: a");
-    expect(toolActivity("Ran", "write", { path: "a\u2029b" })).toBe("Ran write: a");
-  });
-
-  it("cuts a long line to 80 characters", () => {
-    const text = toolActivity("Running", "read", { path: "x".repeat(200) });
-    expect(text.length).toBe(80);
-    expect(text.endsWith("…")).toBe(true);
-    expect(text).toBe(`Running read: ${"x".repeat(80 - "Running read: ".length - 1)}…`);
-    expect(toolActivity("Running", "bash", { command: "y".repeat(66) })).toBe(
-      `Running bash: ${"y".repeat(66)}`,
-    );
+  it.each([
+    ["trims", "bash", { command: "  ls -la  \ngit status" }, "bash: ls -la"],
+    ["cuts at a line feed", "bash", { command: "echo one\ngit status" }, "bash: echo one"],
+    ["cuts at a CRLF", "bash", { command: "echo one\r\ngit status" }, "bash: echo one"],
+    ["cuts at a carriage return", "bash", { command: "echo one\rgit status" }, "bash: echo one"],
+    ["cuts at a line separator", "read", { path: "a\u2028b" }, "read: a"],
+    ["cuts at a paragraph separator", "write", { path: "a\u2029b" }, "write: a"],
+    ["cuts at 80 characters", "read", { path: "x".repeat(200) }, `read: ${"x".repeat(65)}…`],
+    ["keeps a line that just fits", "bash", { command: "y".repeat(66) }, `bash: ${"y".repeat(66)}`],
+  ])("shows the argument as one line: %s", (_name, tool, input, expected) => {
+    const text = toolActivity("Running", tool, input);
+    expect(text).toBe(`Running ${expected}`);
+    expect(text.length).toBeLessThanOrEqual(80);
   });
 });
 

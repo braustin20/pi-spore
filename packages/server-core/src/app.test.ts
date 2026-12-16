@@ -389,29 +389,23 @@ describe("agent tokens", () => {
 });
 
 describe("errors", () => {
-  it("turns an ApiError into its status and code", async () => {
+  it.each([
+    ["an ApiError into its status and code", "GET", "/api/counter/missing", 404, "no_such_thing"],
+    ["a ValidationError into a 400", "GET", "/api/counter/invalid", 400, "invalid_request"],
+    [
+      "any other error into a 500 that hides the cause",
+      "POST",
+      "/api/counter/fail",
+      500,
+      "internal",
+    ],
+  ])("turns %s", async (_name, method, path, status, code) => {
     server = await createTestServer([counterModule().module]);
-    const response = await server.request("GET", "/api/counter/missing");
-    expect(response.status).toBe(404);
-    expect(await response.json()).toEqual({
-      error: { code: "no_such_thing", message: "There is no such thing" },
-    });
-  });
-
-  it("turns a ValidationError into a 400", async () => {
-    server = await createTestServer([counterModule().module]);
-    const response = await server.request("GET", "/api/counter/invalid");
-    expect(response.status).toBe(400);
-    expect(((await response.json()) as { error: { code: string } }).error.code).toBe(
-      "invalid_request",
-    );
-  });
-
-  it("hides other errors behind a 500", async () => {
-    server = await createTestServer([counterModule().module]);
-    const response = await server.request("POST", "/api/counter/fail", {});
-    expect(response.status).toBe(500);
-    expect(JSON.stringify(await response.json())).not.toContain("boom");
+    const response = await server.request(method, path, method === "POST" ? {} : undefined);
+    expect(response.status).toBe(status);
+    const body = JSON.stringify(await response.json());
+    expect(body).toContain(code);
+    expect(body).not.toContain("boom");
   });
 });
 

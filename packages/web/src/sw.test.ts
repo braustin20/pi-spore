@@ -184,21 +184,12 @@ describe("the service worker", () => {
     expect(openWindow).not.toHaveBeenCalled();
   });
 
-  it("opens a window when the open page cannot be navigated", async () => {
-    const window = fakeWindow(true);
+  it.each([
+    ["the open page cannot be navigated", [fakeWindow(true)]],
+    ["no pi-spore window is open", []],
+  ])("opens a window when %s", async (_name, windows) => {
     const openWindow = vi.fn(async () => undefined);
-    const worker = loadWorker({
-      clients: { matchAll: async () => [window], openWindow },
-    });
-    await Promise.all(worker.fire("notificationclick", clickEvent(payload.href)));
-    expect(openWindow).toHaveBeenCalledWith(ITEM_URL);
-  });
-
-  it("opens a window when no pi-spore window is open", async () => {
-    const openWindow = vi.fn(async () => undefined);
-    const worker = loadWorker({
-      clients: { matchAll: async () => [], openWindow },
-    });
+    const worker = loadWorker({ clients: { matchAll: async () => windows, openWindow } });
     await Promise.all(worker.fire("notificationclick", clickEvent(payload.href)));
     expect(openWindow).toHaveBeenCalledWith(ITEM_URL);
   });

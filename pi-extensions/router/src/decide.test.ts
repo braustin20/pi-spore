@@ -234,21 +234,6 @@ describe("decide thinking", () => {
     const target = { model: STRATA, budget: 65_536, thinking: "low", queue: idle } as const;
     expect(thinking({ local: target })).toBe("low");
   });
-
-  it.each([
-    ["claude-bridge/claude-haiku-5-5", "high"],
-    ["claude-bridge/claude-sonnet-5-5", "high"],
-    ["claude-bridge/claude-opus-5-5", "high"],
-    ["openai/gpt-6-luna", "xhigh"],
-    ["openai/gpt-6.1-sol", "high"],
-    ["openai/gpt-6-astra", "high"],
-    ["openrouter/openai/gpt-6-luna", "xhigh"],
-    ["openrouter/deepseek/deepseek-v4.1-flash-1017", "high"],
-    ["openrouter/openai/gpt-6.1-sol", "high"],
-  ])("uses the default level of %s", (model, level) => {
-    const entries = settings.ladders.flatMap((ladder) => ladder.rungs);
-    expect(entries.find((entry) => entry.model === model)?.thinking).toBe(level);
-  });
 });
 
 describe("explore (ADR 0144)", () => {

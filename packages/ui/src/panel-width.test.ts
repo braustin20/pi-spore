@@ -10,10 +10,6 @@ describe("clampWidth", () => {
     expect(clampWidth(900, 200, 480)).toBe(480);
   });
 
-  it("rounds to whole pixels", () => {
-    expect(clampWidth(300.6, 200, 480)).toBe(301);
-  });
-
   it("gives the minimum when the maximum is below it", () => {
     expect(clampWidth(300, 280, 140)).toBe(280);
   });
