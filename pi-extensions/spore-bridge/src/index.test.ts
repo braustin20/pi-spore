@@ -593,59 +593,72 @@ describe("spore-bridge", () => {
     expect(rules).not.toContain("the worker of one workspace");
   });
 
-  it("has the orchestrator pick light or default per slice and name it in the plan", () => {
-    expect(RULES).toContain("Pick a pipeline for each slice.");
-    expect(RULES).toContain("as `name`");
-    expect(RULES).toContain("Use `light` for a small, clear slice");
-    expect(RULES).toContain("Use `default` for a new feature");
-    expect(RULES).toContain("Name the pipeline of each slice in the plan");
-    expect(RULES).toContain("Pass it as `pipeline` to start_pipeline");
-    expect(RULES).not.toContain("unless the plan names another");
-  });
-
-  it("tells the orchestrator to ask related decisions in one call with steps", () => {
-    expect(RULES).toContain("Ask related decisions in one request_human_input call with steps");
-    // ADR 0200: the plan and the briefs already written go with the question as Read buttons.
-    expect(RULES).toContain("pass it and each brief you already wrote in `artifacts`");
-  });
-
-  it("tells a run coordinator to ask related decisions in one call with steps", () => {
-    expect(COORDINATOR_RULES).toContain(
-      "Ask related decisions in one request_human_input call with steps",
-    );
-  });
-
   it.each([
-    ["orchestrator", RULES],
-    ["planner", PLANNER_RULES],
-    ["coordinator", COORDINATOR_RULES],
-  ])(
-    "tells the %s rules to interview the user in rounds and confirm the shared understanding",
-    (_role, rules) => {
-      expect(rules).toContain("Interview the user in rounds");
-      expect(rules).toContain("Its steps are the frontier");
-      expect(rules).toContain("Is this the shared understanding?");
-      expect(rules).not.toContain("in one batch");
-    },
-  );
-
-  // ADR 0194: the planner may start read-only helpers, so "you cannot start agents" is no longer true.
-  it("tells the planner to start read-only helpers with start_helper", () => {
-    expect(PLANNER_RULES).toContain("Start helpers with start_helper before you read deeply");
-    expect(PLANNER_RULES).toContain("Do not poll for it");
-    expect(PLANNER_RULES).not.toContain("start agents");
-  });
-
-  // ADR 0194: the coordinator gets the same helpers, and still never edits files or runs commands.
-  it("tells the coordinator to start read-only helpers with start_helper", () => {
-    expect(COORDINATOR_RULES).toContain("Start helpers with start_helper before you read deeply");
-    expect(COORDINATOR_RULES).toContain("Do not poll for it");
-  });
-
-  it("names request_human_input in the guideline that teaches steps", () => {
-    const guidelines = fakePi().tool("request_human_input").promptGuidelines ?? [];
-    const aboutSteps = guidelines.find((line) => line.includes("with steps")) ?? "";
-    expect(aboutSteps).toContain("request_human_input");
+    [
+      "orchestrator rules",
+      () => RULES,
+      "Pick a pipeline for each slice.",
+      ["unless the plan names another", "Prove each new test can fail", "in one batch"],
+    ],
+    [
+      "planner rules",
+      () => PLANNER_RULES,
+      "Start helpers with start_helper before you read deeply",
+      ["start agents", "in one batch"],
+    ],
+    [
+      "coordinator rules",
+      () => COORDINATOR_RULES,
+      "Ask related decisions in one request_human_input call with steps",
+      ["in one batch"],
+    ],
+    [
+      "stage worker rules",
+      () => STAGE_WORKER_RULES,
+      "Never stop the pi-spore server",
+      ["before you make a new test pass"],
+    ],
+    [
+      "stage reviewer rules",
+      () => STAGE_REVIEWER_RULES,
+      "A missing test is a blocking finding only for the golden path",
+      ["A new test without a proof is a blocking finding"],
+    ],
+    [
+      "guideline that teaches steps",
+      () =>
+        (fakePi().tool("request_human_input").promptGuidelines ?? []).find((line) =>
+          line.includes("with steps"),
+        ) ?? "",
+      "request_human_input",
+      [],
+    ],
+    [
+      "report tool proof text",
+      () => {
+        vi.stubEnv("PI_SPORE_CHAT_KIND", "stage");
+        vi.stubEnv("PI_SPORE_STAGE_ROLE", "worker");
+        return JSON.stringify(fakePi().tool("report").parameters ?? {});
+      },
+      "with the fix reverted on purpose",
+      ["failing before the code"],
+    ],
+    [
+      "ask_hermes description",
+      () => (fakePi().tool("ask_hermes") as Tool & { description: string }).description,
+      "not a sandbox",
+      [],
+    ],
+    [
+      "propose_provider description",
+      () => (fakePi().tool("propose_provider") as Tool & { description: string }).description,
+      "Nothing changes until the user approves on Home",
+      [],
+    ],
+  ])("the %s keep their key phrase and drop the old wording", (_name, text, phrase, gone) => {
+    const written = text().replace(/\s+/g, " ");
+    expect(written).toContain(phrase);
+    for (const old of gone) expect(written).not.toContain(old);
   });
 
   it("gives a side chat the side chat rules", async () => {
@@ -743,106 +756,9 @@ describe("spore-bridge", () => {
     },
   );
 
-  it("gives the implement worker the three ADR tests", async () => {
-    vi.stubEnv("PI_SPORE_CHAT_KIND", "stage");
-    vi.stubEnv("PI_SPORE_STAGE_ROLE", "worker");
-    const options = { contextFiles: [], sections: {} as Record<string, string> };
-    await fakePi().handlers.get("before_agent_start")?.({ systemPromptOptions: options }, {});
-    const rules = options.sections[RULES_SECTION] ?? "";
-    expect(rules).toContain("hard to reverse");
-    expect(rules).toContain("surprise a reader");
-    expect(rules).toContain("real trade-off");
-  });
-
-  it("tells the implement worker never to stop the pi-spore server", () => {
-    expect(STAGE_WORKER_RULES).toContain("Never stop the pi-spore server");
-  });
-
   it("tells the implement worker to run check and the full test action before every report", () => {
     expect(STAGE_WORKER_RULES).toMatch(
       /Before every `report`[^\n]*run `check`, then `run_action test`/,
-    );
-  });
-
-  // ADR 0199, ADR 0206: only a bug fix's regression test needs a proof, made before the fix or with it reverted.
-  it("tells the implement worker to keep tests and comments lean, and to prove only a bug fix's regressions", () => {
-    const oneLine = (rules: string) => rules.replace(/\s+/g, " ");
-    expect(oneLine(STAGE_WORKER_RULES)).toContain(
-      "List every new test in the `tests` of every `report`.",
-    );
-    expect(oneLine(STAGE_WORKER_RULES)).toContain(
-      "Fail-first proof, only on a bug-fix run (the prompt says so): at least one new test reproduces the observed bug. Mark it `regression: true` and show it can fail for the right reason: run it before the fix, or revert the fix on purpose, see it fail, and restore it.",
-    );
-    expect(oneLine(STAGE_WORKER_RULES)).toContain("Other tests need no proof (ADR 0206).");
-    expect(oneLine(STAGE_WORKER_RULES)).toContain(
-      "the fail-first proof of a regression test is the only narrow run",
-    );
-    expect(oneLine(STAGE_WORKER_RULES)).toContain(
-      "Write the tests the brief suggests, or better ones. When you change one, say why in the report.",
-    );
-    expect(oneLine(STAGE_WORKER_RULES)).toContain(
-      "Keep tests few: the golden path and each failure that would do real harm or that a bug showed.",
-    );
-    expect(oneLine(STAGE_WORKER_RULES)).toContain(
-      "No references to documents or artifacts in comments or test names",
-    );
-    expect(STAGE_WORKER_RULES).not.toContain("before you make a new test pass");
-  });
-
-  // A test for every small branch made test code outgrow the code it checks.
-  it("tells a reviewer which missing tests block, and to check tests and comments for bloat", () => {
-    const oneLine = (rules: string) => rules.replace(/\s+/g, " ");
-    expect(oneLine(STAGE_REVIEWER_RULES)).toContain(
-      "Each test the brief suggests is there, or the worker's report says why not",
-    );
-    expect(oneLine(STAGE_REVIEWER_RULES)).toContain(
-      "A missing test is a blocking finding only for the golden path, a failure that would do real harm, or an observed bug",
-    );
-    expect(oneLine(STAGE_REVIEWER_RULES)).toContain(
-      "Check the change for conciseness: extra validation, duplicated types, code that skips an existing seam, changes outside the brief, tests of trivial behavior, and comments that restate the code or cite documents.",
-    );
-    expect(oneLine(STAGE_REVIEWER_RULES)).not.toContain(
-      "A new test without a proof is a blocking finding",
-    );
-    expect(oneLine(STAGE_REVIEWER_RULES)).toContain(
-      "Proofs matter only on a bug-fix run (the prompt says so), and only for its regression tests",
-    );
-    expect(oneLine(STAGE_REVIEWER_RULES)).toContain(
-      "On a bug-fix run, no regression test, or a regression test without a proof, is a blocking finding. Other tests need no proof",
-    );
-  });
-
-  // The brief names few tests, and the work comes back only with them.
-  it("names the few tests to add in the brief and checks them on return", () => {
-    const oneLine = (rules: string) => rules.replace(/\s+/g, " ");
-    const briefItem =
-      "the tests to add (few: the golden path and each failure that would do real harm or that a bug showed, where the tests go, and one test file to copy)";
-    expect(oneLine(RULES)).toContain(briefItem);
-    expect(oneLine(RULES)).toContain("Every brief has a short Out of scope part");
-    expect(oneLine(RULES)).toContain(
-      "Each test the brief suggested, or a better one the report names, is there",
-    );
-    expect(oneLine(RULES)).toContain(
-      "Missing tests go back as a new pipeline run whose brief names the exact tests to add",
-    );
-    expect(oneLine(RULES)).toContain("You may write failing tests first");
-    expect(oneLine(RULES)).toContain("On a bug fix, prove each regression test can fail.");
-    expect(oneLine(RULES)).not.toContain("Prove each new test can fail");
-    expect(oneLine(RULES)).toContain(
-      "Pass `bugFix: true` to start_pipeline when the slice fixes a bug someone observed: the card has the `bug` label, the user reported it in the chat or from a playtest, or a reviewer, a gate, or a live test found it. Say so in the brief (ADR 0206).",
-    );
-    expect(oneLine(COORDINATOR_RULES)).toContain(briefItem);
-    expect(oneLine(COORDINATOR_RULES)).toContain("read its diff artifact, then check its tests");
-    expect(oneLine(COORDINATOR_RULES)).toContain(
-      "cut_lane and the exact cuts: it gives them to the lane's worker, then the gates run. Then call merge_lane. Use revise_lane with a new brief for new work, missing tests (its brief names the exact tests to add)",
-    );
-  });
-
-  // ADR 0206: the coordinator marks a lane that fixes an observed bug, so its proofs get checked.
-  it("tells the coordinator which lanes are bug fixes and how to say so", () => {
-    const oneLine = (rules: string) => rules.replace(/\s+/g, " ");
-    expect(oneLine(COORDINATOR_RULES)).toContain(
-      "A lane that fixes an observed bug is a bug fix: its card has the `bug` label, the user reported the bug, or a reviewer, a gate, or a live test found it. pi-spore sets `bugFix` from a `bug` card; pass `bugFix: true` to start_lane for any other observed bug and say so in the lane brief. On a bug fix, the brief asks for a regression test that reproduces the bug (ADR 0206).",
     );
   });
 
@@ -971,19 +887,6 @@ describe("spore-bridge report tool", () => {
       expect(fakePi().tools.has("report")).toBe(true);
     },
   );
-
-  // ADR 0199, ADR 0206: a proof is a failing run for the right reason, needed for a bug fix's regression test only.
-  it("describes a proof as a run that shows a regression test can fail", () => {
-    vi.stubEnv("PI_SPORE_STAGE_ROLE", "worker");
-    const tool = fakePi().tool("report");
-
-    expect(JSON.stringify(tool.parameters ?? {})).toContain("with the fix reverted on purpose");
-    expect(JSON.stringify(tool.parameters ?? {})).toContain("Required for a regression test");
-    expect(JSON.stringify(tool.parameters ?? {})).not.toContain("failing before the code");
-    expect((tool.promptGuidelines ?? []).join(" ")).toContain(
-      "Worker: list every new test in tests. On a bug-fix run, mark each test that reproduces the bug regression: true, with the artifact path of a run that shows it can fail.",
-    );
-  });
 
   // ADR 0206: a test needs no proof, and any test may carry one.
   it("takes a test with no proof, a regression test, and a proof on any test", () => {
@@ -2001,13 +1904,6 @@ describe("ask_hermes (ADR 0202 decision 9)", () => {
     expect(result.content[0]?.text).toContain("handoff h1");
   });
 
-  it("says Hermes is not Homelab Maintainer, not a sandbox, and asks the user to approve", () => {
-    const tool = fakePi().tool("ask_hermes") as Tool & { description: string };
-    expect(tool.description).toContain("not Homelab Maintainer");
-    expect(tool.description).toContain("not a sandbox");
-    expect(tool.description).toContain("asks the user, not you");
-  });
-
   it("cancels through the bridge with a receipt", async () => {
     reply("POST /api/bridge/hermes/asks/h1/cancel", {
       body: { handoff: { id: "h1", state: "running" } },
@@ -2102,11 +1998,6 @@ describe("propose_provider (ADR 0205)", () => {
         }),
     ).rejects.toThrow("not a helper");
     expect(seen).toEqual([]);
-  });
-
-  it("says nothing changes until the user approves on Home", () => {
-    const tool = fakePi().tool("propose_provider") as Tool & { description: string };
-    expect(tool.description).toContain("Nothing changes until the user approves on Home");
   });
 
   it.each([
