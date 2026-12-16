@@ -485,7 +485,7 @@ describe("request_human_input", () => {
       await asAgent(server, agentId, workspaceId)("POST", "questions", threeSteps),
       201,
     );
-    return { agentId, question };
+    return { agentId, workspaceId, question };
   }
 
   const answerOf = (server: TestServer, id: string, body: unknown) =>
@@ -570,12 +570,8 @@ describe("request_human_input", () => {
 
   it("rejects a bad question or answer with a clear 400", async () => {
     const server = await start();
-    const { agentId, workspaceId } = await workspace(server, "bad");
+    const { agentId, workspaceId, question } = await fileThree(server, "bad");
     const call = asAgent(server, agentId, workspaceId);
-    const { question } = await json<{ question: Question }>(
-      await call("POST", "questions", threeSteps),
-      201,
-    );
 
     const rejected = {
       "a single answer to a question with several steps": await answerOf(server, question.id, {
