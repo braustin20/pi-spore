@@ -19,7 +19,7 @@ import { type ControlRow, type Controls, type ControlTimeouts, runFacts } from "
 
 /** Topic of a session's live events. The browser subscribes; it never talks to Hermes. */
 export const SESSION_TOPIC = "hermes:session:";
-/** States after which pi-spore stops following. `unknown` waits for the user's pick (ADR 0202 decision 6). */
+/** States after which pi-spore stops following. `unknown` waits for the user's pick. */
 const ENDED: ReadonlySet<string> = new Set([
   "completed",
   "cancelled",
@@ -30,7 +30,7 @@ const ENDED: ReadonlySet<string> = new Set([
 /** Errors on a run post that mean this try sent nothing. Any other 5xx may have reached Hermes. */
 const NOT_SENT: ReadonlySet<string> = new Set(["hermes_not_ready", "hermes_key_file"]);
 /**
- * How long Hermes keeps an Idempotency-Key after a run ends (spike Q2). A retry this long after the first try may find
+ * How long Hermes keeps an Idempotency-Key after a run ends. A retry this long after the first try may find
  * the key gone and start the run again, so it needs the user's confirm.
  */
 export const KEY_RETENTION_MS = 24 * 3_600_000;
@@ -123,9 +123,9 @@ const integer = (raw: string | undefined, name: string, min: number, max: number
 };
 
 /**
- * The Hermes chat page's server side (ADR 0202, card Hermes 2.1): pi-spore-owned API sessions on the profile, runs
+ * The Hermes chat page's server side: pi-spore-owned API sessions on the profile, runs
  * started from the page, and a relay of each run's events to topic `hermes:session:<id>`. pi-spore sends only into
- * sessions it made here (decision 11). Approvals and clarify go through `controls`, the handoffs' answer path. Nothing
+ * sessions it made here. Approvals and clarify go through `controls`, the handoffs' answer path. Nothing
  * here answers a control, resolves a run, or sends a run again on its own.
  */
 export function setupChat(
@@ -241,7 +241,7 @@ export function setupChat(
     };
   };
 
-  /** The session record's provider and model, when Hermes has them; blank stays unknown (ADR 0202 decision 7). */
+  /** The session record's provider and model, when Hermes has them; blank stays unknown. */
   const sessionMeta = async (sessionId: string): Promise<Partial<RunRow>> => {
     try {
       for (let page = 0; page < SESSION_PAGES; page += 1) {
@@ -421,7 +421,7 @@ export function setupChat(
   const followable = (row: RunRow) =>
     row.run_id !== null && !ENDED.has(row.state) && row.state !== "sending";
 
-  /** Posts the run. The same key and body on every try, so Hermes starts it at most once (spike Q2). */
+  /** Posts the run. The same key and body on every try, so Hermes starts it at most once. */
   const post = async (id: string): Promise<HermesChatRun> => {
     const row = found(id);
     try {
@@ -478,9 +478,9 @@ export function setupChat(
       if (followable(row)) follow(row.id);
   });
 
-  // Home items: open controls of chat runs, and runs left `unknown` that wait for a pick (ADR 0155).
+  // Home items: open controls of chat runs, and runs left `unknown` that wait for a pick.
   homeItems.register("hermes-chat", async () => {
-    // Off means no Home item (ADR 0202 decision 12).
+    // Off means no Home item.
     if (!(await options.enabled())) return [];
     const waits = await controls.timeouts();
     const now = host.now();
@@ -565,7 +565,7 @@ export function setupChat(
     return c.json({ session: sessionView(session, row, new Set()) }, 201);
   });
 
-  // Any session of the profile can be read (decision 11); only the page's own take a run.
+  // Any session of the profile can be read; only the page's own take a run.
   host.routes.get("/chat/sessions/:id/messages", async (c) => {
     const order = c.req.query("order") as "oldest" | "latest" | undefined;
     if (order !== undefined && order !== "oldest" && order !== "latest")
@@ -689,7 +689,7 @@ export function setupChat(
     let status: Run["status"] | undefined;
     try {
       if (!row.run_id) throw new ApiError(409, "hermes_no_run", `Run ${row.id} has no Hermes run`);
-      // The exact pair from the run status now (spike Q3).
+      // The exact pair from the run status now.
       const run = await hermes.getRun(row.run_id);
       status = run.status;
       const admission = run.admission_id ?? row.admission_id;

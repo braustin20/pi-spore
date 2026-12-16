@@ -24,8 +24,7 @@ export interface ControlRow {
 export type ControlTimeouts = Record<ControlRow["kind"], number>;
 
 /**
- * The approvals and clarify questions a Hermes run waits on, for handoffs (card Hermes 1.2) and chat runs (card
- * Hermes 2.1) alike: one store and one answer path. Only the user answers; nothing here answers on its own.
+ * The approvals and clarify questions a Hermes run waits on, for handoffs and chat runs alike: one store and one answer path. Only the user answers; nothing here answers on its own.
  */
 export interface Controls {
   /** `hermes.approvalTimeoutSeconds` and `hermes.clarifyTimeoutSeconds` in ms, one per kind. */
@@ -231,7 +230,7 @@ export function createControls(host: ServerHost, hermes: Hermes): Controls {
   };
 }
 
-/** What is known about a run Hermes lost track of, before the user picks (ADR 0202 decision 6). */
+/** What is known about a run Hermes lost track of, before the user picks. */
 export async function runFacts(
   hermes: Hermes,
   row: {

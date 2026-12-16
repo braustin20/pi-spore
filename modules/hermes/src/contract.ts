@@ -37,7 +37,7 @@ export interface RunEventFrame {
 }
 
 /**
- * The one Hermes client (ADR 0202 decision 4). Every call except `status` refuses with 503 `hermes_not_ready` unless
+ * The one Hermes client. Every call except `status` refuses with 503 `hermes_not_ready` unless
  * the status is `ready`, so with `hermes.enabled` off nothing reaches Hermes. Hermes's errors come back as `ApiError`
  * with code `hermes_<code>`, such as `hermes_idempotency_key_conflict` or `hermes_permission_denied`; a timeout is
  * `hermes_timeout`, and nothing is sent again on its own.
@@ -61,7 +61,7 @@ export interface Hermes {
   /** Only the user picks the answer. `choice` is `once` or `deny`; the boundary refuses anything else. */
   answerApproval(id: string, answer: ApprovalAnswer): Promise<void>;
   answerClarify(id: string, answer: ClarifyAnswer): Promise<void>;
-  /** Clears a run cut off by a Hermes restart. Only on the user's pick, never on its own (ADR 0202 decision 6). */
+  /** Clears a run cut off by a Hermes restart. Only on the user's pick, never on its own. */
   resolveUnknown(id: string, body: ResolveUnknownBody): Promise<RunControlAnswer>;
   createSession(body: CreateSessionBody): Promise<Session>;
   listSessions(query?: { source?: string; limit?: number; offset?: number }): Promise<SessionList>;

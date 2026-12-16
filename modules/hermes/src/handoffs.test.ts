@@ -1,5 +1,4 @@
-// Handoffs to a FAKE Hermes with the FAKE Pi (card Hermes 1.2). Passing tests here are not live proof: that is card
-// Hermes 1.5.
+// Handoffs to a FAKE Hermes with the FAKE Pi. Passing tests here are not live proof against a real Hermes.
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -924,7 +923,7 @@ describe("who may ask Hermes", () => {
 
   it("refuses a chat that works on a request from Hermes (the hop rule)", async () => {
     const setup = await start();
-    // Card Hermes 1.3 writes incoming requests; this row stands in for one the chat works on.
+    // The inbound path writes incoming requests; this row stands in for one the chat works on.
     setup.h.server.store.run(
       `INSERT INTO hermes_handoffs (id, direction, agent_id, workspace_id, project_id, profile, kind, text, prompt,
        hop_count, state, run_key, idempotency_key, created_at, updated_at)

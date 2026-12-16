@@ -1,6 +1,5 @@
 /**
- * Hermes handoffs on the Hermes page, and the workspace Details panel (card Hermes 1.2). The chat page (card Hermes
- * 2.1, `chat-page.tsx`) shows `Handoffs` when no session is open, and reuses `ControlRow` and `Reconcile`.
+ * Hermes handoffs on the Hermes page, and the workspace Details panel. The chat page (`chat-page.tsx`) shows `Handoffs` when no session is open, and reuses `ControlRow` and `Reconcile`.
  */
 import { useApi } from "@pi-spore/module-api";
 import {
@@ -113,7 +112,7 @@ export function ControlRow({
 }
 
 /**
- * A request from Hermes that waits for the user's yes (card Hermes 1.3). Only this page decides it: the routes take the
+ * A request from Hermes that waits for the user's yes. Only this page decides it: the routes take the
  * user token, never an agent's.
  */
 function RequestDecision({
@@ -276,7 +275,7 @@ export function HermesPanel({
 }
 
 /**
- * Handoffs from Pi chats to Hermes (card Hermes 1.2) and requests from Hermes (card Hermes 1.3), on the Hermes page
+ * Handoffs from Pi chats to Hermes and requests from Hermes, on the Hermes page
  * that Home items and Details link to.
  */
 export function Handoffs() {

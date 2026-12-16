@@ -16,7 +16,7 @@ const TONE: Record<HermesStatus["state"], Tone> = {
   ready: "ok",
 };
 
-/** One row on the Settings page with the connector's status (ADR 0202). The key never reaches the browser. */
+/** One row on the Settings page with the connector's status. The key never reaches the browser. */
 export function HermesSection() {
   const api = useApi();
   const [status, setStatus] = useState<HermesStatus | undefined>();
@@ -66,7 +66,7 @@ export const hermesWeb: WebModule = {
     const component = ({ params }: { params: Readonly<Record<string, string>> }) => (
       <HermesPage store={store} params={params} />
     );
-    // The rail entry shows only while Hermes is on (ADR 0202 decision 12); Home items link to the page either way.
+    // The rail entry shows only while Hermes is on; Home items link to the page either way.
     host.addPage({
       path: "/hermes",
       title: "Hermes",

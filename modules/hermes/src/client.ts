@@ -37,11 +37,11 @@ export interface HermesConfig {
   keyFile: string;
 }
 
-/** The minor version this client was tested on (spike Hermes 0.2, card Hermes 0.4). */
+/** The minor version this client was tested on. */
 export const TESTED_VERSION = { major: 0, minor: 23 };
 
 type Features = Capabilities["features"];
-/** Spike Q1: the flags of the session-authority path that the connector codes for. */
+/** The flags of the session-authority path that the connector codes for. */
 const REQUIRED_FLAGS: readonly [string, (features: Features) => boolean | undefined][] = [
   ["run_submission", (f) => f.run_submission],
   ["run_status", (f) => f.run_status],
@@ -70,7 +70,7 @@ export interface Connector extends Hermes {
   refresh(): Promise<HermesStatus>;
 }
 
-/** Hermes sends `: keepalive` every 10 s while a run works (spike Q4); three missed ones mean a dead stream. */
+/** Hermes sends `: keepalive` every 10 s while a run works; three missed ones mean a dead stream. */
 export const STREAM_IDLE_MS = 30_000;
 
 const UNREACHABLE = new Set(["hermes_unreachable", "hermes_timeout", "hermes_unavailable"]);
@@ -88,7 +88,7 @@ interface SendOptions {
 const turnedOff = (what: string) =>
   new ApiError(503, "hermes_not_ready", `Hermes was turned off; ${what} is closed`);
 
-/** Outbound HTTP and SSE to `<url>/p/<profile>` (ADR 0202 decision 4). Opens no listener. */
+/** Outbound HTTP and SSE to `<url>/p/<profile>`. Opens no listener. */
 export function createConnector(options: ConnectorOptions): Connector {
   const { log, timeoutMs } = options;
   const unknownEvents = new Set<string>();
