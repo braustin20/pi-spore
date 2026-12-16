@@ -112,17 +112,18 @@ const pick = async (select: HTMLSelectElement, value: string) => {
 };
 
 describe("the archive-on-merge select", () => {
-  it("follows the setting when the workspace has no override", async () => {
-    const { details } = await render([workspace("w1")]);
-    const select = archiveSelect(details);
-    expect(select).toBeDefined();
-    expect(chosen(select as HTMLSelectElement)).toBe("Use the setting (on)");
-  });
-
-  it("names the loaded setting when it is off", async () => {
-    const { details } = await render([workspace("w1")], settingsBody(false));
-    expect(chosen(archiveSelect(details) as HTMLSelectElement)).toBe("Use the setting (off)");
-  });
+  it.each([
+    ["on", settingsBody(true), "Use the setting (on)"],
+    ["off", settingsBody(false), "Use the setting (off)"],
+  ])(
+    "follows the loaded setting (%s) when the workspace has no override",
+    async (_value, body, label) => {
+      const { details } = await render([workspace("w1")], body);
+      const select = archiveSelect(details);
+      expect(select).toBeDefined();
+      expect(chosen(select as HTMLSelectElement)).toBe(label);
+    },
+  );
 
   it("sends false when picking Off", async () => {
     const { details, send } = await render([workspace("w1")]);
