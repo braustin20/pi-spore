@@ -161,7 +161,8 @@ export function existingProvider(file: ConfigFile, manifest: ProviderManifest): 
 }
 
 /**
- * The entry for a manifest. Pi runs `!cat` on the key file itself, so no key value goes in the file. The key path is pi-spore's providers folder plus the manifest's slug.
+ * The entry for a manifest. Pi runs `!cat` on the key file itself, so no key value goes in the file.
+ * The key path is pi-spore's providers folder plus the manifest's slug.
  */
 export function entryOf(manifest: ProviderManifest, keyPath: string | undefined): PiProviderEntry {
   if (keyPath?.includes("'")) {

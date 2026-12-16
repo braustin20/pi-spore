@@ -24,7 +24,8 @@ export interface ControlRow {
 export type ControlTimeouts = Record<ControlRow["kind"], number>;
 
 /**
- * The approvals and clarify questions a Hermes run waits on, for handoffs and chat runs alike: one store and one answer path. Only the user answers; nothing here answers on its own.
+ * The approvals and clarify questions a Hermes run waits on, for handoffs and chat runs alike:
+ * one store and one answer path. Only the user answers; nothing here answers on its own.
  */
 export interface Controls {
   /** `hermes.approvalTimeoutSeconds` and `hermes.clarifyTimeoutSeconds` in ms, one per kind. */

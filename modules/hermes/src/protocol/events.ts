@@ -1,6 +1,7 @@
 import Type, { type Static, type TSchema } from "typebox";
 
-// SSE frames of `GET /v1/runs/{id}/events` carry `id:` and `data:` only. The event name is `data.event`. Each known event names the fields pi-spore reads; others pass through as unknown keys.
+// SSE frames of `GET /v1/runs/{id}/events` carry `id:` and `data:` only. The event name is `data.event`.
+// Each known event names the fields pi-spore reads; others pass through as unknown keys.
 
 const event = <N extends string, P extends Record<string, TSchema>>(name: N, properties: P) =>
   Type.Object({ event: Type.Literal(name), ...properties });

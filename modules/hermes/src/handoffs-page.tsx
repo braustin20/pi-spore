@@ -1,5 +1,6 @@
 /**
- * Hermes handoffs on the Hermes page, and the workspace Details panel. The chat page (`chat-page.tsx`) shows `Handoffs` when no session is open, and reuses `ControlRow` and `Reconcile`.
+ * Hermes handoffs on the Hermes page, and the workspace Details panel. The chat page (`chat-page.tsx`) shows
+ * `Handoffs` when no session is open, and reuses `ControlRow` and `Reconcile`.
  */
 import { useApi } from "@pi-spore/module-api";
 import {

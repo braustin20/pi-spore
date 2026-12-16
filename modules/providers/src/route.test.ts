@@ -891,7 +891,8 @@ describe("provider apply rollback (FAKE pi)", () => {
 
   it("rolls back a failed apply whose file pi-spore could not restore", async () => {
     const modelsBefore = readFileSync(modelsPath);
-    // A check that cannot restore leaves the file as pi-spore wrote it, with its after bytes kept: the user can still roll it back once the folder is writable again.
+    // A check that cannot restore leaves the file as pi-spore wrote it, with its after bytes kept: the user
+    // can still roll it back once the folder is writable again.
     vi.stubEnv("FAKE_PI", "lock-dir");
     try {
       await approved(await proposed());

@@ -40,7 +40,8 @@ import { routeProvider, routeSubjectOf } from "./route.js";
 
 export * from "./contract.js";
 
-// The probe result is kept whether it passed or failed, with its times, so Home can show what was tested and when. The checks are JSON: pi-spore writes them and reads them back.
+// The probe result is kept whether it passed or failed, with its times, so Home can show what was tested and
+// when. The checks are JSON: pi-spore writes them and reads them back.
 const MIGRATIONS = [
   `CREATE TABLE providers_probes (
     id TEXT PRIMARY KEY,
@@ -547,9 +548,9 @@ export function createProvidersModule(options: ProvidersModuleOptions = {}): Ser
       );
       host.routes.get("/applies/:id", async (c) => c.json({ apply: findApply(c.req.param("id")) }));
 
-      // `POST /api/providers/applies/:id/rollback` (the user's token only: no bridge route and no tool): put every file the apply and its route wrote back to the bytes from before it. An apply in
-      // another state has nothing to undo, and a file someone edited afterwards is refused by name, so pi-spore never
-      // undoes that edit.
+      // `POST /api/providers/applies/:id/rollback` (the user's token only: no bridge route and no tool): put every
+      // file the apply and its route wrote back to the bytes from before it. An apply in another state has nothing to
+      // undo, and a file someone edited afterwards is refused by name, so pi-spore never undoes that edit.
       host.routes.post("/applies/:id/rollback", async (c) => {
         const id = c.req.param("id");
         const apply = await oneAtATime(async () => {

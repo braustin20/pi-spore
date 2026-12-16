@@ -128,9 +128,9 @@ function checkedSettings(path: string, text: string): string {
 }
 
 /**
- * The new `settings.json` text for one new target: the old text with the target added, and every other byte kept. A file that names no `router.localTargets` gets the router's default list plus the
- * new target, so Strata stays; a file that names some gets the new target appended. No file becomes a new 2-space
- * JSON file.
+ * The new `settings.json` text for one new target: the old text with the target added, and every other byte
+ * kept. A file that names no `router.localTargets` gets the router's default list plus the new target, so Strata
+ * stays; a file that names some gets the new target appended. No file becomes a new 2-space JSON file.
  */
 export function routeSettingsText(
   file: ConfigFile,

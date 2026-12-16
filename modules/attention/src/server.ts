@@ -433,7 +433,7 @@ export const createAttentionModule = ({
           });
       }
       // A pipeline run works on its stage chats, so a lane's own chats can all be stopped while its run goes on.
-      // The workspace works for the run, so Home shows that label on one chat of it, as the list column does
+      // The workspace works for the run, so Home shows that label on one chat of it, as the list column does.
       // A workspace whose chat already has a running item keeps it, so the row needs no new rank.
       const workingWorkspaces = new Set(running.map((item) => item.workspace.id));
       for (const [workspaceId, label] of agents.workspacesWorkingFor()) {
