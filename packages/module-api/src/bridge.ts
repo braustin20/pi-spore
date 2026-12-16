@@ -1,11 +1,11 @@
 import type { Context } from "hono";
 import { ApiError } from "./errors.js";
 
-/** The agent process a spore-bridge request comes from, known from its agent token (architecture 2). */
+/** The agent process a spore-bridge request comes from, known from its agent token. */
 export interface BridgeCaller {
   agentId: string;
   workspaceId: string;
-  /** A read-only side chat (ADR 0033): bridge routes that run commands refuse it. */
+  /** A read-only side chat: bridge routes that run commands refuse it. */
   readOnly?: boolean;
 }
 

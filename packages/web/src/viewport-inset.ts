@@ -3,9 +3,9 @@ const TEXT_FIELD =
   'textarea, input:not([type="checkbox"], [type="radio"], [type="file"], [type="range"])';
 
 /**
- * Keeps `--app-height` and `--app-top` in step with the visual viewport on phones (ADR 0159). On resume the
+ * Keeps `--app-height` and `--app-top` in step with the visual viewport on phones. On resume the
  * page is reset to the top, so the first swipe works without a tap. iOS can keep a stale short viewport after
- * resume, so a display flip on `#root` makes WebKit measure it again (ADR 0192). Returns the cleanup.
+ * resume, so a display flip on `#root` makes WebKit measure it again. Returns the cleanup.
  */
 export function followVisualViewport(win: Window): () => void {
   const viewport = win.visualViewport;
@@ -57,7 +57,7 @@ export function followVisualViewport(win: Window): () => void {
   };
   const onVisibility = () => {
     if (doc.visibilityState === "visible") return onResume();
-    // iOS keeps a field focused on resume with no keyboard, which would hide the top bar (ADR 0190).
+    // iOS keeps a field focused on resume with no keyboard, which would hide the top bar.
     if (fieldFocused()) (doc.activeElement as HTMLElement).blur();
   };
   const onResize = () => {

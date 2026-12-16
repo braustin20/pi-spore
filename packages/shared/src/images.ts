@@ -1,6 +1,6 @@
 import type { IMAGE_TYPES } from "./agents.js";
 
-/** Pure image helpers that the server and the web share (ADR 0060, ADR 0186). No Node imports. */
+/** Pure image helpers that the server and the web share. No Node imports. */
 export type ImageType = (typeof IMAGE_TYPES)[number];
 
 /** The first bytes of each image type, so a file or upload is what its type says. */

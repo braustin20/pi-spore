@@ -50,7 +50,7 @@ export const QuestionStep = Type.Union([
 export type QuestionStep = Static<typeof QuestionStep>;
 
 /**
- * A file the user should read before answering (ADR 0200): the same scope and relative path `artifacts_write`
+ * A file the user should read before answering: the same scope and relative path `artifacts_write`
  * takes. `label` is the text of its Read button; the UI falls back to the file name.
  */
 export const QuestionArtifact = Type.Object(
@@ -99,8 +99,8 @@ export const StepAnswer = Type.Union([
 export type StepAnswer = Static<typeof StepAnswer>;
 
 /**
- * A question an agent filed for the user with `request_human_input` (R3.5, ADR 0008). `closed`: its chat stopped
- * being the active worker chat before an answer came (ADR 0033). `steps` is always set: an old-form question is one
+ * A question an agent filed for the user with `request_human_input`. `closed`: its chat stopped
+ * being the active worker chat before an answer came. `steps` is always set: an old-form question is one
  * step. `question` is the first step's prompt; `choices` and `recommended` are set only for the old form.
  */
 export const Question = Type.Object({
@@ -112,7 +112,7 @@ export const Question = Type.Object({
   /** Index into `choices` of the choice the agent recommends. Advice only. */
   recommended: Type.Optional(Type.Integer({ minimum: 0 })),
   steps: Type.Array(QuestionStep),
-  /** Files to read first, each with its owner id (ADR 0200). Absent for a question that links none. */
+  /** Files to read first, each with its owner id. Absent for a question that links none. */
   artifacts: Type.Optional(Type.Array(LinkedArtifact)),
   state: Type.Union([Type.Literal("open"), Type.Literal("answered"), Type.Literal("closed")]),
   answer: Type.Optional(Type.String()),
@@ -152,7 +152,7 @@ export const AnswerQuestionRequest = Type.Union([
 export type AnswerQuestionRequest = Static<typeof AnswerQuestionRequest>;
 
 /**
- * A decision gate on Home (ADR 0100). The module that owns its `kind` checks the subject and carries out an approval;
+ * A decision gate on Home. The module that owns its `kind` checks the subject and carries out an approval;
  * the asking agent gets the outcome as a message.
  */
 export const ApprovalState = Type.Union([
@@ -225,7 +225,7 @@ const itemBase = {
 };
 
 /**
- * What a module's Home source reports (ADR 0155). `id` is stable while the condition lasts and unique within the
+ * What a module's Home source reports. `id` is stable while the condition lasts and unique within the
  * source. `href` is a web route (`#/board`) that opens the thing that needs the user. `at` is when it began to.
  */
 const noticeFields = {
@@ -239,7 +239,7 @@ export const HomeNotice = Type.Object(noticeFields);
 export type HomeNotice = Static<typeof HomeNotice>;
 
 /**
- * One thing that needs the user on Home (R15.1). `finished`: the agent's last run ended and it waits for the user.
+ * One thing that needs the user on Home. `finished`: the agent's last run ended and it waits for the user.
  * `notice`: a module's own item, such as a PR that waits or a card that is overdue. It has no chat.
  */
 export const InboxItem = Type.Union([
@@ -253,7 +253,7 @@ export const InboxItem = Type.Union([
 export type InboxItem = Static<typeof InboxItem>;
 
 /**
- * One running workspace for Home (`running`, R15.1). Home shows one row per workspace, so `chat` is the chat that
+ * One running workspace for Home (`running`). Home shows one row per workspace, so `chat` is the chat that
  * row stands for: a working stage first, then a stage that waits for a worker slot, then the active worker chat.
  */
 export const RunningItem = Type.Object({
@@ -261,9 +261,9 @@ export const RunningItem = Type.Object({
   workspace: InboxWorkspace,
   chat: InboxChat,
   status: Type.Union([AgentStatus, Type.Literal("helpers"), Type.Literal("pipeline")]),
-  /** Replaces the status text, e.g. "Waiting for <model>" from the router (R4.5). */
+  /** Replaces the status text, e.g. "Waiting for <model>" from the router. */
   detail: Type.Optional(Type.String()),
-  /** What the row's chat did last, from the agents module (R15). */
+  /** What the row's chat did last, from the agents module. */
   activity: Type.Optional(Type.String()),
   /** Other chats of the workspace that work too; a worker that only waits for its stage is out. */
   others: Type.Optional(Type.Integer({ minimum: 1 })),
@@ -299,7 +299,7 @@ export function itemKey(item: InboxItem): string {
   }
 }
 
-/** The title and body of a notification for an item (R15.2): a desktop one, or a phone push (ADR 0196). */
+/** The title and body of a notification for an item: a desktop one, or a phone push. */
 export function notification(item: InboxItem): { title: string; body: string } {
   if (item.kind === "notice") return { title: item.title, body: item.detail ?? "" };
   const chat = item.chat.title ? `, ${item.chat.title}` : "";
@@ -327,7 +327,7 @@ export const itemHref = (item: InboxItem): string =>
 
 const pushKey = Type.String({ minLength: 1, maxLength: 512 });
 
-/** A browser's push subscription (ADR 0196), as `PushSubscription.toJSON()` gives it. */
+/** A browser's push subscription, as `PushSubscription.toJSON()` gives it. */
 export const PushSubscriptionRequest = Type.Object({
   // A whole https URL: a host of letters, digits, dots, and dashes, an optional port, then an optional path.
   endpoint: Type.String({
@@ -344,14 +344,14 @@ export const PushUnsubscribeRequest = Type.Object(
 );
 export type PushUnsubscribeRequest = Static<typeof PushUnsubscribeRequest>;
 
-/** A desktop page reports its focus; while one has focus, no push goes out (ADR 0196). */
+/** A desktop page reports its focus; while one has focus, no push goes out. */
 export const PushFocusRequest = Type.Object(
   { page: Type.String({ minLength: 1, maxLength: 64 }), focused: Type.Boolean() },
   { additionalProperties: false },
 );
 export type PushFocusRequest = Static<typeof PushFocusRequest>;
 
-/** All a push carries (ADR 0196). `badge`: the Home count. */
+/** All a push carries. `badge`: the Home count. */
 export interface PushPayload {
   title: string;
   body: string;

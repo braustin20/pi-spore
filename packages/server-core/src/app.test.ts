@@ -148,7 +148,7 @@ describe("request guards", () => {
   });
 });
 
-/** A temp home whose settings.json allows one tailnet host and one login (ADR 0143). */
+/** A temp home whose settings.json allows one tailnet host and one login. */
 function remoteHome(server: Record<string, string[]> = REMOTE_SETTINGS): string {
   const home = mkdtempSync(join(tmpdir(), "pi-spore-remote-"));
   homes.push(home);

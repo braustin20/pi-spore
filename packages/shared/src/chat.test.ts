@@ -108,7 +108,7 @@ describe("applyPiEvent", () => {
   });
 });
 
-describe("toolActivity (R15)", () => {
+describe("toolActivity", () => {
   it("names the tool with the one argument a row shows", () => {
     expect(toolActivity("Running", "bash", { command: "npm test" })).toBe("Running bash: npm test");
     expect(toolActivity("Running", "read", { path: "docs/vision.md" })).toBe(
@@ -144,7 +144,7 @@ describe("toolActivity (R15)", () => {
   });
 });
 
-describe("chatActivity (R15)", () => {
+describe("chatActivity", () => {
   const replied = (content: unknown, timestamp = 5) => ({
     role: "assistant",
     content,

@@ -34,7 +34,7 @@ export interface AppOptions {
   store: Store;
   jobs: JobService;
   log: Logger;
-  /** Tailnet hosts and logins that may reach pi-spore through `tailscale serve` (ADR 0143). */
+  /** Tailnet hosts and logins that may reach pi-spore through `tailscale serve`. */
   remoteAccess: RemoteAccess;
   /** Built web app to serve at `/`. Absent in tests and when the web app is not built. */
   webDist?: string;
@@ -42,7 +42,7 @@ export interface AppOptions {
 
 const MUTATING = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
-/** Routes of the bridge module: spore-bridge calls from agents, which carry an agent token (architecture 2). */
+/** Routes of the bridge module: spore-bridge calls from agents, which carry an agent token. */
 const BRIDGE_PREFIX = "/api/bridge/";
 
 export const CORE_MIGRATIONS = [
@@ -133,7 +133,7 @@ export function createApp(options: AppOptions): Hono {
   app.use("/api/*", async (c, next) => {
     const given = c.req.header("idempotency-key");
     if (!MUTATING.has(c.req.method) || given === undefined) return next();
-    // An agent's keys are its tool call ids. Scoped to the agent, they are the receipts of R16.3.
+    // An agent's keys are its tool call ids. Scoped to the agent, they make a replayed mutating call safe.
     const caller = c.get(BRIDGE_CALLER as never) as BridgeCaller | undefined;
     const key = caller ? `bridge/${caller.agentId}/${given}` : given;
     const bodyHash = createHash("sha256")

@@ -63,7 +63,7 @@ export const PullRequest = Type.Object({
 export type PullRequest = Static<typeof PullRequest>;
 
 /**
- * PR watch (R9.2). `watching`: polls and sends failures to the worker. `waiting`: stopped sending after the tries ran
+ * PR watch. `watching`: polls and sends failures to the worker. `waiting`: stopped sending after the tries ran
  * out, or for lack of a worker chat, until the user resumes. `done`: the PR is merged or closed.
  */
 export const PrWatchState = Type.Union([
@@ -97,7 +97,7 @@ export const PrStatus = Type.Object({
   pr: Type.Optional(PullRequest),
   /** Why Merge is off; absent when the PR can merge. */
   mergeBlocked: Type.Optional(Type.String()),
-  /** The user chose that the watch merges this PR when it is ready (ADR 0164). */
+  /** The user chose that the watch merges this PR when it is ready. */
   mergeWhenReady: Type.Boolean(),
   watch: Type.Object({
     state: PrWatchState,
@@ -119,7 +119,7 @@ export const PrStatus = Type.Object({
 });
 export type PrStatus = Static<typeof PrStatus>;
 
-/** Opening a PR pushes the branch, so the request must say it is confirmed (R9.1). */
+/** Opening a PR pushes the branch, so the request must say it is confirmed. */
 export const PublishRequest = Type.Object(
   {
     title: Type.String({ minLength: 1, maxLength: 256 }),
@@ -133,7 +133,7 @@ export const PublishRequest = Type.Object(
 );
 export type PublishRequest = Static<typeof PublishRequest>;
 
-/** A chat asks the user to open its workspace's PR. The user may edit both fields on approve (ADR 0100). */
+/** A chat asks the user to open its workspace's PR. The user may edit both fields on approve. */
 export const OpenWorkspacePrRequest = Type.Object(
   {
     title: Type.String({ minLength: 1, maxLength: 256 }),
@@ -143,7 +143,7 @@ export const OpenWorkspacePrRequest = Type.Object(
 );
 export type OpenWorkspacePrRequest = Static<typeof OpenWorkspacePrRequest>;
 
-/** A chat pushes its workspace's branch. It names nothing: the branch is the workspace's own (ADR 0164). */
+/** A chat pushes its workspace's branch. It names nothing: the branch is the workspace's own. */
 export const PushLineRequest = Type.Object({}, { additionalProperties: false });
 export type PushLineRequest = Static<typeof PushLineRequest>;
 
@@ -154,7 +154,7 @@ export const WorkspacePrSubject = Type.Object(
     title: Type.String(),
     body: Type.String(),
     base: Type.String(),
-    /** Set by the user on approve only; the chat files the subject without it (ADR 0164). */
+    /** Set by the user on approve only; the chat files the subject without it. */
     mergeWhenReady: Type.Optional(Type.Boolean()),
   },
   { additionalProperties: false },
@@ -167,7 +167,7 @@ export const PushRequest = Type.Object(
 );
 export type PushRequest = Static<typeof PushRequest>;
 
-/** `headId` is the PR head the user saw; GitHub refuses the merge if the head moved (ADR 0142). */
+/** `headId` is the PR head the user saw; GitHub refuses the merge if the head moved. */
 export const MergeRequest = Type.Object(
   { confirm: Type.Literal(true), headId: Type.String({ pattern: "^[0-9a-f]{40,64}$" }) },
   { additionalProperties: false },

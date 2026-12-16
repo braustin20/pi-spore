@@ -1,7 +1,7 @@
 import Type, { type Static } from "typebox";
 import { SettingSource } from "./projects.js";
 
-/** A named command from `[actions.<name>]` in the project file or the local override (R12, architecture 13). */
+/** A named command from `[actions.<name>]` in the project file or the local override. */
 export const ActionView = Type.Object({
   name: Type.String(),
   /** An argv array, or a shell string when `shell` is true. */

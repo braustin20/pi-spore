@@ -27,7 +27,7 @@ it("hides the marked rows on phones, over the Tailwind display utilities", () =>
   // Inside any @layer, the rule would lose to `.flex` in the utilities layer, so it must be unlayered.
   expect(rule.outer).toEqual(["@media (width < 48rem)"]);
   expect(rule.body).toContain("display: none");
-  // iOS keeps a field focused on resume with no keyboard, so focus alone must not hide the top bar (ADR 0190).
+  // iOS keeps a field focused on resume with no keyboard, so focus alone must not hide the top bar.
   expect(rule.prelude.startsWith("html[data-keyboard-open]")).toBe(true);
   expect(rule.prelude).toContain(":focus");
 });

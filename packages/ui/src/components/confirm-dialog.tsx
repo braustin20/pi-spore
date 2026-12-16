@@ -18,7 +18,7 @@ export type Confirm = (options: ConfirmOptions) => Promise<boolean>;
 type Pending = { options: ConfirmOptions; resolve: (answer: boolean) => void };
 
 /**
- * A themed, non-blocking replacement for the browser's confirm box (ADR 0029). Render `dialog` once in the component that calls `confirm`.
+ * A themed, non-blocking replacement for the browser's confirm box. Render `dialog` once in the component that calls `confirm`.
  * Radix puts focus on Cancel first and closes on Escape.
  */
 export function useConfirm(): { confirm: Confirm; dialog: ReactNode } {

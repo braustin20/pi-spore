@@ -2,7 +2,7 @@ import Type, { type Static } from "typebox";
 import { AgentRole, AgentStatus, ChatKind } from "./agents.js";
 import { PipelineRunState } from "./pipelines.js";
 
-/** A running step of an agent's background child run (ADR 0176). The id is `<child run id>:<step index>`. */
+/** A running step of an agent's background child run. The id is `<child run id>:<step index>`. */
 export const GraphHelper = Type.Object({
   id: Type.String(),
   agent: Type.Optional(Type.String()),
@@ -53,9 +53,9 @@ export const GraphStep = Type.Object({
   ]),
   gates: Type.Optional(Type.Array(Type.String())),
   agent: Type.Optional(GraphAgent),
-  /** The step runs next to the step before it, in one round of a parallel group (ADR 0178). */
+  /** The step runs next to the step before it, in one round of a parallel group. */
   beside: Type.Optional(Type.Literal(true)),
-  /** How the step ended, or why it waits (ADR 0188). A failed step says so with `state` instead. */
+  /** How the step ended, or why it waits. A failed step says so with `state` instead. */
   outcome: Type.Optional(
     Type.Union([
       Type.Literal("approved"),
@@ -81,12 +81,11 @@ export const GraphGroup = Type.Object({
   /** The slice name, else the lane name, else the pipeline id. */
   name: Type.String(),
   state: PipelineRunState,
-  /** The current stage's name. */
   stage: Type.String(),
   round: Type.Optional(Type.Integer()),
   /** True while the run is `running`. */
   live: Type.Boolean(),
-  /** While the run merges this lane (ADR 0150): the merge step, such as `gate test`, else `merging`. */
+  /** While the run merges this lane: the merge step, such as `gate test`, else `merging`. */
   merging: Type.Optional(Type.String()),
   steps: Type.Array(GraphStep),
 });
@@ -101,7 +100,6 @@ export const GraphTree = Type.Object({
   kind: Type.Union([Type.Literal("run"), Type.Literal("workspace")]),
   workspaceId: Type.String(),
   projectId: Type.String(),
-  /** The workspace's name. */
   name: Type.String(),
   runId: Type.Optional(Type.String()),
   root: GraphAgent,

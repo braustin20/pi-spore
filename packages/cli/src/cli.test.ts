@@ -284,7 +284,7 @@ describe("pi-spore service commands", () => {
     const second = fakeDeps(healthy, { system: installed.system, env: { PATH: PATH_ENV } });
     expect(await run(["service", "install", "--yes"], second.deps)).toBe(0);
     expect(installed.files[UNIT]).toContain("ExecStart=");
-    // disable reads the old [Install] and drops its link, such as default.target.wants (ADR 0191).
+    // disable reads the old [Install] and drops its link, such as default.target.wants.
     expect(installed.calls).toEqual([
       "systemctl --user disable pi-spore",
       `write ${UNIT}`,
@@ -1724,7 +1724,7 @@ describe("pi-spore pipeline", () => {
     expect(text).toContain("Stage review  (current)");
     expect(text).toContain("task round 1  worker  chat A1  reported");
     expect(text).toContain("test: adds  proof proofs/adds.txt");
-    // ADR 0206: a regression test is marked, and a test without a proof shows none.
+    // A regression test is marked, and a test without a proof shows none.
     expect(text).toContain("test: repro  regression  proof proofs/repro.txt");
     expect(text).toMatch(/test: plain\n/);
     expect(text).toContain("review round 1  reviewer  chat A2  revise");

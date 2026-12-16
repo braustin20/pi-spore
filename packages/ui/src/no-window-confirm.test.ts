@@ -13,7 +13,7 @@ function sources(dir: string): string[] {
 }
 
 describe("confirmations", () => {
-  it("never call window.confirm; they use useConfirm from @pi-spore/ui (ADR 0029)", () => {
+  it("never call window.confirm; they use useConfirm from @pi-spore/ui", () => {
     const offenders = ["packages", "modules"]
       .flatMap((top) => readdirSync(join(root, top)).map((name) => join(root, top, name, "src")))
       .flatMap((src) => {
