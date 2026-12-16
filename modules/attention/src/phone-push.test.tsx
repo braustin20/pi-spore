@@ -144,22 +144,19 @@ async function renderButton(
 const textOf = (element: HTMLElement) => element.textContent ?? "";
 
 describe("the phone push button", () => {
-  it("renders nothing in a Safari tab on a phone, where iOS has no push", async () => {
-    const { container, getSubscription } = await renderButton(stubPhone({ standalone: false }));
-    expect(textOf(container)).toBe("");
-    expect(getSubscription).not.toHaveBeenCalled();
-  });
-
-  it("renders nothing on a desktop browser, which has its own notification button", async () => {
-    const { container, getSubscription } = await renderButton(stubPhone({ phone: false }));
-    expect(textOf(container)).toBe("");
-    expect(getSubscription).not.toHaveBeenCalled();
-  });
-
-  it("renders nothing on a browser with no service worker", async () => {
-    const platform = stubPhone();
-    vi.stubGlobal("navigator", { standalone: true });
-    const { container, getSubscription } = await renderButton(platform);
+  it.each([
+    ["a Safari tab on a phone, where iOS has no push", () => stubPhone({ standalone: false })],
+    ["a desktop browser, which has its own notification button", () => stubPhone({ phone: false })],
+    [
+      "a browser with no service worker",
+      () => {
+        const platform = stubPhone();
+        vi.stubGlobal("navigator", { standalone: true });
+        return platform;
+      },
+    ],
+  ])("renders nothing in %s", async (_name, platform) => {
+    const { container, getSubscription } = await renderButton(platform());
     expect(textOf(container)).toBe("");
     expect(getSubscription).not.toHaveBeenCalled();
   });
@@ -202,14 +199,41 @@ describe("the phone push button", () => {
     expect(textOf(container)).not.toContain("Turn on notifications");
   });
 
-  it("shows an error text when the phone refuses the subscription", async () => {
-    const { container, click, send } = await renderButton(
-      stubPhone({ permission: "granted", subscribeFails: true }),
-    );
-    await click("Turn on notifications");
-    expect(send).not.toHaveBeenCalled();
+  it.each([
+    [
+      "the phone refuses the subscription",
+      () => stubPhone({ permission: "granted", subscribeFails: true }),
+      {},
+      true,
+      "the phone refused the subscription",
+      [],
+    ],
+    [
+      // A subscription the server would refuse is not push: it must not be sent or claimed as on.
+      "the phone gives a subscription with no keys",
+      () => stubPhone({ permission: "granted", subscribeKeys: {} }),
+      {},
+      true,
+      "push subscription",
+      [],
+    ],
+    [
+      // The phone keeps its subscription across a server restart, so the POST on load is how
+      // a server that lost the row gets it back (ADR 0196). If that fails there is no push,
+      // and Home must say so.
+      "the server will not take the stored subscription back",
+      () => stubPhone({ subscription: fakeSubscription() }),
+      { sendFails: true },
+      false,
+      "the server refused the subscription",
+      [["POST", "attention/push/subscriptions", { endpoint: ENDPOINT, keys: KEYS }]],
+    ],
+  ])("shows an error text when %s", async (_cause, platform, options, tap, error, sent) => {
+    const { container, click, send } = await renderButton(platform(), options);
+    if (tap) await click("Turn on notifications");
+    expect(send.mock.calls).toEqual(sent);
+    expect(textOf(container)).toContain(error);
     expect(textOf(container)).toContain("Turn on notifications");
-    expect(textOf(container)).toContain("the phone refused the subscription");
   });
 
   it("keeps a subscription the phone already has and sends it again", async () => {
@@ -221,32 +245,6 @@ describe("the phone push button", () => {
       endpoint: ENDPOINT,
       keys: KEYS,
     });
-  });
-
-  it("shows an error text when the phone gives a subscription with no keys", async () => {
-    const { container, click, send } = await renderButton(
-      stubPhone({ permission: "granted", subscribeKeys: {} }),
-    );
-    await click("Turn on notifications");
-    // A subscription the server would refuse is not push: it must not be sent or claimed as on.
-    expect(send).not.toHaveBeenCalled();
-    expect(textOf(container)).toContain("push subscription");
-    expect(textOf(container)).toContain("Turn on notifications");
-  });
-
-  it("shows an error text when the server will not take the stored subscription back", async () => {
-    // The phone keeps its subscription across a server restart, so the POST on load is how a server
-    // that lost the row gets it back (ADR 0196). If that fails there is no push, and Home must say so.
-    const { container, send } = await renderButton(
-      stubPhone({ subscription: fakeSubscription() }),
-      { sendFails: true },
-    );
-    expect(send).toHaveBeenCalledWith("POST", "attention/push/subscriptions", {
-      endpoint: ENDPOINT,
-      keys: KEYS,
-    });
-    expect(textOf(container)).toContain("the server refused the subscription");
-    expect(textOf(container)).toContain("Turn on notifications");
   });
 
   it("unsubscribes the phone and deletes the subscription on Turn off", async () => {

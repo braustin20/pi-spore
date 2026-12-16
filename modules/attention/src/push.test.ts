@@ -299,39 +299,22 @@ describe("phone push", () => {
     expect(endpoints()).toEqual([]);
   });
 
-  it("refuses a subscription whose endpoint is not https", async () => {
+  it.each([
+    ["not https", "http://push.example/one"],
+    ["https with no host", "https://"],
+    ["https with a space in the host", "https://bad host/path"],
+    ["https with an empty host", "https:///path"],
+    ["a port a URL parser rejects", "https://push.example:99999/push"],
+    ["an IPv4 address a URL parser rejects", "https://256.256.256.256/push"],
+  ])("refuses a subscription whose endpoint is %s", async (_name, endpoint) => {
     await start();
     await ok(
       await server.request("POST", "/api/attention/push/subscriptions", {
-        endpoint: "http://push.example/one",
+        endpoint,
         keys: { p256dh: "p", auth: "a" },
       }),
       400,
     );
-  });
-
-  it("refuses an https endpoint that is not a whole URL", async () => {
-    await start();
-    for (const endpoint of ["https://", "https://bad host/path", "https:///path"])
-      await ok(
-        await server.request("POST", "/api/attention/push/subscriptions", {
-          endpoint,
-          keys: { p256dh: "p", auth: "a" },
-        }),
-        400,
-      );
-  });
-
-  it("refuses an endpoint that a URL parser rejects", async () => {
-    await start();
-    for (const endpoint of ["https://push.example:99999/push", "https://256.256.256.256/push"])
-      await ok(
-        await server.request("POST", "/api/attention/push/subscriptions", {
-          endpoint,
-          keys: { p256dh: "p", auth: "a" },
-        }),
-        400,
-      );
   });
 
   it("keeps what a newer build saw when the start build ends last", async () => {

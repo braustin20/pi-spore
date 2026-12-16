@@ -659,37 +659,32 @@ describe("the agent graph (ADR 0176)", () => {
     expect(positionRows(server)).toEqual([]);
   });
 
-  it("answers 400 for a saved place with no x, from the schema and not the node lookup", async () => {
-    const server = await start({});
-    const { workspaceId } = await workspace(server, "bad-position-x");
-
-    const response = await server.request("PUT", "/api/agent-graph/positions", {
-      node: `tree:${workspaceId}`,
-      y: 1,
-    });
-
-    expect(response.status).toBe(400);
-    const body = (await response.json()) as { error: { code: string; message: string } };
-    // The node is one of the graph, so only the schema can stop it here, and it stops it before any write.
-    expect(body.error.code).toBe("invalid_request");
-    expect(body.error.message).toContain("must have required properties x");
-    expect(positionRows(server)).toEqual([]);
-  });
-
+  // The first row's node is a real one, so only the schema can refuse it.
   it.each([
-    ["a helper id", "run-1:0"],
-    ["a tree of no workspace", "tree:nope"],
-  ])("answers 400, naming the id, for %s", async (_name, node) => {
+    [
+      "a saved place with no x",
+      (id: string) => ({ node: `tree:${id}`, y: 1 }),
+      "invalid_request",
+      "must have required properties x",
+    ],
+    ["a helper id", () => ({ node: "run-1:0", x: 1, y: 2 }), "unknown_node", "run-1:0"],
+    [
+      "a tree of no workspace",
+      () => ({ node: "tree:nope", x: 1, y: 2 }),
+      "unknown_node",
+      "tree:nope",
+    ],
+  ])("answers 400 for %s, and saves nothing", async (_name, body, code, text) => {
     const server = await start({});
-    const { workspaceId } = await workspace(server, "bad-position-node");
+    const { workspaceId } = await workspace(server, "bad-position");
     expect((await graph(server)).map((tree) => tree.workspaceId)).toEqual([workspaceId]);
 
-    const response = await savePosition(server, node, 1, 2);
+    const response = await server.request("PUT", "/api/agent-graph/positions", body(workspaceId));
 
     expect(response.status).toBe(400);
-    const body = (await response.json()) as { error: { code: string; message: string } };
-    expect(body.error.code).toBe("unknown_node");
-    expect(body.error.message).toContain(node);
+    const error = ((await response.json()) as { error: { code: string; message: string } }).error;
+    expect(error.code).toBe(code);
+    expect(error.message).toContain(text);
     expect(positionRows(server)).toEqual([]);
   });
 

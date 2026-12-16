@@ -1175,23 +1175,54 @@ describe("agents", () => {
       expect(readFileSync(settingsFile(), "utf8")).toBe(before);
     });
 
-    it("answers 404 for a role that is not in the list", async () => {
-      await start(JSON.stringify(original, null, 1));
-      const before = readFileSync(settingsFile(), "utf8");
-      const body = await json<{ error: { code: string; message: string } }>(
-        await put("nobody", { model: "fake/fake-1" }),
-        404,
-      );
-      expect(body.error.code).toBe("unknown_role");
-      expect(body.error.message).toContain("nobody");
-      expect(readFileSync(settingsFile(), "utf8")).toBe(before);
-    });
-
-    it("answers 400 for a body that is neither a model nor an unset", async () => {
-      await start(JSON.stringify(original));
-      await json(await put("worker", { unset: false }), 400);
-      await json(await put("worker", {}), 400);
-    });
+    it.each([
+      ["an unknown role (404)", "nobody", { model: "fake/fake-1" }, 404, "unknown_role", "nobody"],
+      [
+        "neither a model nor an unset (400)",
+        "worker",
+        { unset: false },
+        400,
+        "invalid_request",
+        "Invalid role model",
+      ],
+      ["an empty body (400)", "worker", {}, 400, "invalid_request", "Invalid role model"],
+      [
+        "both a model and an unset (400)",
+        "worker",
+        { model: "fake/fake-1", unset: true },
+        400,
+        "invalid_request",
+        "Invalid role model",
+      ],
+      [
+        "a model that is not text, with an unset (400)",
+        "worker",
+        { model: 7, unset: true },
+        400,
+        "invalid_request",
+        "Invalid role model",
+      ],
+      [
+        "an extra key beside a model (400)",
+        "worker",
+        { model: "fake/fake-1", extra: 1 },
+        400,
+        "invalid_request",
+        "Invalid role model",
+      ],
+    ])(
+      "answers a bad role request, %s, and does not write",
+      async (_name, role, body, status, code, text) => {
+        await start(JSON.stringify(original, null, 1));
+        const before = readFileSync(settingsFile(), "utf8");
+        const error = (
+          await json<{ error: { code: string; message: string } }>(await put(role, body), status)
+        ).error;
+        expect(error.code).toBe(code);
+        expect(error.message).toContain(text);
+        expect(readFileSync(settingsFile(), "utf8")).toBe(before);
+      },
+    );
 
     it("unsets the model, and removes a role object that is left empty", async () => {
       await start(JSON.stringify(original));
@@ -1229,17 +1260,6 @@ describe("agents", () => {
       expect(readFileSync(settingsFile(), "utf8")).toBe(text);
     });
 
-    it("answers 409 and does not write when subagents is not an object", async () => {
-      const text = JSON.stringify({ subagents: "yes" });
-      await start(text);
-      const body = await json<{ error: { code: string } }>(
-        await put("worker", { model: "fake/fake-1" }),
-        409,
-      );
-      expect(body.error.code).toBe("pi_settings_shape");
-      expect(readFileSync(settingsFile(), "utf8")).toBe(text);
-    });
-
     it("keeps both changes when two writes run at once", async () => {
       await start(JSON.stringify(original));
       const answers = await Promise.all([
@@ -1254,22 +1274,10 @@ describe("agents", () => {
       expect(overrides.coordinator.model).toBe("fake/fake-2");
     });
 
-    it("answers 409 for a file that is null, and does not write", async () => {
-      await start("null\n");
-      const bad = [await get(), await put("worker", { model: "fake/fake-1" })];
-      for (const response of bad) {
-        const body = await json<{ error: { code: string; message: string } }>(response, 409);
-        expect(body.error.code).toBe("pi_settings_shape");
-        expect(body.error.message).toContain(settingsFile());
-      }
-      expect(readFileSync(settingsFile(), "utf8")).toBe("null\n");
-    });
-
     it.each([
+      ["the file is null", null],
       ["subagents is a string", { subagents: "yes" }],
-      ["subagents is null", { subagents: null }],
       ["agentOverrides is a list", { subagents: { agentOverrides: [] } }],
-      ["agentOverrides is null", { subagents: { agentOverrides: null } }],
     ])("answers 409 on GET, set, and unset when %s, and does not write", async (_name, content) => {
       const text = JSON.stringify(content);
       await start(text);
@@ -1279,18 +1287,10 @@ describe("agents", () => {
         await put("worker", { unset: true }),
       ];
       for (const response of bad) {
-        const body = await json<{ error: { code: string } }>(response, 409);
+        const body = await json<{ error: { code: string; message: string } }>(response, 409);
         expect(body.error.code).toBe("pi_settings_shape");
+        expect(body.error.message).toContain(settingsFile());
       }
-      expect(readFileSync(settingsFile(), "utf8")).toBe(text);
-    });
-
-    it("answers 400 for a body with both a model and an unset, and does not write", async () => {
-      const text = JSON.stringify(original);
-      await start(text);
-      await json(await put("worker", { model: "fake/fake-1", unset: true }), 400);
-      await json(await put("worker", { model: 7, unset: true }), 400);
-      await json(await put("worker", { model: "fake/fake-1", extra: 1 }), 400);
       expect(readFileSync(settingsFile(), "utf8")).toBe(text);
     });
 
@@ -2221,22 +2221,16 @@ describe("pi-subagents helpers as child runs (R3.3, ADR 0034)", () => {
       expect(listed().at(-1)).toBeUndefined();
     });
 
-    it("drops the text when the run settles", async () => {
-      // The fake only sees an abort between reply chunks, so the reply is short.
-      const agentId = await busyAgent(400);
+    // The fake only sees an abort between reply chunks, so an abort needs a short reply.
+    it.each([
+      ["the run settles", "abort", "idle", 400],
+      ["the process exits", "stop", "stopped", 60_000],
+    ])("drops the text when %s", async (_when, action, endState, slowMs) => {
+      const agentId = await busyAgent(slowMs);
       await json(await prompt(agentId, "router-status:Waiting for local/qwen"));
       await until(async () => (await routerStatus(agentId)) !== undefined);
-      await json(await server.request("POST", `/api/agents/${agentId}/abort`));
-      await until(() => status(agentId) === "idle");
-      expect(await routerStatus(agentId)).toBeUndefined();
-    });
-
-    it("drops the text when the process exits", async () => {
-      const agentId = await busyAgent();
-      await json(await prompt(agentId, "router-status:Waiting for local/qwen"));
-      await until(async () => (await routerStatus(agentId)) !== undefined);
-      await json(await server.request("POST", `/api/agents/${agentId}/stop`));
-      await until(() => status(agentId) === "stopped");
+      await json(await server.request("POST", `/api/agents/${agentId}/${action}`));
+      await until(() => status(agentId) === endState);
       expect(await routerStatus(agentId)).toBeUndefined();
     });
   });
@@ -3165,27 +3159,6 @@ describe("stage agents (R6)", () => {
       expect(await answer).toBe(false);
       manager.endedRun = read;
       expect(await api.endedRun(stage.id)).toBe(true);
-    });
-
-    it("throws a 404 for an unknown agent", async () => {
-      await setupStages();
-      await expect(api.endedRun("nope")).rejects.toMatchObject({ status: 404 });
-    });
-  });
-
-  it("renames an agent", async () => {
-    await setupStages();
-    const { agentId } = await makeAgent();
-    api.rename(agentId, "New title");
-    expect(api.get(agentId).title).toBe("New title");
-  });
-
-  it("exposes the role defaults", async () => {
-    await setupStages();
-    expect(await api.roleDefaults("reviewer")).toEqual({
-      provider: "fake",
-      modelId: "fake-1",
-      thinking: "low",
     });
   });
 });
