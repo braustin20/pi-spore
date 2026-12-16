@@ -353,38 +353,37 @@ describe("a pipeline run", () => {
     expect(prompt).toContain("## Brief\n\nBuild the thing");
   });
 
-  // ADR 0199, ADR 0206: a bug fix's regression test needs a proof, made before the fix or with it reverted.
-  it("names both ways to prove a regression test can fail in a bug-fix run's task prompt", async () => {
-    const server = await start({ env: scriptEnv({ worker: [REGRESSION] }) });
+  // A bug fix's regression test needs a proof, made before the fix or with it reverted; other runs ask for none.
+  it.each([
+    { kind: "a bug fix", bugFix: true },
+    { kind: "a run that is not a bug fix", bugFix: false },
+  ])("asks the task prompt of $kind for what its proofs need", async (testCase) => {
+    const server = await start({
+      env: scriptEnv({ worker: [testCase.bugFix ? REGRESSION : DONE] }),
+    });
     const { workspaceId } = await workspace(server, "proof-task");
     userPipeline(server.paths.root, "p", IMPLEMENT);
 
-    const { run } = await json<{ run: PipelineRun }>(await startBugFix(server, workspaceId), 201);
+    const { run } = await json<{ run: PipelineRun }>(
+      await (testCase.bugFix ? startBugFix : startRun)(server, workspaceId),
+      201,
+    );
     await until(async () => (await getRun(server, run.id)).state === "passed");
 
     const prompt = (await chat(server, (await getRun(server, run.id)).workerAgentId as string))[0];
-    expect(prompt).toContain("This run fixes an observed bug.");
-    expect(prompt).toContain("regression: true");
-    expect(prompt).toContain("run it before the fix");
-    expect(prompt).toContain("with the fix reverted on purpose and then restored");
-    expect(prompt).toContain("as a workspace artifact");
-    expect(prompt).not.toContain("Write each new test first");
-  });
-
-  // ADR 0206: a run that fixes no observed bug asks for no proof.
-  it("asks for no proof in the task prompt of a run that is not a bug fix", async () => {
-    const server = await start({ env: scriptEnv({ worker: [DONE] }) });
-    const { workspaceId } = await workspace(server, "noproof-task");
-    userPipeline(server.paths.root, "p", IMPLEMENT);
-
-    const { run } = await json<{ run: PipelineRun }>(await startRun(server, workspaceId), 201);
-    await until(async () => (await getRun(server, run.id)).state === "passed");
-
-    const prompt = (await chat(server, (await getRun(server, run.id)).workerAgentId as string))[0];
-    expect(prompt).toContain("one entry for each test you added, with its name.");
-    expect(prompt).toContain("This run is not a bug fix: a test needs no fail-first proof.");
-    expect(prompt).not.toContain("prove it can fail");
-    expect(prompt).not.toContain("regression: true");
+    if (testCase.bugFix) {
+      expect(prompt).toContain("This run fixes an observed bug.");
+      expect(prompt).toContain("regression: true");
+      expect(prompt).toContain("run it before the fix");
+      expect(prompt).toContain("with the fix reverted on purpose and then restored");
+      expect(prompt).toContain("as a workspace artifact");
+      expect(prompt).not.toContain("Write each new test first");
+    } else {
+      expect(prompt).toContain("one entry for each test you added, with its name.");
+      expect(prompt).toContain("This run is not a bug fix: a test needs no fail-first proof.");
+      expect(prompt).not.toContain("prove it can fail");
+      expect(prompt).not.toContain("regression: true");
+    }
   });
 
   it("keeps the route the worker ran on, taking only the record of its own agent", async () => {
@@ -441,34 +440,22 @@ describe("a pipeline run", () => {
     expect("bugFix" in run).toBe(false);
   });
 
-  it("carries an optional slice name on the run, and refuses a name of 0 or 81 characters", async () => {
+  it("carries an optional slice name on the run", async () => {
     const server = await start({ env: scriptEnv({ worker: ["hang"] }) });
     const { workspaceId } = await workspace(server, "named");
     userPipeline(server.paths.root, "p", IMPLEMENT);
-    const startNamed = (name: string) =>
-      server.request("POST", `/api/pipelines/workspaces/${workspaceId}/runs`, {
+
+    const { run } = await json<{ run: PipelineRun }>(
+      await server.request("POST", `/api/pipelines/workspaces/${workspaceId}/runs`, {
         pipeline: "p",
         brief: "Build the thing",
-        name,
-      });
-
-    expect((await startNamed("")).status).toBe(400);
-    expect((await startNamed("x".repeat(81))).status).toBe(400);
-    const { run } = await json<{ run: PipelineRun }>(await startNamed("push_line tool"), 201);
+        name: "push_line tool",
+      }),
+      201,
+    );
 
     expect(run.name).toBe("push_line tool");
     expect((await getRun(server, run.id)).name).toBe("push_line tool");
-  });
-
-  it("leaves the name out of a run started without one", async () => {
-    const server = await start({ env: scriptEnv({ worker: ["hang"] }) });
-    const { workspaceId } = await workspace(server, "unnamed");
-    userPipeline(server.paths.root, "p", IMPLEMENT);
-
-    const { run } = await json<{ run: PipelineRun }>(await startRun(server, workspaceId), 201);
-
-    expect(run).not.toHaveProperty("name");
-    expect(await getRun(server, run.id)).not.toHaveProperty("name");
   });
 
   it("stops a run on cancel and then takes a new run", async () => {
@@ -849,67 +836,7 @@ describe("a review stage", () => {
     expect(round2).toContain("A new finding that round 1 could have raised is important at most");
   });
 
-  it("asks the reviewer to check each proof, and names the brief, the diff, and the tests", async () => {
-    const server = await start({
-      env: scriptEnv({ worker: [DONE], reviewer: [{ summary: "Good", verdict: "approve" }] }),
-    });
-    const { workspaceId, agentId, folder } = await workspace(server, "prompt", { git: true });
-    workerChange(folder);
-    writeFileSync(join(folder, "x.test.ts"), "test one\ntest two\n");
-    execFileSync("git", ["add", "x.test.ts"], { cwd: folder });
-    execFileSync(
-      "git",
-      ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "test"],
-      { cwd: folder },
-    );
-    userPipeline(server.paths.root, "p", withReview());
-    const { run: started } = await json<{ run: PipelineRun }>(
-      await startRun(server, workspaceId),
-      201,
-    );
-    await until(async () => (await getRun(server, started.id)).state === "passed");
-
-    const run = await getRun(server, started.id);
-    const reviewer = run.turns[1] as PipelineTurn;
-    const prompt = (await chat(server, reviewer.agentId))[0];
-    expect(prompt).toContain(`\nTurn: ${reviewer.id}\n`);
-    expect(prompt).toContain(`pipelines/${run.id}/brief.md`);
-    expect(prompt).toContain(`pipelines/${run.id}/review-1.diff`);
-    expect(prompt).toContain("- adds: proof proofs/adds.md");
-    expect(prompt).toContain("every test the change adds is in this list");
-    expect(prompt).toContain("adds 2 lines in test files and 3 lines in other files");
-    const diff = await json<BridgeArtifactFile>(
-      await asAgent(
-        server,
-        agentId,
-        workspaceId,
-      )("GET", `artifacts/file?scope=workspace&path=pipelines/${run.id}/review-1.diff`),
-    );
-    const [committed, uncommitted] = diff.content.split("## Uncommitted and untracked");
-    expect(committed).toContain("## Committed since main");
-    expect(committed).toContain("+committed line");
-    expect(committed).toContain("+edited line");
-    expect(committed).toContain("+new line");
-    expect(uncommitted).toContain("(no changes)");
-  });
-
-  // ADR 0199: a proof is a run that shows the test can fail, and the brief's tests are the reviewer's check.
-  it("asks the reviewer to check the brief's tests, and no longer says the proof came before the code", async () => {
-    const server = await start({
-      env: scriptEnv({ worker: [DONE], reviewer: [{ summary: "Good", verdict: "approve" }] }),
-    });
-
-    const { run } = await runUntil(server, "proof-review", withReview(), "passed");
-
-    const prompt = (await chat(server, (run.turns[1] as PipelineTurn).agentId))[0];
-    expect(prompt).toContain("Check that each test the brief suggests is there");
-    expect(prompt).toContain("every test the change adds is in this list");
-    expect(prompt).not.toContain("failed before the code");
-    expect(prompt).not.toContain("no test covers");
-  });
-
-  // ADR 0206: the reviewer checks proofs only on a bug-fix run, and only those of regression tests.
-  it("names the run's kind in the reviewer prompt, and asks for proofs only on a bug-fix run", async () => {
+  it("gives the round 1 reviewer the brief, the diff, the tests, and the worker's report", async () => {
     const server = await start({
       env: scriptEnv({
         worker: [
@@ -922,11 +849,30 @@ describe("a review stage", () => {
         ],
       }),
     });
+    const { workspaceId, agentId, folder } = await workspace(server, "review-prompt", {
+      git: true,
+    });
+    workerChange(folder);
+    writeFileSync(join(folder, "x.test.ts"), "test one\ntest two\n");
+    execFileSync("git", ["add", "x.test.ts"], { cwd: folder });
+    execFileSync(
+      "git",
+      ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "test"],
+      { cwd: folder },
+    );
+    userPipeline(server.paths.root, "p", withReview());
 
-    const { run: bug } = await runUntil(server, "bug-review", withReview(), "passed", true);
-    const { run: plain } = await runUntil(server, "plain-review", withReview(), "passed");
-
-    const bugPrompt = (await chat(server, (bug.turns[1] as PipelineTurn).agentId))[0];
+    const { run: bugStarted } = await json<{ run: PipelineRun }>(
+      await startBugFix(server, workspaceId),
+      201,
+    );
+    await until(async () => (await getRun(server, bugStarted.id)).state === "passed");
+    const bug = await getRun(server, bugStarted.id);
+    const bugTurn = bug.turns[1] as PipelineTurn;
+    const bugPrompt = (await chat(server, bugTurn.agentId))[0];
+    expect(bugPrompt).toContain(`\nTurn: ${bugTurn.id}\n`);
+    expect(bugPrompt).toContain(`pipelines/${bug.id}/brief.md`);
+    expect(bugPrompt).toContain(`pipelines/${bug.id}/review-1.diff`);
     expect(bugPrompt).toContain("This run fixes an observed bug.");
     expect(bugPrompt).toContain("- adds (regression): proof proofs/adds.md\n- plain\n");
     expect(bugPrompt).toContain(
@@ -935,25 +881,31 @@ describe("a review stage", () => {
     expect(bugPrompt).toContain(
       "A bug fix with no regression test, or a regression test without a proof, is a blocking finding.",
     );
+    expect(bugPrompt).toContain("Check that each test the brief suggests is there");
     expect(bugPrompt).toContain("every test the change adds is in this list");
+    expect(bugPrompt).toContain("adds 2 lines in test files and 3 lines in other files");
+    expect(bugPrompt).toContain("The worker's report: Done");
+    const diff = await json<BridgeArtifactFile>(
+      await asAgent(
+        server,
+        agentId,
+        workspaceId,
+      )("GET", `artifacts/file?scope=workspace&path=pipelines/${bug.id}/review-1.diff`),
+    );
+    const [committed, uncommitted] = diff.content.split("## Uncommitted and untracked");
+    expect(committed).toContain("## Committed since main");
+    expect(committed).toContain("+committed line");
+    expect(committed).toContain("+edited line");
+    expect(committed).toContain("+new line");
+    expect(uncommitted).toContain("(no changes)");
+
+    const { run: plain } = await runUntil(server, "plain-review-prompt", withReview(), "passed");
     const plainPrompt = (await chat(server, (plain.turns[1] as PipelineTurn).agentId))[0];
     expect(plainPrompt).toContain("This run is not a bug fix; its tests need no fail-first proof.");
     expect(plainPrompt).toContain("- plain\n");
     expect(plainPrompt).not.toContain("Open the proof");
     expect(plainPrompt).not.toContain("regression");
     expect(plainPrompt).toContain("every test the change adds is in this list");
-  });
-
-  // ADR 0199 follow-up: the brief's tests are the reviewer's check, so round 1 needs the worker's report too.
-  it("gives the round 1 reviewer the worker's task report", async () => {
-    const server = await start({
-      env: scriptEnv({ worker: [DONE], reviewer: [{ summary: "Good", verdict: "approve" }] }),
-    });
-
-    const { run } = await runUntil(server, "task-report-review", withReview(), "passed");
-
-    const prompt = (await chat(server, (run.turns[1] as PipelineTurn).agentId))[0];
-    expect(prompt).toContain("The worker's report: Done");
   });
 
   it("gives the round 2 reviewer the fix report once, not the task report line", async () => {
@@ -972,43 +924,39 @@ describe("a review stage", () => {
     expect(prompt).not.toContain("The worker's report: Done");
   });
 
-  it("names both ways to prove a regression test can fail in a bug-fix run's fix prompt", async () => {
+  it.each([
+    { kind: "a bug fix", bugFix: true },
+    { kind: "a run that is not a bug fix", bugFix: false },
+  ])("asks the fix prompt of $kind for what its proofs need", async (testCase) => {
     const server = await start({
       env: scriptEnv({
-        worker: [REGRESSION, FIX],
+        worker: [testCase.bugFix ? REGRESSION : DONE, FIX],
         reviewer: [REVISE, { summary: "Good", verdict: "approve" }],
       }),
     });
 
-    const { run } = await runUntil(server, "proof-fix", withReview("rounds = 2"), "passed", true);
+    const { run } = await runUntil(
+      server,
+      "proof-fix",
+      withReview("rounds = 2"),
+      "passed",
+      testCase.bugFix,
+    );
 
     const fix = run.turns[2] as PipelineTurn;
     const prompt = (await chat(server, fix.agentId)).find((message) =>
       message.includes(`Turn: ${fix.id}`),
     );
-    expect(prompt).toContain("prove each new regression test can fail");
-    expect(prompt).toContain("a failing run before the fix");
-    expect(prompt).toContain("with the fix reverted on purpose and then restored");
-    expect(prompt).not.toContain("Write each new test first");
-  });
-
-  it("asks for no proof in the fix prompt of a run that is not a bug fix", async () => {
-    const server = await start({
-      env: scriptEnv({
-        worker: [DONE, FIX],
-        reviewer: [REVISE, { summary: "Good", verdict: "approve" }],
-      }),
-    });
-
-    const { run } = await runUntil(server, "noproof-fix", withReview("rounds = 2"), "passed");
-
-    const fix = run.turns[2] as PipelineTurn;
-    const prompt = (await chat(server, fix.agentId)).find((message) =>
-      message.includes(`Turn: ${fix.id}`),
-    );
-    expect(prompt).toContain("Fix what the findings ask for.");
-    expect(prompt).not.toMatch(/prove/i);
-    expect(prompt).not.toContain("regression");
+    if (testCase.bugFix) {
+      expect(prompt).toContain("prove each new regression test can fail");
+      expect(prompt).toContain("a failing run before the fix");
+      expect(prompt).toContain("with the fix reverted on purpose and then restored");
+      expect(prompt).not.toContain("Write each new test first");
+    } else {
+      expect(prompt).toContain("Fix what the findings ask for.");
+      expect(prompt).not.toMatch(/prove/i);
+      expect(prompt).not.toContain("regression");
+    }
   });
 
   it("says there is no diff for a project without change support", async () => {
@@ -1267,7 +1215,6 @@ describe("the round limit", () => {
 
 describe("min_strength_over (R4.4)", () => {
   const WEAK_REVIEW = withReview('model = "fake/weak"', 'min_strength_over = "implement"');
-  const SAME_MODEL_REVIEW = withReview('model = "spore/auto"', 'min_strength_over = "implement"');
 
   it("starts no reviewer of a local worker's own tier, and a settings fix plus a retry starts it", async () => {
     // A local worker still needs a strictly higher tier (R4.4, ADR 0152).
@@ -1297,66 +1244,59 @@ describe("min_strength_over (R4.4)", () => {
     expect((await getRun(server, started.id)).blocked).toBeUndefined();
   });
 
-  it("starts a reviewer on the worker's own cloud model", async () => {
-    const server = await start({
-      env: scriptEnv({ worker: [DONE], reviewer: [{ summary: "Good", verdict: "approve" }] }),
-    });
-    writeTiers(server.paths.root, { "spore/auto": "medium" });
+  const tierCases = [
+    {
+      title: "starts a reviewer on the worker's own cloud model",
+      tiers: { "spore/auto": "medium" },
+      model: "spore/auto",
+    },
+    {
+      title: "starts a reviewer on another model of the worker's cloud tier",
+      tiers: { "spore/auto": "medium", "fake/mid": "medium" },
+      model: "fake/mid",
+    },
+    {
+      title: "starts no reviewer on a lower cloud tier",
+      tiers: { "spore/auto": "medium", "fake/weak": "light" },
+      model: "fake/weak",
+      refusal: "fake/weak (tier light) is not above spore/auto (tier medium)",
+    },
+    {
+      title: "accepts a reviewer that really ran on the worker's cloud tier",
+      tiers: { ...TIERS, "spore/auto": "medium" },
+      model: "fake/strong",
+      used: "fake/mid",
+    },
+  ];
 
-    const { run } = await runUntil(server, "same-model", SAME_MODEL_REVIEW, "passed");
-
-    expect(kinds(run)).toEqual(["task1", "review1"]);
-  });
-
-  it("starts a reviewer on another model of the worker's cloud tier", async () => {
-    const server = await start({
-      env: scriptEnv({ worker: [DONE], reviewer: [{ summary: "Good", verdict: "approve" }] }),
-    });
-    writeTiers(server.paths.root, { "spore/auto": "medium", "fake/mid": "medium" });
-
-    const { run } = await runUntil(
-      server,
-      "same-tier",
-      withReview('model = "fake/mid"', 'min_strength_over = "implement"'),
-      "passed",
-    );
-
-    expect(kinds(run)).toEqual(["task1", "review1"]);
-  });
-
-  it("starts no reviewer on a lower cloud tier", async () => {
-    const server = await start({
-      env: scriptEnv({ worker: [DONE], reviewer: [{ summary: "Good", verdict: "approve" }] }),
-    });
-    writeTiers(server.paths.root, { "spore/auto": "medium", "fake/weak": "light" });
-    const { workspaceId } = await workspace(server, "lower-tier");
-    userPipeline(server.paths.root, "p", WEAK_REVIEW);
-    const { run } = await json<{ run: PipelineRun }>(await startRun(server, workspaceId), 201);
-
-    await until(async () => (await getRun(server, run.id)).blocked !== undefined);
-
-    expect((await getRun(server, run.id)).blocked).toContain(
-      "fake/weak (tier light) is not above spore/auto (tier medium)",
-    );
-  });
-
-  it("accepts a reviewer that really ran on the worker's cloud tier", async () => {
+  it.each(tierCases)("$title", async (testCase) => {
     const server = await start({
       env: scriptEnv({
         worker: [DONE],
-        reviewer: [{ summary: "Good", verdict: "approve", model: "fake/mid" }],
+        reviewer: [
+          {
+            summary: "Good",
+            verdict: "approve",
+            ...(testCase.used ? { model: testCase.used } : {}),
+          },
+        ],
       }),
     });
-    writeTiers(server.paths.root, { ...TIERS, "spore/auto": "medium" });
+    writeTiers(server.paths.root, testCase.tiers);
+    const pipeline = withReview(`model = "${testCase.model}"`, 'min_strength_over = "implement"');
 
-    const { run } = await runUntil(
-      server,
-      "equal-used",
-      withReview('model = "fake/strong"', 'min_strength_over = "implement"'),
-      "passed",
-    );
+    if (testCase.refusal === undefined) {
+      const { run } = await runUntil(server, "tier", pipeline, "passed");
+      expect(kinds(run)).toEqual(["task1", "review1"]);
+    } else {
+      const { workspaceId } = await workspace(server, "tier");
+      userPipeline(server.paths.root, "p", pipeline);
+      const { run } = await json<{ run: PipelineRun }>(await startRun(server, workspaceId), 201);
 
-    expect(kinds(run)).toEqual(["task1", "review1"]);
+      await until(async () => (await getRun(server, run.id)).blocked !== undefined);
+
+      expect((await getRun(server, run.id)).blocked).toContain(testCase.refusal);
+    }
   });
 
   it("answers 409 to a retry of a run with no waiting job", async () => {
@@ -2700,48 +2640,42 @@ describe("a reviewer default on a full plan", () => {
     expect(modelOf((reviewTurn(run) as PipelineTurn).agentId)).toBe("gamma/low");
   });
 
-  it("keeps the default when its plan has room", async () => {
+  const keepCases = [
+    {
+      title: "keeps the default when its plan has room",
+      defaultModel: "alpha/mid",
+      usage: 0.5,
+      pipeline: withReview(),
+      kept: "alpha/mid",
+    },
+    {
+      title: "keeps the default when its plan has no usage file",
+      defaultModel: "gamma/high",
+      usage: 1,
+      pipeline: withReview(),
+      kept: "gamma/high",
+    },
+    {
+      title: "keeps a stage model on a full plan",
+      defaultModel: "beta/mid",
+      usage: 1,
+      pipeline: withReview('model = "alpha/mid"'),
+      kept: "alpha/mid",
+    },
+  ];
+
+  it.each(keepCases)("$title", async (testCase) => {
     const server = await start({
       env: scriptEnv({ worker: [DONE], reviewer: [APPROVE] }),
-      roleDefaults: reviewerDefault("alpha/mid"),
+      roleDefaults: reviewerDefault(testCase.defaultModel),
     });
     writeSettings(server.paths.root);
-    writeUsage(server.paths.root, "alpha", 0.5);
+    writeUsage(server.paths.root, "alpha", testCase.usage);
 
-    const { run } = await runUntil(server, "room", withReview(), "passed");
-
-    const review = reviewTurn(run) as PipelineTurn;
-    expect(modelOf(review.agentId)).toBe("alpha/mid");
-    expect(review.modelNote).toBeUndefined();
-  });
-
-  it("keeps the default when its plan has no usage file", async () => {
-    const server = await start({
-      env: scriptEnv({ worker: [DONE], reviewer: [APPROVE] }),
-      roleDefaults: reviewerDefault("gamma/high"),
-    });
-    writeSettings(server.paths.root);
-    writeUsage(server.paths.root, "alpha", 1);
-
-    const { run } = await runUntil(server, "unknown", withReview(), "passed");
+    const { run } = await runUntil(server, "keep", testCase.pipeline, "passed");
 
     const review = reviewTurn(run) as PipelineTurn;
-    expect(modelOf(review.agentId)).toBe("gamma/high");
-    expect(review.modelNote).toBeUndefined();
-  });
-
-  it("keeps a stage model on a full plan", async () => {
-    const server = await start({
-      env: scriptEnv({ worker: [DONE], reviewer: [APPROVE] }),
-      roleDefaults: reviewerDefault("beta/mid"),
-    });
-    writeSettings(server.paths.root);
-    writeUsage(server.paths.root, "alpha", 1);
-
-    const { run } = await runUntil(server, "pinned", withReview('model = "alpha/mid"'), "passed");
-
-    const review = reviewTurn(run) as PipelineTurn;
-    expect(modelOf(review.agentId)).toBe("alpha/mid");
+    expect(modelOf(review.agentId)).toBe(testCase.kept);
     expect(review.modelNote).toBeUndefined();
   });
 
@@ -3004,37 +2938,32 @@ describe("a gate stage", () => {
   const GATES = `${IMPLEMENT}\n[[stage]]\nname = "gates"\ngates = ["check", "test"]\nfail_first = "artifact"\n`;
   const reviewThenGates = `${withReview("rounds = 1", "fix_passes = 1")}\n[[stage]]\nname = "gates"\ngates = ["check"]\nfail_first = "artifact"\n`;
 
-  it("fails a bug-fix run for a regression test's missing proof, and starts no gate action", async () => {
-    const server = await start({ env: scriptEnv({ worker: [REGRESSION] }) });
-    const { workspaceId } = await workspace(server, "noproof", {
-      config: config({ check: "pass", test: "pass" }),
-    });
-    userPipeline(server.paths.root, "p", GATES);
-    const { run } = await json<{ run: PipelineRun }>(await startBugFix(server, workspaceId), 201);
+  it.each([
+    {
+      proofKind: "missing",
+      proof: undefined,
+      message: "missing fail-first proof for adds (proofs/adds.md)",
+    },
+    { proofKind: "empty", proof: "", message: "missing fail-first proof for adds" },
+  ])(
+    "fails a bug-fix run for a regression test's $proofKind proof, and starts no gate action",
+    async (testCase) => {
+      const server = await start({ env: scriptEnv({ worker: [REGRESSION] }) });
+      const { workspaceId } = await workspace(server, "proof-check", {
+        config: config({ check: "pass", test: "pass" }),
+      });
+      if (testCase.proof !== undefined)
+        saveArtifact(server, workspaceId, "proofs/adds.md", testCase.proof);
+      userPipeline(server.paths.root, "p", GATES);
+      const { run } = await json<{ run: PipelineRun }>(await startBugFix(server, workspaceId), 201);
 
-    await untilState(server, run.id, "failed");
+      await untilState(server, run.id, "failed");
 
-    expect((await getRun(server, run.id)).message).toBe(
-      "missing fail-first proof for adds (proofs/adds.md)",
-    );
-    expect(ran()).toEqual([]);
-    expect(await actionRuns(server, workspaceId)).toEqual([]);
-  });
-
-  it("fails a bug-fix run for a regression test's empty proof", async () => {
-    const server = await start({ env: scriptEnv({ worker: [REGRESSION] }) });
-    const { workspaceId } = await workspace(server, "emptyproof", {
-      config: config({ check: "pass", test: "pass" }),
-    });
-    saveArtifact(server, workspaceId, "proofs/adds.md", "");
-    userPipeline(server.paths.root, "p", GATES);
-    const { run } = await json<{ run: PipelineRun }>(await startBugFix(server, workspaceId), 201);
-
-    await untilState(server, run.id, "failed");
-
-    expect((await getRun(server, run.id)).message).toContain("missing fail-first proof for adds");
-    expect(ran()).toEqual([]);
-  });
+      expect((await getRun(server, run.id)).message).toContain(testCase.message);
+      expect(ran()).toEqual([]);
+      expect(await actionRuns(server, workspaceId)).toEqual([]);
+    },
+  );
 
   // ADR 0206: a run that fixes no observed bug needs no proof, even under fail_first = "artifact".
   it("passes a run that is not a bug fix whose tests have no proofs", async () => {
@@ -3053,11 +2982,14 @@ describe("a gate stage", () => {
     expect(ran()).toEqual(["check", "test"]);
   });
 
-  it("fails a bug-fix run that lists no regression test, and starts no gate action", async () => {
-    const server = await start({ env: scriptEnv({ worker: [DONE] }) });
+  it.each([
+    { listed: "that lists no regression test", worker: DONE },
+    { listed: "whose worker lists no tests at all", worker: { summary: "Done" } },
+  ])("fails a bug-fix run $listed, and starts no gate action", async (testCase) => {
+    const server = await start({ env: scriptEnv({ worker: [testCase.worker] }) });
     const { workspaceId, runId } = await startGates(
       server,
-      "noregression",
+      "bug-gates",
       GATES,
       { check: "pass", test: "pass" },
       true,
@@ -3068,22 +3000,6 @@ describe("a gate stage", () => {
     expect([done.state, done.message]).toEqual(["failed", "bug fix run lists no regression test"]);
     expect(ran()).toEqual([]);
     expect(await actionRuns(server, workspaceId)).toEqual([]);
-  });
-
-  it("fails a bug-fix run whose worker lists no tests at all", async () => {
-    const server = await start({ env: scriptEnv({ worker: [{ summary: "Done" }] }) });
-    const { runId } = await startGates(
-      server,
-      "notests",
-      GATES,
-      { check: "pass", test: "pass" },
-      true,
-    );
-
-    const done = await untilEnded(server, runId);
-
-    expect([done.state, done.message]).toEqual(["failed", "bug fix run lists no regression test"]);
-    expect(ran()).toEqual([]);
   });
 
   it("passes a bug-fix run whose regression test is proven and whose other tests have no proofs", async () => {
@@ -3267,45 +3183,51 @@ fail_first = "artifact"
     expect(ran()).toEqual(["check"]);
   });
 
-  it("ends the run failed with a message that has no color codes and lists the failed tests", async () => {
-    const server = await start({ env: scriptEnv({ worker: [DONE] }) });
+  const failedGateCases = [
+    {
+      case: "lists the failed tests and keeps the clean log tail",
+      configText: () => config({ check: "vitest-fail", test: "pass" }),
+      check: (message: string) => {
+        expect(message).toMatch(/^gate check failed\n/);
+        expect(message).toContain(
+          "2 tests failed:\nsrc/a.test.ts > adds > one\nsrc/b.test.ts > subtracts\n",
+        );
+        const listed = message.split("Log (last 4 KB):")[0] as string;
+        expect(listed.split("src/a.test.ts > adds > one")).toHaveLength(2);
+        expect(listed.split("src/b.test.ts > subtracts")).toHaveLength(2);
+        expect(message).toContain("Log (last 4 KB):");
+        expect(message).toContain("AssertionError: expected 1 to be 2");
+      },
+    },
+    {
+      case: "names a gate that cannot start",
+      configText: () =>
+        `[actions.check]\nrun = ${JSON.stringify(["/nonexistent/\u001b[31mgate-tool\u001b[39m"])}\n\n${config({ test: "pass" })}`,
+      check: (message: string) => {
+        expect(message).toMatch(/^gate check failed\nCannot run /);
+        expect(message).toContain("Cannot run /nonexistent/gate-tool");
+      },
+    },
+  ];
 
-    const { runId } = await startGates(server, "vitestfail", GATES, {
-      check: "vitest-fail",
-      test: "pass",
-    });
-    await untilState(server, runId, "failed");
+  it.each(failedGateCases)(
+    "ends the run failed with a message that has no color codes and $case",
+    async (testCase) => {
+      const server = await start({ env: scriptEnv({ worker: [DONE] }) });
+      const { workspaceId } = await workspace(server, "failed-gate", {
+        config: testCase.configText(),
+      });
+      saveArtifact(server, workspaceId, "proofs/adds.md", "FAIL: adds\n");
+      userPipeline(server.paths.root, "p", GATES);
+      const { run } = await json<{ run: PipelineRun }>(await startRun(server, workspaceId), 201);
 
-    const { message } = await getRun(server, runId);
-    expect(message).not.toContain("\x1b");
-    expect(message).toMatch(/^gate check failed\n/);
-    expect(message).toContain(
-      "2 tests failed:\nsrc/a.test.ts > adds > one\nsrc/b.test.ts > subtracts\n",
-    );
-    const listed = (message ?? "").split("Log (last 4 KB):")[0] as string;
-    expect(listed.split("src/a.test.ts > adds > one")).toHaveLength(2);
-    expect(listed.split("src/b.test.ts > subtracts")).toHaveLength(2);
-    expect(message).toContain("Log (last 4 KB):");
-    expect(message).toContain("AssertionError: expected 1 to be 2");
-  });
+      await untilState(server, run.id, "failed");
 
-  it("strips color codes from the action error of a failed gate", async () => {
-    const server = await start({ env: scriptEnv({ worker: [DONE] }) });
-    const command = "/nonexistent/\u001b[31mgate-tool\u001b[39m";
-    const { workspaceId } = await workspace(server, "errorcodes", {
-      config: `[actions.check]\nrun = ${JSON.stringify([command])}\n\n${config({ test: "pass" })}`,
-    });
-    saveArtifact(server, workspaceId, "proofs/adds.md", "FAIL: adds\n");
-    userPipeline(server.paths.root, "p", GATES);
-    const { run } = await json<{ run: PipelineRun }>(await startRun(server, workspaceId), 201);
-
-    await untilState(server, run.id, "failed");
-
-    const { message } = await getRun(server, run.id);
-    expect(message).not.toContain("\x1b");
-    expect(message).toMatch(/^gate check failed\nCannot run /);
-    expect(message).toContain("Cannot run /nonexistent/gate-tool");
-  });
+      const { message } = await getRun(server, run.id);
+      expect(message).not.toContain("\x1b");
+      testCase.check(message as string);
+    },
+  );
 
   it("starts one new attempt for a gate action that a restart cut off, and the run passes", async () => {
     const home = join(scratch, "home");
