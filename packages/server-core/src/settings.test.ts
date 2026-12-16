@@ -79,7 +79,10 @@ describe("resolve order (R17.2)", () => {
     const override = layers.workspace
       ? { source: "workspace" as const, values: { worktree: { branch_prefix: layers.workspace } } }
       : undefined;
-    const resolved = await settings.resolve({ projectPath: project, override });
+    const resolved = await settings.resolve({
+      projectPath: project,
+      ...(override && { override }),
+    });
     expect(resolved.get(prefix)).toEqual({ value, source });
   });
 
