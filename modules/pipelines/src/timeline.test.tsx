@@ -448,32 +448,25 @@ describe("StepBar", () => {
     expect(root.textContent).toContain("implement · polishing");
   });
 
-  it("shows the current stage of a paused run as paused, not running", async () => {
-    const root = await mount(
-      <StepBar run={run({ stageIndex: 1, paused: true })} onStep={() => {}} />,
-    );
-    expect(labels(root)).toEqual(["implement: done", "review: paused", "verify: not started"]);
-  });
-
-  it("shows the worker of a paused run as paused during a fix", async () => {
-    const root = await mount(
-      <StepBar run={run({ turns: [TASK, REVIEW1, FIXING], paused: true })} onStep={() => {}} />,
-    );
-    expect(labels(root)).toEqual([
-      "implement: paused",
-      "review: waiting for the fix",
-      "verify: not started",
-    ]);
-  });
-
-  it("keeps a blocked paused run blocked", async () => {
-    const root = await mount(
-      <StepBar
-        run={run({ stageIndex: 1, paused: true, blocked: "no report" })}
-        onStep={() => {}}
-      />,
-    );
-    expect(labels(root)).toEqual(["implement: done", "review: blocked", "verify: not started"]);
+  it.each([
+    [
+      "the current stage of a paused run as paused, not running",
+      { stageIndex: 1, paused: true },
+      ["implement: done", "review: paused", "verify: not started"],
+    ],
+    [
+      "the worker of a paused run as paused during a fix",
+      { turns: [TASK, REVIEW1, FIXING], paused: true },
+      ["implement: paused", "review: waiting for the fix", "verify: not started"],
+    ],
+    [
+      "a blocked paused run as blocked",
+      { stageIndex: 1, paused: true, blocked: "no report" },
+      ["implement: done", "review: blocked", "verify: not started"],
+    ],
+  ])("shows %s", async (_what, fields, expected) => {
+    const root = await mount(<StepBar run={run(fields)} onStep={() => {}} />);
+    expect(labels(root)).toEqual(expected);
   });
 
   it("renders one button per stage and no group box for a pipeline without groups", async () => {
