@@ -1085,7 +1085,7 @@ describe("merging a lane (ADR 0150)", () => {
 
     await runs.mergeLane(coordinator, { laneId: lane.id });
 
-    // The point is the missing setup run: a merge that ran it here would install or repeat work.
+    // Neither row needs setup: no dependency file changed, or there is no setup action a merge could start.
     await until(async () => (await laneOf(server, run.id, lane.id)).state === "merged");
     expect(counterLines().slice(before)).toEqual(["check", "test"]);
   });
