@@ -982,52 +982,15 @@ describe("spore-bridge report tool", () => {
     expect(seen[0]?.body).not.toHaveProperty("earlyStop");
   });
 
-  it("skips Jev for an APPROVE", async () => {
+  it.each([
+    ["an APPROVE", "reviewer", { turn: "t1", summary: "Fine", verdict: "approve" }],
+    ["an APPROVE that lists minor findings", "reviewer", { ...revise, verdict: "approve" }],
+    ["a worker, whatever the report says", "worker", revise],
+    ["a REVISE with no findings", "reviewer", { turn: "t1", summary: "Hm", verdict: "revise" }],
+  ])("skips Jev for %s", async (_name, role, report) => {
+    vi.stubEnv("PI_SPORE_STAGE_ROLE", role);
     const { ctx, calls } = context(jev(0.99));
-    await fakePi()
-      .tool("report")
-      .execute(
-        "toolu_1",
-        { turn: "t1", summary: "Fine", verdict: "approve" },
-        undefined,
-        undefined,
-        ctx,
-      );
-
-    expect(calls).toHaveLength(0);
-    expect(seen[0]?.body).not.toHaveProperty("earlyStop");
-  });
-
-  it("skips Jev for an APPROVE that lists minor findings", async () => {
-    const { ctx, calls } = context(jev(0.99));
-    await fakePi()
-      .tool("report")
-      .execute("toolu_1", { ...revise, verdict: "approve" }, undefined, undefined, ctx);
-
-    expect(calls).toHaveLength(0);
-    expect(seen[0]?.body).not.toHaveProperty("earlyStop");
-  });
-
-  it("skips Jev for a worker, whatever the report says", async () => {
-    vi.stubEnv("PI_SPORE_STAGE_ROLE", "worker");
-    const { ctx, calls } = context(jev(0.99));
-    await fakePi().tool("report").execute("toolu_1", revise, undefined, undefined, ctx);
-
-    expect(calls).toHaveLength(0);
-    expect(seen[0]?.body).not.toHaveProperty("earlyStop");
-  });
-
-  it("skips Jev for a REVISE with no findings", async () => {
-    const { ctx, calls } = context(jev(0.99));
-    await fakePi()
-      .tool("report")
-      .execute(
-        "toolu_1",
-        { turn: "t1", summary: "Hm", verdict: "revise" },
-        undefined,
-        undefined,
-        ctx,
-      );
+    await fakePi().tool("report").execute("toolu_1", report, undefined, undefined, ctx);
 
     expect(calls).toHaveLength(0);
     expect(seen[0]?.body).not.toHaveProperty("earlyStop");
@@ -1040,38 +1003,38 @@ describe("spore-bridge report tool", () => {
     expect(calls).toHaveLength(1);
   });
 
-  it("sends stop false with the error when the classifier fails, and still reports", async () => {
-    const { ctx } = context(() => ({ stopReason: "error", errorMessage: "quota" }));
-    const result = await fakePi()
-      .tool("report")
-      .execute("toolu_1", revise, undefined, undefined, ctx);
+  it.each([
+    [
+      "the classifier fails",
+      () => ({ stopReason: "error", errorMessage: "quota" }),
+      true,
+      "classifier failed (error): quota",
+    ],
+    [
+      "the answer is malformed",
+      () => ({ stopReason: "stop", answers: {} }),
+      true,
+      'classifier gave no usable answer to "another_round"',
+    ],
+    [
+      "the classifier is not in the catalog",
+      jev(0.99),
+      false,
+      `classifier ${JEV} is not in the catalog`,
+    ],
+  ])(
+    "sends stop false with the error and still reports when %s",
+    async (_name, classify, inCatalog, error) => {
+      const { ctx, calls } = context(classify, { classifier: inCatalog });
+      const result = await fakePi()
+        .tool("report")
+        .execute("toolu_1", revise, undefined, undefined, ctx);
 
-    expect(sentEarlyStop()).toEqual({
-      stop: false,
-      error: "classifier failed (error): quota",
-    });
-    expect(result.terminate).toBe(true);
-  });
-
-  it("sends stop false with the error when the answer is malformed", async () => {
-    const { ctx } = context(() => ({ stopReason: "stop", answers: {} }));
-    await fakePi().tool("report").execute("toolu_1", revise, undefined, undefined, ctx);
-    expect(sentEarlyStop()).toEqual({
-      stop: false,
-      error: 'classifier gave no usable answer to "another_round"',
-    });
-  });
-
-  it("sends stop false with the error when the classifier is not in the catalog", async () => {
-    const { ctx, calls } = context(jev(0.99), { classifier: false });
-    await fakePi().tool("report").execute("toolu_1", revise, undefined, undefined, ctx);
-
-    expect(calls).toHaveLength(0);
-    expect(sentEarlyStop()).toEqual({
-      stop: false,
-      error: `classifier ${JEV} is not in the catalog`,
-    });
-  });
+      expect(calls).toHaveLength(inCatalog ? 1 : 0);
+      expect(sentEarlyStop()).toEqual({ stop: false, error });
+      expect(result.terminate).toBe(true);
+    },
+  );
 
   it("rethrows an abort instead of reporting", async () => {
     const controller = new AbortController();
