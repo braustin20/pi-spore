@@ -28,7 +28,7 @@ function where(editor: OpenEditor, workspace: Workspace): string {
   return editor.workspaceId ? "another workspace" : "the main checkout";
 }
 
-/** "Open in Unity" and the project's editor lease (R10.3 to R10.5). Hidden for projects without Unity. */
+/** "Open in Unity" and the project's editor lease. Hidden for projects without Unity. */
 function UnityPanel({ workspace, onLoaded }: { workspace: Workspace; onLoaded: () => void }) {
   const api = useApi();
   const [view, setView] = useState<UnityWorkspaceView | undefined>();

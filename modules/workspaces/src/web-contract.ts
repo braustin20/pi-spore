@@ -103,7 +103,7 @@ export interface WorkspaceView {
   setMain(component: ComponentType<{ workspace: Workspace; chatId?: string }>): void;
   /**
    * Sets the landing page: `/workspaces` and `/workspaces/in/<project>` with no workspace open. `button` is the
-   * list header's link to it, so the workspaces module needs no name or icon for it (ADR 0176). Only one module may
+   * list header's link to it, so the workspaces module needs no name or icon for it. Only one module may
    * set it.
    */
   setLanding(

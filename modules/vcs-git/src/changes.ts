@@ -200,7 +200,7 @@ export function createGitChanges(exec: Exec): ChangeOps {
 
   /**
    * The base commit, and its upstream commit too when it has one. Local main falls behind origin/main
-   * while PRs merge on GitHub (ADR 0142), so the local base alone is a stale fork point, and commits the
+   * while PRs merge on GitHub, so the local base alone is a stale fork point, and commits the
    * line already took from the upstream are not the line's own work. Both lookups can miss: a base given
    * as a sha, or a base that is already `origin/main`.
    */
@@ -429,7 +429,7 @@ export function createGitChanges(exec: Exec): ChangeOps {
   };
 }
 
-/** Pushes a branch to its remote without force (R9.3): a rejected push is an error, never a rewrite. */
+/** Pushes a branch to its remote without force: a rejected push is an error, never a rewrite. */
 export function createGitPublish(exec: Exec): PublishOps {
   const run = runner(exec);
   return {

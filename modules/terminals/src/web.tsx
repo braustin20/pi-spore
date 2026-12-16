@@ -183,7 +183,7 @@ function Screen({
     });
     term.onResize(sendSize);
 
-    // Flow control (ADR 0050): ack what xterm has drawn, so the server pauses the shell while the screen is behind.
+    // Flow control: ack what xterm has drawn, so the server pauses the shell while the screen is behind.
     let drawn = 0;
     const write = (data: string) =>
       term.write(data, () => {

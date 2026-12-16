@@ -135,7 +135,7 @@ function CalibrationPanel({
   const { confirm, dialog } = useConfirm();
   const { suggestedBar, threshold, explore } = calibration;
   const canApply = suggestedBar !== undefined && suggestedBar !== threshold;
-  // The request goes out only after the user says yes (ADR 0144).
+  // The request goes out only after the user says yes.
   const change = async (
     title: string,
     message: string,
@@ -375,7 +375,7 @@ function NumberCells({ row }: { row: Omit<RoleSum, "label"> }) {
 
 const NUMBER_HEADS = ["Requests", "Input", "Output", "Cache read", "Cost"];
 
-/** Token use per workspace, role, and model, or per role and model; filtered by role (R18.2, R18.3). */
+/** Token use per workspace, role, and model, or per role and model; filtered by role. */
 function TokenPanel({ tokens }: { tokens: TokenUseResponse }) {
   const [groupBy, setGroupBy] = useState<"workspace" | "role">("workspace");
   const [role, setRole] = useState("all");

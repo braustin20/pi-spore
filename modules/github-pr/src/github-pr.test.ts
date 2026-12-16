@@ -336,7 +336,7 @@ const said = (agentId: string) =>
     return text.startsWith("Pull request #") ? [text] : [];
   });
 
-/** Every gh command must be one pi-spore may run (R9.3). The one merge form is ADR 0142's. */
+/** Every gh command must be one pi-spore may run. The one merge form is the only merge it allows. */
 function expectOnlyAllowedCalls() {
   for (const call of readGh().calls) {
     const allowed =
@@ -665,7 +665,7 @@ describe("watch", () => {
     });
   });
 
-  it("shows a PR that waits for the user on Home, and drops it when watching resumes (ADR 0155)", async () => {
+  it("shows a PR that waits for the user on Home, and drops it when watching resumes", async () => {
     const { workspace } = await setUp(false);
     const notices = async () =>
       (
@@ -772,7 +772,7 @@ describe("watch", () => {
   });
 });
 
-describe("merge (ADR 0142)", () => {
+describe("merge", () => {
   const mergeCalls = () => readGh().calls.filter((call) => call[0] === "pr" && call[1] === "merge");
   const merge = (workspaceId: string, body: unknown, headers?: Record<string, string>) =>
     server.request("POST", `/api/github-pr/workspaces/${workspaceId}/merge`, body, headers);
@@ -960,7 +960,7 @@ describe("merge (ADR 0142)", () => {
   });
 });
 
-describe("merge when checks pass (ADR 0164)", () => {
+describe("merge when checks pass", () => {
   const mergeCalls = () => readGh().calls.filter((call) => call[0] === "pr" && call[1] === "merge");
   const pr1 = (change: (pr: Record<string, unknown>) => void) =>
     editGh((state) => change(state.prs[0] as Record<string, unknown>));

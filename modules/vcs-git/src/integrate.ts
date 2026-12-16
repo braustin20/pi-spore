@@ -2,7 +2,7 @@ import type { IntegrateOps, WorkspaceLocation } from "@pi-spore/mod-projects/ser
 import { ApiError, type Exec } from "@pi-spore/module-api";
 import { git } from "./git.js";
 
-/** Joins lines in a run's copy. A copy on any line but `run/...` is refused, so a base line never moves (R9.3). */
+/** Joins lines in a run's copy. A copy on any line but `run/...` is refused, so a base line never moves. */
 export function createGitIntegrate(exec: Exec): IntegrateOps {
   async function assertRunLine(location: WorkspaceLocation): Promise<void> {
     const branch = (await git(exec, location.path, ["branch", "--show-current"])).trim();

@@ -1,6 +1,6 @@
 import type { ITheme } from "@xterm/xterm";
 
-/** The color of a role token (docs/design.md), such as `--fail`, as the page shows it now. */
+/** The color of a role token, such as `--fail`, as the page shows it now. */
 export type TokenReader = (token: string) => string;
 
 /**

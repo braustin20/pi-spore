@@ -12,7 +12,7 @@ import type {
 export type LeaveListener = (workspace: Workspace, next: "parked" | "archived") => Promise<void>;
 
 /**
- * Runs after a new copy is made and its copy list is done (R2.7), with the workspace already stored. The report is
+ * Runs after a new copy is made and its copy list is done, with the workspace already stored. The report is
  * shown in the create response; a failed step keeps the workspace.
  */
 export type CopyCreatedListener = (workspace: Workspace) => Promise<StepReport | undefined>;
@@ -60,7 +60,7 @@ export interface Workspaces {
   list(filter?: { projectId?: string; state?: WorkspaceState }): Workspace[];
   /**
    * Creates a workspace as `POST /api/workspaces` does. Throws ApiError on a bad request. The settings in the
-   * request count as source `workspace`, or `run` when `overrideSource` says so (R17.2).
+   * request count as source `workspace`, or `run` when `overrideSource` says so.
    */
   create(
     request: CreateWorkspaceRequest,
@@ -68,7 +68,7 @@ export interface Workspaces {
   ): Promise<CreateWorkspaceResponse>;
   /**
    * The project's planner workspace, as `POST /api/workspaces/planner` gives it: found, or made in place on the first
-   * call (ADR 0174). Throws ApiError as `create` does.
+   * call. Throws ApiError as `create` does.
    */
   planner(projectId: string): Promise<Workspace>;
   /**

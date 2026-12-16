@@ -28,7 +28,7 @@ export interface TerminalsModuleOptions {
   spawn?: typeof spawn;
 }
 
-/** The server's env without the host terminal's Orca and herdr identity, as agents get it (spike Q1). */
+/** The server's env without the host terminal's Orca and herdr identity, as agents get it. */
 function terminalEnv(
   base: Readonly<Record<string, string | undefined>>,
   extra: Readonly<Record<string, string>>,

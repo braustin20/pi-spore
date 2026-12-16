@@ -8,7 +8,6 @@ import {
 } from "@pi-spore/shared";
 import type { IPty, spawn } from "node-pty";
 
-/** The program a terminal runs. */
 export interface ShellCommand {
   command: string;
   args: readonly string[];
@@ -258,7 +257,7 @@ export class TerminalManager {
 
   /**
    * Pauses the PTY while a visible browser is far behind, so a fast program waits for the screen as it would in a
-   * real terminal (Q51, ADR 0050). Hidden pages never hold it back.
+   * real terminal. Hidden pages never hold it back.
    */
   private flow(entry: Live): void {
     if (entry.view.status === "exited") return;

@@ -54,7 +54,7 @@ const MIGRATIONS = [
   "ALTER TABLE workspaces_workspaces ADD COLUMN settings TEXT",
   "ALTER TABLE workspaces_workspaces ADD COLUMN settings_source TEXT",
   "ALTER TABLE workspaces_workspaces ADD COLUMN planner INTEGER NOT NULL DEFAULT 0",
-  // ADR 0174: one planner workspace per project at most.
+  // One planner workspace per project at most.
   "CREATE UNIQUE INDEX workspaces_one_planner ON workspaces_workspaces (project_id) WHERE planner = 1",
   // NULL follows the `workspaces.archiveOnMerge` setting; 0 off, 1 on.
   "ALTER TABLE workspaces_workspaces ADD COLUMN archive_on_merge INTEGER",
@@ -132,7 +132,7 @@ export const workspacesModule: ServerModule = {
       return row;
     };
 
-    /** A planner workspace lives as long as its project; the user does not rename, park, or archive it (ADR 0174). */
+    /** A planner workspace lives as long as its project; the user does not rename, park, or archive it. */
     const loadChangeable = (id: string): Row => {
       const row = load(id);
       if (row.planner === 1) {
@@ -216,7 +216,7 @@ export const workspacesModule: ServerModule = {
         warnings.push(...(location.warnings ?? []));
         try {
           copied = await copyIgnoredFiles(host.exec, project.path, path, config.worktreeCopy.value);
-          // A trait's fix-up on the new copy only, never on the main checkout (ADR 0177).
+          // A trait's fix-up on the new copy only, never on the main checkout.
           await config.afterCopy(path);
         } catch (error) {
           // Leave nothing half-made behind: the copy is new and holds no work yet.

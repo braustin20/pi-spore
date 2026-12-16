@@ -6,7 +6,7 @@ export interface PullRequests {
   /**
    * Pushes the workspace's line and opens a PR from it to `base`, as `POST /api/github-pr/workspaces/:id/publish`
    * does, with the same errors (409 workspace_not_active, 422 not_supported, 409 pr_exists, 422 gh_failed). It never
-   * merges and never turns on auto-merge (ADR 0130).
+   * merges and never turns on auto-merge.
    */
   open(
     workspaceId: string,

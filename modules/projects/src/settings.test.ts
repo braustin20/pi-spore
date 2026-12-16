@@ -152,7 +152,7 @@ describe("GET /api/projects/settings", () => {
     expect(Value.Check(tiers, { "legacy\nkey": "huge" })).toBe(false);
   });
 
-  // The router reads these keys itself (pi-extensions/router); the page shows them through its parser (R17.1).
+  // The router reads these keys itself (pi-extensions/router); the page shows them through its parser.
   it("shows a router key from settings.json as global and the rest as default", async () => {
     writeSettings('{"router":{"threshold":0.5}}');
     expect(await entry("router.threshold")).toEqual({ value: 0.5, source: "global" });
@@ -546,7 +546,7 @@ describe("saving settings", () => {
     });
   });
 
-  // The seam lets a reserved section through for its owner; the page may only change keys it lists (ADR 0170).
+  // The seam lets a reserved section through for its owner; the page may only change keys it lists.
   it("refuses a whole router section, naming the key, and leaves the file as it was", async () => {
     const text = '{"retention":{"days":7}}';
     writeSettings(text);
@@ -568,7 +568,7 @@ describe("saving settings", () => {
     expect(existsSync(configPath(project, "config.local.toml"))).toBe(false);
   });
 
-  // The seam checks the new file, so a save may repair a value that is wrong on disk (ADR 0170).
+  // The seam checks the new file, so a save may repair a value that is wrong on disk.
   it("replaces a global value that is invalid on disk", async () => {
     writeSettings('{"retention":{"days":"seven"}}');
     const response = await put("/settings", { key: "retention.days", value: 7 });

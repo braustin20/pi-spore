@@ -1,5 +1,5 @@
 /*
- * The agent graph (ADR 0176), in the approved Mycelium look. Values come from the mockup; colors only from theme
+ * The agent graph, in the approved Mycelium look. Values come from the mockup; colors only from theme
  * tokens. Stage pods are colored by state, roots and threads by type: `--c` is the color of the thing.
  */
 
@@ -183,7 +183,7 @@
   stroke-width: 2;
   stroke-linecap: round;
 }
-/* How a step ended, or why it waits (ADR 0188): the tone takes the ring only, so the pod keeps its state color.
+/* How a step ended, or why it waits: the tone takes the ring only, so the pod keeps its state color.
    These come after the state rules above, whose `--ring: transparent` an idle step's tone must win over. */
 .ag-step.o-ok .ag-shape {
   --ring: var(--ok);

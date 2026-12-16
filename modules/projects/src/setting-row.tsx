@@ -64,7 +64,7 @@ export function useSaveSetting(
 }
 
 /**
- * One setting. With `save`, it gets Edit and Reset (ADR 0170). `stale` means the panel's last load failed, so the shown
+ * One setting. With `save`, it gets Edit and Reset. `stale` means the panel's last load failed, so the shown
  * value may be old: Edit and Reset wait for a load that works.
  */
 function SettingRow({
@@ -152,7 +152,7 @@ function SettingRow({
   };
 
   return (
-    // Below md the row is a stacked block: key, value, then chip and buttons on a wrapping line (ADR 0159).
+    // Below md the row is a stacked block: key, value, then chip and buttons on a wrapping line.
     <tr className="max-md:flex max-md:flex-wrap max-md:items-center max-md:gap-2 max-md:border-b max-md:border-line max-md:py-2">
       <TableHead className="text-sm font-medium tracking-normal text-fg normal-case md:w-72 md:align-top max-md:block max-md:w-full max-md:border-0 max-md:p-0">
         <span className="flex items-center gap-1">

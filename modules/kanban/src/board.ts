@@ -18,7 +18,7 @@ export interface BoardFilter {
   projectId: string;
   /** A label, or empty for all. */
   label: string;
-  /** Show cards whose workspace retention deleted (ADR 0121). */
+  /** Show cards whose workspace retention deleted. */
   showArchived: boolean;
 }
 

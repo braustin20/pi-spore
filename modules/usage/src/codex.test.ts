@@ -21,7 +21,7 @@ const START = 1_800_000_000_000;
 const USAGE_URL = "https://chatgpt.com/backend-api/wham/usage";
 const TOKEN = "test-token-xyz";
 const ACCOUNT = "acct-1";
-/** What the module schedules between polls (ADR 0153). */
+/** What the module schedules between polls. */
 const POLL_MS = 60_000;
 
 /** A reset time this far ahead of the test clock, so no window reads as stale. The endpoint gives epoch seconds. */
@@ -169,7 +169,7 @@ afterEach(() => {
   rmSync(scratch, { recursive: true, force: true });
 });
 
-describe("polling Codex usage (ADR 0153)", () => {
+describe("polling Codex usage", () => {
   it("asks the usage endpoint with the Codex login and lists the plan windows", async () => {
     await start();
     await awaitFirstPoll();

@@ -64,16 +64,16 @@ const MIGRATIONS = [
     reason TEXT NOT NULL
   )`,
   "CREATE INDEX kanban_events_by_card ON kanban_events (card_id, id)",
-  // ADR 0100: the agent that made a card, and the one that changed it last. JSON CardAuthor, NULL for the user.
+  // The agent that made a card, and the one that changed it last. JSON CardAuthor, NULL for the user.
   "ALTER TABLE kanban_cards ADD COLUMN created_by TEXT",
   "ALTER TABLE kanban_cards ADD COLUMN changed_by TEXT",
-  // ADR 0120: the model of the chat that work from the card starts, `provider/id`.
+  // The model of the chat that work from the card starts, `provider/id`.
   "ALTER TABLE kanban_cards ADD COLUMN model TEXT",
-  // ADR 0121: set when retention deletes the card's workspace. The board hides the card until it leaves Done.
+  // Set when retention deletes the card's workspace. The board hides the card until it leaves Done.
   "ALTER TABLE kanban_cards ADD COLUMN archived_at INTEGER",
 ];
 
-/** The approval kind of `kanban_start_card` (ADR 0100). */
+/** The approval kind of `kanban_start_card`. */
 export const CARD_START = "card-start";
 
 interface CardRow {
@@ -138,7 +138,7 @@ function blockerLine(blocker: CardBlocker): string {
 }
 
 /**
- * The message a worker chat gets when work from a card starts in its workspace (ADR 0100). It carries the whole card,
+ * The message a worker chat gets when work from a card starts in its workspace. It carries the whole card,
  * so the agent can start from it alone.
  */
 export function cardBrief(card: Card, origin: string): string {
@@ -269,7 +269,7 @@ export const kanbanModule: ServerModule = {
       host.events.publish(BOARD_TOPIC, event);
       homeItems.changed();
     };
-    // R15.1: a card that is past due or due today waits for the user until it is done. Days are local, as on the board.
+    // A card that is past due or due today waits for the user until it is done. Days are local, as on the board.
     homeItems.register("kanban", () => {
       const today = localDay(new Date(host.now()));
       return listCards({}).flatMap((card) => {
@@ -341,7 +341,7 @@ export const kanbanModule: ServerModule = {
         if (column !== row.column_id) {
           renumber(row.column_id);
           record(row.id, row.column_id, column, reason);
-          // ADR 0121: a card the user moves has come back to the board.
+          // A card the user moves has come back to the board.
           host.store.run(
             "UPDATE kanban_cards SET updated_at = ?, archived_at = NULL WHERE id = ?",
             host.now(),
@@ -476,10 +476,10 @@ export const kanbanModule: ServerModule = {
         .filter((blocker) => blocker.open)
         .map((blocker) => (blocker.kind === "card" ? blocker.title : blocker.name));
 
-    /** An active workspace that work from a card may start in. Parked ones are refused (ADR 0100). */
+    /** An active workspace that work from a card may start in. Parked ones are refused. */
     const targetWorkspace = (id: string): Workspace => {
       const workspace = workspaces.get(id);
-      // ADR 0174: the planner workspace is where plans are written, not where they are built.
+      // The planner workspace is where plans are written, not where they are built.
       if (workspace.planner)
         throw new ApiError(
           409,
@@ -497,8 +497,8 @@ export const kanbanModule: ServerModule = {
     };
 
     /**
-     * A card an open workspace already holds cannot start elsewhere (ADR 0100). `keepId` is the workspace the card may
-     * keep: the run workspace of a lane that names the card (ADR 0180).
+     * A card an open workspace already holds cannot start elsewhere. `keepId` is the workspace the card may
+     * keep: the run workspace of a lane that names the card.
      */
     const refuseOpenWorkspace = (row: CardRow, keepId?: string) => {
       if (row.workspace_id !== null && row.workspace_id !== keepId) {
@@ -514,7 +514,7 @@ export const kanbanModule: ServerModule = {
     };
 
     /**
-     * R11.4, ADR 0100: starts work from a card in a new workspace named after it, in an active workspace of its
+     * Starts work from a card in a new workspace named after it, in an active workspace of its
      * project, or in a new run. The card links to the workspace and moves to In progress, and its brief goes to the
      * workspace's worker chat, or the run's coordinator chat, in the same transaction. `origin` says who started it,
      * for the brief.
@@ -649,7 +649,7 @@ export const kanbanModule: ServerModule = {
       requestStart: (caller, cardId, request) => {
         const own = workspaces.get(caller.workspaceId);
         const row = load(cardId);
-        // ADR 0100: another project's card looks like it does not exist.
+        // Another project's card looks like it does not exist.
         if (row.project_id !== own.projectId)
           throw new ApiError(404, "card_not_found", `No card ${cardId}`);
         refuseOpenWorkspace(row);
@@ -675,11 +675,11 @@ export const kanbanModule: ServerModule = {
       },
     });
 
-    // ADR 0180: a lane names the card it does, and the card follows the run. The runs module calls the linker inside
+    // A lane names the card it does, and the card follows the run. The runs module calls the linker inside
     // the lane's transaction, so it is synchronous and a refusal rolls the lane back.
     runs.setCardLinker(({ cardId, projectId, runWorkspaceId }) => {
       const row = load(cardId);
-      // ADR 0100: a card with no project, or one of another project, is not there.
+      // A card with no project, or one of another project, is not there.
       if (row.project_id !== projectId)
         throw new ApiError(404, "card_not_found", `No card ${cardId}`);
       if (row.column_id === "done") {
@@ -700,18 +700,18 @@ export const kanbanModule: ServerModule = {
       move(load(row.id), "in-progress", undefined, "lane-started");
       // The lane's transaction is still open, so the board publishes after it commits, as runs does.
       queueMicrotask(publish);
-      // ADR 0206: the labels tell runs whether the card makes the lane a bug fix.
+      // The labels tell runs whether the card makes the lane a bug fix.
       return { labels: readLabels(row) };
     });
 
     workspaces.afterStateChange((workspace) => {
-      // ADR 0012: any archive counts as done. The user moves the card back if the work was dropped.
+      // Any archive counts as done. The user moves the card back if the work was dropped.
       if (workspace.state === "archived") workChanged(workspace.id, "done", "workspace-archived");
       // Blockers show the workspace's state, so the board changes either way.
       publish();
     });
 
-    // ADR 0121: the cards of a deleted workspace stay, archived and without the link. An archived workspace
+    // The cards of a deleted workspace stay, archived and without the link. An archived workspace
     // no longer blocks, so its blocker links go.
     workspaces.beforeDeleteWorkspace(async (workspace) => {
       host.store.transaction(() => {
