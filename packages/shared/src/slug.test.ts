@@ -2,19 +2,12 @@ import { describe, expect, it } from "vitest";
 import { slugify } from "./slug.js";
 
 describe("slugify", () => {
-  it("lowercases and joins words with dashes", () => {
-    expect(slugify("Fix the Crafting Recipe UI!")).toBe("fix-the-crafting-recipe-ui");
-  });
-
-  it("drops accents and trims dashes", () => {
-    expect(slugify("  Café — déjà vu  ")).toBe("cafe-deja-vu");
-  });
-
-  it("cuts long names without a trailing dash", () => {
-    expect(slugify("a".repeat(39) + " b c", 40)).toBe("a".repeat(39));
-  });
-
-  it("never returns an empty slug", () => {
-    expect(slugify("!!!")).toBe("work");
+  it.each([
+    ["Fix the Crafting Recipe UI!", undefined, "fix-the-crafting-recipe-ui"],
+    ["  Café — déjà vu  ", undefined, "cafe-deja-vu"],
+    [`${"a".repeat(39)} b c`, 40, "a".repeat(39)],
+    ["!!!", undefined, "work"],
+  ])("makes a slug of %j (max %s)", (text, max, expected) => {
+    expect(slugify(text, max)).toBe(expected);
   });
 });
