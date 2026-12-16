@@ -1484,36 +1484,25 @@ describe("auto-archive after a merge", () => {
     expect(card.column).toBe("done");
   });
 
-  it("leaves the workspace active when the setting is off", async () => {
-    settingOff();
+  it.each([
+    ["the setting is off", true, undefined, false],
+    ["the workspace's archiveOnMerge is true while the setting is off", true, true, true],
+    ["the workspace's archiveOnMerge is false while the setting is on", false, false, false],
+  ])("when %s", async (_what, off, override, archives) => {
+    if (off) settingOff();
     const { workspace } = await setUp();
+    if (override !== undefined) {
+      await json(
+        await server.request("PATCH", `/api/workspaces/${workspace.id}`, {
+          archiveOnMerge: override,
+        }),
+      );
+    }
     await merge(workspace);
-    await until(archiveJobEnded);
-    expect(await archived(workspace.id)).toBe(false);
-    expect(existsSync(workspace.path)).toBe(true);
-    expect(await archiveItems()).toEqual([]);
-  });
-
-  it("archives with the workspace's archiveOnMerge true while the setting is off", async () => {
-    settingOff();
-    const { workspace } = await setUp();
-    await json(
-      await server.request("PATCH", `/api/workspaces/${workspace.id}`, { archiveOnMerge: true }),
-    );
-    await merge(workspace);
-    await until(() => archived(workspace.id));
-    expect(existsSync(workspace.path)).toBe(false);
-  });
-
-  it("leaves the workspace active with its archiveOnMerge false while the setting is on", async () => {
-    const { workspace } = await setUp();
-    await json(
-      await server.request("PATCH", `/api/workspaces/${workspace.id}`, { archiveOnMerge: false }),
-    );
-    await merge(workspace);
-    await until(archiveJobEnded);
-    expect(await archived(workspace.id)).toBe(false);
-    expect(existsSync(workspace.path)).toBe(true);
+    await until(archives ? () => archived(workspace.id) : archiveJobEnded);
+    expect(await archived(workspace.id)).toBe(archives);
+    expect(existsSync(workspace.path)).toBe(!archives);
+    if (!archives) expect(await archiveItems()).toEqual([]);
   });
 
   it("leaves uncommitted work, says why on Home, and clears the item on a forced archive", async () => {

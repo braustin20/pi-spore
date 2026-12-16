@@ -171,18 +171,19 @@ describe("Pipeline tab", () => {
     expect(text).not.toContain("15 min");
   });
 
-  it("shows the slice name in the header button, with the pipeline id as a chip after it", async () => {
-    const { root } = await mount([run({ name: "push_line tool" })]);
-    const named = header(card(root, "default"));
-    expect(named.querySelector("button")?.textContent).toBe("push_line tool");
-    expect(named.textContent).toMatch(/^push_line tooldefaultbuilt-inRunning/);
-  });
-
-  it("shows the pipeline id in the header button, and no extra chip, for a run with no name", async () => {
-    const { root } = await mount([run({})]);
-    const plain = header(card(root, "default"));
-    expect(plain.querySelector("button")?.textContent).toBe("default");
-    expect(plain.textContent).toMatch(/^defaultbuilt-inRunning/);
+  it.each([
+    [
+      "a slice name, with the pipeline id as a chip after it",
+      { name: "push_line tool" },
+      "push_line tool",
+      /^push_line tooldefaultbuilt-inRunning/,
+    ],
+    ["no name, and no extra chip", {}, "default", /^defaultbuilt-inRunning/],
+  ])("shows the header button for a run with %s", async (_what, fields, button, text) => {
+    const { root } = await mount([run(fields)]);
+    const headerEl = header(card(root, "default"));
+    expect(headerEl.querySelector("button")?.textContent).toBe(button);
+    expect(headerEl.textContent).toMatch(text);
   });
 
   it("sends the name from the start form only when the Name field is filled", async () => {
@@ -367,19 +368,15 @@ describe("Stage chat note (ADR 0187)", () => {
     expect(asked).toEqual(["agents/stage", "pipelines:W1"]);
   });
 
-  it("shows nothing when the run is paused", async () => {
-    const { root } = await mountChat("stage", [run({ paused: true, turns: [TASK, OPEN] })]);
+  const reported = { ...OPEN, reportedAt: 5 };
+  const failed = { ...OPEN, error: "lost" };
+  it.each([
+    ["the run is paused", { paused: true as const, turns: [TASK, OPEN] }],
+    ["the open turn was reported", { turns: [reported] }],
+    ["the open turn failed", { turns: [failed] }],
+    ["there is no open turn", { turns: [TASK] }],
+  ])("shows nothing when %s", async (_why, fields) => {
+    const { root } = await mountChat("stage", [run(fields)]);
     expect(root.textContent).toBe("");
-  });
-
-  it("shows nothing for a chat with no open turn", async () => {
-    const reported = { ...OPEN, reportedAt: 5 };
-    const failed = { ...OPEN, error: "lost" };
-    for (const turns of [[reported], [failed], [TASK]]) {
-      const { root } = await mountChat("stage", [run({ turns })]);
-      expect(root.textContent).toBe("");
-      act(() => reactRoot?.unmount());
-      root.remove();
-    }
   });
 });

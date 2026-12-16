@@ -132,42 +132,26 @@ describe("the Actions panel when the workspace changes", () => {
 });
 
 describe("the Details spinner while the Actions panel loads", () => {
-  it("is gone only when the list and the runs have both answered", async () => {
-    const { show, loading, settle, w2List, w2Runs } = await render();
-    expect(loading()).toBe(false);
+  type Pending = Awaited<ReturnType<typeof render>>;
+  const listAnswers = (view: Pending) => view.w2List.resolve(list("test"));
+  const listFails = (view: Pending) => view.w2List.reject(new Error("no config"));
+  const runsAnswer = (view: Pending) => view.w2Runs.resolve({ runs: [] });
+  const runsFail = (view: Pending) => view.w2Runs.reject(new Error("no runs"));
 
-    await show("w2");
-    expect(loading()).toBe(true);
-    await settle(() => w2List.resolve(list("test")));
-    expect(loading()).toBe(true);
-    await settle(() => w2Runs.resolve({ runs: [] }));
-    expect(loading()).toBe(false);
-  });
+  it.each([
+    ["the list answers, then the runs", listAnswers, runsAnswer],
+    ["the runs answer, then the list", runsAnswer, listAnswers],
+    ["the runs answer, then the list fails", runsAnswer, listFails],
+    ["the list answers, then the runs fail", listAnswers, runsFail],
+  ])("is gone only when both have answered: %s", async (_order, first, second) => {
+    const view = await render();
+    expect(view.loading()).toBe(false);
 
-  it("is gone when the runs answered first and the list answers last", async () => {
-    const { show, loading, settle, w2List, w2Runs } = await render();
-    await show("w2");
-    await settle(() => w2Runs.resolve({ runs: [] }));
-    expect(loading()).toBe(true);
-    await settle(() => w2List.resolve(list("test")));
-    expect(loading()).toBe(false);
-  });
-
-  it("is gone when the list fails and the runs answer", async () => {
-    const { show, loading, settle, w2List, w2Runs } = await render();
-    await show("w2");
-    await settle(() => w2Runs.resolve({ runs: [] }));
-    expect(loading()).toBe(true);
-    await settle(() => w2List.reject(new Error("no config")));
-    expect(loading()).toBe(false);
-  });
-
-  it("is gone when the runs fail and the list answers", async () => {
-    const { show, loading, settle, w2List, w2Runs } = await render();
-    await show("w2");
-    await settle(() => w2List.resolve(list("test")));
-    expect(loading()).toBe(true);
-    await settle(() => w2Runs.reject(new Error("no runs")));
-    expect(loading()).toBe(false);
+    await view.show("w2");
+    expect(view.loading()).toBe(true);
+    await view.settle(() => first(view));
+    expect(view.loading()).toBe(true);
+    await view.settle(() => second(view));
+    expect(view.loading()).toBe(false);
   });
 });
