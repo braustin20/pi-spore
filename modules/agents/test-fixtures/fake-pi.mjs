@@ -213,7 +213,7 @@ const writeWidget = (widgetKey, widgetLines) =>
     ...(widgetLines === undefined ? {} : { widgetLines }),
   });
 
-/** The snapshot pi-subagents sends: runs with steps as children (spike Q5). */
+/** The snapshot pi-subagents sends: runs with steps as children. */
 function publishHelpers() {
   const runs = [...helpers].map(([id, helper]) => ({
     id,

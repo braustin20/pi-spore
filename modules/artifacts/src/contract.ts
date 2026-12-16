@@ -1,7 +1,7 @@
 import { defineInterface } from "@pi-spore/module-api";
 import type { ArtifactInfo } from "@pi-spore/shared";
 
-/** The folder an artifact lives in: one workspace's, or one project's (ADR 0070). */
+/** The folder an artifact lives in: one workspace's, or one project's. */
 export type ArtifactOwner = { scope: "workspace"; id: string } | { scope: "project"; id: string };
 
 /** Artifacts for other modules. Paths are relative with `/` separators; a bad one throws a 400 `bad_path`. */

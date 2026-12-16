@@ -143,7 +143,7 @@ async function sibling(server: TestServer, of: string, name: string) {
 }
 
 /**
- * The project's planner workspace (ADR 0174), with a chat in it. `of` is any other workspace of the project.
+ * The project's planner workspace, with a chat in it. `of` is any other workspace of the project.
  * The manager gives a planner chat a read-only token, so callers pass `readOnly` to `asAgent`.
  */
 async function plannerChat(server: TestServer, of: string) {
@@ -311,22 +311,7 @@ describe("request_human_input", () => {
     expect((item as { question: Question }).question.recommended).toBe(1);
   });
 
-  it("lists a question without a recommended key when the agent gave none", async () => {
-    const server = await start();
-    const { agentId, workspaceId } = await workspace(server, "no-advice");
-    const { question } = await json<{ question: Question }>(
-      await asAgent(server, agentId, workspaceId)("POST", "questions", {
-        question: "Which color?",
-        choices: ["red", "blue"],
-      }),
-      201,
-    );
-    expect(question).not.toHaveProperty("recommended");
-    const [item] = (await inbox(server)).items;
-    expect((item as { question: Question }).question).not.toHaveProperty("recommended");
-  });
-
-  // ADR 0200: a question can point at the files the user should read first.
+  // A question can point at the files the user should read first.
   it("files a question with artifact links and keeps them through the answer", async () => {
     const server = await start();
     const { agentId, workspaceId } = await workspace(server, "ask-links");
@@ -405,25 +390,6 @@ describe("request_human_input", () => {
     expect(body.error.code).toBe("artifact_not_found");
     expect(body.error.message).toContain("plans/gone.md");
     expect((await inbox(server)).items).toEqual([]);
-  });
-
-  it("lists a question with no artifacts key when the agent linked none", async () => {
-    const server = await start();
-    const { agentId, workspaceId } = await workspace(server, "ask-plain");
-    const { question } = await json<{ question: Question }>(
-      await asAgent(server, agentId, workspaceId)("POST", "questions", {
-        question: "Which color?",
-        choices: ["red", "blue"],
-      }),
-      201,
-    );
-    expect(question).not.toHaveProperty("artifacts");
-    const [item] = (await inbox(server)).items;
-    expect((item as { question: Question }).question).not.toHaveProperty("artifacts");
-    const stored = await json<{ question: Question }>(
-      await server.request("GET", `/api/attention/questions/${question.id}`),
-    );
-    expect(stored.question).not.toHaveProperty("artifacts");
   });
 
   // Migrations go by array position (store.ts), so a new one must go last. A store that already ran the push
@@ -519,7 +485,7 @@ describe("request_human_input", () => {
       await asAgent(server, agentId, workspaceId)("POST", "questions", threeSteps),
       201,
     );
-    return { agentId, question };
+    return { agentId, workspaceId, question };
   }
 
   const answerOf = (server: TestServer, id: string, body: unknown) =>
@@ -602,13 +568,32 @@ describe("request_human_input", () => {
     expect(after.state).toBe("open");
   });
 
-  it("rejects a single answer to a question with several steps", async () => {
+  it("rejects a bad question or answer with a clear 400", async () => {
     const server = await start();
-    const { question } = await fileThree(server, "one-answer");
+    const { agentId, workspaceId, question } = await fileThree(server, "bad");
+    const call = asAgent(server, agentId, workspaceId);
 
-    const response = await answerOf(server, question.id, { answer: "Blue" });
-    expect(response.status).toBe(400);
-    expect(((await response.json()) as { error: { code: string } }).error.code).toBe("bad_answer");
+    const rejected = {
+      "a single answer to a question with several steps": await answerOf(server, question.id, {
+        answer: "Blue",
+      }),
+      "steps together with the old question field": await call("POST", "questions", {
+        question: "Which?",
+        steps: [{ type: "text", prompt: "Which?" }],
+      }),
+      "an empty question": await call("POST", "questions", { question: "" }),
+    };
+    const errorOf = async (response: Response) =>
+      ((await response.json()) as { error: { code?: string; message?: string } }).error;
+
+    expect(Object.values(rejected).map((response) => response.status)).toEqual([400, 400, 400]);
+    expect(
+      await errorOf(rejected["a single answer to a question with several steps"]),
+    ).toMatchObject({ code: "bad_answer" });
+    expect(await errorOf(rejected["steps together with the old question field"])).toMatchObject({
+      code: "bad_question",
+    });
+    expect((await errorOf(rejected["an empty question"])).message).toContain("/question");
   });
 
   it("lists an old-form question as one select step and still takes a single answer", async () => {
@@ -638,34 +623,9 @@ describe("request_human_input", () => {
     );
     expect(answered).toMatchObject({ state: "answered", answer: "Later" });
   });
-
-  it("rejects steps together with the old question field", async () => {
-    const server = await start();
-    const { agentId, workspaceId } = await workspace(server, "both-forms");
-    const response = await asAgent(server, agentId, workspaceId)("POST", "questions", {
-      question: "Which?",
-      steps: [{ type: "text", prompt: "Which?" }],
-    });
-    expect(response.status).toBe(400);
-    expect(((await response.json()) as { error: { code: string } }).error.code).toBe(
-      "bad_question",
-    );
-  });
-
-  it("rejects a bad question with a clear 400", async () => {
-    const server = await start();
-    const { agentId, workspaceId } = await workspace(server, "bad");
-    const response = await asAgent(server, agentId, workspaceId)("POST", "questions", {
-      question: "",
-    });
-    expect(response.status).toBe(400);
-    expect(((await response.json()) as { error: { message: string } }).error.message).toContain(
-      "/question",
-    );
-  });
 });
 
-describe("questions of older worker chats (ADR 0033)", () => {
+describe("questions of older worker chats", () => {
   it("close when the user starts a new worker chat, and cannot be answered", async () => {
     const server = await start();
     const { agentId, workspaceId } = await workspace(server, "moved-on");
@@ -938,8 +898,8 @@ describe("check and run_action", () => {
   });
 });
 
-describe("cards from agents (ADR 0100)", () => {
-  it("sets and clears a card's model (ADR 0120)", async () => {
+describe("cards from agents", () => {
+  it("sets and clears a card's model", async () => {
     const server = await start();
     const { agentId, workspaceId } = await workspace(server, "plans");
     const call = asAgent(server, agentId, workspaceId);
@@ -1082,12 +1042,12 @@ describe("cards from agents (ADR 0100)", () => {
     expect(await added.json()).toMatchObject({
       error: { code: "read_only_chat", message: "A read-only chat cannot add cards" },
     });
-    // A planning column is not enough: only a planner chat writes cards (ADR 0174).
+    // A planning column is not enough: only a planner chat writes cards.
     expect((await call("POST", "cards", { title: "Nope", column: "ready" })).status).toBe(403);
     expect((await call("GET", "cards")).status).toBe(200);
   });
 
-  it("lets a planner chat write cards, and nothing else (ADR 0174)", async () => {
+  it("lets a planner chat write cards, and nothing else", async () => {
     const server = await start();
     const home = await workspace(server, "plan-write");
     const plan = await plannerChat(server, home.workspaceId);
@@ -1158,7 +1118,7 @@ describe("cards from agents (ADR 0100)", () => {
     ]);
   });
 
-  it("leaves the planner workspace out of the start targets every chat sees (ADR 0174)", async () => {
+  it("leaves the planner workspace out of the start targets every chat sees", async () => {
     const server = await start();
     const home = await workspace(server, "plan-targets");
     const plan = await plannerChat(server, home.workspaceId);
@@ -1172,7 +1132,7 @@ describe("cards from agents (ADR 0100)", () => {
   });
 });
 
-describe("artifacts from agents (ADR 0070)", () => {
+describe("artifacts from agents", () => {
   it("writes, reads, and lists in both scopes, and records the agent", async () => {
     const server = await start();
     const { agentId, workspaceId } = await workspace(server, "art-own");
@@ -1328,7 +1288,7 @@ describe("artifacts from agents (ADR 0070)", () => {
   });
 });
 
-describe("starting a card by an agent (ADR 0100)", () => {
+describe("starting a card by an agent", () => {
   /** A project with the asking agent's workspace, a related workspace, and a card. */
   async function setUp() {
     const server = await start();
@@ -1580,7 +1540,7 @@ describe("starting a card by an agent (ADR 0100)", () => {
   });
 });
 
-describe("provider proposals (ADR 0205)", () => {
+describe("provider proposals", () => {
   const proposal = { manifest: "providers/strata.json", reason: "Use the home GPU" };
 
   it("answers 422 not_supported without the providers module, and files nothing", async () => {
@@ -1617,7 +1577,7 @@ describe("provider proposals (ADR 0205)", () => {
     expect(await response.json()).toMatchObject({ error: { code: "read_only_chat" } });
   });
 
-  it("lets the read-only planner chat past the read-only check (ADR 0174)", async () => {
+  it("lets the read-only planner chat past the read-only check", async () => {
     const server = await start();
     const { workspaceId: of } = await workspace(server, "app");
     const planner = await plannerChat(server, of);

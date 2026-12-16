@@ -66,7 +66,7 @@ const MIGRATIONS = [
   )`,
   "ALTER TABLE agents_agents ADD COLUMN waiting_since INTEGER",
   DELIVERIES_MIGRATION,
-  // ADR 0030: many chats per workspace. SQLite cannot drop the UNIQUE constraint, so the table is rebuilt. Each
+  // Many chats per workspace. SQLite cannot drop the UNIQUE constraint, so the table is rebuilt. Each
   // existing worker becomes its workspace's active worker chat.
   `CREATE TABLE agents_agents_v2 (
     id TEXT PRIMARY KEY,
@@ -86,19 +86,19 @@ const MIGRATIONS = [
   ALTER TABLE agents_agents_v2 RENAME TO agents_agents;
   CREATE UNIQUE INDEX agents_one_active_worker ON agents_agents (workspace_id)
     WHERE kind = 'worker' AND active = 1;`,
-  // ADR 0110: a closed chat leaves the chat bar. Its row and session file stay, so ids held elsewhere stay valid.
+  // A closed chat leaves the chat bar. Its row and session file stay, so ids held elsewhere stay valid.
   "ALTER TABLE agents_agents ADD COLUMN closed INTEGER NOT NULL DEFAULT 0",
-  // ADR 0120: the role of a workspace chat is `orchestrator`; `worker` is a subagent role now. `kind` keeps its values.
+  // The role of a workspace chat is `orchestrator`; `worker` is a subagent role now. `kind` keeps its values.
   "UPDATE agents_agents SET role = 'orchestrator'",
-  // ADR 0120: the model a new chat starts on, `provider/id`. NULL: the role's default.
+  // The model a new chat starts on, `provider/id`. NULL: the role's default.
   "ALTER TABLE agents_agents ADD COLUMN model TEXT",
-  // ADR 0121: retention counts a closed chat from the day it was closed.
+  // Retention counts a closed chat from the day it was closed.
   "ALTER TABLE agents_agents ADD COLUMN closed_at INTEGER",
-  // ADR 0004: a delivery's job on the runner.
+  // A delivery's job on the runner.
   DELIVERIES_JOB_MIGRATION,
-  // R8.3: a delivery that keeps its prompt's images and steer choice.
+  // A delivery that keeps its prompt's images and steer choice.
   DELIVERIES_OPTIONS_MIGRATION,
-  // ADR 0175: a thinking level picked before the first message, kept for the next new session.
+  // A thinking level picked before the first message, kept for the next new session.
   "ALTER TABLE agents_agents ADD COLUMN thinking TEXT",
 ];
 
@@ -138,9 +138,9 @@ export interface AgentsModuleOptions {
   pi?: PiCommand;
   /** Pi's agent folder, `~/.pi/agent` unless `PI_CODING_AGENT_DIR` says otherwise. */
   agentDir?: string;
-  /** pi-subagents' built-in agent files. Found in the installed package unless set; tests set it (ADR 0181). */
+  /** pi-subagents' built-in agent files. Found in the installed package unless set; tests set it. */
   builtinAgentsDir?: string;
-  /** Package sources agents do not load (ADR 0025). */
+  /** Package sources agents do not load. */
   excludeExtensions?: readonly string[];
   maxLive?: number;
   idleStopMs?: number;
@@ -151,7 +151,7 @@ export interface AgentsModuleOptions {
   resourceArgs?: ManagerOptions["resourceArgs"];
   roleDefaults?: ManagerOptions["roleDefaults"];
   baseEnv?: Readonly<Record<string, string | undefined>>;
-  /** Largest image a message may carry, and largest linked image file the chat shows, decoded (ADR 0060). */
+  /** Largest image a message may carry, and largest linked image file the chat shows, decoded. */
   maxImageBytes?: number;
   maxImagesPerMessage?: number;
   /** Image bytes kept in memory for pages; older ones are read from session files again. */
@@ -199,7 +199,7 @@ export function createAgentsModule(
       host.store.migrate("agents", MIGRATIONS);
       const keys = declareAgentSettings(host.settings);
       const resolved = await host.settings.resolve();
-      // The table has no updated_at, so chats closed before the migration count from now (ADR 0121).
+      // The table has no updated_at, so chats closed before the migration count from now.
       host.store.run(
         "UPDATE agents_agents SET closed_at = ? WHERE closed = 1 AND closed_at IS NULL",
         host.now(),
@@ -216,7 +216,7 @@ export function createAgentsModule(
       const workspaceWorkingListeners: ((workspaceId: string) => void)[] = [];
       const launchHooks: LaunchHook[] = [];
       const promptHooks: ((agent: Agent) => string | undefined)[] = [];
-      /** What each workspace works for, such as a running pipeline run (R7). In memory only, like a chat's. */
+      /** What each workspace works for, such as a running pipeline run. In memory only, like a chat's. */
       const workspaceWorking = new Map<string, string>();
       /**
        * Labels a workspace as working, then tells the pages once with the whole map, so one that missed an event
@@ -251,7 +251,7 @@ export function createAgentsModule(
         log: host.log,
         sessionsDir: host.home.sessions,
         resourceArgs,
-        // A planner or run coordinator without its own override runs on the orchestrator's model (ADR 0175, 0181).
+        // A planner or run coordinator without its own override runs on the orchestrator's model.
         roleDefaults: async (role) => {
           const own = await baseRoleDefaults(role);
           return FALLBACK_ROLES.has(role) && Object.keys(own).length === 0
@@ -262,13 +262,13 @@ export function createAgentsModule(
           const extra: Record<string, string> = {
             PI_SPORE_AGENT_ID: agent.id,
             PI_SPORE_WORKSPACE_ID: workspace.id,
-            // spore-bridge gives side chats, planner chats, and stage agents their own rules (ADR 0033, R6, ADR 0174).
+            // spore-bridge gives side chats, planner chats, and stage agents their own rules.
             PI_SPORE_CHAT_KIND: agent.role === "planner" ? "planner" : agent.kind,
-            // pi-subagents refuses helpers deeper than this (ADR 0168).
+            // pi-subagents refuses helpers deeper than this.
             PI_SUBAGENT_MAX_DEPTH: String(resolved.get(keys.maxSubagentDepth).value),
           };
           if (agent.kind === "stage") extra.PI_SPORE_STAGE_ROLE = agent.role;
-          // Unity worktrees tell unity-mcp which editor is theirs (ADR 0011).
+          // Unity worktrees tell unity-mcp which editor is theirs.
           const project = await projects.get(workspace.projectId);
           if (project.traits.some((trait) => trait.id === "unity"))
             extra.PI_SPORE_UNITY_PROJECT = workspace.path;
@@ -299,7 +299,7 @@ export function createAgentsModule(
         saveSessionFile: (agentId, file) => {
           host.store.run("UPDATE agents_agents SET session_file = ? WHERE id = ?", file, agentId);
         },
-        // ADR 0175: a pick before the first message survives the process, so the next new session starts on it.
+        // A pick before the first message survives the process, so the next new session starts on it.
         saveModel: (agentId, model) => {
           host.store.run("UPDATE agents_agents SET model = ? WHERE id = ?", model, agentId);
         },
@@ -378,7 +378,7 @@ export function createAgentsModule(
         for (const row of rows) host.jobs.wake(DELIVERY_JOB, row.id);
       });
 
-      // Parking stops agents (R2.3); archiving removes the worktree, so its agent must stop first.
+      // Parking stops agents; archiving removes the worktree, so its agent must stop first.
       workspaces.beforeLeaveActive(async (workspace) => {
         const rows = host.store.all<Row>(
           "SELECT * FROM agents_agents WHERE workspace_id = ?",
@@ -451,7 +451,7 @@ export function createAgentsModule(
         }
       };
 
-      /** A worker chat of the project's planner workspace is a read-only planner (ADR 0174). */
+      /** A worker chat of the project's planner workspace is a read-only planner. */
       const workerRole = (workspace: Workspace) => ({
         role: workspace.planner ? ("planner" as const) : ("orchestrator" as const),
         title: null,
@@ -484,7 +484,7 @@ export function createAgentsModule(
 
       /**
        * The workspace's active worker chat; the first call for a workspace creates it. `model` applies only to a
-       * chat created here: an existing chat keeps its own (ADR 0120).
+       * chat created here: an existing chat keeps its own.
        */
       const ensureWorker = (
         workspaceId: string,
@@ -593,7 +593,7 @@ export function createAgentsModule(
       };
       host.provide(AgentsKey, api);
 
-      // ADR 0121. Deliveries go first: a send already running for a forgotten chat only fails on its next read.
+      // Deliveries go first: a send already running for a forgotten chat only fails on its next read.
       const dropChat = async (row: Row) => {
         queue.cancelJobs(row.id);
         host.store.run("DELETE FROM agents_deliveries WHERE agent_id = ?", row.id);
@@ -636,7 +636,7 @@ export function createAgentsModule(
         await removeInside(host.home.sessions, join(host.home.sessions, workspace.id));
       });
 
-      // Retention deletes an archived workspace's chats, so a new row would race it (ADR 0121).
+      // Retention deletes an archived workspace's chats, so a new row would race it.
       const requireNotArchived = (workspace: Workspace) => {
         if (workspace.state === "archived") {
           throw new ApiError(
@@ -658,7 +658,7 @@ export function createAgentsModule(
       };
 
       /**
-       * Turns the workspace's active worker chat into read-only history and stops it (ADR 0030). A run in progress
+       * Turns the workspace's active worker chat into read-only history and stops it. A run in progress
        * is not cut off: the user stops or aborts it first.
        */
       const retireWorker = async (workspaceId: string): Promise<void> => {
@@ -699,7 +699,7 @@ export function createAgentsModule(
       });
 
       /**
-       * Starts a chat (ADR 0030). A worker chat replaces the active one, which stops and stays readable. A side chat
+       * Starts a chat. A worker chat replaces the active one, which stops and stays readable. A side chat
        * starts empty, or with `fork` from a copy of the active worker chat's context.
        */
       host.routes.post("/chats", async (c) => {
@@ -765,7 +765,7 @@ export function createAgentsModule(
       });
 
       /**
-       * Closes a chat for good (ADR 0110). A chat that is working is not cut off: the user aborts or stops it first.
+       * Closes a chat for good. A chat that is working is not cut off: the user aborts or stops it first.
        * Closing the active worker chat leaves the workspace without one, so the page's next "get the worker" call
        * starts a fresh chat.
        */
@@ -806,7 +806,7 @@ export function createAgentsModule(
         c.json(await withTiers(host.home.root, await agents.availableModels())),
       );
 
-      // Default models of the roles and subagent types, in Pi's own settings file (ADR 0181). Before "/:id" too.
+      // Default models of the roles and subagent types, in Pi's own settings file. Before "/:id" too.
       const roleModels = async () => ({
         roles: await listRoleModels(
           agentDir,
@@ -861,7 +861,7 @@ export function createAgentsModule(
         return c.json({ disposition });
       });
 
-      /** An image block of the chat, by the ref that replaced its data in events and snapshots (ADR 0060). */
+      /** An image block of the chat, by the ref that replaced its data in events and snapshots. */
       host.routes.get("/:id/images/:ref", async (c) => {
         const ref = c.req.param("ref");
         if (!REF.test(ref)) throw new ApiError(400, "bad_ref", "An image ref is 64 hex digits");
@@ -877,7 +877,7 @@ export function createAgentsModule(
 
       /**
        * An image file the agent linked in a message: a path absolute or relative to the workspace folder, served only
-       * from inside that folder or the workspace's artifacts folder (ADR 0060).
+       * from inside that folder or the workspace's artifacts folder.
        */
       host.routes.get("/:id/linked-image", async (c) => {
         const path = c.req.query("path");
@@ -939,7 +939,7 @@ export function createAgentsModule(
         return c.json({ ok: true });
       });
 
-      /** What a helper run did, asked of the agent's process (ADR 0034). `?child=` picks one step. */
+      /** What a helper run did, asked of the agent's process. `?child=` picks one step. */
       host.routes.get("/:id/children/:runId/transcript", async (c) =>
         c.json({
           transcript: await agents.childTranscript(

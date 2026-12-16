@@ -469,7 +469,7 @@ function PrView({
   );
 }
 
-/** The PR tab (R9): publish the branch, then the PR's state, checks, and watch. */
+/** The PR tab: publish the branch, then the PR's state, checks, and watch. */
 function PrTab({ workspace }: { workspace: Workspace }) {
   const { status, error, loading, load, act } = usePrStatus(workspace, true);
   return (
@@ -546,7 +546,7 @@ function PrPanel({ workspace, onLoaded }: { workspace: Workspace; onLoaded: () =
 
 let DeclineNote: AttentionWeb["DeclineNote"] | undefined;
 
-/** A `workspace-pr` approval on Home: the PR a chat wants to open. Approve may change the title and body, and opt in to merging (ADR 0164). */
+/** A `workspace-pr` approval on Home: the PR a chat wants to open. Approve may change the title and body, and opt in to merging. */
 function WorkspacePrView({ approval, busy, approve, decline }: ApprovalViewProps) {
   const subject = parse(WorkspacePrSubject, approval.subject, "workspace-pr approval");
   const [title, setTitle] = useState(subject.title);

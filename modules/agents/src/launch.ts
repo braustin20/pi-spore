@@ -16,7 +16,7 @@ export const SPORE_EXTENSIONS: readonly string[] = [
 ];
 
 /**
- * pi-spore's own Pi skills, loaded into every agent (ADR 0193). Each entry is a folder with a `SKILL.md`. Like
+ * pi-spore's own Pi skills, loaded into every agent. Each entry is a folder with a `SKILL.md`. Like
  * `SPORE_EXTENSIONS`, the path works from `src/` and from `dist/`, which sit at the same depth.
  */
 export const SPORE_SKILLS: readonly string[] = [
@@ -24,7 +24,7 @@ export const SPORE_SKILLS: readonly string[] = [
 ];
 
 /**
- * The tools of a side chat (ADR 0033). `--tools` is an allowlist: Pi never registers a built-in or extension tool
+ * The tools of a side chat. `--tools` is an allowlist: Pi never registers a built-in or extension tool
  * that it does not name, so no extension can turn `edit`, `write`, `bash`, `codemode`, or a subagent tool back on, and
  * a forked session's recorded loadout cannot either. Pi keeps MCP tools (`mcp__*`) registered past an allowlist that
  * names none, and MCP servers can write, so `--exclude-tools` removes them. `request_human_input` (spore-bridge) only
@@ -39,10 +39,9 @@ export const SIDE_CHAT_TOOLS: readonly string[] = [
 ];
 
 /**
- * The tools of a planner chat (ADR 0174): the side chat's tools, plus the kanban tools to write the plan as cards,
- * the web tools to research it, `start_helper` (ADR 0194) for read-only scouts and researchers, and the Hermes ask
- * tools (ADR 0202 decision 9), which hand work to a remote agent and edit nothing here, and `propose_provider`
- * (ADR 0205), which only files an approval on Home. Built like
+ * The tools of a planner chat: the side chat's tools, plus the kanban tools to write the plan as cards, the web
+ * tools to research it, `start_helper` for read-only scouts and researchers, the Hermes ask tools, which hand work to
+ * a remote agent and edit nothing here, and `propose_provider`, which only files an approval on Home. Built like
  * `SIDE_CHAT_TOOLS`, so nothing that edits files or runs commands loads. Not `subagent`: that could start a worker.
  */
 export const PLANNER_CHAT_TOOLS: readonly string[] = [
@@ -53,9 +52,9 @@ export const PLANNER_CHAT_TOOLS: readonly string[] = [
 ];
 
 /**
- * The tools of a read-only pipeline stage agent (R6): the side chat's read tools, plus spore-bridge's `report`, the
+ * The tools of a read-only pipeline stage agent: the side chat's read tools, plus spore-bridge's `report`, the
  * one tool that ends its turn, and the two ask tools, which spore-bridge registers only where they belong:
- * `ask_coordinator` inside a run lane and `ask_orchestrator` outside one (ADR 0179). `request_human_input` is left
+ * `ask_coordinator` inside a run lane and `ask_orchestrator` outside one. `request_human_input` is left
  * out, so a stage question goes through the path the pipeline waits for.
  */
 export const STAGE_REVIEWER_TOOLS: readonly string[] = [
@@ -66,14 +65,14 @@ export const STAGE_REVIEWER_TOOLS: readonly string[] = [
 ];
 
 /**
- * The tools of a pipeline stage worker (R6, ADR 0179): Pi's normal tools, less `contact_supervisor`. That tool comes
+ * The tools of a pipeline stage worker: Pi's normal tools, less `contact_supervisor`. That tool comes
  * from pi-subagents and works only in a child pi-subagents started; a stage agent is a top-level Pi process, so the
  * call only fails, and the agent then guesses. It asks with `ask_orchestrator` instead.
  */
 export const STAGE_WORKER_TOOLS: readonly string[] = ["--exclude-tools", "contact_supervisor"];
 
 /**
- * The tools of a workspace chat (ADR 0120, ADR 0189): Pi's normal tools, less pi-subagents' loader
+ * The tools of a workspace chat: Pi's normal tools, less pi-subagents' loader
  * `subagents_enable`, so `subagent` is active from the first request. On a bridge model that fixes the tool list for
  * a whole prompt, the loader turns `subagent` on only at the next user prompt, and a Home answer is not one
  * (pi-subagents docs, configuration.md, "Tool activation lifecycle"). Excluding a tool that is not registered, as
@@ -92,7 +91,7 @@ function notLoaded(loaded: readonly string[], extras: readonly string[]): string
 }
 
 /**
- * The launch arguments that load the user's Pi setup minus excluded packages (ADR 0025): `--no-extensions`,
+ * The launch arguments that load the user's Pi setup minus excluded packages: `--no-extensions`,
  * `--no-skills`, and `--no-prompt-templates`, then one explicit flag per remaining resource. Pi's own package
  * manager resolves the list from the user's and the project's settings without loading any extension code. Packages
  * that are configured but not installed are skipped, never installed. `extraExtensions` (pi-spore's own) come after
@@ -165,7 +164,7 @@ export async function readPiSettings(agentDir: string): Promise<unknown | undefi
 }
 
 /**
- * The model and thinking level of a role from the user's pi-subagents settings (ADR 0013):
+ * The model and thinking level of a role from the user's pi-subagents settings:
  * `subagents.agentOverrides.<role>.model` as `provider/id`, and `.thinking`. Missing settings mean Pi's own defaults.
  */
 export async function readRoleDefaults(agentDir: string, role: string): Promise<RoleDefaults> {
@@ -188,8 +187,8 @@ export async function readRoleDefaults(agentDir: string, role: string): Promise<
 }
 
 /**
- * The role's defaults with a chat's own model (`provider/id`, from the card or picker that made the chat, ADR 0120)
- * and thinking level (a level the user picked before its first message, ADR 0175) in place of the role's. Null means
+ * The role's defaults with a chat's own model (`provider/id`, from the card or picker that made the chat)
+ * and thinking level (a level the user picked before its first message) in place of the role's. Null means
  * the role's. Both were validated when they were set.
  */
 export function withModel(
@@ -214,7 +213,7 @@ export function modelArgs(defaults: RoleDefaults): string[] {
   ];
 }
 
-/** The environment for an agent: the server's, without the host terminal's Orca and herdr identity (spike Q1). */
+/** The environment for an agent: the server's, without the host terminal's Orca and herdr identity. */
 export function agentEnv(
   base: Readonly<Record<string, string | undefined>>,
   extra: Readonly<Record<string, string>>,
@@ -227,8 +226,8 @@ export function agentEnv(
 }
 
 /**
- * The folder of the installed pi-subagents package, found the way `resolveResourceArgs` finds the user's packages
- * (ADR 0181). Undefined when the package is not installed.
+ * The folder of the installed pi-subagents package, found the way `resolveResourceArgs` finds the user's packages.
+ * Undefined when the package is not installed.
  */
 export async function findSubagentsRoot(agentDir: string): Promise<string | undefined> {
   const manager = new DefaultPackageManager({

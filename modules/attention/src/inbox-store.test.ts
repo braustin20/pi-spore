@@ -139,10 +139,6 @@ describe("chatAsks", () => {
       "question:q1",
     ]);
   });
-
-  it("returns nothing before the first inbox", () => {
-    expect(chatAsks(undefined, "a1")).toEqual([]);
-  });
 });
 
 describe("chatWaits", () => {

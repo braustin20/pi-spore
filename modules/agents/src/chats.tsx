@@ -138,7 +138,7 @@ const NEW_CHATS = [
   },
 ] as const;
 
-/** A planner workspace has no side chats: it only starts a fresh planner chat (ADR 0174). */
+/** A planner workspace has no side chats: it only starts a fresh planner chat. */
 const PLANNER_NEW_CHATS = [
   {
     label: "New chat",
@@ -153,7 +153,7 @@ const PLANNER_NEW_CHATS = [
 export const newChats = (planner: boolean) => (planner ? PLANNER_NEW_CHATS : NEW_CHATS);
 
 /**
- * The workspace's chats as a row of links (ADR 0030): the active worker chat, then side chats, then older worker
+ * The workspace's chats as a row of links: the active worker chat, then side chats, then older worker
  * chats, in the server's order. A "+" menu starts a fresh worker chat or a side chat, empty or with the worker's
  * context.
  */
@@ -163,11 +163,11 @@ export type ChatBarProps = {
   selected: Agent;
   /** False while the workspace is parked or archived. */
   canStart: boolean;
-  /** The workspace is its project's planner workspace (ADR 0174). */
+  /** The workspace is its project's planner workspace. */
   planner: boolean;
   onNew: (kind: "worker" | "side", fork: boolean) => void;
   onRename: (title: string) => Promise<void>;
-  /** Closes a chat for good (ADR 0110). */
+  /** Closes a chat for good. */
   onClose: (chat: Agent) => void;
 };
 

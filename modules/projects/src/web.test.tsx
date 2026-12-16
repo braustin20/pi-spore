@@ -455,7 +455,7 @@ describe("the global settings panel", () => {
   it("stacks the row into a block below md", async () => {
     const { get } = start([entry("retention.days", 5, "global")]);
     const root = await render("/settings", {}, get, vi.fn());
-    // Below 768 px the row is a stacked block, so every cell takes the full width (ADR 0159).
+    // Below 768 px the row is a stacked block, so every cell takes the full width.
     const tokens = (element: Element) => (element.getAttribute("class") ?? "").split(" ");
     const row = rowOf(root, "retention.days");
     expect(tokens(row)).toContain("max-md:flex");

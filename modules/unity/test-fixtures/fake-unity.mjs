@@ -4,12 +4,12 @@
 //   status --json   prints the JSON envelope of CLI 1.0.0-beta.11 (exit 6 when no editor is found)
 //   open <path>     adds an instance and creates <path>/Temp/UnityLockfile, like a starting editor
 //   close <path>    removes the instance and the lock file. With pipelineMissing, only --force closes, as in the
-//                   real CLI for a project without the Pipeline package (spike Q17): plain close exits 6 with the JSON error.
+//                   real CLI for a project without the Pipeline package: plain close exits 6 with the JSON error.
 //   test <path> --mode M --output F   fails when an editor has <path> open, as Unity does for a locked project.
 //                   Otherwise writes an NUnit report to F; with testFails it has one failed test and exits 1.
 //                   With missingScripts it also writes <path>/Logs/Editor.log holding that many missing-script
 //                   lines plus a line that looks like a command line with an access token, and exits 2, as the real
-//                   Unity did with a stale copied Library (ADR 0177).
+//                   Unity did with a stale copied Library.
 // Every call is appended to `calls`, so tests can check that close never ran without a yes.
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -28,7 +28,7 @@ const target = rest.find((arg) => !arg.startsWith("--"));
 
 const flag = (name) => rest[rest.indexOf(name) + 1];
 
-// One line per script Unity could not bind, the exact text of a stale Library copy (ADR 0177).
+// One line per script Unity could not bind, the exact text of a stale Library copy.
 const MISSING_SCRIPT_LINE = "The referenced script (Unknown) on this Behaviour is missing!";
 
 if (command === "status") {
@@ -69,7 +69,7 @@ if (command === "status") {
   }
   if (state.pipelineMissing && !rest.includes("--force")) {
     save();
-    // The shape of `unity close --json` in CLI 1.0.0-beta.11 (spike Q17).
+    // The shape of `unity close --json` in CLI 1.0.0-beta.11.
     console.log(
       JSON.stringify({
         success: false,

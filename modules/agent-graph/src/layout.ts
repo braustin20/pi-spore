@@ -12,7 +12,7 @@ import { type Edge, type Node, type NodeHandle, Position } from "@xyflow/react";
 import type { HelperLife } from "./helpers.js";
 
 /**
- * How a pod looks: working, idle (done or an idle agent), not started, failed (ADR 0176, the approved mockup), or
+ * How a pod looks: working, idle (done or an idle agent), not started, failed, or
  * waiting for the user's answer.
  */
 export type PodState = "work" | "idle" | "none" | "fail" | "wait";
@@ -115,7 +115,7 @@ export const rootHandles = (root: { x: number; y: number; r: number }) => [
   handle("root", "source", root.x, root.y + root.r),
 ];
 
-/** A group's steps in rounds: a step with `beside` joins the round before it (ADR 0178). */
+/** A group's steps in rounds: a step with `beside` joins the round before it. */
 function toRounds(steps: readonly GraphStep[]): GraphStep[][] {
   const rounds: GraphStep[][] = [];
   for (const step of steps) {

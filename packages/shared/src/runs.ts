@@ -3,7 +3,7 @@ import { ModelRef } from "./agents.js";
 import { Cuts } from "./pipelines.js";
 import { SettingsOverrideValues } from "./projects.js";
 
-/** Where a lane is (R7.1, ADR 0007). `approval`: its model waits for the user. `waiting`: its wave has not come. */
+/** Where a lane is. `approval`: its model waits for the user. `waiting`: its wave has not come. */
 export const LaneState = Type.Union([
   Type.Literal("approval"),
   Type.Literal("waiting"),
@@ -18,7 +18,7 @@ export const LaneState = Type.Union([
 ]);
 export type LaneState = Static<typeof LaneState>;
 
-/** Where a run is. `cancelled`: the user stopped it (ADR 0150). `finished`: its PR opened. */
+/** Where a run is. `cancelled`: the user stopped it. `finished`: its PR opened. */
 export const RunState = Type.Union([
   Type.Literal("running"),
   Type.Literal("cancelled"),
@@ -34,7 +34,7 @@ export const Lane = Type.Object({
   dependsOn: Type.Array(Type.String()),
   /** The artifact path of the brief, in the run workspace. */
   brief: Type.String(),
-  /** The card this lane does, from kanban (ADR 0180). */
+  /** The card this lane does, from kanban. */
   cardId: Type.Optional(Type.String()),
   pipeline: Type.String(),
   model: Type.Optional(ModelRef),
@@ -48,13 +48,13 @@ export const Lane = Type.Object({
   blocked: Type.Optional(Type.String()),
   /** The merge job's current step while the lane is `merging`: `merging`, `gate <action>`, `committing`, `pushing`. */
   mergeStep: Type.Optional(Type.String()),
-  /** The lane fixes an observed bug: its runs' regression tests need a fail-first proof (ADR 0206). Absent when not. */
+  /** The lane fixes an observed bug: its runs' regression tests need a fail-first proof. Absent when not. */
   bugFix: Type.Optional(Type.Literal(true)),
   createdAt: Type.Integer(),
 });
 export type Lane = Static<typeof Lane>;
 
-/** A question a lane agent asked its coordinator (R7.5, ADR 0008). */
+/** A question a lane agent asked its coordinator. */
 export const RunQuestion = Type.Object({
   id: Type.String(),
   runId: Type.String(),
@@ -108,7 +108,6 @@ export type LaneStatus = Static<typeof LaneStatus>;
 /** A run and its lanes, for the coordinator and lane agents (`GET /api/bridge/run-status/:id`). */
 export const RunStatus = Type.Object({
   runId: Type.String(),
-  /** The name of the run workspace. */
   name: Type.String(),
   state: RunState,
   lanes: Type.Array(LaneStatus),
@@ -133,7 +132,7 @@ export const CreateRunRequest = Type.Object(
     base: Type.Optional(Type.String({ minLength: 1 })),
     /** Default: `check` and `test`. */
     gates: Type.Optional(Type.Array(Type.String({ minLength: 1 }), { minItems: 1 })),
-    /** The settings override of the run workspace and every lane workspace (R17.2). */
+    /** The settings override of the run workspace and every lane workspace. */
     settings: Type.Optional(SettingsOverrideValues),
   },
   { additionalProperties: false },
@@ -145,7 +144,7 @@ export const StartLaneRequest = Type.Object(
     name: Type.String({ minLength: 1, maxLength: 120 }),
     /** The artifact path of the brief, in the run workspace. */
     brief: Type.String({ minLength: 1 }),
-    /** The id of the card this lane does; pi-spore moves it with the run (ADR 0180). */
+    /** The id of the card this lane does; pi-spore moves it with the run. */
     cardId: Type.Optional(Type.String({ minLength: 1 })),
     wave: Type.Integer({ minimum: 1 }),
     /** Lane ids of the same run. */
@@ -154,7 +153,7 @@ export const StartLaneRequest = Type.Object(
     pipeline: Type.Optional(Type.String({ minLength: 1 })),
     model: Type.Optional(ModelRef),
     /**
-     * The lane fixes an observed bug, so its regression tests need a fail-first proof (ADR 0206).
+     * The lane fixes an observed bug, so its regression tests need a fail-first proof.
      * Default: true when the lane's card has the `bug` label, else false.
      */
     bugFix: Type.Optional(Type.Boolean()),
@@ -186,7 +185,7 @@ export const MergeLaneRequest = Type.Object(
 export type MergeLaneRequest = Static<typeof MergeLaneRequest>;
 
 /**
- * Drops a lane that will not merge (ADR 0183). `reason` says why, so the run PR approval can show the user the
+ * Drops a lane that will not merge. `reason` says why, so the run PR approval can show the user the
  * dropped work before its PR opens.
  */
 export const DeclineLaneRequest = Type.Object(
@@ -198,7 +197,7 @@ export const DeclineLaneRequest = Type.Object(
 );
 export type DeclineLaneRequest = Static<typeof DeclineLaneRequest>;
 
-/** The user's decline on the Runs page, where the lane id is in the route (ADR 0183). */
+/** The user's decline on the Runs page, where the lane id is in the route. */
 export const DeclineLaneBody = Type.Object(
   { reason: Type.String({ minLength: 1, maxLength: 2_000 }) },
   { additionalProperties: false },
@@ -229,7 +228,7 @@ export const OpenRunPrRequest = Type.Object(
 );
 export type OpenRunPrRequest = Static<typeof OpenRunPrRequest>;
 
-/** What a `run-pr` approval holds (ADR 0100). The user may edit `title` and `body` on approve, not the rest. */
+/** What a `run-pr` approval holds. The user may edit `title` and `body` on approve, not the rest. */
 export const RunPrSubject = Type.Object(
   {
     runId: Type.String(),

@@ -26,7 +26,7 @@ export interface PageState {
   contextUsage?: ContextUsage;
   dialogs: AgentDialog[];
   chat: ChatState;
-  /** Background pi-subagents helpers of the worker (ADR 0034). */
+  /** Background pi-subagents helpers of the worker. */
   children: ChildRun[];
   /** The latest extension notices, newest last. */
   notices: Notice[];
@@ -145,7 +145,7 @@ export function activity(state: PageState): string | undefined {
   return "Thinking";
 }
 
-/** The physical model of the newest answer (ADR 0009). */
+/** The physical model of the newest answer. */
 export function routedModel(state: PageState): { provider: string; id: string } | undefined {
   return sharedRoutedModel(state.chat);
 }

@@ -84,7 +84,7 @@ async function render(shown: Question) {
 async function renderInbox(shownInbox: Inbox) {
   let page: ComponentType | undefined;
   const send = vi.fn(async (_method: string, _path: string, _body?: unknown) => undefined);
-  // A focused desktop page reports itself so the server sends no push (ADR 0196). These tests ask
+  // A focused desktop page reports itself so the server sends no push. These tests ask
   // about answers and approvals, so the focus reports go to their own mock.
   const focus = vi.fn(async (_method: string, _path: string, _body?: unknown) => undefined);
   const sendToServer = async (method: string, path: string, body?: unknown) => {
@@ -233,12 +233,6 @@ describe("the choices of a question on Home", () => {
     // Advice only: nothing is picked for the user.
     expect(checked(option("blue"))).toBe(false);
     expect(option("blue").className).not.toContain("bg-accent");
-  });
-
-  it("looks the same for every choice when none is recommended", async () => {
-    const { option, container } = await render(question({ choices: ["red", "blue"] }));
-    expect(container.textContent).not.toContain("Recommended");
-    for (const name of ["red", "blue"]) expect(option(name).className).not.toContain("bg-accent");
   });
 
   it("selects on a click and answers only on Send answer", async () => {

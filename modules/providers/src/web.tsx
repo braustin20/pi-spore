@@ -5,8 +5,7 @@ import { approvalViews } from "./approval-views.js";
 import { ProvidersSection } from "./settings-section.js";
 
 /**
- * Home shows the two provider approvals, and Settings lists every apply with its rollback (ADR 0205, decisions 6
- * to 8).
+ * Home shows the two provider approvals, and Settings lists every apply with its rollback.
  */
 export const providersWeb: WebModule = {
   id: "providers",

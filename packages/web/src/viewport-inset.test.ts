@@ -120,20 +120,12 @@ describe("followVisualViewport", () => {
     expect(prop("--app-top")).toBe("50px");
   });
 
-  it("re-runs update when the viewport resizes", () => {
+  it.each(["resize", "scroll"])("re-runs update when the viewport fires %s", (type) => {
     follow();
     viewport.height = 400;
     viewport.offsetTop = 120;
-    viewport.dispatchEvent(new Event("resize"));
+    viewport.dispatchEvent(new Event(type));
     expect(prop("--app-height")).toBe("400px");
-    expect(prop("--app-top")).toBe("120px");
-  });
-
-  it("re-runs update when the viewport scrolls", () => {
-    follow();
-    viewport.height = 400;
-    viewport.offsetTop = 120;
-    viewport.dispatchEvent(new Event("scroll"));
     expect(prop("--app-top")).toBe("120px");
   });
 
@@ -285,7 +277,7 @@ describe("followVisualViewport", () => {
     expect(cancel).toHaveBeenLastCalledWith(frames.length);
   });
 
-  describe("heal (ADR 0192)", () => {
+  describe("heal", () => {
     beforeEach(() => {
       setClientHeight(812);
       viewport.height = 812;

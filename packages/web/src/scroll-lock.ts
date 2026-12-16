@@ -16,7 +16,7 @@ function canScroll(el: Element, axis: "x" | "y", delta: number, win: Window): bo
 
 /**
  * Stops a one-finger drag from reaching the document unless an inner scroller can use it. iOS gives such a
- * drag to the document, which bounces and moves the fixed app with it (ADR 0159). Returns the cleanup.
+ * drag to the document, which bounces and moves the fixed app with it. Returns the cleanup.
  */
 export function lockDocumentScroll(doc: Document): () => void {
   const win = doc.defaultView;

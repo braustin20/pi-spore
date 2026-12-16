@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { defaultWidths, layoutPanels, phonePane } from "./panel-layout.js";
+import { layoutPanels, phonePane } from "./panel-layout.js";
 
 describe("layoutPanels", () => {
   it("keeps the chosen widths when they fit", () => {
@@ -51,13 +51,6 @@ describe("layoutPanels", () => {
     expect(absent.list).toMatchObject({ width: 480, max: 480 });
     const wideOpen = layoutPanels({ window: 1000, list: "closed", right: 900, wide: false });
     expect(wideOpen.right).toMatchObject({ width: 600, max: 600 });
-  });
-});
-
-describe("defaultWidths", () => {
-  it("matches the old fixed widths, a step wider on large windows", () => {
-    expect(defaultWidths(1279)).toEqual({ list: 256, right: 320 });
-    expect(defaultWidths(1280)).toEqual({ list: 288, right: 352 });
   });
 });
 

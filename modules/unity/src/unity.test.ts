@@ -62,7 +62,7 @@ interface FakeState {
   testFails?: boolean;
   noReport?: boolean;
   testHangs?: boolean;
-  /** Write an Editor log with this many missing-script lines, as a stale Library copy does (ADR 0177), and exit 2. */
+  /** Write an Editor log with this many missing-script lines, as a stale Library copy does, and exit 2. */
   missingScripts?: number;
 }
 const readState = (): FakeState => JSON.parse(readFileSync(stateFile, "utf8"));
@@ -447,7 +447,7 @@ describe("Open in Unity", () => {
   });
 });
 
-describe("close without the Pipeline package (Q17)", () => {
+describe("close without the Pipeline package", () => {
   it("falls back to --force when plain close says the package is missing", async () => {
     const { a, projectId } = await setup();
     await json(await open(a));
@@ -481,7 +481,7 @@ describe("close without the Pipeline package (Q17)", () => {
   });
 });
 
-describe("Unity test gates (R10.6)", () => {
+describe("Unity test gates", () => {
   const startGate = async (workspace: Workspace, action = "unity-test-editmode") => {
     const { run } = (await json(
       await server.request("POST", `/api/actions/workspaces/${workspace.id}/runs`, { action }),
@@ -609,7 +609,7 @@ describe("Unity test gates (R10.6)", () => {
     expect(run.error ?? "").not.toContain("stale");
   });
 
-  // ADR 0177: a worktree made before the fix, or one copied from a source with a stale Bee, is repaired by hand
+  // A worktree made before the fix, or one copied from a source with a stale Bee, is repaired by hand
   // after the gate names it. The repair deletes only Library/Bee, never the main checkout's Library.
   it("deletes Library/Bee in a worktree and keeps the import cache", async () => {
     const { repo, a } = await setup();
@@ -678,7 +678,7 @@ describe("Unity test gates (R10.6)", () => {
 
   it("ignores an editor log this run did not write", async () => {
     const { a } = await setup();
-    // An old log from a broken run sits there; this run is clean, so the gate passes (ADR 0177).
+    // An old log from a broken run sits there; this run is clean, so the gate passes.
     mkdirSync(join(a.path, "Logs"), { recursive: true });
     writeFileSync(
       join(a.path, "Logs", "Editor.log"),

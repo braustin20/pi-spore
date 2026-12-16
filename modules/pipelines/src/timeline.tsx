@@ -28,7 +28,7 @@ type StepState =
 const STEP_ICONS: Record<StepState, ReactNode> = {
   done: <Check aria-hidden="true" className="size-3.5 text-ok" />,
   running: <Spinner />,
-  // Muted: the user paused the run on purpose (ADR 0187).
+  // Muted: the user paused the run on purpose.
   paused: <Pause aria-hidden="true" className="size-3.5 text-muted" />,
   blocked: <TriangleAlert aria-hidden="true" className="size-3.5 text-warn" />,
   waiting: <Hourglass aria-hidden="true" className="size-3.5 text-warn" />,
@@ -39,7 +39,7 @@ const STEP_ICONS: Record<StepState, ReactNode> = {
   "not started": <Circle aria-hidden="true" className="size-3.5 text-muted" />,
 };
 
-/** The position of the group that holds a stage (ADR 0178): members of one group share it. */
+/** The position of the group that holds a stage: members of one group share it. */
 const groupAt = (groups: number[][], index: number) =>
   groups.findIndex((group) => group.includes(index));
 
@@ -65,7 +65,7 @@ function stepState(run: PipelineRun, index: number): StepState {
   const groups = stageGroups(run.stages);
   const current = groupAt(groups, run.stageIndex);
   const own = groupAt(groups, index);
-  // During a fix the worker runs, and the reviewers of the current group wait for it (R6, ADR 0158).
+  // During a fix the worker runs, and the reviewers of the current group wait for it.
   const fix = runningFix(run);
   if (fix && index === stageOf(run, fix)) return run.paused ? "paused" : "running";
   if (fix && own === current) return "waiting for the fix";
@@ -109,8 +109,7 @@ function stepCount(run: PipelineRun, index: number): string | undefined {
   return rounds >= 2 ? `${rounds} rounds` : undefined;
 }
 
-/** One step per group, with arrows between them. A parallel group's members sit side by side in one box
- * (ADR 0178 rule 27). */
+/** One step per group, with arrows between them. A parallel group's members sit side by side in one box. */
 export function StepBar({
   run,
   onStep,
@@ -165,7 +164,7 @@ type Entry =
 
 /** All turns by time, with a Gates entry where each started gate stage comes in the run. */
 function entriesOf(run: PipelineRun): Entry[] {
-  // A gate member starts with its group, and `run.stageIndex` is the group's first stage (ADR 0178 rule 22).
+  // A gate member starts with its group, and `run.stageIndex` is the group's first stage.
   const groups = stageGroups(run.stages);
   const started = (index: number) =>
     run.state === "passed" || groupAt(groups, index) <= groupAt(groups, run.stageIndex);

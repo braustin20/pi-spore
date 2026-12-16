@@ -12,7 +12,7 @@ export interface Token {
 }
 
 /**
- * Highlight.js scopes to role-token colors (docs/design.md), so code follows the theme menu. Every token here passes
+ * Highlight.js scopes to role-token colors, so code follows the theme menu. Every token here passes
  * the theme contrast test as text.
  */
 const COLORS: Record<string, string> = {

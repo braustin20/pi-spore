@@ -1,5 +1,5 @@
 /**
- * Kanban tools (ADR 0100): agents list, read, add, change, and ask to start cards of their own project. The server
+ * Kanban tools: agents list, read, add, change, and ask to start cards of their own project. The server
  * limits every call to that project; a start only files an approval for the user on Home.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -175,7 +175,7 @@ export function registerCardTools(pi: ExtensionAPI, client: BridgeClient, env: B
     },
   });
 
-  // ADR 0154: a run's coordinator lists and adds cards; the user changes and starts them.
+  // A run's coordinator lists and adds cards; the user changes and starts them.
   if (env.runRole === "coordinator") return;
 
   pi.registerTool({

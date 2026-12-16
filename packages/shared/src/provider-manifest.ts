@@ -4,11 +4,11 @@ import { parse, ValidationError } from "./validate.js";
 const Slug = Type.String({ pattern: "^[a-z0-9][a-z0-9-]{0,62}$" });
 const UtcIso = Type.String({ pattern: "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z$" });
 
-/** No user info, query, or fragment, so a URL can never carry a credential (ADR 0204, decision 1). */
+/** No user info, query, or fragment, so a URL can never carry a credential. */
 const HttpUrl = Type.String({ pattern: "^https?://[^/@?#\\s]+(/[^?#\\s]*)?$" });
 
 /**
- * A ready inference service, handed from the server side to the desktop (ADR 0204). It holds no secret: it travels
+ * A ready inference service, handed from the server side to the desktop. It holds no secret: it travels
  * through artifacts, chats, and approvals. `secretRef` only names a key file in pi-spore's providers folder, so a
  * manifest cannot make the desktop send some other key to a foreign host.
  */
@@ -18,7 +18,7 @@ export const ProviderManifest = Type.Object(
     id: Slug,
     createdAt: UtcIso,
     createdBy: Slug,
-    /** Rollback restores this manifest; without it, rollback removes the provider (decision 2). */
+    /** Rollback restores this manifest; without it, rollback removes the provider. */
     supersedes: Type.Optional(Slug),
     endpoint: HttpUrl,
     api: Type.Union([Type.Literal("openai-completions"), Type.Literal("openai-responses")]),
@@ -126,7 +126,7 @@ function checkStrings(value: unknown, path: string, depth = 0): void {
   }
 }
 
-/** Checks a provider manifest (ADR 0204). The version comes first, then the secret check, then the schema. */
+/** Checks a provider manifest. The version comes first, then the secret check, then the schema. */
 export function parseProviderManifest(value: unknown): ProviderManifest {
   if (typeof value === "object" && value !== null && "manifestVersion" in value) {
     const version = (value as { manifestVersion: unknown }).manifestVersion;

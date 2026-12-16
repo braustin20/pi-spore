@@ -4,7 +4,7 @@ import { ModelRef, StageRole } from "./agents.js";
 /** The line that starts the log tail in a failed gate's message; the web splits the message here. */
 export const GATE_LOG_HEADING = "Log (last 4 KB):";
 
-/** Ids and stage names of a pipeline file (R6.2). */
+/** Ids and stage names of a pipeline file. */
 export const PIPELINE_ID_PATTERN = "^[a-z0-9][a-z0-9_-]{0,63}$";
 const PipelineName = Type.String({ pattern: PIPELINE_ID_PATTERN });
 
@@ -20,7 +20,7 @@ export const PipelineStage = Type.Object(
     /** The worker stage makes no new agent: it gives the brief to the worker of the run named by `previousRunId`. */
     worker: Type.Optional(Type.Literal("reuse")),
     model: Type.Optional(ModelRef),
-    /** Only `route` is built: the model `spore/auto` (R4.9). */
+    /** Only `route` is built: the model `spore/auto`. */
     tier: Type.Optional(Type.String()),
     rounds: Type.Optional(Type.Integer({ minimum: 1 })),
     fix_passes: Type.Optional(Type.Union([Type.Literal(0), Type.Literal(1)])),
@@ -28,7 +28,7 @@ export const PipelineStage = Type.Object(
     min_strength_over: Type.Optional(PipelineName),
     gates: Type.Optional(Type.Array(Type.String({ minLength: 1 }), { minItems: 1 })),
     fail_first: Type.Optional(Type.Literal("artifact")),
-    /** The stage joins the parallel group of the stage before it (ADR 0178). */
+    /** The stage joins the parallel group of the stage before it. */
     with_previous: Type.Optional(Type.Boolean()),
     /** Reviewer stages only: an approved review's findings get a polish turn. A missing key means `true`. */
     polish: Type.Optional(Type.Boolean()),
@@ -37,7 +37,7 @@ export const PipelineStage = Type.Object(
 );
 export type PipelineStage = Static<typeof PipelineStage>;
 
-/** The parallel groups of a pipeline's stages (ADR 0178): each group lists its stage indexes in order. A stage
+/** The parallel groups of a pipeline's stages: each group lists its stage indexes in order. A stage
  * without `with_previous = true` starts a new group. */
 export function stageGroups(stages: readonly PipelineStage[]): number[][] {
   const groups: number[][] = [];
@@ -129,7 +129,7 @@ const Finding = Type.Object(
 /**
  * A test the worker added. A regression test reproduces the observed bug of a bug-fix run and needs `proof`: the
  * workspace artifact path of a run that shows it failing, before the fix or with the fix reverted on purpose. Any
- * other test may carry a proof but needs none (ADR 0206).
+ * other test may carry a proof but needs none.
  */
 export const TestProof = Type.Object(
   {
@@ -192,7 +192,7 @@ export const PipelineTurnKind = Type.Union([
 ]);
 export type PipelineTurnKind = Static<typeof PipelineTurnKind>;
 
-/** What a stage agent sends through `ask_orchestrator` (ADR 0179). */
+/** What a stage agent sends through `ask_orchestrator`. */
 export const AskStageRequest = Type.Object(
   { question: Type.String({ minLength: 1, maxLength: 4_000 }) },
   { additionalProperties: false },
@@ -237,7 +237,7 @@ export const PipelineTurn = Type.Object({
   role: StageRole,
   agentId: Type.String(),
   report: Type.Optional(StageReport),
-  /** The router's newest decision for a worker turn's agent (R4.7). Absent for a stage on a fixed model. */
+  /** The router's newest decision for a worker turn's agent. Absent for a stage on a fixed model. */
   routing: Type.Optional(
     Type.Object({
       route: Type.Union([
@@ -276,7 +276,7 @@ export const PipelineTurn = Type.Object({
       askedTitle: Type.String(),
     }),
   ),
-  /** A fix turn's member stages whose findings it holds (ADR 0178). Absent on fix turns from before parallel groups. */
+  /** A fix turn's member stages whose findings it holds. Absent on fix turns from before parallel groups. */
   fixFor: Type.Optional(Type.Array(Type.String())),
 });
 export type PipelineTurn = Static<typeof PipelineTurn>;
@@ -290,7 +290,7 @@ export const PipelineRunState = Type.Union([
 ]);
 export type PipelineRunState = Static<typeof PipelineRunState>;
 
-/** One gate round of one gate member (ADR 0178): `running` from when its round opens until its gates end. */
+/** One gate round of one gate member: `running` from when its round opens until its gates end. */
 export const PipelineGateRun = Type.Object({
   stage: Type.String(),
   round: Type.Integer(),
@@ -319,9 +319,9 @@ export const PipelineRun = Type.Object({
   message: Type.Optional(Type.String()),
   /** Why a running run does not move: the error of its stage job, which waits for a fix and a retry. */
   blocked: Type.Optional(Type.String()),
-  /** The user paused the run (ADR 0187). Set only on a `running` run. */
+  /** The user paused the run. Set only on a `running` run. */
   paused: Type.Optional(Type.Literal(true)),
-  /** The run fixes an observed bug, so its regression tests need fail-first proofs (ADR 0206). Set only when true. */
+  /** The run fixes an observed bug, so its regression tests need fail-first proofs. Set only when true. */
   bugFix: Type.Optional(Type.Literal(true)),
   /** The cuts a cut run sends to the worker of the passed run it follows. Set only on a cut run. */
   cuts: Type.Optional(Type.Array(Type.String())),

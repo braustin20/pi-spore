@@ -2,7 +2,7 @@ import { type BridgeCaller, defineInterface } from "@pi-spore/module-api";
 import type { Approval, FileQuestionRequest, HomeNotice, Question } from "@pi-spore/shared";
 import type { Static, TSchema } from "typebox";
 
-/** Questions agents file for the user (R3.5, ADR 0008), for the bridge module. */
+/** Questions agents file for the user, for the bridge module. */
 export interface Questions {
   /**
    * Files an open question from the calling agent. It shows on Home until the user answers it.
@@ -13,7 +13,7 @@ export interface Questions {
 
 export const QuestionsKey = defineInterface<Questions>("attention", "questions");
 
-/** One kind of approval, registered by the module that owns the gate (ADR 0100). */
+/** One kind of approval, registered by the module that owns the gate. */
 export interface ApprovalKind<S extends TSchema = TSchema> {
   /** Such as `card-start`. */
   kind: string;
@@ -33,7 +33,7 @@ export interface ApprovalKind<S extends TSchema = TSchema> {
   decided?(subject: Static<S>, approval: Approval, approved: boolean): void;
 }
 
-/** Decision gates on Home (ADR 0100). Only the user decides them, through the attention routes. */
+/** Decision gates on Home. Only the user decides them, through the attention routes. */
 export interface Approvals {
   register<S extends TSchema>(kind: ApprovalKind<S>): void;
   /** Files an open approval for the calling agent. The kind must be registered; its schema checks the subject. */
@@ -48,7 +48,7 @@ export const ApprovalsKey = defineInterface<Approvals>("attention", "approvals")
 /** Reads the items one module adds to Home. Runs each time the inbox is built, so it returns what is true now. */
 export type HomeSource = () => HomeNotice[] | Promise<HomeNotice[]>;
 
-/** Items from other modules on Home (ADR 0155). A source has no state in attention: the module owns the condition. */
+/** Items from other modules on Home. A source has no state in attention: the module owns the condition. */
 export interface HomeItems {
   /** `name` is the source's key in the inbox, such as `github-pr`. Registering a name twice throws. */
   register(name: string, source: HomeSource): void;

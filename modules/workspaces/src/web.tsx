@@ -406,7 +406,7 @@ function WorkspaceRow({
 const PlannerWorkspaceResponse = Type.Object({ workspace: Workspace });
 
 /**
- * The project's Plan entry (ADR 0174). It links to the planner workspace, or makes it on the first click and then
+ * The project's Plan entry. It links to the planner workspace, or makes it on the first click and then
  * opens it.
  */
 function PlanRow({
@@ -697,7 +697,7 @@ function Details({
   const [renaming, setRenaming] = useState<string | undefined>();
   const [error, setError] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
-  // The global `workspaces.archiveOnMerge`, the default a workspace with no override follows (ADR 0197).
+  // The global `workspaces.archiveOnMerge`, the default a workspace with no override follows.
   const [setting, setSetting] = useState<boolean | undefined>();
   const { confirm, dialog } = useConfirm();
 
@@ -1063,7 +1063,7 @@ function WorkspacesView({
 
   const workspace = workspaces?.find((candidate) => candidate.id === selectedId);
   const project = projects.find((candidate) => candidate.id === workspace?.projectId);
-  // A planner workspace is chat only: no details column and no tabs (ADR 0174).
+  // A planner workspace is chat only: no details column and no tabs.
   const details = workspace !== undefined && !workspace.planner;
   const paneTabs = details ? orderedTabs() : [];
   const shown = phone
@@ -1114,7 +1114,7 @@ function WorkspacesView({
       </EmptyState>
     );
   } else if (create || landing === undefined) {
-    // The module that sets the landing is optional (ADR 0176), so the landing routes keep the create form without it.
+    // The module that sets the landing is optional, so the landing routes keep the create form without it.
     middle = (
       <div className="flex h-full items-start justify-center overflow-y-auto px-6 py-10">
         <CreateForm
@@ -1266,7 +1266,7 @@ const NEW_PAGE_PATH = "/workspaces/new";
 
 /**
  * One page component for every workspaces route, so the list and the notes of the last create keep their state as
- * the route changes. The new workspace pages show the create form, wherever the landing page is (ADR 0176).
+ * the route changes. The new workspace pages show the create form, wherever the landing page is.
  */
 function WorkspacesPage({ params }: { params: Readonly<Record<string, string>> }) {
   const { path } = splitHash(window.location.hash);

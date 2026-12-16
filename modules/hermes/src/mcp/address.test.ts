@@ -1,4 +1,4 @@
-// The Tailscale address lookup reads FAKE network interfaces here; it never runs the `tailscale` CLI (ADR 0143).
+// The Tailscale address lookup reads FAKE network interfaces here; it never runs the `tailscale` CLI.
 import type { NetworkInterfaceInfo } from "node:os";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 

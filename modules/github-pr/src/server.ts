@@ -74,7 +74,7 @@ const MIGRATIONS = [
     workspace_id TEXT PRIMARY KEY,
     approval_id TEXT NOT NULL
   )`,
-  // ADR 0164: the user's choice on the approval, and the head whose conflicts went to the chat.
+  // The user's choice on the approval, and the head whose conflicts went to the chat.
   "ALTER TABLE github_pr_prs ADD COLUMN merge_when_ready INTEGER NOT NULL DEFAULT 0",
   "ALTER TABLE github_pr_prs ADD COLUMN conflict_head TEXT",
   // Why the workspace did not archive after its PR merged, for Home. Null when there is nothing to tell.
@@ -94,7 +94,7 @@ interface PrRow {
   /** The last head commit that passed with nothing to send; it ends a run of tries. */
   clean_head: string | null;
   message: string | null;
-  /** 1 when the user chose "Open and merge when checks pass" for this PR (ADR 0164). */
+  /** 1 when the user chose "Open and merge when checks pass" for this PR. */
   merge_when_ready: number;
   /** The head commit whose conflicts went to the worker already. */
   conflict_head: string | null;
@@ -106,7 +106,7 @@ interface PrRow {
   created_at: number;
 }
 
-/** The job kind of a PR watch: key and subject are the workspace id (ADR 0004). */
+/** The job kind of a PR watch: key and subject are the workspace id. */
 const WATCH_JOB = "github-pr.watch";
 /** The job kind that looks for PRs opened outside pi-spore: one job, key `all`, for every active workspace. */
 const DISCOVER_JOB = "github-pr.discover";
@@ -114,7 +114,7 @@ const DISCOVER_JOB = "github-pr.discover";
 const AUTO_ARCHIVE_JOB = "github-pr.auto-archive";
 const NOT_ENDED = ["running", "waiting", "interrupted"] as const;
 const LOG_MESSAGE_CHARS = 200;
-/** The approval kind a chat files to ask the user to open its workspace's PR (ADR 0100). */
+/** The approval kind a chat files to ask the user to open its workspace's PR. */
 const WORKSPACE_PR = "workspace-pr";
 /** How many uncommitted files the `open_pr` refusal reads, and how many it names. */
 const UNCOMMITTED_LIMIT = 1000;
@@ -122,7 +122,7 @@ const LISTED_FILES = 20;
 
 export interface GithubPrModuleOptions {
   gh?: GhCommand;
-  /** Automatic tries in a row before the watch waits for the user (R9.2). */
+  /** Automatic tries in a row before the watch waits for the user. */
   maxTries?: number;
   /** Poll interval after a change, doubling up to `maxIntervalMs` while nothing changes. */
   minIntervalMs?: number;
@@ -131,7 +131,7 @@ export interface GithubPrModuleOptions {
   discoverIntervalMs?: number;
 }
 
-/** The first reason Merge is off, or undefined when the PR can merge (ADR 0142). */
+/** The first reason Merge is off, or undefined when the PR can merge. */
 function mergeBlocked(workspace: Workspace, pr: PullRequest): string | undefined {
   const names = (state: PrCheckState[]) =>
     pr.checks
@@ -218,7 +218,7 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
         homeItems.changed();
       };
 
-      // R9.2: a watch that gave up waits for the user; a merged PR that could not archive waits for a hand.
+      // A watch that gave up waits for the user; a merged PR that could not archive waits for a hand.
       // The PR tab explains the first, and Home's item says why the second is not done.
       homeItems.register("github-pr", () =>
         host.store
@@ -369,7 +369,7 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
         host.jobs.start(WATCH_JOB, { workspaceId }, { key: workspaceId, after });
       };
 
-      /** Moves the workspace's card when the PR opens or merges (ADR 0012, ADR 0040). */
+      /** Moves the workspace's card when the PR opens or merges. */
       const stateChanged = (
         workspaceId: string,
         before: PullRequest | undefined,
@@ -384,7 +384,7 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
           if (!before && cards.forWorkspace(workspaceId).every((card) => card.column !== "done"))
             cards.workChanged(workspaceId, "review", `PR #${after.number} opened`);
           cards.workChanged(workspaceId, "done", `PR #${after.number} merged`);
-          // Inside a watch poll's commit, so the job starts with the poll's writes (ADR 0004).
+          // Inside a watch poll's commit, so the job starts with the poll's writes.
           host.jobs.start(AUTO_ARCHIVE_JOB, { workspaceId }, { key: workspaceId, after: 0 });
         }
       };
@@ -443,7 +443,7 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
 
       /**
        * Looks at the PR, decides whether the worker gets failures, and returns the store writes as `commit`, with the
-       * next poll (R9.2). Only this job sends feedback, so a refresh cannot race it into a second send.
+       * next poll. Only this job sends feedback, so a refresh cannot race it into a second send.
        */
       const watchStep = async (workspaceId: string): Promise<StepOutcome<never>> => {
         const row = load(workspaceId);
@@ -472,7 +472,7 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
         }
         if (!pr) throw new ApiError(404, "pr_not_found", `PR #${row.number} is gone`);
         let found = pr;
-        // ADR 0164: the user chose, on this PR's approval, that the watch merges it. The read took time, so look
+        // The user chose, on this PR's approval, that the watch merges it. The read took time, so look
         // again at the row and the workspace: the user may have turned the choice or the watch off, or parked the
         // workspace, and a merge cannot be taken back.
         const live = load(workspaceId);
@@ -519,7 +519,7 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
             next: null,
             commit: () => {
               stateChanged(workspaceId, before, found);
-              // The consent was for this PR while it was open; a reopened PR needs a new one (ADR 0164).
+              // The consent was for this PR while it was open; a reopened PR needs a new one.
               update(workspaceId, {
                 ...fields,
                 watch_state: "done",
@@ -1035,7 +1035,7 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
           startWatch(workspace.id, minInterval);
       });
 
-      // ADR 0121: the PR records of a deleted workspace go with it.
+      // The PR records of a deleted workspace go with it.
       workspaces.beforeDeleteWorkspace(async (workspace) => {
         cancelWatchJobs(workspace.id);
         cancelJobs(AUTO_ARCHIVE_JOB, workspace.id);

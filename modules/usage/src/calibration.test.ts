@@ -94,6 +94,11 @@ async function report(): Promise<CalibrationResponse> {
   return parse(CalibrationResponse, await response.json(), "calibration");
 }
 
+const rung = (n: 1 | 2 | 3, plan?: string) => ({
+  rung: n,
+  ...(plan ? { plan } : {}),
+});
+
 const ids = (prefix: string, count: number): string[] =>
   Array.from({ length: count }, (_, index) => `${prefix}${index}`);
 
@@ -207,16 +212,22 @@ describe("GET /api/usage/calibration", () => {
 
   it("joins an outcome to the newest decision of its agent before the run ended", async () => {
     await start([
-      decision("a", "local", all(0.2), 500),
-      decision("a", "cloud", all(0.4), 900),
-      decision("a", "local", all(0.8), 1000),
-      decision("a", "cloud", all(0.9), 2500),
+      decision("a", "local", all(0.2), 500, rung(3)),
+      decision("a", "cloud", all(0.4), 900, rung(2, "claude")),
+      decision("a", "local", all(0.8), 1000, rung(1)),
+      decision("a", "cloud", all(0.9), 2500, rung(1, "claude")),
     ]);
     finish("a", "approve");
     const body = await report();
     expect(body.outcomes).toBe(1);
     expect(body.buckets.bounded[8]).toMatchObject({ answers: 1, localOutcomes: 1, passed: 1 });
     expect(body.buckets.bounded[2]).toMatchObject({ answers: 1, localOutcomes: 0 });
+    expect(body.rungs).toEqual([
+      { rung: 1, place: "claude", decisions: 1, outcomes: 0, passed: 0 },
+      { rung: 1, place: "local", decisions: 1, outcomes: 1, passed: 1 },
+      { rung: 2, place: "claude", decisions: 1, outcomes: 0, passed: 0 },
+      { rung: 3, place: "local", decisions: 1, outcomes: 0, passed: 0 },
+    ]);
   });
 
   it("suggests the lowest bar with 20 local outcomes and 90% passed", async () => {
@@ -357,11 +368,6 @@ describe("GET /api/usage/calibration", () => {
   });
 
   describe("rungs", () => {
-    const rung = (n: 1 | 2 | 3, plan?: string) => ({
-      rung: n,
-      ...(plan ? { plan } : {}),
-    });
-
     it("counts decisions, outcomes, and passes per rung and place, and leaves out records without a rung", async () => {
       await start([
         decision("l1", "local", all(0.9), 1000, rung(1)),
@@ -387,21 +393,6 @@ describe("GET /api/usage/calibration", () => {
         { rung: 2, place: "claude", decisions: 2, outcomes: 2, passed: 1 },
         { rung: 3, place: "claude", decisions: 1, outcomes: 1, passed: 1 },
         { rung: 3, place: "codex", decisions: 2, outcomes: 1, passed: 1 },
-      ]);
-    });
-
-    it("joins an outcome to the newest decision of its agent before the run ended", async () => {
-      await start([
-        decision("a", "cloud", all(0.5), 500, rung(3, "claude")),
-        decision("a", "cloud", all(0.5), 1000, rung(2, "claude")),
-        decision("a", "cloud", all(0.5), 2500, rung(1, "claude")),
-      ]);
-      finish("a", "approve");
-      const { rungs } = await report();
-      expect(rungs).toEqual([
-        { rung: 1, place: "claude", decisions: 1, outcomes: 0, passed: 0 },
-        { rung: 2, place: "claude", decisions: 1, outcomes: 1, passed: 1 },
-        { rung: 3, place: "claude", decisions: 1, outcomes: 0, passed: 0 },
       ]);
     });
   });

@@ -1,5 +1,5 @@
-// The Hermes chat page's routes and relay against a FAKE Hermes (card Hermes 2.1). Passing tests here are not live
-// proof: that is card Hermes 2.3.
+// The Hermes chat page's routes and relay against a FAKE Hermes. Passing tests here are not live
+// proof against a real Hermes.
 
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -700,7 +700,7 @@ describe("the Hermes chat page's server (FAKE Hermes)", () => {
       );
     }
     expect(runPosts(h)).toHaveLength(0);
-    // Reading one is fine (ADR 0202 decision 11).
+    // Reading one is fine.
     expect((await h.server.request("GET", "/api/hermes/chat/sessions/cli-1/messages")).status).toBe(
       200,
     );

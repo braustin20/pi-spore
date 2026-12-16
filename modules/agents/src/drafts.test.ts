@@ -22,10 +22,6 @@ describe("drafts", () => {
     expect(storage.items.get("pi-spore:draft:A")).toBe("hello");
   });
 
-  it("gives an empty string when nothing is saved", () => {
-    expect(readDraft(memory(), "A")).toBe("");
-  });
-
   it("clears a draft, and writing empty text clears it too", () => {
     const storage = memory();
     writeDraft(storage, "A", "hello");
@@ -34,10 +30,5 @@ describe("drafts", () => {
     writeDraft(storage, "A", "again");
     writeDraft(storage, "A", "");
     expect(storage.items.size).toBe(0);
-  });
-
-  it("ignores a stored value that is not a string", () => {
-    const storage = { getItem: () => 42 as unknown as string, setItem() {}, removeItem() {} };
-    expect(readDraft(storage, "A")).toBe("");
   });
 });

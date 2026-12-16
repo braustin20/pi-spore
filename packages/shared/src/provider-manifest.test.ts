@@ -48,7 +48,7 @@ function errorOf(value: unknown): string {
 }
 
 describe("parseProviderManifest", () => {
-  it("accepts the sample manifest of the server-side runbook (card Hermes 3.3)", () => {
+  it("accepts the sample manifest of the server-side runbook", () => {
     const block = /<!-- provider-manifest-sample -->\n```json\n([\s\S]*?)\n```/.exec(runbook)?.[1];
     expect(block, "the runbook has no provider-manifest-sample block").toBeDefined();
     const docSample: unknown = JSON.parse(block ?? "");

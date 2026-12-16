@@ -3,7 +3,7 @@ import { ModelRef } from "./agents.js";
 import { Run } from "./runs.js";
 import { CreateWorkspaceResponse, Isolation, Workspace, WorkspaceState } from "./workspaces.js";
 
-/** The fixed board columns (R11.2, ADR 0012). */
+/** The fixed board columns. */
 export const CardColumn = Type.Union([
   Type.Literal("backlog"),
   Type.Literal("ready"),
@@ -65,7 +65,7 @@ export const CardBlocker = Type.Union([
 ]);
 export type CardBlocker = Static<typeof CardBlocker>;
 
-/** The agent (chat) that made or changed a card through spore-bridge (ADR 0100). */
+/** The agent (chat) that made or changed a card through spore-bridge. */
 export const CardAuthor = Type.Object({ agentId: Type.String(), workspaceId: Type.String() });
 export type CardAuthor = Static<typeof CardAuthor>;
 
@@ -77,7 +77,7 @@ export const Card = Type.Object({
   projectId: Type.Optional(Type.String()),
   labels: Type.Array(Type.String()),
   due: Type.Optional(DueDate),
-  /** The model of the chat that work from this card starts (ADR 0120). */
+  /** The model of the chat that work from this card starts. */
   model: Type.Optional(ModelRef),
   column: CardColumn,
   /** Order within the column, from 0. */
@@ -91,7 +91,7 @@ export const Card = Type.Object({
   createdBy: Type.Optional(CardAuthor),
   /** The agent that changed it last. A change by the user clears it. */
   changedBy: Type.Optional(CardAuthor),
-  /** When retention deleted the card's workspace (ADR 0121). The board hides the card until it leaves Done. */
+  /** When retention deleted the card's workspace. The board hides the card until it leaves Done. */
   archivedAt: Type.Optional(Type.Number()),
   createdAt: Type.Integer(),
   updatedAt: Type.Integer(),
@@ -99,7 +99,7 @@ export const Card = Type.Object({
 export type Card = Static<typeof Card>;
 
 /**
- * Why a card moved. `manual` is the user; the others are automatic moves (ADR 0012). Later modules add their own,
+ * Why a card moved. `manual` is the user; the others are automatic moves. Later modules add their own,
  * such as a passed pipeline or an open PR.
  */
 export const CardMove = Type.Object({
@@ -162,7 +162,7 @@ export const MoveCardRequest = Type.Object(
 );
 export type MoveCardRequest = Static<typeof MoveCardRequest>;
 
-/** Where work from a card starts (ADR 0100): a new workspace, an active workspace of the card's project, or a new run. */
+/** Where work from a card starts: a new workspace, an active workspace of the card's project, or a new run. */
 export const CardStartTarget = Type.Union([
   Type.Object(
     {
@@ -185,7 +185,7 @@ export const CardStartTarget = Type.Union([
 export type CardStartTarget = Static<typeof CardStartTarget>;
 
 /**
- * Starts work from a card (R11.4): a new workspace named after the card, with the fields of `CreateWorkspaceRequest`,
+ * Starts work from a card: a new workspace named after the card, with the fields of `CreateWorkspaceRequest`,
  * or an existing workspace by `workspaceId`. Either way the card's brief goes to the workspace's worker chat.
  */
 export const StartCardRequest = Type.Union([
@@ -241,7 +241,7 @@ export const StartCardResponse = Type.Object({
 });
 export type StartCardResponse = Static<typeof StartCardResponse>;
 
-/** The subject of a `card-start` approval (ADR 0100). */
+/** The subject of a `card-start` approval. */
 export const CardStartSubject = Type.Object(
   {
     cardId: Type.String({ minLength: 1 }),

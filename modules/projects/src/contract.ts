@@ -37,9 +37,8 @@ export interface DiffLimits {
   maxBytes: number;
 }
 
-/** Reading a workspace's changes (R8.1, R8.2). Scopes and records are in neutral words (ADR 0005). */
+/** Reading a workspace's changes. Scopes and records are in neutral words. */
 export interface ChangeOps {
-  /** The scopes this provider can show. */
   scopes: readonly ChangeScopeKind[];
   /** The line most work starts from, for workspaces without a recorded base (Git: the remote's default branch). */
   defaultBase(project: Project): Promise<string | undefined>;
@@ -65,7 +64,7 @@ export interface ChangeOps {
     limits: DiffLimits,
   ): Promise<FileDiff>;
   /**
-   * The bytes of one side of a file (ADR 0186); `file` comes from `files` for the same scope. A side that does not
+   * The bytes of one side of a file; `file` comes from `files` for the same scope. A side that does not
    * exist is ApiError 404 `side_missing`; a side over `maxBytes` is 413 `file_too_large`.
    */
   content?(
@@ -77,15 +76,15 @@ export interface ChangeOps {
   ): Promise<Buffer>;
 }
 
-/** Sending a line to where others see it (Git: push). Never rewrites what is there (R9.3). */
+/** Sending a line to where others see it (Git: push). Never rewrites what is there. */
 export interface PublishOps {
   /** Publishes the line and remembers where it went. Throws ApiError 409 when it cannot, with the reason. */
   push(location: WorkspaceLocation, line: string): Promise<{ remote: string }>;
 }
 
 /**
- * Joining lines in a run's copy (R7.4, ADR 0150). Every operation on a copy refuses one whose line is not
- * `run/...`, so pi-spore never merges into a base line (R9.3).
+ * Joining lines in a run's copy. Every operation on a copy refuses one whose line is not
+ * `run/...`, so pi-spore never merges into a base line.
  */
 export interface IntegrateOps {
   /** Creates `line` at `base` without checking it out. Throws ApiError 409 when it cannot (Git: it exists). */
@@ -102,7 +101,7 @@ export interface IntegrateOps {
 }
 
 /**
- * A version control provider (ADR 0005). Nothing outside a provider branches on `kind`. Optional capabilities are
+ * A version control provider. Nothing outside a provider branches on `kind`. Optional capabilities are
  * detected by presence.
  */
 export interface VcsProvider {
@@ -140,22 +139,22 @@ export interface TraitDefinition {
   id: string;
   /** Returns the trait if the project has it. */
   detect(projectPath: string): Promise<ProjectTrait | undefined>;
-  /** Gitignored files and folders a new copy needs (R2.6), as patterns relative to the project root. */
+  /** Gitignored files and folders a new copy needs, as patterns relative to the project root. */
   worktreeCopy?: readonly string[];
   /** Warnings to show before copying from the main copy, for example "Unity has it open". */
   copyWarnings?(projectPath: string): Promise<string[]>;
-  /** Fixes up a new copy after its gitignored files landed, before the workspace exists (ADR 0177). */
+  /** Fixes up a new copy after its gitignored files landed, before the workspace exists. */
   afterCopy?(copyPath: string): Promise<void>;
 }
 
 export interface ResolvedProjectConfig extends ProjectConfigView {
-  /** Every declared setting, resolved (R17.1). */
+  /** Every declared setting, resolved. */
   entries: SettingEntry[];
   /** The project's own settings, with their schema and default: the two worktree keys. */
   settings: SettingEntry[];
   /** Warnings from traits about copying from the main copy now. */
   copyWarnings(): Promise<string[]>;
-  /** Runs the traits' fix-ups on a new copy (ADR 0177). Only for a copy, never for the main checkout. */
+  /** Runs the traits' fix-ups on a new copy. Only for a copy, never for the main checkout. */
   afterCopy(copyPath: string): Promise<void>;
 }
 
@@ -170,9 +169,9 @@ export interface Projects {
   get(id: string): Promise<Project>;
   list(): Promise<Project[]>;
   vcsFor(project: Project): VcsProvider;
-  /** `override` is a workspace's or run's settings, the last layer (R17.2). A bad one answers 422 `bad_override`. */
+  /** `override` is a workspace's or run's settings, the last layer. A bad one answers 422 `bad_override`. */
   config(project: Project, override?: SettingsOverride): Promise<ResolvedProjectConfig>;
-  /** `retention.days` from the settings (section 14). A bad settings file answers 422 `bad_settings`. */
+  /** `retention.days` from the settings. A bad settings file answers 422 `bad_settings`. */
   retentionDays(): Promise<number>;
 }
 

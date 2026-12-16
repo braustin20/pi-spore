@@ -159,31 +159,30 @@ describe("declining a lane", () => {
     expect(root.textContent).toContain("only a waiting, passed, or failed lane can be declined");
   });
 
-  it("closes the confirmation when the lane stops being declinable", async () => {
-    const { root, button, click, publish } = await render(
+  it.each([
+    [
+      "the lane stops being declinable",
       run("running", [lane("L1", "feature", "waiting")]),
-    );
+      run("running", [lane("L1", "feature", "starting")]),
+      "Starting",
+    ],
+    [
+      "the run is cancelled",
+      run("running", [lane("L1", "feature", "failed")]),
+      run("cancelled", [lane("L1", "feature", "failed")]),
+      "Cancelled",
+    ],
+  ])("closes the confirmation when %s", async (_why, before, after, chip) => {
+    const { root, button, click, publish, type } = await render(before);
     await click("Decline");
+    await type("dropped it");
     expect(root.querySelector("textarea")).not.toBeNull();
-    await publish(run("running", [lane("L1", "feature", "starting")]));
-    expect(root.textContent).toContain("Starting");
+    await publish(after);
+    expect(root.textContent).toContain(chip);
     expect(root.querySelector("textarea")).toBeNull();
     expect(button("Decline lane")).toBeUndefined();
     expect(button("Keep lane")).toBeUndefined();
     expect(button("Decline")).toBeUndefined();
-  });
-
-  it("closes the confirmation when the run is cancelled", async () => {
-    const { root, button, click, publish, type } = await render(
-      run("running", [lane("L1", "feature", "failed")]),
-    );
-    await click("Decline");
-    await type("dropped it");
-    await publish(run("cancelled", [lane("L1", "feature", "failed")]));
-    expect(root.textContent).toContain("Cancelled");
-    expect(root.querySelector("textarea")).toBeNull();
-    expect(button("Decline lane")).toBeUndefined();
-    expect(button("Keep lane")).toBeUndefined();
   });
 
   it("offers Decline on a waiting, passed, or failed lane of a running or finished run", async () => {
@@ -198,26 +197,21 @@ describe("declining a lane", () => {
     }
   });
 
-  it("offers no Decline on a lane that is asked about, at work, merging, or over", async () => {
-    for (const laneState of [
-      "approval",
-      "starting",
-      "running",
-      "declined",
-      "merging",
-      "merged",
-      "cancelled",
+  it("offers no Decline on a lane that is asked about, at work, merging, or over, or in a cancelled run", async () => {
+    for (const [runState, laneState] of [
+      ["running", "approval"],
+      ["running", "starting"],
+      ["running", "running"],
+      ["running", "declined"],
+      ["running", "merging"],
+      ["running", "merged"],
+      ["running", "cancelled"],
+      ["cancelled", "waiting"],
+      ["cancelled", "passed"],
+      ["cancelled", "failed"],
     ] as const) {
-      const { root, button } = await render(run("running", [lane("L1", "feature", laneState)]));
-      expect(button("Decline"), `${laneState} lane`).toBeUndefined();
-      root.remove();
-    }
-  });
-
-  it("offers no Decline in a cancelled run", async () => {
-    for (const laneState of ["waiting", "passed", "failed"] as const) {
-      const { root, button } = await render(run("cancelled", [lane("L1", "feature", laneState)]));
-      expect(button("Decline"), `${laneState} lane`).toBeUndefined();
+      const { root, button } = await render(run(runState, [lane("L1", "feature", laneState)]));
+      expect(button("Decline"), `${runState} run, ${laneState} lane`).toBeUndefined();
       root.remove();
     }
   });

@@ -12,7 +12,7 @@ const CodexAuth = Type.Object({
 /** The payload of the access token, a JWT. Only the expiry is read; the signature is the endpoint's to check. */
 const TokenClaims = Type.Object({ exp: Type.Number() });
 
-/** The login that works on ChatGPT's usage endpoint (ADR 0153). A token or account id never goes in an error. */
+/** The login that works on ChatGPT's usage endpoint. A token or account id never goes in an error. */
 export interface CodexLogin {
   token: string;
   accountId: string;

@@ -6,7 +6,7 @@ import { piSettingsPath, readPiSettings } from "./launch.js";
 
 /**
  * The roles pi-spore starts agents for, in the order the list shows them, each with the one line the list says about
- * it (ADR 0181, R3.1, R6.3, R7.1). These win over an agent file of the same name. A Map, so an agent named
+ * it. These win over an agent file of the same name. A Map, so an agent named
  * `__proto__` or `toString` cannot answer with an inherited `Object` property instead of its own description.
  */
 const ROLE_NOTES = new Map<string, string>([
@@ -18,7 +18,7 @@ const ROLE_NOTES = new Map<string, string>([
   ["adversarial-reviewer", "Looks for what a change breaks."],
 ]);
 const SPORE_ROLES: readonly string[] = [...ROLE_NOTES.keys()];
-/** Roles with no model of their own run on the orchestrator's (ADR 0175, ADR 0181). */
+/** Roles with no model of their own run on the orchestrator's. */
 export const FALLBACK_ROLES: ReadonlySet<string> = new Set(["planner", "coordinator"]);
 
 type Json = Record<string, unknown>;
@@ -93,7 +93,7 @@ async function agentFiles(dir: string, recursive: boolean): Promise<AgentFile[]>
 /**
  * Pi's settings file with its containers checked: the top level, `subagents`, and `subagents.agentOverrides` are
  * objects when they exist. A file that is missing is empty. Anything else that is not an object is an error, so a
- * write never replaces data it did not understand (ADR 0181).
+ * write never replaces data it did not understand.
  */
 async function loadSettings(agentDir: string) {
   const path = piSettingsPath(agentDir);
@@ -115,7 +115,7 @@ async function loadSettings(agentDir: string) {
 }
 
 /**
- * Every name that can have a default model, with its model and a one-line description (ADR 0181): the pi-spore
+ * Every name that can have a default model, with its model and a one-line description: the pi-spore
  * roles, pi-subagents' built-in agents, the user's agents, and every name already in `agentOverrides`. Project
  * agents and other packages' agents are not listed.
  */
@@ -155,8 +155,8 @@ export async function listRoleModels(
 let queue: Promise<unknown> = Promise.resolve();
 
 /**
- * Sets (`model` a string) or removes (`model` undefined) `subagents.agentOverrides.<role>.model` and nothing else
- * (ADR 0181). Refuses a file that is not plain JSON or whose containers are not objects.
+ * Sets (`model` a string) or removes (`model` undefined) `subagents.agentOverrides.<role>.model` and nothing else.
+ * Refuses a file that is not plain JSON or whose containers are not objects.
  */
 export function writeRoleModel(
   agentDir: string,

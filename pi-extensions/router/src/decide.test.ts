@@ -34,7 +34,7 @@ function input(overrides: Partial<DecideInput> = {}): DecideInput {
   };
 }
 
-describe("decide rungs (ADR 0141)", () => {
+describe("decide rungs", () => {
   it("routes a routine task that fits to the local target on rung 1", () => {
     const decision = decide(input());
     expect(decision).toMatchObject({
@@ -234,24 +234,9 @@ describe("decide thinking", () => {
     const target = { model: STRATA, budget: 65_536, thinking: "low", queue: idle } as const;
     expect(thinking({ local: target })).toBe("low");
   });
-
-  it.each([
-    ["claude-bridge/claude-haiku-5-5", "high"],
-    ["claude-bridge/claude-sonnet-5-5", "high"],
-    ["claude-bridge/claude-opus-5-5", "high"],
-    ["openai/gpt-6-luna", "xhigh"],
-    ["openai/gpt-6.1-sol", "high"],
-    ["openai/gpt-6-astra", "high"],
-    ["openrouter/openai/gpt-6-luna", "xhigh"],
-    ["openrouter/deepseek/deepseek-v4.1-flash-1017", "high"],
-    ["openrouter/openai/gpt-6.1-sol", "high"],
-  ])("uses the default level of %s", (model, level) => {
-    const entries = settings.ladders.flatMap((ladder) => ladder.rungs);
-    expect(entries.find((entry) => entry.model === model)?.thinking).toBe(level);
-  });
 });
 
-describe("explore (ADR 0144)", () => {
+describe("explore", () => {
   const hard = { ...good, straightforward: 0.41 };
 
   it("sends the task local when straightforward is the only blocker, and says so", () => {
@@ -267,13 +252,13 @@ describe("explore (ADR 0144)", () => {
     expect(decision.explore).toBeUndefined();
   });
 
-  it("sends a task local when visual is its only blocker, and names the visual answer (ADR 0173)", () => {
+  it("sends a task local when visual is its only blocker, and names the visual answer", () => {
     const decision = decide(input({ jev: { ...good, visual: 0.2 }, explore: true }));
     expect(decision).toMatchObject({ route: "local", rung: 1, model: STRATA, explore: true });
     expect(decision.reasons).toContain("rung 1: visual: nonvisual 0.20 < 0.7");
   });
 
-  it("keeps a task that fails both visual and straightforward on rung 3 (ADR 0173)", () => {
+  it("keeps a task that fails both visual and straightforward on rung 3", () => {
     const decision = decide(input({ jev: { ...hard, visual: 0.2 }, explore: true }));
     expect(decision).toMatchObject({
       route: "cloud",

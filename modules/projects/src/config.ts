@@ -3,7 +3,7 @@ import type { ProjectConfigView, ProjectTrait, SettingEntry } from "@pi-spore/sh
 import type { ProjectSettings } from "./settings.js";
 
 /**
- * Resolves the worktree settings of a project (R17.2): defaults, then values detected from traits, then the
+ * Resolves the worktree settings of a project: defaults, then values detected from traits, then the
  * files. Each value carries its source, its schema, and its default.
  */
 export async function resolveConfig(

@@ -37,15 +37,15 @@ const realTimer: JobTimer = (run, ms) => {
 };
 
 /**
- * The Hermes connector (ADR 0202, card Hermes 1.1): the one client other modules reach through `HermesKey`. Off by
+ * The Hermes connector: the one client other modules reach through `HermesKey`. Off by
  * default; off, it sends no request at all. It holds no key: `hermes.keyFile` names a file it reads on each call.
  */
 export function createHermesModule(options: HermesModuleOptions = {}): ServerModule {
   const timer = options.timer ?? realTimer;
   return {
     id: "hermes",
-    // The handoffs deliver results to chats, put controls on Home, and name the workspace and project (card 1.2).
-    // Requests from Hermes skip the workspaces of runs (card 1.3).
+    // The handoffs deliver results to chats, put controls on Home, and name the workspace and project.
+    // Requests from Hermes skip the workspaces of runs.
     requires: ["agents", "attention", "workspaces", "projects", "bridge", "runs"],
     core: false,
     setup(host) {
@@ -123,7 +123,7 @@ export function createHermesModule(options: HermesModuleOptions = {}): ServerMod
       };
       // Handoffs and chat runs share one store and one answer path for approvals and clarify.
       const controls = createControls(host, connector);
-      // Hermes to Pi through the MCP listener (card 1.3); the bridge's reply route answers its requests.
+      // Hermes to Pi through the MCP listener; the bridge's reply route answers its requests.
       const inbound = setupInbound(host, flags);
       host.use(BridgeKey).setHermesAsker({
         ...setupHandoffs(host, connector, controls, flags),

@@ -34,7 +34,7 @@ const isTailscaleIPv4 = (address: string) => {
 };
 
 /**
- * Reads the local network interfaces; pi-spore never runs the `tailscale` CLI (ADR 0143). A Tailscale address is an
+ * Reads the local network interfaces; pi-spore never runs the `tailscale` CLI. A Tailscale address is an
  * IPv4 address in 100.64.0.0/10 on an interface Tailscale makes (`tailscale0` on Linux, `utun<n>` on macOS).
  */
 export const findTailscaleAddress: TailscaleLookup = () => {
@@ -102,7 +102,7 @@ interface Tool<S extends TSchema> {
 }
 const tool = <S extends TSchema>(definition: Tool<S>) => definition as unknown as Tool<TSchema>;
 
-/** Narrow task tools only: no shell and no file access (ADR 0202 decision 10). */
+/** Narrow task tools only: no shell and no file access. */
 function tools(inbound: Inbound): Record<string, Tool<TSchema>> {
   return {
     list_targets: tool({
@@ -185,7 +185,7 @@ async function readBody(request: IncomingMessage, response: ServerResponse) {
 }
 
 /**
- * The Hermes MCP listener (ADR 0202 decision 10, card Hermes 1.3): its own HTTP server on `hermes.mcp.port`, bound to
+ * The Hermes MCP listener: its own HTTP server on `hermes.mcp.port`, bound to
  * the desktop's Tailscale address only, never `0.0.0.0`, `::`, or a LAN address. It runs only while `hermes.enabled`
  * and `hermes.mcp.enabled` are both on. `sync` reads the settings and opens or closes it; the module's status poll
  * calls it, and a request that finds a setting off refuses and calls it too (shutdown ends the process, which closes

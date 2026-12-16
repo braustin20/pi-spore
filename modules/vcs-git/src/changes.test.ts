@@ -182,7 +182,7 @@ describe("git changes", () => {
   });
 
   it("shows only the branch's own commits when the local base is behind its upstream", async () => {
-    // pi-spore merges PRs on GitHub (ADR 0142), so local main falls behind origin/main until the user pulls.
+    // pi-spore merges PRs on GitHub, so local main falls behind origin/main until the user pulls.
     const origin = join(root, "origin.git");
     git(root, "clone", "-q", "--bare", repo, origin);
     const local = join(root, "local");

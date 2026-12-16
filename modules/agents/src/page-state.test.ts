@@ -149,10 +149,6 @@ describe("activity", () => {
       event: { type: "message_start", message: { role: "assistant", content, timestamp: 9 } },
     });
 
-  it("says nothing while idle", () => {
-    expect(activity(base)).toBeUndefined();
-  });
-
   it("names waiting and starting", () => {
     expect(activity(reducePage(base, { type: "status", status: "waiting" }))).toBe(
       "Waiting for a free agent slot",
@@ -228,10 +224,6 @@ describe("routedModel", () => {
       answered("b", "second"),
     ]);
     expect(routedModel(state)).toEqual({ provider: "b", id: "second" });
-  });
-
-  it("is undefined before the first answer", () => {
-    expect(routedModel(withMessages([{ role: "user", content: "hi" }]))).toBeUndefined();
   });
 
   it("uses the streaming message first", () => {

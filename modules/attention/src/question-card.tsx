@@ -84,7 +84,7 @@ const isSubmitKey = (event: KeyboardEvent) =>
   event.key === "Enter" && (event.ctrlKey || event.metaKey);
 
 /**
- * An open question on Home and in the chat panel, one step at a time (R3.5). Nothing reaches the agent until Submit,
+ * An open question on Home and in the chat panel, one step at a time. Nothing reaches the agent until Submit,
  * which sends every step's answer in one request. `recommended` is advice only: it never picks for the user.
  */
 export function QuestionCard({

@@ -53,7 +53,7 @@ function next(lives: readonly HelperLife[], trees: readonly GraphTree[], snapsho
 }
 
 /**
- * The helpers of the whole graph with their client-side life (ADR 0176, "Helpers"), by node. `all` is every tree, so
+ * The helpers of the whole graph with their client-side life, by node. `all` is every tree, so
  * a project switch does not bud the helpers it shows; `shown` is the trees on the canvas. Helpers of the page's first
  * snapshot show without the bud. Each event is a new array, so a new `all` means a new event. A helper leaves its
  * bud or its life when `end` is called from its spore's `animationend`. A helper off the canvas has no spore to end:

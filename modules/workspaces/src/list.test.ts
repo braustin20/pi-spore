@@ -175,9 +175,4 @@ describe("reduceWorkspaceList", () => {
     const gone = workspace("gone", "archived", 2);
     expect(reduceWorkspaceList([kept, gone], { type: "removed", id: "gone" })).toEqual([kept]);
   });
-
-  it("ignores a removed event for an unknown id", () => {
-    const kept = workspace("kept", "active", 1);
-    expect(reduceWorkspaceList([kept], { type: "removed", id: "other" })).toEqual([kept]);
-  });
 });

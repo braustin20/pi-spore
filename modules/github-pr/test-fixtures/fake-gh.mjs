@@ -77,7 +77,7 @@ if (group === "pr" && command === "view") {
   args[3] === "--merge" &&
   args[4] === "--match-head-commit"
 ) {
-  // Only the one merge form pi-spore may run (ADR 0142); any other flag falls through to the refusal below.
+  // Only the one merge form pi-spore may run; any other flag falls through to the refusal below.
   if (state.mergeError) fail(state.mergeError);
   const pr = state.prs.find((candidate) => String(candidate.number) === args[2]);
   if (!pr) fail(`no pull request #${args[2]}`);

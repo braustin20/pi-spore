@@ -43,7 +43,7 @@ const STOP_POLL_MS = 2_000;
 /** Pages of 100 sessions read to find a handoff's session record. */
 const SESSION_PAGES = 5;
 
-/** Hermes run status to handoff state (card Hermes 1.2). `waiting_for_approval` is running with an open control. */
+/** Hermes run status to handoff state. `waiting_for_approval` is running with an open control. */
 const STATE_OF: Record<Run["status"], HermesHandoffState> = {
   queued: "accepted",
   running: "running",
@@ -197,7 +197,7 @@ const cap = (text: string, max: number) =>
   text.length <= max ? text : `${text.slice(0, max)}... (cut at ${max} characters)`;
 
 /**
- * Handoffs from Pi chats to Hermes (ADR 0202, card Hermes 1.2): the `hermes_handoffs` rows, the `hermes.ask` job that
+ * Handoffs from Pi chats to Hermes: the `hermes_handoffs` rows, the `hermes.ask` job that
  * submits, follows, and delivers each one, the user's routes for cancel, approvals, clarify, and uncertain runs, and
  * the Home items that send the user there. Nothing here answers a control or resolves a run on its own.
  */
@@ -268,7 +268,7 @@ export function setupHandoffs(
   };
 
   /**
-   * Stores the end state and delivers the one message in the same transaction (architecture 6). A handoff that
+   * Stores the end state and delivers the one message in the same transaction. A handoff that
    * already ended, or that another job owns now (`jobId`), is left as it is, so no path delivers twice.
    */
   const finish = (id: string, end: End, jobId?: string): boolean => {
@@ -383,7 +383,7 @@ export function setupHandoffs(
   const transient = (error: unknown): error is ApiError =>
     error instanceof ApiError && (error.status >= 500 || error.code === "hermes_run_not_found");
 
-  /** The session record's provider and model, when Hermes has them; blank stays unknown (ADR 0202 decision 7). */
+  /** The session record's provider and model, when Hermes has them; blank stays unknown. */
   const refreshSession = async (id: string, jobId: string, sessionId: string) => {
     try {
       for (let page = 0; page < SESSION_PAGES; page += 1) {
@@ -411,7 +411,7 @@ export function setupHandoffs(
     }
   };
 
-  /** The identical body and key on every try, so Hermes starts the run at most once (spike Q2). */
+  /** The identical body and key on every try, so Hermes starts the run at most once. */
   const startRun = (row: Row) =>
     hermes.startRun({ input: row.prompt, session_id: `pi-spore-${row.id}` }, row.run_key);
 
@@ -506,7 +506,7 @@ export function setupHandoffs(
     // Frames came in on this try, so the waits before it no longer count.
     let reached = false;
     try {
-      // The status first: after a restart, a lost stream, or a 404 on events, it is the truth (spike Q4).
+      // The status first: after a restart, a lost stream, or a 404 on events, it is the truth.
       const first = syncRun(row, await hermes.getRun(runId), jobId);
       if (first) return await ended(row, jobId, first);
       let last = row.last_event_id ?? undefined;
@@ -701,9 +701,9 @@ export function setupHandoffs(
       return load(row.id) as Row;
     });
 
-  // Home items: controls that wait for the user, and uncertain handoffs that wait for a pick (ADR 0155).
+  // Home items: controls that wait for the user, and uncertain handoffs that wait for a pick.
   homeItems.register("hermes", async () => {
-    // Off means no Home item (ADR 0202 decision 12), even for rows from before.
+    // Off means no Home item, even for rows from before.
     if (!(await settings.enabled())) return [];
     const waits = await timeouts();
     const now = host.now();
@@ -787,7 +787,7 @@ export function setupHandoffs(
       if (!row.run_id) throw new ApiError(409, "handoff_no_run", `Handoff ${row.id} has no run`);
       claim("interrupted");
       try {
-        // The exact pair from the run status now (spike Q3).
+        // The exact pair from the run status now.
         const run = await hermes.getRun(row.run_id);
         const admission = run.admission_id ?? row.admission_id;
         const generation = run.execution_generation ?? row.execution_generation;
@@ -842,7 +842,7 @@ export function setupHandoffs(
           "hermes_refused",
           "A pipeline stage cannot ask Hermes; ask your run's asking chat instead",
         );
-      // The hop rule (ADR 0202 decision 9): a chat that works on a Hermes request cannot ask Hermes back.
+      // The hop rule: a chat that works on a Hermes request cannot ask Hermes back.
       if (
         store.get(
           `SELECT 1 FROM hermes_handoffs WHERE direction = 'in' AND agent_id = ?

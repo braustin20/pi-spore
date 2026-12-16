@@ -23,7 +23,7 @@ export const OpenEditor = Type.Object({
 });
 export type OpenEditor = Static<typeof OpenEditor>;
 
-/** Who holds the one editor of a project (R10.4). */
+/** Who holds the one editor of a project. */
 export const EditorLease = Type.Object({
   projectId: Type.String(),
   path: Type.String(),
@@ -47,7 +47,7 @@ export type ProjectEditors = Static<typeof ProjectEditors>;
 export const UnityTestMode = Type.Union([Type.Literal("EditMode"), Type.Literal("PlayMode")]);
 export type UnityTestMode = Static<typeof UnityTestMode>;
 
-/** A run of a Unity test gate (R10.6). Its report is a workspace artifact once `unity test` has written one. */
+/** A run of a Unity test gate. Its report is a workspace artifact once `unity test` has written one. */
 export const UnityTestRun = Type.Object({
   /** The action run, whose log has the output. */
   runId: Type.String(),
@@ -78,7 +78,7 @@ export const OpenUnityResponse = Type.Object({
 });
 export type OpenUnityResponse = Static<typeof OpenUnityResponse>;
 
-/** `unity close` exits without saving, so the request must carry the user's explicit yes (R10.5). */
+/** `unity close` exits without saving, so the request must carry the user's explicit yes. */
 export const CloseEditorRequest = Type.Object(
   {
     projectId: Type.String({ minLength: 1 }),

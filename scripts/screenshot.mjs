@@ -1,4 +1,4 @@
-// A look tool, not a test (ADR 0172): opens one page of this worktree's running dev server in headless Chromium,
+// A look tool, not a test: opens one page of this worktree's running dev server in headless Chromium,
 // saves a full-page PNG, and says whether the page scrolls sideways. Start the server first with
 // run_action { name: "dev", background: true }; it leaves its URL in <worktree>/.pi-spore-dev/url. The page is
 // served with its token already in a meta tag, so this script never reads the token. Only the server's origin

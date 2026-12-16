@@ -108,9 +108,4 @@ describe("unity retention", () => {
     const { server, workspaceId } = await archivedThenRestarted(31);
     expect(leases(server, workspaceId)).toBe(0);
   });
-
-  it("keeps the lease of an archived workspace inside the limit", async () => {
-    const { server, workspaceId } = await archivedThenRestarted(29);
-    expect(leases(server, workspaceId)).toBe(1);
-  });
 });

@@ -14,7 +14,7 @@ import type { ProvidedAction } from "./contract.js";
 
 type Prepared = Awaited<ReturnType<ProvidedAction["prepare"]>>;
 
-/** Retention deletes old logs (ADR 0121), so a vanished log file is a 404, not a server error. */
+/** Retention deletes old logs, so a vanished log file is a 404, not a server error. */
 function logGone(error: unknown): never {
   if ((error as NodeJS.ErrnoException).code === "ENOENT")
     throw new ApiError(404, "log_not_found", "The log of this run is gone");
@@ -142,7 +142,7 @@ export interface RunnerOptions {
 
 /**
  * Runs actions as child processes with an argv array (a shell only for `shell = true`), with output to a log file
- * per run (R12.3). Exclusive actions wait in line per folder (R12.2).
+ * per run. Exclusive actions wait in line per folder.
  */
 export class ActionRunner {
   private readonly live = new Map<string, Live>();
@@ -254,7 +254,6 @@ export class ActionRunner {
     return { run: this.get(id), done };
   }
 
-  /** Waits until the run has ended. */
   wait(id: string): Promise<ActionRun> {
     const live = this.live.get(id);
     return live ? live.done : Promise.resolve(this.get(id));

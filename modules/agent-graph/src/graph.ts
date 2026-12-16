@@ -25,7 +25,7 @@ export interface GraphSources {
   workspaces: Workspaces;
 }
 
-/** The running steps of the agent's running child runs (ADR 0176, "Helpers"). */
+/** The running steps of the agent's running child runs. */
 function helpersOf(children: ChildRun[]): GraphHelper[] {
   return children.flatMap((run) =>
     run.state !== "running"
@@ -48,7 +48,7 @@ function helpersOf(children: ChildRun[]): GraphHelper[] {
 }
 
 /**
- * How a step ended, or, while it runs, why it waits (ADR 0188). A `failed` step keeps its own `failed` text and a
+ * How a step ended, or, while it runs, why it waits. A `failed` step keeps its own `failed` text and a
  * `waiting` step has not begun, so neither gets one. `turn` is the step's turn; a gate step has none, and its round
  * passed when its gate run did.
  */
@@ -76,13 +76,13 @@ function outcomeOf(
 const fixLike = (turn: PipelineTurn) => turn.kind === "fix" || turn.kind === "polish";
 
 /**
- * The steps of a run in pipeline order, with their states as ADR 0176 ("Shapes") says. A group of 2+ stages gives one
- * row per round: its members' review turns and gate runs side by side (`beside`), then the round's fix turns (ADR 0178).
+ * The steps of a run in pipeline order, with their states. A group of 2+ stages gives one
+ * row per round: its members' review turns and gate runs side by side (`beside`), then the round's fix turns.
  */
 function stepsOf(run: PipelineRun, node: (agentId: string) => GraphAgent | undefined): GraphStep[] {
   const passed = run.state === "passed";
   const ended = run.state === "failed" || run.state === "stopped";
-  // A group runs as one stage and `run.stageIndex` is its first member (ADR 0178), so compare groups.
+  // A group runs as one stage and `run.stageIndex` is its first member, so compare groups.
   const groups = stageGroups(run.stages);
   const current = groups.findIndex((group) => group.includes(run.stageIndex));
   // SAFETY: every index comes from the run's own stages or turns.
@@ -157,7 +157,7 @@ function stepsOf(run: PipelineRun, node: (agentId: string) => GraphAgent | undef
       ...group.flatMap(gateRunsOf).map((gate) => gate.round),
     );
     if (last === 0) return beside(group.map((index) => notStarted(index, at)));
-    // After every fix the gates run again (ADR 0178 rules 9 and 10): until they start, a waiting row stands for them.
+    // After every fix the gates run again: until they start, a waiting row stands for them.
     const fixed = turns.some((turn) => fixLike(turn) && turn.round === last);
     const rounds = last + (fixed && !passed && !ended ? 1 : 0);
     return Array.from({ length: rounds }, (_, r): GraphStep[] => {
@@ -206,7 +206,7 @@ export const nodesOf = (trees: GraphTree[]): GraphAgent[] =>
     ...tree.groups.flatMap((group) => group.steps.flatMap((step) => step.agent ?? [])),
   ]);
 
-/** Every tree of the agent graph (ADR 0176, "What is in the graph"), with running helpers only. */
+/** Every tree of the agent graph, with running helpers only. */
 export function buildGraph({ agents, pipelines, runs, workspaces }: GraphSources): GraphTree[] {
   const since = new Map(agents.attention().map((entry) => [entry.agent.id, entry.since]));
   const toNode = (agent: Agent): GraphAgent => {
@@ -264,7 +264,7 @@ export function buildGraph({ agents, pipelines, runs, workspaces }: GraphSources
               ? [groupOf(pipelines.get(lane.pipelineRunId), node, lane)]
               : [],
           ),
-          // The module's own rows fill these in (ADR 0176, card 4); buildGraph knows nothing about them.
+          // The module's own rows fill these in; buildGraph knows nothing about them.
           positions: {},
         },
       ];

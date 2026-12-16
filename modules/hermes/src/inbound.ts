@@ -64,7 +64,7 @@ const CHAT_GONE = "The chat that worked on the request was closed or replaced be
 const cap = (text: string, max: number) => (text.length <= max ? text : `${text.slice(0, max)}...`);
 
 /**
- * Requests from Hermes to pi-spore (ADR 0202 decision 10, card Hermes 1.3). Each is an `in` row of
+ * Requests from Hermes to pi-spore. Each is an `in` row of
  * `hermes_handoffs`. It waits as `pending` for the user's Accept or Decline on the Hermes page, which a Home item
  * links to; no code accepts one on its own, and no agent can. Accept starts job `hermes.inbound`: it gives the request
  * to the target's worker chat (`running`), then waits for `reply_hermes` (`completed`). A chat that ends its turn
@@ -120,7 +120,7 @@ export function setupInbound(
   const requestNotFound = (requestId: string) =>
     new ApiError(404, "request_not_found", `No request ${requestId} from Hermes`);
 
-  // A lane or a run's own workspace is part of a run, and a planner chat is read-only, so none takes a request (R7.5).
+  // A lane or a run's own workspace is part of a run, and a planner chat is read-only, so none takes a request.
   const targets = async (): Promise<InboundTarget[]> => {
     const found: InboundTarget[] = [];
     for (const projectId of new Set((await host.settings.resolve()).get(allowedProjects).value)) {
@@ -231,7 +231,7 @@ export function setupInbound(
             agents.deliver(row.agent_id, resumed(requestId, row.prompt));
         },
       };
-    // One reminder, and no end on its own (user decision, 2026-11-26): a turn can end while the chat waits for the
+    // One reminder, and no end on its own: a turn can end while the chat waits for the
     // user or a pipeline, and the user's own turns in this chat end too.
     if (checkpoint.reminded || !(await agents.endedRun(row.agent_id)))
       return { wait: true, checkpoint };
@@ -295,7 +295,7 @@ export function setupInbound(
     }
   };
 
-  // Off means no Home item (ADR 0202 decision 12), even for requests from before.
+  // Off means no Home item, even for requests from before.
   homeItems.register("hermes-requests", async () => {
     if (!(await settings.enabled())) return [];
     const rows = store.all<Row>(
@@ -321,7 +321,7 @@ export function setupInbound(
     new ApiError(409, "request_decided", `This request from Hermes is already ${row.state}`);
 
   // User routes only: the main server gives bridge routes to agent tokens and these to the user token, so no agent
-  // can accept or decline a request (ADR 0202 decision 9).
+  // can accept or decline a request.
   host.routes.post("/handoffs/:id/accept", async (c) => {
     const row = found(c.req.param("id"));
     if (!(await settings.enabled()))
@@ -366,7 +366,7 @@ export function setupInbound(
     async submit(input) {
       const stored = byRequest(input.request_id);
       if (stored) return same(stored, input);
-      // The hop rule (ADR 0202 decision 9): work that came from a Pi ask does not come back as a request.
+      // The hop rule: work that came from a Pi ask does not come back as a request.
       if (input.hop_count > 0)
         throw new ApiError(
           403,
@@ -408,7 +408,7 @@ export function setupInbound(
         return load(id) as Row;
       });
       if (row.id === id) {
-        // The text stays out of the log (card Hermes 1.3).
+        // The text stays out of the log.
         host.log.info("Hermes sent a request", { handoff: id, target: workspace.id });
         homeItems.changed();
       }

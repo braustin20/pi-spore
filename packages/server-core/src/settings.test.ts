@@ -55,35 +55,35 @@ async function makeSettings() {
   return { settings, prefix, days };
 }
 
-describe("resolve order (R17.2)", () => {
-  it("uses the default when no file sets the key", async () => {
+describe("resolve order", () => {
+  type Layers = { global?: string; project?: string; local?: string; workspace?: string };
+  const globalFile = '{"worktree":{"branch_prefix":"glob"}}';
+  const projectLayer = '[worktree]\nbranch_prefix = "proj"\n';
+  const localLayer = '[worktree]\nbranch_prefix = "loc"\n';
+  it.each([
+    ["no file sets the key", {}, "spore", "default"],
+    ["global beats the default", { global: globalFile }, "glob", "global"],
+    ["project beats global", { global: globalFile, project: projectLayer }, "proj", "project file"],
+    [
+      "local beats project",
+      { global: globalFile, project: projectLayer, local: localLayer },
+      "loc",
+      "local override",
+    ],
+    ["a workspace override beats local", { local: localLayer, workspace: "ws" }, "ws", "workspace"],
+  ])("resolves %s", async (_name, layers: Layers, value, source) => {
     const { settings, prefix } = await makeSettings();
-    const resolved = await settings.resolve({ projectPath: project });
-    expect(resolved.get(prefix)).toEqual({ value: "spore", source: "default" });
-  });
-
-  it("lets the global file beat the default", async () => {
-    const { settings, prefix } = await makeSettings();
-    global('{"worktree":{"branch_prefix":"glob"}}');
-    const resolved = await settings.resolve({ projectPath: project });
-    expect(resolved.get(prefix)).toEqual({ value: "glob", source: "global" });
-  });
-
-  it("lets the project file beat global", async () => {
-    const { settings, prefix } = await makeSettings();
-    global('{"worktree":{"branch_prefix":"glob"}}');
-    projectFile('[worktree]\nbranch_prefix = "proj"\n');
-    const resolved = await settings.resolve({ projectPath: project });
-    expect(resolved.get(prefix)).toEqual({ value: "proj", source: "project file" });
-  });
-
-  it("lets the local override beat the project file", async () => {
-    const { settings, prefix } = await makeSettings();
-    global('{"worktree":{"branch_prefix":"glob"}}');
-    projectFile('[worktree]\nbranch_prefix = "proj"\n');
-    localFile('[worktree]\nbranch_prefix = "loc"\n');
-    const resolved = await settings.resolve({ projectPath: project });
-    expect(resolved.get(prefix)).toEqual({ value: "loc", source: "local override" });
+    if (layers.global) global(layers.global);
+    if (layers.project) projectFile(layers.project);
+    if (layers.local) localFile(layers.local);
+    const override = layers.workspace
+      ? { source: "workspace" as const, values: { worktree: { branch_prefix: layers.workspace } } }
+      : undefined;
+    const resolved = await settings.resolve({
+      projectPath: project,
+      ...(override && { override }),
+    });
+    expect(resolved.get(prefix)).toEqual({ value, source });
   });
 
   it("puts a detected value above the default and below every file", async () => {
@@ -251,22 +251,14 @@ describe("bad files name the key and the file", () => {
     );
   });
 
-  it("rejects an unknown section in the global file with 422 bad_settings", async () => {
+  it.each([
+    ["an unknown section", '{"retenton":{"days":7}}', "retenton"],
+    ["a wrong type", '{"retention":{"days":"7"}}', "retention.days"],
+    ["a section that must be a table", '{"retention":7}', "retention"],
+  ])("rejects %s in the global file with 422 bad_settings", async (_name, json, mention) => {
     const { settings } = await makeSettings();
-    global('{"retenton":{"days":7}}');
-    await expectError(settings.resolve(), "bad_settings", "retenton", "settings.json");
-  });
-
-  it("rejects a wrong type", async () => {
-    const { settings } = await makeSettings();
-    global('{"retention":{"days":"7"}}');
-    await expectError(settings.resolve(), "bad_settings", "retention.days", "settings.json");
-  });
-
-  it("rejects a section that must be a table", async () => {
-    const { settings } = await makeSettings();
-    global('{"retention":7}');
-    await expectError(settings.resolve(), "bad_settings", "retention", "settings.json");
+    global(json);
+    await expectError(settings.resolve(), "bad_settings", mention, "settings.json");
   });
 
   it("rejects a global-only key in the project file", async () => {
@@ -301,17 +293,7 @@ describe("bad files name the key and the file", () => {
   });
 });
 
-describe("run and workspace overrides (R17.2)", () => {
-  it("lets a workspace override beat the local override", async () => {
-    const { settings, prefix } = await makeSettings();
-    localFile('[worktree]\nbranch_prefix = "loc"\n');
-    const resolved = await settings.resolve({
-      projectPath: project,
-      override: { source: "workspace", values: { worktree: { branch_prefix: "ws" } } },
-    });
-    expect(resolved.get(prefix)).toEqual({ value: "ws", source: "workspace" });
-  });
-
+describe("run and workspace overrides", () => {
   it("shows a run override with source run, and leaves other keys to the files", async () => {
     const { settings, prefix, days } = await makeSettings();
     global('{"retention":{"days":5}}');
@@ -369,7 +351,7 @@ describe("run and workspace overrides (R17.2)", () => {
     );
   });
 
-  it("never takes a model choice, even for a declared key (R17.3)", async () => {
+  it("never takes a model choice, even for a declared key", async () => {
     const settings = createSettings(home);
     settings.declare({
       key: "worker.model",
@@ -490,7 +472,7 @@ describe("declaring ends after every module's setup", () => {
   });
 });
 
-describe("write (ADR 0170)", () => {
+describe("write", () => {
   const localPath = () => join(project, ".pi-spore", "config.local.toml");
   const localTarget = () => ({ file: "local" as const, projectPath: project });
   const read = (path: string) => readFileSync(path, "utf8");

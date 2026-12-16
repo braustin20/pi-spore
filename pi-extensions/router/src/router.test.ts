@@ -224,7 +224,7 @@ describe("Router: first request of a session", () => {
     }
   });
 
-  describe("explore (ADR 0144)", () => {
+  describe("explore", () => {
     const hard = () => jevResult({ ...GOOD, straightforward: 0.41 });
     const workerEnv = { PI_SPORE_AGENT_ID: "agent-1", PI_SPORE_STAGE_ROLE: "worker" };
 
@@ -656,7 +656,7 @@ describe("Router: later requests", () => {
     expect(classifyCalls).toHaveLength(0);
   });
 
-  it("decides again once when the state is from before ADR 0141", async () => {
+  it("decides again once when the state is from before rungs existed", async () => {
     const { router } = harness();
     const { ctx, classifyCalls } = fakeContext(cwd, { classify: visual });
     const old = { route: "cloud", model: SONNET, failures: 0, decidedAt: NOW, reasons: [] };

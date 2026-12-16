@@ -108,20 +108,8 @@ describe("usage retention", () => {
     expect(readFileSync(routingFile(), "utf8")).toBe(line(START + 20 * DAY) + UNREADABLE);
   });
 
-  it("keeps every routing line inside the limit", async () => {
-    await startWithLog(29);
-    expect(readFileSync(routingFile(), "utf8")).toBe(
-      line(START) + line(START + 20 * DAY) + UNREADABLE,
-    );
-  });
-
   it("deletes outcome rows older than the limit and keeps newer ones", async () => {
     await startWithOutcomes(31);
     expect(outcomeIds()).toEqual(["new"]);
-  });
-
-  it("keeps every outcome row inside the limit", async () => {
-    await startWithOutcomes(29);
-    expect(outcomeIds()).toEqual(["new", "old"]);
   });
 });

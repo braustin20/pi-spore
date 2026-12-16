@@ -1,6 +1,6 @@
 /**
- * pi-spore router: registers the virtual model `spore/auto` (ADR 0009) and taps plan usage from provider responses
- * (ADR 0022). Works in pi-spore agents and in plain `pi`:
+ * pi-spore router: registers the virtual model `spore/auto` and taps plan usage from provider responses.
+ * Works in pi-spore agents and in plain `pi`:
  *
  *   pi -e <repo>/pi-extensions/router --model spore/auto
  */
