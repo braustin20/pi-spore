@@ -1,5 +1,5 @@
 /**
- * What a URL in the agent's Markdown points at (ADR 0060, ADR 0061):
+ * What a URL in the agent's Markdown points at:
  * - `remote`: an `http:` or `https:` address; its image loads only when the user asks;
  * - `local`: a file path, absolute, relative to the workspace folder, or a `file:` URL;
  * - `other`: anything else (`mailto:`, `#anchor`, `data:`), left as a plain link.

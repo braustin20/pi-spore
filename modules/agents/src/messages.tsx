@@ -24,7 +24,7 @@ function plainText(content: unknown): string {
     .join("\n");
 }
 
-/** The image blocks of a message's content, as refs (ADR 0060). */
+/** The image blocks of a message's content, as refs. */
 function imagesOf(content: unknown): ImageRef[] {
   if (Array.isArray(content)) return content.filter(isImageRef);
   // A partial tool result is `{ content: [...] }`.
@@ -122,7 +122,7 @@ function MarkdownLink({ href, children }: { href: string; children: ReactNode })
 }
 
 /**
- * Links the agent writes (ADR 0060, ADR 0061, ADR 0070): a local image path shows through the server's linked-image
+ * Links the agent writes: a local image path shows through the server's linked-image
  * route, a remote image waits for a click, a Markdown file opens in the viewer, and anything else stays a plain link.
  */
 const MARKDOWN_COMPONENTS: Components = {

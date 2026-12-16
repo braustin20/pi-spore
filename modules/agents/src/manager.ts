@@ -57,7 +57,7 @@ export interface AgentRecord {
   workspaceId: string;
   role: AgentRole;
   kind: ChatKind;
-  /** The workspace's active worker chat, or a side chat: the chat can run (ADR 0030). */
+  /** The workspace's active worker chat, or a side chat: the chat can run. */
   active: boolean;
   title: string | null;
   /** The worker chat a side chat forks on its first start. */
@@ -68,9 +68,9 @@ export interface AgentRecord {
   waitingSince: number | null;
   /** The user closed the chat: it is off the chat bar and Home, and never runs again. Its session file stays. */
   closed: boolean;
-  /** The model a new session starts on, `provider/id`, or null for the role's default (ADR 0120). */
+  /** The model a new session starts on, `provider/id`, or null for the role's default. */
   model: string | null;
-  /** The thinking level a new session starts on, or null for the role's default (ADR 0175). */
+  /** The thinking level a new session starts on, or null for the role's default. */
   thinking: string | null;
 }
 
@@ -80,9 +80,9 @@ export interface ManagerOptions {
   log: Logger;
   /** Where new sessions of a workspace go: `<sessionsDir>/<workspace id>/`. */
   sessionsDir: string;
-  /** Launch arguments that load the user's Pi setup (ADR 0025), for a working folder. */
+  /** Launch arguments that load the user's Pi setup, for a working folder. */
   resourceArgs(cwd: string): Promise<string[]>;
-  /** The model and thinking level a new session of a role starts with (ADR 0013). */
+  /** The model and thinking level a new session of a role starts with. */
   roleDefaults(role: string): Promise<RoleDefaults>;
   /** Environment for an agent's process. The manager adds `PI_SPORE_URL` and `PI_SPORE_TOKEN`. */
   env(agent: AgentRecord, workspace: Workspace): Promise<Record<string, string>>;
@@ -97,7 +97,7 @@ export interface ManagerOptions {
   saveSessionFile(agentId: string, file: string): void;
   /**
    * A model or thinking level the user picked while the chat had no session file on disk. The next new session
-   * starts on it (ADR 0175).
+   * starts on it.
    */
   saveModel(agentId: string, model: string): void;
   saveThinking(agentId: string, level: string): void;
@@ -114,9 +114,9 @@ export interface ManagerOptions {
   startTimeoutMs: number;
   /** How long a model list from `availableModels()` stays valid. */
   modelsCacheMs: number;
-  /** How to launch the short-lived Pi process that lists models when no chat runs (ADR 0120). */
+  /** How to launch the short-lived Pi process that lists models when no chat runs. */
   probe(): Promise<{ cwd: string; env: Record<string, string>; args: string[] }>;
-  /** Decoded image bytes kept in memory for pages (ADR 0060); older images are read from session files again. */
+  /** Decoded image bytes kept in memory for pages; older images are read from session files again. */
   imageCacheBytes: number;
 }
 
@@ -133,7 +133,7 @@ export type AgentEvent =
       children: ChildRun[];
     }
   | { type: "pi"; event: unknown }
-  /** The agent's pi-subagents helpers changed (ADR 0034). */
+  /** The agent's pi-subagents helpers changed. */
   | { type: "children"; children: ChildRun[] }
   | { type: "status"; status: AgentStatus; since: number; error?: string }
   /** The chat's title or active flag changed. */
@@ -165,9 +165,9 @@ interface Live {
   turnStats?: Promise<void>;
   dialogs: Map<string, { dialog: AgentDialog; openedAt: number; timer?: NodeJS.Timeout }>;
   idleTimer?: NodeJS.Timeout;
-  /** Background pi-subagents helpers of the running process, from its `subagent-async` widget (ADR 0034). */
+  /** Background pi-subagents helpers of the running process, from its `subagent-async` widget. */
   children: ChildRun[];
-  /** "Waiting for <model>" while the router holds the next request for a busy local model (R4.5). */
+  /** "Waiting for <model>" while the router holds the next request for a busy local model. */
   routerStatus?: string;
   /** What the agent waits on while idle, from `setWorkingFor`: one label per source (module id). */
   workingFor: Map<string, string>;
@@ -224,17 +224,16 @@ const isAssistant = (message: unknown): boolean =>
 const TOKEN_DELTAS = new Set(["text_delta", "thinking_delta", "toolcall_delta"]);
 
 /**
- * Whether the agent's bridge token is read-only and its tools are an allowlist. Side chats and planner chats are
- * (ADR 0174); so are the reviewer stage roles. The pipeline checks their work, so they must not change files or run
- * commands (R6).
+ * Whether the agent's bridge token is read-only and its tools are an allowlist. Side chats and planner chats are;
+ * so are the reviewer stage roles. The pipeline checks their work, so they must not change files or run commands.
  */
 const isReadOnly = ({ kind, role }: AgentRecord): boolean =>
   kind === "side" || role === "planner" || (kind === "stage" && role !== "worker");
 
 /**
- * The tool arguments of an agent: a workspace chat gets Pi's normal tools less `subagents_enable` (ADR 0189), and a
- * stage worker gets them less `contact_supervisor` (ADR 0179). A launch hook's tools replace them, except for a planner chat, which is read-only
- * whatever a hook says.
+ * The tool arguments of an agent: a workspace chat gets Pi's normal tools less `subagents_enable`, and a stage worker
+ * gets them less `contact_supervisor`. A launch hook's tools replace them, except for a planner chat, which is
+ * read-only whatever a hook says.
  */
 const toolArgs = (record: AgentRecord, tools?: readonly string[]): readonly string[] => {
   if (record.role === "planner") {
@@ -250,7 +249,7 @@ const toolArgs = (record: AgentRecord, tools?: readonly string[]): readonly stri
 
 /**
  * Whether the chat's session file is on disk. Pi reports the path when it starts and writes the file only at its
- * first assistant message, so a chat can have a path and no file yet (ADR 0175).
+ * first assistant message, so a chat can have a path and no file yet.
  */
 const hasSessionFile = async (file: string | null): Promise<boolean> =>
   file !== null && (await stat(file).catch(() => undefined)) !== undefined;
@@ -305,8 +304,8 @@ const asContextUsage = (value: unknown): ContextUsage | undefined => {
 };
 
 /**
- * Runs workspace agents as `pi --mode rpc` processes (ADR 0002): at most `maxLive` at once (others wait in order),
- * stops idle ones after `idleStopMs` (ADR 0026), and keeps each agent's chat state for browser snapshots.
+ * Runs workspace agents as `pi --mode rpc` processes: at most `maxLive` at once (others wait in order), stops idle
+ * ones after `idleStopMs`, and keeps each agent's chat state for browser snapshots.
  */
 /**
  * The messages Pi has written to a session file. Pi names the file before its first reply writes it, so a missing
@@ -322,7 +321,7 @@ const writtenMessages = async (file: string | null): Promise<Transcript["message
   }
 };
 
-/** The handoff limits: the last tool calls, the last text, and the start of each call's arguments (ADR 0198). */
+/** The handoff limits: the last tool calls, the last text, and the start of each call's arguments. */
 const HANDOFF_CALLS = 15;
 const HANDOFF_TEXT = 1_500;
 const HANDOFF_HEAD = 120;
@@ -427,7 +426,7 @@ export class AgentManager {
   }
 
   /**
-   * Makes a chat able to run or turns it into read-only history (ADR 0030). Turning it off stops its process first,
+   * Makes a chat able to run or turns it into read-only history. Turning it off stops its process first,
    * and clears what Home shows about it: a failure or a reply waiting for the user. The caller writes the store.
    */
   async setActive(id: string, active: boolean): Promise<void> {
@@ -447,7 +446,7 @@ export class AgentManager {
   }
 
   /**
-   * Closes a chat for good (ADR 0110): it stops, and Home forgets it. Other modules may still hold its id, so it
+   * Closes a chat for good: it stops, and Home forgets it. Other modules may still hold its id, so it
    * stays known. The caller writes the store and has checked that the chat is not working.
    */
   async close(id: string): Promise<void> {
@@ -461,7 +460,7 @@ export class AgentManager {
   }
 
   /**
-   * Deletes a chat from memory for retention (ADR 0121): it stops, drops its caches, and pages forget it. The caller
+   * Deletes a chat from memory for retention: it stops, drops its caches, and pages forget it. The caller
    * deletes the store rows and files. Unlike `close`, the id answers 404 afterwards.
    */
   async forget(id: string): Promise<void> {
@@ -478,7 +477,7 @@ export class AgentManager {
     return [...this.agents.values()]
       .filter((live) => !live.record.closed)
       .map((live) => {
-        // A question beats the last step: it is what stops the run (R15).
+        // A question beats the last step: it is what stops the run.
         const activity = live.dialogs.size > 0 ? "Asked a question" : chatActivity(live.chat);
         return {
           agent: this.view(live.record.id),
@@ -562,7 +561,7 @@ export class AgentManager {
   }
 
   /**
-   * The bytes of an image this chat has shown, by its ref (ADR 0060). From memory, or else from the session file.
+   * The bytes of an image this chat has shown, by its ref. From memory, or else from the session file.
    * Undefined for a ref the chat never showed.
    */
   async image(id: string, ref: string): Promise<{ mimeType: string; bytes: Buffer } | undefined> {
@@ -584,7 +583,7 @@ export class AgentManager {
 
   /**
    * The physical models Pi recorded on the agent's assistant messages (a virtual model such as `spore/auto` answers
-   * through another one, ADR 0009), in first-seen order. The session file is the record, so this works for a stopped
+   * through another one), in first-seen order. The session file is the record, so this works for a stopped
    * agent too.
    */
   async modelsUsed(id: string): Promise<string[]> {
@@ -666,7 +665,7 @@ export class AgentManager {
 
   async setModel(id: string, provider: string, modelId: string): Promise<AgentModel | undefined> {
     const live = this.get(id);
-    // The pipeline judges a stage by the model it ran on (R4.4), so the model is fixed at creation.
+    // The pipeline judges a stage by the model it ran on, so the model is fixed at creation.
     if (live.record.kind === "stage") {
       throw new ApiError(
         409,
@@ -679,7 +678,7 @@ export class AgentManager {
     );
     if (model) live.model = model;
     // With no session file yet, the next launch starts a new session on the role default, so keep the pick on the
-    // row. A resumed session carries its own model (ADR 0175).
+    // row. A resumed session carries its own model.
     if (!(await hasSessionFile(live.record.sessionFile))) {
       live.record.model = `${provider}/${modelId}`;
       this.options.saveModel(live.record.id, live.record.model);
@@ -768,9 +767,9 @@ export class AgentManager {
   }
 
   /**
-   * The models Pi offers, with no chat needed. Cached, and one process at a time (ADR 0120). An agent that blocks on
+   * The models Pi offers, with no chat needed. Cached, and one process at a time. An agent that blocks on
    * this call (a bridge request) passes its id as `callerAgentId`. If its process runs, that process answers: a probe
-   * would wait for a slot that the caller itself holds, and a lent slot would break `maxLive` (ADR 0026).
+   * would wait for a slot that the caller itself holds, and a lent slot would break `maxLive`.
    */
   availableModels(callerAgentId?: string): Promise<AgentModel[]> {
     const cached = this.modelCache;
@@ -831,7 +830,7 @@ export class AgentManager {
   }
 
   /**
-   * Background helpers that hold a runner process. They count against `maxLive` with the agent processes (ADR 0034).
+   * Background helpers that hold a runner process. They count against `maxLive` with the agent processes.
    */
   runningChildren(): number {
     let count = 0;
@@ -1007,7 +1006,7 @@ export class AgentManager {
     return live.starting;
   }
 
-  /** Only an active chat runs, and never two worker processes in one workspace (ADR 0030). */
+  /** Only an active chat runs, and never two worker processes in one workspace. */
   private assertCanRun(live: Live): void {
     const { record } = live;
     if (!record.active) {
@@ -1150,7 +1149,7 @@ export class AgentManager {
   }
 
   /**
-   * `--session` to resume, after checking its folder exists (Pi hangs otherwise, spike Q1); `--fork` for the first
+   * `--session` to resume, after checking its folder exists (Pi hangs otherwise); `--fork` for the first
    * start of a side chat with its worker's context; or a new session. Side chats and reviewer stages always get
    * read-only tools.
    */
@@ -1201,7 +1200,7 @@ export class AgentManager {
 
   /**
    * The model and thinking a new session starts on: the chat's own pick, else the defaults of the role a launch hook
-   * gives it (a run coordinator, ADR 0181), else of its own role.
+   * gives it (a run coordinator), else of its own role.
    */
   private async newSessionDefaults(live: Live, context: LaunchContext): Promise<RoleDefaults> {
     return withModel(
@@ -1212,7 +1211,7 @@ export class AgentManager {
   }
 
   private onEvent(live: Live, raw: Record<string, unknown>): void {
-    // Image data stays on the server; pages fetch it by ref (ADR 0060).
+    // Image data stays on the server; pages fetch it by ref.
     const event = this.images.strip(live.record.id, raw);
     live.chat = applyPiEvent(live.chat, event);
     this.publish(live, { type: "pi", event });
@@ -1245,7 +1244,7 @@ export class AgentManager {
     } else if (event.type === "message_end" && isAssistant(event.message)) {
       this.reportModelCall(live, event.message);
     }
-    // Home shows what each agent did last, so a step that ends or a tool that starts refreshes it (R15). Not the
+    // Home shows what each agent did last, so a step that ends or a tool that starts refreshes it. Not the
     // streamed tokens: the row would rewrite itself per delta, and a half-written reply says nothing yet.
     if (event.type === "tool_execution_start" || event.type === "message_end")
       this.options.onChange(live.record.id, "activity");
@@ -1425,7 +1424,7 @@ export class AgentManager {
     }
   }
 
-  /** Starts the idle clock when nothing is running, queued, or waiting for an answer (ADR 0026). */
+  /** Starts the idle clock when nothing is running, queued, or waiting for an answer. */
   private armIdle(live: Live): void {
     this.clearIdle(live);
     if (!this.isIdle(live)) return;
@@ -1437,13 +1436,13 @@ export class AgentManager {
   private isIdle(live: Live): boolean {
     const queued = live.chat.queue.steering.length + live.chat.queue.followUp.length;
     if (!live.process?.alive || live.chat.busy || queued > 0 || live.dialogs.size > 0) return false;
-    // A running helper delivers its result to this process (ADR 0034).
+    // A running helper delivers its result to this process.
     return runningCount(live.children) === 0;
   }
 
   /**
    * Stops idle agents, longest idle first, so waiting chats can start. A stopped chat restarts in about 1 s,
-   * so idleness must not block work (ADR 0026). Agents already stopping count as slots on their way.
+   * so idleness must not block work. Agents already stopping count as slots on their way.
    */
   private evictIdle(): void {
     let freeing = 0;

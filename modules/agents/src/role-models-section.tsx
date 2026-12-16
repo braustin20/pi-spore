@@ -17,7 +17,7 @@ const GROUPS = [
   { kind: "subagent", title: "Subagents" },
 ] as const;
 
-/** The default model of each role and subagent, saved at once on pick (ADR 0181). */
+/** The default model of each role and subagent, saved at once on pick. */
 export function RoleModelsSection() {
   const api = useApi();
   const [roles, setRoles] = useState<RoleModel[] | undefined>();

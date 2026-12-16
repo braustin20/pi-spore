@@ -93,7 +93,7 @@ interface Cached {
 }
 
 /**
- * Keeps image data out of snapshots and live events (ADR 0060). Each image block becomes an `ImageRef` named by the
+ * Keeps image data out of snapshots and live events. Each image block becomes an `ImageRef` named by the
  * SHA-256 of its base64 data. The decoded bytes stay in a cache bounded by `cacheBytes`; a page that asks for an
  * image the cache has dropped gets it from the chat's session file, where Pi keeps every image it saw.
  */
@@ -174,7 +174,7 @@ export function servableType(mimeType: string): ImageType {
 }
 
 /**
- * Reads an image file an agent linked in a message (ADR 0060). `path` is absolute or relative to the workspace
+ * Reads an image file an agent linked in a message. `path` is absolute or relative to the workspace
  * folder. It is served only when, after resolving symlinks, it is inside one of `roots`, has an image extension,
  * is a regular file of at most `maxBytes`, and its bytes are of the type its extension says.
  */

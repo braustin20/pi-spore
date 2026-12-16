@@ -124,7 +124,7 @@ function Row({ agentId, run, now }: { agentId: string; run: ChildRun; now: numbe
   );
 }
 
-/** The worker's background pi-subagents helpers: which agent, which model, and the state (R3.3, ADR 0034). */
+/** The worker's background pi-subagents helpers: which agent, which model, and the state. */
 export function Helpers({ agentId, runs }: { agentId: string; runs: readonly ChildRun[] }) {
   const [now, setNow] = useState(() => Date.now());
   const running = runs.some((run) => run.state === "running");

@@ -28,7 +28,7 @@ export type AgentChange =
   | "activity"
   | "delivery";
 
-/** What an agent's live process shows now, for the agent graph (ADR 0176). Models are `provider/id`. */
+/** What an agent's live process shows now, for the agent graph. Models are `provider/id`. */
 export interface AgentLiveState {
   /** The model in memory, else the one stored on the agent's row. */
   model?: string;
@@ -37,7 +37,7 @@ export interface AgentLiveState {
   children: ChildRun[];
 }
 
-/** One agent with what Home shows about it (R15). */
+/** One agent with what Home shows about it. */
 export interface AgentAttention {
   agent: Agent;
   /** When the agent entered its current status. */
@@ -50,7 +50,7 @@ export interface AgentAttention {
   waitingSince?: number;
   /**
    * What it did last, as one short line, from its live chat: a tool that runs now, the tool it called last, or its
-   * reply (R15). `"Asked a question"` while a dialog waits for the user. Absent before the chat shows anything.
+   * reply. `"Asked a question"` while a dialog waits for the user. Absent before the chat shows anything.
    */
   activity?: string;
 }
@@ -66,14 +66,14 @@ export interface LaunchContext {
   tools?: readonly string[];
   /**
    * The role whose model and thinking defaults this agent uses in place of its own, such as `coordinator` for a run's
-   * coordinator chat (ADR 0181). At most one hook may give it for one agent.
+   * coordinator chat. At most one hook may give it for one agent.
    */
   role?: string;
 }
 
 export type LaunchHook = (agent: Agent, workspace: Workspace) => LaunchContext | undefined;
 
-/** What a fresh agent needs to pick up this agent's work, read from its session file (ADR 0198). */
+/** What a fresh agent needs to pick up this agent's work, read from its session file. */
 export interface AgentHandoff {
   /** The session file path, when the agent has one. */
   sessionFile?: string;
@@ -127,11 +127,11 @@ export interface Agents {
   /**
    * The workspace's active worker chat, created first if the workspace has none yet, as `POST /api/agents` does.
    * Throws a 404 ApiError for an unknown workspace. `model` (`provider/id`) is the model of a chat created by this
-   * call; an existing chat keeps its own (ADR 0120).
+   * call; an existing chat keeps its own.
    */
   activeWorker(workspaceId: string, options?: { model?: string }): Promise<Agent>;
   /**
-   * Creates a pipeline stage agent (R6): kind `stage`, active, with the given role, title, and model (`provider/id`).
+   * Creates a pipeline stage agent: kind `stage`, active, with the given role, title, and model (`provider/id`).
    * It starts no process. A caller runs it in `store.transaction` together with `deliver`, so the agent starts only
    * through its delivery after the commit. Throws a 404 ApiError for an unknown workspace.
    */
@@ -139,7 +139,7 @@ export interface Agents {
     workspaceId: string,
     stage: { role: StageRole; title: string; model?: string },
   ): Agent;
-  /** The model and thinking level a role gets from the user's pi-subagents settings (ADR 0013). */
+  /** The model and thinking level a role gets from the user's pi-subagents settings. */
   roleDefaults(role: string): Promise<RoleDefaults>;
   /**
    * The models Pi can run, as `get_available_models` lists them: only providers with working auth. Cached. Throws the
@@ -171,7 +171,7 @@ export interface Agents {
    */
   endedRun(agentId: string): Promise<boolean>;
   /**
-   * What a fresh agent needs to pick up this agent's work (ADR 0198). Tool calls give their name and the start of their
+   * What a fresh agent needs to pick up this agent's work. Tool calls give their name and the start of their
    * arguments, never tool results, since a result may hold secrets. Without a session it has no `lastText` and an empty
    * `toolCalls`. Throws a 404 ApiError for an unknown id.
    */
@@ -192,7 +192,7 @@ export interface Agents {
   setWorkingFor(agentId: string, source: string, label: string | undefined): void;
   /**
    * Marks the workspace as working for something, such as a running pipeline run, so its list row shows it as working
-   * even when it has no worker chat, or one that is idle or stopped (R7). `undefined` clears it. The label is in
+   * even when it has no worker chat, or one that is idle or stopped. `undefined` clears it. The label is in
    * memory only, like an agent's, and does not touch the wait for the user. Does nothing when unchanged. It does not
    * check the workspace id.
    */
@@ -201,7 +201,7 @@ export interface Agents {
   workspacesWorkingFor(): ReadonlyMap<string, string>;
   /** Called after a workspace's working label changes, with that workspace id. */
   onWorkspaceWorkingFor(listener: (workspaceId: string) => void): void;
-  /** True for a chat the user closed (ADR 0110). Throws a 404 ApiError for an unknown id. */
+  /** True for a chat the user closed. Throws a 404 ApiError for an unknown id. */
   isClosed(agentId: string): boolean;
   /**
    * The session file, role, agent id, and kind of each agent of the workspace that has a session, oldest first, so a
@@ -231,7 +231,7 @@ export interface Agents {
   attention(): AgentAttention[];
   /**
    * Called after an agent's status, dialogs, or waiting mark change, and with `chat` after its title or active flag
-   * changed (an older worker chat is not active, ADR 0030).
+   * changed (an older worker chat is not active).
    */
   onChange(listener: (agentId: string, change: AgentChange) => void): void;
   /**
@@ -247,7 +247,7 @@ export interface Agents {
    */
   onModelCall(listener: (call: ModelCall) => void): void;
   /**
-   * Runs before retention deletes a closed chat's row (ADR 0121), so a module drops what it holds for that agent. It
+   * Runs before retention deletes a closed chat's row, so a module drops what it holds for that agent. It
    * must be safe to run again: a throw is logged and the chat stays for the next sweep.
    */
   beforeDeleteChat(listener: (agentId: string) => void): void;

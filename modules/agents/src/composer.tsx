@@ -41,7 +41,7 @@ function readBase64(file: File): Promise<string> {
   });
 }
 
-/** Where a message sent while the agent works goes (R5.2). */
+/** Where a message sent while the agent works goes. */
 const MODES = [
   { value: "steer", label: "Steer", hint: "after this turn" },
   { value: "followUp", label: "Follow up", hint: "after the run" },
@@ -395,7 +395,7 @@ export function Composer({
   );
 }
 
-/** One extension dialog (R5.6): confirm, select, or a text answer. */
+/** One extension dialog: confirm, select, or a text answer. */
 export function DialogCard({
   dialog,
   onAnswer,
