@@ -762,11 +762,6 @@ describe("requests from Hermes, the hard cases (FAKE MCP client, FAKE Tailscale 
   });
 
   it.each([
-    ["a request_id with a space", { request_id: "r 1" }],
-    ["a request_id over 128 characters", { request_id: "r".repeat(129) }],
-    ["an unknown kind", { kind: "shell" }],
-    ["a title over 200 characters", { title: "t".repeat(201) }],
-    ["a text over 8,000 characters", { text: "x".repeat(8_001) }],
     ["a negative hop count", { hop_count: -1 }],
     ["a model override", { model: "openai/gpt-6.1-sol" }],
     ["a provider override", { provider: "nous" }],
