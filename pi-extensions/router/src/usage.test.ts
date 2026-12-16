@@ -145,18 +145,19 @@ describe("readUsageEndpoint", () => {
     ).toEqual({ "7d": { utilization: 0.27, resetsAt: 1_794_343_169_000 } });
   });
 
-  it("throws when there are no windows", () => {
-    expect(() => readUsageEndpoint({ plan_type: "plus", rate_limit: null })).toThrow(
+  it.each([
+    [
+      "has no windows",
+      { plan_type: "plus", rate_limit: null },
       "wham/usage response has no rate-limit windows",
-    );
-  });
-
-  it("names the field when used_percent is not a number", () => {
-    expect(() =>
-      readUsageEndpoint({
-        rate_limit: { primary_window: { used_percent: "x", limit_window_seconds: 18_000 } },
-      }),
-    ).toThrow(/Invalid wham\/usage response.*used_percent/);
+    ],
+    [
+      "has a used_percent that is not a number",
+      { rate_limit: { primary_window: { used_percent: "x", limit_window_seconds: 18_000 } } },
+      /Invalid wham\/usage response.*used_percent/,
+    ],
+  ])("throws when the body %s", (_name, body, message) => {
+    expect(() => readUsageEndpoint(body)).toThrow(message);
   });
 
   it("names an odd window length in minutes", () => {

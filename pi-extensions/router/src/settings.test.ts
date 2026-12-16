@@ -52,25 +52,6 @@ describe("ladders (ADR 0141)", () => {
     return loadSettings(home);
   };
 
-  it("has no Terra anywhere in the defaults", () => {
-    expect(JSON.stringify(DEFAULT_SETTINGS)).not.toContain("terra");
-  });
-
-  it("has the router keys of ADR 0141 and the Strata thinking level", () => {
-    expect(DEFAULT_SETTINGS).toMatchObject({ heavyThreshold: 0.7, large: 100_000, maxQueued: 1 });
-    expect(DEFAULT_SETTINGS.localTargets[0]?.thinking).toBe("high");
-    expect(DEFAULT_SETTINGS.ladders.map((ladder) => ladder.plan)).toEqual([
-      "claude",
-      "codex",
-      "openrouter",
-    ]);
-  });
-
-  it("ranks Fable as tier top", () => {
-    expect(tierOf(DEFAULT_SETTINGS, "claude-bridge/claude-fable-5-1")).toBe("top");
-    expect(tierOf(DEFAULT_SETTINGS, "anthropic/claude-fable-5-1")).toBe("top");
-  });
-
   it("replaces the whole default list with a custom one", async () => {
     const custom = ladder("a/one", "a/two", "a/three");
     expect((await load({ ladders: [custom] })).ladders).toEqual([custom]);

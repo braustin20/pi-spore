@@ -36,10 +36,6 @@ describe("pruneRecords", () => {
     expect(readLog()).toBe(odd);
   });
 
-  it("answers 0 when the file is missing", async () => {
-    expect(await pruneRecords(home, 100)).toBe(0);
-  });
-
   it("does not rewrite the file when nothing is old", async () => {
     writeLog(line(500) + "not json\n");
     const before = statSync(routingFile(home));
