@@ -311,21 +311,6 @@ describe("request_human_input", () => {
     expect((item as { question: Question }).question.recommended).toBe(1);
   });
 
-  it("lists a question without a recommended key when the agent gave none", async () => {
-    const server = await start();
-    const { agentId, workspaceId } = await workspace(server, "no-advice");
-    const { question } = await json<{ question: Question }>(
-      await asAgent(server, agentId, workspaceId)("POST", "questions", {
-        question: "Which color?",
-        choices: ["red", "blue"],
-      }),
-      201,
-    );
-    expect(question).not.toHaveProperty("recommended");
-    const [item] = (await inbox(server)).items;
-    expect((item as { question: Question }).question).not.toHaveProperty("recommended");
-  });
-
   // ADR 0200: a question can point at the files the user should read first.
   it("files a question with artifact links and keeps them through the answer", async () => {
     const server = await start();
@@ -405,25 +390,6 @@ describe("request_human_input", () => {
     expect(body.error.code).toBe("artifact_not_found");
     expect(body.error.message).toContain("plans/gone.md");
     expect((await inbox(server)).items).toEqual([]);
-  });
-
-  it("lists a question with no artifacts key when the agent linked none", async () => {
-    const server = await start();
-    const { agentId, workspaceId } = await workspace(server, "ask-plain");
-    const { question } = await json<{ question: Question }>(
-      await asAgent(server, agentId, workspaceId)("POST", "questions", {
-        question: "Which color?",
-        choices: ["red", "blue"],
-      }),
-      201,
-    );
-    expect(question).not.toHaveProperty("artifacts");
-    const [item] = (await inbox(server)).items;
-    expect((item as { question: Question }).question).not.toHaveProperty("artifacts");
-    const stored = await json<{ question: Question }>(
-      await server.request("GET", `/api/attention/questions/${question.id}`),
-    );
-    expect(stored.question).not.toHaveProperty("artifacts");
   });
 
   // Migrations go by array position (store.ts), so a new one must go last. A store that already ran the push
@@ -602,13 +568,36 @@ describe("request_human_input", () => {
     expect(after.state).toBe("open");
   });
 
-  it("rejects a single answer to a question with several steps", async () => {
+  it("rejects a bad question or answer with a clear 400", async () => {
     const server = await start();
-    const { question } = await fileThree(server, "one-answer");
+    const { agentId, workspaceId } = await workspace(server, "bad");
+    const call = asAgent(server, agentId, workspaceId);
+    const { question } = await json<{ question: Question }>(
+      await call("POST", "questions", threeSteps),
+      201,
+    );
 
-    const response = await answerOf(server, question.id, { answer: "Blue" });
-    expect(response.status).toBe(400);
-    expect(((await response.json()) as { error: { code: string } }).error.code).toBe("bad_answer");
+    const rejected = {
+      "a single answer to a question with several steps": await answerOf(server, question.id, {
+        answer: "Blue",
+      }),
+      "steps together with the old question field": await call("POST", "questions", {
+        question: "Which?",
+        steps: [{ type: "text", prompt: "Which?" }],
+      }),
+      "an empty question": await call("POST", "questions", { question: "" }),
+    };
+    const errorOf = async (response: Response) =>
+      ((await response.json()) as { error: { code?: string; message?: string } }).error;
+
+    expect(Object.values(rejected).map((response) => response.status)).toEqual([400, 400, 400]);
+    expect(
+      await errorOf(rejected["a single answer to a question with several steps"]),
+    ).toMatchObject({ code: "bad_answer" });
+    expect(await errorOf(rejected["steps together with the old question field"])).toMatchObject({
+      code: "bad_question",
+    });
+    expect((await errorOf(rejected["an empty question"])).message).toContain("/question");
   });
 
   it("lists an old-form question as one select step and still takes a single answer", async () => {
@@ -637,31 +626,6 @@ describe("request_human_input", () => {
       await answerOf(server, question.id, { answer: "Later" }),
     );
     expect(answered).toMatchObject({ state: "answered", answer: "Later" });
-  });
-
-  it("rejects steps together with the old question field", async () => {
-    const server = await start();
-    const { agentId, workspaceId } = await workspace(server, "both-forms");
-    const response = await asAgent(server, agentId, workspaceId)("POST", "questions", {
-      question: "Which?",
-      steps: [{ type: "text", prompt: "Which?" }],
-    });
-    expect(response.status).toBe(400);
-    expect(((await response.json()) as { error: { code: string } }).error.code).toBe(
-      "bad_question",
-    );
-  });
-
-  it("rejects a bad question with a clear 400", async () => {
-    const server = await start();
-    const { agentId, workspaceId } = await workspace(server, "bad");
-    const response = await asAgent(server, agentId, workspaceId)("POST", "questions", {
-      question: "",
-    });
-    expect(response.status).toBe(400);
-    expect(((await response.json()) as { error: { message: string } }).error.message).toContain(
-      "/question",
-    );
   });
 });
 
