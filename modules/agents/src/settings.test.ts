@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { projectsModule } from "@pi-spore/mod-projects/server";
@@ -15,21 +15,14 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(home, { recursive: true, force: true }));
 
-it("refuses to start on a bad agents value, naming the key and the file", async () => {
-  mkdirSync(home, { recursive: true });
-  writeFileSync(join(home, "settings.json"), '{"agents":{"maxLive":0}}');
+it.each([
+  ['{"agents":{"maxLive":0}}', /settings\.json: agents\.maxLive/],
+  ['{"agents":{"maxSubagentDepth":-1}}', /settings\.json: agents\.maxSubagentDepth/],
+])("refuses to start on a bad agents value, naming the key and the file", async (text, message) => {
+  writeFileSync(join(home, "settings.json"), text);
   const start = createTestServer(
     [projectsModule, vcsGitModule, vcsFolderModule, workspacesModule, createAgentsModule()],
     { home },
   );
-  await expect(start).rejects.toThrow(/settings\.json: agents\.maxLive/);
-});
-
-it("refuses a negative agents.maxSubagentDepth, naming the key and the file", async () => {
-  writeFileSync(join(home, "settings.json"), '{"agents":{"maxSubagentDepth":-1}}');
-  const start = createTestServer(
-    [projectsModule, vcsGitModule, vcsFolderModule, workspacesModule, createAgentsModule()],
-    { home },
-  );
-  await expect(start).rejects.toThrow(/settings\.json: agents\.maxSubagentDepth/);
+  await expect(start).rejects.toThrow(message);
 });

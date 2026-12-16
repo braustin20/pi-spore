@@ -40,17 +40,18 @@ describe("WorkingIndicator", () => {
     expect(status?.querySelector("svg.spore-logo-working")).not.toBeNull();
   });
 
-  it("counts from the time the agent started, in minutes past a minute", () => {
-    render(NOW - 90_000);
-    expect(count()).toBe("1m 30s");
-    act(() => vi.advanceTimersByTime(1_000));
-    expect(count()).toBe("1m 31s");
-  });
-
-  it("shows seconds under a minute", () => {
-    render(NOW - 42_000);
-    expect(count()).toBe("42s");
-  });
+  it.each([
+    [90_000, "1m 30s", "1m 31s"],
+    [42_000, "42s", "43s"],
+  ])(
+    "counts from the time the agent started, minutes past a minute and seconds under it",
+    (ago, shown, next) => {
+      render(NOW - ago);
+      expect(count()).toBe(shown);
+      act(() => vi.advanceTimersByTime(1_000));
+      expect(count()).toBe(next);
+    },
+  );
 
   it("keeps the count when the page mounts it again", () => {
     render(NOW - 5_000);
