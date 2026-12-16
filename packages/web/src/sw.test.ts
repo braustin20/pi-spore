@@ -1,6 +1,6 @@
 /// <reference types="node" />
 // The service worker is a plain script for the browser, so the test runs it in a vm with one fake
-// `self` and nothing else in its global scope (ADR 0196).
+// `self` and nothing else in its global scope.
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
@@ -94,7 +94,7 @@ const clickEvent = (href: unknown): Omit<FakeEvent, "waitUntil"> => ({
 
 describe("the service worker", () => {
   it("listens only to push and notificationclick", () => {
-    // A `fetch` listener could serve or cache the page at `/`, which holds the API token (ADR 0143).
+    // A `fetch` listener could serve or cache the page at `/`, which holds the API token.
     expect(loadWorker().types()).toEqual(["notificationclick", "push"]);
   });
 
@@ -144,7 +144,7 @@ describe("the service worker", () => {
   });
 
   it("shows a notification for a push with no payload", async () => {
-    // iOS drops a subscription after silent pushes, so a push always shows something (ADR 0196).
+    // iOS drops a subscription after silent pushes, so a push always shows something.
     const showNotification = vi.fn(async () => undefined);
     const worker = loadWorker({ registration: { showNotification } });
     await Promise.all(worker.fire("push", {}));

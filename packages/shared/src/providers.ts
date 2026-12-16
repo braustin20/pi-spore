@@ -1,7 +1,7 @@
 import Type, { type Static } from "typebox";
 
 /**
- * One readiness check of a provider probe (ADR 0205, decision 2). In this order: the health URL answered, the model
+ * One readiness check of a provider probe. In this order: the health URL answered, the model
  * list holds the model, one generation streamed, one tool call came back with valid arguments.
  */
 export const ProviderCheckName = Type.Union([
@@ -17,8 +17,7 @@ export const ProviderCheck = Type.Object(
     name: ProviderCheckName,
     ok: Type.Boolean(),
     /**
-     * pi-spore's own words: status codes and what was wrong. It never holds a response body, a header, or a key
-     * (ADR 0205, decision 5).
+     * pi-spore's own words: status codes and what was wrong. It never holds a response body, a header, or a key.
      */
     detail: Type.String(),
     startedAt: Type.Integer(),
@@ -57,7 +56,7 @@ export const ProviderProbeRequest = Type.Object(
 );
 export type ProviderProbeRequest = Static<typeof ProviderProbeRequest>;
 
-/** What an agent's `propose_provider` asks for (ADR 0205, decision 3): the manifest's artifact path and why. */
+/** What an agent's `propose_provider` asks for: the manifest's artifact path and why. */
 export const ProposeProviderRequest = Type.Object(
   {
     manifest: Type.String({ minLength: 1 }),
@@ -69,7 +68,7 @@ export type ProposeProviderRequest = Static<typeof ProposeProviderRequest>;
 
 /**
  * The `providers.<id>` entry pi-spore writes to Pi's `models.json`. `apiKey` is `!cat '<key file>'` or `none`, never
- * a key value (ADR 0205, decision 4).
+ * a key value.
  */
 export const PiProviderEntry = Type.Object(
   {
@@ -115,8 +114,7 @@ export const ProviderApplySubject = Type.Object(
     existing: Type.Optional(Type.Literal(true)),
     /**
      * What the probe ran with: the window it filled and the sessions it ran at once. The route approval takes its
-     * target from here rather than from the manifest artifact, which any agent can rewrite between the two yeses
-     * (ADR 0205, decision 7).
+     * target from here rather than from the manifest artifact, which any agent can rewrite between the two yeses.
      */
     tested: Type.Object(
       {
@@ -139,7 +137,7 @@ export type ProviderApplySubject = Static<typeof ProviderApplySubject>;
  * and the file is back. `failed`: a check failed, or the checks did not finish, and pi-spore did not restore the file:
  * someone changed it after pi-spore wrote it, the restore itself failed, or pi-spore stopped mid-check. The message
  * says which. `rolled_back`: the user rolled the apply and its route back, so every file it wrote holds its before
- * bytes again (ADR 0205, decision 8).
+ * bytes again.
  */
 export const ProviderApplyState = Type.Union([
   Type.Literal("checking"),
@@ -178,15 +176,15 @@ export const ProviderApply = Type.Object({
   files: Type.Array(ProviderApplyFile),
   /** pi-spore's own words; never Pi's output, which can quote config. */
   message: Type.String(),
-  /** When the user's second yes routed to the provider (ADR 0205, decision 7). Missing when it did not. */
+  /** When the user's second yes routed to the provider. Missing when it did not. */
   routedAt: Type.Optional(Type.Integer()),
-  /** When the user rolled the apply back (ADR 0205, decision 8). Missing when they did not. */
+  /** When the user rolled the apply back. Missing when they did not. */
   rolledBackAt: Type.Optional(Type.Integer()),
 });
 export type ProviderApply = Static<typeof ProviderApply>;
 
 /**
- * The `router.localTargets` entry pi-spore adds for a routed provider (ADR 0205, decision 7). It mirrors the
+ * The `router.localTargets` entry pi-spore adds for a routed provider. It mirrors the
  * router's `LocalTarget`; shared cannot import the router, because the web reads this file.
  */
 export const ProviderRouteTarget = Type.Object(

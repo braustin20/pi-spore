@@ -104,7 +104,7 @@ const app = createApp({
   ...(existsSync(webDist) ? { webDist } : {}),
 });
 
-// Loopback only (R1.2).
+// Loopback only.
 const server = serve({ fetch: app.fetch, hostname: "127.0.0.1", port }, (info) => {
   log.info(`pi-spore server listening on http://127.0.0.1:${info.port}`);
 });

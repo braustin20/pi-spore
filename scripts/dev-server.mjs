@@ -2,8 +2,8 @@
 // worktree's server on a free port. The home is <worktree>/.pi-spore-dev/home and is kept between runs, so test
 // data survives restarts. Delete .pi-spore-dev/ to reset. The server never touches ~/.pi-spore: devEnv sets its
 // own home and drops the outer server's PI_SPORE_* names. The sample project is its own git repo, because a project
-// that shared .git with the real repo would show the dev server's branches there (ADR 0161). Once the server is
-// ready, its URL goes to <worktree>/.pi-spore-dev/url, for scripts/screenshot.mjs (ADR 0172).
+// that shared .git with the real repo would show the dev server's branches there. Once the server is
+// ready, its URL goes to <worktree>/.pi-spore-dev/url, for scripts/screenshot.mjs.
 import { spawn } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";

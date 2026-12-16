@@ -55,7 +55,7 @@ async function makeSettings() {
   return { settings, prefix, days };
 }
 
-describe("resolve order (R17.2)", () => {
+describe("resolve order", () => {
   type Layers = { global?: string; project?: string; local?: string; workspace?: string };
   const globalFile = '{"worktree":{"branch_prefix":"glob"}}';
   const projectLayer = '[worktree]\nbranch_prefix = "proj"\n';
@@ -293,7 +293,7 @@ describe("bad files name the key and the file", () => {
   });
 });
 
-describe("run and workspace overrides (R17.2)", () => {
+describe("run and workspace overrides", () => {
   it("shows a run override with source run, and leaves other keys to the files", async () => {
     const { settings, prefix, days } = await makeSettings();
     global('{"retention":{"days":5}}');
@@ -351,7 +351,7 @@ describe("run and workspace overrides (R17.2)", () => {
     );
   });
 
-  it("never takes a model choice, even for a declared key (R17.3)", async () => {
+  it("never takes a model choice, even for a declared key", async () => {
     const settings = createSettings(home);
     settings.declare({
       key: "worker.model",
@@ -472,7 +472,7 @@ describe("declaring ends after every module's setup", () => {
   });
 });
 
-describe("write (ADR 0170)", () => {
+describe("write", () => {
   const localPath = () => join(project, ".pi-spore", "config.local.toml");
   const localTarget = () => ({ file: "local" as const, projectPath: project });
   const read = (path: string) => readFileSync(path, "utf8");

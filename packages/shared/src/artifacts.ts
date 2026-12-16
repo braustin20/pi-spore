@@ -1,6 +1,6 @@
 import Type, { type Static } from "typebox";
 
-/** Where an artifact lives (ADR 0070): with one workspace, or with its project. */
+/** Where an artifact lives: with one workspace, or with its project. */
 export const ArtifactScope = Type.Union([Type.Literal("workspace"), Type.Literal("project")]);
 export type ArtifactScope = Static<typeof ArtifactScope>;
 

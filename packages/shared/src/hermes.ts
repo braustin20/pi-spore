@@ -1,7 +1,7 @@
 import Type, { type Static } from "typebox";
 
 /**
- * What the Hermes connector knows now (ADR 0202). `disabled` means `hermes.enabled` is off and nothing was sent.
+ * What the Hermes connector knows now. `disabled` means `hermes.enabled` is off and nothing was sent.
  * `detail` names the URL, the key file path, the versions, or the flags; it never holds the key.
  */
 export const HermesStatus = Type.Union([
@@ -25,7 +25,7 @@ export const HermesStatus = Type.Union([
 ]);
 export type HermesStatus = Static<typeof HermesStatus>;
 
-/** The life of a handoff to Hermes (ADR 0202, card Hermes 1.2). The last four end it. */
+/** The life of a handoff to Hermes. The last four end it. */
 export const HermesHandoffState = Type.Union([
   Type.Literal("pending"),
   Type.Literal("accepted"),
@@ -78,13 +78,13 @@ export const HermesResolution = Type.Union([
 ]);
 
 /**
- * The id Hermes gives a request to pi-spore (card Hermes 1.3): 1 to 128 visible ASCII characters. It is the dedupe
+ * The id Hermes gives a request to pi-spore: 1 to 128 visible ASCII characters. It is the dedupe
  * key, because MCP's JSON-RPC `id` is not stable across a retry.
  */
 export const HermesRequestId = Type.String({ pattern: "^[\\x21-\\x7e]{1,128}$" });
 
 /**
- * One handoff. `out`: a Pi chat asked Hermes. `in`: Hermes asked pi-spore through the MCP listener (card Hermes 1.3).
+ * One handoff. `out`: a Pi chat asked Hermes. `in`: Hermes asked pi-spore through the MCP listener.
  * `provider` and `model` come from the Hermes session record; absent is unknown.
  */
 export const HermesHandoff = Type.Object({
@@ -120,7 +120,7 @@ export const HermesHandoff = Type.Object({
 });
 export type HermesHandoff = Static<typeof HermesHandoff>;
 
-/** What is known about a run Hermes lost track of, before the user picks (ADR 0202 decision 6). */
+/** What is known about a run Hermes lost track of, before the user picks. */
 export const HermesRunFacts = Type.Object({
   /** The run's status now, or why it could not be read. */
   runStatus: Type.String(),
@@ -170,10 +170,10 @@ export const ResolveHermesHandoffRequest = Type.Union([
 ]);
 export type ResolveHermesHandoffRequest = Static<typeof ResolveHermesHandoffRequest>;
 
-// The Hermes chat page (card Hermes 2.1): pi-spore-owned API sessions on the profile, never another source's.
+// The Hermes chat page: pi-spore-owned API sessions on the profile, never another source's.
 
 /**
- * `chat`: made by pi-spore's chat page, the only kind it sends into (ADR 0202 decision 11). `handoff`: the session of a
+ * `chat`: made by pi-spore's chat page, the only kind it sends into. `handoff`: the session of a
  * handoff (`pi-spore-<handoff id>`). `foreign`: any other session; `readOnly` says why.
  */
 export const HermesChatSession = Type.Object({
@@ -184,7 +184,7 @@ export const HermesChatSession = Type.Object({
   /** Why pi-spore does not send into it, such as "Owned by cli". Absent: sendable. */
   readOnly: Type.Optional(Type.String()),
   projectId: Type.Optional(Type.String()),
-  /** From the session record; absent is unknown, never an error (ADR 0202 decision 7). */
+  /** From the session record; absent is unknown, never an error. */
   provider: Type.Optional(Type.String()),
   model: Type.Optional(Type.String()),
 });

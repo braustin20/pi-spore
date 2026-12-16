@@ -277,7 +277,7 @@ describe("followVisualViewport", () => {
     expect(cancel).toHaveBeenLastCalledWith(frames.length);
   });
 
-  describe("heal (ADR 0192)", () => {
+  describe("heal", () => {
     beforeEach(() => {
       setClientHeight(812);
       viewport.height = 812;

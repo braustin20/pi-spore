@@ -27,6 +27,6 @@ it("gives phone fields 16px text over the Tailwind text utilities, so iOS does n
   const rules = findRules(css, "input, select, textarea").filter((rule) =>
     rule.body.includes("font-size: 16px"),
   );
-  // Inside any @layer, the rule would lose to `text-sm` and `text-[15px]` in the utilities layer (ADR 0159).
+  // Inside any @layer, the rule would lose to `text-sm` and `text-[15px]` in the utilities layer.
   expect(rules.map((rule) => rule.outer)).toEqual([["@media (width < 48rem)"]]);
 });

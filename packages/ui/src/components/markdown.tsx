@@ -14,7 +14,7 @@ const COMPONENTS: Components = {
     </a>
   ),
   // A Markdown image would make the browser fetch its URL as soon as the page shows it.
-  // Show a plain link instead, so nothing loads on open (ADR 0061).
+  // Show a plain link instead, so nothing loads on open.
   img: ({ src, alt }) => {
     const url = typeof src === "string" ? src : "";
     return (

@@ -50,7 +50,7 @@ export async function setupModules(
   const broker = createInterfaceBroker();
   const result: SetUpModule[] = [];
   const settings = createSettings(services.home.root);
-  // Read once at startup: a restart applies a change, so a running server never widens access on its own (ADR 0143).
+  // Read once at startup: a restart applies a change, so a running server never widens access on its own.
   const hostsSetting = settings.declare({
     key: "server.allowedHosts",
     schema: Type.Array(Type.String({ minLength: 1 }), {

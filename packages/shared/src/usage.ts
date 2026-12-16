@@ -2,7 +2,7 @@ import Type, { type Static } from "typebox";
 import { AgentRole } from "./agents.js";
 import { PipelineRunState } from "./pipelines.js";
 
-/** One plan window as the Usage screen shows it (R18.1). */
+/** One plan window as the Usage screen shows it. */
 export const UsageWindow = Type.Object({
   /** `5h`, `7d`, or a length such as `60m`. */
   name: Type.String(),
@@ -11,7 +11,7 @@ export const UsageWindow = Type.Object({
   resetsAt: Type.Optional(Type.Number()),
   seenAt: Type.Number(),
   ageMs: Type.Number(),
-  /** Why the router ignores the number (R18.5). Absent when it is fresh. */
+  /** Why the router ignores the number. Absent when it is fresh. */
   stale: Type.Optional(Type.String()),
 });
 export type UsageWindow = Static<typeof UsageWindow>;
@@ -26,7 +26,7 @@ export const UsagePlan = Type.Object({
 });
 export type UsagePlan = Static<typeof UsagePlan>;
 
-/** A fresh window over a threshold (R18.4). */
+/** A fresh window over a threshold. */
 export const UsageWarning = Type.Object({
   plan: Type.String(),
   window: Type.String(),
@@ -45,7 +45,7 @@ export const UsagePlansResponse = Type.Object({
 });
 export type UsagePlansResponse = Static<typeof UsagePlansResponse>;
 
-/** Token use of one model by one role in one workspace, or in a plain Pi session (R18.2, R18.3). */
+/** Token use of one model by one role in one workspace, or in a plain Pi session. */
 export const TokenUseRow = Type.Object({
   projectId: Type.Optional(Type.String()),
   projectName: Type.String(),
@@ -54,7 +54,7 @@ export const TokenUseRow = Type.Object({
   workspaceName: Type.String(),
   /** The agent's role from its launch record. Missing for a plain Pi session and for one whose agent is gone. */
   role: Type.Optional(AgentRole),
-  /** Seen in a plain Pi session outside pi-spore (R18.3). */
+  /** Seen in a plain Pi session outside pi-spore. */
   external: Type.Boolean(),
   provider: Type.String(),
   model: Type.String(),
@@ -78,12 +78,12 @@ export const TokenUseResponse = Type.Object({
 });
 export type TokenUseResponse = Static<typeof TokenUseResponse>;
 
-/** One routing decision of the router (R4.7). Other fields of the record are kept but not typed here. */
+/** One routing decision of the router. Other fields of the record are kept but not typed here. */
 export const RoutingDecision = Type.Object({
   at: Type.Number(),
   kind: Type.String(),
   route: Type.String(),
-  /** Absent in lines from before ADR 0141. */
+  /** Lines written before rungs and plans existed lack these two. */
   rung: Type.Optional(Type.Integer()),
   plan: Type.Optional(Type.String()),
   model: Type.Optional(Type.String()),
@@ -110,7 +110,7 @@ export const RoutingDecisionsResponse = Type.Object({
 });
 export type RoutingDecisionsResponse = Static<typeof RoutingDecisionsResponse>;
 
-/** One tenth of the 0 to 1 range for one Jev question (ADR 0144). */
+/** One tenth of the 0 to 1 range for one Jev question. */
 export const CalibrationBucket = Type.Object({
   from: Type.Number(),
   to: Type.Number(),
@@ -136,7 +136,7 @@ export const CalibrationBar = Type.Object({
 });
 export type CalibrationBar = Static<typeof CalibrationBar>;
 
-/** Decisions on one rung that went to one place, and how the runs that followed them ended (ADR 0141). */
+/** Decisions on one rung that went to one place, and how the runs that followed them ended. */
 export const CalibrationRung = Type.Object({
   rung: Type.Integer(),
   /** `local`, else the ladder plan (`wait` when no plan had room). */
@@ -191,7 +191,7 @@ export const CalibrationResponse = Type.Object({
 });
 export type CalibrationResponse = Static<typeof CalibrationResponse>;
 
-/** Apply a suggested bar, or turn exploring off (ADR 0144). Exploring can only be turned off here. */
+/** Apply a suggested bar, or turn exploring off. Exploring can only be turned off here. */
 export const UsageRouterRequest = Type.Object(
   { threshold: Type.Optional(Type.Number()), explore: Type.Optional(Type.Literal(0)) },
   { additionalProperties: false },
