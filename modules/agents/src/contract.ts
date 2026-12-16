@@ -57,7 +57,6 @@ export interface AgentAttention {
 
 /** What a launch hook adds to one agent's Pi process. */
 export interface LaunchContext {
-  /** Environment variables added to the agent's process. */
   env?: Record<string, string>;
   /**
    * Replaces the agent's tool allowlist for this launch: `--tools <these> --exclude-tools mcp__*`. At most one hook
@@ -75,7 +74,6 @@ export type LaunchHook = (agent: Agent, workspace: Workspace) => LaunchContext |
 
 /** What a fresh agent needs to pick up this agent's work, read from its session file. */
 export interface AgentHandoff {
-  /** The session file path, when the agent has one. */
   sessionFile?: string;
   /** The text blocks of the last assistant message that has text, cut to 1,500 characters. */
   lastText?: string;
@@ -89,7 +87,6 @@ export interface ModelCall {
   workspaceId: string;
   role: AgentRole;
   kind: ChatKind;
-  /** The agent's session file when known. */
   sessionFile?: string;
   /** The chat's model as `provider/id`, such as `spore/auto`; undefined when unknown. */
   requestedModel?: string;

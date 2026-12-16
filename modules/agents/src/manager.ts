@@ -414,7 +414,6 @@ export class AgentManager {
     this.options.onChange(id, "delivery");
   }
 
-  /** The chats of a workspace. */
   chats(workspaceId: string): Agent[] {
     return [...this.agents.values()]
       .filter((live) => live.record.workspaceId === workspaceId)
