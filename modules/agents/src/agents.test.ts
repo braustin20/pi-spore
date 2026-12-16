@@ -51,7 +51,7 @@ async function setup(
   agentsModule = createAgentsModule({
     pi: { command: process.execPath, args: [FAKE_PI] },
     resourceArgs: async () => ["--no-extensions"],
-    // A test that names an agent folder reads its settings.json instead (ADR 0013).
+    // A test that names an agent folder reads its settings.json instead.
     ...(options.agentDir
       ? {}
       : { roleDefaults: async () => ({ provider: "fake", modelId: "fake-1", thinking: "high" }) }),
@@ -258,7 +258,7 @@ describe("agents", () => {
       "fake-1",
       "--thinking",
       "high",
-      // `subagent` is active from the first request, so a reviewer can start in a Home answer's turn (ADR 0189).
+      // `subagent` is active from the first request, so a reviewer can start in a Home answer's turn.
       "--exclude-tools",
       "subagents_enable",
     ]);
@@ -269,7 +269,7 @@ describe("agents", () => {
       PI_SPORE_URL: server.url,
       PI_SPORE_SERVER_PID: String(process.pid),
       PI_SPORE_TOKEN: expect.stringMatching(/^[0-9a-f]{64}$/),
-      // pi-subagents refuses deeper helpers itself (ADR 0168).
+      // pi-subagents refuses deeper helpers itself.
       PI_SUBAGENT_MAX_DEPTH: "2",
     });
     expect(statuses(agentId)).toEqual(["starting", "idle", "busy", "idle"]);
@@ -547,7 +547,7 @@ describe("agents", () => {
     );
   });
 
-  describe("limits come from settings.json (R3.6)", () => {
+  describe("limits come from settings.json", () => {
     const home = () => join(scratch, "home");
     const writeSettings = (text: string) => {
       mkdirSync(home(), { recursive: true });
@@ -571,7 +571,7 @@ describe("agents", () => {
       expect(await json(await pending)).toEqual({ disposition: "started" });
     });
 
-    it("passes agents.maxSubagentDepth to Pi as PI_SUBAGENT_MAX_DEPTH (ADR 0168)", async () => {
+    it("passes agents.maxSubagentDepth to Pi as PI_SUBAGENT_MAX_DEPTH", async () => {
       writeSettings('{"agents":{"maxSubagentDepth":0}}');
       await setup({}, { PI_SUBAGENT_MAX_DEPTH: "5" }, { home: home() });
       const { agentId } = await makeAgent();
@@ -600,7 +600,7 @@ describe("agents", () => {
     });
   });
 
-  describe("a waiting chat takes the slot of an idle one (ADR 0026)", () => {
+  describe("a waiting chat takes the slot of an idle one", () => {
     const idleAfterPrompt = async (agentId: string, message: string) => {
       await json(await prompt(agentId, message));
       await until(() => status(agentId) === "idle" && statuses(agentId).length >= 4);
@@ -680,7 +680,7 @@ describe("agents", () => {
     expect(launches()[0]?.env.PI_SPORE_UNITY_PROJECT).toBe(folder);
   });
 
-  describe("model list without a chat (ADR 0120)", () => {
+  describe("model list without a chat", () => {
     const gone = (pid: number) => {
       try {
         process.kill(pid, 0);
@@ -857,7 +857,7 @@ describe("agents", () => {
     });
   });
 
-  describe("the model of a new chat (ADR 0120)", () => {
+  describe("the model of a new chat", () => {
     it("starts a new worker chat on the model it was created with and the role's thinking", async () => {
       await setup();
       const { workspaceId } = await makeAgent();
@@ -931,7 +931,7 @@ describe("agents", () => {
     });
   });
 
-  describe("orchestrator role (ADR 0120)", () => {
+  describe("orchestrator role", () => {
     const withSettings = (settings: unknown) => {
       const agentDir = join(scratch, "pi-agent");
       mkdirSync(agentDir, { recursive: true });
@@ -983,7 +983,7 @@ describe("agents", () => {
     });
   });
 
-  describe("role models (ADR 0181)", () => {
+  describe("role models", () => {
     type Listed = {
       roles: {
         name: string;
@@ -1089,7 +1089,7 @@ describe("agents", () => {
       expect(note("blank")).toBeUndefined();
       // A name with only an `agentOverrides` entry has no description.
       expect(note("oracle")).toBeUndefined();
-      // A pi-spore role keeps its own note, even with a pi-subagents file of that name (ADR 0181).
+      // A pi-spore role keeps its own note, even with a pi-subagents file of that name.
       expect(note("worker")).not.toBe("A built-in worker note");
       expect(roles.filter((role) => role.kind === "role" && !role.description)).toEqual([]);
     });
@@ -1352,7 +1352,7 @@ function agentsProbe() {
   };
 }
 
-describe("each agent's last activity (R15)", () => {
+describe("each agent's last activity", () => {
   const activity = async (agentId: string) =>
     agentsModule
       .manager()
@@ -1447,7 +1447,7 @@ describe("each agent's last activity (R15)", () => {
   });
 });
 
-describe("chats (ADR 0030)", () => {
+describe("chats", () => {
   const view = async (agentId: string) =>
     (await json<{ agent: Agent }>(await server.request("GET", `/api/agents/${agentId}`))).agent;
   const chats = async (workspaceId: string) =>
@@ -1727,9 +1727,9 @@ describe("chats (ADR 0030)", () => {
     const plannerTools = argv[argv.indexOf("--tools") + 1]?.split(",") ?? [];
     expect(plannerTools).toContain("start_helper");
     expect(plannerTools).not.toContain("subagent");
-    // ADR 0202 decision 9: the planner chat may hand work to Hermes.
+    // The planner chat may hand work to Hermes.
     expect(plannerTools).toContain("ask_hermes");
-    // ADR 0205: the planner chat may propose a provider; the user approves it on Home.
+    // The planner chat may propose a provider; the user approves it on Home.
     expect(plannerTools).toContain("propose_provider");
     expect(launch?.argv).toEqual([
       "--mode",
@@ -1932,7 +1932,7 @@ describe("chats (ADR 0030)", () => {
   });
 });
 
-describe("pi-subagents helpers as child runs (R3.3, ADR 0034)", () => {
+describe("pi-subagents helpers as child runs", () => {
   const helper = (agentId: string, id: string, state: string, agent = "scout") =>
     prompt(agentId, `helper:${id}:${agent}:${state}`);
   const childEvents = (agentId: string) =>
@@ -2193,7 +2193,7 @@ describe("pi-subagents helpers as child runs (R3.3, ADR 0034)", () => {
     expect(events(agentId).slice(before)).toEqual([]);
   });
 
-  describe("router status (R4.5)", () => {
+  describe("router status", () => {
     const routerStatus = async (agentId: string) =>
       (await json<{ agent: Agent }>(await server.request("GET", `/api/agents/${agentId}`))).agent
         .routerStatus;
@@ -2313,7 +2313,7 @@ describe("pi-subagents helpers as child runs (R3.3, ADR 0034)", () => {
   });
 });
 
-describe("workspace working labels (R7)", () => {
+describe("workspace working labels", () => {
   const DAY = 86_400_000;
   const START = 1_700_000_000_000;
 
@@ -2603,7 +2603,7 @@ describe("deliveries on the job runner", () => {
   });
 });
 
-describe("stage agents (R6)", () => {
+describe("stage agents", () => {
   let api: Agents;
   const probe: ServerModule = {
     id: "stage-probe",
@@ -2803,7 +2803,7 @@ describe("stage agents (R6)", () => {
     expect(await api.modelsUsed(stage.id)).toEqual([]);
   });
 
-  it("hands a fresh agent the last tool calls and text, never a tool result (ADR 0198)", async () => {
+  it("hands a fresh agent the last tool calls and text, never a tool result", async () => {
     await setupStages();
     const { agentId } = await makeAgent();
     const sessionFileOf = () =>

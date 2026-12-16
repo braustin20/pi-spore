@@ -16,9 +16,9 @@ export interface PiProcessOptions {
   onEvent(event: Record<string, unknown>): void;
   onDialog(dialog: AgentDialog, timeoutMs: number | undefined): void;
   onNotice(level: string, message: string): void;
-  /** The `subagent-async` widget changed. `lines` is undefined when pi-subagents cleared it (ADR 0034). */
+  /** The `subagent-async` widget changed. `lines` is undefined when pi-subagents cleared it. */
   onChildRuns(lines: unknown): void;
-  /** The router extension set or cleared its "Waiting for <model>" status (R4.5). */
+  /** The router extension set or cleared its "Waiting for <model>" status. */
   onRouterStatus(text: string | undefined): void;
   /** A `subagent-inspect` widget carries a reply. Its retraction (no lines) is not passed on. */
   onInspectReply(lines: unknown): void;

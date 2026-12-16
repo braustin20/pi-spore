@@ -5,7 +5,7 @@ const widget = (payload: unknown, prefix = "PI_SUBAGENT_ASYNC_JSON:") => [
   `${prefix}${JSON.stringify(payload)}`,
 ];
 
-// Trimmed from a real pi-subagents 0.86.0 run (spike Q5), with the extra fields it sends.
+// Trimmed from a real pi-subagents 0.86.0 run, with the extra fields it sends.
 const snapshot = {
   kind: "pi-subagents.async-status-snapshot",
   version: 1,
