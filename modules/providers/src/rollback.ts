@@ -5,7 +5,7 @@ import type { ProviderApply, ProviderApplyFile } from "@pi-spore/shared";
 import { errnoOf, readBytes, sha256Of, writeAtomic } from "./pi-config.js";
 
 /**
- * Rollback (ADR 0205, decision 8), one user action: every file an apply and its route wrote goes back to the bytes
+ * Rollback, one user action: every file an apply and its route wrote goes back to the bytes
  * from before it, byte for byte. `failed` is included on purpose: such an apply still has its backups, and its
  * message says pi-spore left a file as it was.
  */

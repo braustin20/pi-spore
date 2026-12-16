@@ -42,7 +42,7 @@ const fail = (detail: string): CheckResult => ({ ok: false, detail });
 const pathOf = (manifest: ProviderManifest, path: string) =>
   `${manifest.endpoint.replace(/\/+$/, "")}${path}`;
 
-/** No key means no `Authorization` header at all (ADR 0204, decision 3). */
+/** No key means no `Authorization` header at all. */
 const authHeaders = (key: string | undefined): Record<string, string> =>
   key === undefined ? {} : { authorization: `Bearer ${key}` };
 
@@ -245,7 +245,7 @@ const noAnswer = (label: string, reason: string): CheckResult => fail(`${label}:
 const is2xx = (status: number) => status >= 200 && status < 300;
 
 /**
- * Probes the provider a manifest names (ADR 0205, decision 2): the health URL answers 2xx, the model list holds the
+ * Probes the provider a manifest names: the health URL answers 2xx, the model list holds the
  * model, one generation streams with a sane token count, and one tool call comes back with valid arguments. It stops
  * at the first failed check. Every `detail` is pi-spore's own text: no response body, header, error message, or key
  * reaches a detail, a stored row, or a log line.

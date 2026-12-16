@@ -103,7 +103,7 @@ function Choices({
     <>
       <DeclineNote note={note} onChange={setNote} />
       <div className="flex gap-2 max-md:flex-wrap">
-        {/* No subject: the server refuses a changed one (ADR 0205, decision 6). */}
+        {/* No subject: the server refuses a changed one. */}
         <Button variant="primary" disabled={busy} onClick={() => approve()}>
           Approve
         </Button>
@@ -116,7 +116,7 @@ function Choices({
 }
 
 /**
- * The two provider approvals on Home (ADR 0205, decisions 6 and 7). They show only what the server sent: the diffs
+ * The two provider approvals on Home. They show only what the server sent: the diffs
  * are already redacted, so no key reaches the browser.
  */
 export function approvalViews(DeclineNote: Note): {

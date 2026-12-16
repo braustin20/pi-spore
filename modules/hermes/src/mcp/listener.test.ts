@@ -1,5 +1,5 @@
-// The MCP listener's own guards (card Hermes 1.3), with a FAKE MCP client and a FAKE Tailscale lookup that answers
-// loopback. Passing tests here are not live proof: that is card Hermes 1.5.
+// The MCP listener's own guards, with a FAKE MCP client and a FAKE Tailscale lookup that answers
+// loopback. Passing tests here are not live proof against a real Hermes.
 import { chmodSync } from "node:fs";
 import { createServer, Server } from "node:net";
 import { join } from "node:path";

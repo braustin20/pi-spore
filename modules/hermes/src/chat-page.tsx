@@ -1,6 +1,6 @@
 /**
- * The Hermes page (ADR 0202, card Hermes 2.1): the connector status, the profile's sessions, a chat with one
- * pi-spore-owned session, and, with no session open, the handoffs of card Hermes 1.2. The browser talks only to
+ * The Hermes page: the connector status, the profile's sessions, a chat with one
+ * pi-spore-owned session, and, with no session open, the handoffs. The browser talks only to
  * pi-spore; it never sees the Hermes key.
  */
 import { type ApiClient, useApi } from "@pi-spore/module-api";
@@ -43,7 +43,7 @@ export const STATUS_MS = 5_000;
 const PAGE = 100;
 /** Pages read at most to reach the messages shown already, after a reconnect or a run's end. */
 const CATCH_UP_PAGES = 10;
-/** Hermes keeps a run's Idempotency-Key for 24 h after the run ends (spike Q2). */
+/** Hermes keeps a run's Idempotency-Key for 24 h after the run ends. */
 const KEY_RETENTION_MS = 24 * 3_600_000;
 
 const STATUS_TONE: Record<HermesStatus["state"], Tone> = {

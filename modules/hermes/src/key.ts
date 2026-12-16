@@ -14,9 +14,9 @@ export const expandHome = (path: string): string =>
 const octal = (mode: number) => (mode & 0o777).toString(8).padStart(4, "0");
 
 /**
- * Reads the Hermes key at use time (ADR 0202 decision 8), so a changed or removed file applies at once. The folder
+ * Reads the Hermes key at use time, so a changed or removed file applies at once. The folder
  * must be `0700` or narrower and the file `0600` or narrower, as for any secret pi-spore keeps. `what` names the
- * secret in errors: the MCP listener reads its token with this loader too (card Hermes 1.3).
+ * secret in errors: the MCP listener reads its token with this loader too.
  */
 export async function readKey(path: string, what = "Hermes key"): Promise<string> {
   if (!isAbsolute(path)) throw new KeyFileError(`The ${what} file ${path} is not an absolute path`);

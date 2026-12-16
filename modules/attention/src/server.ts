@@ -59,7 +59,7 @@ const MIGRATIONS = [
     answered_at INTEGER
   )`,
   "CREATE INDEX attention_questions_by_state ON attention_questions (state, created_at)",
-  // ADR 0100: decision gates on Home.
+  // Decision gates on Home.
   `CREATE TABLE attention_approvals (
     id TEXT PRIMARY KEY,
     kind TEXT NOT NULL,
@@ -78,7 +78,7 @@ const MIGRATIONS = [
   "ALTER TABLE attention_questions ADD COLUMN recommended INTEGER",
   // A JSON array of QuestionStep. NULL for an old-form question: its one step comes from `question` and `choices`.
   "ALTER TABLE attention_questions ADD COLUMN steps TEXT",
-  // ADR 0196: one row per browser that turned phone notifications on.
+  // One row per browser that turned phone notifications on.
   `CREATE TABLE attention_push_subscriptions (
     id TEXT PRIMARY KEY,
     endpoint TEXT NOT NULL UNIQUE,
@@ -88,7 +88,7 @@ const MIGRATIONS = [
     label TEXT NOT NULL,
     created_at INTEGER NOT NULL
   )`,
-  // A JSON array of LinkedArtifact (ADR 0200). NULL for none, so the rows written before it still load. Migrations
+  // A JSON array of LinkedArtifact. NULL for none, so the rows written before it still load. Migrations
   // go by position, so a new one always goes last; see the upgrade test in modules/bridge/src/bridge.test.ts.
   "ALTER TABLE attention_questions ADD COLUMN artifacts TEXT",
 ];
@@ -102,9 +102,9 @@ interface SubscriptionRow {
   subject: string;
 }
 
-/** A desktop page's focus report counts this long, so a closed tab stops counting by itself (ADR 0196). */
+/** A desktop page's focus report counts this long, so a closed tab stops counting by itself. */
 const FOCUS_MS = 60_000;
-/** The push service shows these, so cut them to what fits a lock screen (ADR 0196). */
+/** The push service shows these, so cut them to what fits a lock screen. */
 const PUSH_TEXT = 200;
 
 interface ApprovalRow {
@@ -206,7 +206,7 @@ function readSteps(row: Row): QuestionStep[] {
   }
 }
 
-/** The question's artifact links (ADR 0200); `file` wrote the JSON, so a parse failure means a broken row. */
+/** The question's artifact links; `file` wrote the JSON, so a parse failure means a broken row. */
 function readArtifacts(row: Row): LinkedArtifact[] {
   try {
     return JSON.parse(row.artifacts ?? "[]") as LinkedArtifact[];
@@ -276,7 +276,7 @@ function answerText(step: QuestionStep, answer: StepAnswer, n: number): string {
 }
 
 /**
- * Home's Running panel shows one row per workspace (R15.1). A workspace's row shows the chat that says most about
+ * Home's Running panel shows one row per workspace. A workspace's row shows the chat that says most about
  * its work: a stage chat that works, then a stage chat that waits for a worker slot, then the workspace's active
  * worker chat, then the newest of the rest. `others` counts the chats behind the row; a worker chat that waits
  * on its pipeline reports "pipeline", which only waits for the stage, so it does not count. A workspace that works
@@ -319,9 +319,9 @@ export interface AttentionModuleOptions {
 }
 
 /**
- * Home (R15): questions from agents, and what needs the user across workspaces, built from the agents module's
+ * Home: questions from agents, and what needs the user across workspaces, built from the agents module's
  * state. Browsers follow topic `attention:inbox`, which sends the whole inbox after every change. A new chat item
- * also goes to every phone that subscribed, as a Web Push (ADR 0196).
+ * also goes to every phone that subscribed, as a Web Push.
  */
 export const createAttentionModule = ({
   sendPush = sendWebPush,
@@ -406,7 +406,7 @@ export const createAttentionModule = ({
         const workspace = places.get(agent.workspaceId);
         if (!workspace) continue;
         const base = { agentId: agent.id, workspace, chat: chatOf(agent) };
-        // A running row also says what its chat did last (R15). Nothing shows before the chat has done anything.
+        // A running row also says what its chat did last. Nothing shows before the chat has done anything.
         const row = activity === undefined ? base : { ...base, activity };
         for (const { dialog, openedAt } of dialogs)
           items.push({ kind: "dialog", at: openedAt, ...base, dialog });
@@ -418,7 +418,7 @@ export const createAttentionModule = ({
           running.push({ ...row, status: "pipeline", detail: agent.workingFor, since });
         else if (
           waitingSince !== undefined &&
-          // A pipeline stage agent reports to its pipeline, which moves on by itself (R6).
+          // A pipeline stage agent reports to its pipeline, which moves on by itself.
           agent.kind !== "stage" &&
           !asking.has(agent.id) &&
           workspace.state === "active"
@@ -433,8 +433,8 @@ export const createAttentionModule = ({
           });
       }
       // A pipeline run works on its stage chats, so a lane's own chats can all be stopped while its run goes on.
-      // The workspace works for the run, so Home shows that label on one chat of it, as the list column does
-      // (R15.1). A workspace whose chat already has a running item keeps it, so the row needs no new rank.
+      // The workspace works for the run, so Home shows that label on one chat of it, as the list column does.
+      // A workspace whose chat already has a running item keeps it, so the row needs no new rank.
       const workingWorkspaces = new Set(running.map((item) => item.workspace.id));
       for (const [workspaceId, label] of agents.workspacesWorkingFor()) {
         const workspace = places.get(workspaceId);
@@ -528,7 +528,7 @@ export const createAttentionModule = ({
           host.log.info("Removed a push subscription that is gone", { subscription: row.id });
           return;
         }
-        // Never the endpoint, keys, or payload (ADR 0196).
+        // Never the endpoint, keys, or payload.
         host.log.warn("Push failed", { subscription: row.id, status });
       } catch (error) {
         const code = (error as NodeJS.ErrnoException).code;
@@ -566,7 +566,7 @@ export const createAttentionModule = ({
       }
     };
     /**
-     * ADR 0033: a question from a worker chat that is no longer active is closed. It stays in that chat's history;
+     * A question from a worker chat that is no longer active is closed. It stays in that chat's history;
      * after the chat is made active again, the user writes to it directly.
      */
     const closeQuestions = (agentId: string) => {
@@ -579,14 +579,14 @@ export const createAttentionModule = ({
     };
     host.jobs.onChange(changed);
     agents.onChange((agentId, change) => {
-      // Home shows only the running count (`helpers`), not each helper step or tool (ADR 0176).
+      // Home shows only the running count (`helpers`), not each helper step or tool.
       if (change === "children") return;
       if (change === "chat" && !agents.get(agentId).active) closeQuestions(agentId);
       changed();
     });
-    // A run starts or ends, so which workspaces work changes, and with them Home's Running panel (R15.1).
+    // A run starts or ends, so which workspaces work changes, and with them Home's Running panel.
     agents.onWorkspaceWorkingFor(() => changed());
-    // ADR 0121: what a deleted chat or workspace asked goes with it.
+    // What a deleted chat or workspace asked goes with it.
     const deleteWhere = (column: "agent_id" | "workspace_id", id: string) => {
       host.store.run(`DELETE FROM attention_questions WHERE ${column} = ?`, id);
       host.store.run(`DELETE FROM attention_approvals WHERE ${column} = ?`, id);
@@ -746,7 +746,7 @@ export const createAttentionModule = ({
         throw new ApiError(409, "approval_deciding", "That approval is being carried out");
       return row;
     };
-    /** Stores the decision and queues it for the asking agent in one transaction (architecture 6). */
+    /** Stores the decision and queues it for the asking agent in one transaction. */
     const decide = (row: ApprovalRow, approved: boolean, subject: string, outcome: string) =>
       host.store.transaction(() => {
         const now = host.now();
@@ -873,7 +873,7 @@ export const createAttentionModule = ({
       c.json({ question: toQuestion(load(c.req.param("id"))) }),
     );
 
-    /** Stores the answer and queues it for the agent in one transaction (architecture 6). */
+    /** Stores the answer and queues it for the agent in one transaction. */
     host.routes.post("/questions/:id/answer", async (c) => {
       const request = parseJsonBody(AnswerQuestionRequest, await c.req.text(), "answer");
       const question = host.store.transaction(() => {

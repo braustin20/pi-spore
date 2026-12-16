@@ -40,8 +40,8 @@ import { routeProvider, routeSubjectOf } from "./route.js";
 
 export * from "./contract.js";
 
-// The probe result is kept whether it passed or failed, with its times, so Home can show what was tested and when
-// (ADR 0205, decision 2). The checks are JSON: pi-spore writes them and reads them back.
+// The probe result is kept whether it passed or failed, with its times, so Home can show what was tested and
+// when. The checks are JSON: pi-spore writes them and reads them back.
 const MIGRATIONS = [
   `CREATE TABLE providers_probes (
     id TEXT PRIMARY KEY,
@@ -54,7 +54,7 @@ const MIGRATIONS = [
     ok INTEGER NOT NULL,
     checks TEXT NOT NULL
   )`,
-  // One row per approved apply (ADR 0205, decisions 6 and 8). `files` is JSON: where each file's backup is.
+  // One row per approved apply. `files` is JSON: where each file's backup is.
   `CREATE TABLE providers_applies (
     id TEXT PRIMARY KEY,
     approval_id TEXT NOT NULL,
@@ -67,10 +67,10 @@ const MIGRATIONS = [
     files TEXT NOT NULL,
     message TEXT NOT NULL
   )`,
-  // Yes 2 (ADR 0205, decision 7): when the user's second yes routed to the provider. NULL when it did not.
+  // Yes 2: when the user's second yes routed to the provider. NULL when it did not.
   // Migrations go by position, so a new one always goes last.
   "ALTER TABLE providers_applies ADD COLUMN routed_at INTEGER",
-  // Rollback (ADR 0205, decision 8): when the user rolled the apply and its route back. NULL when they did not.
+  // Rollback: when the user rolled the apply and its route back. NULL when they did not.
   "ALTER TABLE providers_applies ADD COLUMN rolled_back_at INTEGER",
 ];
 
@@ -144,14 +144,14 @@ export interface ProvidersModuleOptions {
   piTimeoutMs?: number;
 }
 
-/** The `secretRef` form that names a key file in pi-spore's providers folder (ADR 0204, decision 3). */
+/** The `secretRef` form that names a key file in pi-spore's providers folder. */
 const KEY_PREFIX = "file:~/.pi-spore/providers/";
 
 /** What a header value holds verbatim: printable ASCII, so a line break never reaches a request. */
 const HEADER_SAFE = /^[ -~]+$/;
 
 /**
- * The provider probe, apply, route, and rollback (ADR 0205, decisions 1 to 9, card Hermes 3.2). The probe reads the
+ * The provider probe, apply, route, and rollback. The probe reads the
  * manifest from the project artifacts, resolves the key the manifest names, runs every readiness check, and stores
  * the result. A proposal files a `provider-apply` approval with the exact `models.json` change; only the user's
  * approve writes it, checks it through Pi, and restores the backup when a check fails. An apply that ended `applied`
@@ -185,7 +185,7 @@ export function createProvidersModule(options: ProvidersModuleOptions = {}): Ser
       const agentDir =
         options.agentDir ?? process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent");
       const modelsPath = join(agentDir, "models.json");
-      // The router's own file, which only the second yes changes (ADR 0205, decision 7).
+      // The router's own file, which only the second yes changes.
       const settingsPath = join(host.home.root, "settings.json");
       const appliesDir = join(host.home.root, "providers", "applies");
       /** The absolute path of the key file a `file:` ref names. */
@@ -228,7 +228,7 @@ export function createProvidersModule(options: ProvidersModuleOptions = {}): Ser
       /**
        * The key `secretRef` names, trimmed. A file that cannot be read or holds nothing is refused with an error that
        * names the ref and never a value. So is a value that cannot go in a header, because the runtime's own error
-       * quotes such a value back in full (ADR 0205, decision 2).
+       * quotes such a value back in full.
        */
       const readKey = async (
         secretRef: ProviderManifest["secretRef"],
@@ -314,7 +314,7 @@ export function createProvidersModule(options: ProvidersModuleOptions = {}): Ser
               `The probe of ${request.manifest} failed (probe ${probe.id}), so nothing was filed. ${checks}`,
             );
           }
-          // Nothing is written here: the file is read, and the change is built and shown (ADR 0205, decision 6).
+          // Nothing is written here: the file is read, and the change is built and shown.
           const file = await readConfigFile(modelsPath);
           const existing = existingProvider(file, manifest);
           const entry = entryOf(
@@ -380,7 +380,7 @@ export function createProvidersModule(options: ProvidersModuleOptions = {}): Ser
       };
 
       /**
-       * Yes 2 (ADR 0205, decision 7): after an apply ended `applied`, file the route approval for the same asking
+       * Yes 2: after an apply ended `applied`, file the route approval for the same asking
        * agent and workspace. Filing writes no file. When the change cannot be built, the apply still ends `applied`
        * and its message says the route was not filed, so neither the user nor the agent reads a routing that did not
        * happen.
@@ -489,7 +489,7 @@ export function createProvidersModule(options: ProvidersModuleOptions = {}): Ser
           }),
       });
 
-      // Yes 2 (ADR 0205, decisions 7 and 9): only this approve writes `settings.json`.
+      // Yes 2: only this approve writes `settings.json`.
       approvals.register({
         kind: PROVIDER_ROUTE,
         subject: ProviderRouteSubject,
@@ -548,10 +548,9 @@ export function createProvidersModule(options: ProvidersModuleOptions = {}): Ser
       );
       host.routes.get("/applies/:id", async (c) => c.json({ apply: findApply(c.req.param("id")) }));
 
-      // `POST /api/providers/applies/:id/rollback` (the user's token only: no bridge route and no tool, ADR 0205
-      // decision 9): put every file the apply and its route wrote back to the bytes from before it. An apply in
-      // another state has nothing to undo, and a file someone edited afterwards is refused by name, so pi-spore never
-      // undoes that edit.
+      // `POST /api/providers/applies/:id/rollback` (the user's token only: no bridge route and no tool): put every
+      // file the apply and its route wrote back to the bytes from before it. An apply in another state has nothing to
+      // undo, and a file someone edited afterwards is refused by name, so pi-spore never undoes that edit.
       host.routes.post("/applies/:id/rollback", async (c) => {
         const id = c.req.param("id");
         const apply = await oneAtATime(async () => {

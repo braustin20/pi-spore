@@ -10,11 +10,11 @@ export interface ApprovalViewProps {
   decline: (note?: string) => void;
 }
 
-/** What a question's linked file opens (ADR 0200). Another module sets it; without one the card shows the path as text. */
+/** What a question's linked file opens. Another module sets it; without one the card shows the path as text. */
 export type ArtifactLink = ComponentType<{ artifact: LinkedArtifact; children: ReactNode }>;
 
 /**
- * Lets the module that owns an approval kind show it on Home with its own details and choices (ADR 0100). A kind
+ * Lets the module that owns an approval kind show it on Home with its own details and choices. A kind
  * with no view gets a plain one: its title, the reason, and approve or decline.
  */
 export interface AttentionWeb {

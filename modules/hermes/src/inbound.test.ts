@@ -1,5 +1,5 @@
-// Requests from Hermes through the MCP listener (card Hermes 1.3), with a FAKE MCP client, a FAKE Tailscale lookup
-// (loopback), and the FAKE Pi. Passing tests here are not live proof: that is card Hermes 1.5.
+// Requests from Hermes through the MCP listener, with a FAKE MCP client, a FAKE Tailscale lookup
+// (loopback), and the FAKE Pi. Passing tests here are not live proof against a real Hermes.
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
