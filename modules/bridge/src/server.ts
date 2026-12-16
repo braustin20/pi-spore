@@ -66,7 +66,7 @@ export function tail(text: string): { text: string; truncated: boolean } {
 /**
  * The server side of spore-bridge (architecture 2): routes under `/api/bridge/` that agents call with their own
  * token. Every route acts for the calling agent and its workspace only. Mutating calls carry the tool call id as
- * their Idempotency-Key, which the server scopes to the agent (receipts).
+ * their Idempotency-Key, which the server scopes to the agent.
  */
 export const bridgeModule: ServerModule = {
   id: "bridge",
