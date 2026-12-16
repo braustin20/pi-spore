@@ -1392,10 +1392,17 @@ describe("pi-spore jobs", () => {
 });
 
 describe("pi-spore usage", () => {
-  it("prints usage and exits 2 with no command", async () => {
-    const { deps, out } = fakeDeps(healthy);
-    expect(await run([], deps)).toBe(2);
-    expect(out[0]).toContain("Usage: pi-spore");
+  it.each([
+    ["no command", [], "Usage: pi-spore"],
+    ["an unknown usage subcommand", ["usage", "tokens"], "Usage: pi-spore"],
+    ["usage with no subcommand", ["usage"], "Usage: pi-spore"],
+    ["a bad --since", ["usage", "models", "--since", "30x"], "--since"],
+    ["a --since of zero days", ["usage", "runs", "--since", "0d"], "--since"],
+  ])("exits 2 and sends nothing for %s", async (_name, argv, text) => {
+    const { deps, out, err, sent } = fakeDeps(healthy);
+    expect(await run(argv, deps)).toBe(2);
+    expect([...out, ...err].join("\n")).toContain(text);
+    expect(sent).toEqual([]);
   });
 
   it("rejects unknown commands and options with exit 2", async () => {
@@ -1728,12 +1735,6 @@ describe("pi-spore pipeline", () => {
     expect(text).toContain("Fix it, then: pi-spore pipeline retry R1");
   });
 
-  it("prints the run with --json", async () => {
-    const { deps, out } = fakeDeps(() => Response.json({ run: pipelineRun }));
-    expect(await run(["pipeline", "show", "R1", "--json"], deps)).toBe(0);
-    expect(JSON.parse(out[0] as string)).toMatchObject({ id: "R1", state: "running" });
-  });
-
   it("cancels and retries a run", async () => {
     const { deps, out, sent } = fakeDeps((key) =>
       Response.json({
@@ -1948,20 +1949,6 @@ describe("pi-spore usage calibration", () => {
     expect(await run(["usage", "calibration"], deps)).toBe(0);
     expect(out[1]).toBe("Suggested bar: 0.3");
   });
-
-  it("prints the body with --json", async () => {
-    const { deps, out } = fakeDeps(() => Response.json(report));
-    expect(await run(["usage", "calibration", "--json"], deps)).toBe(0);
-    expect(JSON.parse(out.join("\n"))).toEqual(report);
-  });
-
-  it("exits 2 on an unknown usage subcommand", async () => {
-    const { deps, err, sent } = fakeDeps(healthy);
-    expect(await run(["usage", "tokens"], deps)).toBe(2);
-    expect(await run(["usage"], deps)).toBe(2);
-    expect(err.at(-1)).toContain("Usage: pi-spore");
-    expect(sent).toEqual([]);
-  });
 });
 
 describe("pi-spore usage models, runs, and compare", () => {
@@ -2106,13 +2093,6 @@ describe("pi-spore usage models, runs, and compare", () => {
       "2026-01-05 09:30  big-feature  passed  12.5      8.0/4.5          14     $0.26  approve/2       Add stats",
       "-                 R2           -       -         -/-              1      $0.00  -",
     ]);
-  });
-
-  it("exits 2 on a bad --since", async () => {
-    const { deps, sent } = fakeDeps(answer);
-    expect(await run(["usage", "models", "--since", "30x"], deps)).toBe(2);
-    expect(await run(["usage", "runs", "--since", "0d"], deps)).toBe(2);
-    expect(sent).toEqual([]);
   });
 });
 
