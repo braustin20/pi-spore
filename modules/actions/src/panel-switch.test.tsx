@@ -133,22 +133,10 @@ describe("the Actions panel when the workspace changes", () => {
 
 describe("the Details spinner while the Actions panel loads", () => {
   type Pending = Awaited<ReturnType<typeof render>>;
-  const listAnswers =
-    ({ w2List }: Pending) =>
-    () =>
-      w2List.resolve(list("test"));
-  const listFails =
-    ({ w2List }: Pending) =>
-    () =>
-      w2List.reject(new Error("no config"));
-  const runsAnswer =
-    ({ w2Runs }: Pending) =>
-    () =>
-      w2Runs.resolve({ runs: [] });
-  const runsFail =
-    ({ w2Runs }: Pending) =>
-    () =>
-      w2Runs.reject(new Error("no runs"));
+  const listAnswers = (view: Pending) => view.w2List.resolve(list("test"));
+  const listFails = (view: Pending) => view.w2List.reject(new Error("no config"));
+  const runsAnswer = (view: Pending) => view.w2Runs.resolve({ runs: [] });
+  const runsFail = (view: Pending) => view.w2Runs.reject(new Error("no runs"));
 
   it.each([
     ["the list answers, then the runs", listAnswers, runsAnswer],
@@ -161,9 +149,9 @@ describe("the Details spinner while the Actions panel loads", () => {
 
     await view.show("w2");
     expect(view.loading()).toBe(true);
-    await view.settle(first(view));
+    await view.settle(() => first(view));
     expect(view.loading()).toBe(true);
-    await view.settle(second(view));
+    await view.settle(() => second(view));
     expect(view.loading()).toBe(false);
   });
 });
