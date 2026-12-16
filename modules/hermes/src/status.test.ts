@@ -58,8 +58,6 @@ describe("Hermes connector status", () => {
     expect(h.fake.requests[1]?.headers.authorization).toBe(`Bearer ${h.key}`);
   });
 
-  const raw = (body: string) => ({ answers: { "/health": { status: 200, raw: body } } });
-
   it.each<[string, Partial<Harness["fake"]["options"]>, string]>([
     [
       "a missing capability flag",
@@ -67,14 +65,21 @@ describe("Hermes connector status", () => {
       "run_unknown_resolution",
     ],
     ["a flag that is false", { falseFlag: "run_stop" }, "run_stop"],
-    ["an untested minor version", { version: "0.24.0" }, "0.24.0"],
     [
       "a /v1/models list without the profile's model",
       { models: ["homelab-maintainer"] },
       "pi-spore",
     ],
-    ["health that is not JSON", raw("<html>"), "not JSON"],
-    ["health without a version", raw('{"status":"ok"}'), "version"],
+    [
+      "health that is not JSON",
+      { answers: { "/health": { status: 200, raw: "<html>" } } },
+      "not JSON",
+    ],
+    [
+      "health without a version",
+      { answers: { "/health": { status: 200, raw: '{"status":"ok"}' } } },
+      "version",
+    ],
   ])("is incompatible on %s, and names it", async (_cause, options, part) => {
     h = await harness();
     Object.assign(h.fake.options, options);
@@ -83,10 +88,12 @@ describe("Hermes connector status", () => {
     expect("detail" in now && now.detail).toContain(part);
   });
 
-  it("names the tested version, and sends no keyed request, for an untested one", async () => {
+  it("is incompatible on an untested minor version, names both versions, and sends no keyed request", async () => {
     h = await harness();
     h.fake.options.version = "0.24.0";
     const now = await status(h);
+    expect(now.state).toBe("incompatible");
+    expect("detail" in now && now.detail).toContain("0.24.0");
     expect("detail" in now && now.detail).toContain("0.23.x");
     expect(h.fake.requests.map((request) => request.path)).toEqual(["/p/pi-spore/health"]);
   });

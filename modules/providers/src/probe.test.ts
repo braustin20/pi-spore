@@ -317,14 +317,6 @@ describe("provider probe", () => {
   const NO_TOOL_CALL = "no add_numbers tool call";
   const NO_INTEGERS = "do not hold integer a and b";
 
-  /** One probe, with the fake set to these options first, of a completions manifest unless `api` says otherwise. */
-  async function probeWith(options: Options, api?: string) {
-    Object.assign(fake.options, options);
-    return runProbe(
-      api ? await saveManifest(manifest({ api }), `providers/${api}.json`) : MANIFEST,
-    );
-  }
-
   it.each<[string, Options, string, string?]>([
     ["nothing streams", { noStream: true }, ""],
     ["the stream reports no token count", { outputTokens: undefined }, "token count"],
@@ -335,7 +327,10 @@ describe("provider probe", () => {
   ])(
     "fails the stream check, and runs no tool check, when %s",
     async (_cause, options, detail, api) => {
-      const { probe: got } = await probeWith(options, api);
+      Object.assign(fake.options, options);
+      const { probe: got } = await runProbe(
+        api ? await saveManifest(manifest({ api }), `providers/${api}.json`) : undefined,
+      );
 
       expect(got.ok).toBe(false);
       expect(names(got)).toEqual(["health", "models", "stream"]);
@@ -361,7 +356,10 @@ describe("provider probe", () => {
     ["an argument is missing", { toolArgs: '{"a": 2}' }, NO_INTEGERS],
     ["the arguments are empty", { toolArgs: "{}" }, NO_INTEGERS],
   ])("fails the tool check when %s", async (_cause, options, detail, api) => {
-    const { probe: got } = await probeWith(options, api);
+    Object.assign(fake.options, options);
+    const { probe: got } = await runProbe(
+      api ? await saveManifest(manifest({ api }), `providers/${api}.json`) : undefined,
+    );
 
     expect(got.ok).toBe(false);
     expect(names(got)).toEqual(["health", "models", "stream", "tool"]);
@@ -370,7 +368,8 @@ describe("provider probe", () => {
   });
 
   it("fails the tool check when the call is for another tool, without naming it", async () => {
-    const { probe: got, text } = await probeWith({ toolName: "subtract_numbers" });
+    fake.options.toolName = "subtract_numbers";
+    const { probe: got, text } = await runProbe();
 
     expect(got.ok).toBe(false);
     expect(checkOf(got, "tool")?.detail).toContain(NO_TOOL_CALL);

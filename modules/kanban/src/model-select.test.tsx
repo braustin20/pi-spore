@@ -216,7 +216,11 @@ describe("the model picker in the new-workspace start form", () => {
     await choose(picker, "gpt-x");
     expect(picker.textContent).toBe("openai/gpt-x");
     await act(async () => button(form, "Start workspace").click());
-    expect(startBody(first.send)).toMatchObject({ model: "openai/gpt-x" });
+    expect(first.send).toHaveBeenCalledWith(
+      "POST",
+      "kanban/cards/c1/start",
+      expect.objectContaining({ model: "openai/gpt-x" }),
+    );
 
     // The form clears its name after a start, so the default is tried on a fresh page.
     container?.remove();
