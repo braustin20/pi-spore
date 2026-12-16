@@ -40,7 +40,7 @@ import { type FakeModelServer, startFakeModelServer } from "../test-fixtures/fak
 import { createProvidersModule } from "./server.js";
 
 // Every test runs against a FAKE model server and a FAKE `pi` (test-fixtures/fake-pi-cli.mjs). Passing here is not
-// live proof of a real provider or a real Pi (that is card Hermes 3.4).
+// live proof of a real provider or a real Pi.
 
 const FAKE_PI_CLI = fileURLToPath(new URL("../test-fixtures/fake-pi-cli.mjs", import.meta.url));
 const FAKE_AGENT = fileURLToPath(

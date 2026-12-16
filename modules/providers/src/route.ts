@@ -22,7 +22,7 @@ import {
 } from "./pi-config.js";
 
 /**
- * Yes 2 (ADR 0205, decision 7): route `spore/auto` to an applied provider. The target goes in
+ * Yes 2: route `spore/auto` to an applied provider. The target goes in
  * `router.localTargets` in `<pi-spore home>/settings.json`, which only the user's second yes writes. Yes 1 changes no
  * routing.
  */
@@ -95,7 +95,7 @@ function tierToAdd(settings: ParsedSettings, model: string): "local" | undefined
 }
 
 /**
- * A target the router already has is refused, so this flow never changes a target (ADR 0205, decision 7). A file
+ * A target the router already has is refused, so this flow never changes a target. A file
  * that names none of its own runs on the router's default list, so a model there is already routed: adding a second
  * target for it would leave the router using the first and ignoring what was just approved.
  */
@@ -128,8 +128,7 @@ function checkedSettings(path: string, text: string): string {
 }
 
 /**
- * The new `settings.json` text for one new target: the old text with the target added, and every other byte kept
- * (ADR 0205, decisions 5 and 7). A file that names no `router.localTargets` gets the router's default list plus the
+ * The new `settings.json` text for one new target: the old text with the target added, and every other byte kept. A file that names no `router.localTargets` gets the router's default list plus the
  * new target, so Strata stays; a file that names some gets the new target appended. No file becomes a new 2-space
  * JSON file.
  */
@@ -194,7 +193,7 @@ export interface RouteOptions {
 }
 
 /**
- * The `provider-route` approve (ADR 0205, decisions 7 and 9), the user's second yes. It refuses a changed subject, an
+ * The `provider-route` approve, the user's second yes. It refuses a changed subject, an
  * apply that is no longer `applied`, and a `settings.json` that changed since the change was built. Then it backs the
  * file up, records the route, and writes the file, in that order: the row knows about a routed file before it is on
  * disk. A throw leaves the approval open.
@@ -243,7 +242,7 @@ export async function routeProvider(
   else await writeFile(join(backupDir, ROUTE_BACKUP.before), file.bytes, { mode: 0o600 });
   await writeFile(join(backupDir, ROUTE_BACKUP.after), after, { mode: 0o600 });
   // The record comes before the write, so a `settings.json` that holds the routed change is always a route the apply
-  // row knows about (ADR 0205, decision 8). A rollback can undo it and a second approve can finish it, whichever of
+  // row knows about. A rollback can undo it and a second approve can finish it, whichever of
   // the two steps fails.
   options.routed({
     path: subject.path,

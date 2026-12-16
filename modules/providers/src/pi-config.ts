@@ -16,11 +16,11 @@ import {
   parseTree,
 } from "jsonc-parser";
 
-/** The text that stands for every `apiKey` and `headers` value in a diff (ADR 0205, decision 5). */
+/** The text that stands for every `apiKey` and `headers` value in a diff. */
 export const REDACTED = "<redacted>";
 
 /**
- * The backup names under `applies/<applyId>/` (ADR 0205, decision 8). An apply writes `models.json` and its route
+ * The backup names under `applies/<applyId>/`. An apply writes `models.json` and its route
  * writes `settings.json`, so each keeps its own pair of names in that one folder.
  */
 export const APPLY_BACKUP = {
@@ -161,8 +161,7 @@ export function existingProvider(file: ConfigFile, manifest: ProviderManifest): 
 }
 
 /**
- * The entry for a manifest. Pi runs `!cat` on the key file itself, so no key value goes in the file
- * (ADR 0205, decision 4). The key path is pi-spore's providers folder plus the manifest's slug.
+ * The entry for a manifest. Pi runs `!cat` on the key file itself, so no key value goes in the file. The key path is pi-spore's providers folder plus the manifest's slug.
  */
 export function entryOf(manifest: ProviderManifest, keyPath: string | undefined): PiProviderEntry {
   if (keyPath?.includes("'")) {
@@ -197,7 +196,7 @@ function isInsertOnly(before: string, after: string): boolean {
 }
 
 /**
- * The old text with `value` at `path` and every other byte kept (ADR 0205, decision 5). No file is rewritten from a
+ * The old text with `value` at `path` and every other byte kept. No file is rewritten from a
  * parsed copy: a user's own layout, comments, and unrelated keys stay as they are.
  */
 export function insertValue(

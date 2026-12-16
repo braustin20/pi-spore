@@ -27,7 +27,7 @@ import { type FakeModelServer, startFakeModelServer } from "../test-fixtures/fak
 import { createProvidersModule } from "./server.js";
 
 // Every test runs against a FAKE model server (test-fixtures/fake-model-server.mjs). Passing here is not live proof
-// of a real provider (that is card Hermes 3.4).
+// of a real provider.
 
 /** The key the fake accepts. The leak test looks for this exact value in everything pi-spore writes. */
 const TEST_KEY = "pr0be-9f4d2b7c8e1a6d05";
@@ -162,7 +162,7 @@ function manifest(
   };
 }
 
-/** Saves a manifest as a project artifact, the way the user hands one over (ADR 0204, decision 6). */
+/** Saves a manifest as a project artifact, the way the user hands one over. */
 async function saveManifest(value: unknown, path: string): Promise<string> {
   await json(
     await server.request("POST", `/api/artifacts/projects/${projectId}/file`, {
@@ -198,7 +198,7 @@ async function anotherFake(options: { key?: string } = {}): Promise<FakeModelSer
   return other;
 }
 
-/** The rule of ADR 0205 decision 5, said once: the key is in no answer text, no stored row, and no log line. */
+/** The rule, said once: the key is in no answer text, no stored row, and no log line. */
 function expectNoKey(...texts: string[]): void {
   const rows = server.store.all<Record<string, unknown>>("SELECT * FROM providers_probes");
   for (const text of [...texts, JSON.stringify(rows), logged.join("\n")]) {

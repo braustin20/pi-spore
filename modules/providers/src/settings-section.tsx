@@ -13,7 +13,7 @@ const TONE: Record<ProviderApplyState, Tone> = {
   rolled_back: "neutral",
 };
 
-/** Only these states have files the apply wrote and did not restore (ADR 0205, decision 8). */
+/** Only these states have files the apply wrote and did not restore. */
 const CAN_ROLL_BACK: ReadonlySet<ProviderApplyState> = new Set(["applied", "failed"]);
 
 const RollbackBody = Type.Object({ apply: ProviderApply });
@@ -22,7 +22,7 @@ const messageOf = (caught: unknown) => (caught instanceof Error ? caught.message
 
 /**
  * The Providers section on Settings: every apply, newest first as the server sends them, and Roll back. Rollback is a
- * user action, so it lives here and nowhere an agent can reach (ADR 0205, decision 9).
+ * user action, so it lives here and nowhere an agent can reach.
  */
 export function ProvidersSection() {
   const api = useApi();

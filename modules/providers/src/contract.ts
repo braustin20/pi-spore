@@ -3,7 +3,7 @@ import { defineInterface } from "@pi-spore/module-api";
 import type { ProviderProbe } from "@pi-spore/shared";
 
 /**
- * The desktop side of a provider manifest (ADR 0205): the probe, and the proposal that files the `provider-apply`
+ * The desktop side of a provider manifest: the probe, and the proposal that files the `provider-apply`
  * approval. Routing to an applied provider and rolling an apply back come later.
  */
 export interface Providers extends ProviderProposer {
