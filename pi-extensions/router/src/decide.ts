@@ -10,7 +10,7 @@ export interface DecideInput {
         model: string;
         budget: number;
         thinking: ThinkingLevel;
-        /** Sessions using the target's slots, and sessions waiting for one (ADR 0141). */
+        /** Sessions using the target's slots, and sessions waiting for one. */
         queue: { busy: boolean; waiting: number };
         /** The target's measured cold prefill speed and the estimated first-token time of this task. */
         measured?: { calls: number; prefillTps: number; firstTokenSeconds: number };
@@ -23,8 +23,7 @@ export interface DecideInput {
   /** Usage state by plan name. */
   plans: Readonly<Record<string, PlanState>>;
   /**
-   * The `router.explore` draw came up: send the task local when its only blocker is "straightforward" or "visual"
-   * (ADR 0144, 0173).
+   * The `router.explore` draw came up: send the task local when its only blocker is "straightforward" or "visual".
    */
   explore?: boolean;
 }
@@ -42,9 +41,9 @@ export interface Decision {
   /** The thinking level the router uses for the model. Absent for `wait`. */
   thinking?: ThinkingLevel;
   reasons: string[];
-  /** Usage pressure on the first plan that is not full (R4.10). */
+  /** Usage pressure on the first plan that is not full. */
   pressure: boolean;
-  /** The task went local only because of the explore draw (ADR 0144). */
+  /** The task went local only because of the explore draw. */
   explore?: boolean;
   /** The confidence the cheap Jev answers needed. */
   threshold: number;
@@ -60,7 +59,7 @@ const openPlan = (
   settings.ladders.find((ladder) => plans[ladder.plan]?.room !== "full")?.plan;
 
 /**
- * The rung's model on the first plan that is not full (ADR 0141), or `wait` when every plan is full. Also used to
+ * The rung's model on the first plan that is not full, or `wait` when every plan is full. Also used to
  * move a session up a rung.
  */
 export function ladderChoice(
@@ -93,7 +92,7 @@ const probability = (question: Question, answers: JevAnswers, bar: number): stri
 
 /**
  * The rung the task needs, why, every question it failed, heavy ones first, and whether the estimate is over
- * `router.large`. The failed questions and the size are what explore weighs (ADR 0144, 0173).
+ * `router.large`. The failed questions and the size are what explore weighs.
  */
 function rungFor(
   input: DecideInput,
@@ -145,7 +144,7 @@ function localBlock({ local, estimate, settings }: DecideInput): string | undefi
 }
 
 /**
- * Routes a new task (ADR 0009, 0141): picks a rung from the Jev answers and the size, then the first plan that is
+ * Routes a new task: picks a rung from the Jev answers and the size, then the first plan that is
  * not full. Rung 1 goes to the local target when it can take the task. Usage pressure lowers the cheap bar only.
  */
 export function decide(input: DecideInput): Decision {
@@ -198,8 +197,8 @@ export function decide(input: DecideInput): Decision {
 export const MAX_LOCAL_FAILURES = 2;
 
 /**
- * Whether a failed request moves the session up one rung (ADR 0009, 0141): at once on a context overflow, else on
- * the second failure in a row. A busy queue (`queue_wait_timeout`, spike Q3) is not a failure.
+ * Whether a failed request moves the session up one rung: at once on a context overflow, else on
+ * the second failure in a row. A busy queue (`queue_wait_timeout`) is not a failure.
  */
 export function escalation(
   failures: number,

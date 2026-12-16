@@ -58,12 +58,12 @@ export interface RouterState {
 
 export type RouterRequest = ModelRouteRequest<RouterState>;
 
-/** Thrown when no plan has room: Pi ends the request with this message (ADR 0024: the task waits for a reset). */
+/** Thrown when no plan has room: Pi ends the request with this message (the task waits for a reset). */
 export class NoRoomError extends Error {
   override name = "NoRoomError";
 }
 
-/** A setting is wrong. Pi ends the request with its message; the router does not fall back (ADR 0141). */
+/** A setting is wrong. Pi ends the request with its message; the router does not fall back. */
 export class RouterConfigError extends Error {
   override name = "RouterConfigError";
 }
@@ -123,7 +123,7 @@ function decisionFields(decision: Decision) {
 }
 
 /**
- * Checks every ladder entry and local target against Pi's catalog on each request (ADR 0141): a model that is
+ * Checks every ladder entry and local target against Pi's catalog on each request: a model that is
  * missing, or a thinking level it does not take, ends the request. A local target missing from the catalog stays
  * allowed: the router then sends the task up the ladder.
  */
@@ -157,7 +157,7 @@ function checkCatalog(settings: RouterSettings, ctx: ExtensionContext): void {
 }
 
 /**
- * The `spore/auto` router (ADR 0009, 0010, 0141) and the usage tap (ADR 0022). One instance per Pi process. It holds
+ * The `spore/auto` router and the usage tap. One instance per Pi process. It holds
  * the local slots this process took, released when the agent run settles or the session shuts down.
  */
 export class Router {
@@ -166,7 +166,7 @@ export class Router {
   constructor(private readonly deps: RouterDeps) {}
 
   async route(request: RouterRequest, ctx: ExtensionContext): Promise<ModelRoute<RouterState>> {
-    // Settings errors end the request: there is no ladder to fall back to (ADR 0141).
+    // Settings errors end the request: there is no ladder to fall back to.
     const settings = await loadSettings(this.deps.home);
     checkCatalog(settings, ctx);
     try {
@@ -184,13 +184,13 @@ export class Router {
     }
   }
 
-  /** Records plan windows from a provider stream event (Codex over WebSocket, spike Q11). */
+  /** Records plan windows from a provider stream event (Codex over WebSocket). */
   async onStreamEvent(data: unknown): Promise<void> {
     const reading = readStreamEvent(data);
     if (reading) await writeReading(this.deps.home, reading, this.deps.now());
   }
 
-  /** Frees this process's local slots: the run is over, so another session may use the target (ADR 0010). */
+  /** Frees this process's local slots: the run is over, so another session may use the target. */
   async releaseAll(): Promise<void> {
     const paths = [...this.held.values()];
     this.held.clear();
@@ -204,7 +204,7 @@ export class Router {
     ctx: ExtensionContext,
     settings: RouterSettings,
   ): Promise<ModelRoute<RouterState>> {
-    // A state from before ADR 0141 has no rung: decide again once.
+    // A state from before rungs existed has no rung: decide again once.
     const state = request.state?.rung === undefined ? undefined : request.state;
 
     if (request.reason === "direct") {
@@ -307,7 +307,7 @@ export class Router {
       estimate: estimate.total,
       jev,
       plans,
-      // Only a worker stage explores: a stronger reviewer checks its work (ADR 0144).
+      // Only a worker stage explores: a stronger reviewer checks its work.
       explore:
         this.deps.env.PI_SPORE_STAGE_ROLE === "worker" && this.deps.random() < settings.explore,
     });
@@ -503,7 +503,7 @@ export class Router {
 
   /**
    * Holds a slot on the target for this run, waiting while other sessions use it, then lets the extension that runs
-   * the target start it and checks its health URL (ADR 0010). Strata itself stays with `strata-model.ts`.
+   * the target start it and checks its health URL. Strata itself stays with `strata-model.ts`.
    */
   private async holdLocal(
     target: LocalTarget,
@@ -514,7 +514,7 @@ export class Router {
     const locks = this.deps.locks();
     const session = ctx.sessionManager.getSessionId();
     const { provider, id } = splitModel(target.model);
-    // The wait file tells other sessions the queue is not empty (ADR 0141).
+    // The wait file tells other sessions the queue is not empty.
     let waitFile: string | undefined;
     try {
       for (;;) {

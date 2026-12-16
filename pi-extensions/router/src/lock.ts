@@ -11,7 +11,7 @@ export function processAlive(pid: number): boolean {
   }
 }
 
-/** The lock folder (ADR 0010). It must be per user and cleared at logout, so there is no fallback. */
+/** The lock folder. It must be per user and cleared at logout, so there is no fallback. */
 export function lockDir(env: Readonly<Record<string, string | undefined>> = process.env): string {
   const runtime = env.XDG_RUNTIME_DIR;
   if (!runtime) throw new Error("XDG_RUNTIME_DIR is not set, so local targets cannot be locked");
@@ -22,8 +22,8 @@ const lockBase = (target: string): string => target.replace(/[^\w.-]+/g, "_");
 
 /**
  * Slots on local targets, shared by every Pi process of the user through lock files: `<dir>/<target>.<n>.lock`,
- * one per slot up to the target's concurrency (ADR 0010). A lock whose process is gone is taken over. A session that
- * waits for a slot leaves `<dir>/<target>.wait.<pid>.lock` so others can see the queue (ADR 0141).
+ * one per slot up to the target's concurrency. A lock whose process is gone is taken over. A session that
+ * waits for a slot leaves `<dir>/<target>.wait.<pid>.lock` so others can see the queue.
  */
 export class LocalLocks {
   constructor(

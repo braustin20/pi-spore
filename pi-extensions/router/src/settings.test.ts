@@ -44,7 +44,7 @@ describe("loadSettings", () => {
   });
 });
 
-describe("ladders (ADR 0141)", () => {
+describe("ladders", () => {
   const entry = (model: string) => ({ model, thinking: "high" });
   const ladder = (...models: string[]) => ({ plan: "mine", rungs: models.map(entry) });
   const load = async (router: unknown, tiers?: unknown) => {

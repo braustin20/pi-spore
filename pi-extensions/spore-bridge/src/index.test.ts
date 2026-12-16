@@ -231,7 +231,7 @@ describe("spore-bridge", () => {
     expect(seen[0]?.body).toEqual({ steps });
   });
 
-  // ADR 0200: the files the user should read ride along with the question.
+  // The files the user should read ride along with the question.
   it("sends the artifacts of a question, next to its steps", async () => {
     reply("POST /api/bridge/questions", { status: 201, body: { question: { id: "q1" } } });
     const steps = [{ type: "text", prompt: "Any notes?" }];
@@ -725,7 +725,7 @@ describe("spore-bridge", () => {
     expect(rules).toContain(phrase);
   });
 
-  // ADR 0193: every role gets the same docs paragraph, once, at the end of its rules.
+  // Every role gets the same docs paragraph, once, at the end of its rules.
   const DOCS_RULE_CASES: [string, Record<string, string>][] = [
     ["worker", {}],
     ["side", { PI_SPORE_CHAT_KIND: "side" }],
@@ -762,7 +762,7 @@ describe("spore-bridge", () => {
     );
   });
 
-  // A stage agent that guesses made a wrong turn on 2026-11-14; the plan's chat answers instead (ADR 0179).
+  // A stage agent that guesses made a wrong turn on 2026-11-14; the plan's chat answers instead.
   it.each([
     ["worker", STAGE_WORKER_RULES],
     ["reviewer", STAGE_REVIEWER_RULES],
@@ -888,7 +888,7 @@ describe("spore-bridge report tool", () => {
     },
   );
 
-  // ADR 0206: a test needs no proof, and any test may carry one.
+  // A test needs no proof, and any test may carry one.
   it("takes a test with no proof, a regression test, and a proof on any test", () => {
     vi.stubEnv("PI_SPORE_STAGE_ROLE", "worker");
     const parameters = {
@@ -1091,7 +1091,7 @@ describe("spore-bridge run tools", () => {
     expect(COORDINATOR_RULES).toContain("refuses while the run workspace has uncommitted files");
   });
 
-  it("gives the coordinator kanban_list_cards, kanban_read_card, and kanban_add_card, never update or start (ADR 0154)", async () => {
+  it("gives the coordinator kanban_list_cards, kanban_read_card, and kanban_add_card, never update or start", async () => {
     vi.stubEnv("PI_SPORE_RUN_ROLE", "coordinator");
     vi.stubEnv("PI_SPORE_RUN_ID", "U1");
     const pi = fakePi();
@@ -1174,7 +1174,7 @@ describe("spore-bridge run tools", () => {
     expect(result.terminate).toBeUndefined();
   });
 
-  // ADR 0206: the coordinator marks a lane that fixes an observed bug; a `bug` card does it on its own.
+  // The coordinator marks a lane that fixes an observed bug; a `bug` card does it on its own.
   it("has a bugFix parameter on start_lane and sends it in the body", async () => {
     vi.stubEnv("PI_SPORE_RUN_ROLE", "coordinator");
     vi.stubEnv("PI_SPORE_RUN_ID", "U1");
@@ -1383,7 +1383,7 @@ describe("spore-bridge run tools", () => {
     without({ PI_SPORE_CHAT_KIND: "stage", PI_SPORE_STAGE_ROLE: "worker" });
   });
 
-  // ADR 0206: the chat marks a slice that fixes an observed bug.
+  // The chat marks a slice that fixes an observed bug.
   it("has a bugFix parameter on start_pipeline and sends it in the body", async () => {
     reply("POST /api/bridge/pipelines", {
       status: 201,
@@ -1595,8 +1595,8 @@ describe("spore-bridge run tools", () => {
   });
 });
 
-// ADR 0194: a planner chat and a run coordinator start read-only scouts and researchers with start_helper,
-// through pi-subagents' event-bus RPC. A fake bus stands in for pi-subagents; no helper runs here (AGENTS.md).
+// A planner chat and a run coordinator start read-only scouts and researchers with start_helper,
+// through pi-subagents' event-bus RPC. A fake bus stands in for pi-subagents; no helper runs here.
 describe("start_helper", () => {
   const READY = "subagents:rpc:v1:ready";
   const REQUEST = "subagents:rpc:v1:request";
@@ -1678,7 +1678,7 @@ describe("start_helper", () => {
       arguments: { agent: "worker", task: TASK },
     } as unknown as ToolCall;
 
-    // The message a model gets from Pi's own argument check (ADR 0194, Errors).
+    // The message a model gets from Pi's own argument check.
     expect(() => validateToolArguments(parameters, toolCall)).toThrow(
       'agent: expected one of ["scout","researcher"]',
     );
@@ -1821,7 +1821,7 @@ describe("start_helper", () => {
   });
 });
 
-describe("ask_hermes (ADR 0202 decision 9)", () => {
+describe("ask_hermes", () => {
   /** The context Pi gives a tool in a pi-spore chat, which runs with `--mode rpc`. */
   const RPC = { mode: "rpc" };
 
@@ -1918,7 +1918,7 @@ describe("ask_hermes (ADR 0202 decision 9)", () => {
   });
 });
 
-describe("propose_provider (ADR 0205)", () => {
+describe("propose_provider", () => {
   const RPC = { mode: "rpc" };
 
   it("sends the manifest and reason with a receipt, and ends the turn", async () => {

@@ -1,5 +1,5 @@
 /**
- * Artifact tools (ADR 0070): agents list, read, and write the artifacts of their own workspace and its project. The
+ * Artifact tools: agents list, read, and write the artifacts of their own workspace and its project. The
  * server picks the folder from the agent's token, so a call cannot reach another workspace.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";

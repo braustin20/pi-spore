@@ -4,7 +4,7 @@ import Type, { type Static } from "typebox";
 import { parse } from "./settings.js";
 
 /**
- * Plan windows seen in provider responses (ADR 0022). One file per plan, `<home>/usage/<plan>.json`, replaced with an
+ * Plan windows seen in provider responses. One file per plan, `<home>/usage/<plan>.json`, replaced with an
  * atomic rename. Each window keeps its own `seenAt`, because one response may report only some windows.
  */
 export const WindowSnapshot = Type.Object({
@@ -94,7 +94,7 @@ function claudeReading(headers: Readonly<Record<string, string>>): PlanReading |
 }
 
 /**
- * Codex's headers on the ChatGPT backend (spike Q11): `x-codex-<primary|secondary>-used-percent` (0 to 100),
+ * Codex's headers on the ChatGPT backend: `x-codex-<primary|secondary>-used-percent` (0 to 100),
  * `-window-minutes`, `-reset-at` (epoch seconds).
  */
 function codexHeaderReading(headers: Readonly<Record<string, string>>): PlanReading | undefined {
@@ -149,7 +149,7 @@ const CodexRateLimitsEvent = Type.Object({
 
 /**
  * Codex's `codex.rate_limits` stream event, which carries the same windows over WebSocket, where there are no
- * response headers (spike Q11). Other events give undefined.
+ * response headers. Other events give undefined.
  */
 export function readStreamEvent(data: unknown): PlanReading | undefined {
   if (typeof data !== "object" || data === null) return undefined;
@@ -293,7 +293,7 @@ export interface WindowView {
   utilization: number;
   resetsAt?: number;
   seenAt: number;
-  /** Why the number is not used for routing, if it is not (R18.5). */
+  /** Why the number is not used for routing, if it is not. */
   stale?: string;
 }
 
@@ -319,7 +319,7 @@ export interface PlanState {
   plan: string;
   /** `unknown` when no fresh window exists. */
   room: "room" | "full" | "unknown";
-  /** Usage pressure on this plan (R4.10). */
+  /** Usage pressure on this plan. */
   pressure: boolean;
   /** Earliest reset of a full window, epoch ms. */
   resetsAt?: number;
@@ -327,7 +327,7 @@ export interface PlanState {
   notes: string[];
 }
 
-/** How a plan stands for routing: only fresh windows count (R18.5). */
+/** How a plan stands for routing: only fresh windows count. */
 export function planState(
   plan: string,
   snapshot: PlanSnapshot | undefined,

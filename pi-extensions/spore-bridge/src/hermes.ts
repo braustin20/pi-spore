@@ -1,7 +1,7 @@
 /**
- * `ask_hermes` and `cancel_hermes_ask` (ADR 0202, card Hermes 1.2): hand a question or a task to the Hermes profile
+ * `ask_hermes` and `cancel_hermes_ask`: hand a question or a task to the Hermes profile
  * `pi-spore`, a remote agent on the user's home server. The tool returns a handoff id at once; pi-spore sends the
- * handoff, follows it, and delivers the result to this chat as a new message. `reply_hermes` (card Hermes 1.3) answers
+ * handoff, follows it, and delivers the result to this chat as a new message. `reply_hermes` answers
  * a request Hermes sent this chat; Hermes reads the answer later.
  */
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -31,8 +31,8 @@ function refuseHelper(ctx: ExtensionContext | undefined) {
 }
 
 /**
- * Registers the tools in workspace chats and the planner chat only (ADR 0202 decision 9). Stage chats, lane chats,
- * side chats, and helpers pi-subagents started never use them, so Hermes is no side channel between lanes (R7.5):
+ * Registers the tools in workspace chats and the planner chat only. Stage chats, lane chats,
+ * side chats, and helpers pi-subagents started never use them, so Hermes is no side channel between lanes:
  * a helper with a known marker never gets them, and any other one is refused when it calls (`refuseHelper`).
  * The planner chat's allowlist names them. The server refuses the rest: a chat that works on a Hermes request, and a
  * Hermes that is off or set up wrong.

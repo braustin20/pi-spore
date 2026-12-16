@@ -76,7 +76,7 @@ const choiceStep = <T extends "select" | "multiselect">(type: T) =>
     { additionalProperties: false },
   );
 
-/** One file to read before answering. Same shape and limits as shared's `QuestionArtifact` (ADR 0200). */
+/** One file to read before answering. Same shape and limits as shared's `QuestionArtifact`. */
 const questionArtifact = Type.Object(
   {
     scope: StringEnum(["workspace", "project"], {
@@ -180,12 +180,12 @@ export default function sporeBridge(pi: ExtensionAPI) {
   const client = new BridgeClient(env);
   registerServerGuard(pi, env);
 
-  // ADR 0031: pi-spore's rules replace the user's global AGENTS.md in agents.
+  // pi-spore's rules replace the user's global AGENTS.md in agents.
   pi.on("before_agent_start", (event) => {
     applyRules(event.systemPromptOptions, getAgentDir(), env);
   });
 
-  // R3.5, R7.5, ADR 0179: a stage agent asks its run's asking chat (ask_orchestrator) and a lane agent asks its
+  // A stage agent asks its run's asking chat (ask_orchestrator) and a lane agent asks its
   // coordinator (ask_coordinator), because only those paths hold the pipeline. Every other chat asks the user here.
   if (env.runRole !== "lane" && env.chatKind !== "stage")
     pi.registerTool({
@@ -265,14 +265,14 @@ export default function sporeBridge(pi: ExtensionAPI) {
       },
     });
 
-  // ADR 0033: side chats get only request_human_input and the two read-only artifact tools (the launch allowlist),
+  // Side chats get only request_human_input and the two read-only artifact tools (the launch allowlist),
   // so the card tools and artifacts_write stay off there.
   registerCardTools(pi, client, env);
   registerArtifactTools(pi, client);
   registerReportTool(pi, client, env);
   registerRunTools(pi, client, env);
   registerPipelineTools(pi, client, env);
-  // ADR 0194: the planner chat and the coordinator start read-only helpers, and only these two get the ceiling.
+  // The planner chat and the coordinator start read-only helpers, and only these two get the ceiling.
   registerHelperTool(pi, env);
   registerHermesTools(pi, client, env);
   registerProviderTools(pi, client, env);
