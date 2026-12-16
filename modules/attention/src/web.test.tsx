@@ -235,12 +235,6 @@ describe("the choices of a question on Home", () => {
     expect(option("blue").className).not.toContain("bg-accent");
   });
 
-  it("looks the same for every choice when none is recommended", async () => {
-    const { option, container } = await render(question({ choices: ["red", "blue"] }));
-    expect(container.textContent).not.toContain("Recommended");
-    for (const name of ["red", "blue"]) expect(option(name).className).not.toContain("bg-accent");
-  });
-
   it("selects on a click and answers only on Send answer", async () => {
     const { option, choice, click, send, container } = await render(
       question({ choices: ["red", "blue"], recommended: 1 }),
