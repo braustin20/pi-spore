@@ -13,7 +13,7 @@ export interface StartRunRequest {
   brief: string;
   /** The slice's name, a label only. */
   name?: string;
-  /** The slice fixes an observed bug: its regression tests need fail-first proofs (ADR 0206). Default false. */
+  /** The slice fixes an observed bug: its regression tests need fail-first proofs. Default false. */
   bugFix?: boolean;
   /** The agent that asked for the run and gets its approvals. Defaults to the workspace's active worker chat. */
   askingAgentId?: string;
@@ -26,7 +26,7 @@ export interface StartRunRequest {
   previousRunId?: string;
   /**
    * A run of the same workspace whose test manifest this run starts with, so a redo keeps the earlier tests and their
-   * proofs (ADR 0206). A missing run, or one of another workspace, is 404 `run_not_found`.
+   * proofs. A missing run, or one of another workspace, is 404 `run_not_found`.
    */
   testsFrom?: string;
   /** A cut run's cuts: its worker gets them in place of the brief and answers each one in `responses`. */
@@ -74,14 +74,14 @@ export interface Pipelines {
   stop(runId: string, message: string): void;
   /**
    * Records the report of a stage agent's turn and wakes the stage's job, in one transaction. A worker turn also keeps
-   * the router's newest decision for its agent (R4.7). Throws 404
+   * the router's newest decision for its agent. Throws 404
    * `turn_not_found`; 403 `not_your_turn` when the caller is not the turn's agent; 409 `turn_closed` for a turn that is
    * not the run's latest; 409 `run_ended` when the run is not running; 400 `bad_report` when the report breaks its
    * role's rules. A repeat for the latest turn returns the stored turn.
    */
   report(caller: BridgeCaller, report: StageReport): Promise<{ turn: PipelineTurn }>;
   /**
-   * A stage agent outside a lane asks the chat that started its run (ADR 0179), and the pipeline's `await` step waits
+   * A stage agent outside a lane asks the chat that started its run, and the pipeline's `await` step waits
    * for the answer. Read-only callers may ask. Throws 403 `not_a_stage` when the caller is not a stage agent; 403
    * `in_lane` for a stage agent of a lane (it asks with `ask_coordinator`); 409 `turn_closed` when the caller is not the
    * agent of its run's open turn. The question goes to the run's asking chat, or to the workspace's active worker chat
@@ -103,7 +103,7 @@ export interface Pipelines {
   laneQuestionChanged(workspaceId: string): void;
   /**
    * Sets how a run's approvals name a lane workspace, which chat hears that a lane's run is blocked, and which open
-   * lane question holds a turn's `await` step (ADR 0179). `openQuestion` gives the oldest open question the agent
+   * lane question holds a turn's `await` step. `openQuestion` gives the oldest open question the agent
    * asked since `since`, the turn's start, so a reused agent's old question never holds a later turn. The runs module
    * sets it, because runs requires pipelines. At most one.
    */

@@ -93,7 +93,7 @@ describe("pipeline files", () => {
       "adversarial",
       "gates",
     ]);
-    // ADR 0178 rule 19: adversarial and gates run in review's group.
+    // Adversarial and gates run in review's group.
     expect("stages" in entry && entry.stages.map((stage) => stage.with_previous)).toEqual([
       undefined,
       undefined,
@@ -234,7 +234,7 @@ describe("pipeline files", () => {
     );
   });
 
-  it("refuses a model in a project file with the R17.3 error, and accepts it in a user file", () => {
+  it("refuses a model in a project file with the project-file error, and accepts it in a user file", () => {
     const text = implementOnly("p", 'model = "fake/strong-1"');
 
     expect(refusal(text, "project")).toBe(

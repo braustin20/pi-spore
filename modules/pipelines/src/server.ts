@@ -96,15 +96,15 @@ const MIGRATIONS = [
   "CREATE INDEX pipelines_turns_by_run ON pipelines_turns (run_id, created_at)",
   // The round-limit approval a run waits on (slice 5).
   "ALTER TABLE pipelines_runs ADD COLUMN approval_id TEXT",
-  // The local-implementer approval a run waits on, and the worker model that answer chose (R4.10). Not `approval_id`:
+  // The local-implementer approval a run waits on, and the worker model that answer chose. Not `approval_id`:
   // the decide step reads that one for the round limit.
   "ALTER TABLE pipelines_runs ADD COLUMN local_approval_id TEXT",
   "ALTER TABLE pipelines_runs ADD COLUMN worker_model TEXT",
-  // The router's newest decision for a worker turn's agent, as JSON (R4.7). Null for a stage on a fixed model.
+  // The router's newest decision for a worker turn's agent, as JSON. Null for a stage on a fixed model.
   "ALTER TABLE pipelines_turns ADD COLUMN routing TEXT",
   // Why the turn's agent failed, set by Fresh agent when it starts a fresh agent for the turn.
   "ALTER TABLE pipelines_turns ADD COLUMN error TEXT",
-  // Why a review turn's agent runs on another model than the role default: the default's plan was full (R4.10).
+  // Why a review turn's agent runs on another model than the role default: the default's plan was full.
   "ALTER TABLE pipelines_turns ADD COLUMN model_note TEXT",
   // A fix pass: the run whose worker it reuses, and the workspace head when it started, the base of its fix diff.
   "ALTER TABLE pipelines_runs ADD COLUMN previous_run_id TEXT",
@@ -113,14 +113,14 @@ const MIGRATIONS = [
   "ALTER TABLE pipelines_runs ADD COLUMN blocked_sent TEXT",
   // The slice's name, a label only: lets the user tell which run built which slice.
   "ALTER TABLE pipelines_runs ADD COLUMN name TEXT",
-  // The member stage names whose findings a fix turn holds, as JSON (ADR 0178). Null on other turns and older fixes.
+  // The member stage names whose findings a fix turn holds, as JSON. Null on other turns and older fixes.
   "ALTER TABLE pipelines_turns ADD COLUMN fix_for TEXT",
-  // The turn got the "ended without a report" reminder (ADR 0169), so a second end blocks; it survives a restart.
+  // The turn got the "ended without a report" reminder, so a second end blocks; it survives a restart.
   "ALTER TABLE pipelines_turns ADD COLUMN reminded INTEGER NOT NULL DEFAULT 0",
   // The model a turn's agent reported on. A reused worker serves the later fix turns too, so a reported turn keeps
   // its own model instead of reading the agent's newest one.
   "ALTER TABLE pipelines_turns ADD COLUMN model TEXT",
-  // A stage agent's question to the chat that answers it (ADR 0179). `state` is `open` or `answered`.
+  // A stage agent's question to the chat that answers it. `state` is `open` or `answered`.
   `CREATE TABLE pipelines_questions (
     id TEXT PRIMARY KEY,
     run_id TEXT NOT NULL,
@@ -134,24 +134,24 @@ const MIGRATIONS = [
     answered_at INTEGER
   )`,
   "CREATE INDEX pipelines_questions_by_turn ON pipelines_questions (turn_id)",
-  // The red gate results of the run, as a JSON list of `GateRed` (ADR 0178). On the run, not in the job's checkpoint:
+  // The red gate results of the run, as a JSON list of `GateRed`. On the run, not in the job's checkpoint:
   // the round-limit approval and Retry build a fix outside the job.
   "ALTER TABLE pipelines_runs ADD COLUMN gate_reds TEXT NOT NULL DEFAULT '[]'",
   // The worker turn's report was refused once for uncommitted files, so its next report is taken and `decide` blocks
   // the stage instead; it survives a restart.
   "ALTER TABLE pipelines_turns ADD COLUMN commit_reminded INTEGER NOT NULL DEFAULT 0",
-  // The state of each gate round, as a JSON list of `PipelineGateRun` (ADR 0178): the job's checkpoint holds only the
+  // The state of each gate round, as a JSON list of `PipelineGateRun`: the job's checkpoint holds only the
   // current round, and the view must tell gates that run from a group that waits on its fix.
   "ALTER TABLE pipelines_runs ADD COLUMN gate_runs TEXT NOT NULL DEFAULT '[]'",
-  // When the user paused the run (ADR 0187). The run stays `running`; the stage job's steps wait while this is set.
+  // When the user paused the run. The run stays `running`; the stage job's steps wait while this is set.
   "ALTER TABLE pipelines_runs ADD COLUMN paused_at INTEGER",
   // How often Retry sent the turn back to its agent, counting the first try: the turn view shows it.
   "ALTER TABLE pipelines_turns ADD COLUMN attempts INTEGER NOT NULL DEFAULT 1",
   // Retry asked the turn's agent to continue; the failure text waits here until `await` sends the continue message.
   "ALTER TABLE pipelines_turns ADD COLUMN retry_error TEXT",
-  // The turn got the one "your model call failed" nudge (ADR 0201), so a second server error blocks; Retry clears it.
+  // The turn got the one "your model call failed" nudge, so a second server error blocks; Retry clears it.
   "ALTER TABLE pipelines_turns ADD COLUMN error_nudged INTEGER NOT NULL DEFAULT 0",
-  // The run fixes an observed bug, so its regression tests need fail-first proofs (ADR 0206).
+  // The run fixes an observed bug, so its regression tests need fail-first proofs.
   "ALTER TABLE pipelines_runs ADD COLUMN bug_fix INTEGER NOT NULL DEFAULT 0",
   // The polish turn's report was refused once for a missing response, so its next report is taken as it is.
   "ALTER TABLE pipelines_turns ADD COLUMN responses_reminded INTEGER NOT NULL DEFAULT 0",
@@ -159,7 +159,7 @@ const MIGRATIONS = [
   "ALTER TABLE pipelines_runs ADD COLUMN cuts TEXT",
 ];
 
-/** The approval kind filed when a review stage uses its last round on a REVISE (R6.4). */
+/** The approval kind filed when a review stage uses its last round on a REVISE. */
 const ROUND_LIMIT = "pipeline-round-limit";
 const RoundLimitSubject = Type.Object(
   {
@@ -171,7 +171,7 @@ const RoundLimitSubject = Type.Object(
 );
 type RoundLimitSubject = Static<typeof RoundLimitSubject>;
 
-/** The approval kind filed when a pinned cloud worker model is under plan pressure (R4.10). */
+/** The approval kind filed when a pinned cloud worker model is under plan pressure. */
 const LOCAL_IMPLEMENTER = "pipeline-local-implementer";
 const LocalImplementerSubject = Type.Object(
   { runId: Type.String() },
@@ -270,7 +270,7 @@ const questionToView = (row: QuestionRow): StageQuestion => ({
   ...(row.answered_at === null ? {} : { answeredAt: row.answered_at }),
 });
 
-/** The job kind of a stage: key is the workspace id, so a workspace's stages run in order (ADR 0004). */
+/** The job kind of a stage: key is the workspace id, so a workspace's stages run in order. */
 const STAGE_JOB = "pipelines.stage";
 const NOT_ENDED = ["running", "waiting", "interrupted"] as const;
 const ACTIVE_RUN = "state IN ('running', 'waiting_user')";
@@ -281,13 +281,13 @@ interface StageSubject {
 }
 
 /**
- * `boot` is the server start that last waited for the stage's report; a different one means a restart (R6.6).
+ * `boot` is the server start that last waited for the stage's report; a different one means a restart.
  * `round` is the gate round that `places` belong to. A place, by gate stage name, is the gate to run and how often a
- * restart cut it off (ADR 0178 rule 22).
+ * restart cut it off.
  */
 interface StageCheckpoint {
   boot?: string;
-  /** `await` saw the run paused; the first `await` after Resume reads this (ADR 0187). */
+  /** `await` saw the run paused; the first `await` after Resume reads this. */
   paused?: true;
   round?: number;
   places?: Record<string, { gate: number; attempt: number }>;
@@ -361,7 +361,7 @@ const turnToView = (
 /**
  * `liveModel` reads the physical model an agent's newest answer ran on. Only a running run uses it, and only for a
  * turn that has not reported and has no error, so its open turn follows its agent while the agent works.
- * `questionOf` gives an open turn's open stage question (ADR 0179).
+ * `questionOf` gives an open turn's open stage question.
  */
 const runToView = (
   row: RunRow,
@@ -401,8 +401,7 @@ const runToView = (
 
 /**
  * Adds the new tests to the manifest, by name. A repeated name takes the new fields and keeps a proof it does not
- * replace. No test is removed, and a regression test stays one, so a later report cannot drop its proof check
- * (ADR 0206).
+ * replace. No test is removed, and a regression test stays one, so a later report cannot drop its proof check.
  */
 function mergeTests(manifest: readonly TestProof[], reported: readonly TestProof[]): TestProof[] {
   const byName = new Map(manifest.map((test) => [test.name, test]));
@@ -605,7 +604,7 @@ const cutPrompt = (cuts: readonly string[], turnId: string) =>
 /**
  * The fix prompt of one group round: the findings of each member that said REVISE and each red gate, under its stage
  * name. The findings are numbered across stages. `gated` says the group has gate members, which run again after the
- * fix (ADR 0178 rules 8-10). The last fix answers each finding in `responses`.
+ * fix. The last fix answers each finding in `responses`.
  */
 const fixPrompt = (
   reviews: readonly { name: string; report: StageReport }[],
@@ -714,12 +713,12 @@ const endedMessage = (turnId: string) =>
 
 /**
  * A model server error that is a usage limit blocks at once: the limit resets only after hours, so a nudge would
- * fail the same way (ADR 0201). The words follow pi-ai's `NON_RETRYABLE_PROVIDER_LIMIT_ERROR_PATTERN`.
+ * fail the same way. The words follow pi-ai's `NON_RETRYABLE_PROVIDER_LIMIT_ERROR_PATTERN`.
  */
 const PROVIDER_LIMIT_ERROR =
   /usage.?limit|quota|billing|out of budget|available balance|insufficient_quota/i;
 
-/** The one nudge of ADR 0201: the same agent goes on after a model server error. */
+/** The one nudge: the same agent goes on after a model server error. */
 const errorNudgeMessage = (turnId: string, failure: string) =>
   [
     `Your model call failed: ${failure}.`,
@@ -778,7 +777,7 @@ export const pipelinesModule: ServerModule = {
     };
     const loadQuestion = (id: string) =>
       host.store.get<QuestionRow>("SELECT * FROM pipelines_questions WHERE id = ?", id);
-    // A lane's stage agent asks its coordinator, whose questions the runs module keeps (ADR 0003, ADR 0179).
+    // A lane's stage agent asks its coordinator, whose questions the runs module keeps.
     const openQuestionOf = (
       turn: TurnRow,
     ):
@@ -861,7 +860,7 @@ export const pipelinesModule: ServerModule = {
      * Marks the chat and the workspace of each running run as working, so Home and the workspace list do not show them
      * as done while the run works. A waiting_user run gives no label (its approval is the Home item), and neither does
      * an ended one (the chat has the end message). A lane's run belongs to the run's coordinator, as in `tellBlocked`,
-     * and to the lane's own workspace, whose row has no worker chat of its own to read (R7).
+     * and to the lane's own workspace, whose row has no worker chat of its own to read.
      */
     const syncWorking = () => {
       const byAgent = new Map<string, RunRow[]>();
@@ -1070,7 +1069,7 @@ export const pipelinesModule: ServerModule = {
 
     const stagesOf = (run: RunRow) => JSON.parse(run.stages) as PipelineStage[];
     const stageOf = (run: RunRow, stageIndex: number) => stagesOf(run)[stageIndex] as PipelineStage;
-    /** The stage indexes of the parallel group that holds `stageIndex` (ADR 0178). */
+    /** The stage indexes of the parallel group that holds `stageIndex`. */
     const groupOf = (run: RunRow, stageIndex: number) =>
       stageGroups(stagesOf(run)).find((group) => group.includes(stageIndex)) as number[];
     // A fix turn holds the group's first index, so it is a group turn too. Failed turns are included.
@@ -1194,7 +1193,7 @@ export const pipelinesModule: ServerModule = {
     /**
      * The model a reviewer stage will run on: the stage's, else the role default, else none (the agent's own
      * default). A role default whose plan is full gives way to the first ladder model of its tier or higher whose
-     * plan is not full (R4.10, ADR 0141); `note` says so. A started agent keeps its model (ADR 0140).
+     * plan is not full; `note` says so. A started agent keeps its model.
      */
     const reviewerModel = async (
       stage: PipelineStage,
@@ -1235,7 +1234,7 @@ export const pipelinesModule: ServerModule = {
     };
 
     /**
-     * The models every worker of the run ran on, failed ones too: a failed worker may have written code (R4.4). A
+     * The models every worker of the run ran on, failed ones too: a failed worker may have written code. A
      * worker that reported has a session, so none recorded is an error.
      */
     const workerModels = async (run: RunRow): Promise<string[]> => {
@@ -1256,7 +1255,7 @@ export const pipelinesModule: ServerModule = {
     };
 
     /**
-     * R4.4 with the tier list (ADR 0023, 0152): the first reviewer model that may not review a worker model, as a
+     * The first reviewer model that may not review a worker model, as a
      * sentence. A worker of the `local` tier needs a reviewer of a strictly higher tier; any other worker accepts a
      * reviewer of its own tier, the same model included.
      */
@@ -1279,7 +1278,7 @@ export const pipelinesModule: ServerModule = {
     };
 
     /**
-     * R4.10: the worker model and its plan notes when the stage pins a cloud model whose plan is under pressure.
+     * The worker model and its plan notes when the stage pins a cloud model whose plan is under pressure.
      * A model with no tier is not asked about: the stage goes on as before.
      */
     const pressuredPin = async (
@@ -1433,7 +1432,7 @@ export const pipelinesModule: ServerModule = {
     };
 
     /**
-     * Starts the worker's one fix turn of a group round (ADR 0178 rule 8). Each member in `members` brings its part of
+     * Starts the worker's one fix turn of a group round. Each member in `members` brings its part of
      * `round`: a reviewer its review, a gate member its red. `last` tells the worker no review follows. `fresh` is the
      * handoff note and attempt of a fresh worker that takes a failed fix turn over.
      */
@@ -1596,7 +1595,7 @@ export const pipelinesModule: ServerModule = {
     };
 
     /**
-     * The note that starts a fresh worker's first message when it takes a failed turn over (ADR 0198): what the failed
+     * The note that starts a fresh worker's first message when it takes a failed turn over: what the failed
      * agent did, from its session file, and the worktree now. Tool results stay out, since a result may hold secrets.
      */
     const handoffNote = async (run: RunRow, failed: TurnRow): Promise<string> => {
@@ -1658,7 +1657,7 @@ export const pipelinesModule: ServerModule = {
       artifacts.write({ scope: "workspace", id: run.workspace_id }, path, text);
 
     /**
-     * Starts the open members of a group's round at once (ADR 0178). A member whose review of the round is live already
+     * Starts the open members of a group's round at once. A member whose review of the round is live already
      * is not started again, so after Retry replaced a failed review only that member starts. A new round also opens the
      * gate round: every gate member goes back to its first gate, and `await` runs the gates.
      */
@@ -1670,7 +1669,7 @@ export const pipelinesModule: ServerModule = {
       const turns = groupTurns(run, group);
       const round = groupRound(turns);
       // A Retry after a restart: the members still open lost their process, so they get the restart note here, before
-      // the checkpoint takes this boot (R6.6).
+      // the checkpoint takes this boot.
       const resumed =
         checkpoint?.boot === bootId
           ? []
@@ -1686,8 +1685,8 @@ export const pipelinesModule: ServerModule = {
         for (const index of gates) {
           const stage = stageOf(run, index);
           opened.places[stage.name] = { gate: 0, attempt: 0 };
-          // ADR 0206: only a bug-fix run's regression tests need proofs. The manifest grows with each fix report, so
-          // each gate round checks it (ADR 0178 rule 14).
+          // Only a bug-fix run's regression tests need proofs. The manifest grows with each fix report, so
+          // each gate round checks it.
           if (stage.fail_first !== "artifact" || run.bug_fix !== 1) continue;
           const regressions = (JSON.parse(run.tests) as TestProof[]).filter(
             (test) => test.regression,
@@ -1890,7 +1889,7 @@ export const pipelinesModule: ServerModule = {
     };
 
     /**
-     * Moves each gate member of the checkpoint's round as far as it can without waiting (ADR 0178 rules 13, 15, 24).
+     * Moves each gate member of the checkpoint's round as far as it can without waiting.
      * The key holds the round, gate, and attempt, so a step that runs again gets the same action run back instead of
      * starting another. A member that waits on a running action wakes the job when it ends. An unknown action throws:
      * the job waits with the error until the user fixes config.toml and retries. `done` is true when every gate member
@@ -1972,7 +1971,7 @@ export const pipelinesModule: ServerModule = {
     }): Promise<StepOutcome<StageCheckpoint>> => {
       const run = runOf(subject);
       if (!run) return { next: null };
-      // A paused run reminds no one and blocks nothing (ADR 0187). `paused` leaves the checkpoint at the first await
+      // A paused run reminds no one and blocks nothing. `paused` leaves the checkpoint at the first await
       // after Resume.
       const { paused: wasPaused, ...checkpoint } = saved ?? {};
       if (run.paused_at !== null)
@@ -1995,7 +1994,7 @@ export const pipelinesModule: ServerModule = {
       const failedFix = failed.findLast((turn) => turn.kind === "fix" || turn.kind === "polish");
       if (failedFix) {
         const replaced = await replaceFailed(run, group, failedFix);
-        // Pause can land while the handoff note reads the session file and the worktree (ADR 0187).
+        // Pause can land while the handoff note reads the session file and the worktree.
         return loadRun(run.id)?.paused_at == null
           ? replaced
           : { wait: true, checkpoint: { ...checkpoint, paused: true } };
@@ -2036,13 +2035,12 @@ export const pipelinesModule: ServerModule = {
         },
       });
       if (open.length === 0) return withGates(gated?.done === false ? { wait: true } : {});
-      // Pause can land while the reads below wait on session files. Each effect or block after a read checks again
-      // (ADR 0187).
+      // Pause can land while the reads below wait on session files. Each effect or block after a read checks again.
       const holdIfPaused = () =>
         loadRun(run.id)?.paused_at == null
           ? undefined
           : withGates({ wait: true, checkpoint: { paused: true } });
-      // An agent that asked its asking chat waits for the answer, whose delivery starts it again (ADR 0179).
+      // An agent that asked its asking chat waits for the answer, whose delivery starts it again.
       const waitingOf = (turns: readonly TurnRow[]) =>
         turns.filter((turn) => !openQuestionOf(turn));
       // The resume message covers the restart reminder. A busy agent reports when its turn ends.
@@ -2055,7 +2053,7 @@ export const pipelinesModule: ServerModule = {
           }
         };
       };
-      // The server restarted while the agents worked. Their processes are gone, so each gets one reminder (R6.6).
+      // The server restarted while the agents worked. Their processes are gone, so each gets one reminder.
       const restart = (turns: readonly TurnRow[]) => () => {
         for (const turn of turns) agents.deliver(turn.agent_id, restartMessage(turn.id));
       };
@@ -2069,7 +2067,7 @@ export const pipelinesModule: ServerModule = {
           : checkpoint.boot !== bootId
             ? restart(others)
             : undefined;
-        // Pause can land while the gates are read; `retry_error` then waits for Resume (ADR 0187).
+        // Pause can land while the gates are read; `retry_error` then waits for Resume.
         const paused = holdIfPaused();
         if (paused) return paused;
         return withGates({
@@ -2090,7 +2088,7 @@ export const pipelinesModule: ServerModule = {
           },
         });
       }
-      // A live agent whose model call failed gets one nudge to go on before the stage blocks (ADR 0201).
+      // A live agent whose model call failed gets one nudge to go on before the stage blocks.
       const nudge: { turn: TurnRow; error: string }[] = [];
       for (const turn of open) {
         const failure = await agents.turnError(turn.agent_id);
@@ -2127,8 +2125,8 @@ export const pipelinesModule: ServerModule = {
           commit: restart(waiting),
         });
       }
-      // The agent that ends its turn without a report gets one reminder, then the stage blocks (ADR 0169). An agent
-      // that asked its asking chat waits for the answer instead (ADR 0179); it may have asked while endedRun read.
+      // The agent that ends its turn without a report gets one reminder, then the stage blocks. An agent
+      // that asked its asking chat waits for the answer instead; it may have asked while endedRun read.
       const remind: TurnRow[] = [];
       for (const turn of waiting) {
         if (!(await agents.endedRun(turn.agent_id))) continue;
@@ -2207,7 +2205,7 @@ export const pipelinesModule: ServerModule = {
     const rounds = (stage: PipelineStage) => stage.rounds ?? 1;
     const reportOf = (turn: TurnRow) => JSON.parse(turn.report as string) as StageReport;
 
-    /** Jev's early stop (ADR 0015): only on a REVISE before the last round, with no blocking finding. It never adds a round. */
+    /** Jev's early stop: only on a REVISE before the last round, with no blocking finding. It never adds a round. */
     const stopsEarly = (stage: PipelineStage, review: TurnRow): boolean => {
       const report = reportOf(review);
       return (
@@ -2219,11 +2217,11 @@ export const pipelinesModule: ServerModule = {
       );
     };
 
-    /** A REVISE on the member's last round, with no fix pass left: the user decides (R6.4). */
+    /** A REVISE on the member's last round, with no fix pass left: the user decides. */
     const atLimit = (stage: PipelineStage, round: number) =>
       round >= rounds(stage) && stage.fix_passes !== 1;
 
-    /** R4.4 on the report: the models the reviewer really ran on must be allowed to review the worker's. */
+    /** On the report, the models the reviewer really ran on must be allowed to review the worker's. */
     const reviewerWeakness = async (
       run: RunRow,
       stage: PipelineStage,
@@ -2309,7 +2307,7 @@ export const pipelinesModule: ServerModule = {
       if (run.state === "waiting_user") return { wait: true };
       if (run.state !== "running") return { next: null };
       if (run.paused_at !== null) return { wait: true };
-      // Uncommitted work never passes: the throw blocks the stage until a commit and Retry (ADR 0140).
+      // Uncommitted work never passes: the throw blocks the stage until a commit and Retry.
       const uncommitted = await uncommittedFiles(run.workspace_id);
       if (uncommitted.length > 0) {
         const count = uncommitted.length === 1 ? "1 file" : `${uncommitted.length} files`;
@@ -2341,7 +2339,7 @@ export const pipelinesModule: ServerModule = {
         // The user chose a last fix at the round limit: its turn is open.
         if (fix.report === null)
           return { next: "await", checkpoint: { ...checkpoint, boot: bootId } };
-        // After a fix the gates run again, with the next review round or alone (ADR 0178 rules 9, 10).
+        // After a fix the gates run again, with the next review round or alone.
         if (
           openMembers(run, group, turns, round + 1).length > 0 ||
           (hasGates && checkpoint?.round !== round + 1)
@@ -2364,7 +2362,7 @@ export const pipelinesModule: ServerModule = {
           };
         }
       }
-      // A group with no reviewer gets no fix: its first red gate ends the run (ADR 0178 rule 11).
+      // A group with no reviewer gets no fix: its first red gate ends the run.
       if (!group.some((index) => isReviewer(stageOf(run, index)))) {
         const red = firstRed(groupRound(turns));
         return red ? failOn(red) : { next: "finish" };
@@ -2425,7 +2423,7 @@ export const pipelinesModule: ServerModule = {
     type StageStep = JobStep<StageSubject, StageCheckpoint>["run"];
     /**
      * Pause can land while a step awaits its reads, and the step's commit would then start a turn. A step that ends on
-     * a paused run takes no effect and waits (ADR 0187).
+     * a paused run takes no effect and waits.
      */
     const unlessPaused =
       (step: StageStep): StageStep =>
@@ -2621,8 +2619,8 @@ export const pipelinesModule: ServerModule = {
 
     /**
      * The caller's open turn and its run, or 409 `turn_closed` when the caller has no open turn. An open turn is a turn
-     * of a running run with no report and no error; a review group has several (ADR 0178). Answering and the run view
-     * use the same rule (ADR 0179).
+     * of a running run with no report and no error; a review group has several. Answering and the run view
+     * use the same rule.
      */
     const requireOpenTurn = (caller: BridgeCaller) => {
       const turn = host.store.get<TurnRow>(
@@ -2727,7 +2725,7 @@ export const pipelinesModule: ServerModule = {
         if (run?.state !== "waiting_user" || run.approval_id !== approval.id) return;
         if (approved) {
           // Fix keeps every REVISE of the round; accept drops the members at their limit. Red gates go into the fix
-          // either way (ADR 0178 rule 7).
+          // either way.
           const group = groupOf(run, run.stage_index);
           const turns = groupTurns(run, group);
           const round = reviewRound(turns);
@@ -2893,7 +2891,7 @@ export const pipelinesModule: ServerModule = {
       if (request.workerModel !== undefined)
         await requireModel(request.workerModel, request.askingAgentId);
       // A redo keeps the tests of an earlier run of this workspace, so its gate still sees the regression tests and
-      // their proofs the lane already listed (ADR 0206).
+      // their proofs the lane already listed.
       let seedTests = "[]";
       if (request.testsFrom !== undefined) {
         const source = loadRun(request.testsFrom);
@@ -3095,12 +3093,12 @@ export const pipelinesModule: ServerModule = {
       c.json({ run: await retryRun(c.req.param("id"), "retry_error") }),
     );
 
-    // Fresh agent: the failed turn gets `error`, and a fresh agent of its role takes it over (ADR 0140).
+    // Fresh agent: the failed turn gets `error`, and a fresh agent of its role takes it over.
     host.routes.post("/runs/:id/fresh", async (c) =>
       c.json({ run: await retryRun(c.req.param("id"), "error") }),
     );
 
-    // The user steps away (ADR 0187). The open turn goes on; the stage job starts nothing until Resume.
+    // The user steps away. The open turn goes on; the stage job starts nothing until Resume.
     host.routes.post("/runs/:id/pause", (c) => {
       const run = requireRun(c.req.param("id"));
       if (run.state !== "running") {

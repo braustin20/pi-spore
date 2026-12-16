@@ -2,8 +2,6 @@ import type { AgentEvent } from "@pi-spore/mod-agents/server";
 import type { TestServer } from "@pi-spore/server-core/testing";
 import type { ChatState } from "@pi-spore/shared";
 
-/** Shared helpers of the bridge module's tests. */
-
 export async function json<T = Record<string, unknown>>(
   response: Response,
   status = 200,

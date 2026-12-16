@@ -324,7 +324,7 @@ describe("StepBar", () => {
   });
   const OPEN_REVIEW = turn({ id: "t-open", createdAt: 100_000 });
 
-  it("shows a running group as one box with each member's own state (ADR 0178 rule 27)", async () => {
+  it("shows a running group as one box with each member's own state", async () => {
     const root = await mount(
       <StepBar
         run={run({ stages: GROUPED, turns: [TASK, OPEN_REVIEW, ADVERSARIAL] })}

@@ -18,7 +18,7 @@ import type {
 } from "@pi-spore/shared";
 
 /**
- * Runs for the bridge (R7). `startLane`, `reviseLane`, `mergeLane`, and `declineLane` answer 403 `not_coordinator`
+ * Runs for the bridge. `startLane`, `reviseLane`, `mergeLane`, and `declineLane` answer 403 `not_coordinator`
  * when the caller's workspace is not a run workspace.
  */
 export interface Runs {
@@ -27,12 +27,12 @@ export interface Runs {
   /**
    * Adds a lane to the caller's run. 404 when the brief artifact does not exist; 400 when a `dependsOn` id is not a
    * lane of the run. A model above the worker role default's tier files a `lane-model` approval and the lane waits in
-   * `approval` (R4.8); any other lane is `waiting` and its job starts.
+   * `approval`; any other lane is `waiting` and its job starts.
    */
   startLane(caller: BridgeCaller, request: StartLaneRequest): Promise<Lane>;
   /**
    * Sends a `passed` or `failed` lane of the caller's run back with a new brief and starts a new pipeline run in its
-   * workspace. With a `model`, the lane runs its own pipeline with a new worker on that model (ADR 0182). 409
+   * workspace. With a `model`, the lane runs its own pipeline with a new worker on that model. 409
    * `lane_not_revisable` for a lane in another state.
    */
   reviseLane(caller: BridgeCaller, request: ReviseLaneRequest): Promise<Lane>;
@@ -45,13 +45,13 @@ export interface Runs {
   cutLane(caller: BridgeCaller, request: CutLaneRequest): Promise<Lane>;
   /**
    * Merges a `passed` lane of the caller's run into the run line, but commits the merge only when the run's gates
-   * pass on the merged tree (ADR 0150). The lane is `merging` until then, and `merged` after. A conflict or a failed
+   * pass on the merged tree. The lane is `merging` until then, and `merged` after. A conflict or a failed
    * gate puts it back to `passed` and tells the coordinator. 404 `lane_not_found` for a lane outside the run; 409
    * `lane_not_mergeable` for a lane that is not `passed`.
    */
   mergeLane(caller: BridgeCaller, request: MergeLaneRequest): Promise<Lane>;
   /**
-   * Drops a lane of the caller's run that will not be merged, with the reason as its message (ADR 0183). Only a
+   * Drops a lane of the caller's run that will not be merged, with the reason as its message. Only a
    * `waiting`, `passed`, or `failed` lane: anything else answers 409 `lane_not_declinable` naming the state. A
    * `waiting` lane's lane job is cancelled, and lanes that waited on the declined lane wake. It merges and deletes
    * nothing: the lane's workspace and branch stay. 404 `lane_not_found` for a lane outside the run; 409
@@ -60,7 +60,7 @@ export interface Runs {
   declineLane(caller: BridgeCaller, request: DeclineLaneRequest): Lane;
   /**
    * Files a question of the caller's lane for its run's coordinator and delivers it to the coordinator chat in the
-   * same transaction (R7.5, ADR 0008). 403 `not_in_lane` when the caller's workspace is not a lane.
+   * same transaction. 403 `not_in_lane` when the caller's workspace is not a lane.
    */
   askCoordinator(caller: BridgeCaller, request: AskCoordinatorRequest): RunQuestion;
   /**
@@ -70,7 +70,7 @@ export interface Runs {
    */
   answerLane(caller: BridgeCaller, request: AnswerLaneRequest): RunQuestion;
   /**
-   * Files a `run-pr` approval for the caller's run, so the user decides whether its one PR opens (ADR 0100, ADR 0130).
+   * Files a `run-pr` approval for the caller's run, so the user decides whether its one PR opens.
    * The PR opens on approve; pi-spore never merges it. 403 `not_coordinator` and 409 `run_cancelled` as above; 409
    * `run_finished` when the PR is already open; 409 `run_not_finished` while a lane is not `merged` or `declined`, or
    * none is `merged`; 409 `run_pr_asked` while an earlier request waits for the user; 409 `uncommitted_changes`, which
@@ -99,10 +99,10 @@ export interface Runs {
     ) => Promise<PullRequest>,
   ): void;
   /**
-   * Sets how a lane that names a card links it: the kanban module sets it, so runs does not depend on kanban
-   * (ADR 0180). At most one linker. `startLane` calls it inside the lane's transaction, before the lane is stored, so
-   * it must be synchronous and throws `ApiError` to refuse the lane (ADR 0180). The result carries the card's labels,
-   * which give the lane its `bugFix` when the request has none (ADR 0206).
+   * Sets how a lane that names a card links it: the kanban module sets it, so runs does not depend on kanban.
+   * At most one linker. `startLane` calls it inside the lane's transaction, before the lane is stored, so
+   * it must be synchronous and throws `ApiError` to refuse the lane. The result carries the card's labels,
+   * which give the lane its `bugFix` when the request has none.
    */
   setCardLinker(
     link: (card: { cardId: string; projectId: string; runWorkspaceId: string }) => {

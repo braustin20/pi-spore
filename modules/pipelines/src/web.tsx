@@ -48,7 +48,7 @@ const STATES: Record<PipelineRunState, { text: string; tone: Tone }> = {
   stopped: { text: "Stopped", tone: "neutral" },
 };
 
-/** The run's chip. A paused run is still `running`; only its flag says so (ADR 0187). */
+/** The run's chip. A paused run is still `running`; only its flag says so. */
 const shownState = (run: PipelineRun) =>
   run.paused ? { text: "Paused", tone: "warn" as const } : STATES[run.state];
 
@@ -282,7 +282,7 @@ function RunCard({
   );
 }
 
-/** The Pipeline tab (R6.7): start a run, then watch its steps and turns. */
+/** The Pipeline tab: start a run, then watch its steps and turns. */
 function PipelineTab({ workspace }: { workspace: Workspace }) {
   const runs = useRuns(workspace.id);
   const [now, setNow] = useState(() => Date.now());
@@ -363,7 +363,7 @@ function PipelinePanel({ workspace, onLoaded }: { workspace: Workspace; onLoaded
 
 const AgentResponse = Type.Object({ agent: Agent });
 
-/** At the end of a stage chat while its turn is open: a message there cannot stop the run (ADR 0187). */
+/** At the end of a stage chat while its turn is open: a message there cannot stop the run. */
 function StageChatNote({ chatId }: { chatId: string }) {
   const api = useApi();
   const [workspaceId, setWorkspaceId] = useState<string | undefined>();
