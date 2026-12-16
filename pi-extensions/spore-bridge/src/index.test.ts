@@ -655,7 +655,7 @@ describe("spore-bridge", () => {
       "Nothing changes until the user approves on Home",
       [],
     ],
-  ])("the %s keep their key phrase and drop the old wording", (_name, text, phrase, gone) => {
+  ])("the %s hold their key phrase", (_name, text, phrase, gone) => {
     const written = text().replace(/\s+/g, " ");
     expect(written).toContain(phrase);
     for (const old of gone) expect(written).not.toContain(old);

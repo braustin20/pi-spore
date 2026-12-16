@@ -12,6 +12,7 @@ describe("splitHash", () => {
     ["#", "/", undefined],
     ["#?pane=x", "/", "x"],
     ["#/a?x=1&pane=a%20b&y=2", "/a", "a b"],
+    ["#/a?pane=a%20b%26c", "/a", "a b&c"],
   ])("splits %j into path and pane", (hash, path, pane) => {
     expect(splitHash(hash)).toEqual({ path, pane });
   });
@@ -24,9 +25,5 @@ describe("paneHref", () => {
     ["/a", "a b&c", "#/a?pane=a%20b%26c"],
   ])("links %j with pane %j", (path, pane, href) => {
     expect(paneHref(path, pane)).toBe(href);
-  });
-
-  it("round-trips an encoded pane through splitHash", () => {
-    expect(splitHash(paneHref("/a", "a b&c"))).toEqual({ path: "/a", pane: "a b&c" });
   });
 });
