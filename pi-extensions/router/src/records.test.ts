@@ -56,7 +56,7 @@ describe("pruneRecords", () => {
 });
 
 describe("readRecords", () => {
-  it("reads records with rung, plan, and thinking, and lines from before ADR 0141", async () => {
+  it("reads records with rung, plan, and thinking, and lines written before rungs and plans existed", async () => {
     await appendRecord(home, {
       at: 2,
       kind: "initial",

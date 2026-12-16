@@ -17,20 +17,20 @@ export const Measured = Type.Object({
 });
 export type Measured = Static<typeof Measured>;
 
-/** One routing decision (R4.7), one JSON line in `<home>/usage/routing.jsonl`. */
+/** One routing decision, one JSON line in `<home>/usage/routing.jsonl`. */
 export const RoutingRecord = Type.Object({
   at: Type.Number(),
   /** `initial` on a session's first request, `escalation` when a local session moves to the cloud, `error` when the
    * router itself failed and sent the request to the cloud model. */
   kind: Type.Union([Type.Literal("initial"), Type.Literal("escalation"), Type.Literal("error")]),
-  /** `spill` is no longer written (ADR 0141); it stays so old lines still parse. */
+  /** `spill` is no longer written; it stays so old lines still parse. */
   route: Type.Union([
     Type.Literal("local"),
     Type.Literal("cloud"),
     Type.Literal("spill"),
     Type.Literal("wait"),
   ]),
-  /** Absent in lines from before ADR 0141. */
+  /** Absent in lines written before rungs and plans existed. */
   rung: Type.Optional(Type.Union([Type.Literal(1), Type.Literal(2), Type.Literal(3)])),
   /** The ladder plan the task draws on. */
   plan: Type.Optional(Type.String()),
@@ -54,7 +54,7 @@ export const RoutingRecord = Type.Object({
         explicit: Probability,
         visual: Probability,
         straightforward: Probability,
-        // Lines from before ADR 0141 lack these two.
+        // Lines written before rungs and plans existed lack these two.
         foundational: Type.Optional(Probability),
         design: Type.Optional(Probability),
       }),
@@ -64,7 +64,7 @@ export const RoutingRecord = Type.Object({
   threshold: Type.Optional(Type.Number()),
   heavyThreshold: Type.Optional(Type.Number()),
   pressure: Type.Optional(Type.Boolean()),
-  /** Set when the task went local only because of the `router.explore` draw (ADR 0144). */
+  /** Set when the task went local only because of the `router.explore` draw. */
   explore: Type.Optional(Type.Boolean()),
   /** The local target's measured speed. Absent when there was no stats file. */
   measured: Type.Optional(Measured),
@@ -116,7 +116,7 @@ export async function readRecords(
 }
 
 /**
- * Removes the lines whose `at` is before `before` and returns how many went (ADR 0121). A line that does not parse
+ * Removes the lines whose `at` is before `before` and returns how many went. A line that does not parse
  * or has no numeric `at` stays: it is not ours to judge. Nothing is rewritten when nothing is old.
  */
 export async function pruneRecords(home: string, before: number): Promise<number> {

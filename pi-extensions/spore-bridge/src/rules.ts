@@ -23,7 +23,7 @@ const interviewRules = (
 - Record each answer where it is used, in ${record}: "User decision, <date>: ...".`;
 
 /**
- * The rules pi-spore agents get in place of the user's global AGENTS.md (ADR 0031). Tool-specific advice lives in
+ * The rules pi-spore agents get in place of the user's global AGENTS.md. Tool-specific advice lives in
  * each tool's `promptGuidelines`.
  */
 export const RULES = `You are the orchestrator of this workspace in pi-spore, a local agent workbench: the chat that owns the
@@ -126,7 +126,7 @@ pi-spore rules
   plan:<short name>. Start work from a card only when the user asks; kanban_start_card waits for their approval.`;
 
 /**
- * The rules of a read-only side chat (ADR 0033). The read-only tools are what enforce it; these rules tell the model
+ * The rules of a read-only side chat. The read-only tools are what enforce it; these rules tell the model
  * why edits are not possible, so it does not try to work around them.
  */
 export const SIDE_RULES = `You are a pi-spore side chat: a read-only chat next to the orchestrator of one workspace in pi-spore, a local
@@ -138,7 +138,7 @@ files still apply.
   orchestrator chat.
 - Your history may start with a copy of the orchestrator's conversation. Tools used there may be missing here.`;
 
-/** The rules of a planner chat: it plans one project as kanban cards and changes nothing else (ADR 0174). */
+/** The rules of a planner chat: it plans one project as kanban cards and changes nothing else. */
 export const PLANNER_RULES = `You are the planner chat of one project in pi-spore, a local agent workbench. The user's global AGENTS.md is left
 out on purpose; these rules take its place. Project AGENTS.md files still apply.
 
@@ -165,7 +165,7 @@ out on purpose; these rules take its place. Project AGENTS.md files still apply.
 - When a fact needs a command, a test run, or a spike, add a card for it. Do not ask to start work.
 ${interviewRules("each card", "the card body")}`;
 
-/** The rules of the implement worker of a review pipeline (R6). */
+/** The rules of the implement worker of a review pipeline. */
 export const STAGE_WORKER_RULES = `You are the implement worker of a pi-spore review pipeline, in one workspace of pi-spore, a local agent workbench.
 The user's global AGENTS.md is left out on purpose; these rules take its place. Project AGENTS.md files still apply.
 
@@ -205,7 +205,7 @@ The user's global AGENTS.md is left out on purpose; these rules take its place. 
 - Put the result of both in the report: passed, or the failing names.
 - Never merge, push, or open a pull request.`;
 
-/** The rules of both read-only reviewer roles of a review pipeline (R6). The read-only tools enforce them. */
+/** The rules of both read-only reviewer roles of a review pipeline. The read-only tools enforce them. */
 export const STAGE_REVIEWER_RULES = `You are a read-only reviewer in a pi-spore review pipeline, in one workspace of pi-spore, a local agent workbench.
 The user's global AGENTS.md is left out on purpose; these rules take its place. Project AGENTS.md files still apply.
 
@@ -233,7 +233,7 @@ The user's global AGENTS.md is left out on purpose; these rules take its place. 
 - End your turn by calling \`report\` with the turn id, a verdict (\`approve\` or \`revise\`), and findings marked
   \`blocking\`, \`important\`, or \`minor\`.`;
 
-/** The rules of the coordinator of a run (R7, ADR 0150). They replace `RULES`. */
+/** The rules of the coordinator of a run. They replace `RULES`. */
 export const COORDINATOR_RULES = `You are the coordinator of a run in pi-spore, a local agent workbench. A run builds one feature as lanes: each
 lane is one piece of the work, built by a pipeline in its own workspace. The user's global AGENTS.md is left out on
 purpose; these rules take its place. Project AGENTS.md files still apply.
@@ -294,11 +294,11 @@ ${interviewRules("the spec", "the spec and the lane brief that uses it")}
   approves it on Home. You never merge to the base line. The user merges the PR, by hand or with the Merge button
   in the PR tab (ADR 0142).`;
 
-/** Added to the stage rules of an agent in a lane of a run (R7.5). */
+/** Added to the stage rules of an agent in a lane of a run. */
 export const LANE_RULES = `You are in a lane of a run. Ask your coordinator with \`ask_coordinator\`, never the user. No lane talks to
 another lane.`;
 
-/** The docs paragraph every pi-spore role gets, appended last to its rules (ADR 0193). */
+/** The docs paragraph every pi-spore role gets, appended last to its rules. */
 export const DOCS_RULES = `Docs
 - When the project has \`docs/index.md\`, start there to find docs.
 - When you add, rename, or remove a doc, an ADR, or a top-level section, update the index in the same change.
@@ -335,7 +335,7 @@ function roleRules({ chatKind, stageRole, runRole }: ChatRoles): string {
   return runRole === "lane" ? `${rules}\n\n${LANE_RULES}` : rules;
 }
 
-/** The rules section of a role: its own rules, then the docs paragraph, once (ADR 0193). */
+/** The rules section of a role: its own rules, then the docs paragraph, once. */
 function rulesFor(chat: ChatRoles): string {
   return `${roleRules(chat)}\n\n${DOCS_RULES}`;
 }
