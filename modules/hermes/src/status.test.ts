@@ -58,42 +58,80 @@ describe("Hermes connector status", () => {
     expect(h.fake.requests[1]?.headers.authorization).toBe(`Bearer ${h.key}`);
   });
 
-  it("is incompatible on a missing capability flag, and names it", async () => {
+  it.each<[string, Partial<Harness["fake"]["options"]>, string]>([
+    [
+      "a missing capability flag",
+      { missingFlag: "run_unknown_resolution" },
+      "run_unknown_resolution",
+    ],
+    ["a flag that is false", { falseFlag: "run_stop" }, "run_stop"],
+    [
+      "a /v1/models list without the profile's model",
+      { models: ["homelab-maintainer"] },
+      "pi-spore",
+    ],
+    [
+      "health that is not JSON",
+      { answers: { "/health": { status: 200, raw: "<html>" } } },
+      "not JSON",
+    ],
+    [
+      "health without a version",
+      { answers: { "/health": { status: 200, raw: '{"status":"ok"}' } } },
+      "version",
+    ],
+  ])("is incompatible on %s, and names it", async (_cause, options, part) => {
     h = await harness();
-    h.fake.options.missingFlag = "run_unknown_resolution";
+    Object.assign(h.fake.options, options);
     const now = await status(h);
     expect(now.state).toBe("incompatible");
-    expect("detail" in now && now.detail).toContain("run_unknown_resolution");
+    expect("detail" in now && now.detail).toContain(part);
   });
 
-  it("is incompatible on a flag that is false, and names it", async () => {
-    h = await harness();
-    h.fake.options.falseFlag = "run_stop";
-    const now = await status(h);
-    expect(now).toMatchObject({ state: "incompatible" });
-    expect("detail" in now && now.detail).toContain("run_stop");
-  });
-
-  it("is incompatible on an untested minor version, and names both versions", async () => {
+  it("is incompatible on an untested minor version, names both versions, and sends no keyed request", async () => {
     h = await harness();
     h.fake.options.version = "0.24.0";
     const now = await status(h);
     expect(now.state).toBe("incompatible");
     expect("detail" in now && now.detail).toContain("0.24.0");
     expect("detail" in now && now.detail).toContain("0.23.x");
-    // It stops at the version: no keyed request goes to an untested Hermes.
     expect(h.fake.requests.map((request) => request.path)).toEqual(["/p/pi-spore/health"]);
   });
 
-  it("is incompatible when /v1/models does not list the profile's model", async () => {
+  it.each<[string, (setup: Harness) => Promise<HermesStatus>, string?]>([
+    [
+      "a closed port",
+      async (setup) => {
+        setup.settings({ enabled: true, url: `http://127.0.0.1:${await closedPort()}` });
+        return status(setup);
+      },
+    ],
+    [
+      "a 5xx answer",
+      (setup) => {
+        setup.fake.options.serverError = true;
+        return status(setup);
+      },
+    ],
+    [
+      "no answer in time",
+      async (setup) => {
+        setup.fake.options.holdAll = true;
+        const pending = status(setup);
+        await expect.poll(() => setup.fake.requests.length).toBe(1);
+        await setup.timers.fire(10_000);
+        return pending;
+      },
+      "10000 ms",
+    ],
+  ])("is unreachable on %s", async (_cause, act, detail) => {
     h = await harness();
-    h.fake.options.models = ["homelab-maintainer"];
-    const now = await status(h);
-    expect(now.state).toBe("incompatible");
-    expect("detail" in now && now.detail).toContain("pi-spore");
+    const now = await act(h);
+    expect(now.state).toBe("unreachable");
+    if (detail) expect("detail" in now && now.detail).toContain(detail);
   });
 
-  it("is unauthorized on a 401, naming the key file and not the key", async () => {
+  it("is unauthorized on a 401, naming the key file and not the key, and on a 403", async () => {
     h = await harness();
     const { writeFileSync } = await import("node:fs");
     writeFileSync(h.keyFile, "fake-wrong-key", { mode: 0o600 });
@@ -101,29 +139,14 @@ describe("Hermes connector status", () => {
     expect(now.state).toBe("unauthorized");
     expect("detail" in now && now.detail).toContain(h.keyFile);
     expect(JSON.stringify(now)).not.toContain("fake-wrong-key");
-  });
 
-  it("is unreachable on a closed port", async () => {
-    h = await harness();
-    h.settings({ enabled: true, url: `http://127.0.0.1:${await closedPort()}` });
-    expect(await status(h)).toMatchObject({ state: "unreachable" });
-  });
-
-  it("is unreachable on a 5xx answer", async () => {
-    h = await harness();
-    h.fake.options.serverError = true;
-    expect(await status(h)).toMatchObject({ state: "unreachable" });
-  });
-
-  it("is unreachable when Hermes does not answer in time", async () => {
-    h = await harness();
-    h.fake.options.holdAll = true;
-    const pending = status(h);
-    await expect.poll(() => h?.fake.requests.length).toBe(1);
-    await h.timers.fire(10_000);
-    const now = await pending;
-    expect(now.state).toBe("unreachable");
-    expect("detail" in now && now.detail).toContain("10000 ms");
+    writeFileSync(h.keyFile, h.key, { mode: 0o600 });
+    h.fake.options.answers["/v1/capabilities"] = { status: 403, raw: "{}" };
+    const forbidden = await (await h.server.request("POST", "/api/hermes/refresh")).json();
+    expect(forbidden).toMatchObject({
+      state: "unauthorized",
+      detail: expect.stringContaining("403"),
+    });
   });
 
   it("polls with backoff while Hermes fails, and slowly once it is ready", async () => {
@@ -174,29 +197,6 @@ describe("Hermes connector status", () => {
     h.fake.options.serverError = false;
     const admitted = await h.hermes.startRun({ input: "hi", session_id: "s" }, "k-back");
     expect(admitted.run_id).toBe("run_fake1");
-  });
-
-  it("is unauthorized on a 403", async () => {
-    h = await harness();
-    h.fake.options.answers["/v1/capabilities"] = { status: 403, raw: "{}" };
-    const now = await status(h);
-    expect(now.state).toBe("unauthorized");
-    expect("detail" in now && now.detail).toContain("403");
-  });
-
-  it("is incompatible when health is not JSON or has no version", async () => {
-    h = await harness();
-    h.fake.options.answers["/health"] = { status: 200, raw: "<html>" };
-    expect(await status(h)).toMatchObject({
-      state: "incompatible",
-      detail: expect.stringContaining("not JSON"),
-    });
-    h.fake.options.answers["/health"] = { status: 200, raw: '{"status":"ok"}' };
-    const reload = await h.server.request("POST", "/api/hermes/refresh");
-    expect(await reload.json()).toMatchObject({
-      state: "incompatible",
-      detail: expect.stringContaining("version"),
-    });
   });
 
   it("takes a tested version without a patch part", async () => {
