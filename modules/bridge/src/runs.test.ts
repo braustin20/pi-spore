@@ -1064,14 +1064,12 @@ describe("merging a lane (ADR 0150)", () => {
 
   it.each([
     {
-      name: "merge-no-setup",
       when: "the merge changes no dependency file",
       gates: { setup: "pass", check: "pass", test: "pass" },
       file: "feature.txt",
       content: "lane change\n",
     },
     {
-      name: "merge-setup-none",
       when: "the project has no setup action",
       gates: GREEN,
       file: "package.json",
@@ -1079,8 +1077,8 @@ describe("merging a lane (ADR 0150)", () => {
     },
   ])("runs no setup when $when", async (testCase) => {
     const server = await start();
-    const { projectId } = await project(server, testCase.name, testCase.gates);
-    const { run, coordinator } = await createRun(server, projectId, testCase.name);
+    const { projectId } = await project(server, "no-setup", testCase.gates);
+    const { run, coordinator } = await createRun(server, projectId, "no-setup");
     const lane = await startLane(run, coordinator, "deps");
     await laneChanges(server, run, lane.id, testCase.file, testCase.content);
     const before = counterLines().length;
@@ -3060,46 +3058,38 @@ describe("a lane's bug fix flag (ADR 0206)", () => {
   const bugFlagCases = [
     {
       title: "makes a lane whose card has the bug label a bug fix, and its run too",
-      name: "bug-label",
       labels: ["bug", "playtest"],
       expected: true,
     },
     {
       title: "takes bugFix false on a bug card: neither the lane nor its run is a bug fix",
-      name: "bug-off",
       labels: ["bug"],
       said: false,
       expected: false,
     },
     {
       title: "takes bugFix true with no card: the lane and its run are bug fixes",
-      name: "bug-said",
       said: true,
       expected: true,
     },
     {
       title: "is not a bug fix for a card without the label",
-      name: "bug-none",
       labels: ["cleanup"],
       expected: false,
     },
-    {
-      title: "is not a bug fix with no card",
-      name: "bug-nocard",
-      expected: false,
-    },
+    { title: "is not a bug fix with no card", expected: false },
   ];
 
   it.each(bugFlagCases)("$title", async (testCase) => {
     const server = await start();
-    const { projectId } = await project(server, testCase.name);
-    const { run, coordinator } = await createRun(server, projectId, testCase.name);
+    const { projectId } = await project(server, "bug-flag");
+    const { run, coordinator } = await createRun(server, projectId, "bug-flag");
     const request: Partial<StartLaneRequest> = {};
     if (testCase.labels)
       request.cardId = (await addCard(server, projectId, "Fix the thing", testCase.labels)).id;
     if (testCase.said !== undefined) request.bugFix = testCase.said;
 
-    const lane = await startLane(run, coordinator, testCase.name, request);
+    const lane = await startLane(run, coordinator, "lane", request);
     const started = await laneRun(server, run.id, lane.id);
     const stored = await laneOf(server, run.id, lane.id);
 

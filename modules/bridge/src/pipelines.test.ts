@@ -361,10 +361,7 @@ describe("a pipeline run", () => {
     const server = await start({
       env: scriptEnv({ worker: [testCase.bugFix ? REGRESSION : DONE] }),
     });
-    const { workspaceId } = await workspace(
-      server,
-      testCase.bugFix ? "proof-task" : "noproof-task",
-    );
+    const { workspaceId } = await workspace(server, "proof-task");
     userPipeline(server.paths.root, "p", IMPLEMENT);
 
     const { run } = await json<{ run: PipelineRun }>(
@@ -940,7 +937,7 @@ describe("a review stage", () => {
 
     const { run } = await runUntil(
       server,
-      testCase.bugFix ? "proof-fix" : "noproof-fix",
+      "proof-fix",
       withReview("rounds = 2"),
       "passed",
       testCase.bugFix,
@@ -1247,36 +1244,25 @@ describe("min_strength_over (R4.4)", () => {
     expect((await getRun(server, started.id)).blocked).toBeUndefined();
   });
 
-  const tierCases: {
-    title: string;
-    name: string;
-    tiers: Record<string, string>;
-    model: string;
-    used?: string;
-    refusal?: string;
-  }[] = [
+  const tierCases = [
     {
       title: "starts a reviewer on the worker's own cloud model",
-      name: "same-model",
       tiers: { "spore/auto": "medium" },
       model: "spore/auto",
     },
     {
       title: "starts a reviewer on another model of the worker's cloud tier",
-      name: "same-tier",
       tiers: { "spore/auto": "medium", "fake/mid": "medium" },
       model: "fake/mid",
     },
     {
       title: "starts no reviewer on a lower cloud tier",
-      name: "lower-tier",
       tiers: { "spore/auto": "medium", "fake/weak": "light" },
       model: "fake/weak",
       refusal: "fake/weak (tier light) is not above spore/auto (tier medium)",
     },
     {
       title: "accepts a reviewer that really ran on the worker's cloud tier",
-      name: "equal-used",
       tiers: { ...TIERS, "spore/auto": "medium" },
       model: "fake/strong",
       used: "fake/mid",
@@ -1300,10 +1286,10 @@ describe("min_strength_over (R4.4)", () => {
     const pipeline = withReview(`model = "${testCase.model}"`, 'min_strength_over = "implement"');
 
     if (testCase.refusal === undefined) {
-      const { run } = await runUntil(server, testCase.name, pipeline, "passed");
+      const { run } = await runUntil(server, "tier", pipeline, "passed");
       expect(kinds(run)).toEqual(["task1", "review1"]);
     } else {
-      const { workspaceId } = await workspace(server, testCase.name);
+      const { workspaceId } = await workspace(server, "tier");
       userPipeline(server.paths.root, "p", pipeline);
       const { run } = await json<{ run: PipelineRun }>(await startRun(server, workspaceId), 201);
 
@@ -2657,27 +2643,21 @@ describe("a reviewer default on a full plan", () => {
   const keepCases = [
     {
       title: "keeps the default when its plan has room",
-      name: "room",
       defaultModel: "alpha/mid",
-      usagePlan: "alpha",
       usage: 0.5,
       pipeline: withReview(),
       kept: "alpha/mid",
     },
     {
       title: "keeps the default when its plan has no usage file",
-      name: "unknown",
       defaultModel: "gamma/high",
-      usagePlan: "alpha",
       usage: 1,
       pipeline: withReview(),
       kept: "gamma/high",
     },
     {
       title: "keeps a stage model on a full plan",
-      name: "pinned",
       defaultModel: "beta/mid",
-      usagePlan: "alpha",
       usage: 1,
       pipeline: withReview('model = "alpha/mid"'),
       kept: "alpha/mid",
@@ -2690,9 +2670,9 @@ describe("a reviewer default on a full plan", () => {
       roleDefaults: reviewerDefault(testCase.defaultModel),
     });
     writeSettings(server.paths.root);
-    writeUsage(server.paths.root, testCase.usagePlan, testCase.usage);
+    writeUsage(server.paths.root, "alpha", testCase.usage);
 
-    const { run } = await runUntil(server, testCase.name, testCase.pipeline, "passed");
+    const { run } = await runUntil(server, "keep", testCase.pipeline, "passed");
 
     const review = reviewTurn(run) as PipelineTurn;
     expect(modelOf(review.agentId)).toBe(testCase.kept);
@@ -2961,21 +2941,15 @@ describe("a gate stage", () => {
   it.each([
     {
       proofKind: "missing",
-      name: "noproof",
       proof: undefined,
       message: "missing fail-first proof for adds (proofs/adds.md)",
     },
-    {
-      proofKind: "empty",
-      name: "emptyproof",
-      proof: "",
-      message: "missing fail-first proof for adds",
-    },
+    { proofKind: "empty", proof: "", message: "missing fail-first proof for adds" },
   ])(
     "fails a bug-fix run for a regression test's $proofKind proof, and starts no gate action",
     async (testCase) => {
       const server = await start({ env: scriptEnv({ worker: [REGRESSION] }) });
-      const { workspaceId } = await workspace(server, testCase.name, {
+      const { workspaceId } = await workspace(server, "proof-check", {
         config: config({ check: "pass", test: "pass" }),
       });
       if (testCase.proof !== undefined)
@@ -3009,17 +2983,13 @@ describe("a gate stage", () => {
   });
 
   it.each([
-    { listed: "that lists no regression test", name: "noregression", worker: DONE },
-    {
-      listed: "whose worker lists no tests at all",
-      name: "notests",
-      worker: { summary: "Done" },
-    },
+    { listed: "that lists no regression test", worker: DONE },
+    { listed: "whose worker lists no tests at all", worker: { summary: "Done" } },
   ])("fails a bug-fix run $listed, and starts no gate action", async (testCase) => {
     const server = await start({ env: scriptEnv({ worker: [testCase.worker] }) });
     const { workspaceId, runId } = await startGates(
       server,
-      testCase.name,
+      "bug-gates",
       GATES,
       { check: "pass", test: "pass" },
       true,
@@ -3216,7 +3186,6 @@ fail_first = "artifact"
   const failedGateCases = [
     {
       case: "lists the failed tests and keeps the clean log tail",
-      name: "vitestfail",
       configText: () => config({ check: "vitest-fail", test: "pass" }),
       check: (message: string) => {
         expect(message).toMatch(/^gate check failed\n/);
@@ -3231,8 +3200,7 @@ fail_first = "artifact"
       },
     },
     {
-      case: "strips color codes from the action error of a gate that cannot start",
-      name: "errorcodes",
+      case: "names a gate that cannot start",
       configText: () =>
         `[actions.check]\nrun = ${JSON.stringify(["/nonexistent/\u001b[31mgate-tool\u001b[39m"])}\n\n${config({ test: "pass" })}`,
       check: (message: string) => {
@@ -3246,7 +3214,7 @@ fail_first = "artifact"
     "ends the run failed with a message that has no color codes and $case",
     async (testCase) => {
       const server = await start({ env: scriptEnv({ worker: [DONE] }) });
-      const { workspaceId } = await workspace(server, testCase.name, {
+      const { workspaceId } = await workspace(server, "failed-gate", {
         config: testCase.configText(),
       });
       saveArtifact(server, workspaceId, "proofs/adds.md", "FAIL: adds\n");
