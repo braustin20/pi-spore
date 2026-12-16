@@ -171,7 +171,7 @@ export interface Projects {
   vcsFor(project: Project): VcsProvider;
   /** `override` is a workspace's or run's settings, the last layer. A bad one answers 422 `bad_override`. */
   config(project: Project, override?: SettingsOverride): Promise<ResolvedProjectConfig>;
-  /** `retention.days` from the settings (section 14). A bad settings file answers 422 `bad_settings`. */
+  /** `retention.days` from the settings. A bad settings file answers 422 `bad_settings`. */
   retentionDays(): Promise<number>;
 }
 

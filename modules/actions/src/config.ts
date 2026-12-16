@@ -2,7 +2,7 @@ import { ApiError, type Settings } from "@pi-spore/module-api";
 import type { ActionView, Project } from "@pi-spore/shared";
 import Type from "typebox";
 
-/** `[actions.<name>]` in `<project>/.pi-spore/config.toml` (architecture 13). */
+/** `[actions.<name>]` in `<project>/.pi-spore/config.toml`. */
 const ActionTable = Type.Object(
   {
     run: Type.Union([

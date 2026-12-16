@@ -44,7 +44,7 @@ export function createActionsModule(options: ActionsModuleOptions = {}): ServerM
       host.store.migrate("actions", MIGRATIONS);
       const projects = host.use(ProjectsKey);
       const workspaces = host.use(WorkspacesKey);
-      // Another owner checks this section, so the settings resolver lets it pass (architecture 13).
+      // Another owner checks this section, so the settings resolver lets it pass.
       host.settings.reserve("project", "actions");
       const runner = new ActionRunner({
         store: host.store,
