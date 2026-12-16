@@ -8,14 +8,15 @@ export type StageRole = (typeof STAGE_ROLES)[number];
 /** `PI_SPORE_RUN_ROLE`: the coordinator of a run, or an agent in one of its lanes. */
 const RUN_ROLES = ["coordinator", "lane"] as const;
 
-/** How the extension finds the server: set by pi-spore on every agent process (architecture 2). */
+/** How the extension finds the server: set by pi-spore on every agent process. */
 export interface BridgeEnv {
   url: string;
   token: string;
   /** The pi-spore server's own pid, so the bash guard can refuse to stop it. */
   serverPid: number;
   /**
-   * `side`: a read-only side chat. `planner`: a chat that plans one project as kanban cards. `stage`: a pipeline stage agent. Each gets its own rules.
+   * `side`: a read-only side chat. `planner`: a chat that plans one project as kanban cards. `stage`: a pipeline
+   * stage agent. Each gets its own rules.
    */
   chatKind: "worker" | "side" | "planner" | "stage";
   /** Set exactly when `chatKind` is `stage`. */

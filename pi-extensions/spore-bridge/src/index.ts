@@ -1,5 +1,5 @@
 /**
- * spore-bridge: the workbench tools of pi-spore agents (architecture 2). pi-spore loads it into every agent with
+ * spore-bridge: the workbench tools of pi-spore agents. pi-spore loads it into every agent with
  * `-e`, with `PI_SPORE_URL` and an agent token in the environment. Outside pi-spore it adds nothing and says so.
  */
 import { type ExtensionAPI, getAgentDir } from "@earendil-works/pi-coding-agent";
