@@ -9,7 +9,7 @@ const CodexAuth = Type.Object({
   tokens: Type.Object({ access_token: Type.String(), account_id: Type.String() }),
 });
 
-/** The login that works on ChatGPT's usage endpoint (ADR 0153). A token or account id never goes in an error. */
+/** The login that works on ChatGPT's usage endpoint. A token or account id never goes in an error. */
 export interface CodexLogin {
   token: string;
   accountId: string;

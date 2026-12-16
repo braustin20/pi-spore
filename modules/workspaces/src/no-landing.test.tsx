@@ -8,7 +8,7 @@ import { workspacesWeb } from "./web.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-// This file never sets a landing page: the agent graph module is optional (ADR 0176).
+// This file never sets a landing page: the agent graph module is optional.
 function listPage() {
   const pages: WebPage[] = [];
   workspacesWeb.setup({

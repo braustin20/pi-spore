@@ -4,7 +4,7 @@ import Type from "typebox";
 export const DEFAULT_RETENTION_DAYS = 30;
 export const DEFAULT_BRANCH_PREFIX = "spore";
 
-/** Declares the settings this module owns (R17). Other modules declare theirs in their own setup. */
+/** Declares the settings this module owns. Other modules declare theirs in their own setup. */
 export function declareSettings(settings: Settings) {
   // The router extension reads these sections of settings.json itself (architecture 10).
   settings.reserve("global", "router");

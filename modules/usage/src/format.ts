@@ -65,7 +65,7 @@ export function formatShare(count: number, total: number): string {
   return `${count} of ${total}${total > 0 ? ` (${Math.round((count / total) * 100)}%)` : ""}`;
 }
 
-/** The role a token row shows: its agent's role, "outside pi-spore" for a plain Pi session, else "unknown" (R18.3). */
+/** The role a token row shows: its agent's role, "outside pi-spore" for a plain Pi session, else "unknown". */
 export function roleLabel(row: TokenUseRow): string {
   return row.external ? "outside pi-spore" : (row.role ?? "unknown");
 }

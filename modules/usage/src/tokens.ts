@@ -16,7 +16,7 @@ export interface ModelUse {
 
 export interface SessionUse {
   path: string;
-  /** The pi-spore workspace the session belongs to. Missing for a plain Pi session (R18.3). */
+  /** The pi-spore workspace the session belongs to. Missing for a plain Pi session. */
   workspaceId?: string;
   /** The folder the session ran in, from its header. */
   cwd?: string;
@@ -145,7 +145,7 @@ export function sumSession(text: string): Omit<SessionUse, "path" | "workspaceId
 
 /**
  * Reads session files from two folders laid out the same way, `<folder>/<name>/*.jsonl`: pi-spore's own, where the
- * name is a workspace id, and Pi's default one, where it is the encoded folder a plain `pi` ran in (R18.3). It keeps
+ * name is a workspace id, and Pi's default one, where it is the encoded folder a plain `pi` ran in. It keeps
  * each file's sums while its size and content hash stay the same, so a page load does not parse every transcript again.
  * The hash, not the modification time, decides: a file can change and keep both its size and its time.
  */

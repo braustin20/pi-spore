@@ -54,7 +54,7 @@ function useFile(source: string, image: boolean): Loaded {
   return loaded;
 }
 
-/** Images in a viewed file never load (ADR 0061): a remote one would tell its site the user read the file. */
+/** Images in a viewed file never load: a remote one would tell its site the user read the file. */
 const MARKDOWN_COMPONENTS: Components = {
   img: ({ src, alt }) => {
     const url = typeof src === "string" ? src : "";

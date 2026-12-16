@@ -308,7 +308,7 @@ describe("cards", () => {
   });
 });
 
-describe("Home items (ADR 0155, R15.1)", () => {
+describe("Home items", () => {
   // The test clock starts at 2023-11-14 22:13 UTC. Due dates are local days, like the board's.
   const zone = process.env.TZ;
   const inZone = (name: string) => {
@@ -433,7 +433,7 @@ describe("starting work from a card", () => {
     expect((await list(`?workspaceId=${result.workspace.id}`)).map((found) => found.id)).toEqual([
       card.id,
     ]);
-    // ADR 0100: the new workspace's worker chat gets the brief, so the work starts.
+    // The new workspace's worker chat gets the brief, so the work starts.
     const brief = cardBrief(result.card, "The user started it here.");
     await until(() => userMessages(result.chatId).includes(brief));
     expect((await getCard(card.id)).history.at(-1)).toMatchObject({
@@ -575,7 +575,7 @@ describe("starting a run from a card", () => {
   });
 });
 
-describe("the model of a new chat (ADR 0120)", () => {
+describe("the model of a new chat", () => {
   it("stores a card's model, checks its shape, and clears it", async () => {
     const card = await addCard({ title: "Pick a model", model: "fake/card-model" });
     expect(card.model).toBe("fake/card-model");
@@ -789,7 +789,7 @@ describe("starting work in an existing workspace", () => {
     expect((await getCard(card.id)).card.workspaceId).toBeUndefined();
   });
 
-  it("refuses the planner workspace, so work from a card never starts there (ADR 0174)", async () => {
+  it("refuses the planner workspace, so work from a card never starts there", async () => {
     const game = await addProject("game");
     const planner = parse(
       Type.Object({ workspace: Workspace }),

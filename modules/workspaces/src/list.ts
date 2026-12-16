@@ -15,7 +15,7 @@ const GROUPS: readonly { state: WorkspaceState; label: string }[] = [
 
 /**
  * The list column's groups: active, then parked, then archived when asked for. Newest activity first in each group.
- * Empty groups are left out. Planner workspaces are not in any group: the Plan entry shows them (ADR 0174).
+ * Empty groups are left out. Planner workspaces are not in any group: the Plan entry shows them.
  */
 export function groupWorkspaces(
   workspaces: readonly Workspace[],

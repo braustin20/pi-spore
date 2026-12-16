@@ -84,7 +84,7 @@ const GhComment = Type.Object({
 /** `gh api --paginate --slurp` wraps each page's array in an outer array. */
 const GhPages = Type.Array(Type.Array(GhComment));
 
-/** A review bot's comment, review, or line comment on the PR (Q14: they go to the worker). */
+/** A review bot's comment, review, or line comment on the PR (they go to the worker). */
 export interface BotComment {
   /** Unique across kinds, such as `review_comment:42`. */
   key: string;
@@ -185,8 +185,8 @@ export function tail(text: string, lines: number, chars: number): string {
 
 /**
  * The only gh commands pi-spore runs: read a PR, open one, merge one, read a failed job's log, and GET comment
- * lists. It merges only from the merge route, only in the one form of `merge` below (ADR 0142). Nothing here closes,
- * enables auto-merge, deletes a branch, or pushes (R9.3).
+ * lists. It merges only from the merge route, only in the one form of `merge` below. Nothing here closes,
+ * enables auto-merge, deletes a branch, or pushes.
  */
 export class Gh {
   constructor(
@@ -275,7 +275,7 @@ export class Gh {
     return Number(number);
   }
 
-  /** Merges with a merge commit if the PR head is still `headId`; the branch stays (ADR 0142). */
+  /** Merges with a merge commit if the PR head is still `headId`; the branch stays. */
   async merge(cwd: string, number: number, headId: string): Promise<void> {
     await this.ok(cwd, ["pr", "merge", String(number), "--merge", "--match-head-commit", headId]);
   }

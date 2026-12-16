@@ -6,10 +6,10 @@ import { ApiError } from "@pi-spore/module-api";
 import type { createEditors } from "./editors.js";
 
 /**
- * `<folder>/Library/Bee`, the copied script build graph that must go (ADR 0177), after the symlink guard.
+ * `<folder>/Library/Bee`, the copied script build graph that must go, after the symlink guard.
  *
  * `cp -a` keeps a symlinked `Library` as the same link, and a removal follows links inside a path, so deleting
- * through it would cut into the folder the main checkout points at. Refuse instead (R2.6, R10.2). One guard, so the
+ * through it would cut into the folder the main checkout points at. Refuse instead. One guard, so the
  * copy hook and the repair action cannot drift apart.
  */
 export async function libraryBee(folder: string): Promise<string> {
@@ -31,7 +31,7 @@ export interface RepairDeps {
 }
 
 /**
- * `unity-repair-library`: deletes `<worktree>/Library/Bee` so Unity rebuilds its scripts (ADR 0177). Worktrees made
+ * `unity-repair-library`: deletes `<worktree>/Library/Bee` so Unity rebuilds its scripts. Worktrees made
  * before the copy fix keep their broken DLLs until this runs; the stale-cache gate says so in its message.
  */
 export function registerRepair(deps: RepairDeps): void {

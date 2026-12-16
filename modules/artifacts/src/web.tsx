@@ -114,7 +114,7 @@ function ArtifactList({
   );
 }
 
-/** The Artifacts tab (R14.2): the workspace's and the project's files, and one viewer. */
+/** The Artifacts tab: the workspace's and the project's files, and one viewer. */
 function ArtifactsTab({ workspace }: { workspace: Workspace }) {
   const api = useApi();
   const [lists, setLists] = useState<ArtifactsEvent | undefined>();
@@ -234,7 +234,7 @@ function FileLink({
   );
 }
 
-/** A file a question links (ADR 0200). A click opens it over the page, so the user keeps the question and the draft. */
+/** A file a question links. A click opens it over the page, so the user keeps the question and the draft. */
 function QuestionArtifactLink({
   artifact,
   children,

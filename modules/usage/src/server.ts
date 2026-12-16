@@ -62,9 +62,9 @@ import { declareUsageSettings } from "./settings.js";
 import { SessionIndex } from "./tokens.js";
 
 export interface UsageModuleOptions {
-  /** Pi's agent folder, whose `sessions/` holds plain `pi` sessions (R18.3). Default: `PI_CODING_AGENT_DIR` or `~/.pi/agent`. */
+  /** Pi's agent folder, whose `sessions/` holds plain `pi` sessions. Default: `PI_CODING_AGENT_DIR` or `~/.pi/agent`. */
   agentDir?: string;
-  /** The Codex CLI's folder, whose `auth.json` is the login the poll uses (ADR 0153). Default: `CODEX_HOME` or `~/.codex`. */
+  /** The Codex CLI's folder, whose `auth.json` is the login the poll uses. Default: `CODEX_HOME` or `~/.codex`. */
   codexHome?: string;
   fetch?: typeof fetch;
 }
@@ -76,7 +76,7 @@ const WINDOW_NAMES: Readonly<Record<string, string>> = { "5h": "5-hour", "7d": "
 const planTitle = (plan: string): string =>
   plan === "claude" ? "Claude" : plan === "codex" ? "Codex" : plan;
 
-/** A warning per fresh window that is full or over its pressure threshold (R18.4). */
+/** A warning per fresh window that is full or over its pressure threshold. */
 export function warningsFor(
   plan: string,
   windows: readonly { name: string; utilization: number; stale?: string }[],
@@ -90,7 +90,7 @@ export function warningsFor(
     if (window.utilization >= 1) return [{ ...base, message: `${title} is full (${percent}).` }];
     const threshold =
       window.name === "7d" ? pressure.weekly : window.name === "5h" ? pressure.fiveHour : undefined;
-    // As in the router: weekly counts above its threshold, 5-hour at or above it (R4.10).
+    // As in the router: weekly counts above its threshold, 5-hour at or above it.
     const over =
       threshold !== undefined &&
       (window.name === "5h" ? window.utilization >= threshold : window.utilization > threshold);
@@ -105,7 +105,7 @@ export function warningsFor(
 }
 
 const CODEX_POLL_JOB = "usage.codex-poll";
-/** ChatGPT's usage endpoint is asked once a minute (ADR 0153). */
+/** ChatGPT's usage endpoint is asked once a minute. */
 const CODEX_POLL_MS = 60_000;
 const ROUTER_STATS_JOB = "usage.router-stats";
 /** The router's measured-speed snapshot is rewritten this often, and once at server start. */
@@ -141,12 +141,12 @@ interface OutcomeRow {
 }
 
 /**
- * Subscription usage (R18, ADR 0022): plan windows from the files the router's usage tap writes, token use from
+ * Subscription usage: plan windows from the files the router's usage tap writes, token use from
  * pi-spore's session files, and the router's decisions. The router extension writes those files in any Pi process,
  * so this module reads them on each request. It owns four tables: `usage_outcomes`, how each pipeline run
  * with a worker ended, to judge the router's local choices against its decisions; `usage_model_calls`, one row per
  * model call; `usage_model_days`, its daily rollups; and `usage_state`, the mark of a finished backfill.
- * Codex windows are polled instead: the user's `openai` login reports none (ADR 0153).
+ * Codex windows are polled instead: the user's `openai` login reports none.
  */
 export function createUsageModule(options: UsageModuleOptions = {}): ServerModule {
   const codexHome = options.codexHome ?? process.env.CODEX_HOME ?? join(homedir(), ".codex");
@@ -194,7 +194,7 @@ export function createUsageModule(options: UsageModuleOptions = {}): ServerModul
         );
       });
 
-      // ADR 0121: the router writes this file from any Pi process, so only this server trims it.
+      // The router writes this file from any Pi process, so only this server trims it.
       workspaces.onRetention(async (cutoff) => {
         host.store.run("DELETE FROM usage_outcomes WHERE ended_at < ?", cutoff);
         const count = await pruneRecords(host.home.root, cutoff);
@@ -210,7 +210,7 @@ export function createUsageModule(options: UsageModuleOptions = {}): ServerModul
 
       /** The last poll failure, shown on `/plans`; undefined once a poll answers. */
       let codexError: string | undefined;
-      // ADR 0153: the Codex CLI login works on ChatGPT's usage endpoint, where the user's Pi `openai` login gets 401.
+      // The Codex CLI login works on ChatGPT's usage endpoint, where the user's Pi `openai` login gets 401.
       host.jobs.define<Record<string, never>, never>(CODEX_POLL_JOB, [
         {
           name: "poll",
@@ -378,7 +378,7 @@ export function createUsageModule(options: UsageModuleOptions = {}): ServerModul
 
       host.routes.get("/plans", async (c) => c.json(await plansView()));
 
-      // R18.4: the warnings show on Home as well as on the Usage page.
+      // The warnings show on Home as well as on the Usage page.
       const homeWarnings = async (): Promise<HomeNotice[]> => {
         const { plans, warnings } = await plansView();
         return warnings.map((warning) => ({
@@ -471,7 +471,7 @@ export function createUsageModule(options: UsageModuleOptions = {}): ServerModul
             row.output += model.output;
             row.cacheRead += model.cacheRead;
             row.cacheWrite += model.cacheWrite;
-            // R18.2: local models are free, whatever price the catalog lists.
+            // Local models are free, whatever price the catalog lists.
             if (!local) row.cost += model.cost;
             rows.set(key, row);
           }
@@ -567,7 +567,7 @@ export function createUsageModule(options: UsageModuleOptions = {}): ServerModul
         return c.json(body);
       });
 
-      // Edits only the two keys it was asked about. `resolveSettings` is the one check of the new file (ADR 0144).
+      // Edits only the two keys it was asked about. `resolveSettings` is the one check of the new file.
       // The whole read, check, and write runs one request at a time, so the temp file name is safe and no change is lost.
       let patching: Promise<unknown> = Promise.resolve();
       const patchRouter = async (request: UsageRouterRequest) => {

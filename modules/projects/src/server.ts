@@ -217,7 +217,7 @@ export const projectsModule: ServerModule = {
       return c.json({ project: await toProject(row) }, 201);
     });
 
-    // The router parses its own keys, so the page shows them through the router (R17.1).
+    // The router parses its own keys, so the page shows them through the router.
     const globalEntries = async (): Promise<SettingEntry[]> => {
       // One after the other: both parsers refuse some files, and the server's message must win every time.
       const resolved = await host.settings.resolve();
@@ -238,8 +238,8 @@ export const projectsModule: ServerModule = {
       typeof value === "object" && value !== null && !Array.isArray(value);
 
     /**
-     * The change to save for a global key. A `tiers` save posts the whole tier list the router uses (R17.1), while the
-     * file holds only its own entries and the built-ins it removes with `null` (ADR 0023): an entry equal to the
+     * The change to save for a global key. A `tiers` save posts the whole tier list the router uses, while the
+     * file holds only its own entries and the built-ins it removes with `null`: an entry equal to the
      * built-in is dropped, a built-in the list leaves out or sets to `null` becomes `null`, and a `null` for a model
      * with no built-in tier is dropped. Nothing left means the defaults, so unset the key. A value that is not an
      * object goes through unchanged, so the router's parser answers for it.
@@ -268,8 +268,8 @@ export const projectsModule: ServerModule = {
       entries.find((entry) => entry.key === key) ??
       entries.find((entry) => key.startsWith(`${entry.key}.`));
 
-    // The seam lets a whole reserved section through for its owner, but the page changes only keys it lists
-    // (ADR 0170). These checks read no file: a save must still be able to repair a bad value on disk.
+    // The seam lets a whole reserved section through for its owner, but the page changes only keys it lists.
+    // These checks read no file: a save must still be able to repair a bad value on disk.
     const refuse = (code: string, key: string): never => {
       throw new ApiError(422, code, `unknown key "${key}"; the Settings page cannot change it`);
     };

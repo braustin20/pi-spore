@@ -9,7 +9,7 @@ import type { UnityTestMode, UnityTestRun, Workspace } from "@pi-spore/shared";
 import Type from "typebox";
 import type { createEditors, UnityCommand } from "./editors.js";
 
-/** The Unity batch-mode test gates (R10.6, ADR 0156): `unity-test-editmode` and `unity-test-playmode`. */
+/** The Unity batch-mode test gates: `unity-test-editmode` and `unity-test-playmode`. */
 const MODES: UnityTestMode[] = ["EditMode", "PlayMode"];
 const gateName = (mode: UnityTestMode) => `unity-test-${mode.toLowerCase()}`;
 const reportPath = (runId: string) => `unity-tests/${runId}.xml`;
@@ -22,7 +22,7 @@ export const TEST_DEADLINE_MS = (TEST_TIMEOUT_SECONDS + 60) * 1_000;
 
 /**
  * A Unity Library copied with its `Library/Bee` keeps the source checkout's paths, so Unity binds no scripts and
- * every test type is missing (ADR 0177). A broken copy logs thousands of these lines and a good one logs none, so
+ * every test type is missing. A broken copy logs thousands of these lines and a good one logs none, so
  * 100 leaves room for a project with a few genuinely missing scripts while still catching a bad copy.
  */
 const STALE_LIBRARY_LINES = 100;
@@ -39,7 +39,7 @@ const isMissing = (error: unknown) => (error as NodeJS.ErrnoException).code === 
  * The missing-script lines of the workspace's editor log, or undefined when there is no log to count: an absent one,
  * or one this run did not write, since a log from an earlier run must not fail a new one. Only the count, never the
  * text: the log echoes the command line, access token and all, so any quote of it could leak that token. A read
- * failure keeps Node's own error, which names the path and the code and none of the contents (ADR 0177).
+ * failure keeps Node's own error, which names the path and the code and none of the contents.
  */
 async function countMissingScripts(
   workspace: Workspace,
@@ -133,7 +133,7 @@ export function registerGates(deps: GateDeps): (workspace: Workspace) => Promise
 
   /**
    * Returns when no editor has the workspace's folder open. An agent's editor is waited for. The user's editor
-   * needs a yes first (R10.5), asked on Home; quitting Unity by hand ends the wait too.
+   * needs a yes first, asked on Home; quitting Unity by hand ends the wait too.
    */
   const waitForFreeEditor = async (
     workspace: Workspace,
@@ -201,7 +201,7 @@ export function registerGates(deps: GateDeps): (workspace: Workspace) => Promise
         await waitForFreeEditor(workspace, provided.name, log, signal);
         // Unity writes the report here; `after` moves it into the workspace's artifacts.
         const output = join(deps.reportDir, `pi-spore-unity-report-${runId}.xml`);
-        // When the editor log was written last, so `after` can tell this run's log from an old one (ADR 0177). No
+        // When the editor log was written last, so `after` can tell this run's log from an old one. No
         // log is normal; one that cannot be read fails the run before Unity starts.
         const logMtime = await stat(editorLog(workspace)).then(
           (info) => info.mtimeMs,
@@ -244,7 +244,7 @@ export function registerGates(deps: GateDeps): (workspace: Workspace) => Promise
                   reportPath(runId),
                   xml,
                 );
-              // A stale Library cache is the fault to name, so it outranks a missing report (ADR 0177).
+              // A stale Library cache is the fault to name, so it outranks a missing report.
               const missing = await countMissingScripts(workspace, logMtime);
               if (missing !== undefined && missing >= STALE_LIBRARY_LINES)
                 throw new Error(

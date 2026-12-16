@@ -155,7 +155,7 @@ export function createActionsModule(options: ActionsModuleOptions = {}): ServerM
         }
       };
 
-      // R2.7: setup after a new copy, teardown before a copy is removed.
+      // Setup after a new copy, teardown before a copy is removed.
       workspaces.afterCopyCreated((workspace) => lifecycle(workspace, "setup", "create"));
       workspaces.beforeRemoveCopy((workspace) => lifecycle(workspace, "teardown", "archive"));
 
@@ -167,7 +167,7 @@ export function createActionsModule(options: ActionsModuleOptions = {}): ServerM
         await Promise.all(open.map((run) => runner.wait(run.id)));
       });
 
-      // ADR 0121: the runs and logs of a deleted workspace go with it.
+      // The runs and logs of a deleted workspace go with it.
       const logsRoot = join(host.home.logs, "actions");
       workspaces.beforeDeleteWorkspace(async (workspace) => {
         host.store.run("DELETE FROM actions_runs WHERE workspace_id = ?", workspace.id);

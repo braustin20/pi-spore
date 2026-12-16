@@ -305,7 +305,7 @@ const positionRows = (server: TestServer) =>
     )
     .map((row) => `${row.workspace_id} ${row.node_id}`);
 
-describe("the agent graph (ADR 0176)", () => {
+describe("the agent graph", () => {
   it("gives a run one tree with its coordinator and one group per lane, and the lanes no tree", async () => {
     const server = await start({ worker: ["hang", "hang"] });
     const projectId = await gitProject(server, "graph-run");
@@ -345,7 +345,7 @@ describe("the agent graph (ADR 0176)", () => {
     const { run, coordinator } = await createRun(server, projectId, "graph-merge");
     const merged = await startLane(run, coordinator, "merged");
     await until(async () => (await getRun(server, run.id)).lanes[0]?.state === "passed");
-    // ADR 0195: a lane that adds no commits is not merged, so the lane gets one.
+    // A lane that adds no commits is not merged, so the lane gets one.
     const laneWorkspace = (await getRun(server, run.id)).lanes[0]?.workspaceId as string;
     const { workspace: lanePlace } = await json<{ workspace: { path: string } }>(
       await server.request("GET", `/api/workspaces/${laneWorkspace}`),
@@ -491,7 +491,7 @@ describe("the agent graph (ADR 0176)", () => {
     await until(() => events(server).length > mark && events(server).at(-1)?.trees.length === 0);
   });
 
-  it("ends every member of the group a stopped run was in, not only the first (ADR 0178)", async () => {
+  it("ends every member of the group a stopped run was in, not only the first", async () => {
     // The adversarial reviewer's model is too weak, so the group blocks before any member has a turn.
     const grouped = `${WITH_REVIEW}\n[[stage]]\nname = "adversarial"\nrole = "reviewer"\nwith_previous = true\nmodel = "fake/weak"\nmin_strength_over = "implement"\n`;
     const server = await start({ worker: [DONE] }, grouped);
@@ -630,7 +630,7 @@ describe("the agent graph (ADR 0176)", () => {
     await json(await savePosition(server, `tree:${parked.workspaceId}`, 5, 6));
     await json(await savePosition(server, `tree:${gone.workspaceId}`, 7, 8));
 
-    // A parked workspace can resume, so its places stay; an archived one never comes back (ADR 0176).
+    // A parked workspace can resume, so its places stay; an archived one never comes back.
     await json(await server.request("POST", `/api/workspaces/${parked.workspaceId}/park`, {}));
     expect(positionRows(server)).toEqual([
       `${parked.workspaceId} tree:${parked.workspaceId}`,
@@ -720,7 +720,7 @@ describe("the agent graph (ADR 0176)", () => {
   });
 });
 
-describe("the steps of a parallel group (ADR 0178)", () => {
+describe("the steps of a parallel group", () => {
   it("puts a running gate round beside the running review of its round", async () => {
     const server = await start(
       { worker: [DONE], reviewer: ["hang"] },
@@ -808,7 +808,7 @@ describe("the steps of a parallel group (ADR 0178)", () => {
   });
 });
 
-describe("how a step ended, and why a running one waits (ADR 0188)", () => {
+describe("how a step ended, and why a running one waits", () => {
   /** The only group's steps, by step id. */
   const stepsById = async (server: TestServer) =>
     new Map(((await graph(server))[0]?.groups[0]?.steps ?? []).map((step) => [step.id, step]));
@@ -863,7 +863,7 @@ describe("how a step ended, and why a running one waits (ADR 0188)", () => {
     const server = await start(
       {
         worker: [DONE],
-        // A usage limit blocks at once; another server error would get a nudge first (ADR 0201).
+        // A usage limit blocks at once; another server error would get a nudge first.
         reviewer: [{ error: "The provider refused: usage limit reached" }],
       },
       WITH_REVIEW,

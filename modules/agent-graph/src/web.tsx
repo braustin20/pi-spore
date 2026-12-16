@@ -4,7 +4,7 @@ import type { WebModule } from "@pi-spore/module-api";
 import { SporeLogo } from "@pi-spore/ui";
 import { AgentGraph } from "./canvas.js";
 
-/** The agent graph's web side: the live canvas on the workspaces landing page (ADR 0176). */
+/** The agent graph's web side: the live canvas on the workspaces landing page. */
 export const agentGraphWeb: WebModule = {
   id: "agent-graph",
   requires: ["workspaces", "agents"],

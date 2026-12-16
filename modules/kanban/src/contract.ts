@@ -10,7 +10,7 @@ import type {
 } from "@pi-spore/shared";
 
 /**
- * Cards for other modules. `workChanged` is the seam for automatic moves (ADR 0012): the pipelines module calls it
+ * Cards for other modules. `workChanged` is the seam for automatic moves: the pipelines module calls it
  * with `review` when a pipeline passes, the PR module with `review` when a PR opens and `done` when it merges.
  */
 export interface Cards {
@@ -25,7 +25,7 @@ export interface Cards {
   list(filter: { projectId?: string; label?: string; column?: CardColumn }): Card[];
   /** Throws a 404 ApiError for an unknown card. */
   get(id: string): Card;
-  /** Adds a card as `POST /api/kanban/cards` does, made by `by` (ADR 0100). */
+  /** Adds a card as `POST /api/kanban/cards` does, made by `by`. */
   create(request: CreateCardRequest, by: CardAuthor): Promise<Card>;
   /** Changes a card as `PATCH` does, and moves it to `column` if given, as changed by `by`. */
   update(
@@ -34,7 +34,7 @@ export interface Cards {
     by: CardAuthor,
   ): Promise<Card>;
   /**
-   * Files a `card-start` approval on Home for the calling agent (ADR 0100). Checks the card and target first: the
+   * Files a `card-start` approval on Home for the calling agent. Checks the card and target first: the
    * card must be in the agent's project, and an existing target must be an active workspace of that project.
    */
   requestStart(caller: BridgeCaller, cardId: string, request: BridgeStartCardRequest): Approval;
