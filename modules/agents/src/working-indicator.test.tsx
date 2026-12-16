@@ -41,17 +41,14 @@ describe("WorkingIndicator", () => {
   });
 
   it.each([
-    [90_000, "1m 30s", "1m 31s"],
-    [42_000, "42s", "43s"],
-  ])(
-    "counts from the time the agent started, minutes past a minute and seconds under it",
-    (ago, shown, next) => {
-      render(NOW - ago);
-      expect(count()).toBe(shown);
-      act(() => vi.advanceTimersByTime(1_000));
-      expect(count()).toBe(next);
-    },
-  );
+    ["1m 30s", "1m 31s", 90_000],
+    ["42s", "43s", 42_000],
+  ])("counts from the agent's start, shows %s, then %s a second later", (shown, next, ago) => {
+    render(NOW - ago);
+    expect(count()).toBe(shown);
+    act(() => vi.advanceTimersByTime(1_000));
+    expect(count()).toBe(next);
+  });
 
   it("keeps the count when the page mounts it again", () => {
     render(NOW - 5_000);

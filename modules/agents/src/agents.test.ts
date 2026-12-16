@@ -1176,15 +1176,23 @@ describe("agents", () => {
     });
 
     it.each([
-      ["an unknown role (404)", "nobody", { model: "fake/fake-1" }, 404, "unknown_role"],
-      ["neither a model nor an unset (400)", "worker", { unset: false }, 400, "invalid_request"],
-      ["an empty body (400)", "worker", {}, 400, "invalid_request"],
+      ["an unknown role (404)", "nobody", { model: "fake/fake-1" }, 404, "unknown_role", "nobody"],
+      [
+        "neither a model nor an unset (400)",
+        "worker",
+        { unset: false },
+        400,
+        "invalid_request",
+        "Invalid role model",
+      ],
+      ["an empty body (400)", "worker", {}, 400, "invalid_request", "Invalid role model"],
       [
         "both a model and an unset (400)",
         "worker",
         { model: "fake/fake-1", unset: true },
         400,
         "invalid_request",
+        "Invalid role model",
       ],
       [
         "a model that is not text, with an unset (400)",
@@ -1192,6 +1200,7 @@ describe("agents", () => {
         { model: 7, unset: true },
         400,
         "invalid_request",
+        "Invalid role model",
       ],
       [
         "an extra key beside a model (400)",
@@ -1199,15 +1208,18 @@ describe("agents", () => {
         { model: "fake/fake-1", extra: 1 },
         400,
         "invalid_request",
+        "Invalid role model",
       ],
     ])(
       "answers a bad role request, %s, and does not write",
-      async (_name, role, body, status, code) => {
+      async (_name, role, body, status, code, text) => {
         await start(JSON.stringify(original, null, 1));
         const before = readFileSync(settingsFile(), "utf8");
-        const error = (await json<{ error: { code: string } }>(await put(role, body), status))
-          .error;
+        const error = (
+          await json<{ error: { code: string; message: string } }>(await put(role, body), status)
+        ).error;
         expect(error.code).toBe(code);
+        expect(error.message).toContain(text);
         expect(readFileSync(settingsFile(), "utf8")).toBe(before);
       },
     );

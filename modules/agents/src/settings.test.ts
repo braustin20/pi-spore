@@ -16,9 +16,13 @@ beforeEach(() => {
 afterEach(() => rmSync(home, { recursive: true, force: true }));
 
 it.each([
-  ['{"agents":{"maxLive":0}}', /settings\.json: agents\.maxLive/],
-  ['{"agents":{"maxSubagentDepth":-1}}', /settings\.json: agents\.maxSubagentDepth/],
-])("refuses to start on a bad agents value, naming the key and the file", async (text, message) => {
+  ["agents.maxLive", '{"agents":{"maxLive":0}}', /settings\.json: agents\.maxLive/],
+  [
+    "agents.maxSubagentDepth",
+    '{"agents":{"maxSubagentDepth":-1}}',
+    /settings\.json: agents\.maxSubagentDepth/,
+  ],
+])("refuses to start on a bad %s, naming the key and the file", async (_key, text, message) => {
   writeFileSync(join(home, "settings.json"), text);
   const start = createTestServer(
     [projectsModule, vcsGitModule, vcsFolderModule, workspacesModule, createAgentsModule()],

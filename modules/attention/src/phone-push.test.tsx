@@ -199,8 +199,6 @@ describe("the phone push button", () => {
     expect(textOf(container)).not.toContain("Turn on notifications");
   });
 
-  // The phone keeps its subscription across a server restart, so the POST on load is how a server
-  // that lost the row gets it back (ADR 0196). If that fails there is no push, and Home must say so.
   it.each([
     [
       "the phone refuses the subscription",
@@ -220,6 +218,9 @@ describe("the phone push button", () => {
       [],
     ],
     [
+      // The phone keeps its subscription across a server restart, so the POST on load is how
+      // a server that lost the row gets it back (ADR 0196). If that fails there is no push,
+      // and Home must say so.
       "the server will not take the stored subscription back",
       () => stubPhone({ subscription: fakeSubscription() }),
       { sendFails: true },
