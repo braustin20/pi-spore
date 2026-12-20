@@ -9,6 +9,7 @@ export { EmptyState } from "./components/empty-state.js";
 export { Checkbox, Field, Input, Select, Textarea } from "./components/field.js";
 export { HelpTip } from "./components/help-tip.js";
 export { ImageViewer } from "./components/image-viewer.js";
+export { LazyView } from "./components/lazy-view.js";
 export { ListRow } from "./components/list-row.js";
 export { Markdown, MarkdownEditor } from "./components/markdown.js";
 export { Menu, MenuItem, MenuLabel } from "./components/menu.js";

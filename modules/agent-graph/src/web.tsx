@@ -1,8 +1,12 @@
 import { AgentsWebKey } from "@pi-spore/mod-agents/web";
 import { WorkspaceViewKey } from "@pi-spore/mod-workspaces/web";
 import type { WebModule } from "@pi-spore/module-api";
-import { SporeLogo } from "@pi-spore/ui";
-import { AgentGraph } from "./canvas.js";
+import { LazyView, SporeLogo } from "@pi-spore/ui";
+import { lazy } from "react";
+
+const AgentGraph = lazy(() =>
+  import("./canvas.js").then(({ AgentGraph }) => ({ default: AgentGraph })),
+);
 
 /** The agent graph's web side: the live canvas on the workspaces landing page. */
 export const agentGraphWeb: WebModule = {
@@ -12,7 +16,9 @@ export const agentGraphWeb: WebModule = {
   setup(host) {
     const { useUserWaits } = host.use(AgentsWebKey);
     const Landing = ({ projectId }: { projectId?: string | undefined }) => (
-      <AgentGraph projectId={projectId} useUserWaits={useUserWaits} />
+      <LazyView name="Agent graph">
+        <AgentGraph projectId={projectId} useUserWaits={useUserWaits} />
+      </LazyView>
     );
     host.use(WorkspaceViewKey).setLanding(Landing, { label: "Agent graph", icon: SporeLogo });
   },

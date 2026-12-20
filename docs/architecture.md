@@ -169,12 +169,18 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
 - The chat page matches tool results and running tools to calls by id. The shared event reducer identifies tool
   results by equal nonempty tool call ids, independent of timestamp, so parallel results at one timestamp all remain.
   Results without a usable id stay separate; other messages still match by role and timestamp. Planner and workspace
-  chats fold routine calls across tool-only messages, including `kanban_read_card` and `kanban_list_cards`, without
-  changing the transcript. Only Thinking between grouped calls folds with them. Text, images, user input, compaction,
-  standalone output, reply endings, errors and nonroutine calls split groups. Only the live batch can show queued
-  calls. For `check` and `run_action`, only `details.status: "succeeded"` counts as success. A background launch says
-  nothing about the run's current state. Open disclosures follow calls by id and Thinking by message and block
-  position as groups change. They survive reconnects, not reloads.
+  chats fold routine successes, live work and recorded launches across tool-only messages without changing the
+  transcript. Tool categories only label the breakdown. Unlisted tools such as `artifacts_write` count as “other”.
+  Only Thinking between grouped calls folds with them. Text, user input, compaction, standalone output and reply
+  endings split groups. Errors, unresolved calls, images (including partials), blockers, questions and approvals
+  stay separate even when the tool successfully filed a request. The page uses tool names and structured arguments
+  and results, never output text, to identify these exceptions. A `run_status` summary flags a blocked, failed
+  or approval-pending lane separately from the lookup's own result. Only the live batch can show queued calls.
+  For `check`, `run_action` and `stop_action`, only `details.status: "succeeded"` counts as success. The page
+  counts a launch for `run_action` results of `queued` or `running`, and for `start_helper`, `start_pipeline`
+  or `cut_run` results with a run id.
+  A launch says nothing about completion or current progress. Open disclosures follow calls by id and Thinking
+  by message and block position as groups change. They survive reconnects, not reloads.
 - Extension dialogs (`extension_ui_request`) become pending prompts on the chat and on Home. The answer goes back as
   `extension_ui_response`. Dialogs with a timeout resolve on their own as Pi defines.
 - **spore-bridge** (`pi-extensions/spore-bridge/`, package `@pi-spore/spore-bridge`) is a Pi extension that adds
@@ -1763,7 +1769,8 @@ See [ADR 0050](decisions/0050-terminals.md). Requirements R13.
   list is that font, JetBrains Mono, then `Symbols Nerd Font Mono` for prompt icons. A name with characters other
   than letters, digits, spaces, `.`, `_`, and `-` is refused, and a font the browser does not have shows a
   warning. When a socket drops, the page asks the server whether the terminal still exists and
-  reconnects, or drops it from the list.
+  reconnects, or drops it from the list. The tab and its xterm styles load when the tab opens; a failed chunk
+  leaves the workspace mounted and offers a page reload.
 - On a phone the Terminals tab opens in the workspace sheet as it is (ADR 0159). The phone keyboard has no Esc,
   Ctrl, or arrow keys, and Android keyboards may double text in xterm.js, so a phone terminal suits reading and
   short commands.
@@ -2050,6 +2057,8 @@ See [ADR 0176](decisions/0176-live-agent-graph.md). Requirements R3.3, R6, R7, R
   project's trees) through `WorkspaceView.setLanding`, with the label "Agent graph" and the `SporeLogo` icon (the graph's own heading)
   for the list header's link. `canvas.tsx` draws the graph with `@xyflow/react`; it
   subscribes to `agent-graph:trees` and redraws from each event, so an archived workspace's tree leaves at once.
+  The canvas, layout, and graph styles load with the landing view; a failed chunk leaves the rest of the page
+  mounted and offers a page reload.
   - Layout: `layoutGraph` in `layout.ts`, a fixed tree layout with no library. Desktop: trees side by side, oldest
     first; in a tree, the root on top and its groups side by side; steps top-down. Phone: trees and groups stack,
     the root thread down the left. Each pod reserves one row per helper under it. A step with `beside` runs in one
