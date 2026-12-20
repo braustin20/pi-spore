@@ -1,6 +1,7 @@
 import { Button, HelpTip, Input } from "@pi-spore/ui";
 import { type ReactElement, useRef } from "react";
 import { blankOf, RecordDraft } from "./draft.js";
+import { useThinkingSupport } from "./models.js";
 import {
   BooleanEditor,
   ChoiceEditor,
@@ -37,6 +38,7 @@ export interface EditorProps {
   nested?: boolean;
   /** The setting's built-in value, the source of a list's first item. */
   defaultValue?: unknown;
+  allowed?: readonly string[] | undefined;
 }
 
 type Editor = (props: EditorProps) => ReactElement;
@@ -112,9 +114,11 @@ function useRows(length: number) {
 function ObjectEditor(props: EditorProps) {
   const { schema, value, onChange } = props;
   const object = isSchema(value) ? value : {};
+  const fields = fieldsOf(schema);
+  const support = useThinkingSupport(fields, object);
   return (
     <div className="flex w-full min-w-0 flex-col gap-2">
-      {fieldsOf(schema).map(({ name, schema: field, required }) => {
+      {fields.map(({ name, schema: field, required }) => {
         const title = titleOf(field) ?? name;
         const label = inside(props, title);
         const has = Object.hasOwn(object, name);
@@ -131,6 +135,7 @@ function ObjectEditor(props: EditorProps) {
                 name,
                 schema: field,
                 value: object[name],
+                allowed: name === "thinking" ? support?.levels : undefined,
                 onChange: (next) => onChange({ ...object, [name]: next }),
                 label,
                 nested: true,
@@ -156,6 +161,7 @@ function ObjectEditor(props: EditorProps) {
                   Set
                 </Button>
               ))}
+            {name === "thinking" && support?.warning}
           </div>
         );
       })}

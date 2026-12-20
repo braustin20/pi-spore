@@ -1,9 +1,14 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { ServerModule } from "@pi-spore/module-api";
-import { DEFAULT_SETTINGS, DEFAULT_TIERS, routerSettingEntries } from "@pi-spore/router";
+import { ApiError, type ServerModule } from "@pi-spore/module-api";
+import {
+  DEFAULT_SETTINGS,
+  DEFAULT_TIERS,
+  routerSettingEntries,
+  splitModel,
+} from "@pi-spore/router";
 import { createTestServer, type TestServer } from "@pi-spore/server-core/testing";
-import { parse, SettingEntry, SettingsView } from "@pi-spore/shared";
+import { type AgentModel, parse, SettingEntry, SettingsView } from "@pi-spore/shared";
 import Type, { type TSchema } from "typebox";
 import { Value } from "typebox/value";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -14,6 +19,8 @@ vi.mock("@pi-spore/router", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@pi-spore/router")>();
   return { ...actual, routerSettingEntries: vi.fn(actual.routerSettingEntries) };
 });
+
+const listModels = vi.fn<() => Promise<AgentModel[]>>();
 
 // The projects module needs a VCS provider before it accepts a project.
 const testVcs: ServerModule = {
@@ -26,6 +33,7 @@ const testVcs: ServerModule = {
     };
     // The actions module reserves this section in the real server; it is not loaded here.
     host.settings.reserve("project", "actions");
+    host.use(ProjectsKey).registerModels(listModels);
     host.use(ProjectsKey).registerVcs({
       kind: "test",
       priority: 0,
@@ -47,6 +55,7 @@ beforeEach(async () => {
 afterEach(() => {
   server.close();
   // A queued `mockRejectedValueOnce` that no call used must not reach the next test.
+  listModels.mockReset();
   vi.mocked(routerSettingEntries).mockReset();
 });
 
@@ -244,6 +253,54 @@ describe("saving settings", () => {
         ...(tiers.length > 0 ? { tiers: Object.fromEntries(tiers.map((m) => [m, "local"])) } : {}),
       }),
     );
+
+  it("rejects unsupported thinking across the submitted router list and lets each list be repaired", async () => {
+    customRoutes();
+    const text = savedText();
+    listModels.mockResolvedValue([
+      { provider: "a", id: "one", thinkingLevels: [] },
+      { provider: "a", id: "two" },
+      { provider: "a", id: "nested/model", thinkingLevels: ["off", "low"] },
+      { provider: "a", id: "local", thinkingLevels: ["off"] },
+      { ...splitModel(strata), thinkingLevels: ["low"] },
+    ]);
+    const key = "router.ladders";
+    const rung = { model: "a/nested/model", thinking: "high" };
+    const ladder = { plan: "mine", rungs: [rung, { ...rung, model: "a/two" }, rung] };
+    const response = await put("/settings", { key, value: [ladder] });
+    expect(response.status).toBe(422);
+    const { error } = (await response.json()) as ErrorBody;
+    expect(error.code).toBe("bad_settings");
+    for (const i of [0, 2])
+      expect(error.message).toContain(
+        `${key}[0].rungs[${i}].thinking high: a/nested/model takes off, low`,
+      );
+    await expectRefused(
+      await put("/settings", { key: "router.localTargets", unset: true }),
+      "bad_settings",
+      `router.localTargets[0].thinking high: ${strata} takes low`,
+    );
+    expect(savedText()).toBe(text);
+
+    const value = (await entry(key)).value;
+    expect((await put("/settings", { key, value })).status).toBe(200);
+    const local = { ...DEFAULT_SETTINGS.localTargets[0], model: "a/local", thinking: "off" };
+    expect((await put("/settings", { key: "router.localTargets", value: [local] })).status).toBe(
+      200,
+    );
+  });
+
+  it("blocks only router list saves when Pi cannot list models", async () => {
+    customRoutes();
+    const text = savedText();
+    listModels.mockRejectedValue(new ApiError(502, "models_unavailable", "Pi is down"));
+    const response = await put("/settings", { key: "router.localTargets", unset: true });
+    expect(response.status).toBe(502);
+    expect(await response.json()).toMatchObject({ error: { message: "Pi is down" } });
+    expect(savedText()).toBe(text);
+    expect((await put("/settings", { key: "retention.days", value: 7 })).status).toBe(200);
+    expect(listModels).toHaveBeenCalledTimes(1);
+  });
 
   it("saves a tiers value as the file's own entries and null removals", async () => {
     writeSettings(

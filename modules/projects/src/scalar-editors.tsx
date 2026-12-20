@@ -2,7 +2,7 @@ import { MODEL_TIERS } from "@pi-spore/shared";
 import { Button, Input, ModelPicker, Notice, Select } from "@pi-spore/ui";
 import { useState } from "react";
 import { NumberDraft } from "./draft.js";
-import { useModels } from "./models.js";
+import { listedModel, useModels } from "./models.js";
 import { choicesOf, isFraction, unitOf } from "./schema.js";
 import type { EditorProps } from "./setting-editors.js";
 
@@ -47,8 +47,9 @@ export function NumberEditor({ name, schema, value, onChange, label }: EditorPro
   );
 }
 
-export function ChoiceEditor({ schema, value, onChange, label }: EditorProps) {
-  const choices = choicesOf(schema) ?? [];
+export function ChoiceEditor({ schema, value, onChange, label, allowed }: EditorProps) {
+  const all = choicesOf(schema) ?? [];
+  const choices = allowed ? all.filter((choice) => allowed.includes(String(choice.value))) : all;
   const picked = choices.findIndex((choice) => choice.value === value);
   return (
     <Select
@@ -59,7 +60,7 @@ export function ChoiceEditor({ schema, value, onChange, label }: EditorProps) {
     >
       {picked < 0 && (
         <option value="" disabled>
-          {JSON.stringify(value)}
+          {all.find((choice) => choice.value === value)?.title ?? JSON.stringify(value)}
         </option>
       )}
       {choices.map((choice, index) => (
@@ -95,7 +96,7 @@ export const NullableStringEditor = (props: EditorProps) => <StringEditor {...pr
 export function ModelEditor({ value, onChange, label }: EditorProps) {
   const choices = useModels();
   const text = typeof value === "string" ? value : "";
-  const listed = choices?.models.find((model) => `${model.provider}/${model.id}` === text);
+  const listed = listedModel(choices, text);
   const [custom, setCustom] = useState(!listed && text !== "");
   return (
     <div className={`flex flex-col gap-2 ${wide}`}>

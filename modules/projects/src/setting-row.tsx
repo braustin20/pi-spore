@@ -13,6 +13,7 @@ import {
 } from "@pi-spore/ui";
 import { type ReactNode, useState } from "react";
 import { finishDraft, formShapeError } from "./draft.js";
+import { hasUnsupportedThinking, useModels } from "./models.js";
 import { descriptionOf, isSchema, titleOf } from "./schema.js";
 import { valueEditor } from "./setting-editors.js";
 import { SettingValue } from "./setting-value.js";
@@ -100,6 +101,11 @@ function SettingRow({
       defaultValue,
     });
   const jsonText = draft && (draft.json ?? (form ? undefined : pretty(draft.value)));
+  const models = useModels();
+  const routerList = key === "router.ladders" || key === "router.localTargets";
+  const needsCatalog = routerList && !models;
+  const invalidThinking =
+    routerList && models && jsonText === undefined && hasUnsupportedThinking(models, draft?.value);
 
   const run = async (body: () => SaveSettingRequest) => {
     if (!save) return;
@@ -187,13 +193,20 @@ function SettingRow({
                     />
                   )}
                 </fieldset>
-                <Button variant="primary" disabled={busy} onClick={saveDraft}>
+                <Button
+                  variant="primary"
+                  disabled={busy || needsCatalog || invalidThinking}
+                  onClick={saveDraft}
+                >
                   Save
                 </Button>
                 <Button disabled={busy} onClick={() => setDraft(undefined)}>
                   Cancel
                 </Button>
               </div>
+              {needsCatalog && (
+                <Notice tone="warn">Load Pi’s model list before saving this setting.</Notice>
+              )}
               {form && (
                 <Button
                   variant="ghost"
@@ -221,7 +234,7 @@ function SettingRow({
                 Edit
               </Button>
               <Button
-                disabled={busy || stale}
+                disabled={busy || stale || needsCatalog}
                 onClick={() => void run(() => ({ key, unset: true }))}
               >
                 Reset

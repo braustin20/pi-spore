@@ -4,11 +4,14 @@ import { ApiError, type ServerModule } from "@pi-spore/module-api";
 import {
   DEFAULT_SETTINGS,
   DEFAULT_TIERS,
+  type RouterSettings,
   resolveSettings,
   routerSettingEntries,
+  thinkingLevelIssue,
 } from "@pi-spore/router";
 import {
   AddProjectRequest,
+  type AgentModel,
   type Project,
   type ProjectConfigView,
   type ProjectLines,
@@ -18,6 +21,7 @@ import {
   type SaveSettingResponse,
   type SettingEntry,
   slugify,
+  type ThinkingLevel,
 } from "@pi-spore/shared";
 import { resolveConfig } from "./config.js";
 import {
@@ -52,6 +56,28 @@ interface Row {
   created_at: number;
 }
 
+function checkThinking(key: string, settings: RouterSettings, models: AgentModel[]) {
+  const issues: string[] = [];
+  const check = (path: string, model: string, thinking: ThinkingLevel) => {
+    const levels = models.find((m) => `${m.provider}/${m.id}` === model)?.thinkingLevels;
+    if (!levels?.length) return;
+    const issue = thinkingLevelIssue(path, model, thinking, levels);
+    if (issue) issues.push(issue);
+  };
+  if (key === "router.ladders") {
+    settings.ladders.forEach(({ rungs }, i) => {
+      rungs.forEach(({ model, thinking }, j) => {
+        check(`${key}[${i}].rungs[${j}]`, model, thinking);
+      });
+    });
+  } else {
+    settings.localTargets.forEach(({ model, thinking }, i) => {
+      check(`${key}[${i}]`, model, thinking);
+    });
+  }
+  if (issues.length) throw new Error(issues.join("; "));
+}
+
 export const projectsModule: ServerModule = {
   id: "projects",
   requires: [],
@@ -59,6 +85,7 @@ export const projectsModule: ServerModule = {
   setup(host) {
     host.store.migrate("projects", MIGRATIONS);
     const keys = declareSettings(host.settings);
+    let listModels: (() => Promise<AgentModel[]>) | undefined;
     const providers: VcsProvider[] = [];
     const traits: TraitDefinition[] = [];
     const guards: RemovalGuard[] = [];
@@ -91,6 +118,10 @@ export const projectsModule: ServerModule = {
     };
 
     const projects: Projects = {
+      registerModels(list) {
+        if (listModels) throw new Error("Model catalog is registered twice");
+        listModels = list;
+      },
       registerVcs(provider) {
         if (providers.some((existing) => existing.kind === provider.kind)) {
           throw new Error(`VCS provider "${provider.kind}" is registered twice`);
@@ -293,12 +324,20 @@ export const projectsModule: ServerModule = {
 
     host.routes.put("/settings", async (c) => {
       const body = parseJsonBody(SaveSettingRequest, await c.req.text(), "save setting request");
-      checkGlobalKey(body.key);
+      const { key } = body;
+      checkGlobalKey(key);
+      let models: AgentModel[] | undefined;
+      if (key === "router.ladders" || key === "router.localTargets") {
+        if (!listModels)
+          throw new ApiError(503, "models_unavailable", "Pi model catalog is unavailable");
+        models = await listModels();
+      }
       // The router reads this file too, so its parser checks every save, not only router keys.
-      await host.settings.write({ file: "global" }, body.key, changeFor(body), (data, path) => {
-        resolveSettings(data, path);
+      await host.settings.write({ file: "global" }, key, changeFor(body), (data, path) => {
+        const settings = resolveSettings(data, path);
+        if (models) checkThinking(key, settings, models);
       });
-      return c.json(savedEntry(await globalEntries(), body.key));
+      return c.json(savedEntry(await globalEntries(), key));
     });
 
     host.routes.put("/:id/settings", async (c) => {

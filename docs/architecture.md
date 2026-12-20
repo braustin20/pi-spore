@@ -1330,9 +1330,10 @@ defaults apply to every key left out. Unknown `router` keys and wrong values are
   the router uses. The source is `global` when the file sets the key, else `default`; `pressure`, `plans`, and
   `tiers` merge with the defaults, so any value in the file makes them `global`. The `tiers` row shows the merged
   list, without removed entries. The projects module reads them
-  with the router's `routerSettingEntries`, so the router's parser stays the only check. A bad router key answers
-  422 `bad_settings` with the parser's message, which names the key and the file. These keys are read only from
-  `settings.json`, never from `config.toml` (R17.3).
+  with the router's `routerSettingEntries`. A bad router key answers 422 `bad_settings` with the parser's message,
+  which names the key and the file. A catalog mismatch does not stop the page from showing the saved values.
+  Settings checks thinking against Pi when saving a ladder or local target list (section 13). These keys are read
+  only from `settings.json`, never from `config.toml` (R17.3).
 - `threshold` is the rung-1 bar, `heavyThreshold` the rung-3 bar for visual, design, and foundational, `large` the
   rung-3 token estimate, `maxQueued` the most sessions that may wait for a busy local target, and
   `localMaxFirstTokenSeconds` the longest expected wait for the local target's first token (whole seconds, 0 = no
@@ -2814,6 +2815,12 @@ The resolver is `createSettings` in `packages/server-core`; modules reach it as 
   `null` for each built-in the list leaves out, and unsets `tiers` when nothing differs (ADR 0023). The page
   sets only the router keys it lists, never a whole `router` section, and never the `actions` section.
   Idempotency keys work as for every PUT (R16.2).
+- For `router.ladders` and `router.localTargets` only, the global PUT asks for Pi's cached model list before
+  joining the write queue. The agents module registers `availableModels` with the projects module. The checked
+  write compares every model and thinking level in the one resolved list (the built-in list for Reset), including
+  saves from JSON. A known mismatch answers 422 `bad_settings` with each indexed path, model, level, and allowed
+  levels. An unavailable catalog also stops the save. Neither changes the file. A mismatch in the other list does
+  not block a repair.
 - Each settings row shows, from the entry's schema: the title (else the key) with a `HelpTip` that shows the
   description ("No description yet" when it has none), the key below in small mono, and the value formatted for its
   type: On or Off, a number with its exact percent for a 0-to-1 share and its unit from the key's last segment
@@ -2830,7 +2837,12 @@ The resolver is `createSettings` in `packages/server-core`; modules reach it as 
   for a literal choice, a text field for a string (empty saves `null` when the schema allows `null`), and for a
   `format: "model"` string the model picker with "Custom…" to type a `provider/id`. A typed model that Pi does not list
   gets a warning. A `format: "classifier"` string edits as text, because no route lists classifier models. The Settings page loads the list once from `GET /api/agents/models`; when that fails, it shows one
-  warning and the model fields take typed ids. Lists, objects, and records edit with forms built from the same
+  warning and the model fields take typed ids. Saving or resetting the two router lists waits for a working catalog.
+  For each rung and local target the page warns about unsupported thinking both on load and in the form. The form
+  offers only levels Pi lists for the exact `provider/id`. It keeps an unsupported value visible but disabled, even
+  after a model change, and blocks Save until the user chooses a supported level. For an unlisted model or missing
+  or empty thinking levels, the page marks support unverified, offers the schema's choices, and allows saves.
+  Lists, objects, and records edit with forms built from the same
   controls (`setting-editors.tsx`): a list of scalars has one row per item with Remove and Add; an object has one line
   per field with its title and help, and an optional field has Set and Clear (Clear removes the key); a list of
   objects has a block per item with Move up, Move down, and Remove, and Add copies the last item (or the default's

@@ -1,5 +1,6 @@
 import { defineInterface, type SettingsOverride } from "@pi-spore/module-api";
 import type {
+  AgentModel,
   ChangedFile,
   ChangeRecord,
   ChangeScope,
@@ -162,6 +163,7 @@ export interface ResolvedProjectConfig extends ProjectConfigView {
 export type RemovalGuard = (project: Project) => void;
 
 export interface Projects {
+  registerModels(list: () => Promise<AgentModel[]>): void;
   registerVcs(provider: VcsProvider): void;
   registerTrait(trait: TraitDefinition): void;
   addRemovalGuard(guard: RemovalGuard): void;
