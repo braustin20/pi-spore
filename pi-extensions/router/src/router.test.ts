@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, assert, beforeEach, describe, expect, it } from "vitest";
 import { LocalLocks } from "./lock.js";
 import { readRecords } from "./records.js";
 import {
@@ -518,26 +518,45 @@ describe("Router: thinking level", () => {
 });
 
 describe("Router: settings errors", () => {
-  it("refuses a thinking level the model lacks, and does not fall back", async () => {
+  const staleDeepSeek = () =>
     withLadders((ladders) => {
       (ladders[2]?.rungs[1] as { thinking: string }).thinking = "xhigh";
     });
+  const issue = `router.ladders[2].rungs[1].thinking xhigh: ${DEEPSEEK} takes off, low, high, max`;
+
+  it("warns about an unused DeepSeek level and records it while routing to Codex", async () => {
+    staleDeepSeek();
+    await fillPlan("claude", NOW + 60_000);
     const { router } = harness();
-    const { ctx } = fakeContext(cwd);
+    const { ctx, notices } = fakeContext(cwd, { classify: medium });
+    const route = await router.route(userRequest(BRIEF), ctx);
+    expect([ref(route), route.thinkingLevel]).toEqual([SOL, "high"]);
+    expect(notices).toContainEqual({ type: "warning", message: expect.stringContaining(issue) });
+    expect((await readRecords(home, 1)).records[0]?.reasons).toContain(issue);
+  });
+
+  it("rejects the selected DeepSeek level after classification without dispatch or fallback", async () => {
+    staleDeepSeek();
+    await fillPlan("claude", NOW + 60_000);
+    await fillPlan("codex", NOW + 60_000);
+    const { router } = harness();
+    const { ctx, classifyCalls, notices } = fakeContext(cwd, { classify: medium });
     const failed = router.route(userRequest(BRIEF), ctx);
     await expect(failed).rejects.toThrow(RouterConfigError);
-    await expect(failed).rejects.toThrow(
-      `router.ladders[2].rungs[1].thinking xhigh: ${DEEPSEEK} takes off, low, high, max`,
-    );
+    await expect(failed).rejects.toThrow(issue);
+    expect(classifyCalls).toHaveLength(1);
+    expect(notices.some(({ message }) => message.includes("→"))).toBe(false);
     expect((await readRecords(home, 10)).records).toEqual([]);
   });
 
-  it("refuses a ladder model that is not in the catalog", async () => {
-    const { router } = harness();
-    const { ctx } = fakeContext(cwd, { models: [STRATA, HAIKU, SONNET] });
+  it("refuses a missing cloud model after the selected local target fails its health check", async () => {
+    const { router, announced, health } = harness();
+    health.ok = false;
+    const { ctx } = fakeContext(cwd, { models: [STRATA, LUNA, OPUS] });
     await expect(router.route(userRequest(BRIEF), ctx)).rejects.toThrow(
-      `router.ladders[0].rungs[2].model ${OPUS} is not in Pi's model catalog`,
+      `router.ladders[0].rungs[0].model ${HAIKU} is not in Pi's model catalog`,
     );
+    expect(announced).toEqual([STRATA]);
     expect((await readRecords(home, 10)).records).toEqual([]);
   });
 
@@ -547,21 +566,30 @@ describe("Router: settings errors", () => {
         { model: STRATA, thinking: "xhigh", contextWindow: 131072, budget: 0.5, concurrency: 1 },
       ],
     });
-    const { router } = harness();
+    const { router, announced } = harness();
     const { ctx } = fakeContext(cwd);
     await expect(router.route(userRequest(BRIEF), ctx)).rejects.toThrow(
       `router.localTargets[0].thinking xhigh: ${STRATA} takes off, minimal, low, medium, high`,
     );
+    expect(announced).toEqual([]);
   });
 
-  it("checks the entries on every request, also continuations and direct requests", async () => {
-    const { router } = harness();
-    const { ctx } = fakeContext(cwd, { models: [STRATA, HAIKU, SONNET] });
-    for (const reason of ["continuation", "direct"] as const) {
-      await expect(
-        router.route(userRequest(BRIEF, { reason, state: state() }), ctx),
-      ).rejects.toThrow(RouterConfigError);
-    }
+  it("checks pinned and direct levels even when the current setting is valid", async () => {
+    const { router, announced } = harness();
+    const { ctx } = fakeContext(cwd);
+    const model = ctx.modelRegistry.find("openrouter", "deepseek/deepseek-v4.1-flash-1017");
+    assert.isDefined(model);
+    const pinned = userRequest(BRIEF, {
+      reason: "continuation",
+      state: state({ thinking: "xhigh" }),
+    });
+    const direct = userRequest("", {
+      reason: "direct",
+      previous: { model, thinkingLevel: "xhigh" },
+    });
+    await expect(router.route(pinned, ctx)).rejects.toThrow(RouterConfigError);
+    await expect(router.route(direct, ctx)).rejects.toThrow(RouterConfigError);
+    expect(announced).toEqual([]);
   });
 
   it("refuses Fable in a ladder, and never routes to it", async () => {
@@ -600,6 +628,19 @@ describe("Router: settings errors", () => {
 });
 
 describe("Router: router errors", () => {
+  it("does not claim an internal error fallback when rung 3 is missing", async () => {
+    const { router } = harness();
+    const { ctx, notices } = fakeContext(cwd, { models: [STRATA, ASTRA] });
+    ctx.getSystemPrompt = () => {
+      throw new Error("prompt is gone");
+    };
+    await expect(router.route(userRequest(BRIEF), ctx)).rejects.toThrow(
+      `router.ladders[0].rungs[2].model ${OPUS} is not in Pi's model catalog`,
+    );
+    expect(notices.some(({ message }) => message.includes("→"))).toBe(false);
+    expect((await readRecords(home, 1)).records).toEqual([]);
+  });
+
   it("routes to the first ladder's rung 3, pins the session there, and records why", async () => {
     const { router } = harness();
     const { ctx, notices } = fakeContext(cwd);
@@ -706,9 +747,10 @@ describe("Router: later requests", () => {
   it("sends direct requests to the model and level that answered last", async () => {
     const { router } = harness();
     const { ctx } = fakeContext(cwd);
-    const model = { provider: "strata", id: "qwen3.8-flash-next-unsloth-ud-iq2_xs" };
+    const model = ctx.modelRegistry.find("strata", "qwen3.8-flash-next-unsloth-ud-iq2_xs");
+    assert.isDefined(model);
     const withLevel = await router.route(
-      userRequest("", { reason: "direct", previous: { model, thinkingLevel: "low" } } as never),
+      userRequest("", { reason: "direct", previous: { model, thinkingLevel: "low" } }),
       ctx,
     );
     expect(withLevel.model).toBe(model);
@@ -720,13 +762,13 @@ describe("Router: later requests", () => {
         reason: "direct",
         previous: { model },
         state: state({ thinking: "medium" }),
-      } as never),
+      }),
       ctx,
     );
     expect(stored.thinkingLevel).toBe("medium");
 
     const bare = await router.route(
-      userRequest("", { reason: "direct", previous: { model } } as never),
+      userRequest("", { reason: "direct", previous: { model } }),
       ctx,
     );
     expect(bare.thinkingLevel).toBe("high");
@@ -769,6 +811,15 @@ describe("Router: escalation", () => {
     expect(
       await new LocalLocks(lockFolder, 200, () => true).tryAcquire(STRATA, 1, "x"),
     ).toBeDefined();
+  });
+
+  it("does not skip a missing escalation model for another plan or rung", async () => {
+    const { router } = harness();
+    const { ctx } = fakeContext(cwd, { models: [STRATA, OPUS, SOL] });
+    await expect(router.route(retry(state(), "context_length_exceeded"), ctx)).rejects.toThrow(
+      `router.ladders[0].rungs[1].model ${SONNET} is not in Pi's model catalog`,
+    );
+    expect((await readRecords(home, 1)).records).toEqual([]);
   });
 
   it("moves a local session to rung 2 on the first plan with room", async () => {

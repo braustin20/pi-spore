@@ -62,6 +62,17 @@ const thinkingLevel = (help: Help) =>
 /** Narrowed to the levels pi-ai takes, so a value can be passed on as is. */
 export type ThinkingLevel = Static<ReturnType<typeof thinkingLevel>> & ModelThinkingLevel;
 
+export function thinkingLevelIssue(
+  setting: string,
+  ref: string,
+  thinking: ThinkingLevel,
+  levels: readonly string[],
+): string | undefined {
+  if (!levels.includes(thinking)) {
+    return `${setting}.thinking ${thinking}: ${ref} takes ${levels.join(", ")}`;
+  }
+}
+
 const LadderEntry = Type.Object(
   {
     model: modelRef({

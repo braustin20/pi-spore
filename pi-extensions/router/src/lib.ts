@@ -18,6 +18,7 @@ export {
   sporeHome,
   TIERS,
   type Tier,
+  thinkingLevelIssue,
   tierOf,
 } from "./settings.js";
 export {

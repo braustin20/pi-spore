@@ -1194,16 +1194,19 @@ The `runs` module (not core, requires `projects`, `workspaces`, `agents`, `artif
 
 See [ADR 0009](decisions/0009-model-routing.md), [ADR 0010](decisions/0010-local-model-queue.md),
 [ADR 0023](decisions/0023-model-tiers.md), [ADR 0024](decisions/0024-routing-thresholds.md),
-[ADR 0141](decisions/0141-router-ladders.md), [ADR 0144](decisions/0144-routing-calibration.md), and
-[ADR 0213](decisions/0213-router-reads-measured-local-speed.md).
+[ADR 0141](decisions/0141-router-ladders.md), [ADR 0144](decisions/0144-routing-calibration.md),
+[ADR 0213](decisions/0213-router-reads-measured-local-speed.md), and [ADR 0217](decisions/0217-validate-the-selected-route.md).
 
 - `pi-extensions/router/` (package `@pi-spore/router`) registers the virtual model `spore/auto` with
   `pi.registerVirtualModel`. pi-spore agents load it with one more `-e` (section 2). Plain `pi` loads it with
   `pi -e <repo>/pi-extensions/router` or by adding the folder to Pi's `packages`.
-- On every request the router loads the settings and checks each ladder entry and local target against Pi's catalog:
-  the model must be in it and must take the entry's thinking level (`getSupportedThinkingLevels`). A local target
-  missing from the catalog is allowed. A wrong setting ends the request with an error that names it, such as
-  `router.ladders[2].rungs[1].thinking`. It does not fall back.
+- On every request the router checks the whole settings file. Invalid settings and forbidden routes still stop the
+  request. A missing ladder model or an unsupported thinking level on a rung or local target gives a chat warning and
+  a reason on any decision record, with the setting path (such as `router.ladders[2].rungs[1].thinking`). A missing
+  local target is ineligible. Catalog warnings do not change the choice.
+- Before starting a local target or returning a route, the router checks the chosen model and thinking level against
+  Pi's catalog (`getSupportedThinkingLevels`). This includes pinned, retry, direct, escalation and fallback requests.
+  If the model is missing or the level unsupported, the request ends with that error, not a different route or level.
 - Ladders (ADR 0141): `router.ladders` lists plans in order (default `claude`, `codex`, `openrouter`). Each plan has
   three rungs, cheapest first, and each rung has a model and a thinking level. The router sends the entry's level,
   never the level the user picked for `spore/auto`. Rung 1 tries the local target first. The router never routes to
