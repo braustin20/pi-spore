@@ -137,7 +137,7 @@ describe("the chat row on a phone", () => {
   it("merges the header and the chat bar into one row", async () => {
     await render({ phone: true });
     const section = container?.querySelector("section") as HTMLElement;
-    expect(section.querySelector("header")).toBeNull();
+    expect(section.querySelector("header")?.textContent).toContain("context 42%");
     expect(section.querySelector("nav[aria-label=Chats]")).toBeNull();
     expect(byName("Stop agent")).toBeUndefined();
     expect(byName("Chat actions")).toBeDefined();
@@ -150,7 +150,6 @@ describe("the chat row on a phone", () => {
     const actions = async (name: string) => choose(await open(byName("Chat actions")), name);
 
     const menu = await open(byName("Chat actions"));
-    expect(menu.textContent).toContain("context 42%");
     await choose(menu, "Compact");
     await actions("Stop agent");
     await actions("New chat");
@@ -223,29 +222,39 @@ describe("the chat row on a phone", () => {
 });
 
 describe("a long state label on a phone", () => {
-  it("truncates in a shrinkable slot, so the picker and Chat actions keep their room", async () => {
+  it("keeps the picker and Chat actions available alongside the full status", async () => {
     const long = "Pipeline: review-all-module-boundaries-for-security-and-regressions";
     await render({ phone: true, agent: { ...worker, workingFor: long } });
-    const chip = [...document.querySelectorAll("span")].find(
-      (span) => span.textContent === `working (${long})`,
-    );
-    // happy-dom has no layout, so the test checks the flex rules that keep the row inside the screen.
-    const slot = chip?.parentElement;
-    expect(slot?.classList).toContain("min-w-0");
-    expect(slot?.classList).toContain("flex-1");
-    expect(byName("Chat actions")?.classList).toContain("shrink-0");
-    expect(byName("Chats: Main work")?.classList).toContain("max-w-[60%]");
+    expect(container?.textContent).toContain(`working (${long})`);
+    expect(byName("Chat actions")).toBeDefined();
+    expect(byName("Chats: Main work")).toBeDefined();
   });
 });
 
 describe("the chat header on a wide screen", () => {
-  it("keeps the header with Stop agent and the Chats row", async () => {
-    await render({ phone: false });
-    const section = container?.querySelector("section") as HTMLElement;
-    expect(section.querySelector("header")?.textContent).toContain("Work");
-    expect(byName("Stop agent", section)).toBeDefined();
-    expect(section.querySelector("nav[aria-label=Chats]")).not.toBeNull();
-    expect(byName("Chat actions")).toBeUndefined();
+  it("keeps the tabs and puts chat management in the header menu", async () => {
+    const sent = await render({ phone: false });
+    const header = container?.querySelector("header") as HTMLElement;
+    expect(header.textContent).toContain("Work");
+    expect(container?.querySelector("nav[aria-label=Chats]")).not.toBeNull();
+    expect(byName("Stop agent")).toBeUndefined();
+    expect(byName("Compact")).toBeUndefined();
+    const menu = await open(byName("Chat actions", header));
+    expect(byName("Compact", menu)).toBeDefined();
+    expect(byName("Rename", menu)).toBeDefined();
+    await choose(menu, "Stop agent");
+    expect(sent.at(-1)?.path).toBe("agents/a1/stop");
+  });
+
+  it("aborts only the current turn while stopping and compacting are disabled", async () => {
+    const agent = { ...worker, status: "busy" } as const;
+    const sent = await render({ phone: false, agent, chats: [agent] });
+    await act(async () => byName("Abort")?.click());
+    expect(sent.at(-1)?.path).toBe("agents/a1/abort");
+    const menu = await open(byName("Chat actions"));
+    for (const action of ["Stop agent", "Compact"]) {
+      expect(byName(action, menu)?.getAttribute("aria-disabled")).toBe("true");
+    }
   });
 
   it("makes the Chats row the containing block of its hidden tab labels", async () => {

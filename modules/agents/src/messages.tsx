@@ -89,7 +89,7 @@ function Fold({
   ref?: React.RefCallback<HTMLDetailsElement>;
 }) {
   return (
-    <details ref={ref} className="group text-sm">
+    <details ref={ref} className="group mx-auto w-full max-w-(--prose) text-sm">
       <summary className="flex cursor-pointer list-none items-center gap-1.5 text-muted hover:text-fg max-md:min-h-11 [&::-webkit-details-marker]:hidden">
         <ChevronRight
           aria-hidden="true"
@@ -164,7 +164,7 @@ const urlTransform = (url: string) => keepFileUrls(url, defaultUrlTransform);
 function MarkdownText({ text }: { text: string }) {
   // react-markdown builds React elements and skips raw HTML, so agent output cannot inject markup.
   return (
-    <div className="md">
+    <div className="md *:mx-auto [&>:not(pre,table,:has(img))]:max-w-(--prose) [&_span.truncate]:max-w-full">
       <Markdown
         remarkPlugins={[remarkGfm]}
         components={MARKDOWN_COMPONENTS}
@@ -222,7 +222,7 @@ function Activity({
     <>
       <details
         ref={remember(items.map((item) => `group:${item.key}`))}
-        className="group/activity text-sm"
+        className="group/activity mx-auto w-full max-w-(--prose) text-sm"
       >
         <summary className="flex min-h-9 cursor-pointer list-none items-center gap-2 text-muted max-md:min-h-11 max-md:text-[13px] [&::-webkit-details-marker]:hidden">
           <ChevronRight
@@ -230,9 +230,7 @@ function Activity({
             className="size-3.5 shrink-0 text-accent-strong transition-transform group-open/activity:rotate-90"
           />
           <span className="flex flex-wrap items-center gap-x-2 gap-y-1 max-md:gap-x-1.5">
-            <span className={cn("font-medium", progress ? "text-accent-strong" : "text-fg")}>
-              {calls.length} actions
-            </span>
+            <span className="font-medium text-accent-strong">{calls.length} actions</span>
             {runningText && (
               <span className="inline-flex items-center gap-2 text-run">
                 <span className="text-muted"> · </span>
@@ -263,7 +261,10 @@ function ToolCall({ call, ref }: { call: Call; ref: React.RefCallback<HTMLDetail
   const output = plainText(call.output);
   return (
     <div className="flex flex-col gap-2">
-      <details ref={ref} className="group rounded-lg border border-line bg-panel text-sm">
+      <details
+        ref={ref}
+        className="group mx-auto w-full max-w-(--prose) rounded-lg border border-line bg-panel text-sm open:max-w-none"
+      >
         <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-1.5 max-md:min-h-11 [&::-webkit-details-marker]:hidden">
           <ChevronRight
             aria-hidden="true"
@@ -304,8 +305,9 @@ function AssistantMessage({
   return (
     <div
       className={cn(
-        "flex flex-col gap-2 text-[15px] leading-relaxed",
-        streaming && "border-l-2 border-accent pl-3",
+        "flex flex-col gap-2 text-[15px] leading-6",
+        streaming &&
+          "relative before:absolute before:inset-y-0 before:-left-2 before:border-l-2 before:border-accent",
       )}
     >
       {parts.map((part, index) => {
@@ -320,11 +322,13 @@ function AssistantMessage({
         }
       })}
       {message.stopReason === "error" && (
-        <p className="m-0 text-sm text-fail">
+        <p className="mx-auto my-0 w-full max-w-(--prose) text-sm text-fail">
           {String(message.errorMessage ?? "The model returned an error")}
         </p>
       )}
-      {message.stopReason === "aborted" && <p className="m-0 text-sm text-muted">Stopped.</p>}
+      {message.stopReason === "aborted" && (
+        <p className="mx-auto my-0 w-full max-w-(--prose) text-sm text-muted">Stopped.</p>
+      )}
       {footer}
     </div>
   );
@@ -362,12 +366,11 @@ export function MessageList({
               case "user": {
                 const text = plainText(message.content);
                 return (
-                  <div
-                    key={key}
-                    className="flex max-w-[85%] min-w-0 flex-col gap-2 self-end max-md:max-w-[92%] rounded-xl border border-line bg-raised px-3.5 py-2 text-[15px]"
-                  >
-                    {text.trim() !== "" && <MarkdownText text={text} />}
-                    <ImageRow images={imagesOf(message.content)} />
+                  <div key={key} className="mx-auto flex w-full max-w-(--prose) justify-end">
+                    <div className="flex max-w-[85%] min-w-0 flex-col gap-2 rounded-xl border border-line bg-raised px-3.5 py-2 text-[15px] leading-6 max-md:max-w-[92%]">
+                      {text.trim() !== "" && <MarkdownText text={text} />}
+                      <ImageRow images={imagesOf(message.content)} />
+                    </div>
                   </div>
                 );
               }

@@ -56,6 +56,7 @@ let root: Root | undefined;
 afterEach(() => {
   act(() => root?.unmount());
   container?.remove();
+  localStorage.clear();
   vi.unstubAllGlobals();
 });
 
@@ -110,6 +111,41 @@ describe("chat panels", () => {
     expect(scroller.contains(panel)).toBe(true);
     expect(message.compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect((section.lastElementChild as HTMLElement).contains(panel)).toBe(false);
+  });
+
+  it("keeps the reading position and focused draft across a live chat snapshot", async () => {
+    const { section, scroller, emit } = await renderChat([]);
+    const box = section.querySelector("textarea") as HTMLTextAreaElement;
+    await act(async () => {
+      box.focus();
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(
+        box,
+        "Draft",
+      );
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    Object.defineProperties(scroller, {
+      clientHeight: { value: 400 },
+      scrollHeight: { value: 1200 },
+    });
+    scroller.scrollTop = 300;
+    scroller.dispatchEvent(new Event("scroll"));
+    act(() =>
+      emit({
+        type: "snapshot",
+        agent: { ...agent, status: "busy" },
+        chat: {
+          messages: [{ role: "user", content: "Earlier prompt" }],
+          running: [],
+          queue: { steering: [], followUp: ["Check later"] },
+          busy: true,
+        },
+      }),
+    );
+    expect(scroller.textContent).toContain("Check later");
+    expect(scroller.scrollTop).toBe(300);
+    expect(document.activeElement).toBe(box);
+    expect(box.value).toBe("Draft");
   });
 
   it("keeps the reader in place when expanding a group at the bottom", async () => {

@@ -114,15 +114,15 @@ function row() {
 describe("the composer on a phone", () => {
   it("puts the busy controls in the one button row and leaves out the model and thinking", async () => {
     await render({ phone: true, agent: busy });
-    const stop = button("Stop");
+    const abort = button("Abort");
     const steer = button("Steer");
     const arrow = button("Choose when the message goes in");
-    expect(stop).toBeDefined();
+    expect(abort).toBeDefined();
     expect(steer).toBeDefined();
     expect(arrow).toBeDefined();
-    for (const control of [stop, steer, arrow]) expect(row().contains(control as Node)).toBe(true);
-    // Stop and the send button show as icons only; their text stays for screen readers.
-    expect(stop?.querySelector("span")?.classList).toContain("max-md:sr-only");
+    for (const control of [abort, steer, arrow]) expect(row().contains(control as Node)).toBe(true);
+    // Abort and the send button show as icons only; their text stays for screen readers.
+    expect(abort?.querySelector("span")?.classList).toContain("max-md:sr-only");
     expect(steer?.querySelector("span")?.classList).toContain("max-md:sr-only");
     expect(arrow?.classList).toContain("max-md:min-w-11");
     // The Steer / Follow up choice is the arrow's menu, not a select.
@@ -144,7 +144,7 @@ describe("the composer on a wide screen", () => {
     await render({ phone: false, agent: busy });
     expect(button("Choose when the message goes in")).toBeDefined();
     expect(labelled("When a message sent now goes in")).toBeNull();
-    expect(button("Stop")).toBeDefined();
+    expect(button("Abort")).toBeDefined();
     expect(labelled("Model for the next message")).not.toBeNull();
     expect(labelled("Thinking level")).not.toBeNull();
   });

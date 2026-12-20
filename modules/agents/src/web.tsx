@@ -15,6 +15,8 @@ import {
   Button,
   Chip,
   EmptyState,
+  Menu,
+  MenuItem,
   ModelPicker,
   Notice,
   Select,
@@ -23,7 +25,7 @@ import {
   useFollowBottom,
   usePhone,
 } from "@pi-spore/ui";
-import { MessageSquare } from "lucide-react";
+import { Ellipsis, MessageSquare } from "lucide-react";
 import {
   type ComponentType,
   useCallback,
@@ -34,12 +36,12 @@ import {
   useState,
 } from "react";
 import Type from "typebox";
-import { ChatBar, type ChatBarProps, rowChats } from "./chats.js";
+import { ChatBar, type ChatBarProps, rowChats, TitleForm } from "./chats.js";
 import { Composer, DialogCard } from "./composer.js";
 import { Helpers } from "./helpers.js";
 import { MessageList, setFileLink } from "./messages.js";
 import { activity, emptyPage, reducePage, routedModel } from "./page-state.js";
-import { PhoneChatRow } from "./phone-row.js";
+import { PhoneChatItems, PhoneChatPicker } from "./phone-row.js";
 import { RoleModelsSection } from "./role-models-section.js";
 import { parseWorkspaceWorking, reduceAgentList, workspaceStatuses } from "./status.js";
 import {
@@ -68,9 +70,6 @@ const STATUS_TONE = {
   failed: "fail",
 } as const;
 
-const contextText = (percent: number | null) =>
-  `context ${percent === null ? "-" : `${Math.round(percent)}%`}`;
-
 function ContextMeter({
   percent,
   tokens,
@@ -86,15 +85,21 @@ function ContextMeter({
       : `${tokens.toLocaleString()} of ${window.toLocaleString()} tokens`;
   return (
     <Tooltip label={title} side="bottom">
-      {/* biome-ignore lint/a11y/noNoninteractiveTabindex: focusable so keyboard users get the tooltip */}
-      <span tabIndex={0} className="flex items-center gap-2 font-mono text-xs text-muted">
-        <span className="relative hidden h-1.5 w-16 overflow-hidden rounded-full bg-raised xl:block">
+      <span
+        // biome-ignore lint/a11y/noNoninteractiveTabindex: focusable so keyboard users get the tooltip
+        tabIndex={0}
+        className="flex shrink-0 items-center gap-2 font-mono text-xs text-muted max-md:min-h-11 max-md:min-w-11 max-md:justify-center"
+      >
+        <span className="relative hidden h-1.5 w-16 overflow-hidden rounded-full bg-raised md:@lg:block">
           <span
             className="absolute inset-y-0 left-0 bg-accent"
             style={{ width: `${Math.min(100, percent ?? 0)}%` }}
           />
         </span>
-        {contextText(percent)}
+        <span>
+          <span className="sr-only md:@md:not-sr-only">context </span>
+          {percent === null ? "-" : `${Math.round(percent)}%`}
+        </span>
       </span>
     </Tooltip>
   );
@@ -267,6 +272,7 @@ function ChatView({
   const api = useApi();
   const phone = usePhone();
   const [state, dispatch] = useReducer(reducePage, undefined, emptyPage);
+  const [renaming, setRenaming] = useState(false);
   const [models, setModels] = useState<ModelList | undefined>();
   const [error, setError] = useState<string | undefined>();
   const follow = useFollowBottom();
@@ -344,7 +350,6 @@ function ChatView({
     !children.some((run) => run.state === "running");
   const compact = () => void call("POST", "compact");
   const stop = () => void call("POST", "stop");
-  const chip = agent && <StateChip agent={agent} />;
 
   const controls = (
     <>
@@ -371,7 +376,7 @@ function ChatView({
           }}
           tierError={models?.tierError}
           disabled={!active}
-          className="min-w-0 flex-1"
+          className="min-w-11 flex-1"
           aria-label="Model for the next message"
         />
       )}
@@ -380,7 +385,7 @@ function ChatView({
         onFocus={loadModels}
         onChange={(event) => void call("POST", "thinking", { level: event.target.value })}
         disabled={!active}
-        className="w-24 shrink-0"
+        className="w-24 shrink-0 @max-sm:w-20"
         aria-label="Thinking level"
         title="Thinking level"
       >
@@ -397,55 +402,70 @@ function ChatView({
   );
 
   return (
-    <section aria-label="Chat" className="flex h-full min-h-0 flex-col">
-      {phone ? (
-        <PhoneChatRow
-          {...bar}
-          chip={chip}
-          context={
-            contextUsage && contextUsage.percent !== null
-              ? contextText(contextUsage.percent)
-              : undefined
-          }
-          onCompact={compact}
-          canCompact={canCompact}
-          onStop={stop}
-          canStop={canStop}
-        />
-      ) : (
-        <>
-          <header className="flex h-11 shrink-0 items-center gap-2 border-b border-line px-4 max-md:h-auto max-md:flex-wrap max-md:py-1">
-            <h1 className="m-0 min-w-0 truncate text-sm font-semibold">{workspace.name}</h1>
-            {workspace.line && (
-              <Chip mono title={workspace.line} className="hidden max-w-48 xl:inline-block">
-                {workspace.line}
-              </Chip>
+    <section aria-label="Chat" className="@container flex h-full min-h-0 flex-col [--prose:800px]">
+      <header className="flex min-h-11 shrink-0 items-center gap-2 border-b border-line px-4 max-md:gap-1 max-md:px-0">
+        {renaming ? (
+          <TitleForm
+            chat={bar.selected}
+            onRename={bar.onRename}
+            onDone={() => setRenaming(false)}
+          />
+        ) : (
+          <>
+            {phone ? (
+              <PhoneChatPicker {...bar} />
+            ) : (
+              <h1 title={workspace.name} className="m-0 min-w-0 truncate text-sm font-semibold">
+                {workspace.name}
+              </h1>
             )}
-            {chip}
-            <div className="flex-1" />
-            {contextUsage && (
+            {agent && (
+              <div className="flex max-w-[30%] shrink-0">
+                <StateChip agent={agent} />
+              </div>
+            )}
+            {!phone && (
+              <div className="@container min-w-0 flex-1">
+                {workspace.line && (
+                  <Chip mono title={workspace.line} className="hidden @min-[9rem]:inline-block">
+                    {workspace.line}
+                  </Chip>
+                )}
+              </div>
+            )}
+            {contextUsage && (!phone || contextUsage.percent !== null) && (
               <ContextMeter
                 percent={contextUsage.percent}
                 tokens={contextUsage.tokens}
                 window={contextUsage.contextWindow}
               />
             )}
-            <Button variant="ghost" size="sm" onClick={compact} disabled={!canCompact}>
-              Compact
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={stop}
-              disabled={!canStop}
-              title="Stop the agent process; the chat is kept. Not while a helper runs."
+            <Menu
+              align="end"
+              tooltip="Chat actions"
+              trigger={
+                <Button variant="ghost" size="icon-sm" aria-label="Chat actions">
+                  <Ellipsis />
+                </Button>
+              }
             >
-              Stop agent
-            </Button>
-          </header>
-          <ChatBar {...bar} />
-        </>
-      )}
+              <MenuItem onSelect={compact} disabled={!canCompact}>
+                Compact
+              </MenuItem>
+              <MenuItem onSelect={() => setRenaming(true)}>Rename</MenuItem>
+              <MenuItem
+                onSelect={stop}
+                disabled={!canStop}
+                title="Stop the agent process; the chat is kept. Not while a helper runs."
+              >
+                Stop agent
+              </MenuItem>
+              {phone && <PhoneChatItems {...bar} />}
+            </Menu>
+          </>
+        )}
+      </header>
+      {!phone && <ChatBar {...bar} />}
 
       <div
         ref={follow.ref}
@@ -462,7 +482,7 @@ function ChatView({
         }}
         className="min-h-0 flex-1 overflow-y-auto"
       >
-        <div className="flex flex-col gap-3 px-4 py-5 xl:px-6">
+        <div className="flex flex-col gap-3 px-4 py-5 [overflow-wrap:anywhere] max-md:px-3">
           {agent?.kind === "side" && (
             <Notice>
               Side chat. It can read and search files but cannot change them, run commands, or start
@@ -529,7 +549,7 @@ function ChatView({
             {...(footer ? { footer } : {})}
           />
           {(chat.queue.steering.length > 0 || chat.queue.followUp.length > 0) && (
-            <div className="flex flex-col gap-1 text-sm text-muted">
+            <div className="mx-auto flex w-full max-w-(--prose) flex-col gap-1 text-sm text-muted">
               {chat.queue.steering.map((queued) => (
                 <p key={`s-${queued}`} className="m-0">
                   Queued (steer): {queued}
@@ -581,7 +601,7 @@ function ChatView({
         </div>
       )}
       {!older && (
-        <div className="shrink-0 px-4 pb-4 xl:px-6">
+        <div className="mx-auto w-[calc(100%-2rem)] max-w-(--prose) shrink-0 pb-4 [overflow-wrap:anywhere] max-md:w-[calc(100%-1.5rem)]">
           {agent && <WorkingIndicator label={activity(state)} since={agent.statusSince} />}
           <Composer
             chatId={agentId}
