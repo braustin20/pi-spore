@@ -34,24 +34,28 @@ const decisionTools = new Set([
   "propose_provider",
 ]);
 
-function needsAttention(name: string, args: Block | undefined, details: Block | undefined) {
-  if (decisionTools.has(name) || details?.questionId || details?.approvalId || details?.blocked)
-    return true;
+function isDecision(name: string, args: Block | undefined, details: Block | undefined) {
+  if (decisionTools.has(name) || details?.questionId || details?.approvalId) return true;
   if (name === "start_lane" || name === "revise_lane") return Boolean(args?.model);
-  if (name === "report") return Boolean(args?.verdict || args?.findings);
-  return (
-    name === "run_status" &&
-    Array.isArray(details?.lanes) &&
-    details.lanes.some(
-      (lane) => lane.blocked || lane.state === "approval" || lane.state === "failed",
-    )
-  );
+  return name === "report" && Boolean(args?.verdict || args?.findings);
+}
+
+function attentionMarker(name: string, details: Block | undefined) {
+  if (details?.blocked) return "blocked";
+  if (name !== "run_status" || !Array.isArray(details?.lanes)) return;
+  for (const lane of details.lanes) {
+    if (lane.blocked) return "lane blocked";
+    if (lane.state === "approval") return "awaiting approval";
+    if (lane.state === "failed") return "lane failed";
+  }
 }
 
 function resultState(name: string, result: ChatMessage) {
   if (result.isError) return "error";
+  const details = result.details as Block | undefined;
+  if (name === "start_helper") return details?.runId ? "launched" : "unknown";
   if (name !== "check" && name !== "run_action" && name !== "stop_action") return "done";
-  const status = (result.details as Block | undefined)?.status;
+  const status = details?.status;
   switch (status) {
     case "succeeded":
       return "done";
@@ -75,6 +79,7 @@ export interface Call {
   args: unknown;
   output: unknown;
   images: ImageRef[];
+  attention: string | undefined;
   routine: boolean;
   state: ReturnType<typeof resultState> | "running" | "queued" | "waiting";
 }
@@ -110,7 +115,9 @@ function describeCall(
   const images = Array.isArray(output) ? output.filter(isImageRef) : [];
   const pending = tool ? "running" : queued && !interrupted ? "queued" : "waiting";
   const state = result ? resultState(name, result) : pending;
-  const details = result ? result.details : (partial as Block | undefined)?.details;
+  const payload = result ?? (partial as Block | undefined);
+  const details = payload?.details as Block | undefined;
+  const attention = attentionMarker(name, details);
   return {
     type: "call",
     key,
@@ -122,11 +129,13 @@ function describeCall(
     output,
     images,
     state,
+    attention,
     routine:
       !interrupted &&
+      !attention &&
       !images.length &&
       (state === "done" || state === "launched" || state === "running" || state === "queued") &&
-      !needsAttention(name, block.arguments as Block, details as Block | undefined),
+      !isDecision(name, block.arguments as Block, details),
   };
 }
 

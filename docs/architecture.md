@@ -173,10 +173,12 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
   Only Thinking between grouped calls folds with them. Text, user input, compaction, standalone output and reply
   endings split groups. Errors, unresolved calls, images (including partials), blockers, questions and approvals
   stay separate even when the tool successfully filed a request. The page uses tool names and structured arguments
-  and results, never output text, to identify these exceptions. Only the live batch can show queued calls.
-  For `check`, `run_action` and `stop_action`, only `details.status: "succeeded"` counts as success. A `run_action`
-  result of `queued` or `running` records a launch, not completion or current progress. Open disclosures follow
-  calls by id and Thinking by message and block position as groups change. They survive reconnects, not reloads.
+  and results, never output text, to identify these exceptions. A `run_status` summary flags a blocked, failed
+  or approval-pending lane separately from the lookup's own result. Only the live batch can show queued calls.
+  For `check`, `run_action` and `stop_action`, only `details.status: "succeeded"` counts as success. The page
+  counts a launch for `run_action` results of `queued` or `running` and `start_helper` results with a run id.
+  A launch says nothing about completion or current progress. Open disclosures follow calls by id and Thinking
+  by message and block position as groups change. They survive reconnects, not reloads.
 - Extension dialogs (`extension_ui_request`) become pending prompts on the chat and on Home. The answer goes back as
   `extension_ui_response`. Dialogs with a timeout resolve on their own as Pi defines.
 - **spore-bridge** (`pi-extensions/spore-bridge/`, package `@pi-spore/spore-bridge`) is a Pi extension that adds

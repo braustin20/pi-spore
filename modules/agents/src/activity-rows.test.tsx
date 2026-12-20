@@ -198,7 +198,7 @@ it("counts launches around a failed check and keeps decisions, blockers and imag
         call("ask", "request_human_input"),
         call("start", "kanban_start_card"),
         call("info", "new_tool"),
-        call("lanes", "run_status"),
+        { ...call("lanes", "run_status"), arguments: {} },
         call("photo"),
         call("preview"),
         call("next"),
@@ -225,7 +225,7 @@ it("counts launches around a failed check and keeps decisions, blockers and imag
     "request_human_inputaskdone",
     "kanban_start_cardstartdone",
     "new_toolinfodone",
-    "run_statuslanesdone",
+    "run_statuslane blockeddone",
     "readphotodone",
     "readpreviewrunning",
     "readnextdone",
@@ -250,7 +250,9 @@ it("opens a lone artifact write directly and keeps it open alongside a launch an
     /Test launched.*output notes/s,
   );
 
-  await show([...start, batch(launch("test")), result("test", "running")], {
+  const helper = { ...call("helper", "start_helper"), arguments: { agent: "scout" } };
+  const started = { ...result("helper"), details: { runId: "run-1" } };
+  await show([...start, batch(helper), started], {
     streaming: batch(call("new", "new_tool")),
     busy: true,
   });

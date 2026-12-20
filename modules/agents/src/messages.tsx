@@ -275,8 +275,8 @@ function ToolCall({ call, ref }: { call: Call; ref: React.RefCallback<HTMLDetail
       >
         <summary
           className={cn(
-            "flex min-h-9 cursor-pointer list-none items-center gap-2 max-md:min-h-11 [&::-webkit-details-marker]:hidden",
-            routine ? "max-md:gap-1.5" : "px-3 py-1.5",
+            "flex cursor-pointer list-none items-center gap-2 max-md:min-h-11 [&::-webkit-details-marker]:hidden",
+            routine ? "min-h-9 max-md:gap-1.5" : "px-3 py-1.5",
           )}
         >
           <ChevronRight
@@ -297,6 +297,7 @@ function ToolCall({ call, ref }: { call: Call; ref: React.RefCallback<HTMLDetail
           <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted">
             {summary(name, args)}
           </span>
+          {call.attention && <Chip tone="warn">{call.attention}</Chip>}
           {state === "running" && <Spinner />}
           <Chip tone={TOOL_TONE[state]}>{state}</Chip>
         </summary>
