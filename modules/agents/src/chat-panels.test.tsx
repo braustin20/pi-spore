@@ -1,11 +1,11 @@
 // @vitest-environment happy-dom
 import { type ApiClient, ApiContext, type WebHost } from "@pi-spore/module-api";
-import type { Agent, Workspace } from "@pi-spore/shared";
+import type { Agent, ChatMessage, Workspace } from "@pi-spore/shared";
 import { TooltipProvider } from "@pi-spore/ui";
 import type { ComponentType } from "react";
 import { act } from "react";
-import { createRoot } from "react-dom/client";
-import { afterEach, describe, expect, it } from "vitest";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { agentsWeb } from "./web.js";
 import type { AgentsWeb } from "./web-contract.js";
 
@@ -52,10 +52,16 @@ function setup() {
 }
 
 let container: HTMLElement | undefined;
-afterEach(() => container?.remove());
+let root: Root | undefined;
+afterEach(() => {
+  act(() => root?.unmount());
+  container?.remove();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
 
 describe("chat panels", () => {
-  it("render at the end of the chat's scrolling list, not in the footer", async () => {
+  async function renderChat(messages: ChatMessage[]) {
     const { Pane, web } = setup();
     web.addChatPanel("test", () => <p data-testid="panel">Panel</p>);
     const api = {
@@ -67,7 +73,7 @@ describe("chat panels", () => {
             type: "snapshot",
             agent,
             chat: {
-              messages: [{ role: "user", content: "Hello there", timestamp: 0 }],
+              messages,
               running: [],
               queue: { steering: [], followUp: [] },
               busy: false,
@@ -78,8 +84,9 @@ describe("chat panels", () => {
       },
     } as unknown as ApiClient;
     container = document.body.appendChild(document.createElement("div"));
+    root = createRoot(container);
     await act(async () => {
-      createRoot(container as HTMLElement).render(
+      root?.render(
         <ApiContext value={api}>
           <TooltipProvider>
             <Pane workspace={workspace} chatId={agent.id} />
@@ -90,6 +97,11 @@ describe("chat panels", () => {
 
     const section = container.querySelector("section") as HTMLElement;
     const scroller = section.querySelector(".overflow-y-auto") as HTMLElement;
+    return { section, scroller };
+  }
+
+  it("render at the end of the chat's scrolling list, not in the footer", async () => {
+    const { section, scroller } = await renderChat([{ role: "user", content: "Hello there" }]);
     const panel = section.querySelector('[data-testid="panel"]') as HTMLElement;
     const message = [...scroller.querySelectorAll("*")].findLast((element) =>
       element.textContent?.includes("Hello there"),
@@ -97,5 +109,41 @@ describe("chat panels", () => {
     expect(scroller.contains(panel)).toBe(true);
     expect(message.compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect((section.lastElementChild as HTMLElement).contains(panel)).toBe(false);
+  });
+
+  it("keeps the reader in place when expanding a group at the bottom", async () => {
+    vi.useFakeTimers({ toFake: ["requestAnimationFrame"] });
+    let resize!: () => void;
+    vi.stubGlobal(
+      "ResizeObserver",
+      class extends ResizeObserver {
+        constructor(callback: ResizeObserverCallback) {
+          super(callback);
+          resize = () => callback([], this);
+        }
+      },
+    );
+    const calls = Array.from({ length: 20 }, (_, i) => ({
+      type: "toolCall",
+      id: String(i),
+      name: "read",
+    }));
+    const { scroller } = await renderChat([
+      { role: "assistant", content: calls },
+      ...calls.map(({ id }) => ({ role: "toolResult", toolCallId: id, content: "ok" })),
+    ]);
+    const group = scroller.querySelector("details") as HTMLDetailsElement;
+    let height = 400;
+    Object.defineProperties(scroller, {
+      clientHeight: { value: height },
+      scrollHeight: { get: () => height },
+    });
+    scroller.dispatchEvent(new Event("scroll"));
+    group.querySelector<HTMLElement>("summary span")?.click();
+    expect(group.open).toBe(true);
+    height += 793;
+    vi.advanceTimersToNextFrame();
+    resize();
+    expect(scroller.scrollTop).toBe(0);
   });
 });

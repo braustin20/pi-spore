@@ -447,7 +447,16 @@ function ChatView({
         </>
       )}
 
-      <div ref={follow.ref} onScroll={follow.onScroll} className="min-h-0 flex-1 overflow-y-auto">
+      <div
+        ref={follow.ref}
+        onScroll={follow.onScroll}
+        onClickCapture={({ target }) => {
+          // Measure after the native disclosure toggles, before ResizeObserver follows its growth.
+          if (target instanceof Element && target.closest("summary"))
+            requestAnimationFrame(follow.onScroll);
+        }}
+        className="min-h-0 flex-1 overflow-y-auto"
+      >
         <div className="flex flex-col gap-3 px-4 py-5 xl:px-6">
           {agent?.kind === "side" && (
             <Notice>
