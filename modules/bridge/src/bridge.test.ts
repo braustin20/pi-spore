@@ -38,16 +38,21 @@ const FAKE_GH = fileURLToPath(
 
 let scratch: string;
 let servers: { server: TestServer; agents: ReturnType<typeof createAgentsModule> }[];
+type ServerEntry = (typeof servers)[number];
+
+async function shutdown(entry: ServerEntry) {
+  servers = servers.filter((candidate) => candidate !== entry);
+  entry.server.services.jobs.stop();
+  await entry.agents.manager().stopAll();
+  entry.server.close();
+}
 
 beforeEach(() => {
   scratch = realpathSync(mkdtempSync(join(tmpdir(), "pi-spore-bridge-")));
   servers = [];
 });
 afterEach(async () => {
-  for (const { server, agents } of servers) {
-    await agents.manager().stopAll();
-    server.close();
-  }
+  for (const entry of [...servers]) await shutdown(entry);
   rmSync(scratch, { recursive: true, force: true });
 });
 
@@ -405,9 +410,8 @@ describe("request_human_input", () => {
       }),
       201,
     );
-    const entry = servers.pop();
-    await entry?.agents.manager().stopAll();
-    entry?.server.close();
+    const [entry] = servers;
+    if (entry) await shutdown(entry);
 
     // Put the store back to the one of the release before this column: attention at version 7.
     const db = new DatabaseSync(server.paths.database);
@@ -688,9 +692,8 @@ describe("questions of older worker chats", () => {
       await first.request("POST", "/api/agents/chats", { workspaceId, kind: "worker" }),
       201,
     );
-    const entry = servers.pop();
-    await entry?.agents.manager().stopAll();
-    entry?.server.close();
+    const [entry] = servers;
+    if (entry) await shutdown(entry);
 
     // After the restart the old chat is inactive: its delivery waits and Pi does not start.
     const second = await start({ home, firstId: 1_000 });
@@ -715,6 +718,35 @@ describe("questions of older worker chats", () => {
 });
 
 describe("deliveries", () => {
+  it("does not start a queued delivery while shutting down", async () => {
+    const server = await start();
+    const first = await workspace(server, "shutdown-first");
+    const second = await sibling(server, first.workspaceId, "shutdown-second");
+    await json(
+      await server.request("POST", `/api/agents/${first.agentId}/prompt`, {
+        message: "ready",
+      }),
+    );
+    await until(() => said(server, first.agentId).includes("assistant: echo: ready"));
+    const { question } = await json<{ question: Question }>(
+      await asAgent(server, second.agentId, second.workspaceId)("POST", "questions", {
+        question: "Go on?",
+      }),
+      201,
+    );
+    await json(
+      await server.request("POST", `/api/attention/questions/${question.id}/answer`, {
+        answer: "Yes",
+      }),
+    );
+    const [entry] = servers;
+    if (!entry) throw new Error("No server to shut down");
+    await shutdown(entry);
+    expect(statuses(server, first.agentId).at(-1)).toBe("stopped");
+    expect(statuses(server, second.agentId)).toEqual([]);
+    expect(entry.agents.manager().liveCount()).toBe(0);
+  });
+
   it("keep an answer while the workspace is parked and deliver it on resume", async () => {
     const server = await start();
     const { agentId, workspaceId } = await workspace(server, "parked");
@@ -762,9 +794,8 @@ describe("deliveries", () => {
         "SELECT state, attempts FROM agents_deliveries",
       ),
     ).toEqual({ state: "pending", attempts: 1 });
-    const entry = servers.pop();
-    await entry?.agents.manager().stopAll();
-    entry?.server.close();
+    const [entry] = servers;
+    if (entry) await shutdown(entry);
 
     const second = await start({ home, firstId: 1_000 });
     await until(
