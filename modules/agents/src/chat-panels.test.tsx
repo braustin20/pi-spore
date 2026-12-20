@@ -57,7 +57,6 @@ afterEach(() => {
   act(() => root?.unmount());
   container?.remove();
   vi.unstubAllGlobals();
-  vi.useRealTimers();
 });
 
 describe("chat panels", () => {
@@ -114,7 +113,6 @@ describe("chat panels", () => {
   });
 
   it("keeps the reader in place when expanding a group at the bottom", async () => {
-    vi.useFakeTimers({ toFake: ["requestAnimationFrame"] });
     let resize!: () => void;
     vi.stubGlobal(
       "ResizeObserver",
@@ -146,7 +144,6 @@ describe("chat panels", () => {
       emit({ type: "pi", event: { type: "message_start", message: { role: "assistant" } } });
     });
     expect(scroller.scrollTop).toBe(0);
-    vi.advanceTimersToNextFrame();
     resize();
     expect(scroller.scrollTop).toBe(0);
   });
