@@ -226,17 +226,23 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     yes. `open_run_pr` refuses a run workspace with uncommitted files, and a coordinator cannot commit, so its rules
     make it ask the user, with the folder and the list. The orchestrator and coordinator rules name the tests to add
     in each brief and check them when the work comes back (ADR 0199).
-    The orchestrator, planner, and coordinator rules share one interview block (`interviewRules` in `rules.ts`).
-    The chat interviews the user in rounds before it writes the plan, the cards, or the spec. One round is one
-    `request_human_input` call whose steps are the frontier: every open decision that does not depend on another
-    open one, each with a recommendation. The chat investigates facts directly with its available tools, including
-    during the interview: read files, trace calls, and consult external docs. It asks the user for decisions, not
-    discoverable facts. Only an exceptionally large investigation, such as a repo-wide audit or comparison across many
-    sources, may use a scout or researcher with a distinct question; use its findings rather than duplicating work.
-    More than about 4 rounds means the work is split first.
-    The last step is a confirm, "Is this the shared understanding?", that lists the assumptions the user did not state;
-    they go in an "Assumptions" part of what the chat writes. A look-and-feel question becomes a mockup or screenshot
-    spike. Each answer is recorded where it is used, as "User decision, <date>: ...".
+    The orchestrator, planner, and coordinator rules share one interview block (`interviewRules` in
+    `pi-extensions/spore-bridge/src/rules.ts`). The chat interviews the user in rounds before it writes the plan, the
+    cards, or the spec. One round is one `request_human_input` call whose steps are the frontier: every open decision
+    that does not depend on another open one, each with a recommendation. The chat investigates facts directly with
+    its available tools, including during the interview: read files, trace calls, and consult external docs. It asks
+    the user for decisions, not discoverable facts. Only an exceptionally large investigation, such as a repo-wide
+    audit or comparison across many sources, may use a scout or researcher with a distinct question; use its findings
+    rather than duplicating work. More than about 4 rounds means the work is split first.
+    The planner and coordinator keep the pre-output confirm, "Is this the shared understanding?", that lists the
+    assumptions the user did not state. The workspace orchestrator instead writes the plan with `artifacts_write`,
+    without that earlier confirmation, then makes one `request_human_input` selection on Home as its last tool call.
+    That selection attaches the plan, existing briefs, and any required mockups or labelled comparisons, and offers
+    "Approve and start", "Approve with plan review", or "Request changes". Direct approval covers every run of the
+    plan; review approval starts no runs until the async reviewer passes and requires fresh approval after material
+    changes. Request changes starts no run; the agent revises the plan before another decision. A design choice alone
+    never authorizes work, and an unresolved design is settled before run approval. A look-and-feel question
+    becomes a mockup or screenshot spike. Each answer is recorded where it is used, as "User decision, <date>: ...".
     Every role's rules end with one docs paragraph (`DOCS_RULES`, ADR 0193): start with `docs/index.md` when the
     project has one, update it in the same change as the docs, and use the project-wiki skill for the format, the
     setup, and the lint. It also holds the three ADR tests (ADR 0211): a new ADR only for a decision that is hard to
