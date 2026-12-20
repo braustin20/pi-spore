@@ -153,7 +153,10 @@ it("keeps one live summary across execution gaps and breaks out errors before re
   await step(delta(0));
   await step(delta(0, call("a")), "readaqueued");
   await step(delta(1), "readaqueued");
+  summaries()[0]?.focus();
   await step(delta(1, call("b")), "2 actions · 2 queued");
+  expect(summaries()[0]?.closest("details")?.open).toBe(false);
+  expect(document.activeElement).toBe(summaries()[0]);
   await step(delta(2), "2 actions · 2 queued");
   await step(delta(2, call("c")), "3 actions · 3 queued");
   await step({ type: "message_end", message }, "3 actions · 3 queued");

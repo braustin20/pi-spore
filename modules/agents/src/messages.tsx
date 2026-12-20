@@ -208,7 +208,8 @@ function useDisclosures() {
       node.querySelector("summary")?.focus({ preventScroll: true });
     }
     return () => {
-      if (node.firstElementChild === document.activeElement) focused.current = keys[0];
+      if (node.firstElementChild === document.activeElement)
+        focused.current = parent && !node.open ? parent : keys[0];
       // An open standalone item stays visible when it gains a parent disclosure.
       for (const key of parent ? [...keys, parent] : keys) {
         if (node.open) open.current.add(key);
