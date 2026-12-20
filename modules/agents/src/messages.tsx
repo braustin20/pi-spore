@@ -304,7 +304,7 @@ function AssistantMessage({
       className={cn(
         "flex flex-col gap-2 text-[15px] leading-6",
         streaming &&
-          "relative isolate before:absolute before:inset-0 before:-z-10 before:-translate-x-2 before:border-l-2 before:border-accent [&_table]:bg-bg",
+          "relative isolate before:absolute before:inset-0 before:-z-10 before:-translate-x-1 before:border-l-2 before:border-accent [&_table]:bg-bg",
       )}
     >
       {parts.map((part, index) => {
