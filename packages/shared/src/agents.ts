@@ -79,6 +79,17 @@ export type ChatKind = Static<typeof ChatKind>;
 export const ModelRef = Type.String({ pattern: "^[^\\s/]+/\\S+$" });
 export type ModelRef = Static<typeof ModelRef>;
 
+export const ThinkingLevel = Type.Union([
+  Type.Literal("off"),
+  Type.Literal("minimal"),
+  Type.Literal("low"),
+  Type.Literal("medium"),
+  Type.Literal("high"),
+  Type.Literal("xhigh"),
+  Type.Literal("max"),
+]);
+export type ThinkingLevel = Static<typeof ThinkingLevel>;
+
 /**
  * A name that can have a default model in Pi's `subagents.agentOverrides`. `role`: a pi-spore role, even
  * when pi-subagents has an agent of the same name. `subagent`: any other name.
@@ -90,7 +101,8 @@ export const RoleModel = Type.Object({
   description: Type.Optional(Type.String()),
   /** The raw `model` of the override. Missing when none is set. */
   model: Type.Optional(Type.String()),
-  /** The role whose model this one runs on when it has none. */
+  thinking: Type.Optional(Type.Union([Type.String(), Type.Literal(false)])),
+  /** Used only when neither model nor thinking is a nonblank string. */
   fallback: Type.Optional(Type.Literal("orchestrator")),
 });
 export type RoleModel = Static<typeof RoleModel>;
@@ -98,10 +110,14 @@ export type RoleModel = Static<typeof RoleModel>;
 export const RoleModelsResponse = Type.Object({ roles: Type.Array(RoleModel) });
 export type RoleModelsResponse = Static<typeof RoleModelsResponse>;
 
-/** Set a role's default model, or remove it. The model is checked against the model list by the server. */
+/** Change one override without touching the other. */
 export const SetRoleModelRequest = Type.Union([
   Type.Object({ model: Type.String() }, { additionalProperties: false }),
   Type.Object({ unset: Type.Literal(true) }, { additionalProperties: false }),
+  Type.Object(
+    { thinking: Type.Union([ThinkingLevel, Type.Null()]) },
+    { additionalProperties: false },
+  ),
 ]);
 export type SetRoleModelRequest = Static<typeof SetRoleModelRequest>;
 
@@ -148,6 +164,7 @@ export const AgentModel = Type.Object({
   name: Type.Optional(Type.String()),
   contextWindow: Type.Optional(Type.Number()),
   reasoning: Type.Optional(Type.Boolean()),
+  thinkingLevels: Type.Optional(Type.Array(ThinkingLevel)),
   /** What the model takes, such as `["text", "image"]`. Pi sends a placeholder for an image to a text-only model. */
   input: Type.Optional(Type.Array(Type.String())),
   /** The model's router tier from settings.json, when it has one. */
@@ -313,17 +330,6 @@ export const SetModelRequest = Type.Object(
   { additionalProperties: false },
 );
 export type SetModelRequest = Static<typeof SetModelRequest>;
-
-export const ThinkingLevel = Type.Union([
-  Type.Literal("off"),
-  Type.Literal("minimal"),
-  Type.Literal("low"),
-  Type.Literal("medium"),
-  Type.Literal("high"),
-  Type.Literal("xhigh"),
-  Type.Literal("max"),
-]);
-export type ThinkingLevel = Static<typeof ThinkingLevel>;
 
 export const SetThinkingRequest = Type.Object(
   { level: ThinkingLevel },

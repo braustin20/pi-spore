@@ -16,6 +16,7 @@
     }
   },
   "dependencies": {
+    "@earendil-works/pi-ai": "1.5.0",
     "@earendil-works/pi-coding-agent": "1.5.0",
     "@pi-spore/mod-projects": "0.0.0",
     "@pi-spore/mod-workspaces": "0.0.0",
