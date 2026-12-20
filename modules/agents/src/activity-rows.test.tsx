@@ -264,26 +264,15 @@ it("opens a lone artifact write directly and keeps it open alongside a launch an
 });
 
 it("counts pipeline launches alongside an artifact write", async () => {
-  const write = {
-    ...call("brief.md", "artifacts_write"),
-    arguments: { scope: "workspace", path: "brief.md", content: "Brief." },
-  };
-  const start = {
-    ...call("pipeline", "start_pipeline"),
-    arguments: { brief: "brief.md" },
-  };
-  const cut = {
-    ...call("cut", "cut_run"),
-    arguments: { run: "run-1", cuts: ["Remove a comment."] },
-  };
-  const writeResult = result("brief.md");
   await show([
-    batch(write, start),
-    writeResult,
+    batch(
+      call("brief.md", "artifacts_write"),
+      call("pipeline", "start_pipeline"),
+      call("cut", "cut_run"),
+    ),
+    result("brief.md"),
     { ...result("pipeline"), details: { runId: "run-2" } },
+    { ...result("cut"), details: { runId: "run-3" } },
   ]);
-  expect(summaries()[0]?.textContent).toContain("2 actions · 1 launched");
-
-  await show([batch(write, cut), writeResult, { ...result("cut"), details: { runId: "run-3" } }]);
-  expect(summaries()[0]?.textContent).toContain("2 actions · 1 launched");
+  expect(summaries()[0]?.textContent).toContain("3 actions · 2 launched");
 });
