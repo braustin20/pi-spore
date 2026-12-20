@@ -238,9 +238,10 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     assumptions the user did not state. The workspace orchestrator instead writes the plan with `artifacts_write`,
     without that earlier confirmation, then makes one `request_human_input` selection on Home as its last tool call.
     That selection attaches the plan, existing briefs, and any required mockups or labelled comparisons, and offers
-    "Approve and start", "Approve with plan review", or "Request changes". Approval covers every run of the plan; the
-    review option waits for an async reviewer and requires fresh approval after material changes. A design choice
-    alone never authorizes work, and an unresolved design is settled before run approval. A look-and-feel question
+    "Approve and start", "Approve with plan review", or "Request changes". Direct approval covers every run of the
+    plan; review approval starts no runs until the async reviewer passes and requires fresh approval after material
+    changes. Request changes starts no run; the agent revises the plan before another decision. A design choice alone
+    never authorizes work, and an unresolved design is settled before run approval. A look-and-feel question
     becomes a mockup or screenshot spike. Each answer is recorded where it is used, as "User decision, <date>: ...".
     Every role's rules end with one docs paragraph (`DOCS_RULES`, ADR 0193): start with `docs/index.md` when the
     project has one, update it in the same change as the docs, and use the project-wiki skill for the format, the

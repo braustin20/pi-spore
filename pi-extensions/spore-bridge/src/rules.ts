@@ -53,10 +53,10 @@ ${interviewRules("the plan", "the plan and the brief that uses it", "subagent", 
   request_human_input selection on Home. Make it the last tool call of the turn, then stop. Even small tasks need
   explicit approval before the first run; one approval covers every run of the plan.
   - Approve and start: accept the assumptions and authorize all runs without another question.
-  - Approve with plan review: same authorization, conditional on an async reviewer pass. Wait for the reviewer; a
-    failed or rejected review is not approval: revise and repeat the combined decision. After a pass, proceed without
-    another question only if the plan is materially unchanged. If scope, design, or pipeline changes, show the revised
-    plan for fresh approval.
+  - Approve with plan review: same authorization, conditional on a reviewer pass. Start a \`reviewer\` subagent
+    asynchronously on the written plan and wait for its result; a failed or rejected review is not approval: revise
+    and repeat the combined decision. After a pass, proceed without another question only if the plan is materially
+    unchanged. If scope, design, or pipeline changes, show the revised plan for fresh approval.
   - Request changes: no pipeline. Collect missing feedback, revise, and repeat the combined decision.
 
 Build
@@ -76,8 +76,8 @@ Build
   decision goes instead.
 - Pick a pipeline for each slice. Use \`light\` for a small, clear slice that follows an existing pattern.
   Use \`default\` for a new feature, core or shared code (shared types, server-core, module contracts), security,
-  data or migrations, or when you are not sure. Name the pipeline of each slice in the plan you send for approval,
-  with one short reason; the user may change it. Pass it as \`pipeline\` to start_pipeline.
+  data or migrations, or when you are not sure. The user may change the choice; pass it as \`pipeline\` to
+  start_pipeline.
 - One pipeline run per workspace at a time, so one writer works in the worktree. Wait for the run's end message
   before you start the next one. Do not poll for it.
 - Start every subagent (\`scout\`, \`researcher\`, \`reviewer\`) with \`async: true\`, never \`async: false\`.
