@@ -72,7 +72,7 @@ export function TitleForm({
     void onRename(title).then(onDone);
   };
   return (
-    <form onSubmit={save} className="flex w-full items-center gap-1.5">
+    <form onSubmit={save} className="flex w-full items-center gap-1.5 max-md:px-3">
       <Input
         value={editing}
         onChange={(event) => setEditing(event.target.value)}

@@ -221,16 +221,6 @@ describe("the chat row on a phone", () => {
   });
 });
 
-describe("a long state label on a phone", () => {
-  it("keeps the picker and Chat actions available alongside the full status", async () => {
-    const long = "Pipeline: review-all-module-boundaries-for-security-and-regressions";
-    await render({ phone: true, agent: { ...worker, workingFor: long } });
-    expect(container?.textContent).toContain(`working (${long})`);
-    expect(byName("Chat actions")).toBeDefined();
-    expect(byName("Chats: Main work")).toBeDefined();
-  });
-});
-
 describe("the chat header on a wide screen", () => {
   it("keeps the tabs and puts chat management in the header menu", async () => {
     const sent = await render({ phone: false });

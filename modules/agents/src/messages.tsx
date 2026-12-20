@@ -307,7 +307,7 @@ function AssistantMessage({
       className={cn(
         "flex flex-col gap-2 text-[15px] leading-6",
         streaming &&
-          "relative before:absolute before:inset-y-0 before:-left-2 before:border-l-2 before:border-accent",
+          "relative isolate before:absolute before:inset-0 before:-z-10 before:mx-auto before:max-w-(--prose) before:-translate-x-2 before:border-l-2 before:border-accent [&_table]:bg-bg",
       )}
     >
       {parts.map((part, index) => {
@@ -329,7 +329,7 @@ function AssistantMessage({
       {message.stopReason === "aborted" && (
         <p className="mx-auto my-0 w-full max-w-(--prose) text-sm text-muted">Stopped.</p>
       )}
-      {footer}
+      {footer && <div className="mx-auto w-full max-w-(--prose)">{footer}</div>}
     </div>
   );
 }
