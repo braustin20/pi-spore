@@ -824,7 +824,7 @@ const handle = async (command) => {
       }
       return respond(id, type, {
         models: [
-          model,
+          { ...model, thinkingLevelMap: { minimal: null, xhigh: "extra" } },
           {
             provider: "fake",
             id: "fake-2",

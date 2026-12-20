@@ -1,7 +1,7 @@
 import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { ApiError } from "@pi-spore/module-api";
-import type { RoleModel } from "@pi-spore/shared";
+import type { AgentModel, RoleModel, SetRoleModelRequest } from "@pi-spore/shared";
 import { piSettingsPath, readPiSettings } from "./launch.js";
 
 /**
@@ -18,7 +18,7 @@ const ROLE_NOTES = new Map<string, string>([
   ["adversarial-reviewer", "Looks for what a change breaks."],
 ]);
 const SPORE_ROLES: readonly string[] = [...ROLE_NOTES.keys()];
-/** Roles with no model of their own run on the orchestrator's. */
+/** Roles that inherit both defaults unless they set either one. */
 export const FALLBACK_ROLES: ReadonlySet<string> = new Set(["planner", "coordinator"]);
 
 type Json = Record<string, unknown>;
@@ -141,11 +141,12 @@ export async function listRoleModels(
   const names = [...SPORE_ROLES, ...[...others].sort()];
   return names.map((name) => {
     const override = overrides[name];
-    const model = isObject(override) ? override.model : undefined;
+    const { model, thinking } = isObject(override) ? override : {};
     const entry: RoleModel = { name, kind: SPORE_ROLES.includes(name) ? "role" : "subagent" };
     const note = ROLE_NOTES.get(name) ?? notes.get(name);
     if (note) entry.description = note;
     if (typeof model === "string") entry.model = model;
+    if (typeof thinking === "string" || thinking === false) entry.thinking = thinking;
     if (FALLBACK_ROLES.has(name)) entry.fallback = "orchestrator";
     return entry;
   });
@@ -154,33 +155,37 @@ export async function listRoleModels(
 /** Writes run one at a time, so two requests never read the same file and lose one change. */
 let queue: Promise<unknown> = Promise.resolve();
 
-/**
- * Sets (`model` a string) or removes (`model` undefined) `subagents.agentOverrides.<role>.model` and nothing else.
- * Refuses a file that is not plain JSON or whose containers are not objects.
- */
 export function writeRoleModel(
   agentDir: string,
   role: string,
-  model: string | undefined,
+  request: SetRoleModelRequest,
+  models: AgentModel[],
 ): Promise<void> {
   const run = queue.then(async () => {
     const { path, settings, overrides } = await loadSettings(agentDir);
-    if (model === undefined) {
-      const override = overrides?.[role];
-      if (!overrides || !isObject(override) || !Object.hasOwn(override, "model")) return;
-      delete override.model;
+    const override = overrides && Object.hasOwn(overrides, role) ? overrides[role] : undefined;
+    if (override !== undefined && !isObject(override))
+      throw shapeError(path, `\`subagents.agentOverrides.${role}\` is not an object`);
+    const thinking = "thinking" in request ? request.thinking : undefined;
+    if ("unset" in request || thinking === null) {
+      const key = "unset" in request ? "model" : "thinking";
+      if (!overrides || !override || !Object.hasOwn(override, key)) return;
+      delete override[key];
       if (Object.keys(override).length === 0) delete overrides[role];
     } else {
+      const ref = "model" in request ? request.model : override?.model;
+      const listed = models.find((model) => `${model.provider}/${model.id}` === ref);
+      if ("model" in request && !listed)
+        throw new ApiError(422, "unknown_model", `Unknown model: ${request.model}`);
+      if (thinking && listed?.thinkingLevels && !listed.thinkingLevels.includes(thinking))
+        throw new ApiError(
+          422,
+          "unsupported_thinking",
+          `${ref} does not support thinking level ${thinking}`,
+        );
       settings.subagents ??= {};
       const subagents = settings.subagents as Json;
-      subagents.agentOverrides ??= {};
-      const table = subagents.agentOverrides as Json;
-      const existing = table[role];
-      if (existing !== undefined && !isObject(existing))
-        throw shapeError(path, `\`subagents.agentOverrides.${role}\` is not an object`);
-      if (existing === undefined) table[role] = {};
-      const override = table[role] as Json;
-      override.model = model;
+      subagents.agentOverrides = { ...overrides, [role]: { ...override, ...request } };
     }
     await mkdir(dirname(path), { recursive: true });
     try {

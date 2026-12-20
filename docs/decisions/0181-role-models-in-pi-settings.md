@@ -1,6 +1,6 @@
 # 0181. pi-spore sets each role's default model in Pi's settings file
 
-- Status: Accepted; extends [0170](0170-settings-edited-from-settings-page.md), builds on [0013](0013-roles-from-pi-subagents.md) and [0175](0175-planner-model-and-early-picks.md)
+- Status: Accepted; amended by [0215](0215-role-thinking-in-pi-settings.md); extends [0170](0170-settings-edited-from-settings-page.md), builds on [0013](0013-roles-from-pi-subagents.md) and [0175](0175-planner-model-and-early-picks.md)
 - Date: 2026-11-15
 - Requirements: R3.1, R3.2, R17.1
 
@@ -56,4 +56,5 @@ The run coordinator had no role of its own. It is the run workspace's orchestrat
 - A `coordinator` or `planner` entry with only `thinking` does not fall back to `orchestrator` for its model.
 - pi-spore now depends on pi-subagents' agent folder layout and frontmatter. A change there must be handled in
   `modules/agents/src/role-models.ts`.
-- Follow-up, not decided: set the thinking level of each role the same way.
+- [ADR 0215](0215-role-thinking-in-pi-settings.md) extends the model-only write boundary to allow a separate
+  change to `thinking`.

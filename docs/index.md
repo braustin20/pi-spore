@@ -192,7 +192,7 @@ section, update this map in the same change.
 - [0180](decisions/0180-lanes-name-their-card.md): A lane names its card, and pi-spore moves the card with the run.
   Accepted.
 - [0181](decisions/0181-role-models-in-pi-settings.md): pi-spore sets each role's default model in Pi's settings
-  file. Accepted.
+  file. Accepted; amended by 0215.
 - [0182](decisions/0182-revise-lane-moves-a-lane-to-a-new-model.md): revise_lane can move a lane to a new model.
   Accepted.
 - [0183](decisions/0183-decline-a-lane.md): The coordinator or the user declines a lane that will not merge.
@@ -258,6 +258,8 @@ section, update this map in the same change.
   model. Accepted; changes 0141 and 0144.
 - [0214](decisions/0214-last-fix-answers-each-finding.md): The last fix answers each finding, fixed or declined with a
   reason, so out-of-scope findings cost no extra run. Accepted; changes 0209 and narrows 0207.
+- [0215](decisions/0215-role-thinking-in-pi-settings.md): Settings can change a role's thinking level in Pi's
+  file. Accepted; amends 0181.
 
 ## Hermes operator docs
 

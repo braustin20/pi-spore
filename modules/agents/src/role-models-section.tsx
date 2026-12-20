@@ -6,8 +6,9 @@ import {
   type RoleModel,
   RoleModelsResponse,
   type SetRoleModelRequest,
+  ThinkingLevel,
 } from "@pi-spore/shared";
-import { Button, ModelPicker, Notice, Panel, PanelHeader } from "@pi-spore/ui";
+import { Button, Field, ModelPicker, Notice, Panel, PanelHeader, Select } from "@pi-spore/ui";
 import { useEffect, useRef, useState } from "react";
 
 const errorText = (caught: unknown) => (caught instanceof Error ? caught.message : String(caught));
@@ -17,7 +18,8 @@ const GROUPS = [
   { kind: "subagent", title: "Subagents" },
 ] as const;
 
-/** The default model of each role and subagent, saved at once on pick. */
+const LEVELS = ThinkingLevel.anyOf.map((level) => level.const);
+
 export function RoleModelsSection() {
   const api = useApi();
   const [roles, setRoles] = useState<RoleModel[] | undefined>();
@@ -51,6 +53,12 @@ export function RoleModelsSection() {
     <Panel>
       <PanelHeader title="Role models" />
       <div className="flex flex-col gap-3">
+        <p className="m-0 text-sm text-muted">
+          Changes save immediately and apply only to new sessions. Routed workers may use the
+          router's thinking level instead. Planner and coordinator inherit both settings from the
+          orchestrator until you set either one. Set only thinking to use Pi's default model, or
+          only the model to use Pi's default thinking.
+        </p>
         {error && <Notice tone="fail">{error}</Notice>}
         {modelsError && <Notice tone="warn">Could not load the model list: {modelsError}.</Notice>}
         {!roles && !error && <p className="text-muted">Loading...</p>}
@@ -69,7 +77,7 @@ export function RoleModelsSection() {
           ))}
         <p className="m-0 text-sm text-muted">
           Saves to <code>~/.pi/agent/settings.json</code> (<code>subagents.agentOverrides</code>).
-          The next agent of that role starts on it.
+          Choose Default to clear only thinking.
         </p>
       </div>
     </Panel>
@@ -87,10 +95,17 @@ function RoleRow({
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>();
-  const value = role.model ?? "";
-  const defaultLabel = role.fallback === "orchestrator" ? "Same as orchestrator" : "Pi default";
+  const value = role.model?.trim() ? role.model : "";
+  const { thinking } = role;
+  const defaultLabel =
+    role.fallback === "orchestrator" && !(typeof thinking === "string" && thinking.trim())
+      ? "Same as orchestrator"
+      : "Pi default";
   const listed = choices.models.find((model) => `${model.provider}/${model.id}` === value);
   const label = value === "" ? defaultLabel : (listed?.name ?? value);
+  const levels = listed?.thinkingLevels ?? LEVELS;
+  const saved = levels.find((level) => level === thinking);
+  const unavailable = thinking !== undefined && !saved;
 
   const run = (body: SetRoleModelRequest) => {
     setError(undefined);
@@ -102,10 +117,13 @@ function RoleRow({
 
   return (
     <li className="flex flex-col gap-2">
-      <div className="flex flex-col gap-2 md:flex-row md:items-start">
+      <div className="flex flex-col gap-2 lg:flex-row lg:items-start">
         <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
           <code>{role.name}</code>
           {role.description && <p className="m-0 text-sm text-muted">{role.description}</p>}
+          {!listed?.thinkingLevels && (
+            <p className="m-0 text-xs text-muted">Thinking support unverified</p>
+          )}
         </div>
         <ModelPicker
           value={value}
@@ -117,13 +135,44 @@ function RoleRow({
           tierError={choices.tierError}
           disabled={busy}
           // A raw model id can be long with no spaces; the trigger grows and wraps it rather than cutting it off.
-          className="h-auto min-h-8 w-full py-1 md:w-72 md:shrink-0 [&>span]:whitespace-normal [&>span]:[overflow-wrap:anywhere]"
+          className="h-auto min-h-8 w-full py-1 lg:w-64 lg:shrink-0 [&>span]:whitespace-normal [&>span]:[overflow-wrap:anywhere]"
           aria-label={`Model for ${role.name}`}
         />
-        <Button disabled={busy || role.model === undefined} onClick={() => run({ unset: true })}>
-          Reset
+        <Button
+          aria-label={`Reset model for ${role.name}`}
+          disabled={busy || role.model === undefined}
+          onClick={() => run({ unset: true })}
+        >
+          Reset model
         </Button>
+        <Field label="Thinking" className="flex-row items-center gap-2 text-sm">
+          <Select
+            aria-label={`Thinking for ${role.name}`}
+            className="min-w-0 flex-1 lg:w-36 lg:flex-none"
+            disabled={busy}
+            value={unavailable ? "saved" : (saved ?? "")}
+            onChange={(event) => run({ thinking: (event.target.value as ThinkingLevel) || null })}
+          >
+            <option value="">Default</option>
+            {unavailable && (
+              <option value="saved" disabled>
+                {thinking === false ? "false (legacy)" : thinking.trim() || "Blank (saved)"}
+              </option>
+            )}
+            {levels.map((level) => (
+              <option key={level} value={level}>
+                {level}
+              </option>
+            ))}
+          </Select>
+        </Field>
       </div>
+      {unavailable && thinking !== false && (
+        <Notice tone="warn">
+          Saved thinking level {JSON.stringify(thinking)} is not available
+          {listed?.thinkingLevels ? ` for ${value}` : ""}.
+        </Notice>
+      )}
       {error && <Notice tone="fail">{error}</Notice>}
     </li>
   );
