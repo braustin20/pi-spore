@@ -64,11 +64,13 @@ describe("chat panels", () => {
   async function renderChat(messages: ChatMessage[]) {
     const { Pane, web } = setup();
     web.addChatPanel("test", () => <p data-testid="panel">Panel</p>);
+    let emit!: (event: unknown) => void;
     const api = {
       get: async () => ({ agents: [agent] }),
       send: async () => ({}),
       subscribe: (topic: string, onEvent: (event: unknown) => void) => {
         if (topic === `agent:${agent.id}`) {
+          emit = onEvent;
           onEvent({
             type: "snapshot",
             agent,
@@ -97,7 +99,7 @@ describe("chat panels", () => {
 
     const section = container.querySelector("section") as HTMLElement;
     const scroller = section.querySelector(".overflow-y-auto") as HTMLElement;
-    return { section, scroller };
+    return { section, scroller, emit };
   }
 
   it("render at the end of the chat's scrolling list, not in the footer", async () => {
@@ -128,20 +130,22 @@ describe("chat panels", () => {
       id: String(i),
       name: "read",
     }));
-    const { scroller } = await renderChat([
+    const { scroller, emit } = await renderChat([
       { role: "assistant", content: calls },
       ...calls.map(({ id }) => ({ role: "toolResult", toolCallId: id, content: "ok" })),
     ]);
     const group = scroller.querySelector("details") as HTMLDetailsElement;
-    let height = 400;
     Object.defineProperties(scroller, {
-      clientHeight: { value: height },
-      scrollHeight: { get: () => height },
+      clientHeight: { value: 400 },
+      scrollHeight: { get: () => (group.open ? 1193 : 400) },
     });
     scroller.dispatchEvent(new Event("scroll"));
     group.querySelector<HTMLElement>("summary span")?.click();
     expect(group.open).toBe(true);
-    height += 793;
+    act(() => {
+      emit({ type: "pi", event: { type: "message_start", message: { role: "assistant" } } });
+    });
+    expect(scroller.scrollTop).toBe(0);
     vi.advanceTimersToNextFrame();
     resize();
     expect(scroller.scrollTop).toBe(0);

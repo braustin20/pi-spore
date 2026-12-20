@@ -450,10 +450,15 @@ function ChatView({
       <div
         ref={follow.ref}
         onScroll={follow.onScroll}
-        onClickCapture={({ target }) => {
-          // Measure after the native disclosure toggles, before ResizeObserver follows its growth.
-          if (target instanceof Element && target.closest("summary"))
-            requestAnimationFrame(follow.onScroll);
+        onClickCapture={(event) => {
+          const { target } = event;
+          if (!(target instanceof Element)) return;
+          const details = target.closest("summary")?.parentElement;
+          if (!(details instanceof HTMLDetailsElement)) return;
+          // Toggle and measure together: streaming can render before the next frame.
+          event.preventDefault();
+          details.open = !details.open;
+          follow.onScroll();
         }}
         className="min-h-0 flex-1 overflow-y-auto"
       >
