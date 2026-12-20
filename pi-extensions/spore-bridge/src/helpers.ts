@@ -127,18 +127,16 @@ export function registerHelperTool(pi: ExtensionAPI, env: BridgeEnv): void {
     promptSnippet:
       "Investigate directly by default; start a read-only helper only for an exceptionally large investigation",
     promptGuidelines: [
-      "For an exceptionally large investigation, use `scout` for repository-wide questions and `researcher` for outside facts. Give each helper a distinct question and use its findings rather than duplicating work.",
+      "If you delegate, use `scout` for repository questions and `researcher` for outside facts. Give each helper a distinct question and use its findings rather than duplicating work.",
       "Helpers only read; they cannot change files or run commands. Each result comes back to this chat as a message, so do not poll for it.",
     ],
     parameters: Type.Object({
       agent: Type.Enum(HELPERS, {
-        description:
-          "scout for an exceptionally large repository investigation; researcher for a comparison across many outside sources",
+        description: "scout for repository questions; researcher for outside facts",
       }),
       task: Type.String({
         minLength: 1,
-        description:
-          "A distinct question for an exceptionally large investigation, with the paths or sources to start from",
+        description: "A distinct question for the helper, with the paths or sources to start from",
       }),
     }),
     async execute(_toolCallId, params, signal, _onUpdate, ctx) {

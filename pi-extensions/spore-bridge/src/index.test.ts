@@ -585,7 +585,6 @@ describe("spore-bridge", () => {
     expect(rules).toContain("before the first run");
     expect(rules).toContain("One pipeline run per workspace at a time");
     expect(rules).toContain("After three runs without success");
-    expect(rules).toContain("Pick a pipeline for each slice.");
     expect(rules).toContain("Never stop the pi-spore server");
     expect(rules).toContain("`async: true`, never `async: false`");
     expect(rules).toContain("request_human_input");
@@ -598,39 +597,14 @@ describe("spore-bridge", () => {
     [
       "orchestrator rules",
       () => RULES,
-      "Investigate directly by default",
-      [
-        "Stop there",
-        "before you read code deeply",
-        "Look up facts with a scout or researcher",
-        "Start another helper pass",
-        "unless the plan names another",
-        "Prove each new test can fail",
-        "in one batch",
-      ],
-    ],
-    [
-      "planner rules",
-      () => PLANNER_RULES,
-      "Investigate directly by default",
-      [
-        "Start helpers with start_helper before you read deeply",
-        "Start another helper pass",
-        "Look up facts with a scout or researcher",
-        "start agents",
-        "in one batch",
-      ],
+      "Pick a pipeline for each slice.",
+      ["unless the plan names another", "Prove each new test can fail", "in one batch"],
     ],
     [
       "coordinator rules",
       () => COORDINATOR_RULES,
-      "Investigate directly by default",
-      [
-        "Start helpers with start_helper before you read deeply",
-        "Start another helper pass",
-        "Look up facts with a scout or researcher",
-        "in one batch",
-      ],
+      "Ask related decisions in one request_human_input call with steps",
+      ["in one batch"],
     ],
     [
       "stage worker rules",
@@ -681,15 +655,28 @@ describe("spore-bridge", () => {
     for (const old of gone) expect(written).not.toContain(old);
   });
 
-  const INVESTIGATION_RULE_CASES: [string, Record<string, string>, string][] = [
-    ["orchestrator", {}, "subagent"],
-    ["planner", { PI_SPORE_CHAT_KIND: "planner" }, "start_helper"],
-    ["coordinator", { PI_SPORE_RUN_ROLE: "coordinator", PI_SPORE_RUN_ID: "U1" }, "start_helper"],
+  const OBSOLETE_INVESTIGATION_RULES = [
+    "Stop there",
+    "before you read code deeply",
+    "before you read deeply",
+    "Start helpers with start_helper before you read deeply",
+    "Start another helper pass",
+    "Look up facts with a scout or researcher",
+  ];
+  const INVESTIGATION_RULE_CASES: [string, Record<string, string>, string, string[]][] = [
+    ["orchestrator", {}, "subagent", []],
+    ["planner", { PI_SPORE_CHAT_KIND: "planner" }, "start_helper", ["then stop", "start agents"]],
+    [
+      "coordinator",
+      { PI_SPORE_RUN_ROLE: "coordinator", PI_SPORE_RUN_ID: "U1" },
+      "start_helper",
+      [],
+    ],
   ];
 
   it.each(INVESTIGATION_RULE_CASES)(
     "assembles direct investigation guidance for the %s",
-    async (_name, env, tool) => {
+    async (_name, env, tool, uniqueObsolete) => {
       for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
       const pi = fakePi();
       const options = { contextFiles: [], sections: {} as Record<string, string> };
@@ -698,9 +685,8 @@ describe("spore-bridge", () => {
 
       expect(rules).toContain("Investigate directly by default");
       expect(rules).toContain(`use \`${tool}\``);
-      expect(rules).not.toContain("Stop there");
-      expect(rules).not.toContain("before you read deeply");
-      expect(rules).not.toContain("Start another helper pass");
+      for (const old of [...OBSOLETE_INVESTIGATION_RULES, ...uniqueObsolete])
+        expect(rules).not.toContain(old);
 
       if (tool === "start_helper") {
         const helper = pi.tool("start_helper") as Tool & {
@@ -713,6 +699,7 @@ describe("spore-bridge", () => {
           ...(helper.promptGuidelines ?? []),
         ].join(" ");
         expect(guidance).toContain("Investigate directly by default");
+        expect(guidance).toContain("If you delegate");
         expect(guidance).toContain("exceptionally large investigation");
         expect(guidance).not.toContain("before you read deeply");
         expect(guidance).not.toContain("Start another round");
@@ -1145,9 +1132,6 @@ describe("spore-bridge run tools", () => {
     expect(pi.tools.has("ask_coordinator")).toBe(false);
     expect(await rulesOf(pi)).toBe(`${COORDINATOR_RULES}\n\n${DOCS_RULES}`);
     expect(COORDINATOR_RULES).toContain("never edit files or run commands");
-    expect(COORDINATOR_RULES).toContain(
-      "Ask related decisions in one request_human_input call with steps",
-    );
     expect(COORDINATOR_RULES).toContain("answer_lane");
     expect(COORDINATOR_RULES).toContain("open_run_pr");
     expect(COORDINATOR_RULES).toContain("refuses while the run workspace has uncommitted files");
