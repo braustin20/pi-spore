@@ -447,7 +447,21 @@ function ChatView({
         </>
       )}
 
-      <div ref={follow.ref} onScroll={follow.onScroll} className="min-h-0 flex-1 overflow-y-auto">
+      <div
+        ref={follow.ref}
+        onScroll={follow.onScroll}
+        onClickCapture={(event) => {
+          const { target } = event;
+          if (!(target instanceof Element)) return;
+          const details = target.closest("summary")?.parentElement;
+          if (!(details instanceof HTMLDetailsElement)) return;
+          // Toggle and measure together: streaming can render before the next frame.
+          event.preventDefault();
+          details.open = !details.open;
+          follow.onScroll();
+        }}
+        className="min-h-0 flex-1 overflow-y-auto"
+      >
         <div className="flex flex-col gap-3 px-4 py-5 xl:px-6">
           {agent?.kind === "side" && (
             <Notice>
@@ -510,6 +524,7 @@ function ChatView({
             workspaceId={workspace.id}
             messages={chat.messages}
             running={chat.running}
+            busy={busy}
             {...(chat.streaming ? { streaming: chat.streaming } : {})}
             {...(footer ? { footer } : {})}
           />

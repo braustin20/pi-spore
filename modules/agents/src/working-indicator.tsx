@@ -17,13 +17,11 @@ export function WorkingIndicator({ label, since }: { label: string | undefined; 
   const seconds = Math.max(0, Math.floor((Date.now() - since) / 1_000));
   const time = seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
   return (
-    <div
-      className="flex items-center gap-2 px-1 pb-2 text-sm text-accent-strong"
-      role="status"
-      aria-live="polite"
-    >
+    <div className="flex items-center gap-2 px-1 pb-2 text-sm text-accent-strong">
       <SporeLogo working className="size-4" />
-      <span>{label}</span>
+      <span role="status" aria-live="polite">
+        {label}
+      </span>
       <span className="font-mono text-xs text-muted">{time}</span>
     </div>
   );
