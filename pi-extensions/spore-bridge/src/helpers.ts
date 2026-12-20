@@ -121,22 +121,24 @@ export function registerHelperTool(pi: ExtensionAPI, env: BridgeEnv): void {
     name: "start_helper",
     label: "Start helper",
     description:
-      "Start a read-only scout or researcher in the background. Use scout for questions about this repository " +
-      "and researcher for facts from outside it. The helper only reads. Its result comes back to this chat as a " +
-      "message, so do not poll for it.",
-    promptSnippet: "Start a read-only scout or researcher in the background",
+      "Start a read-only scout or researcher in the background for an exceptionally large investigation. " +
+      "Investigate directly with your available tools by default. The helper only reads; its result comes back " +
+      "to this chat as a message, so do not poll for it.",
+    promptSnippet:
+      "Investigate directly by default; start a read-only helper only for an exceptionally large investigation",
     promptGuidelines: [
-      "Start helpers with start_helper before you read deeply: `scout` for where a thing lives, how a part works, and what calls what; `researcher` for library docs, versions, and APIs. Give each one a clear question and the paths or sources to start from.",
-      "Helpers only read; they cannot change files or run commands. Each result comes back to this chat as a message, so do not poll for it. Start another round only if the first is not enough.",
+      "For an exceptionally large investigation, use `scout` for repository-wide questions and `researcher` for outside facts. Give each helper a distinct question and use its findings rather than duplicating work.",
+      "Helpers only read; they cannot change files or run commands. Each result comes back to this chat as a message, so do not poll for it.",
     ],
     parameters: Type.Object({
       agent: Type.Enum(HELPERS, {
         description:
-          "scout answers questions about this repository; researcher answers questions about facts outside it",
+          "scout for an exceptionally large repository investigation; researcher for a comparison across many outside sources",
       }),
       task: Type.String({
         minLength: 1,
-        description: "The question for the helper, with the paths or sources to start from",
+        description:
+          "A distinct question for an exceptionally large investigation, with the paths or sources to start from",
       }),
     }),
     async execute(_toolCallId, params, signal, _onUpdate, ctx) {

@@ -76,5 +76,5 @@ A lint changes no files. It reports findings.
    - what is wrong;
    - the evidence: a file and line in the code, or the missing path.
 
-A planner chat starts `scout` helpers for step 2, then adds one card per stale doc. Other chats report the findings
-to the user.
+A planner chat investigates step 2 directly with its available tools, then adds one card per stale doc. Other chats
+report the findings to the user.
