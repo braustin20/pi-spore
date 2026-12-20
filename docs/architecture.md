@@ -1762,7 +1762,8 @@ See [ADR 0050](decisions/0050-terminals.md). Requirements R13.
   list is that font, JetBrains Mono, then `Symbols Nerd Font Mono` for prompt icons. A name with characters other
   than letters, digits, spaces, `.`, `_`, and `-` is refused, and a font the browser does not have shows a
   warning. When a socket drops, the page asks the server whether the terminal still exists and
-  reconnects, or drops it from the list.
+  reconnects, or drops it from the list. The tab and its xterm styles load when the tab opens; a failed chunk
+  leaves the workspace mounted and offers a page reload.
 - On a phone the Terminals tab opens in the workspace sheet as it is (ADR 0159). The phone keyboard has no Esc,
   Ctrl, or arrow keys, and Android keyboards may double text in xterm.js, so a phone terminal suits reading and
   short commands.
@@ -2049,6 +2050,8 @@ See [ADR 0176](decisions/0176-live-agent-graph.md). Requirements R3.3, R6, R7, R
   project's trees) through `WorkspaceView.setLanding`, with the label "Agent graph" and the `SporeLogo` icon (the graph's own heading)
   for the list header's link. `canvas.tsx` draws the graph with `@xyflow/react`; it
   subscribes to `agent-graph:trees` and redraws from each event, so an archived workspace's tree leaves at once.
+  The canvas, layout, and graph styles load with the landing view; a failed chunk leaves the rest of the page
+  mounted and offers a page reload.
   - Layout: `layoutGraph` in `layout.ts`, a fixed tree layout with no library. Desktop: trees side by side, oldest
     first; in a tree, the root on top and its groups side by side; steps top-down. Phone: trees and groups stack,
     the root thread down the left. Each pod reserves one row per helper under it. A step with `beside` runs in one
