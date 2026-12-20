@@ -38,13 +38,14 @@ const FAKE_GH = fileURLToPath(
 
 let scratch: string;
 let servers: { server: TestServer; agents: ReturnType<typeof createAgentsModule> }[];
-type ServerEntry = (typeof servers)[number];
 
-async function shutdown(entry: ServerEntry) {
-  servers = servers.filter((candidate) => candidate !== entry);
+async function shutdown() {
+  const entry = servers.shift();
+  if (!entry) throw new Error("No server to shut down");
   entry.server.services.jobs.stop();
   await entry.agents.manager().stopAll();
   entry.server.close();
+  return entry;
 }
 
 beforeEach(() => {
@@ -52,7 +53,7 @@ beforeEach(() => {
   servers = [];
 });
 afterEach(async () => {
-  for (const entry of [...servers]) await shutdown(entry);
+  while (servers.length) await shutdown();
   rmSync(scratch, { recursive: true, force: true });
 });
 
@@ -410,8 +411,7 @@ describe("request_human_input", () => {
       }),
       201,
     );
-    const [entry] = servers;
-    if (entry) await shutdown(entry);
+    await shutdown();
 
     // Put the store back to the one of the release before this column: attention at version 7.
     const db = new DatabaseSync(server.paths.database);
@@ -692,8 +692,7 @@ describe("questions of older worker chats", () => {
       await first.request("POST", "/api/agents/chats", { workspaceId, kind: "worker" }),
       201,
     );
-    const [entry] = servers;
-    if (entry) await shutdown(entry);
+    await shutdown();
 
     // After the restart the old chat is inactive: its delivery waits and Pi does not start.
     const second = await start({ home, firstId: 1_000 });
@@ -740,9 +739,7 @@ describe("deliveries", () => {
         answer: "Yes",
       }),
     );
-    const [entry] = servers;
-    if (!entry) throw new Error("No server to shut down");
-    await shutdown(entry);
+    const entry = await shutdown();
     expect(statuses(server, first.agentId).at(-1)).toBe("stopped");
     expect(statuses(server, second.agentId)).toEqual([]);
     expect(entry.agents.manager().liveCount()).toBe(0);
@@ -795,8 +792,7 @@ describe("deliveries", () => {
         "SELECT state, attempts FROM agents_deliveries",
       ),
     ).toEqual({ state: "pending", attempts: 1 });
-    const [entry] = servers;
-    if (entry) await shutdown(entry);
+    await shutdown();
 
     const second = await start({ home, firstId: 1_000 });
     await until(
