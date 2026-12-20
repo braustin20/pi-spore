@@ -73,6 +73,9 @@ export function TitleForm({
   };
   return (
     <form onSubmit={save} className="flex w-full items-center gap-1.5 max-md:px-3">
+      <span aria-hidden="true" className="hidden shrink-0 text-xs text-muted md:@xs:inline">
+        Chat title
+      </span>
       <Input
         value={editing}
         onChange={(event) => setEditing(event.target.value)}
