@@ -205,7 +205,9 @@ function SettingRow({
                 </Button>
               </div>
               {needsCatalog && (
-                <Notice tone="warn">Load Pi’s model list before saving this setting.</Notice>
+                <p className="m-0 text-sm text-muted">
+                  Save is disabled until Pi's model list loads.
+                </p>
               )}
               {form && (
                 <Button
