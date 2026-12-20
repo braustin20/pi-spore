@@ -4,7 +4,13 @@ import { ChevronRight } from "lucide-react";
 import { type ComponentType, createContext, type ReactNode, useContext, useRef } from "react";
 import Markdown, { type Components, defaultUrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { type ActivityRow, activityRows, breakdown, type Call } from "./activity-rows.js";
+import {
+  type ActivityItem,
+  type ActivityRow,
+  activityRows,
+  breakdown,
+  type Call,
+} from "./activity-rows.js";
 import { bashSummary } from "./bash-summary.js";
 import { ChatImages, ImageRow, LinkedImage, RemoteImage } from "./images-web.js";
 import { isImagePath, keepFileUrls, linkTarget } from "./links.js";
@@ -73,10 +79,18 @@ function Pre({ children }: { children: ReactNode }) {
 }
 
 /** A folded block such as Thinking or a compaction summary. */
-function Fold({ label, children }: { label: string; children: ReactNode }) {
+function Fold({
+  label,
+  children,
+  ref,
+}: {
+  label: string;
+  children: ReactNode;
+  ref?: React.RefCallback<HTMLDetailsElement>;
+}) {
   return (
-    <details className="group text-sm">
-      <summary className="flex cursor-pointer list-none items-center gap-1.5 text-muted hover:text-fg [&::-webkit-details-marker]:hidden">
+    <details ref={ref} className="group text-sm">
+      <summary className="flex cursor-pointer list-none items-center gap-1.5 text-muted hover:text-fg max-md:min-h-11 [&::-webkit-details-marker]:hidden">
         <ChevronRight
           aria-hidden="true"
           className="size-3.5 transition-transform group-open:rotate-90"
@@ -162,15 +176,14 @@ function MarkdownText({ text }: { text: string }) {
   );
 }
 
-// A call can move under a group or back out of one. Save native disclosure state
-// when React detaches the ref and restore it under the new parent by call ID.
+// Save native disclosure state when React detaches the ref so items can change parents.
 function useDisclosures() {
   const open = useRef(new Set<string>());
   return (keys: string[], parent?: string) => (node: HTMLDetailsElement | null) => {
     if (!node) return;
     if (!node.open && keys.some((key) => open.current.has(key))) node.open = true;
     return () => {
-      // An open single call stays visible when it gains a parent disclosure.
+      // An open standalone item stays visible when it gains a parent disclosure.
       for (const key of parent ? [...keys, parent] : keys) {
         if (node.open) open.current.add(key);
         else open.current.delete(key);
@@ -180,30 +193,35 @@ function useDisclosures() {
 }
 
 function Activity({
-  calls,
+  items,
   remember,
 }: {
-  calls: Call[];
+  items: ActivityItem[];
   remember: ReturnType<typeof useDisclosures>;
 }) {
+  const calls = items.filter((item) => item.type === "call");
   const grouped = calls.length > 1;
-  const items = calls.map((call) => (
-    <ToolCall
-      key={call.key}
-      call={call}
-      ref={remember([call.key], grouped ? undefined : `group:${call.key}`)}
-    />
-  ));
-  if (!grouped) return items;
+  const children = items.map((item) => {
+    const ref = remember([item.key], grouped ? undefined : `group:${item.key}`);
+    return item.type === "thinking" ? (
+      <Fold key={item.key} label="Thinking" ref={ref}>
+        <MarkdownText text={item.text} />
+      </Fold>
+    ) : (
+      <ToolCall key={item.key} call={item} ref={ref} />
+    );
+  });
+  if (!grouped) return children;
   const running = calls.filter((call) => call.state === "running").length;
   const queued = calls.filter((call) => call.state === "queued").length;
   const runningText = running ? `${running} running` : "";
   const queuedText = queued ? `${queued} queued` : "";
   const progress = [runningText, queuedText].filter(Boolean).join(", ");
+  const labels = !progress && breakdown(calls).join(" · ");
   return (
     <>
       <details
-        ref={remember(calls.map((call) => `group:${call.key}`))}
+        ref={remember(items.map((item) => `group:${item.key}`))}
         className="group/activity text-sm"
       >
         <summary className="flex min-h-9 cursor-pointer list-none items-center gap-2 text-muted max-md:min-h-11 max-md:text-[13px] [&::-webkit-details-marker]:hidden">
@@ -223,10 +241,13 @@ function Activity({
               </span>
             )}
             {queuedText && <span> · {queuedText}</span>}
-            {!progress && breakdown(calls).map((label) => <span key={label}> · {label}</span>)}
+            {labels && <span className="max-md:hidden"> · {labels}</span>}
           </span>
         </summary>
-        <div className="ml-1.5 flex flex-col gap-2 border-l-2 border-line pl-3">{items}</div>
+        <div className="mt-1.5 ml-1.5 flex flex-col gap-2 border-l-2 border-line pl-3 max-md:pl-2.5">
+          {labels && <span className="text-[13px] text-muted md:hidden">{labels}</span>}
+          {children}
+        </div>
       </details>
       {progress && (
         <span role="status" aria-live="polite" className="sr-only">
@@ -292,16 +313,10 @@ function AssistantMessage({
         switch (part.type) {
           case "text":
             return <MarkdownText key={key} text={part.text} />;
-          case "thinking":
-            return (
-              <Fold key={key} label="Thinking">
-                <MarkdownText text={part.text} />
-              </Fold>
-            );
           case "image":
             return <ImageRow key={key} images={[part.image]} />;
           default:
-            return <Activity key={part.calls[0]?.key} calls={part.calls} remember={remember} />;
+            return <Activity key={part.items[0]?.key} items={part.items} remember={remember} />;
         }
       })}
       {message.stopReason === "error" && (

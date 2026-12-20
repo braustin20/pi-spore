@@ -141,9 +141,12 @@ export function routedModel(chat: ChatState): { provider: string; id: string } |
   return undefined;
 }
 
-/** The same message seen twice (in a snapshot and again in a live event) has the same role and timestamp. */
 function sameMessage(a: ChatMessage, b: ChatMessage): boolean {
-  return a.role === b.role && a.timestamp !== undefined && a.timestamp === b.timestamp;
+  if (a.role !== b.role) return false;
+  if (a.role === "toolResult") {
+    return typeof a.toolCallId === "string" && a.toolCallId !== "" && a.toolCallId === b.toolCallId;
+  }
+  return a.timestamp !== undefined && a.timestamp === b.timestamp;
 }
 
 function withMessage(messages: ChatMessage[], message: ChatMessage): ChatMessage[] {

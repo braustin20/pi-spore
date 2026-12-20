@@ -7,6 +7,8 @@ const categories = new Map([
   ["artifacts_read", "read"],
   ["fetch_content", "read"],
   ["get_search_content", "read"],
+  ["kanban_read_card", "card"],
+  ["kanban_list_cards", "listing"],
   ["ls", "listing"],
   ["grep", "search"],
   ["find", "search"],
@@ -40,6 +42,7 @@ function resultState(name: string, result: ChatMessage) {
 }
 
 export interface Call {
+  type: "call";
   key: string;
   name: string;
   args: unknown;
@@ -48,10 +51,12 @@ export interface Call {
   state: ReturnType<typeof resultState> | "running" | "queued" | "waiting";
 }
 
+export type ActivityItem = Call | { type: "thinking"; key: string; text: string };
+
 type Part =
-  | { type: "text" | "thinking"; text: string }
+  | { type: "text"; text: string }
   | { type: "image"; image: ImageRef }
-  | { type: "calls"; calls: Call[] };
+  | { type: "activity"; items: ActivityItem[] };
 
 export interface ActivityRow {
   message: ChatMessage;
@@ -74,6 +79,7 @@ function describeCall(
       ? partial.content
       : partial;
   return {
+    type: "call",
     key,
     name,
     args:
@@ -121,7 +127,20 @@ export function activityRows(
 
   const seen = new Set<string>();
   const rows: ActivityRow[] = [];
-  let group: Call[] | undefined;
+  let group: ActivityItem[] | undefined;
+  // Thinking belongs to its original row unless another routine call follows.
+  const pending: { parts: Part[]; item: ActivityItem }[] = [];
+  function endGroup() {
+    for (const { parts, item } of pending) parts.push({ type: "activity", items: [item] });
+    pending.length = 0;
+    group = undefined;
+  }
+  const stopped = (message: ChatMessage) =>
+    message.stopReason === "error" || message.stopReason === "aborted";
+  const endsReply = (message: ChatMessage) =>
+    stopped(message) ||
+    (message !== streaming && message.stopReason !== undefined && message.stopReason !== "toolUse");
+
   for (const [index, message] of transcript.entries()) {
     const key = `${message.role}-${message.timestamp ?? index}-${index}`;
     const parts: Part[] = [];
@@ -132,14 +151,12 @@ export function activityRows(
         callIds.has(message.toolCallId)
       )
         continue;
-      group = undefined;
+      endGroup();
       rows.push({ message, parts, key });
       continue;
     }
 
-    const stopped = message.stopReason === "error" || message.stopReason === "aborted";
-    const endsReply =
-      message !== streaming && message.stopReason !== undefined && message.stopReason !== "toolUse";
+    const interrupted = stopped(message);
     for (const [position, block] of blocksOf(message).entries()) {
       if (block.type === "toolCall") {
         const id = typeof block.id === "string" ? block.id : "";
@@ -150,32 +167,49 @@ export function activityRows(
           block,
           results.get(id),
           live.get(id),
-          !stopped && queued.has(id),
+          !interrupted && queued.has(id),
         );
         const routine =
-          !stopped &&
+          !interrupted &&
           categories.has(call.name) &&
           !call.images.length &&
           (call.state === "done" || call.state === "running" || call.state === "queued");
-        if (routine && group) group.push(call);
-        else {
-          const calls = [call];
-          parts.push({ type: "calls", calls });
-          group = routine ? calls : undefined;
+        if (routine && group) {
+          for (const { item } of pending) group.push(item);
+          pending.length = 0;
+          group.push(call);
+        } else {
+          endGroup();
+          const items = [call];
+          parts.push({ type: "activity", items });
+          if (routine) group = items;
         }
         continue;
       }
       if (block.type === "text" || block.type === "thinking") {
         const text = block[block.type];
         if (typeof text !== "string" || !text.trim()) continue;
-        parts.push({ type: block.type, text });
-      } else if (isImageRef(block)) parts.push({ type: "image", image: block });
-      group = undefined;
+        if (block.type === "thinking") {
+          pending.push({
+            parts,
+            item: { type: "thinking", key: `thinking:${index}:${position}`, text },
+          });
+          continue;
+        }
+        endGroup();
+        parts.push({ type: "text", text });
+      } else {
+        endGroup();
+        if (isImageRef(block)) parts.push({ type: "image", image: block });
+      }
     }
-    if (endsReply || stopped) group = undefined;
-    if (parts.length || endsReply || stopped) rows.push({ message, parts, key });
+    if (endsReply(message)) endGroup();
+    rows.push({ message, parts, key });
   }
-  return rows;
+  endGroup();
+  return rows.filter(
+    ({ message, parts }) => message.role !== "assistant" || parts.length || endsReply(message),
+  );
 }
 
 export function breakdown(calls: Call[]): string[] {
