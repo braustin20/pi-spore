@@ -53,7 +53,8 @@ function attentionMarker(name: string, details: Block | undefined) {
 function resultState(name: string, result: ChatMessage) {
   if (result.isError) return "error";
   const details = result.details as Block | undefined;
-  if (name === "start_helper") return details?.runId ? "launched" : "unknown";
+  if (name === "start_helper" || name === "start_pipeline" || name === "cut_run")
+    return details?.runId ? "launched" : "unknown";
   if (name !== "check" && name !== "run_action" && name !== "stop_action") return "done";
   const status = details?.status;
   switch (status) {
