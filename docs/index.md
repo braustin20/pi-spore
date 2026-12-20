@@ -121,8 +121,8 @@ section, update this map in the same change.
   approval on Home. Accepted.
 - [0110](decisions/0110-closing-chats.md): Closing a chat. Accepted.
 - [0120](decisions/0120-orchestrator-chat-and-card-models.md): The workspace chat is an orchestrator; cards choose
-  its model; workers are subagents on `spore/auto`. Accepted; superseded in part by 0141, 0162, and 0175; extended
-  by 0189.
+  its model; workers are subagents on `spore/auto`. Accepted; superseded in part by 0141, 0162, and 0175; investigation
+  guidance superseded by [0216](decisions/0216-direct-investigation-by-default.md); extended by 0189.
 - [0121](decisions/0121-retention.md): Delete the data of finished work after a retention time. Accepted.
 - [0130](decisions/0130-merge-on-the-users-word.md): An agent merges a PR only on the user's word. Accepted.
 - [0140](decisions/0140-pipeline-stage-agents.md): Pipeline stages run on stage agents; Jev answers inside the
@@ -216,7 +216,8 @@ section, update this map in the same change.
 - [0193](decisions/0193-project-wiki-skill-and-docs-rule.md): pi-spore ships a project-wiki skill and a docs rule
   to every agent. Accepted; changed by 0211.
 - [0194](decisions/0194-read-only-helpers-for-planner-and-coordinator.md): The planner and the coordinator start
-  read-only helpers with `start_helper`. Accepted. Renumbered from 0176.
+  read-only helpers with `start_helper`. Accepted; investigation guidance superseded by
+  [0216](decisions/0216-direct-investigation-by-default.md). Renumbered from 0176.
 - [0195](decisions/0195-uncommitted-work-never-passes.md): Uncommitted work never passes a pipeline, and an empty
   lane is not merged. Accepted. Renumbered from 0186.
 - [0196](decisions/0196-phone-web-push.md): Phone notifications through Web Push and a service worker. Accepted.
@@ -260,6 +261,9 @@ section, update this map in the same change.
   reason, so out-of-scope findings cost no extra run. Accepted; changes 0209 and narrows 0207.
 - [0215](decisions/0215-role-thinking-in-pi-settings.md): Settings can change a role's thinking level in Pi's
   file. Accepted; amends 0181.
+- [0216](decisions/0216-direct-investigation-by-default.md): Planners, orchestrators, and coordinators investigate
+  directly by default; helpers are reserved for exceptional investigations. Accepted; changes 0120 and 0194 investigation
+  guidance only.
 
 ## Hermes operator docs
 

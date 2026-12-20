@@ -224,11 +224,14 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     The orchestrator, planner, and coordinator rules share one interview block (`interviewRules` in `rules.ts`).
     The chat interviews the user in rounds before it writes the plan, the cards, or the spec. One round is one
     `request_human_input` call whose steps are the frontier: every open decision that does not depend on another
-    open one, each with a recommendation. Facts go to a scout or researcher, and routine choices are the chat's.
-    More than about 4 rounds means the work is split first. The last step is a confirm, "Is this the shared
-    understanding?", that lists the assumptions the user did not state; they go in an "Assumptions" part of what
-    the chat writes. A look-and-feel question becomes a mockup or screenshot spike. Each answer is recorded where it
-    is used, as "User decision, <date>: ...".
+    open one, each with a recommendation. The chat investigates facts directly with its available tools, including
+    during the interview: read files, trace calls, and consult external docs. It asks the user for decisions, not
+    discoverable facts. Only an exceptionally large investigation, such as a repo-wide audit or comparison across many
+    sources, may use a scout or researcher with a distinct question; use its findings rather than duplicating work.
+    More than about 4 rounds means the work is split first.
+    The last step is a confirm, "Is this the shared understanding?", that lists the assumptions the user did not state;
+    they go in an "Assumptions" part of what the chat writes. A look-and-feel question becomes a mockup or screenshot
+    spike. Each answer is recorded where it is used, as "User decision, <date>: ...".
     Every role's rules end with one docs paragraph (`DOCS_RULES`, ADR 0193): start with `docs/index.md` when the
     project has one, update it in the same change as the docs, and use the project-wiki skill for the format, the
     setup, and the lint. It also holds the three ADR tests (ADR 0211): a new ADR only for a decision that is hard to
@@ -278,7 +281,9 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     `read,grep,find,ls,web_search,fetch_content,get_search_content,source_check`. It is disposed at
     `session_shutdown`. So the helpers and their children cannot write or run commands. spore-bridge pins
     `pi-subagents` at `0.86.0`; an upgrade reruns the spike's two refusal checks
-    ([spike](spikes/readonly-helpers.md)). Their rules say to start helpers before deep reading and not to poll.
+    ([spike](spikes/readonly-helpers.md)). Their rules say to investigate directly by default and use `start_helper`
+    only for an exceptionally large investigation. Helpers remain read-only, run in the background, deliver results as
+    messages, and are not polled.
 - A process is started when an agent has work and stopped when it is idle for a while or its workspace is parked.
   Restarting it with `--session` restores the conversation.
 - Spike Q1 ([notes](spikes/q1-rpc-agents.md)) confirmed the full setup loads in RPC mode. Rules from it:
