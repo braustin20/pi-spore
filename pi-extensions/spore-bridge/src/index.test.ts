@@ -585,6 +585,8 @@ describe("spore-bridge", () => {
     expect(rules).toContain("before the first run");
     expect(rules).toContain("One pipeline run per workspace at a time");
     expect(rules).toContain("After three runs without success");
+    expect(rules).toContain("exceptionally large investigation");
+    expect(rules).not.toContain("before you read code deeply");
     expect(rules).toContain("Never stop the pi-spore server");
     expect(rules).toContain("`async: true`, never `async: false`");
     expect(rules).toContain("request_human_input");
@@ -599,6 +601,12 @@ describe("spore-bridge", () => {
       () => RULES,
       "Pick a pipeline for each slice.",
       ["unless the plan names another", "Prove each new test can fail", "in one batch"],
+    ],
+    [
+      "planner rules",
+      () => PLANNER_RULES,
+      "Investigate directly by default",
+      ["start agents", "in one batch"],
     ],
     [
       "coordinator rules",
@@ -655,58 +663,6 @@ describe("spore-bridge", () => {
     for (const old of gone) expect(written).not.toContain(old);
   });
 
-  const OBSOLETE_INVESTIGATION_RULES = [
-    "Stop there",
-    "before you read code deeply",
-    "before you read deeply",
-    "Start helpers with start_helper before you read deeply",
-    "Start another helper pass",
-    "Look up facts with a scout or researcher",
-  ];
-  const INVESTIGATION_RULE_CASES: [string, Record<string, string>, string, string[]][] = [
-    ["orchestrator", {}, "subagent", []],
-    ["planner", { PI_SPORE_CHAT_KIND: "planner" }, "start_helper", ["then stop", "start agents"]],
-    [
-      "coordinator",
-      { PI_SPORE_RUN_ROLE: "coordinator", PI_SPORE_RUN_ID: "U1" },
-      "start_helper",
-      [],
-    ],
-  ];
-
-  it.each(INVESTIGATION_RULE_CASES)(
-    "assembles direct investigation guidance for the %s",
-    async (_name, env, tool, uniqueObsolete) => {
-      for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
-      const pi = fakePi();
-      const options = { contextFiles: [], sections: {} as Record<string, string> };
-      await pi.handlers.get("before_agent_start")?.({ systemPromptOptions: options }, {});
-      const rules = (options.sections[RULES_SECTION] ?? "").replace(/\s+/g, " ");
-
-      expect(rules).toContain("Investigate directly by default");
-      expect(rules).toContain(`use \`${tool}\``);
-      for (const old of [...OBSOLETE_INVESTIGATION_RULES, ...uniqueObsolete])
-        expect(rules).not.toContain(old);
-
-      if (tool === "start_helper") {
-        const helper = pi.tool("start_helper") as Tool & {
-          description: string;
-          promptSnippet: string;
-        };
-        const guidance = [
-          helper.description,
-          helper.promptSnippet,
-          ...(helper.promptGuidelines ?? []),
-        ].join(" ");
-        expect(guidance).toContain("Investigate directly by default");
-        expect(guidance).toContain("If you delegate");
-        expect(guidance).toContain("exceptionally large investigation");
-        expect(guidance).not.toContain("before you read deeply");
-        expect(guidance).not.toContain("Start another round");
-      }
-    },
-  );
-
   it("gives a side chat the side chat rules", async () => {
     vi.stubEnv("PI_SPORE_CHAT_KIND", "side");
     const options = { contextFiles: [], sections: {} as Record<string, string> };
@@ -726,6 +682,8 @@ describe("spore-bridge", () => {
     expect(PLANNER_RULES).toContain("kanban_list_cards");
     expect(PLANNER_RULES).toContain("kanban_read_card");
     expect(PLANNER_RULES).toContain("blockedBy");
+    expect(PLANNER_RULES).toContain("exceptionally large investigation");
+    expect(PLANNER_RULES).not.toContain("before you read deeply");
   });
 
   it("parses the planner chat kind", () => {
@@ -1132,6 +1090,8 @@ describe("spore-bridge run tools", () => {
     expect(pi.tools.has("ask_coordinator")).toBe(false);
     expect(await rulesOf(pi)).toBe(`${COORDINATOR_RULES}\n\n${DOCS_RULES}`);
     expect(COORDINATOR_RULES).toContain("never edit files or run commands");
+    expect(COORDINATOR_RULES).toContain("exceptionally large investigation");
+    expect(COORDINATOR_RULES).not.toContain("before you read deeply");
     expect(COORDINATOR_RULES).toContain("answer_lane");
     expect(COORDINATOR_RULES).toContain("open_run_pr");
     expect(COORDINATOR_RULES).toContain("refuses while the run workspace has uncommitted files");
@@ -1691,7 +1651,19 @@ describe("start_helper", () => {
 
   it("is registered in a planner chat and a run coordinator, and nowhere else", () => {
     vi.stubEnv("PI_SPORE_CHAT_KIND", "planner");
-    expect(fakePi().tools.has("start_helper")).toBe(true);
+    const pi = fakePi();
+    expect(pi.tools.has("start_helper")).toBe(true);
+    const helper = pi.tool("start_helper") as Tool & {
+      description: string;
+      promptSnippet: string;
+    };
+    const guidance = [
+      helper.description,
+      helper.promptSnippet,
+      ...(helper.promptGuidelines ?? []),
+    ].join(" ");
+    expect(guidance).toContain("If you delegate");
+    expect(guidance).toContain("exceptionally large investigation");
 
     vi.stubEnv("PI_SPORE_CHAT_KIND", undefined);
     vi.stubEnv("PI_SPORE_RUN_ROLE", "coordinator");

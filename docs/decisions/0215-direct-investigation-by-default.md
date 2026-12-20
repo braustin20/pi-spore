@@ -16,9 +16,8 @@ that these chats should investigate directly with their available tools and ask 
 
 - Planners, workspace orchestrators, and run coordinators read files, trace calls, and consult external docs directly by
   default, including while interviewing. They ask the user for decisions, not discoverable facts.
-- Only an exceptionally large investigation, such as a repo-wide audit or comparison across many sources, may optionally
-  use `scout` or `researcher`. Give each helper a distinct question and use its findings rather than duplicating work.
-  Routine delegation costs time and can duplicate work.
+- Only an exceptionally large investigation, such as a repo-wide audit or comparison across many sources, may use
+  `scout` or `researcher`. Give each helper a distinct question and use its findings rather than duplicating work.
 - The orchestrator uses `subagent`; planners and coordinators use `start_helper`. Existing async-only background
   delivery, no-poll, read-only, tool, and capability boundaries are unchanged. This supersedes only the investigation
   guidance in ADR 0120 and ADR 0194.

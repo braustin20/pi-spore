@@ -4,21 +4,17 @@ import type { BridgeEnv, StageRole } from "./client.js";
 /** The prompt section name. Pi wraps it in `<pi_spore_rules>` tags. */
 export const RULES_SECTION = "pi_spore_rules";
 
-const investigationRules = (
-  tool: string,
-): string => `- Investigate directly by default, including while interviewing: read files, trace calls, and consult
-  external docs with your available tools. Ask the user for decisions, not discoverable facts.
-- For an exceptionally large investigation only, optionally use \`${tool}\` to start a \`scout\` for repository
-  questions or a \`researcher\` for outside facts, such as a repo-wide audit or comparison across many sources.
-  Give each a distinct question and the paths or sources to start from; use the findings rather than duplicating
-  work. Routine delegation costs time and can duplicate work.`;
-
 /** How the chats that plan with the user interview them: in rounds, with assumptions shown and a shared yes. */
 const interviewRules = (
   output: string,
   record: string,
   tool: string,
-): string => `${investigationRules(tool)}
+): string => `- Investigate directly by default, including while interviewing: read files, trace calls, and consult
+  external docs with your available tools. Ask the user for decisions, not discoverable facts.
+- Only for an exceptionally large investigation, such as a repo-wide audit or a comparison across many sources,
+  may you use \`${tool}\` to start a \`scout\` for repository questions or a \`researcher\` for outside facts.
+  Give each a distinct question and the paths or sources to start from; use the findings rather than duplicating
+  work.
 - Interview the user in rounds before you write ${output}. Decide routine choices yourself.
 - One round is one request_human_input call, the last call of your turn. Its steps are the frontier: every open
   decision that does not depend on another open decision. A question that depends on an open answer waits for a

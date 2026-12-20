@@ -227,8 +227,8 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     open one, each with a recommendation. The chat investigates facts directly with its available tools, including
     during the interview: read files, trace calls, and consult external docs. It asks the user for decisions, not
     discoverable facts. Only an exceptionally large investigation, such as a repo-wide audit or comparison across many
-    sources, may optionally use a scout or researcher with a distinct question; use its findings rather than duplicating
-    work. Routine delegation costs time and can duplicate work. More than about 4 rounds means the work is split first.
+    sources, may use a scout or researcher with a distinct question; use its findings rather than duplicating work.
+    More than about 4 rounds means the work is split first.
     The last step is a confirm, "Is this the shared understanding?", that lists the assumptions the user did not state;
     they go in an "Assumptions" part of what the chat writes. A look-and-feel question becomes a mockup or screenshot
     spike. Each answer is recorded where it is used, as "User decision, <date>: ...".
