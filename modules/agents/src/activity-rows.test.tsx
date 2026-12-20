@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { type ApiClient, ApiContext } from "@pi-spore/module-api";
-import type { ChatMessage } from "@pi-spore/shared";
+import { applyPiEvent, type ChatMessage, emptyChat } from "@pi-spore/shared";
 import { act, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it } from "vitest";
@@ -121,16 +121,105 @@ it("keeps edge Thinking standalone and splits groups at prose, reply endings and
   expect(container.textContent).toMatch(/Next step.*one.*two.*orphan.*three/s);
 });
 
+it("keeps one live summary across execution gaps and breaks out errors before results", async () => {
+  let chat = emptyChat();
+  async function step(event: { type: string; [key: string]: unknown }, ...expected: string[]) {
+    chat = applyPiEvent(chat, event);
+    await show(chat.messages, chat);
+    const visible = summaries().map((node) => node.textContent);
+    expect.soft(visible, event.type).toEqual(expected);
+  }
+  const delta = (contentIndex: number, toolCall?: ReturnType<typeof call>) => ({
+    type: "message_update",
+    assistantMessageEvent: {
+      type: toolCall ? "toolcall_end" : "toolcall_start",
+      contentIndex,
+      toolCall,
+    },
+  });
+  const start = (toolCallId: string) => ({
+    type: "tool_execution_start",
+    toolCallId,
+    toolName: "read",
+  });
+  const end = (toolCallId: string, isError = false) => ({
+    type: "tool_execution_end",
+    toolCallId,
+    isError,
+  });
+  const message = { ...batch(call("a"), call("b"), call("c")), timestamp: 1 };
+  await step({ type: "agent_start" });
+  await step({ type: "message_start", message: { ...message, content: [] } });
+  await step(delta(0));
+  await step(delta(0, call("a")), "readaqueued");
+  await step(delta(1), "readaqueued");
+  await step(delta(1, call("b")), "2 actions · 2 queued");
+  await step(delta(2), "2 actions · 2 queued");
+  await step(delta(2, call("c")), "3 actions · 3 queued");
+  await step({ type: "message_end", message }, "3 actions · 3 queued");
+  await step(start("a"), "3 actions · 1 running · 2 queued");
+  await step(start("b"), "3 actions · 2 running · 1 queued");
+  await step(start("c"), "3 actions · 3 running");
+  await step(end("b"), "3 actions · 2 running · 1 finishing");
+  const failure = "readcerror";
+  await step(end("c", true), "2 actions · 1 running · 1 finishing", failure);
+  await step(end("a"), "2 actions · 2 finishing", failure);
+  expect.soft(container.querySelector('[aria-live="polite"]')?.textContent).toBe("2 finishing");
+  chat = structuredClone(chat);
+  for (const [id, before, after] of [
+    ["a", "2 finishing", "1 finishing"],
+    ["b", "1 finishing", "2 reads"],
+    ["c", "2 reads", "2 reads"],
+  ] as const) {
+    const message = { ...result(id), isError: id === "c", timestamp: 2 };
+    await step({ type: "message_start", message }, `2 actions · ${before}`, failure);
+    await step({ type: "message_end", message }, `2 actions · ${after}`, failure);
+  }
+  await step({ type: "agent_settled" }, "2 actions · 2 reads", failure);
+});
+
+it("leaves missing results separate after interruption, history replay and a new turn", async () => {
+  const message = { ...batch(call("a"), call("b")), timestamp: 1 };
+  const commit = { type: "message_end", message };
+  const waiting = ["readawaiting", "readbwaiting"];
+  const live = applyPiEvent(applyPiEvent(emptyChat(), { type: "agent_start" }), commit);
+  const running = applyPiEvent(live, {
+    type: "tool_execution_start",
+    toolCallId: "a",
+    toolName: "read",
+  });
+  const interrupted = applyPiEvent(running, { type: "tool_execution_end", toolCallId: "a" });
+  await show(interrupted.messages, interrupted);
+  expect(summaries().map((node) => node.textContent)).toEqual([
+    "2 actions · 1 queued · 1 finishing",
+  ]);
+  const settled = applyPiEvent(interrupted, { type: "agent_settled", aborted: true });
+  const replayed = applyPiEvent(emptyChat(), commit);
+  for (const chat of [
+    settled,
+    applyPiEvent(settled, { type: "agent_start" }),
+    replayed,
+    applyPiEvent(replayed, { type: "agent_start" }),
+    applyPiEvent(interrupted, { type: "turn_start" }),
+  ]) {
+    await show(chat.messages, chat);
+    expect(summaries().map((node) => node.textContent)).toEqual(waiting);
+  }
+});
+
 it("keeps open calls and Thinking through parallel streaming, settlement and a fresh snapshot", async () => {
   const first = call("first", "kanban_list_cards");
   const parallel = [call("second", "bash"), call("third", "grep"), call("fourth")];
   const start = [batch(first), result(first.id)];
   await show(start);
+  summaries()[0]?.focus();
   summaries()[0]?.click();
   const history = [...start, batch(call("a"), call("b")), result("a"), result("b")];
   await show(history, { streaming: batch(first, thought), busy: true });
   expect(container.querySelectorAll("details[open]")).toHaveLength(2);
+  expect(document.activeElement).toBe(container.querySelector("details details summary"));
   summaries()[0]?.click();
+  summaries()[1]?.focus();
   summaries()[1]?.click();
   const streaming = batch(first, thought, ...parallel);
   const running = parallel
@@ -140,6 +229,7 @@ it("keeps open calls and Thinking through parallel streaming, settlement and a f
   expect(container.querySelectorAll("details[open] details[open]")[1]?.textContent).toContain(
     thought.thinking,
   );
+  expect(document.activeElement?.textContent).toBe("Thinking");
   const [summary] = summaries();
   expect(summary?.textContent).toBe("6 actions · 1 running · 2 queued");
   const status = container.querySelector('[aria-live="polite"]');
@@ -160,6 +250,7 @@ it("keeps open calls and Thinking through parallel streaming, settlement and a f
   const settled = [...history, streaming, ...parallel.map(({ id }) => result(id))];
   await show(settled);
   await show(structuredClone(settled));
+  expect(document.activeElement?.textContent).toBe("Thinking");
   expect(container.querySelectorAll("details details")).toHaveLength(7);
   expect(container.querySelectorAll("details[open] details[open]")).toHaveLength(3);
   expect(summaries()[0]?.textContent).toBe(
@@ -250,12 +341,15 @@ it("opens a lone artifact write directly and keeps it open alongside a launch an
     /Test launched.*output notes/s,
   );
 
+  container.tabIndex = -1;
+  container.focus();
   const helper = { ...call("helper", "start_helper"), arguments: { agent: "scout" } };
   const started = { ...result("helper"), details: { runId: "run-1" } };
   await show([...start, batch(helper), started], {
     streaming: batch(call("new", "new_tool")),
     busy: true,
   });
+  expect(document.activeElement).toBe(container);
   expect(summaries()[0]?.textContent).toBe("3 actions · 1 launched · 1 queued");
   expect(container.querySelector("details[open] details[open]")?.textContent).toContain(
     "output notes",

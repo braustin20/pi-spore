@@ -972,13 +972,12 @@ export class AgentManager {
       try {
         const transcript = await readTranscript(live.record.sessionFile);
         // Live events may have arrived already; keep them after the history.
-        live.chat = this.images
-          .strip(live.record.id, transcript.messages)
-          .reduce((chat, message) => applyPiEvent(chat, { type: "message_end", message }), {
-            ...emptyChat(),
-            queue: live.chat.queue,
-            busy: live.chat.busy,
-          });
+        const history = this.images.strip(live.record.id, transcript.messages);
+        const { messages } = [...history, ...live.chat.messages].reduce(
+          (chat, message) => applyPiEvent(chat, { type: "message_end", message }),
+          emptyChat(),
+        );
+        live.chat = { ...live.chat, messages };
         if (!live.model && transcript.model) live.model = transcript.model;
         if (!live.thinkingLevel && transcript.thinkingLevel)
           live.thinkingLevel = transcript.thinkingLevel;
@@ -1404,11 +1403,8 @@ export class AgentManager {
     this.setRouterStatus(live, undefined);
     if (live.token) this.options.tokens.revoke(live.token);
     delete live.token;
-    live.chat = { ...live.chat, busy: false, running: [] };
-    if (live.chat.streaming) {
-      const { streaming: _lost, ...rest } = live.chat;
-      live.chat = rest;
-    }
+    const interrupted = live.chat.busy || live.chat.streaming || live.chat.running.length;
+    live.chat = applyPiEvent(live.chat, { type: "agent_settled", aborted: true });
     for (const dialogId of [...live.dialogs.keys()]) this.closeDialog(live, dialogId);
     if (live.stopping) this.setStatus(live, "stopped");
     else {
@@ -1417,6 +1413,7 @@ export class AgentManager {
       this.options.log.error("Agent process exited", { agent: live.record.id, code, signal });
       this.setStatus(live, "failed", error);
     }
+    if (interrupted) this.publish(live, this.snapshotEvent(live));
     live.stopping = false;
     this.releaseSlot();
   }

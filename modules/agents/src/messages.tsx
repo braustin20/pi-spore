@@ -1,7 +1,20 @@
-import { type ChatMessage, type ImageRef, isImageRef, type RunningTool } from "@pi-spore/shared";
+import {
+  type ChatMessage,
+  type ChatState,
+  type ImageRef,
+  isImageRef,
+  type RunningTool,
+} from "@pi-spore/shared";
 import { Chip, cn, Spinner } from "@pi-spore/ui";
 import { ChevronRight } from "lucide-react";
-import { type ComponentType, createContext, type ReactNode, useContext, useRef } from "react";
+import {
+  type ComponentType,
+  createContext,
+  type ReactNode,
+  useContext,
+  useLayoutEffect,
+  useRef,
+} from "react";
 import Markdown, { type Components, defaultUrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
@@ -58,6 +71,7 @@ const TOOL_TONE = {
   done: "ok",
   waiting: "neutral",
   queued: "neutral",
+  finishing: "neutral",
 } as const;
 
 /** A one-line hint of a tool call's arguments for the collapsed row, such as the path or command. */
@@ -180,10 +194,21 @@ function MarkdownText({ text }: { text: string }) {
 // Save native disclosure state when React detaches the ref so items can change parents.
 function useDisclosures() {
   const open = useRef(new Set<string>());
+  const focused = useRef<string | undefined>(undefined);
+  useLayoutEffect(() => {
+    focused.current = undefined;
+  });
   return (keys: string[], parent?: string) => (node: HTMLDetailsElement | null) => {
     if (!node) return;
     if (!node.open && keys.some((key) => open.current.has(key))) node.open = true;
+    const key = focused.current;
+    if (key && (keys.includes(key) || parent === key) && document.activeElement === document.body) {
+      const group = node.parentElement?.closest("details");
+      if (group) group.open = true;
+      node.querySelector("summary")?.focus({ preventScroll: true });
+    }
     return () => {
+      if (node.firstElementChild === document.activeElement) focused.current = keys[0];
       // An open standalone item stays visible when it gains a parent disclosure.
       for (const key of parent ? [...keys, parent] : keys) {
         if (node.open) open.current.add(key);
@@ -218,9 +243,11 @@ function Activity({
   const launched = calls.filter((call) => call.state === "launched").length;
   const running = calls.filter((call) => call.state === "running").length;
   const queued = calls.filter((call) => call.state === "queued").length;
+  const finishing = calls.filter((call) => call.state === "finishing").length;
   const runningText = running ? `${running} running` : "";
   const queuedText = queued ? `${queued} queued` : "";
-  const progress = [runningText, queuedText].filter(Boolean).join(", ");
+  const finishingText = finishing ? `${finishing} finishing` : "";
+  const progress = [runningText, queuedText, finishingText].filter(Boolean).join(", ");
   const labels = !progress && breakdown(calls).join(" · ");
   return (
     <>
@@ -244,6 +271,7 @@ function Activity({
               </span>
             )}
             {queuedText && <span> · {queuedText}</span>}
+            {finishingText && <span> · {finishingText}</span>}
             {labels && <span className="max-md:hidden"> · {labels}</span>}
           </span>
         </summary>
@@ -362,6 +390,7 @@ export function MessageList({
   messages,
   streaming,
   running,
+  pending = [],
   busy = false,
   footer,
 }: {
@@ -371,12 +400,13 @@ export function MessageList({
   messages: readonly ChatMessage[];
   streaming?: ChatMessage;
   running: readonly RunningTool[];
+  pending?: ChatState["pending"];
   busy?: boolean;
   /** What to show under a reply that ends a run. */
   footer?: (message: ChatMessage) => ReactNode;
 }) {
   const remember = useDisclosures();
-  const rows = activityRows(messages, streaming, running, busy);
+  const rows = activityRows(messages, streaming, running, busy, pending);
 
   return (
     <ChatImages agentId={agentId}>
