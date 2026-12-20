@@ -66,7 +66,7 @@ function describeCall(
   tool: RunningTool | undefined,
   queued: boolean,
 ): Call {
-  const name = String(block.name ?? tool?.toolName ?? "tool");
+  const name = String(block.name ?? "tool");
   const partial = tool?.partial;
   const output = result
     ? result.content
@@ -79,7 +79,7 @@ function describeCall(
     args:
       block.arguments && Object.keys(block.arguments).length
         ? block.arguments
-        : block.argsText || tool?.args || block.arguments,
+        : block.argsText || block.arguments,
     output,
     images: Array.isArray(output) ? output.filter(isImageRef) : [],
     state: result ? resultState(name, result) : tool ? "running" : queued ? "queued" : "waiting",
@@ -96,7 +96,7 @@ export function activityRows(
   running: readonly RunningTool[],
   busy: boolean,
 ): ActivityRow[] {
-  const transcript = streaming ? [...messages, streaming] : [...messages];
+  const transcript = streaming ? [...messages, streaming] : messages;
   const results = new Map<string, ChatMessage>();
   const callIds = new Set<string>();
   const queued = new Set<string>();
@@ -116,13 +116,8 @@ export function activityRows(
   const live = new Map(
     running.filter((tool) => tool.toolCallId).map((tool) => [tool.toolCallId, tool]),
   );
-  const extra = [...live.keys()].filter((id) => !callIds.has(id) && !results.has(id));
-  if (extra.length)
-    transcript.push({
-      role: "assistant",
-      stopReason: "toolUse",
-      content: extra.map((id) => ({ type: "toolCall", id })),
-    });
+  // Busy alone can describe a new turn after an interrupted batch.
+  if (!streaming && !running.some((tool) => queued.has(tool.toolCallId))) queued.clear();
 
   const seen = new Set<string>();
   const rows: ActivityRow[] = [];

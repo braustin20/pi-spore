@@ -101,7 +101,9 @@ it("keeps open calls through parallel streaming, partial output, settlement and 
   expect(container.querySelectorAll("details[open]")).toHaveLength(2);
   const [summary] = summaries();
   expect(summary?.textContent).toBe("4 actions · 2 running · 1 queued");
-  expect(summary?.querySelector('[aria-live="polite"]')).toBeTruthy();
+  const status = container.querySelector('[aria-live="polite"]');
+  expect(status?.closest("details")).toBeNull();
+  expect(status?.textContent).toBe("2 running, 1 queued");
   container.querySelectorAll<HTMLElement>("details details summary")[1]?.click();
   await show(history, {
     streaming,
@@ -121,6 +123,8 @@ it("keeps open calls through parallel streaming, partial output, settlement and 
   expect(container.querySelectorAll("details[open] details[open]")).toHaveLength(2);
   expect(summaries()[0]?.textContent).toBe("4 actions · 2 reads · 1 command · 1 search");
   expect(container.textContent).not.toContain("in progress");
+  await show([...settled, batch(call("interrupted"))], { busy: true });
+  expect(container.textContent).not.toContain("queued");
 });
 
 it("leaves action failures, launches, questions and image output outside routine work", async () => {

@@ -197,38 +197,43 @@ function Activity({
   if (!grouped) return items;
   const running = calls.filter((call) => call.state === "running").length;
   const queued = calls.filter((call) => call.state === "queued").length;
-  const live = running + queued > 0;
+  const runningText = running ? `${running} running` : "";
+  const queuedText = queued ? `${queued} queued` : "";
+  const progress = [runningText, queuedText].filter(Boolean).join(", ");
   return (
-    <details
-      ref={remember(calls.map((call) => `group:${call.key}`))}
-      className="group/activity text-sm"
-    >
-      <summary className="flex min-h-9 cursor-pointer list-none items-center gap-2 text-muted max-md:min-h-11 max-md:text-[13px] [&::-webkit-details-marker]:hidden">
-        <ChevronRight
-          aria-hidden="true"
-          className="size-3.5 shrink-0 text-accent-strong transition-transform group-open/activity:rotate-90"
-        />
-        <span
-          className="flex flex-wrap items-center gap-x-2 gap-y-1 max-md:gap-x-1.5"
-          aria-live={live ? "polite" : undefined}
-          aria-atomic="true"
-        >
-          <span className={cn("font-medium", live ? "text-accent-strong" : "text-fg")}>
-            {calls.length} actions
-          </span>
-          {running > 0 && (
-            <span className="inline-flex items-center gap-2 text-run">
-              <span className="text-muted"> · </span>
-              <Spinner className="border-run border-t-transparent" />
-              {running} running
+    <>
+      <details
+        ref={remember(calls.map((call) => `group:${call.key}`))}
+        className="group/activity text-sm"
+      >
+        <summary className="flex min-h-9 cursor-pointer list-none items-center gap-2 text-muted max-md:min-h-11 max-md:text-[13px] [&::-webkit-details-marker]:hidden">
+          <ChevronRight
+            aria-hidden="true"
+            className="size-3.5 shrink-0 text-accent-strong transition-transform group-open/activity:rotate-90"
+          />
+          <span className="flex flex-wrap items-center gap-x-2 gap-y-1 max-md:gap-x-1.5">
+            <span className={cn("font-medium", progress ? "text-accent-strong" : "text-fg")}>
+              {calls.length} actions
             </span>
-          )}
-          {queued > 0 && <span> · {queued} queued</span>}
-          {!live && breakdown(calls).map((label) => <span key={label}> · {label}</span>)}
+            {runningText && (
+              <span className="inline-flex items-center gap-2 text-run">
+                <span className="text-muted"> · </span>
+                <Spinner className="border-run border-t-transparent" />
+                {runningText}
+              </span>
+            )}
+            {queuedText && <span> · {queuedText}</span>}
+            {!progress && breakdown(calls).map((label) => <span key={label}> · {label}</span>)}
+          </span>
+        </summary>
+        <div className="ml-1.5 flex flex-col gap-2 border-l-2 border-line pl-3">{items}</div>
+      </details>
+      {progress && (
+        <span role="status" aria-live="polite" className="sr-only">
+          {progress}
         </span>
-      </summary>
-      <div className="ml-1.5 flex flex-col gap-2 border-l-2 border-line pl-3">{items}</div>
-    </details>
+      )}
+    </>
   );
 }
 
