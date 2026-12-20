@@ -90,7 +90,7 @@ function Fold({
   ref?: React.RefCallback<HTMLDetailsElement>;
 }) {
   return (
-    <details ref={ref} className="group mx-auto w-full max-w-(--prose) text-sm">
+    <details ref={ref} className="group text-sm">
       <summary className="flex cursor-pointer list-none items-center gap-1.5 text-muted hover:text-fg max-md:min-h-11 [&::-webkit-details-marker]:hidden">
         <ChevronRight
           aria-hidden="true"
@@ -165,7 +165,7 @@ const urlTransform = (url: string) => keepFileUrls(url, defaultUrlTransform);
 function MarkdownText({ text }: { text: string }) {
   // react-markdown builds React elements and skips raw HTML, so agent output cannot inject markup.
   return (
-    <div className="md *:mx-auto [&>:not(pre,table,:has(img))]:max-w-(--prose) [&_span.truncate]:max-w-full">
+    <div className="md [&_span.truncate]:max-w-full">
       <Markdown
         remarkPlugins={[remarkGfm]}
         components={MARKDOWN_COMPONENTS}
@@ -226,7 +226,7 @@ function Activity({
     <>
       <details
         ref={remember(items.map((item) => `group:${item.key}`))}
-        className="group/activity mx-auto w-full max-w-(--prose) text-sm"
+        className="group/activity text-sm"
       >
         <summary className="flex min-h-9 cursor-pointer list-none items-center gap-2 text-muted max-md:min-h-11 max-md:text-[13px] [&::-webkit-details-marker]:hidden">
           <ChevronRight
@@ -269,8 +269,8 @@ function ToolCall({ call, ref }: { call: Call; ref: React.RefCallback<HTMLDetail
       <details
         ref={ref}
         className={cn(
-          "group mx-auto w-full max-w-(--prose) text-sm",
-          routine ? "max-md:text-[13px]" : "rounded-lg border border-line bg-panel open:max-w-none",
+          "group text-sm",
+          routine ? "max-md:text-[13px]" : "rounded-lg border border-line bg-panel",
         )}
       >
         <summary
@@ -331,7 +331,7 @@ function AssistantMessage({
       className={cn(
         "flex flex-col gap-2 text-[15px] leading-6",
         streaming &&
-          "relative isolate before:absolute before:inset-0 before:-z-10 before:mx-auto before:max-w-(--prose) before:-translate-x-2 before:border-l-2 before:border-accent [&_table]:bg-bg",
+          "relative isolate before:absolute before:inset-0 before:-z-10 before:-translate-x-1 before:border-l-2 before:border-accent [&_table]:bg-bg",
       )}
     >
       {parts.map((part, index) => {
@@ -346,14 +346,12 @@ function AssistantMessage({
         }
       })}
       {message.stopReason === "error" && (
-        <p className="mx-auto my-0 w-full max-w-(--prose) text-sm text-fail">
+        <p className="my-0 text-sm text-fail">
           {String(message.errorMessage ?? "The model returned an error")}
         </p>
       )}
-      {message.stopReason === "aborted" && (
-        <p className="mx-auto my-0 w-full max-w-(--prose) text-sm text-muted">Stopped.</p>
-      )}
-      {footer && <div className="mx-auto w-full max-w-(--prose)">{footer}</div>}
+      {message.stopReason === "aborted" && <p className="my-0 text-sm text-muted">Stopped.</p>}
+      {footer}
     </div>
   );
 }
@@ -390,7 +388,7 @@ export function MessageList({
               case "user": {
                 const text = plainText(message.content);
                 return (
-                  <div key={key} className="mx-auto flex w-full max-w-(--prose) justify-end">
+                  <div key={key} className="flex justify-end">
                     <div className="flex max-w-[85%] min-w-0 flex-col gap-2 rounded-xl border border-line bg-raised px-3.5 py-2 text-[15px] leading-6 max-md:max-w-[92%]">
                       {text.trim() !== "" && <MarkdownText text={text} />}
                       <ImageRow images={imagesOf(message.content)} />

@@ -114,13 +114,15 @@ What exists now:
   age, branch, and a status line from the agent ("Working", "Idle", "Agent failed", "Parked").
   Filtered to one project on `#/workspaces/in/<project>`. The list can be hidden to a thin strip.
 - **Middle:** the chat. The header shows the workspace name, status, branch when the pane is wide enough, context
-  meter, and a Chat actions menu (Compact, Rename, Stop agent). The scrollable tabs below link to the active
+  meter, and a Chat actions menu (Compact, Rename, Stop agent, Chat width). The scrollable tabs below link to the active
   orchestrator chat, side chats, pipeline stages and older chats. The selected tab uses the accent. Each tab has
   a close button. The + menu starts a new chat or a side chat with or without context. A side chat says it is
   read-only at the top. Older chats have a Make active button instead of a composer.
-- **Conversation:** prose and the composer share a centered column up to 800 px wide. Messages use 15 px text,
-  24 px line height and 20 px between turns. User bubbles sit at the right of the column. Code blocks, tables,
-  images and inline approvals can use the pane width. Wide code and tables scroll within the message.
+- **Conversation:** the transcript and composer share one centered column. Chat actions → Chat width offers
+  Full width (pane minus gutters), Wide (1500 px, the default), Comfortable (1100 px) and Compact (800 px).
+  Each shrinks to fit the pane. A check marks the current choice. Messages use 15 px text, 24 px line height
+  and 20 px between turns. User bubbles sit at the right edge. Images fit the column. Wide code and tables
+  scroll within the message.
 - **Phone:** the workspace name sits between the drawer button and scrollable pane tabs. The row below keeps
   the chat picker, status, context percentage when known and Chat actions in view while typing. Chat actions
   also holds the new and close commands.

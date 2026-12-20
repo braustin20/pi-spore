@@ -128,11 +128,12 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     for this menu and for the phone row's "Chat actions" menu.
   - Chat header: the workspace name and status come before the branch. Container queries on the chat pane show
     the branch and the full context meter as space permits. Desktop and phone share the Chat actions menu:
-    Compact, Rename and Stop agent. Stop agent ends the process but keeps the chat. Abort in the composer
-    interrupts the current turn.
-  - The chat view is keyed by chat id. Live snapshots update the same composer and chat panels. The composer,
-    user bubbles and prose share a centered 800 px maximum. The limit applies to individual Markdown blocks,
-    not the whole message, so code, tables, images and inline approvals can use the pane width.
+    Compact, Rename, Stop agent and Chat width. Stop agent ends the process but keeps the chat. Abort in the
+    composer interrupts the current turn.
+  - The chat view is keyed by chat id. Live snapshots and width changes keep the same composer, chat panels
+    and scroll box. The scroll box's content and the composer or older-chat banner share one centered width,
+    Wide (1500 px) by default. Planner and workspace chats share the choice in `localStorage` under
+    `pi-spore.chat-width`, independent of panel sizes.
 - **Stage agents** (R6, [ADR 0140](decisions/0140-pipeline-stage-agents.md)). A pipeline runs each stage on its own
   agent: kind `stage`, with a role (`worker`, `reviewer`, or `adversarial-reviewer`), a title (`implement`,
   `Review 1`, ...; `<slice name> - implement` when the run has a name), and a fixed model. They show as chat tabs

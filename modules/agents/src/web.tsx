@@ -17,6 +17,7 @@ import {
   EmptyState,
   Menu,
   MenuItem,
+  MenuLabel,
   ModelPicker,
   Notice,
   Select,
@@ -25,7 +26,7 @@ import {
   useFollowBottom,
   usePhone,
 } from "@pi-spore/ui";
-import { Ellipsis, MessageSquare } from "lucide-react";
+import { Check, Ellipsis, MessageSquare } from "lucide-react";
 import {
   type ComponentType,
   useCallback,
@@ -36,6 +37,7 @@ import {
   useState,
 } from "react";
 import Type from "typebox";
+import { CHAT_WIDTHS, useChatWidth } from "./chat-width.js";
 import { ChatBar, type ChatBarProps, rowChats, TitleForm } from "./chats.js";
 import { Composer, DialogCard } from "./composer.js";
 import { Helpers } from "./helpers.js";
@@ -276,6 +278,12 @@ function ChatView({
   const [models, setModels] = useState<ModelList | undefined>();
   const [error, setError] = useState<string | undefined>();
   const follow = useFollowBottom();
+  const { width, chooseWidth } = useChatWidth();
+  // Measure against the chat pane, not the narrower viewport of a non-overlay scrollbar.
+  const column =
+    "mx-auto w-[calc(100cqw-2rem)] [overflow-wrap:anywhere] max-md:w-[calc(100cqw-1.5rem)]";
+  const footerClass = `${column} shrink-0 pb-4`;
+  const columnStyle = { maxWidth: width.limit };
   const changed = useRef(onChatChanged);
   changed.current = onChatChanged;
   const footer = useReplyFooter(agentId);
@@ -402,7 +410,7 @@ function ChatView({
   );
 
   return (
-    <section aria-label="Chat" className="@container flex h-full min-h-0 flex-col [--prose:800px]">
+    <section aria-label="Chat" className="@container flex h-full min-h-0 flex-col">
       <header className="flex min-h-11 shrink-0 items-center gap-2 border-b border-line px-4 max-md:gap-1 max-md:px-0">
         {renaming ? (
           <TitleForm
@@ -461,6 +469,19 @@ function ChatView({
                 Stop agent
               </MenuItem>
               {phone && <PhoneChatItems {...bar} />}
+              <MenuLabel>Chat width</MenuLabel>
+              {CHAT_WIDTHS.map((choice) => (
+                <MenuItem key={choice.id} onSelect={() => chooseWidth(choice)}>
+                  {choice.label}
+                  {choice.limit && <span className="text-xs text-muted">{choice.limit} px</span>}
+                  {choice === width && (
+                    <>
+                      <Check aria-hidden="true" className="ml-auto size-4 text-accent-strong" />
+                      <span className="sr-only">current</span>
+                    </>
+                  )}
+                </MenuItem>
+              ))}
             </Menu>
           </>
         )}
@@ -480,9 +501,9 @@ function ChatView({
           details.open = !details.open;
           follow.onScroll();
         }}
-        className="min-h-0 flex-1 overflow-y-auto"
+        className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable_both-edges] [scrollbar-width:thin]"
       >
-        <div className="flex flex-col gap-3 px-4 py-5 [overflow-wrap:anywhere] max-md:px-3">
+        <div className={`${column} flex flex-col gap-3 py-5`} style={columnStyle}>
           {agent?.kind === "side" && (
             <Notice>
               Side chat. It can read and search files but cannot change them, run commands, or start
@@ -549,7 +570,7 @@ function ChatView({
             {...(footer ? { footer } : {})}
           />
           {(chat.queue.steering.length > 0 || chat.queue.followUp.length > 0) && (
-            <div className="mx-auto flex w-full max-w-(--prose) flex-col gap-1 text-sm text-muted">
+            <div className="flex flex-col gap-1 text-sm text-muted">
               {chat.queue.steering.map((queued) => (
                 <p key={`s-${queued}`} className="m-0">
                   Queued (steer): {queued}
@@ -582,7 +603,7 @@ function ChatView({
       </div>
 
       {older && (
-        <div className="shrink-0 px-4 pb-4 xl:px-6">
+        <div className={footerClass} style={columnStyle}>
           <Notice tone="warn">
             <div className="flex items-center gap-2">
               <Button
@@ -601,7 +622,7 @@ function ChatView({
         </div>
       )}
       {!older && (
-        <div className="mx-auto w-[calc(100%-2rem)] max-w-(--prose) shrink-0 pb-4 [overflow-wrap:anywhere] max-md:w-[calc(100%-1.5rem)]">
+        <div className={footerClass} style={columnStyle}>
           {agent && <WorkingIndicator label={activity(state)} since={agent.statusSince} />}
           <Composer
             chatId={agentId}
