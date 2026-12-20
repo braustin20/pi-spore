@@ -73,14 +73,17 @@ const button = (root: HTMLElement, name: string) =>
 
 async function mount(element: React.ReactElement, api: Partial<ApiClient> = {}) {
   container = document.body.appendChild(document.createElement("div"));
-  await act(async () => {
-    createRoot(container as HTMLElement).render(
-      <ApiContext value={api as ApiClient}>
-        <TooltipProvider>{element}</TooltipProvider>
-      </ApiContext>,
-    );
-  });
-  return container;
+  const root = createRoot(container);
+  const render = (view: React.ReactElement) =>
+    act(async () => {
+      root.render(
+        <ApiContext value={api as ApiClient}>
+          <TooltipProvider>{view}</TooltipProvider>
+        </ApiContext>,
+      );
+    });
+  await render(element);
+  return { root: container, render };
 }
 
 describe("the workspace-pr approval view", () => {
@@ -93,15 +96,16 @@ describe("the workspace-pr approval view", () => {
     const View = approvalView.view;
     const approve = vi.fn();
     const decline = vi.fn();
-    const root = await mount(
+    const view = () => (
       <View
         approval={{ subject: { ...subject, body } }}
         busy={busy}
         approve={approve}
         decline={decline}
-      />,
+      />
     );
-    return { root, approve, decline };
+    const { root, render } = await mount(view());
+    return { root, approve, decline, refresh: () => render(view()) };
   }
 
   it("Open PR approves without mergeWhenReady", async () => {
@@ -123,8 +127,8 @@ describe("the workspace-pr approval view", () => {
     expect(approve).toHaveBeenCalledWith({ ...subject, title: "New title", mergeWhenReady: true });
   });
 
-  it("shows the description as Markdown and approves the body edited in Edit", async () => {
-    const { root, approve } = await renderApproval(false, "## Summary\n\n- one");
+  it("keeps description edits across a refresh and approves the previewed body", async () => {
+    const { root, approve, refresh } = await renderApproval(false, "## Summary\n\n- one");
     expect(root.querySelector("h2")?.textContent).toBe("Summary");
     expect(root.querySelector("textarea")).toBeNull();
     await act(async () => button(root, "Edit")?.click());
@@ -134,6 +138,8 @@ describe("the workspace-pr approval view", () => {
       setter?.call(textarea, "## Changed");
       textarea.dispatchEvent(new Event("input", { bubbles: true }));
     });
+    await refresh();
+    expect(root.querySelector("textarea")).toBe(textarea);
     await act(async () => button(root, "Preview")?.click());
     expect(root.querySelector("h2")?.textContent).toBe("Changed");
     await act(async () => button(root, "Open PR")?.click());
@@ -158,7 +164,7 @@ describe("the PR tab merge-when-ready line", () => {
   async function renderTab(shown: PrStatus) {
     const { Tab } = setup();
     const send = vi.fn(async () => status(false));
-    const root = await mount(<Tab workspace={workspace} />, {
+    const { root } = await mount(<Tab workspace={workspace} />, {
       get: async () => shown,
       send,
       subscribe: () => () => {},

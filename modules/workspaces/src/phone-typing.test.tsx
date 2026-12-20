@@ -43,7 +43,7 @@ afterEach(() => {
 });
 
 describe("the phone pane row", () => {
-  it("hides while a text field has focus", async () => {
+  it("puts the workspace name in the pane row that hides while typing", async () => {
     vi.stubGlobal("matchMedia", (query: string) => ({
       matches: query === PHONE_QUERY,
       addEventListener() {},
@@ -71,5 +71,6 @@ describe("the phone pane row", () => {
     });
     const button = container.querySelector('button[aria-label="Workspaces"]');
     expect(button?.parentElement?.hasAttribute("data-hide-while-typing")).toBe(true);
+    expect(button?.parentElement?.querySelector("h1")?.textContent).toBe(workspace.name);
   });
 });

@@ -3,6 +3,7 @@ import { TooltipProvider } from "@pi-spore/ui";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { FAKE_PNG } from "../test-fixtures/png.mjs";
 import { Composer } from "./composer.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -120,5 +121,35 @@ describe("the composer's send button", () => {
     expect(button("Send")).toBeDefined();
     expect(button("Choose when the message goes in")).toBeUndefined();
     expect(container?.querySelector('[aria-label="When a message sent now goes in"]')).toBeNull();
+  });
+});
+
+describe("the composer's images", () => {
+  it("previews accepted image data and sends the original bytes and type", async () => {
+    const onSend = await render(false);
+    const input = container?.querySelector<HTMLInputElement>('input[type="file"]');
+    if (!input) throw new Error("no image input");
+    const name = 'odd "preview" name.png';
+    const bytes = Uint8Array.from(atob(FAKE_PNG), (character) => character.charCodeAt(0));
+    const file = new File([bytes], name, { type: "image/png" });
+    Object.defineProperty(input, "files", { configurable: true, value: [file] });
+
+    await act(async () => {
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await vi.waitFor(() => expect(container?.querySelector("img")).not.toBeNull());
+
+    const preview = container?.querySelector<HTMLImageElement>("img");
+    const expectedUrl = `data:image/png;base64,${FAKE_PNG}`;
+    expect(preview?.getAttribute("src")).toBe(expectedUrl);
+    expect(preview?.alt).toBe(name);
+    expect(preview?.title).toBe(name);
+    expect(button(`Remove image ${name}`)).toBeDefined();
+
+    await type("Look");
+    await click(button("Send"));
+    expect(onSend).toHaveBeenCalledWith("Look", "steer", [
+      { mimeType: "image/png", data: FAKE_PNG },
+    ]);
   });
 });

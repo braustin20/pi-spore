@@ -7,7 +7,6 @@ import {
   History,
   MessageSquare,
   MessageSquarePlus,
-  Pencil,
   Plus,
   Workflow,
   X,
@@ -73,14 +72,17 @@ export function TitleForm({
     void onRename(title).then(onDone);
   };
   return (
-    <form onSubmit={save} className="flex items-center gap-1.5 max-md:w-full">
+    <form onSubmit={save} className="flex w-full items-center gap-1.5 max-md:px-3">
+      <span aria-hidden="true" className="hidden shrink-0 text-xs text-muted md:@xs:inline">
+        Chat title
+      </span>
       <Input
         value={editing}
         onChange={(event) => setEditing(event.target.value)}
         onKeyDown={(event) => event.key === "Escape" && onDone()}
         aria-label="Chat title"
         maxLength={120}
-        className="w-56 max-md:min-w-0 max-md:flex-1"
+        className="min-w-0 max-w-80 flex-1"
         autoFocus
       />
       <Button size="sm" type="submit" disabled={!editing.trim()}>
@@ -90,26 +92,6 @@ export function TitleForm({
         Cancel
       </Button>
     </form>
-  );
-}
-
-/** The chat's title, with a pencil that turns it into a text field. */
-function Title({ chat, onRename }: { chat: Agent; onRename: (title: string) => Promise<void> }) {
-  const [editing, setEditing] = useState(false);
-  if (editing) {
-    return <TitleForm chat={chat} onRename={onRename} onDone={() => setEditing(false)} />;
-  }
-  return (
-    <Tooltip label="Rename this chat" side="bottom">
-      <Button
-        variant="ghost"
-        size="icon-sm"
-        aria-label="Rename this chat"
-        onClick={() => setEditing(true)}
-      >
-        <Pencil />
-      </Button>
-    </Tooltip>
   );
 }
 
@@ -178,7 +160,6 @@ export function ChatBar({
   canStart,
   planner,
   onNew,
-  onRename,
   onClose,
 }: ChatBarProps) {
   // A link (from the Pipeline panel, say) can select a tab that is off screen.
@@ -188,10 +169,9 @@ export function ChatBar({
     currentTab.current?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   }, [selected.id]);
   const plusLabel = planner ? "New chat" : "New chat or side chat";
-  // On a phone the tabs take the first line and the buttons wrap onto a second one.
   return (
-    <div className="flex h-10 shrink-0 items-center gap-2 border-b border-line px-4 max-md:h-auto max-md:flex-wrap max-md:py-1">
-      <nav aria-label="Chats" className="relative min-w-0 flex-1 overflow-x-auto max-md:basis-full">
+    <div className="flex h-10 shrink-0 items-center gap-2 border-b border-line px-4">
+      <nav aria-label="Chats" className="relative min-w-0 flex-1 overflow-x-auto">
         <ul className="m-0 flex list-none items-center gap-1 p-0">
           {chats.map((chat) => {
             const kind = group(chat);
@@ -203,8 +183,7 @@ export function ChatBar({
                 key={chat.id}
                 className={cn(
                   "flex shrink-0 items-center rounded-md text-sm hover:bg-raised/60",
-                  current ? "bg-raised text-fg" : "text-muted",
-                  kind === "older" && !current && "opacity-70",
+                  current ? "bg-raised text-accent-strong" : "text-muted",
                 )}
               >
                 <a
@@ -212,7 +191,7 @@ export function ChatBar({
                   href={`#/workspaces/${workspaceId}/chats/${chat.id}`}
                   aria-current={current ? "page" : undefined}
                   title={`${label(chat)}. ${HINTS[kind]}`}
-                  className="flex max-w-52 items-center gap-1.5 py-1 pl-2 text-inherit no-underline max-md:min-h-11"
+                  className="flex max-w-52 items-center gap-1.5 rounded-md py-1 pl-2 text-inherit no-underline focus-visible:-outline-offset-2"
                 >
                   <Icon aria-hidden="true" className="size-3.5 shrink-0" />
                   <span className="truncate">{label(chat)}</span>
@@ -237,6 +216,7 @@ export function ChatBar({
                     variant="ghost"
                     size="icon-sm"
                     aria-label={`Close chat ${label(chat)}`}
+                    className="focus-visible:-outline-offset-2"
                     disabled={working}
                     onClick={() => onClose(chat)}
                   >
@@ -266,7 +246,6 @@ export function ChatBar({
           </MenuItem>
         ))}
       </Menu>
-      <Title key={selected.id} chat={selected} onRename={onRename} />
     </div>
   );
 }

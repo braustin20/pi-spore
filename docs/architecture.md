@@ -124,8 +124,15 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     with `agents:list` after its first load: live statuses, new chats of the workspace (such as a stage agent that a
     pipeline or Retry starts), and closed chats. It sorts them with `orderChats`, the server's order. One "+" button after the tabs ("New chat or side
     chat") opens a `Menu` with New chat, Side chat, and Side chat with context, each with a one-line hint. It is
-    disabled while the workspace is not active. The rename pencil follows it. `NEW_CHATS` in
-    `modules/agents/src/chats.tsx` lists these items for this menu and for the phone row's "Chat actions" menu.
+    disabled while the workspace is not active. `NEW_CHATS` in `modules/agents/src/chats.tsx` lists these items
+    for this menu and for the phone row's "Chat actions" menu.
+  - Chat header: the workspace name and status come before the branch. Container queries on the chat pane show
+    the branch and the full context meter as space permits. Desktop and phone share the Chat actions menu:
+    Compact, Rename and Stop agent. Stop agent ends the process but keeps the chat. Abort in the composer
+    interrupts the current turn.
+  - The chat view is keyed by chat id. Live snapshots update the same composer and chat panels. The composer,
+    user bubbles and prose share a centered 800 px maximum. The limit applies to individual Markdown blocks,
+    not the whole message, so code, tables, images and inline approvals can use the pane width.
 - **Stage agents** (R6, [ADR 0140](decisions/0140-pipeline-stage-agents.md)). A pipeline runs each stage on its own
   agent: kind `stage`, with a role (`worker`, `reviewer`, or `adversarial-reviewer`), a title (`implement`,
   `Review 1`, ...; `<slice name> - implement` when the run has a name), and a fixed model. They show as chat tabs
@@ -325,7 +332,7 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     pi-subagents sends them newest activity first, so running helpers would swap places. Steps keep their order.
   - Each run in state `running` counts against `agents.maxLive` with the agent processes. It makes a new agent wait
     for a slot but never stops a run that exists. A queued run counts nothing. An agent with a running helper does
-    not stop for idleness, and the Stop button of the chat is disabled.
+    not stop for idleness, and Stop agent in Chat actions is disabled.
   - The agent view carries `helpersRunning`, the count of `running` runs, left out when 0. A change of the count is
     an `AgentChange` of kind `helpers`, so `agents:list` and Home follow it.
   - Other modules read the whole list with `AgentsKey.liveState(agentId)`: `{ model?, routedModel?, children }`,
@@ -447,9 +454,9 @@ export interface ServerHost {
   `display: none` and back, with a forced reflow between, so WebKit measures again; scroll positions are kept. The
   same heal runs a frame after a `visualViewport` resize with no focused field (ADR 0192). The heal skips a zoomed
   page (`scale > 1`). The chat header and the chat bar are one row on a phone: a chat picker, the state chip,
-  and a "Chat actions" menu (`Menu` from `@pi-spore/ui`) with the context %, Compact, Stop agent, Rename, New chat,
-  Side chat, Side chat with context, and Close this chat. The composer is shorter on a phone and keeps one button row:
-  while the agent works, Stop takes the place of the model and thinking controls, and the send button is a split
+  the context percentage when known, and Chat actions. On a phone this menu also offers New chat, Side chat,
+  Side chat with context, and Close this chat. The composer is shorter on a phone and keeps one button row:
+  while the agent works, Abort takes the place of the model and thinking controls, and the send button is a split
   button whose arrow menu picks Steer (the default) or Follow up.
   Hover-only controls also show with `touch:` (`@media (hover: none)`). `packages/web/public` holds the web app
   manifest, the icons, and the service worker `sw.js` (ADR 0196; push and notification taps only, no `fetch`
@@ -1012,14 +1019,18 @@ fail_first = "artifact"
 | `POST /api/pipelines/runs/:id/cancel` | Stops a run. |
 
 - Topic `pipelines:<workspace id>` sends `{ type: "runs", runs }` on subscribe and after every change.
-- Web: a Pipeline tab (after PR) with a start form (pipeline, optional name, brief) when no run is active, and the
-  runs, newest first. Only the newest run is open; an older run shows its header and step bar until clicked. A run
-  shows a header line (the name, then the pipeline id as a chip, or the pipeline id alone; source, state, elapsed
-  time, Pause or Resume on a `running` run, Cancel; a paused run's chip says `Paused`), a step bar with each stage's state and counts (a click scrolls to the stage; a parallel group is one box with its
-  members side by side, each with its own state), the notices
-  (message up to `GATE_LOG_HEADING`, so a gate failure shows its headline and failed tests; `blocked` with Retry, and Fresh agent when the run has an open turn),
-  and a numbered timeline: every turn by `createdAt`, plus a Gates row that holds a failed gate's log in a closed
-  block, ANSI codes removed. A fix or polish row belongs to the worker stage and names the stages it answers; a polish row or a last fix row lists each
+- Web: the Pipeline tab shows the start form (pipeline, optional name, brief) when there are no runs. A `running`
+  or `waiting_user` run comes first and hides the form. Otherwise the latest result comes first, followed by the
+  folded start form. Earlier runs follow in feed order. Only the first timeline opens by default. Live updates
+  preserve explicit row choices and the workspace's unsent form draft, even when folded. If the selected
+  pipeline is missing or invalid after a refresh, the user must choose a replacement before starting.
+  Each header shows the name and pipeline id (or just the id), state, source, elapsed time, Pause or Resume on a
+  `running` run and Cancel on an active run. A paused run's chip says `Paused`. The step bar shows each stage's
+  state and counts (a click opens the timeline and scrolls to the stage; a parallel group is one box with its
+  members side by side). Folding the timeline keeps the header, steps, Home decision, action errors, failure
+  headline and failed tests (message up to `GATE_LOG_HEADING`), and `blocked` with Retry and, for an open turn,
+  Fresh agent. The numbered timeline shows every turn by `createdAt`, plus a Gates row that holds a failed
+  gate's log in a closed block, ANSI codes removed. Older logs without a heading also stay in this block. A fix or polish row belongs to the worker stage and names the stages it answers; a polish row or a last fix row lists each
   response (`<n>. Fixed` or `<n>. Declined: <reason>`), and the worker step counts it as `polishing` or `polished`. Each row is one line (kind and
   round, verdict, finding counts, `model`, duration, `attempt N` from 2) and opens to the summary, findings by severity (minor closed),
   tests with proofs, the route, Jev's answer, and a link to the agent's chat. Only the newest or running row is open
@@ -3109,7 +3120,8 @@ on the edge resets the width. Each width is stored in the browser. A wide tab sh
 its own default (640 px, or half the window). A terminal fits once when a drag ends.
 
 On a phone the view shows one pane (`phonePane` in `modules/workspaces/src/panel-layout.ts`). The chat fills the
-screen under a bar with a menu button and one button per right tab. `?pane=list` opens the list as a drawer;
+screen under a bar with a menu button, the workspace name and a scrollable row of right tabs.
+`?pane=list` opens the list as a drawer;
 `?pane=<tab id>` opens that tab as a full-screen sheet with a Back button. No resize handles; the stored widths and
 open flags are not touched. The archive button shows on touch screens. Diffs are always unified on a phone.
 

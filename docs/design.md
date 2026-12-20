@@ -113,11 +113,20 @@ What exists now:
   Inside a project: Active, then Parked; Archived behind "Show archived". Newest activity first. Each row: name,
   age, branch, and a status line from the agent ("Working", "Idle", "Agent failed", "Parked").
   Filtered to one project on `#/workspaces/in/<project>`. The list can be hidden to a thin strip.
-- **Middle:** the chat. Header: name, branch, agent status, context meter, Compact, Stop agent. Under it, the chat
-  bar: the workspace's chats as links (active worker chat, side chats with an eye icon, older worker chats dimmed
-  with a history icon), a rename pencil, and New chat, Side chat, and Side chat with context. A side chat says it is
-  read-only at the top. An older worker chat says so with a Make active button and has no composer. The composer row
-  holds an image button and the model and thinking selects. Images come in by paste, drop, or the button and show
+- **Middle:** the chat. The header shows the workspace name, status, branch when the pane is wide enough, context
+  meter, and a Chat actions menu (Compact, Rename, Stop agent). The scrollable tabs below link to the active
+  orchestrator chat, side chats, pipeline stages and older chats. The selected tab uses the accent. Each tab has
+  a close button. The + menu starts a new chat or a side chat with or without context. A side chat says it is
+  read-only at the top. Older chats have a Make active button instead of a composer.
+- **Conversation:** prose and the composer share a centered column up to 800 px wide. Messages use 15 px text,
+  24 px line height and 20 px between turns. User bubbles sit at the right of the column. Code blocks, tables,
+  images and inline approvals can use the pane width. Wide code and tables scroll within the message.
+- **Phone:** the workspace name sits between the drawer button and scrollable pane tabs. The row below keeps
+  the chat picker, status, context percentage when known and Chat actions in view while typing. Chat actions
+  also holds the new and close commands.
+- **Composer:** Abort interrupts the current turn. Stop agent ends the process and keeps the chat. While busy,
+  the split send button offers Steer and Follow up. On a phone the Abort square replaces the model and thinking
+  controls while the agent works. Images come in by paste, drop, or the image button and show
   as 64 px thumbnails with a round remove button above the text; a drop lights the box border in the accent. A
   warning shows above the box when the chat's model takes no images. Extension dialogs show as cards; select dialogs
   as numbered option rows.
@@ -133,13 +142,17 @@ What exists now:
   its host and a Load button (ADR 0061).
   With no workspace selected, the middle shows the "Start a workspace" form.
 - **Right panel:** a "Details" tab (workspace info, rename, park, resume, archive, then the module panels Actions
-  and Unity as collapsible sections), a "Changes" tab, a "PR" tab, and a "Terminals" tab. The Changes tab is wide: a scope
+  and Unity as collapsible sections), a "Changes" tab, a "PR" tab, a "Pipeline" tab and a "Terminals" tab. The Changes tab is wide: a scope
   select, the file list with status chips and `DiffCount`, and the diff with line numbers, `--diff-add` and
   `--diff-del` tinted rows, and code colored with role tokens. A comment button sits on each line's left edge. The Terminals tab widens the column to 40rem (at most
   half the window) and shows a tab per terminal with a status dot and a close button, a new button, a font button
   that opens a "Terminal font" field, the terminal, and a note that terminals end when the server stops. It can be hidden to a thin strip. The PR tab has a header card
   (number, title, state chip, branch → base, review and conflict chips), the checks as rows with a state chip and a
   link, and the watch with its state chip and tries.
+- **Pipeline:** show the active run first, or the latest result when idle. The name and state sit above the
+  source, elapsed time and controls. Folding the timeline leaves the steps, failures, Home decision and blocker
+  actions in view. With no runs, the start form is open. Otherwise, “Start another pipeline” folds below the
+  latest result and above “Earlier runs”. It is absent while a run is active.
 - **Top bar:** brand, theme menu, server status dot. The command bar comes later. The brand is the spore logo in
   `--accent` before the "pi-spore" name.
 - **Icons:** the favicon is the spore logo in the theme's `--accent`. The page redraws it when the theme changes.

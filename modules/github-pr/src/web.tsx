@@ -567,7 +567,7 @@ function WorkspacePrView({ approval, busy, approve, decline }: ApprovalViewProps
         GitHub's auto-merge.
       </Notice>
       <Note note={note} onChange={setNote} />
-      <div className="flex gap-2 max-md:flex-wrap">
+      <div className="flex flex-wrap gap-2">
         <Button
           variant="primary"
           disabled={busy || title.trim() === ""}
@@ -576,6 +576,7 @@ function WorkspacePrView({ approval, busy, approve, decline }: ApprovalViewProps
           Open PR
         </Button>
         <Button
+          className="h-auto min-h-8 max-w-full whitespace-normal"
           disabled={busy || title.trim() === ""}
           onClick={() => approve({ ...subject, title: title.trim(), body, mergeWhenReady: true })}
         >

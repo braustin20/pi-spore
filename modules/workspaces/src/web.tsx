@@ -1181,19 +1181,27 @@ function WorkspacesView({
               <Menu />
             </Button>
             {workspace && (
-              <div className="flex min-w-0 flex-1 gap-1 overflow-x-auto pr-2 [scrollbar-width:none]">
-                {paneTabs.map((candidate) => (
-                  <Button
-                    key={candidate.id}
-                    variant="ghost"
-                    size="sm"
-                    className="shrink-0"
-                    onClick={() => openPane(candidate.id)}
-                  >
-                    {candidate.title}
-                  </Button>
-                ))}
-              </div>
+              <>
+                <h1
+                  title={workspace.name}
+                  className="m-0 flex-1 truncate pr-2 text-sm font-semibold"
+                >
+                  {workspace.name}
+                </h1>
+                <div className="flex max-w-1/2 gap-1 overflow-x-auto pr-2 [scrollbar-width:none]">
+                  {paneTabs.map((candidate) => (
+                    <Button
+                      key={candidate.id}
+                      variant="ghost"
+                      size="sm"
+                      className="min-w-11 focus-visible:-outline-offset-2"
+                      onClick={() => openPane(candidate.id)}
+                    >
+                      {candidate.title}
+                    </Button>
+                  ))}
+                </div>
+              </>
             )}
           </div>
         )}
