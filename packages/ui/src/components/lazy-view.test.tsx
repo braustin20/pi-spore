@@ -40,7 +40,7 @@ describe("LazyView", () => {
 
     expect(container.textContent).toContain("Workspace shell");
     expect(container.querySelector("[role='alert']")?.textContent).toContain(
-      "Terminals could not load.",
+      "Terminals could not load or render.",
     );
     expect(reload).not.toHaveBeenCalled();
 

@@ -16,7 +16,7 @@ class LazyBoundary extends Component<{ name: string; children: ReactNode }, { fa
       <div className="p-4">
         <Notice tone="fail">
           <div className="flex flex-wrap items-center gap-2">
-            <span>{this.props.name} could not load.</span>
+            <span>{this.props.name} could not load or render.</span>
             <Button size="sm" onClick={() => window.location.reload()}>
               Reload page
             </Button>
