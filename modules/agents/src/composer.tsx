@@ -121,7 +121,7 @@ export function Composer({
           const attachment: Attachment = {
             id: nextId.current++,
             name: file.name || "pasted image",
-            url: `data:image/${file.type.slice("image/".length)};base64,${data}`,
+            url: `data:image/${String(mimeType).slice("image/".length)};base64,${data}`,
             image: { mimeType, data },
           };
           setAttachments((current) => [...current, attachment]);
