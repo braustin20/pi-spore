@@ -128,7 +128,7 @@ section, update this map in the same change.
 - [0140](decisions/0140-pipeline-stage-agents.md): Pipeline stages run on stage agents; Jev answers inside the
   report tool. Accepted; superseded in part by 0152 and 0169; changed in part by 0198.
 - [0141](decisions/0141-router-ladders.md): The router picks a rung on a ladder of cloud plans. Accepted;
-  changed by 0213.
+  changed by 0213; eager catalog failure superseded by 0217.
 - [0142](decisions/0142-merge-button.md): pi-spore merges a PR only when the user clicks Merge and confirms.
   Accepted; superseded in part by 0164.
 - [0143](decisions/0143-phone-over-tailscale-serve.md): A phone reaches pi-spore through `tailscale serve`, checked
@@ -264,6 +264,8 @@ section, update this map in the same change.
 - [0216](decisions/0216-direct-investigation-by-default.md): Planners, orchestrators, and coordinators investigate
   directly by default; helpers are reserved for exceptional investigations. Accepted; changes 0120 and 0194 investigation
   guidance only.
+- [0217](decisions/0217-validate-the-selected-route.md): Warn about stale router entries and fail only on selection.
+  Accepted; changes 0141.
 
 ## Hermes operator docs
 

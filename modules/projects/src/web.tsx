@@ -382,7 +382,12 @@ function SettingsPage() {
         <PanelHeader title="Global settings" />
         <div className="flex flex-col gap-3">
           {error && <Notice tone="fail">{error}</Notice>}
-          {modelsError && <Notice tone="warn">Could not load the model list: {modelsError}</Notice>}
+          {modelsError && (
+            <Notice tone="warn">
+              Could not load the model list: {modelsError}. Reload Settings before saving or
+              resetting model ladders and local targets.
+            </Notice>
+          )}
           {!view && !error && <p className="text-muted">Loading...</p>}
           {view && (
             <ModelsContext value={models}>

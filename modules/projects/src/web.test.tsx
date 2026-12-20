@@ -36,7 +36,20 @@ const maxLive = (value: number, source: SettingSource) =>
 
 const MODELS = {
   models: [
-    { provider: "anthropic", id: "claude-haiku", name: "Haiku", tier: "light" },
+    {
+      provider: "anthropic",
+      id: "claude-haiku",
+      name: "Haiku",
+      tier: "light",
+      thinkingLevels: ["high"],
+    },
+    {
+      provider: "relay",
+      id: "nested/model",
+      name: "Small",
+      tier: "light",
+      thinkingLevels: ["off", "low"],
+    },
     { provider: "anthropic", id: "claude-opus", name: "Opus", tier: "top" },
     { provider: "anthropic", id: "claude-sonnet", name: "Sonnet", tier: "medium" },
     { provider: "openai", id: "gpt-luna", name: "Luna", tier: "light" },
@@ -575,11 +588,20 @@ describe("the global settings panel", () => {
   });
 
   it("edits a model as text and claims nothing about it when the model list fails", async () => {
-    const { get } = start([modelSetting()]);
+    const { get } = start([modelSetting(), await routerEntry("router.localTargets")]);
     const failing = (path: string) =>
       path === "agents/models" ? Promise.reject(new Error("Pi is down")) : get(path);
-    const root = await render("/settings", {}, failing, vi.fn());
+    const send = vi.fn(async () => ({}));
+    const root = await render("/settings", {}, failing, send);
     expect(root.textContent).toContain("Could not load the model list: Pi is down");
+    const targets = rowOf(root, "router.localTargets");
+    await click(targets, "Reset");
+    await click(targets, "Edit");
+    await click(targets, "Save");
+    expect(send).not.toHaveBeenCalled();
+    await click(targets, "Edit as JSON");
+    await click(targets, "Save");
+    expect(send).not.toHaveBeenCalled();
     const row = () => rowOf(root, "fake.model");
     await click(row(), "Edit");
     expect(row().querySelector("input")?.value).toBe("anthropic/claude-haiku");
@@ -680,6 +702,47 @@ describe("the global settings panel", () => {
     });
   });
 
+  it("keeps stale router thinking visible until a supported level is picked for each rung", async () => {
+    const key = "router.ladders";
+    const stale = { model: "relay/nested/model", thinking: "high" };
+    const other = { model: "anthropic/claude-haiku", thinking: "high" };
+    const value = [{ plan: "mine", rungs: [stale, other, other] }];
+    const { get } = start([{ ...(await routerEntry(key)), value, source: "global" }]);
+    const send = vi.fn(async () => ({}));
+    const root = await render("/settings", {}, get, send);
+    const row = rowOf(root, key);
+    const warning = "relay/nested/model does not support high";
+    expect(row.textContent).toContain(warning);
+    await click(row, "Edit");
+    expect(row.textContent).toContain(warning);
+    await chooseText(row, "Thinking level of item 1 of Rungs of item 1", "Off");
+    expect(row.textContent).not.toContain(warning);
+    await press(row, "Model of item 2 of Rungs of item 1");
+    await click(document.body, "Smallrelay");
+    expect(row.textContent).toContain(warning);
+    const label = "Thinking level of item 2 of Rungs of item 1";
+    const select = control(row, label) as HTMLSelectElement;
+    expect(select.selectedOptions[0]?.disabled).toBe(true);
+    expect(select.selectedOptions[0]?.textContent).toContain("High");
+    expect([...select.options].filter((o) => !o.disabled).map((o) => o.textContent)).toEqual([
+      "Off",
+      "Low",
+    ]);
+    await click(row, "Save");
+    expect(send).not.toHaveBeenCalled();
+    await chooseText(row, label, "Low");
+    await click(row, "Save");
+    expect(send).toHaveBeenCalledWith("PUT", "projects/settings", {
+      key,
+      value: [
+        {
+          plan: "mine",
+          rungs: [{ ...stale, thinking: "off" }, { ...stale, thinking: "low" }, other],
+        },
+      ],
+    });
+  });
+
   it("edits, clears, and moves the objects of a list", async () => {
     const first = {
       model: "local/a",
@@ -701,7 +764,10 @@ describe("the global settings panel", () => {
     const send = vi.fn(async () => ({}));
     const root = await render("/settings", {}, get, send);
     const row = () => rowOf(root, "router.localTargets");
+    expect(row().textContent).toContain("Thinking support unverified");
     await click(row(), "Edit");
+    expect(row().textContent).toContain("Thinking support unverified");
+    await chooseText(row(), "Thinking level of item 1", "Extra high");
     await fill(row(), "Concurrent sessions of item 1", "3");
     await press(row(), "Clear Health URL of item 1");
     expect(control(row(), "Set Health URL of item 1").textContent).toBe("Set");
@@ -710,7 +776,7 @@ describe("the global settings panel", () => {
     const { healthUrl: _, ...cleared } = first;
     expect(send).toHaveBeenCalledWith("PUT", "projects/settings", {
       key: "router.localTargets",
-      value: [second, { ...cleared, concurrency: 3 }],
+      value: [second, { ...cleared, concurrency: 3, thinking: "xhigh" }],
     });
   });
 

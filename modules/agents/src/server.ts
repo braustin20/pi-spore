@@ -353,6 +353,7 @@ export function createAgentsModule(
         maxCount: options.maxImagesPerMessage ?? resolved.get(keys.maxImagesPerMessage).value,
       };
       manager = agents;
+      projects.registerModels(() => agents.availableModels());
       for (const row of host.store.all<Row>("SELECT * FROM agents_agents"))
         agents.track(toRecord(row));
 

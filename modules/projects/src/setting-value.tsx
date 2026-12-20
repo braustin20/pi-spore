@@ -1,5 +1,6 @@
 import { Chip } from "@pi-spore/ui";
 import { Fragment, type ReactNode } from "react";
+import { useThinkingSupport } from "./models.js";
 import {
   choicesOf,
   fieldsOf,
@@ -84,7 +85,13 @@ function ObjectValue({ schema, value }: { schema: JsonSchema; value: JsonSchema 
     if (!declared.has(name))
       rows.push({ key: name, label: name, name, schema: {}, value: value[name] });
   }
-  return <Rows rows={rows} />;
+  const support = useThinkingSupport(fields, value);
+  return (
+    <>
+      <Rows rows={rows} />
+      {support?.warning}
+    </>
+  );
 }
 
 /**

@@ -29,6 +29,7 @@ import {
   type RouterSettings,
   splitModel,
   type ThinkingLevel,
+  thinkingLevelIssue,
 } from "./settings.js";
 import { measureLocal, readRouterStats } from "./stats.js";
 import {
@@ -91,6 +92,7 @@ export interface RouterDeps {
 /** How long to wait between looks at a busy local target's lock. */
 const LOCK_POLL_MS = 1_000;
 const STATUS_KEY = "pi-spore-router";
+const SESSION_HINT = "Start a new session to choose a new route.";
 
 function lastUserText(messages: RouterRequest["messages"]): string {
   const message = messages.filter((candidate) => candidate.role === "user").at(-1);
@@ -101,12 +103,9 @@ const errorText = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
 
 /** The first ladder's entry on a rung: where direct requests and the router's own errors go. */
-function firstLadderEntry(
-  settings: RouterSettings,
-  rung: Rung,
-): { plan: string; entry: LadderEntry } {
+function firstLadderEntry(settings: RouterSettings, rung: Rung) {
   const { plan, rungs } = settings.ladders[0] as RouterSettings["ladders"][number];
-  return { plan, entry: rungs[rung - 1] as LadderEntry };
+  return { plan, entry: rungs[rung - 1] as LadderEntry, setting: ladderPath(0, rung - 1) };
 }
 
 /** The fields of a decision that every routing record carries. */
@@ -122,38 +121,62 @@ function decisionFields(decision: Decision) {
   };
 }
 
-/**
- * Checks every ladder entry and local target against Pi's catalog on each request: a model that is
- * missing, or a thinking level it does not take, ends the request. A local target missing from the catalog stays
- * allowed: the router then sends the task up the ladder.
- */
-function checkCatalog(settings: RouterSettings, ctx: ExtensionContext): void {
-  const lookup = (ref: string): Model<Api> | undefined => {
-    const { provider, id } = splitModel(ref);
-    return ctx.modelRegistry.find(provider, id);
-  };
-  const checkThinking = (setting: string, ref: string, level: ThinkingLevel, model: Model<Api>) => {
-    const levels = getSupportedThinkingLevels(model);
-    if (!levels.includes(level)) {
-      throw new RouterConfigError(
-        `${setting}.thinking ${level}: ${ref} takes ${levels.join(", ")}`,
-      );
+interface Routing {
+  ctx: ExtensionContext;
+  settings: RouterSettings;
+  warnings: string[];
+}
+
+function lookup(ctx: ExtensionContext, ref: string): Model<Api> | undefined {
+  const { provider, id } = splitModel(ref);
+  return ctx.modelRegistry.find(provider, id);
+}
+
+const ladderPath = (i: number, j: number) => `router.ladders[${i}].rungs[${j}]`;
+const localPath = (i: number) => `router.localTargets[${i}]`;
+const missingModel = (setting: string, ref: string) =>
+  `${setting}.model ${ref} is not in Pi's model catalog`;
+
+function checkCatalog(settings: RouterSettings, ctx: ExtensionContext): string[] {
+  const warnings: string[] = [];
+  const check = (setting: string, entry: LadderEntry, local = false) => {
+    const model = lookup(ctx, entry.model);
+    if (!model) {
+      if (!local) warnings.push(missingModel(setting, entry.model));
+      return;
     }
+    const issue = thinkingLevelIssue(
+      setting,
+      entry.model,
+      entry.thinking,
+      getSupportedThinkingLevels(model),
+    );
+    if (issue) warnings.push(issue);
   };
   settings.ladders.forEach((ladder, i) => {
     ladder.rungs.forEach((entry, j) => {
-      const setting = `router.ladders[${i}].rungs[${j}]`;
-      const model = lookup(entry.model);
-      if (!model) {
-        throw new RouterConfigError(`${setting}.model ${entry.model} is not in Pi's model catalog`);
-      }
-      checkThinking(setting, entry.model, entry.thinking, model);
+      check(ladderPath(i, j), entry);
     });
   });
   settings.localTargets.forEach((target, i) => {
-    const model = lookup(target.model);
-    if (model) checkThinking(`router.localTargets[${i}]`, target.model, target.thinking, model);
+    check(localPath(i), target, true);
   });
+  return warnings;
+}
+
+function checkedRoute(
+  ctx: ExtensionContext,
+  setting: string,
+  ref: string,
+  thinking: ThinkingLevel,
+  detail?: string,
+) {
+  const invalid = (issue: string) => new RouterConfigError(detail ? `${issue}. ${detail}` : issue);
+  const model = lookup(ctx, ref);
+  if (!model) throw invalid(missingModel(setting, ref));
+  const issue = thinkingLevelIssue(setting, ref, thinking, getSupportedThinkingLevels(model));
+  if (issue) throw invalid(issue);
+  return { model, thinkingLevel: thinking };
 }
 
 /**
@@ -168,12 +191,19 @@ export class Router {
   async route(request: RouterRequest, ctx: ExtensionContext): Promise<ModelRoute<RouterState>> {
     // Settings errors end the request: there is no ladder to fall back to.
     const settings = await loadSettings(this.deps.home);
-    checkCatalog(settings, ctx);
+    const warnings = checkCatalog(settings, ctx);
+    if (warnings.length) ctx.ui.notify(`spore/auto: ${warnings.join("; ")}`, "warning");
+    const routing = { ctx, settings, warnings };
     try {
-      return await this.routeOrThrow(request, ctx, settings);
+      return await this.routeOrThrow(request, routing);
     } catch (error) {
-      if (error instanceof NoRoomError || request.signal?.aborted) throw error;
-      return this.fallBack(request, ctx, settings, error);
+      if (
+        error instanceof RouterConfigError ||
+        error instanceof NoRoomError ||
+        request.signal?.aborted
+      )
+        throw error;
+      return this.fallBack(request, routing, error);
     }
   }
 
@@ -201,73 +231,73 @@ export class Router {
 
   private async routeOrThrow(
     request: RouterRequest,
-    ctx: ExtensionContext,
-    settings: RouterSettings,
+    routing: Routing,
   ): Promise<ModelRoute<RouterState>> {
+    const { ctx, settings } = routing;
     // A state from before rungs existed has no rung: decide again once.
     const state = request.state?.rung === undefined ? undefined : request.state;
 
     if (request.reason === "direct") {
       // Compaction summaries and other side requests: stay on the model that answered last.
-      const first = firstLadderEntry(settings, 1).entry;
-      if (!request.previous)
-        return { model: this.find(ctx, first.model), thinkingLevel: first.thinking };
-      return {
-        model: request.previous.model,
-        thinkingLevel: request.previous.thinkingLevel ?? state?.thinking ?? first.thinking,
-      };
+      const { entry, setting } = firstLadderEntry(settings, 1);
+      if (!request.previous) return checkedRoute(ctx, setting, entry.model, entry.thinking);
+      const { model, thinkingLevel } = request.previous;
+      return checkedRoute(
+        ctx,
+        "previous response",
+        `${model.provider}/${model.id}`,
+        thinkingLevel ?? state?.thinking ?? entry.thinking,
+        SESSION_HINT,
+      );
     }
-    if (!state) return this.decideNew(request, ctx, settings);
+    if (!state) return this.decideNew(request, routing);
 
     const target =
       state.route === "local"
         ? settings.localTargets.find((candidate) => candidate.model === state.model)
         : undefined;
     if (state.route === "local" && !target) {
-      return this.escalate(ctx, settings, state, `${state.model} is no longer a local target`);
+      return this.escalate(routing, state, `${state.model} is no longer a local target`);
     }
     let next: RouterState = state;
     // Rung 3 has nowhere to go: its failures pass through.
     if (request.reason === "retry" && request.failed && state.rung < 3) {
       const failed = request.failed.message;
-      const contextWindow = target?.contextWindow ?? this.find(ctx, state.model).contextWindow;
+      const contextWindow = target?.contextWindow ?? lookup(ctx, state.model)?.contextWindow;
       const verdict = escalation(state.failures, {
         overflow: this.deps.isOverflow(failed, contextWindow),
         ...(failed.errorMessage ? { errorMessage: failed.errorMessage } : {}),
       });
       if (verdict.escalate) {
-        return this.escalate(ctx, settings, state, verdict.reason ?? "failed on the model");
+        return this.escalate(routing, state, verdict.reason ?? "failed on the model");
       }
       if (verdict.failures !== state.failures) next = { ...state, failures: verdict.failures };
     } else if (state.failures > 0) {
       next = { ...state, failures: 0 };
     }
+    const route = checkedRoute(ctx, "pinned route", state.model, state.thinking, SESSION_HINT);
     if (target) {
       try {
         await this.holdLocal(target, ctx, request.signal);
       } catch (error) {
         if (request.signal?.aborted) throw error;
-        return this.escalate(ctx, settings, state, `local target not ready: ${errorText(error)}`);
+        return this.escalate(routing, state, `local target not ready: ${errorText(error)}`);
       }
     }
     return {
-      model: this.find(ctx, state.model),
-      thinkingLevel: state.thinking,
+      ...route,
       ...(next === state ? {} : { state: next }),
     };
   }
 
   private async decideNew(
     request: RouterRequest,
-    ctx: ExtensionContext,
-    settings: RouterSettings,
+    routing: Routing,
   ): Promise<ModelRoute<RouterState>> {
+    const { ctx, settings } = routing;
     const plans = await this.planStates(settings);
     const brief = lastUserText(request.messages);
-    const target = settings.localTargets.find((candidate) => {
-      const { provider, id } = splitModel(candidate.model);
-      return ctx.modelRegistry.find(provider, id) !== undefined;
-    });
+    const target = settings.localTargets.find((candidate) => lookup(ctx, candidate.model));
 
     const estimate = await estimateTokens(ctx.getSystemPrompt(), request.messages, brief, ctx.cwd);
     const jev = await this.classify(settings, brief, ctx, request.signal);
@@ -315,6 +345,12 @@ export class Router {
       decision = { ...decision, reasons: [...decision.reasons, ...statsReasons] };
     }
     if (decision.route === "local" && target) {
+      checkedRoute(
+        ctx,
+        localPath(settings.localTargets.indexOf(target)),
+        target.model,
+        target.thinking,
+      );
       try {
         await this.holdLocal(target, ctx, request.signal);
       } catch (error) {
@@ -334,7 +370,7 @@ export class Router {
       }
     }
 
-    await this.record(ctx, {
+    return this.finish(routing, {
       at: this.deps.now(),
       kind: "initial",
       ...decisionFields(decision),
@@ -348,16 +384,15 @@ export class Router {
       ...(measured ? { measured } : {}),
       usage: Object.values(plans).flatMap((plan) => plan.notes),
     });
-    return this.finish(ctx, decision);
   }
 
   /** Moves a session up one rung, on the first plan with room, and records why. */
   private async escalate(
-    ctx: ExtensionContext,
-    settings: RouterSettings,
+    routing: Routing,
     state: RouterState,
     reason: string,
   ): Promise<ModelRoute<RouterState>> {
+    const { settings } = routing;
     await this.releaseTarget(state.model);
     const plans = await this.planStates(settings);
     const rung = (state.rung + 1) as Rung;
@@ -369,29 +404,41 @@ export class Router {
       pressure: false,
       threshold: settings.threshold,
     };
-    await this.record(ctx, {
+    return this.finish(routing, {
       at: this.deps.now(),
       kind: "escalation",
       ...decisionFields(decision),
       usage: Object.values(plans).flatMap((plan) => plan.notes),
     });
-    return this.finish(ctx, decision);
   }
 
-  private finish(ctx: ExtensionContext, decision: Decision): ModelRoute<RouterState> {
+  private async finish(
+    { ctx, settings, warnings }: Routing,
+    decision: RoutingRecord & ReturnType<typeof decisionFields>,
+  ): Promise<ModelRoute<RouterState>> {
     const { model, thinking } = decision;
+    const reasons = [...decision.reasons, ...warnings];
     if (decision.route === "wait" || !model || !thinking) {
+      await this.record(ctx, { ...decision, reasons });
       const when = decision.resetsAt ? ` until ${new Date(decision.resetsAt).toISOString()}` : "";
       throw new NoRoomError(`No plan has room${when}: ${decision.reasons.join("; ")}`);
     }
+    const setting =
+      decision.route === "local"
+        ? localPath(settings.localTargets.findIndex((target) => target.model === model))
+        : ladderPath(
+            settings.ladders.findIndex((ladder) => ladder.plan === decision.plan),
+            decision.rung - 1,
+          );
+    const route = checkedRoute(ctx, setting, model, thinking);
+    await this.record(ctx, { ...decision, reasons });
     const label = decision.route === "local" ? "local" : decision.plan;
     ctx.ui.notify(
       `spore/auto: rung ${decision.rung} ${label} → ${model} (${thinking}) (${decision.reasons.join("; ")})`,
       "info",
     );
     return {
-      model: this.find(ctx, model),
-      thinkingLevel: thinking,
+      ...route,
       state: {
         route: decision.route,
         rung: decision.rung,
@@ -400,7 +447,7 @@ export class Router {
         thinking,
         failures: 0,
         decidedAt: this.deps.now(),
-        reasons: decision.reasons,
+        reasons,
       },
     };
   }
@@ -408,12 +455,18 @@ export class Router {
   /** The router's own failure: send the request to the first ladder's rung 3, pin the session there, and record why. */
   private async fallBack(
     request: RouterRequest,
-    ctx: ExtensionContext,
-    settings: RouterSettings,
+    { ctx, settings, warnings }: Routing,
     error: unknown,
   ): Promise<ModelRoute<RouterState>> {
-    const { plan, entry } = firstLadderEntry(settings, 3);
-    const reasons = [`router error: ${errorText(error)}`];
+    const { plan, entry, setting } = firstLadderEntry(settings, 3);
+    const reasons = [`router error: ${errorText(error)}`, ...warnings];
+    const route = checkedRoute(
+      ctx,
+      setting,
+      entry.model,
+      entry.thinking,
+      `Fallback after ${reasons[0]}`,
+    );
     await this.record(ctx, {
       at: this.deps.now(),
       kind: "error",
@@ -429,8 +482,7 @@ export class Router {
       "warning",
     );
     return {
-      model: this.find(ctx, entry.model),
-      thinkingLevel: entry.thinking,
+      ...route,
       ...(request.reason === "direct"
         ? {}
         : {
@@ -446,13 +498,6 @@ export class Router {
             },
           }),
     };
-  }
-
-  private find(ctx: ExtensionContext, ref: string) {
-    const { provider, id } = splitModel(ref);
-    const model = ctx.modelRegistry.find(provider, id);
-    if (!model) throw new Error(`${ref} is not in the model catalog`);
-    return model;
   }
 
   private async classify(
