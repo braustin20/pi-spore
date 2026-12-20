@@ -17,7 +17,7 @@ export interface SlashCommand {
   description?: string;
 }
 
-/** An image waiting in the composer: its data for the request, and a blob URL for the thumbnail. */
+/** An image waiting in the composer: its data for the request, and an image data URL for the thumbnail. */
 interface Attachment {
   id: number;
   name: string;
@@ -96,15 +96,6 @@ export function Composer({
   const [dragging, setDragging] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
   const nextId = useRef(0);
-  const shown = useRef(attachments);
-  shown.current = attachments;
-  // Free the thumbnails' blob URLs when the composer goes.
-  useEffect(
-    () => () => {
-      for (const attachment of shown.current) URL.revokeObjectURL(attachment.url);
-    },
-    [],
-  );
 
   // Save on every change; an empty text (after a successful send) clears the draft. A failed send leaves it.
   useEffect(() => {
@@ -130,7 +121,7 @@ export function Composer({
           const attachment: Attachment = {
             id: nextId.current++,
             name: file.name || "pasted image",
-            url: URL.createObjectURL(file),
+            url: `data:image/${file.type.slice("image/".length)};base64,${data}`,
             image: { mimeType, data },
           };
           setAttachments((current) => [...current, attachment]);
@@ -142,12 +133,7 @@ export function Composer({
   };
 
   const remove = (id: number) =>
-    setAttachments((current) =>
-      current.filter((attachment) => {
-        if (attachment.id === id) URL.revokeObjectURL(attachment.url);
-        return attachment.id !== id;
-      }),
-    );
+    setAttachments((current) => current.filter((attachment) => attachment.id !== id));
 
   const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
     const files = [...event.clipboardData.files].filter((file) => file.type.startsWith("image/"));
@@ -203,7 +189,6 @@ export function Composer({
     )
       .then(() => {
         setText("");
-        for (const attachment of sent) URL.revokeObjectURL(attachment.url);
         setAttachments((current) => current.filter((attachment) => !sent.includes(attachment)));
         setRefused(undefined);
       })
