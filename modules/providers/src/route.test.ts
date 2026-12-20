@@ -36,7 +36,7 @@ import { type FakeModelServer, startFakeModelServer } from "../test-fixtures/fak
 import { createProvidersModule } from "./server.js";
 
 // Every test runs against a FAKE model server and the FAKE `pi` (test-fixtures/fake-pi-cli.mjs), as apply.test.ts
-// does. Passing here is not live proof of a real provider or a real Pi (that is card Hermes 3.4).
+// does. Passing here is not live proof of a real provider or a real Pi.
 
 const FAKE_PI_CLI = fileURLToPath(new URL("../test-fixtures/fake-pi-cli.mjs", import.meta.url));
 const FAKE_AGENT = fileURLToPath(
@@ -336,8 +336,7 @@ function filesUnder(dir: string): string[] {
 }
 
 /**
- * Every byte of the text before is in the text after, in order: pi-spore inserted, and rewrote none of the file
- * (ADR 0205, decision 5).
+ * Every byte of the text before is in the text after, in order: pi-spore inserted, and rewrote none of the file.
  */
 function expectInserts(before: string, after: string): void {
   expect(after.length).toBeGreaterThan(before.length);
@@ -402,7 +401,7 @@ describe("provider route approval (FAKE pi)", () => {
   it("routes the provider that was applied, even after someone replaces the manifest", async () => {
     const apply = await proposed();
     // The manifest is a project artifact: an agent or a person can rewrite it between the two yeses. The route
-    // takes the applied provider from the apply subject, never from this mutable file (ADR 0205, decision 7).
+    // takes the applied provider from the apply subject, never from this mutable file.
     await saveManifest(manifest({ id: "later-v2", model: "other-model" }));
 
     await approved(apply.id);
@@ -489,7 +488,7 @@ describe("provider route approval (FAKE pi)", () => {
   });
 
   it("still applies, and says the route was not filed, when settings.json is a file the router refuses", async () => {
-    // `router.cloud` is gone (ADR 0141), so the router would refuse the whole file.
+    // `router.cloud` is gone, so the router would refuse the whole file.
     writeFileSync(settingsPath, '{ "router": { "cloud": true } }\n');
     const apply = await proposed();
 
@@ -811,7 +810,7 @@ describe("provider route approve (FAKE pi)", () => {
   });
 });
 
-/** The one action that undoes an apply and its route (ADR 0205, decision 8). */
+/** The one action that undoes an apply and its route. */
 describe("provider apply rollback (FAKE pi)", () => {
   it("restores both files byte for byte, records it, and refuses a second rollback", async () => {
     writeFileSync(settingsPath, OWN_SETTINGS(), { mode: 0o644 });
@@ -892,8 +891,8 @@ describe("provider apply rollback (FAKE pi)", () => {
 
   it("rolls back a failed apply whose file pi-spore could not restore", async () => {
     const modelsBefore = readFileSync(modelsPath);
-    // A check that cannot restore leaves the file as pi-spore wrote it, with its after bytes kept (ADR 0205,
-    // decision 8): the user can still roll it back once the folder is writable again.
+    // A check that cannot restore leaves the file as pi-spore wrote it, with its after bytes kept: the user
+    // can still roll it back once the folder is writable again.
     vi.stubEnv("FAKE_PI", "lock-dir");
     try {
       await approved(await proposed());
@@ -995,7 +994,7 @@ describe("provider apply rollback (FAKE pi)", () => {
     expect(error.code).toBe("apply_not_found");
   });
 
-  it("opens only for the user's token (ADR 0205, decision 9)", async () => {
+  it("opens only for the user's token", async () => {
     await approved(await proposed());
     const apply = await applyOf();
     const token = server.agentTokens.issue({ agentId, workspaceId });
@@ -1039,7 +1038,7 @@ describe("provider route leaks (FAKE pi)", () => {
       // The approvals carry the redacted diff of models.json: another provider's key stays out too.
       expect(text).not.toContain(OTHER_KEY);
     }
-    // The backups keep the file's own bytes, so only the new provider's key must never appear (ADR 0205, decision 4).
+    // The backups keep the file's own bytes, so only the new provider's key must never appear.
     for (const text of [...backups, settings]) expect(text).not.toContain(TEST_KEY);
     // Only the key file holds it.
     expect(readFileSync(join(server.paths.root, "providers", "strata.key"), "utf8")).toContain(

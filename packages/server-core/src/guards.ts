@@ -1,7 +1,7 @@
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
 const LOOPBACK_PEERS = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
 
-/** The hosts `tailscale serve` may forward from, and the Tailscale logins it may forward for (ADR 0143). */
+/** The hosts `tailscale serve` may forward from, and the Tailscale logins it may forward for. */
 export interface RemoteAccess {
   allowedHosts: readonly string[];
   allowedLogins: readonly string[];

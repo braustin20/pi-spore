@@ -34,18 +34,12 @@ function svg(logo: ReactElement): SVGSVGElement {
 }
 
 describe("SporeLogo", () => {
-  it("animates while working", () => {
-    motion(false);
-    expect(svg(<SporeLogo working />).classList.contains(WORKING)).toBe(true);
-  });
-
-  it("stands still while working when the user asks for reduced motion", () => {
-    motion(true);
-    expect(svg(<SporeLogo working />).classList.contains(WORKING)).toBe(false);
-  });
-
-  it("stands still when not working", () => {
-    motion(false);
-    expect(svg(<SporeLogo />).classList.contains(WORKING)).toBe(false);
+  it.each([
+    ["animates while working", false, true, true],
+    ["stands still while working when the user asks for reduced motion", true, true, false],
+    ["stands still when not working", false, false, false],
+  ])("%s", (_name, reduced, working, animated) => {
+    motion(reduced);
+    expect(svg(<SporeLogo working={working} />).classList.contains(WORKING)).toBe(animated);
   });
 });

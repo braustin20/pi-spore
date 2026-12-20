@@ -603,27 +603,19 @@ describe("the agent graph canvas", () => {
   });
 
   describe("the color legend", () => {
-    it("is hidden by default, behind a button", async () => {
-      const { scope } = await render([runTree]);
-      expect(scope.querySelector(".ag-legend")).toBeNull();
-      const show = button(scope, "Show legend");
-      expect(show).not.toBeNull();
+    it("is hidden by default, shows and hides with the button, and remembers the choice", async () => {
+      const first = await render([runTree]);
+      expect(first.scope.querySelector(".ag-legend")).toBeNull();
+      const show = button(first.scope, "Show legend");
       expect(show?.getAttribute("aria-expanded")).toBe("false");
-    });
-
-    it("shows and hides the legend with the button", async () => {
-      const { scope } = await render([runTree]);
-      await click(button(scope, "Show legend"));
-      expect(scope.querySelector(".ag-legend")?.textContent).toContain("waits for you");
-      const hide = button(scope, "Hide legend");
+      await click(show);
+      expect(first.scope.querySelector(".ag-legend")?.textContent).toContain("waits for you");
+      const hide = button(first.scope, "Hide legend");
       expect(hide?.getAttribute("aria-expanded")).toBe("true");
       await click(hide);
-      expect(scope.querySelector(".ag-legend")).toBeNull();
-      expect(button(scope, "Show legend")).not.toBeNull();
-    });
+      expect(first.scope.querySelector(".ag-legend")).toBeNull();
+      expect(button(first.scope, "Show legend")).not.toBeNull();
 
-    it("remembers the choice when the page comes back", async () => {
-      const first = await render([runTree]);
       await click(button(first.scope, "Show legend"));
       // `render` unmounts the first page, so this is a fresh mount, as coming back to the page is.
       const second = await render([runTree]);
@@ -884,34 +876,25 @@ describe("helpers on the canvas", () => {
     expect(helperEl(scope, "H1")?.title).toBe("researcher · read");
   });
 
-  it("pops a helper that ends, then drops it", async () => {
-    const { scope, send } = await render([withHelpers([researcher], [scout])]);
-    await send([withHelpers([researcher], [{ ...scout, state: "done" }])]);
-    expect(helperEl(scope, "H2")?.classList).toContain("pop");
-    expect(helperEl(scope, "H2")?.classList).not.toContain("fail");
-    expect(helperEl(scope, "H1")?.classList).not.toContain("pop");
-    await end(scope, "H2");
-    expect(helperEl(scope, "H2")).toBeNull();
-    expect(helperEl(scope, "H1")).not.toBeNull();
-  });
-
-  it("pops a helper that fails in the fail color, then drops it", async () => {
-    const { scope, send } = await render([withHelpers([researcher], [scout])]);
-    await send([withHelpers([{ ...researcher, state: "failed" }], [scout])]);
-    expect(helperEl(scope, "H1")?.classList).toContain("pop");
-    expect(helperEl(scope, "H1")?.classList).toContain("fail");
-    await end(scope, "H1");
-    expect(helperEl(scope, "H1")).toBeNull();
-  });
-
-  it("pops a helper that leaves the list, then drops it", async () => {
-    const { scope, send } = await render([withHelpers([researcher], [scout])]);
-    await send([withHelpers([researcher], [])]);
-    expect(helperEl(scope, "H2")?.classList).toContain("pop");
-    expect(helperEl(scope, "H2")?.classList).not.toContain("fail");
-    await end(scope, "H2");
-    expect(helperEl(scope, "H2")).toBeNull();
-  });
+  const endings: [string, GraphHelper[], GraphHelper[], string, boolean][] = [
+    ["ends", [researcher], [{ ...scout, state: "done" }], "H2", false],
+    ["fails", [{ ...researcher, state: "failed" }], [scout], "H1", true],
+    ["leaves the list", [researcher], [], "H2", false],
+  ];
+  it.each(endings)(
+    "pops a helper that %s, then drops it",
+    async (_when, rootHelpers, stepHelpers, id, failed) => {
+      const { scope, send } = await render([withHelpers([researcher], [scout])]);
+      await send([withHelpers(rootHelpers, stepHelpers)]);
+      const other = id === "H1" ? "H2" : "H1";
+      expect(helperEl(scope, id)?.classList).toContain("pop");
+      expect(helperEl(scope, id)?.classList.contains("fail")).toBe(failed);
+      expect(helperEl(scope, other)?.classList).not.toContain("pop");
+      await end(scope, id);
+      expect(helperEl(scope, id)).toBeNull();
+      expect(helperEl(scope, other)).not.toBeNull();
+    },
+  );
 
   it("keeps the rows of helpers that still pop, so the stage below waits to move up", async () => {
     const two = (helpers: GraphHelper[]): GraphTree => ({

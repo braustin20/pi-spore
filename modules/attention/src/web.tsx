@@ -225,7 +225,7 @@ const TITLES: Record<InboxItem["kind"], string> = {
   notice: "Needs you",
 };
 
-/** An item a module added to Home (ADR 0155): a title, what is wrong, and a link to where to fix it. */
+/** An item a module added to Home: a title, what is wrong, and a link to where to fix it. */
 function NoticeCard({ item }: { item: Extract<InboxItem, { kind: "notice" }> }) {
   return (
     <Panel aria-label={`${TITLES.notice}: ${item.title}`}>
@@ -384,7 +384,7 @@ function InterruptedJob({ job, onError }: { job: Job; onError: (text: string) =>
   );
 }
 
-/** Asks for permission only when the user clicks, never on load (R15.2). */
+/** Asks for permission only when the user clicks, never on load. */
 function NotificationButton() {
   const phone = usePhone();
   const supported = typeof Notification !== "undefined";
@@ -402,7 +402,7 @@ function NotificationButton() {
 
 /**
  * A desktop page with focus shows a toast for a new item, so the server sends no push while one has
- * focus (ADR 0196). The server keeps a report for 60 seconds, so a closed tab stops counting itself.
+ * focus. The server keeps a report for 60 seconds, so a closed tab stops counting itself.
  */
 function reportFocus(api: ApiClient, page: string, focused: boolean): void {
   api.send("POST", "attention/push/focus", { page, focused }).catch(() => {});
@@ -416,7 +416,7 @@ function makeHomePage(store: InboxStore, DialogCard: AgentsWeb["DialogCard"]) {
     const inbox = useSyncExternalStore(store.subscribe, store.get);
     const [error, setError] = useState<string | undefined>();
     useEffect(() => {
-      // The badge on the app's icon counts what Home holds, so opening Home clears it (ADR 0196).
+      // The badge on the app's icon counts what Home holds, so opening Home clears it.
       navigator.clearAppBadge?.().catch(() => {});
     }, []);
     return (
@@ -477,7 +477,7 @@ function makeHomePage(store: InboxStore, DialogCard: AgentsWeb["DialogCard"]) {
                   <span className="w-24 shrink-0 truncate text-muted max-md:w-auto">
                     {run.workspace.projectName}
                   </span>
-                  {/* The chat name, then what it did last, so the two read as one column (R15). On a phone the
+                  {/* The chat name, then what it did last, so the two read as one column. On a phone the
                       column takes a whole line, so the long activity text has room. */}
                   <div className="flex w-56 min-w-0 shrink-0 flex-col max-md:basis-full">
                     <a href={chatHref(run.workspace, run.chat)} className="truncate text-muted">

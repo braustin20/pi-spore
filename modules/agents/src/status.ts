@@ -101,8 +101,8 @@ function stageStatus(workspace: Workspace, stage: Agent): StatusText {
 
 /**
  * Status lines for all workspaces. A busy, starting, or waiting stage agent wins, since in a pipeline or a run lane
- * the worker chat sits stopped while stages work. Otherwise the line follows the active worker chat (ADR 0030), and
- * the workspace's own label, such as a running pipeline run, shows where that chat is only idle or stopped (R7).
+ * the worker chat sits stopped while stages work. Otherwise the line follows the active worker chat, and
+ * the workspace's own label, such as a running pipeline run, shows where that chat is only idle or stopped.
  */
 export function workspaceStatuses(
   workspaces: readonly Workspace[],

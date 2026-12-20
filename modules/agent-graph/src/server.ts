@@ -21,7 +21,7 @@ import { buildGraph, nodesOf } from "./graph.js";
 export const GRAPH_TOPIC = "agent-graph:trees";
 
 const MIGRATIONS = [
-  // ADR 0176, card 4: where the user dragged each node, by canvas node id, under the workspace of its tree.
+  // Where the user dragged each node, by canvas node id, under the workspace of its tree.
   `CREATE TABLE agent_graph_positions (
     workspace_id TEXT NOT NULL,
     node_id TEXT NOT NULL,
@@ -53,9 +53,9 @@ function endState(children: ChildRun[], helperId: string): "done" | "failed" {
 }
 
 /**
- * The live agent graph (ADR 0176): every active workspace's agents as trees, at `GET /api/agent-graph` and on
+ * The live agent graph: every active workspace's agents as trees, at `GET /api/agent-graph` and on
  * topic `agent-graph:trees`, built from the agents, pipelines, runs, and workspaces interfaces. Its one table keeps
- * where the user dragged each node (card 4); a workspace's rows go when it is archived or deleted.
+ * where the user dragged each node; a workspace's rows go when it is archived or deleted.
  */
 export const agentGraphModule: ServerModule = {
   id: "agent-graph",
@@ -134,7 +134,7 @@ export const agentGraphModule: ServerModule = {
     sources.pipelines.onChange(changed);
     sources.runs.onChange(changed);
     sources.workspaces.afterStateChange((workspace) => {
-      // ADR 0176: an archived workspace never comes back, so its places go. A parked one can resume, so they stay.
+      // An archived workspace never comes back, so its places go. A parked one can resume, so they stay.
       if (workspace.state === "archived") deleteRows(workspace.id);
       changed();
     });

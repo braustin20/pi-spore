@@ -1,6 +1,6 @@
 /**
- * The `report` tool (R6.7): the only way a pipeline stage agent ends its turn. For a reviewer's REVISE with no
- * blocking finding it also asks the Jev classifier whether another review round is worth it (R6.4, ADR 0015).
+ * The `report` tool: the only way a pipeline stage agent ends its turn. For a reviewer's REVISE with no
+ * blocking finding it also asks the Jev classifier whether another review round is worth it.
  */
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { loadSettings, MAX_PROMPT_CHARS, splitModel, sporeHome } from "@pi-spore/router";
@@ -11,7 +11,7 @@ import type { BridgeClient, BridgeEnv } from "./client.js";
 
 /**
  * Jev must give this much probability to `stop` before the server may end the review early. The bar is high because
- * an early stop skips a review round; a wrong stop costs more than one extra round (ADR 0015, ADR 0024).
+ * an early stop skips a review round; a wrong stop costs more than one extra round.
  */
 const STOP_THRESHOLD = 0.7;
 

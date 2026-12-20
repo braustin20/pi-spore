@@ -1,5 +1,5 @@
 /**
- * The pipeline tools (ADR 0162, ADR 0179): the orchestrator chat starts a run for one slice and answers the
+ * The pipeline tools: the orchestrator chat starts a run for one slice and answers the
  * questions its stages ask, and a stage agent outside a lane asks that chat. The server checks who may call each
  * route.
  */
@@ -12,7 +12,7 @@ const PipelineRunAnswer = Type.Object({
 });
 
 export function registerPipelineTools(pi: ExtensionAPI, client: BridgeClient, env: BridgeEnv) {
-  // A stage agent in a lane asks its coordinator with ask_coordinator instead (R7.5, ADR 0179).
+  // A stage agent in a lane asks its coordinator with ask_coordinator instead.
   if (env.chatKind === "stage" && env.runRole !== "lane") {
     pi.registerTool({
       name: "ask_orchestrator",

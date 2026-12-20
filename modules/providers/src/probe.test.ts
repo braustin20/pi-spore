@@ -27,7 +27,7 @@ import { type FakeModelServer, startFakeModelServer } from "../test-fixtures/fak
 import { createProvidersModule } from "./server.js";
 
 // Every test runs against a FAKE model server (test-fixtures/fake-model-server.mjs). Passing here is not live proof
-// of a real provider (that is card Hermes 3.4).
+// of a real provider.
 
 /** The key the fake accepts. The leak test looks for this exact value in everything pi-spore writes. */
 const TEST_KEY = "pr0be-9f4d2b7c8e1a6d05";
@@ -162,7 +162,7 @@ function manifest(
   };
 }
 
-/** Saves a manifest as a project artifact, the way the user hands one over (ADR 0204, decision 6). */
+/** Saves a manifest as a project artifact, the way the user hands one over. */
 async function saveManifest(value: unknown, path: string): Promise<string> {
   await json(
     await server.request("POST", `/api/artifacts/projects/${projectId}/file`, {
@@ -198,7 +198,7 @@ async function anotherFake(options: { key?: string } = {}): Promise<FakeModelSer
   return other;
 }
 
-/** The rule of ADR 0205 decision 5, said once: the key is in no answer text, no stored row, and no log line. */
+/** The rule, said once: the key is in no answer text, no stored row, and no log line. */
 function expectNoKey(...texts: string[]): void {
   const rows = server.store.all<Record<string, unknown>>("SELECT * FROM providers_probes");
   for (const text of [...texts, JSON.stringify(rows), logged.join("\n")]) {
@@ -237,23 +237,6 @@ function sentPair(): [SentRequest, SentRequest] {
   }
   const [stream, tool] = bodies as [SentRequest, SentRequest];
   return [stream, tool];
-}
-
-/** The tool check refused these arguments, and says the integers are what is missing. */
-function expectNoIntegers(probe: ProviderProbe): void {
-  expect(probe.ok).toBe(false);
-  expect(checkOf(probe, "tool")?.ok).toBe(false);
-  expect(checkOf(probe, "tool")?.detail).toContain("do not hold integer a and b");
-}
-
-/** One probe with the fake's tool call answering with exactly these argument bytes. */
-async function withToolArgs(args: string): Promise<ProviderProbe> {
-  fake.options.toolArgs = args;
-  const { probe: got } = await runProbe(
-    await saveManifest(manifest(), `providers/args-${Buffer.byteLength(args)}.json`),
-  );
-  fake.options.toolArgs = undefined;
-  return got;
 }
 
 /** Saves text as a project artifact, exactly these bytes, so a broken file can be tested. */
@@ -329,43 +312,69 @@ describe("provider probe", () => {
     expect(checkOf(got, "health")?.detail).toContain("500");
   });
 
-  it("fails the stream check and runs no tool check when nothing streams", async () => {
-    fake.options.noStream = true;
-    const path = await saveManifest(manifest(), "providers/e.json");
+  type Options = Partial<FakeModelServer["options"]>;
+  const RESPONSES = "openai-responses";
+  const NO_TOOL_CALL = "no add_numbers tool call";
+  const NO_INTEGERS = "do not hold integer a and b";
 
-    const { probe: got } = await runProbe(path);
+  it.each<[string, Options, string, string?]>([
+    ["nothing streams", { noStream: true }, ""],
+    ["the stream reports no token count", { outputTokens: undefined }, "token count"],
+    ["the token count is more than the request allowed", { outputTokens: 4_000 }, "4000"],
+    ["the generation request is refused", { streamStatus: 503 }, "503"],
+    ["a responses answer is not an event stream", { noStream: true }, "no event stream", RESPONSES],
+    ["no responses event brings a count", { outputTokens: undefined }, "token count", RESPONSES],
+  ])(
+    "fails the stream check, and runs no tool check, when %s",
+    async (_cause, options, detail, api) => {
+      Object.assign(fake.options, options);
+      const { probe: got } = await runProbe(
+        api ? await saveManifest(manifest({ api }), `providers/${api}.json`) : undefined,
+      );
+
+      expect(got.ok).toBe(false);
+      expect(names(got)).toEqual(["health", "models", "stream"]);
+      expect(checkOf(got, "health")?.ok).toBe(true);
+      expect(checkOf(got, "models")?.ok).toBe(true);
+      expect(checkOf(got, "stream")?.ok).toBe(false);
+      expect(checkOf(got, "stream")?.detail).toContain(detail);
+      // The failed probe is stored too, so a reader can see what was wrong.
+      expect(
+        server.store.get<{ ok: number }>("SELECT ok FROM providers_probes WHERE id = ?", got.id)
+          ?.ok,
+      ).toBe(0);
+    },
+  );
+
+  it.each<[string, Options, string, string?]>([
+    ["the arguments are not JSON", { brokenToolArgs: true }, "not a JSON object"],
+    ["the tool request is refused", { toolStatus: 429 }, "429"],
+    ["a completions answer holds no tool call", { noToolCall: true }, NO_TOOL_CALL],
+    ["a responses answer holds no function call", { noToolCall: true }, NO_TOOL_CALL, RESPONSES],
+    ["responses arguments are not JSON", { brokenToolArgs: true }, "not a JSON object", RESPONSES],
+    ["an argument is fractional", { toolArgs: '{"a": 2.5, "b": 3}' }, NO_INTEGERS],
+    ["an argument is missing", { toolArgs: '{"a": 2}' }, NO_INTEGERS],
+    ["the arguments are empty", { toolArgs: "{}" }, NO_INTEGERS],
+  ])("fails the tool check when %s", async (_cause, options, detail, api) => {
+    Object.assign(fake.options, options);
+    const { probe: got } = await runProbe(
+      api ? await saveManifest(manifest({ api }), `providers/${api}.json`) : undefined,
+    );
 
     expect(got.ok).toBe(false);
-    expect(names(got)).toEqual(["health", "models", "stream"]);
-    expect(checkOf(got, "health")?.ok).toBe(true);
-    expect(checkOf(got, "models")?.ok).toBe(true);
-    expect(checkOf(got, "stream")?.ok).toBe(false);
-    // The failed probe is stored too, so a reader can see what was wrong.
-    expect(
-      server.store.get<{ ok: number }>("SELECT ok FROM providers_probes WHERE id = ?", got.id)?.ok,
-    ).toBe(0);
+    expect(names(got)).toEqual(["health", "models", "stream", "tool"]);
+    expect(checkOf(got, "tool")?.ok).toBe(false);
+    expect(checkOf(got, "tool")?.detail).toContain(detail);
   });
 
-  it("fails the stream check when the stream reports no token count", async () => {
-    fake.options.outputTokens = undefined; // text, but no claim about what it spent
-    const path = await saveManifest(manifest(), "providers/n.json");
-
-    const { probe: got } = await runProbe(path);
+  it("fails the tool check when the call is for another tool, without naming it", async () => {
+    fake.options.toolName = "subtract_numbers";
+    const { probe: got, text } = await runProbe();
 
     expect(got.ok).toBe(false);
-    expect(names(got)).toEqual(["health", "models", "stream"]);
-    expect(checkOf(got, "stream")?.detail).toContain("token count");
-  });
-
-  it("fails the stream check when the reported token count is more than the request allowed", async () => {
-    fake.options.outputTokens = 4_000; // more than the 1024 tokens the probe asked for
-    const path = await saveManifest(manifest(), "providers/o.json");
-
-    const { probe: got } = await runProbe(path);
-
-    expect(got.ok).toBe(false);
-    expect(names(got)).toEqual(["health", "models", "stream"]);
-    expect(checkOf(got, "stream")?.detail).toContain("4000");
+    expect(checkOf(got, "tool")?.detail).toContain(NO_TOOL_CALL);
+    // A name from the answer is compared, never repeated: it can hold anything the provider chose to echo.
+    expect(text).not.toContain("subtract_numbers");
   });
 
   it("fails the models check when the answer is bigger than pi-spore reads", async () => {
@@ -376,17 +385,6 @@ describe("provider probe", () => {
     expect(got.ok).toBe(false);
     expect(names(got)).toEqual(["health", "models"]);
     expect(checkOf(got, "models")?.detail).toContain("more than 2097152 bytes");
-  });
-
-  it("fails the tool check when the tool call arguments are not JSON", async () => {
-    fake.options.brokenToolArgs = true;
-    const path = await saveManifest(manifest(), "providers/f.json");
-
-    const { probe: got } = await runProbe(path);
-
-    expect(got.ok).toBe(false);
-    expect(names(got)).toEqual(["health", "models", "stream", "tool"]);
-    expect(checkOf(got, "tool")?.ok).toBe(false);
   });
 
   it("fails the first check and stops when the server never answers", async () => {
@@ -644,91 +642,6 @@ describe("provider probe", () => {
     // The other host never saw a request, let alone the key.
     expect(other.requests).toHaveLength(0);
     expectNoKey(text);
-  });
-
-  it("fails the stream check when the generation request is refused", async () => {
-    fake.options.streamStatus = 503;
-    const { probe: got } = await runProbe();
-
-    expect(got.ok).toBe(false);
-    expect(names(got)).toEqual(["health", "models", "stream"]);
-    expect(checkOf(got, "stream")?.detail).toContain("503");
-  });
-
-  it("fails the tool check when the tool request is refused", async () => {
-    fake.options.toolStatus = 429;
-    const { probe: got } = await runProbe();
-
-    expect(got.ok).toBe(false);
-    expect(names(got)).toEqual(["health", "models", "stream", "tool"]);
-    expect(checkOf(got, "tool")?.detail).toContain("429");
-  });
-
-  it("fails the responses stream check when the answer is not an event stream", async () => {
-    fake.options.noStream = true;
-    const path = await saveManifest(manifest({ api: "openai-responses" }), "providers/o.json");
-    const { probe: got } = await runProbe(path);
-
-    expect(got.ok).toBe(false);
-    expect(names(got)).toEqual(["health", "models", "stream"]);
-    expect(checkOf(got, "stream")?.detail).toContain("no event stream");
-  });
-
-  it("fails the responses stream check when no completion event brings a count", async () => {
-    fake.options.outputTokens = undefined;
-    const path = await saveManifest(manifest({ api: "openai-responses" }), "providers/p.json");
-    const { probe: got } = await runProbe(path);
-
-    expect(got.ok).toBe(false);
-    expect(checkOf(got, "stream")?.detail).toContain("token count");
-  });
-
-  it("fails the tool check when a completions answer holds no tool call", async () => {
-    fake.options.noToolCall = true;
-    const { probe: got } = await runProbe();
-
-    expect(got.ok).toBe(false);
-    expect(names(got)).toEqual(["health", "models", "stream", "tool"]);
-    expect(checkOf(got, "tool")?.detail).toContain("no add_numbers tool call");
-  });
-
-  it("fails the tool check when a responses answer holds no function call", async () => {
-    fake.options.noToolCall = true;
-    const path = await saveManifest(manifest({ api: "openai-responses" }), "providers/q.json");
-    const { probe: got } = await runProbe(path);
-
-    expect(got.ok).toBe(false);
-    expect(checkOf(got, "tool")?.detail).toContain("no add_numbers tool call");
-  });
-
-  it("fails the tool check when a responses tool call's arguments are not JSON", async () => {
-    fake.options.brokenToolArgs = true;
-    const path = await saveManifest(manifest({ api: "openai-responses" }), "providers/r.json");
-    const { probe: got } = await runProbe(path);
-
-    expect(got.ok).toBe(false);
-    expect(checkOf(got, "tool")?.detail).toContain("not a JSON object");
-  });
-
-  it("fails the tool check when the call is for another tool, without naming it", async () => {
-    fake.options.toolName = "subtract_numbers";
-    const { probe: got, text } = await runProbe();
-
-    expect(got.ok).toBe(false);
-    expect(checkOf(got, "tool")?.detail).toContain("no add_numbers tool call");
-    // A name from the answer is compared, never repeated: it can hold anything the provider chose to echo.
-    expect(text).not.toContain("subtract_numbers");
-  });
-
-  it("fails the tool check when the arguments hold no integers", async () => {
-    const fractional = await withToolArgs('{"a": 2.5, "b": 3}');
-    expectNoIntegers(fractional);
-
-    const missing = await withToolArgs('{"a": 2}');
-    expectNoIntegers(missing);
-
-    const empty = await withToolArgs("{}");
-    expectNoIntegers(empty);
   });
 
   it("refuses a manifest file that is not JSON, with the parser's reason", async () => {

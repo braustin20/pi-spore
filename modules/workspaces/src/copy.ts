@@ -3,7 +3,7 @@ import { dirname, join, normalize, relative, sep } from "node:path";
 import { ApiError, type Exec } from "@pi-spore/module-api";
 
 /**
- * Copies the gitignored files a new copy needs (R2.6, ADR 0018) from the main copy, with a reflink where the
+ * Copies the gitignored files a new copy needs from the main copy, with a reflink where the
  * filesystem supports it. Patterns are relative to the project root. Existing targets are left alone. Only paths are
  * logged and returned; file contents are never read.
  */

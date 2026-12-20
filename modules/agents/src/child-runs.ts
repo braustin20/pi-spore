@@ -1,7 +1,7 @@
 import { type ChildRun, type ChildTranscript, parse } from "@pi-spore/shared";
 import Type from "typebox";
 
-/** The widget keys pi-subagents uses to talk to an RPC host (spike Q5, ADR 0034). */
+/** The widget keys pi-subagents uses to talk to an RPC host. */
 export const CHILD_RUNS_WIDGET = "subagent-async";
 export const INSPECT_WIDGET = "subagent-inspect";
 
@@ -101,7 +101,7 @@ export function parseChildRuns(lines: unknown): ChildRun[] {
     );
 }
 
-/** Runs that hold a runner process. A queued run has none yet (ADR 0034). */
+/** Runs that hold a runner process. A queued run has none yet. */
 export const runningCount = (runs: readonly ChildRun[]): number =>
   runs.filter((run) => run.state === "running").length;
 

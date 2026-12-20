@@ -15,8 +15,8 @@ export const OR_SOL = "openrouter/openai/gpt-6.1-sol";
 export const JEV = "openrouter/~typesafe/jev-latest";
 
 /**
- * `thinkingLevelMap` per model, so pi-ai's `getSupportedThinkingLevels` gives the levels the real model takes
- * (ADR 0141): `null` removes a level, and xhigh and max need a mapping.
+ * `thinkingLevelMap` per model, so pi-ai's `getSupportedThinkingLevels` gives the levels the real model takes:
+ * `null` removes a level, and xhigh and max need a mapping.
  */
 const LEVEL_MAPS: Record<string, Record<string, string | null>> = {
   [STRATA]: {},

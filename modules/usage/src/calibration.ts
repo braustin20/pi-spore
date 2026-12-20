@@ -13,7 +13,7 @@ import type {
   CalibrationRung,
 } from "@pi-spore/shared";
 
-/** ADR 0144: under this many local outcomes a share says too little. */
+/** Under this many local outcomes a share says too little. */
 export const MIN_SAMPLE = 20;
 const MIN_PASS_SHARE = 0.9;
 const BUCKETS = 10;
@@ -27,7 +27,7 @@ export interface Outcome {
   fixPasses: number;
 }
 
-// Lines from before ADR 0141 lack `foundational` and `design`.
+// Lines written before rungs and plans existed lack `foundational` and `design`.
 type Answers = Partial<Record<Question, number>>;
 interface Decision {
   record: RoutingRecord;
@@ -42,7 +42,7 @@ function answersOf(record: RoutingRecord): Answers | undefined {
 }
 
 /**
- * The report of ADR 0144: how Jev's answers spread, and how local runs that followed them turned out. A local run
+ * The calibration report: how Jev's answers spread, and how local runs that followed them turned out. A local run
  * passed when its reviewer approved and its session never escalated to the cloud model. Buckets, bars, and the
  * suggested bar count only the outcomes of `model`, the current local target; `localModels` lists every local model.
  */

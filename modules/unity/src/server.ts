@@ -44,7 +44,7 @@ export const unityTrait: TraitDefinition = {
     const version = await readEditorVersion(projectPath);
     return version === undefined ? undefined : { id: "unity", detail: version };
   },
-  // R10.2: the import cache and the IDE project files, all gitignored.
+  // The import cache and the IDE project files, all gitignored.
   worktreeCopy: ["Library", "*.csproj", "*.sln"],
   async copyWarnings(projectPath) {
     const locked = await stat(join(projectPath, "Temp", "UnityLockfile")).catch(() => undefined);
@@ -54,7 +54,7 @@ export const unityTrait: TraitDefinition = {
         ]
       : [];
   },
-  // ADR 0177: the copied Library's build graph holds the main checkout's path, so Unity binds no scripts from the
+  // The copied Library's build graph holds the main checkout's path, so Unity binds no scripts from the
   // new one. Drop it in the copy only; Unity rebuilds it on the first open.
   async afterCopy(copyPath) {
     await rm(await libraryBee(copyPath), { recursive: true, force: true });
@@ -126,7 +126,7 @@ export function createUnityModule(options: UnityModuleOptions = {}): ServerModul
         }
       });
 
-      // ADR 0121: the lease of a deleted workspace goes with it.
+      // The lease of a deleted workspace goes with it.
       workspaces.beforeDeleteWorkspace(async (workspace) => {
         host.store.run("DELETE FROM unity_leases WHERE workspace_id = ?", workspace.id);
       });

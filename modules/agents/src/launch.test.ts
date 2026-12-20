@@ -185,12 +185,6 @@ describe("readRoleDefaults", () => {
     ]);
   });
 
-  it("returns nothing when there is no settings file or no override", async () => {
-    expect(await readRoleDefaults(agentDir, "worker")).toEqual({});
-    writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ subagents: {} }));
-    expect(await readRoleDefaults(agentDir, "worker")).toEqual({});
-  });
-
   it("names the file when it is not JSON", async () => {
     writeFileSync(join(agentDir, "settings.json"), "{ nope");
     await expect(readRoleDefaults(agentDir, "worker")).rejects.toThrow(

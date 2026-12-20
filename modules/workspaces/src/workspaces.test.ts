@@ -271,7 +271,7 @@ describe("workspaces with Git", () => {
     expect(git(workspace.path, "branch", "--show-current").trim()).toBe(workspace.line);
   });
 
-  // ADR 0177: a copied Library keeps its import cache but loses the build graph, which holds the main checkout's path.
+  // A copied Library keeps its import cache but loses the build graph, which holds the main checkout's path.
   it("drops Library/Bee from a copied Unity Library, for new and existing isolation", async () => {
     const repo = makeUnityRepo();
     git(repo, "branch", "feature/x");
@@ -296,7 +296,7 @@ describe("workspaces with Git", () => {
     }
   });
 
-  // ADR 0177: a symlinked Library stays one link in the copy, so removing through it would cut into the folder the
+  // A symlinked Library stays one link in the copy, so removing through it would cut into the folder the
   // main checkout points at. Refuse instead.
   it("refuses to drop Library/Bee through a symlinked Library", async () => {
     const cache = join(scratch, "shared-library");
@@ -314,7 +314,7 @@ describe("workspaces with Git", () => {
       name: "Linked",
       isolation: "new",
     });
-    // The refusal must preserve what the link points at: the main checkout's Library is never changed (ADR 0177).
+    // The refusal must preserve what the link points at: the main checkout's Library is never changed.
     expect(readFileSync(join(cache, "Bee", "graph.dag"), "utf8")).toBe(
       "bee graph of the shared cache",
     );
@@ -403,7 +403,7 @@ describe("workspaces with Git", () => {
     expect(workspace.line).toBeUndefined();
     expect(workspace.planner).toBe(false);
     expect(copied).toEqual([]);
-    // ADR 0177: no copy, so no trait afterCopy either: the main checkout's Library is untouched.
+    // No copy, so no trait afterCopy either: the main checkout's Library is untouched.
     expect(existsSync(join(repo, "Library", "Bee", "graph.dag"))).toBe(true);
   });
 
@@ -484,7 +484,7 @@ describe("workspaces with Git", () => {
     expect(git(project.path, "worktree", "list").trim().split("\n")).toHaveLength(1);
   });
 
-  describe("settings override (R17.2)", () => {
+  describe("settings override", () => {
     const settingsOf = async (id: string) =>
       parse(
         SettingsView,

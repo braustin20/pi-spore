@@ -181,7 +181,7 @@ const STEPS: { step: Step; label: string; Icon: ComponentType<{ className?: stri
 ];
 
 /**
- * Starts work from the card in one click (R11.4, ADR 0100): a new workspace on the project's default branch, with the
+ * Starts work from the card in one click: a new workspace on the project's default branch, with the
  * card's model.
  */
 function StartButton({
@@ -413,7 +413,7 @@ function ColumnView({
 }
 
 /**
- * The model for work from a card (ADR 0120). The empty value is the default, named by `defaultLabel`. A value the
+ * The model for work from a card. The empty value is the default, named by `defaultLabel`. A value the
  * list does not hold (loading, failed) stays an option, so loading never changes the selection.
  */
 function ModelSelect({
@@ -465,7 +465,7 @@ function ModelSelect({
 const startDefaultLabel = (card: Card | undefined) =>
   card?.model ? `Card's model (${card.model})` : "Default (orchestrator setting)";
 
-/** A start in an existing workspace reuses its chat, which keeps its model (ADR 0120). */
+/** A start in an existing workspace reuses its chat, which keeps its model. */
 function KeptModel() {
   return (
     <>
@@ -650,7 +650,7 @@ function afterStart(cardId: string, result: CreateWorkspaceResponse) {
 
 /**
  * Active workspaces work from this card may start in: those of its project, or any without one. Never a planner
- * workspace: its chats only write cards (ADR 0174).
+ * workspace: its chats only write cards.
  */
 const startTargets = (card: Card, workspaces: readonly Workspace[]) =>
   workspaces.filter(
@@ -661,7 +661,7 @@ const startTargets = (card: Card, workspaces: readonly Workspace[]) =>
   );
 
 /**
- * Starts work from the card (R11.4, ADR 0100): in a new workspace with the usual create form, in an active
+ * Starts work from the card: in a new workspace with the usual create form, in an active
  * workspace of its project, or in a new run. The card's brief goes to the workspace's worker chat, or to the run's
  * coordinator chat.
  */
@@ -1381,7 +1381,7 @@ function targetText(target: CardStartTarget, workspaces: readonly Workspace[]): 
 }
 
 /**
- * A `card-start` approval on Home (ADR 0100): the card as it is now (blocked or not), the target the agent asked for,
+ * A `card-start` approval on Home: the card as it is now (blocked or not), the target the agent asked for,
  * its reason, and a choice of another target before approving.
  */
 function CardStartView({ approval, busy, approve, decline }: ApprovalViewProps) {

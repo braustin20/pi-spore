@@ -2,7 +2,7 @@ import Type, { type Static } from "typebox";
 import { SettingsOverrideValues } from "./projects.js";
 
 /**
- * How a workspace is separated from the project's main copy. Neutral words, so non-Git providers fit (ADR 0005):
+ * How a workspace is separated from the project's main copy. Neutral words, so non-Git providers fit:
  * `new` makes a new isolated copy (Git: a worktree on a new branch; folder: a scratch copy), `existing` checks out
  * an existing line (Git: a branch) in a new worktree, and `in-place` works in the project folder itself.
  */
@@ -35,7 +35,7 @@ export const Workspace = Type.Object({
    */
   base: Type.Optional(Type.String()),
   state: WorkspaceState,
-  /** The project's hidden planner workspace: every chat in it is a read-only planner (ADR 0174). */
+  /** The project's hidden planner workspace: every chat in it is a read-only planner. */
   planner: Type.Boolean(),
   /** Archive the workspace when its PR merges. Absent: follows the `workspaces.archiveOnMerge` setting. */
   archiveOnMerge: Type.Optional(Type.Boolean()),
@@ -56,14 +56,14 @@ export const CreateWorkspaceRequest = Type.Object(
     line: Type.Optional(Type.String({ minLength: 1 })),
     /** For `new`: the line to start from. Default: the main copy's current line. For `existing`: recorded as the base. */
     base: Type.Optional(Type.String({ minLength: 1 })),
-    /** The settings override of this workspace (R17.2). */
+    /** The settings override of this workspace. */
     settings: Type.Optional(SettingsOverrideValues),
   },
   { additionalProperties: false },
 );
 export type CreateWorkspaceRequest = Static<typeof CreateWorkspaceRequest>;
 
-/** The result of a step another module ran around a copy, such as the `setup` action (R2.7). */
+/** The result of a step another module ran around a copy, such as the `setup` action. */
 export const StepReport = Type.Object({
   name: Type.String(),
   ok: Type.Boolean(),
@@ -75,7 +75,7 @@ export type StepReport = Static<typeof StepReport>;
 
 export const CreateWorkspaceResponse = Type.Object({
   workspace: Workspace,
-  /** Gitignored files copied into the new copy (R2.6). */
+  /** Gitignored files copied into the new copy. */
   copied: Type.Array(Type.String()),
   warnings: Type.Array(Type.String()),
   /** Steps that ran after the copy was made. A failed one leaves the workspace in place. */
@@ -83,7 +83,7 @@ export const CreateWorkspaceResponse = Type.Object({
 });
 export type CreateWorkspaceResponse = Static<typeof CreateWorkspaceResponse>;
 
-/** Finds or makes the project's planner workspace (ADR 0174). */
+/** Finds or makes the project's planner workspace. */
 export const PlannerWorkspaceRequest = Type.Object(
   { projectId: Type.String({ minLength: 1 }) },
   { additionalProperties: false },

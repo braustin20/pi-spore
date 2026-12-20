@@ -112,7 +112,7 @@ function StateChip({ agent }: { agent: Agent }) {
 }
 
 /**
- * The middle pane of the workspace view: the workspace's chats (ADR 0030) and the selected one. Without a chat in
+ * The middle pane of the workspace view: the workspace's chats and the selected one. Without a chat in
  * the route it shows the active worker chat, which the first visit creates.
  */
 function ChatPane({ workspace, chatId }: { workspace: Workspace; chatId?: string }) {
@@ -323,12 +323,12 @@ function ChatView({
 
   const { agent, chat, children, dialogs, contextUsage } = state;
   const busy = chat.busy || agent?.status === "busy";
-  // Runs only in an active workspace, and only as the active worker chat or a side chat (ADR 0030).
+  // Runs only in an active workspace, and only as the active worker chat or a side chat.
   const older = agent?.kind === "worker" && !agent.active;
   const active = workspace.state === "active" && agent?.active === true;
   const currentModel = state.model ? modelKey(state.model) : "";
   const modelOptions = models?.models ?? (state.model ? [state.model] : []);
-  // A virtual model such as spore/auto answers through another model; the picker names it (ADR 0009).
+  // A virtual model such as spore/auto answers through another model; the picker names it.
   const routed = routedModel(state);
   const routedTo = routed && modelKey(routed) !== currentModel ? routed : undefined;
   const current = modelOptions.find((model) => modelKey(model) === currentModel) ?? state.model;
@@ -349,7 +349,7 @@ function ChatView({
   const controls = (
     <>
       {agent?.kind === "stage" ? (
-        // A stage's model is fixed, so it is a label, not a choice (R4.4).
+        // A stage's model is fixed, so it is a label, not a choice.
         <span
           role="status"
           aria-label="Model"

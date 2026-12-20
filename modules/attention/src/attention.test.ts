@@ -58,7 +58,7 @@ let gate: {
   hold?: Promise<void>;
 };
 
-/** Another module with its own gate, as a model upgrade or "close Unity?" would register one (ADR 0100). */
+/** Another module with its own gate, as a model upgrade or "close Unity?" would register one. */
 const gateModule: ServerModule = {
   id: "gate",
   requires: ["agents", "attention"],
@@ -84,7 +84,7 @@ const gateModule: ServerModule = {
   },
 };
 
-/** Another module that adds items to Home, as github-pr, kanban, and usage do (ADR 0155). */
+/** Another module that adds items to Home, as github-pr, kanban, and usage do. */
 const sourceModule: ServerModule = {
   id: "source",
   requires: ["attention"],
@@ -364,7 +364,7 @@ describe("Home inbox", () => {
   // Home's Running panel shows one row per workspace, so the inbox picks the chat that says most about its work.
   it("shows one running row per workspace, and picks a working stage over the pipeline worker", async () => {
     const { agentId, workspaceId } = await makeAgent("lane");
-    // The workspace's pipeline runs on a stage chat, and it works first (R6).
+    // The workspace's pipeline runs on a stage chat, and it works first.
     const stage = startStage(workspaceId);
     await until(async () => agentsApi.get(stage.id).status === "busy");
     // Its worker chat ends its own run last and then waits for that stage, so its item is the newest one the
@@ -453,7 +453,7 @@ describe("Home inbox", () => {
     expect(buildWorkspaceRows([worker])[0]).not.toHaveProperty("others");
   });
 
-  /** A pipeline stage chat that works, as a run starts one (R6). */
+  /** A pipeline stage chat that works, as a run starts one. */
   function startStage(workspaceId: string) {
     return server.store.transaction(() => {
       const agent = agentsApi.createStage(workspaceId, { role: "reviewer", title: "Review 1" });
@@ -547,7 +547,7 @@ describe("Home inbox", () => {
     expect((await inbox()).running).toEqual([]);
   });
 
-  // A run lane works on its stage chats, so its worker chat sits stopped (R15.1). The workspace itself works for the
+  // A run lane works on its stage chats, so its worker chat sits stopped. The workspace itself works for the
   // run, which is what Home must show, as the list column does.
   it("shows a stopped worker chat as working for its workspace's pipeline run", async () => {
     const { agentId, workspaceId } = await makeAgent("gated");
@@ -700,7 +700,7 @@ describe("Home inbox", () => {
   });
 });
 
-describe("Home sources (ADR 0155)", () => {
+describe("Home sources", () => {
   const overdue: HomeNotice = {
     id: "card-1",
     at: 5_000,
@@ -770,7 +770,7 @@ describe("Home sources (ADR 0155)", () => {
   });
 });
 
-describe("approvals (ADR 0100)", () => {
+describe("approvals", () => {
   const file = (agentId: string, workspaceId: string, model = "big") =>
     approvals.file(
       { agentId, workspaceId },

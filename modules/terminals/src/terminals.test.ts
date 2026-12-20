@@ -226,7 +226,7 @@ function fakePty() {
 }
 
 describe("terminals", () => {
-  it("starts the shell in the workspace folder with the workspace env and the browser's size (R13.1)", async () => {
+  it("starts the shell in the workspace folder with the workspace env and the browser's size", async () => {
     await start();
     const ws = await workspace();
     const terminal = await open(ws.id);
@@ -270,7 +270,7 @@ describe("terminals", () => {
     expect((await listTerminals(terminal.workspaceId))[0]).toMatchObject({ cols: 120, rows: 40 });
   });
 
-  it("gives a reconnecting browser the scrollback, then live output (R13.2)", async () => {
+  it("gives a reconnecting browser the scrollback, then live output", async () => {
     await start();
     const terminal = await open((await workspace()).id);
     const first = await connect(terminal.id);
@@ -408,7 +408,7 @@ describe("terminals", () => {
     ).toBe(1);
   });
 
-  it("opens only for the user's token, from loopback pages (R1.2, ADR 0032)", async () => {
+  it("opens only for the user's token, from loopback pages", async () => {
     await start();
     const ws = await workspace();
     const terminal = await open(ws.id);
@@ -472,7 +472,7 @@ describe("terminals", () => {
     });
   });
 
-  it("pauses the shell while a visible browser is far behind, and resumes as it acks (Q51)", async () => {
+  it("pauses the shell while a visible browser is far behind, and resumes as it acks", async () => {
     const flow = watchFlow();
     await start({ flowControl: FLOW, spawn: flow.spawn });
     const terminal = await open((await workspace()).id);

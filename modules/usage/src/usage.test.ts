@@ -140,7 +140,7 @@ const writePlan = (plan: string, body: unknown) => {
   writeFileSync(join(server.paths.root, "usage", `${plan}.json`), JSON.stringify(body));
 };
 
-describe("Home items (ADR 0155, R18.4)", () => {
+describe("Home items", () => {
   const usageItems = async () =>
     (
       (await json(await server.request("GET", "/api/attention/inbox"))) as {
@@ -172,7 +172,7 @@ describe("Home items (ADR 0155, R18.4)", () => {
   });
 });
 
-describe("Home items follow plan files live (ADR 0155, R18.4)", () => {
+describe("Home items follow plan files live", () => {
   const noticeTitles = () =>
     (
       server.events.eventsOf("attention:inbox") as {
@@ -383,7 +383,7 @@ describe("GET /api/usage/tokens", () => {
   });
 });
 
-describe("GET /api/usage/tokens: plain Pi sessions (R18.3)", () => {
+describe("GET /api/usage/tokens: plain Pi sessions", () => {
   const plainSession = (folder: string, cwd: string, ...lines: string[]) => {
     const dir = join(scratch, "pi-agent", "sessions", folder);
     mkdirSync(dir, { recursive: true });
@@ -455,7 +455,7 @@ describe("GET /api/usage/tokens: plain Pi sessions (R18.3)", () => {
   });
 });
 
-describe("GET /api/usage/tokens: cache (R18.2)", () => {
+describe("GET /api/usage/tokens: cache", () => {
   it("re-sums a file that changed with the same size and modification time", async () => {
     const ws = await workspace();
     const dir = join(server.paths.sessions, ws.id);
@@ -477,7 +477,7 @@ describe("GET /api/usage/tokens: cache (R18.2)", () => {
   });
 });
 
-describe("GET /api/usage/tokens: per role (R18.2)", () => {
+describe("GET /api/usage/tokens: per role", () => {
   const untilSessions = async (workspaceId: string, count: number) => {
     for (let tries = 0; tries < 500; tries++) {
       if (agentsApi.sessionRoles(workspaceId).length >= count) return;
@@ -565,7 +565,7 @@ describe("format", () => {
   });
 });
 
-describe("token rows by role (R18.2)", () => {
+describe("token rows by role", () => {
   const row = (over: Partial<TokenUseRow>): TokenUseRow => ({
     projectName: "Game",
     workspaceName: "Fix jump",

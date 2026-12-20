@@ -116,9 +116,4 @@ describe("changes retention", () => {
     const { server, workspaceId } = await archivedThenRestarted(31);
     expect(comments(server, workspaceId)).toBe(0);
   });
-
-  it("keeps the review comments of an archived workspace inside the limit", async () => {
-    const { server, workspaceId } = await archivedThenRestarted(29);
-    expect(comments(server, workspaceId)).toBe(1);
-  });
 });

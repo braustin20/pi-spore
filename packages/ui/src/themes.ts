@@ -26,7 +26,7 @@ export const THEMES: readonly Theme[] = [
 
 export const DEFAULT_THEME = "spore-night";
 
-/** v1 keeps the choice in the browser; the settings module moves it to settings.json later (docs/design.md). */
+/** v1 keeps the choice in the browser; the settings module moves it to settings.json later. */
 export const THEME_STORAGE_KEY = "pi-spore.theme";
 
 /** The stored theme id. An id that no built-in theme has (for example a removed theme) gives the default. */

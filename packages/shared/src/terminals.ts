@@ -6,7 +6,7 @@ const Rows = Type.Integer({ minimum: 1, maximum: 500 });
 export const TerminalStatus = Type.Union([Type.Literal("running"), Type.Literal("exited")]);
 export type TerminalStatus = Static<typeof TerminalStatus>;
 
-/** A shell in a PTY in a workspace folder. It lives in the server's memory only (R13.2). */
+/** A shell in a PTY in a workspace folder. It lives in the server's memory only. */
 export const Terminal = Type.Object({
   id: Type.String(),
   workspaceId: Type.String(),
@@ -44,7 +44,7 @@ export const TERMINAL_INPUT_MAX = 8192;
 
 /**
  * The browser acks output in steps of this many characters, after xterm has drawn them. The server's flow control
- * counts what each visible browser has not acked yet (ADR 0050).
+ * counts what each visible browser has not acked yet.
  */
 export const TERMINAL_ACK_CHARS = 5000;
 

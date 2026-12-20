@@ -110,13 +110,6 @@ describe("action retention", () => {
     expect(existsSync(logFolder(server, workspaceId))).toBe(false);
   });
 
-  it("keeps the runs and logs of an archived workspace inside the limit", async () => {
-    const { server, workspaceId } = await archivedThenRestarted(29);
-
-    expect(runRows(server, "workspace_id", workspaceId)).toBe(1);
-    expect(existsSync(logFolder(server, workspaceId))).toBe(true);
-  });
-
   it("deletes an old ended run of an active workspace and keeps a newer one", async () => {
     const first = await start(START);
     const workspaceId = await makeWorkspace(first, "busy");

@@ -143,14 +143,14 @@ const REVIEWER_KEYS = [
 const GATE_KEYS = ["name", "gates", "fail_first", "with_previous"];
 const ALL_STAGE_KEYS = new Set([...WORKER_KEYS, ...REVIEWER_KEYS, ...GATE_KEYS]);
 
-/** The model `tier = "route"` stands for (R4.9). */
+/** The model `tier = "route"` stands for. */
 export const ROUTE_MODEL = "spore/auto";
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
 /**
- * Reads one pipeline file and checks it (R6.2). `name` is the file name without `.toml`, which the file's `id` must
+ * Reads one pipeline file and checks it. `name` is the file name without `.toml`, which the file's `id` must
  * equal. `label` is the path shown in errors. Any problem throws a 422 `bad_pipeline` that names the file.
  */
 export function parsePipeline(
@@ -207,7 +207,7 @@ function checkStages(
     const where = `stage "${stage.name}"`;
     if (seen.has(stage.name)) throw bad(`${where}: the name is used twice`);
     seen.add(stage.name);
-    // R17.3: a file in the repository never chooses models.
+    // A file in the repository never chooses models.
     if (stage.model !== undefined && source === "project") {
       throw bad(
         `${where}: model is not allowed in project pipeline files (R17.3); set it in ~/.pi-spore/pipelines/${name}.toml`,
@@ -233,7 +233,7 @@ function checkStages(
       throw bad(`${where}: tier ${stage.tier} is not built; use route or model`);
     if (stage.role === "worker" && index !== 0)
       throw bad(`${where}: only the first stage may be the worker stage`);
-    // ADR 0178: a group never holds the worker stage.
+    // A group never holds the worker stage.
     if (stage.with_previous === true && index === 1)
       throw bad(
         `${where}: with_previous = true needs a stage before it in the group; the worker stage is never in a group`,
@@ -271,7 +271,7 @@ async function readFolder(dir: string, source: PipelineSource): Promise<Pipeline
 }
 
 /**
- * Every pipeline a workspace can start, by id. A project file wins over a user file with the same id (R6.2). A bad
+ * Every pipeline a workspace can start, by id. A project file wins over a user file with the same id. A bad
  * file stays in the list with its error, and does not fall back to the built-in one.
  */
 export async function loadPipelines(userDir: string, projectDir: string): Promise<PipelineEntry[]> {

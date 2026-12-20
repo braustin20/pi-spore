@@ -1,5 +1,5 @@
 /**
- * Chat state rebuilt from Pi's RPC events (Pi docs: json.md). The server keeps one per agent for snapshots; the web
+ * Chat state rebuilt from Pi's RPC events. The server keeps one per agent for snapshots; the web
  * app keeps one per open chat. Both use `applyPiEvent`, so they agree.
  *
  * Messages are Pi `AgentMessage` values, kept loosely typed: Pi may add roles and fields, and the chat only reads a
@@ -7,7 +7,7 @@
  */
 
 /**
- * An image block as the server sends it to pages (ADR 0060). Pi's base64 `data` is replaced by `ref`, the SHA-256 of
+ * An image block as the server sends it to pages. Pi's base64 `data` is replaced by `ref`, the SHA-256 of
  * that data, which the page fetches from `GET /api/agents/:id/images/:ref`. Snapshots and live events stay small.
  */
 export interface ImageRef {
@@ -61,7 +61,7 @@ export const emptyChat = (): ChatState => ({
 type Block = Record<string, unknown>;
 type Event = Record<string, unknown> & { type?: unknown };
 
-/** What one agent did last shows in one short row on Home and in the chat page (R15). */
+/** What one agent did last shows in one short row on Home and in the chat page. */
 const ACTIVITY_LIMIT = 80;
 
 /** Where one text value becomes more than one line: CRLF, a lone CR, and the Unicode line separators, not only LF. */
@@ -89,7 +89,7 @@ function toolArgument(toolName: string, args: unknown): string | undefined {
 
 /**
  * What an agent does with one tool, as one line: `"<verb> <tool>: <arg>"`, with the argument left out for a tool
- * whose argument the row would not show (R15). The verb says whether it runs now or ran last (`Running`, `Ran`).
+ * whose argument the row would not show. The verb says whether it runs now or ran last (`Running`, `Ran`).
  */
 export function toolActivity(verb: string, toolName: string, args: unknown): string {
   const argument = toolArgument(toolName, args);
@@ -99,7 +99,7 @@ export function toolActivity(verb: string, toolName: string, args: unknown): str
 }
 
 /**
- * What the agent did last, as one short line, or undefined when the chat has shown nothing yet (R15). A tool that
+ * What the agent did last, as one short line, or undefined when the chat has shown nothing yet. A tool that
  * runs now comes first, then the last step of the newest finished message: the tool it called, or what it said.
  * It reads only finished messages and running tools, never streamed text and never a tool's result.
  */
@@ -125,7 +125,7 @@ export function chatActivity(chat: ChatState): string | undefined {
 
 /**
  * The physical model the router picked for a virtual model such as `spore/auto`, or undefined before any answer.
- * Pi records the physical model on each assistant message, so this follows reloads and reconnects (ADR 0009).
+ * Pi records the physical model on each assistant message, so this follows reloads and reconnects.
  */
 export function routedModel(chat: ChatState): { provider: string; id: string } | undefined {
   const messages = chat.streaming ? [...chat.messages, chat.streaming] : chat.messages;

@@ -43,7 +43,7 @@ const toLease = (row: LeaseRow): EditorLease => ({
   ...(row.seen_at === null ? {} : { seenAt: row.seen_at }),
 });
 
-/** Error code of `unity close --json` for a project without the Pipeline package (spike Q17). */
+/** Error code of `unity close --json` for a project without the Pipeline package. */
 const PIPELINE_MISSING = "PROJECTS_CLOSE_PIPELINE_MISSING";
 
 const CloseOutput = Type.Object({
@@ -346,7 +346,7 @@ export function createEditors(deps: EditorsDeps): UnityEditors & {
       }
       const project = await deps.projects.get(projectId);
       let result = await runUnity(["close", "--json", target], project.path, 90_000);
-      // Q17, ADR 0156: without the Pipeline package the editor has no graceful channel. The caller already has the
+      // Without the Pipeline package the editor has no graceful channel. The caller already has the
       // user's yes, and a graceful close would not save either, so --force changes only how the process ends.
       if (result.code !== 0 && pipelineMissing(result.stdout)) {
         result = await runUnity(["close", "--json", target, "--force"], project.path, 90_000);

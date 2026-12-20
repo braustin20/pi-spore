@@ -12,7 +12,7 @@ import { parse, type SettingEntry, type SettingSource, ValidationError } from "@
 import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
 import type { Static, TSchema } from "typebox";
 
-// R17.3: the project file may be committed and never chooses models.
+// The project file may be committed and never chooses models.
 const MODEL_KEYS = new Set(["model", "models", "provider", "thinking"]);
 
 function findModelKey(value: unknown, path: string): string | undefined {
@@ -38,7 +38,7 @@ async function readText(path: string): Promise<string | undefined> {
   }
 }
 
-/** Parses TOML. The committed project file never holds model keys (R17.3); the local override may. */
+/** Parses TOML. The committed project file never holds model keys; the local override may. */
 async function readConfig(
   path: string,
   options: { models: "never" | "allowed" },
@@ -100,7 +100,7 @@ const isFileSource = (source: SettingSource): boolean =>
   source === "global" || source === "project file" || source === "local override";
 
 /**
- * The settings of one install (R17, architecture 13). `home` is the pi-spore home folder. Modules declare keys in
+ * The settings of one install. `home` is the pi-spore home folder. Modules declare keys in
  * their setup, so until `finishDeclaring` runs, a key nobody declared yet is not an error. `finishDeclaring` then
  * checks the files once against every declaration and fails startup on a bad one.
  */
@@ -248,7 +248,7 @@ export function createSettings(
         if (!defs.has(key)) throw new Error(`A module detected "${key}", which no module declares`);
         values.set(key, { value, source: "detected" });
       }
-      // Later layers win (R17.2). A workspace or run override goes last.
+      // Later layers win. A workspace or run override goes last.
       const layers: Layer[] = [];
       const global = await readGlobal(globalPath);
       if (global) layers.push({ file: global, source: "global", code: "bad_settings" });

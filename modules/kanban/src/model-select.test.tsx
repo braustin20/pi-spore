@@ -208,29 +208,29 @@ const startBody = (send: ReturnType<typeof vi.fn>) =>
   send.mock.calls.find((call) => String(call[1]).endsWith("/start"))?.[2];
 
 describe("the model picker in the new-workspace start form", () => {
-  it("sends the picked model, and none for the default", async () => {
-    const { root, send } = await render({}, "ok");
-    const { form, picker } = await openNewWorkspaceForm(root);
-    expect(picker.textContent).toBe("Default (orchestrator setting)");
+  it("sends the picked model, and none for the default option", async () => {
+    const first = await render({}, "ok");
+    const { form, picker } = await openNewWorkspaceForm(first.root);
+    expect(picker.textContent).toBe(DEFAULT_LABEL);
 
     await choose(picker, "gpt-x");
     expect(picker.textContent).toBe("openai/gpt-x");
     await act(async () => button(form, "Start workspace").click());
-    expect(send).toHaveBeenCalledWith(
+    expect(first.send).toHaveBeenCalledWith(
       "POST",
       "kanban/cards/c1/start",
       expect.objectContaining({ model: "openai/gpt-x" }),
     );
-  });
 
-  it("sends no model for the default option", async () => {
-    const { root, send } = await render({}, "ok");
-    const { form, picker } = await openNewWorkspaceForm(root);
-    await choose(picker, "claude a");
-    await chooseDefault(picker, DEFAULT_LABEL);
-    await act(async () => button(form, "Start workspace").click());
-    expect(startBody(send)).toBeDefined();
-    expect(startBody(send)).not.toHaveProperty("model");
+    // The form clears its name after a start, so the default is tried on a fresh page.
+    container?.remove();
+    const second = await render({}, "ok");
+    const again = await openNewWorkspaceForm(second.root);
+    await choose(again.picker, "claude a");
+    await chooseDefault(again.picker, DEFAULT_LABEL);
+    await act(async () => button(again.form, "Start workspace").click());
+    expect(startBody(second.send)).toBeDefined();
+    expect(startBody(second.send)).not.toHaveProperty("model");
   });
 
   it("names the card's model in the default label", async () => {

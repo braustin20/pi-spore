@@ -47,7 +47,7 @@ describe("Markdown", () => {
     expect(bad?.getAttribute("href") ?? "").not.toContain("javascript:");
   });
 
-  it("shows a Markdown image as a link, so no remote image loads (ADR 0061)", () => {
+  it("shows a Markdown image as a link, so no remote image loads", () => {
     const root = render("![x](https://example.com/a.png)");
 
     expect(root.querySelector("img")).toBeNull();

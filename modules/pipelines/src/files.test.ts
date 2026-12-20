@@ -93,7 +93,7 @@ describe("pipeline files", () => {
       "adversarial",
       "gates",
     ]);
-    // ADR 0178 rule 19: adversarial and gates run in review's group.
+    // Adversarial and gates run in review's group.
     expect("stages" in entry && entry.stages.map((stage) => stage.with_previous)).toEqual([
       undefined,
       undefined,
@@ -147,17 +147,18 @@ describe("pipeline files", () => {
     expect(entry).not.toHaveProperty("path");
   });
 
-  it("uses a user file named light in place of the built-in one", async () => {
-    write(userDir, "light", implementOnly("light"));
+  it.each([
+    ["light", "user"],
+    ["revise", "project"],
+    ["default", "user"],
+  ] as const)(
+    "uses a %s file in the %s folder in place of the built-in one",
+    async (id, source) => {
+      write(source === "user" ? userDir : projectDir, id, implementOnly(id));
 
-    expect(await entryOf("light")).toMatchObject({ source: "user" });
-  });
-
-  it("uses a project file named revise in place of the built-in one", async () => {
-    write(projectDir, "revise", implementOnly("revise"));
-
-    expect(await entryOf("revise")).toMatchObject({ source: "project" });
-  });
+      expect(await entryOf(id)).toMatchObject({ source });
+    },
+  );
 
   it("allows worker reuse only on the worker stage, and never with a model or tier", () => {
     const reviewer = `${implementOnly("p")}\n[[stage]]\nname = "review"\nrole = "reviewer"\nworker = "reuse"\n`;
@@ -172,43 +173,41 @@ describe("pipeline files", () => {
     );
   });
 
-  it("refuses with_previous on the worker stage", () => {
-    expect(refusal(implementOnly("p", "with_previous = true"))).toBe(
+  it.each([
+    [
+      "on the worker stage",
+      implementOnly("p", "with_previous = true"),
       '/files/p.toml: stage "implement": key "with_previous" is not allowed on a worker stage',
-    );
-  });
-
-  it("refuses with_previous on the stage right after the worker stage", () => {
-    const text = `${implementOnly("p")}\n[[stage]]\nname = "review"\nrole = "reviewer"\nwith_previous = true\n`;
-    expect(refusal(text)).toBe(
+    ],
+    [
+      "on the stage right after the worker stage",
+      `${implementOnly("p")}\n[[stage]]\nname = "review"\nrole = "reviewer"\nwith_previous = true\n`,
       '/files/p.toml: stage "review": with_previous = true needs a stage before it in the group; the worker stage is never in a group',
-    );
+    ],
+  ])("refuses with_previous %s", (_where, text, message) => {
+    expect(refusal(text)).toBe(message);
   });
 
-  it("accepts a gate stage that joins a reviewer, and a reviewer that joins a gate stage", () => {
-    const gateJoins = `${implementOnly("p")}\n[[stage]]\nname = "review"\nrole = "reviewer"\n\n[[stage]]\nname = "gates"\ngates = ["check"]\nwith_previous = true\n`;
-    const reviewerJoinsGate = `${implementOnly("p")}\n[[stage]]\nname = "gates"\ngates = ["check"]\n\n[[stage]]\nname = "review"\nrole = "reviewer"\nwith_previous = true\n`;
-
-    const joined = parsePipeline(Buffer.from(gateJoins), "p", "user", "/files/p.toml");
-    const joinedGate = parsePipeline(Buffer.from(reviewerJoinsGate), "p", "user", "/files/p.toml");
-
-    expect(joined.stages[2]).toMatchObject({ name: "gates", with_previous: true });
-    expect(joinedGate.stages[2]).toMatchObject({ name: "review", with_previous: true });
-  });
-
-  it("accepts with_previous on a reviewer stage after another reviewer stage", () => {
-    const text = `${implementOnly("p")}\n[[stage]]\nname = "review"\nrole = "reviewer"\nwith_previous = false\n\n[[stage]]\nname = "adversarial"\nrole = "adversarial-reviewer"\nwith_previous = true\n`;
-
+  it.each([
+    [
+      "a gate stage that joins a reviewer",
+      `${implementOnly("p")}\n[[stage]]\nname = "review"\nrole = "reviewer"\n\n[[stage]]\nname = "gates"\ngates = ["check"]\nwith_previous = true\n`,
+      { name: "gates", with_previous: true },
+    ],
+    [
+      "a reviewer that joins a gate stage",
+      `${implementOnly("p")}\n[[stage]]\nname = "gates"\ngates = ["check"]\n\n[[stage]]\nname = "review"\nrole = "reviewer"\nwith_previous = true\n`,
+      { name: "review", with_previous: true },
+    ],
+    [
+      "with_previous on a reviewer stage after another reviewer stage",
+      `${implementOnly("p")}\n[[stage]]\nname = "review"\nrole = "reviewer"\nwith_previous = false\n\n[[stage]]\nname = "adversarial"\nrole = "adversarial-reviewer"\nwith_previous = true\n`,
+      { name: "adversarial", with_previous: true },
+    ],
+  ])("accepts %s", (_what, text, last) => {
     const pipeline = parsePipeline(Buffer.from(text), "p", "user", "/files/p.toml");
 
-    expect(pipeline.stages[1]).toMatchObject({ name: "review", with_previous: false });
-    expect(pipeline.stages[2]).toMatchObject({ name: "adversarial", with_previous: true });
-  });
-
-  it("uses a user file named default in place of the built-in one", async () => {
-    write(userDir, "default", implementOnly("default"));
-
-    expect(await entryOf("default")).toMatchObject({ source: "user" });
+    expect(pipeline.stages[2]).toMatchObject(last);
   });
 
   it("keeps a bad file in the list with its error, and does not fall back for a bad default", async () => {
@@ -235,7 +234,7 @@ describe("pipeline files", () => {
     );
   });
 
-  it("refuses a model in a project file with the R17.3 error, and accepts it in a user file", () => {
+  it("refuses a model in a project file with the project-file error, and accepts it in a user file", () => {
     const text = implementOnly("p", 'model = "fake/strong-1"');
 
     expect(refusal(text, "project")).toBe(

@@ -48,7 +48,7 @@ interface Failure {
 
 type JsonEvent = Record<string, unknown>;
 
-/** Pi's JSONL: records split on LF only (Pi's docs/json.md). A line that is not JSON is skipped. */
+/** Pi's JSONL: records split on LF only. A line that is not JSON is skipped. */
 function eventsOf(stdout: string): JsonEvent[] {
   const events: JsonEvent[] = [];
   for (const line of stdout.split("\n")) {
@@ -72,7 +72,7 @@ const notRun = (what: string, timeoutMs: number, error: unknown): string =>
     : `${what} could not start`;
 
 /**
- * Checks the new entry through Pi itself (ADR 0205, decision 6): Pi lists the model, and a short JSON-mode run with
+ * Checks the new entry through Pi itself: Pi lists the model, and a short JSON-mode run with
  * it streams text and makes one `read` call of a file in a temp folder. Returns the first failure, or undefined.
  */
 async function checkThroughPi(
@@ -173,7 +173,7 @@ async function checkThroughPi(
 }
 
 /**
- * The `provider-apply` approve (ADR 0205, decisions 6 and 8): refuse a changed subject or a changed file, back up the
+ * The `provider-apply` approve: refuse a changed subject or a changed file, back up the
  * file, write the new text, check it through Pi, and restore the backup on any failed check. It returns what
  * happened, so the approval closes and the agent hears it; it throws only when nothing was written.
  */
@@ -249,7 +249,7 @@ export async function applyProvider(
     options.settled(id, "failed", message);
     return message;
   };
-  // ADR 0205 decision 8: a restore never undoes an edit someone made after pi-spore wrote the file. A file pi-spore
+  // A restore never undoes an edit someone made after pi-spore wrote the file. A file pi-spore
   // cannot read back cannot be checked for one, so it stays as it is too.
   let now: ConfigFile;
   try {

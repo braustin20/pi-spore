@@ -252,7 +252,7 @@ function Extras({
 /** A changed file the tab can show rendered instead of as a diff. */
 const isMarkdown = (path: string) => /\.(md|markdown)$/i.test(path);
 
-/** One side of a changed image, with its size (ADR 0186). */
+/** One side of a changed image, with its size. */
 function ImageSide({ path, side, url }: { path: string; side: CommentSide; url: string }) {
   const loaded = useBlobUrl(url);
   const label = side === "old" ? "Before" : "After";
@@ -301,7 +301,7 @@ function ImageDiff({
   );
 }
 
-/** A changed Markdown file, shown as it reads. Comments stay on the diff (R8.3). */
+/** A changed Markdown file, shown as it reads. Comments stay on the diff. */
 function RenderedFile({
   diff,
   contentPath,
@@ -610,7 +610,7 @@ function CommentsBar({
   );
 }
 
-/** The Changes tab (R8): a scope picker, the changed files, one file's diff, and comments for the worker. */
+/** The Changes tab: a scope picker, the changed files, one file's diff, and comments for the worker. */
 function ChangesTab({ workspace }: { workspace: Workspace }) {
   const api = useApi();
   const [summary, setSummary] = useState<ChangesSummary | undefined>();

@@ -152,7 +152,7 @@ describe("the composer on a wide screen", () => {
 
 describe("the composer of a stage chat", () => {
   const stage: Agent = { ...idle, id: "a2", role: "worker", kind: "stage" };
-  // spore/auto answered through a local model: Pi records the physical model on the assistant message (ADR 0009).
+  // spore/auto answered through a local model: Pi records the physical model on the assistant message.
   const snapshot = {
     model: { provider: "spore", id: "auto", name: "Auto" },
     thinkingLevel: "high",

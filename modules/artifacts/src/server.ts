@@ -21,7 +21,7 @@ export * from "./contract.js";
 /** Topic of a workspace's artifact events: `artifacts:<workspace id>`. */
 export const ARTIFACTS_TOPIC = "artifacts:";
 
-// The disk holds the content. The row holds who wrote it, when, and where it came from (ADR 0070).
+// The disk holds the content. The row holds who wrote it, when, and where it came from.
 const MIGRATIONS = [
   `CREATE TABLE artifacts_artifacts (
     scope TEXT NOT NULL,
@@ -80,7 +80,7 @@ export function createFolderOpener(platform: NodeJS.Platform): (folder: string) 
 
 const MAX_PATH_CHARS = 255;
 
-/** What the viewer shows (R14.2): Markdown and images only, so `.env` and other repo files stay unreadable. */
+/** What the viewer shows: Markdown and images only, so `.env` and other repo files stay unreadable. */
 const VIEW_TYPES: Readonly<Record<string, string>> = {
   ".md": "text/markdown; charset=utf-8",
   ".markdown": "text/markdown; charset=utf-8",
@@ -183,7 +183,7 @@ export function createArtifactsModule(options: ArtifactsModuleOptions = {}): Ser
       const rootOf = (owner: ArtifactOwner) =>
         join(host.home.artifacts, `${owner.scope}s`, owner.id);
 
-      // A workspace stays an owner after it is archived: artifacts outlive the working copy (R14.3, ADR 0121).
+      // A workspace stays an owner after it is archived: artifacts outlive the working copy.
       const checkOwner = async (owner: ArtifactOwner): Promise<void> => {
         if (owner.scope === "workspace") workspaces.get(owner.id);
         else await projects.get(owner.id);
@@ -367,7 +367,7 @@ export function createArtifactsModule(options: ArtifactsModuleOptions = {}): Ser
         bytes: Buffer,
       ) => c.body(new Uint8Array(bytes), 200, byteHeaders(name, bytes));
 
-      // The core guard (ADR 0143, `guardRequest`) already refuses a non-loopback peer. `tailscale serve` connects
+      // The core guard (`guardRequest`) already refuses a non-loopback peer. `tailscale serve` connects
       // from loopback, so its headers are what mark a remote request.
       const isLocal = (c: { req: { header(name: string): string | undefined } }) =>
         c.req.header("x-forwarded-for") === undefined &&
@@ -433,7 +433,7 @@ export function createArtifactsModule(options: ArtifactsModuleOptions = {}): Ser
         return c.json(await artifacts.promote(c.req.param("id"), request.path));
       });
 
-      // R14.2: the viewer opens a Markdown or image file named by an absolute path or one relative to the workspace.
+      // The viewer opens a Markdown or image file named by an absolute path or one relative to the workspace.
       host.routes.get("/workspaces/:id/view", async (c) => {
         const workspace = workspaces.get(c.req.param("id"));
         const requested = c.req.query("path") ?? "";

@@ -25,7 +25,7 @@ const jwt = (exp: number) => `${b64({ alg: "none" })}.${b64({ exp })}.sig`;
 const FUTURE_EXP = START / 1000 + 5 * 24 * 60 * 60;
 const TOKEN = jwt(FUTURE_EXP);
 const ACCOUNT = "acct-1";
-/** What the module schedules between polls (ADR 0153). */
+/** What the module schedules between polls. */
 const POLL_MS = 60_000;
 
 /** A reset time this far ahead of the test clock, so no window reads as stale. The endpoint gives epoch seconds. */
@@ -173,7 +173,7 @@ afterEach(() => {
   rmSync(scratch, { recursive: true, force: true });
 });
 
-describe("polling Codex usage (ADR 0153)", () => {
+describe("polling Codex usage", () => {
   it("asks the usage endpoint with the Codex login and lists the plan windows", async () => {
     await start();
     await awaitFirstPoll();

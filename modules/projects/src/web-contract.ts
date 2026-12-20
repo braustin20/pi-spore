@@ -1,7 +1,7 @@
 import { defineInterface } from "@pi-spore/module-api";
 import type { ComponentType } from "react";
 
-/** A panel another web module adds to the Settings page, such as Role models (ADR 0181). */
+/** A panel another web module adds to the Settings page, such as Role models. */
 export interface SettingsSection {
   id: string;
   /** Lower comes first. */

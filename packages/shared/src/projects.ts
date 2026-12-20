@@ -32,7 +32,7 @@ export const AddProjectRequest = Type.Object(
 );
 export type AddProjectRequest = Static<typeof AddProjectRequest>;
 
-/** Where a resolved setting came from (R17.1). */
+/** Where a resolved setting came from. */
 export const SettingSource = Type.Union([
   Type.Literal("default"),
   Type.Literal("detected"),
@@ -50,7 +50,7 @@ export const ProjectConfigView = Type.Object({
 });
 export type ProjectConfigView = Static<typeof ProjectConfigView>;
 
-/** One resolved setting and where its value came from (R17.1). */
+/** One resolved setting and where its value came from. */
 export const SettingEntry = Type.Object({
   /** Dotted path, the same in every file: `agents.maxLive`. */
   key: Type.String(),
@@ -67,7 +67,7 @@ export type SettingEntry = Static<typeof SettingEntry>;
 export const SettingsView = Type.Object({ settings: Type.Array(SettingEntry) });
 export type SettingsView = Static<typeof SettingsView>;
 
-/** One setting change from the Settings page (ADR 0170): set `key` to `value`, or unset it. */
+/** One setting change from the Settings page: set `key` to `value`, or unset it. */
 export const SaveSettingRequest = Type.Union([
   Type.Object(
     { key: Type.String({ minLength: 1 }), value: Type.Unknown() },
@@ -84,7 +84,7 @@ export type SaveSettingRequest = Static<typeof SaveSettingRequest>;
 export const SaveSettingResponse = Type.Object({ setting: SettingEntry });
 export type SaveSettingResponse = Static<typeof SaveSettingResponse>;
 
-/** A nested table like the settings files; only project keys; checked by the resolver (R17.2). */
+/** A nested table like the settings files; only project keys; checked by the resolver. */
 export const SettingsOverrideValues = Type.Record(Type.String(), Type.Unknown());
 
 export const ProjectLines = Type.Object({

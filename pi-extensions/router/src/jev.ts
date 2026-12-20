@@ -1,5 +1,5 @@
 /**
- * The classifier questions of ADR 0024 and 0141. Each is a choice between a "good" answer (fit for a local model) and a
+ * The classifier questions. Each is a choice between a "good" answer (fit for a local model) and a
  * "bad" one. The router reads the probability of the good answer.
  */
 export const QUESTIONS = {
@@ -69,10 +69,10 @@ export const GOOD: Readonly<Record<Question, string>> = {
   design: "given",
 };
 
-/** Rung 3 when one of these falls below `router.heavyThreshold` (ADR 0141). */
+/** Rung 3 when one of these falls below `router.heavyThreshold`. */
 export const HEAVY_QUESTIONS: Question[] = ["visual", "design", "foundational"];
 
-/** Rung 1 only when all of these reach `router.threshold` (ADR 0141). */
+/** Rung 1 only when all of these reach `router.threshold`. */
 export const CHEAP_QUESTIONS: Question[] = ["bounded", "explicit", "straightforward"];
 
 /** Probability of the good answer per question. */

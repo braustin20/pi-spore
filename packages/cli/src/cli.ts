@@ -69,7 +69,7 @@ export interface CliDeps {
   newKey: () => string;
   /** The clock, in epoch milliseconds, for ages. */
   now: () => number;
-  /** Local programs and files, for the server commands (ADR 0184). */
+  /** Local programs and files, for the server commands. */
   system: {
     /** Runs a program with argv, stdio inherited. Resolves to its exit code. Rejects with "<file> not found" if missing. */
     run: (
@@ -364,7 +364,7 @@ async function health(deps: CliDeps, base: string, json: boolean): Promise<void>
   );
 }
 
-// Server commands (ADR 0184, R1.1, R1.2, R1.6). Every program runs through system.run with argv.
+// Server commands. Every program runs through system.run with argv.
 
 type System = CliDeps["system"];
 
@@ -564,7 +564,7 @@ async function serviceUninstall(deps: CliDeps, yes: boolean): Promise<void> {
 
 /**
  * True to go ahead with a restart. A restart stops the turns of the agents at work, so list them and ask
- * first (ADR 0184). A server that does not answer runs nothing, so there is nothing to stop.
+ * first. A server that does not answer runs nothing, so there is nothing to stop.
  */
 async function confirmRestart(deps: CliDeps, base: string): Promise<boolean> {
   if (!(await serverAnswers(deps, base))) {
@@ -693,7 +693,7 @@ function settingList(settings: readonly SettingEntry[], key: string): string[] {
   }
 }
 
-/** Advice only: pi-spore never runs tailscale (ADR 0143). */
+/** Advice only: pi-spore never runs tailscale. */
 async function remote(api: Api, deps: CliDeps, base: string, json: boolean): Promise<void> {
   const { settings } = await api.call("GET", "projects/settings", SettingsView);
   // No port means we cannot name the port to serve, so say which knob to turn.

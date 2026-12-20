@@ -70,14 +70,12 @@ async function render(shown: Run) {
 }
 
 describe("a merging lane", () => {
-  it("names the merge step in its chip", async () => {
-    const root = await render(run(lane("gate test")));
-    expect(root.textContent).toContain("Merging: gate test");
-  });
-
-  it("says Merging alone before the first step", async () => {
-    const root = await render(run(lane()));
-    expect(root.textContent).toContain("Merging");
-    expect(root.textContent).not.toContain("Merging:");
+  it.each([
+    ["names the merge step in its chip", "gate test", "Merging: gate test"],
+    ["says Merging alone before the first step", undefined, "Merging"],
+  ])("%s", async (_what, step, chip) => {
+    const root = await render(run(lane(step)));
+    expect(root.textContent).toContain(chip);
+    if (step === undefined) expect(root.textContent).not.toContain("Merging:");
   });
 });

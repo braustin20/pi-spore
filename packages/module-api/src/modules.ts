@@ -36,7 +36,7 @@ export interface ExecOptions {
   cwd: string;
   timeoutMs?: number;
   env?: Readonly<Record<string, string>>;
-  /** `"buffer"`: output as bytes, for binary files (ADR 0186). Without it, output is UTF-8 text. */
+  /** `"buffer"`: output as bytes, for binary files. Without it, output is UTF-8 text. */
   encoding?: "buffer";
 }
 
@@ -151,7 +151,7 @@ export interface JobStep<S, C> {
  */
 export type JobTimer = (run: () => Promise<void>, ms: number) => () => void;
 
-/** The durable job runner (ADR 0004). Jobs survive a restart: the runner resumes them on the step they were on. */
+/** The durable job runner. Jobs survive a restart: the runner resumes them on the step they were on. */
 export interface JobRunner {
   /** Declares a job kind. The kind starts with `<module id>.`. A repeated kind throws. */
   define<S, C>(kind: string, steps: readonly JobStep<S, C>[]): void;

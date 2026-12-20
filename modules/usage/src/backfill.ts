@@ -27,7 +27,6 @@ const FIRST_BACKFILL_KEY = "model-calls-backfill";
 
 export interface BackfillTotal {
   files: number;
-  /** Rows added. */
   rows: number;
   /** Rows that had no cost and got one from the session file. */
   costs: number;

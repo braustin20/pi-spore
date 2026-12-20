@@ -24,7 +24,7 @@ let agents: ReturnType<typeof createAgentsModule>;
 let approvals: Approvals;
 let dialogOpened: Promise<void>;
 
-/** A module with a gate, as the model upgrade or "close Unity?" modules register theirs (ADR 0100). */
+/** A module with a gate, as the model upgrade or "close Unity?" modules register theirs. */
 const gateModule: ServerModule = {
   id: "gate",
   requires: ["attention", "agents"],

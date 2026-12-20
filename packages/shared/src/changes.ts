@@ -1,7 +1,7 @@
 import Type, { type Static } from "typebox";
 
 /**
- * Which changes of a workspace to show (R8.1). Neutral words (ADR 0005): a "record" is a commit and a "line" is a
+ * Which changes of a workspace to show. Neutral words: a "record" is a commit and a "line" is a
  * branch. `uncommitted`: the working copy against the last record, new files included. `staged`: what the next
  * record would hold. `line`: every record on the line since it left its base. `record`: one record.
  */
@@ -119,7 +119,7 @@ export type DiffList = Static<typeof DiffList>;
 export const CommentSide = Type.Union([Type.Literal("old"), Type.Literal("new")]);
 export type CommentSide = Static<typeof CommentSide>;
 
-/** A comment on one diff line, for the worker (R8.3). */
+/** A comment on one diff line, for the worker. */
 export const DiffComment = Type.Object({
   id: Type.String(),
   workspaceId: Type.String(),
@@ -130,7 +130,7 @@ export const DiffComment = Type.Object({
   code: Type.String(),
   body: Type.String(),
   createdAt: Type.Integer(),
-  /** In the chat composer's batch: it goes with the next message the user sends (R8.3). */
+  /** In the chat composer's batch: it goes with the next message the user sends. */
   staged: Type.Boolean(),
   /** When it went to the worker. Sent comments leave the open list. */
   sentAt: Type.Optional(Type.Integer()),

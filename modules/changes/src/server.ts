@@ -81,7 +81,7 @@ export interface ChangesModuleOptions {
   maxContentBytes?: number;
 }
 
-/** The message "Send to agent" delivers: each comment with its file, line, and quoted code (R8.3). */
+/** The message "Send to agent" delivers: each comment with its file, line, and quoted code. */
 export function commentsMessage(comments: readonly DiffComment[]): string {
   const items = comments.map((comment, index) => {
     const where = `\`${comment.path}\` line ${comment.line}${comment.side === "old" ? " (a removed line, old numbering)" : ""}`;
@@ -211,7 +211,7 @@ export function createChangesModule(options: ChangesModuleOptions = {}): ServerM
         return [event];
       });
 
-      // A worker's run that ends has likely changed files, so open Changes tabs refresh (R8).
+      // A worker's run that ends has likely changed files, so open Changes tabs refresh.
       const lastStatus = new Map<string, AgentStatus>();
       agents.onChange((agentId, change) => {
         if (change !== "status") return;
@@ -223,7 +223,7 @@ export function createChangesModule(options: ChangesModuleOptions = {}): ServerM
         host.events.publish(`${CHANGES_TOPIC}${agent.workspaceId}`, event);
       });
 
-      // ADR 0121: the review comments of a deleted workspace go with it.
+      // The review comments of a deleted workspace go with it.
       workspaces.beforeDeleteWorkspace(async (workspace) => {
         host.store.run("DELETE FROM changes_comments WHERE workspace_id = ?", workspace.id);
       });
@@ -270,7 +270,7 @@ export function createChangesModule(options: ChangesModuleOptions = {}): ServerM
         return c.json(body);
       });
 
-      /** One side of a changed file (ADR 0186): an image of the type its name says, or text. */
+      /** One side of a changed file: an image of the type its name says, or text. */
       host.routes.get("/workspaces/:id/content", async (c) => {
         const current = await target(c.req.param("id"));
         const scope = scopeOf((name) => c.req.query(name), current);
@@ -345,7 +345,7 @@ export function createChangesModule(options: ChangesModuleOptions = {}): ServerM
         return c.json({ comment: toComment(row) }, 201);
       });
 
-      /** Puts open comments in the chat composer's batch, or takes them out again (R8.3). */
+      /** Puts open comments in the chat composer's batch, or takes them out again. */
       host.routes.post("/workspaces/:id/comments/stage", async (c) => {
         const request = parseJsonBody(StageCommentsRequest, await c.req.text(), "stage request");
         const workspace = workspaces.get(c.req.param("id"));
@@ -372,7 +372,7 @@ export function createChangesModule(options: ChangesModuleOptions = {}): ServerM
         return c.json({ comments: openComments(workspace.id) });
       });
 
-      // R8.3: the staged comments ride along with the next message typed in the workspace's active worker chat.
+      // The staged comments ride along with the next message typed in the workspace's active worker chat.
       agents.addPromptHook((agent) => {
         if (agent.kind !== "worker" || !agent.active) return undefined;
         const staged = openComments(agent.workspaceId).filter((comment) => comment.staged);

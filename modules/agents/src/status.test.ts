@@ -199,7 +199,7 @@ describe("workspaceStatuses", () => {
     expect(statuses.get("w2")?.text).toBe("Working: Implement");
   });
 
-  it("ignores a side chat's or an older chat's wait (ADR 0030)", () => {
+  it("ignores a side chat's or an older chat's wait", () => {
     const agents = [
       chat("a1", "idle"),
       chat("side", "idle", { kind: "side" }),

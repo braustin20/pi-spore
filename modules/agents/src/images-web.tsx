@@ -4,7 +4,7 @@ import { Button, cn, ImageViewer, Spinner } from "@pi-spore/ui";
 import { ImageIcon, ImageOff } from "lucide-react";
 import { createContext, type ReactNode, useContext, useState } from "react";
 
-/** The chat whose images a message list shows: refs and linked files are read through its routes (ADR 0060). */
+/** The chat whose images a message list shows: refs and linked files are read through its routes. */
 const ChatContext = createContext<string | undefined>(undefined);
 
 export function ChatImages({ agentId, children }: { agentId: string; children: ReactNode }) {
@@ -142,8 +142,8 @@ export function LinkedImage({
 }
 
 /**
- * An image on another site. It loads only after a click, because loading it tells that site the user read the chat
- * (ADR 0061). No referrer is sent.
+ * An image on another site. It loads only after a click, because loading it tells that site the user read the chat.
+ * No referrer is sent.
  */
 export function RemoteImage({ url, host, alt }: { url: string; host: string; alt: string }) {
   const [load, setLoad] = useState(false);

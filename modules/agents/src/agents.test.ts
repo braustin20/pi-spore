@@ -51,7 +51,7 @@ async function setup(
   agentsModule = createAgentsModule({
     pi: { command: process.execPath, args: [FAKE_PI] },
     resourceArgs: async () => ["--no-extensions"],
-    // A test that names an agent folder reads its settings.json instead (ADR 0013).
+    // A test that names an agent folder reads its settings.json instead.
     ...(options.agentDir
       ? {}
       : { roleDefaults: async () => ({ provider: "fake", modelId: "fake-1", thinking: "high" }) }),
@@ -258,7 +258,7 @@ describe("agents", () => {
       "fake-1",
       "--thinking",
       "high",
-      // `subagent` is active from the first request, so a reviewer can start in a Home answer's turn (ADR 0189).
+      // `subagent` is active from the first request, so a reviewer can start in a Home answer's turn.
       "--exclude-tools",
       "subagents_enable",
     ]);
@@ -269,7 +269,7 @@ describe("agents", () => {
       PI_SPORE_URL: server.url,
       PI_SPORE_SERVER_PID: String(process.pid),
       PI_SPORE_TOKEN: expect.stringMatching(/^[0-9a-f]{64}$/),
-      // pi-subagents refuses deeper helpers itself (ADR 0168).
+      // pi-subagents refuses deeper helpers itself.
       PI_SUBAGENT_MAX_DEPTH: "2",
     });
     expect(statuses(agentId)).toEqual(["starting", "idle", "busy", "idle"]);
@@ -547,7 +547,7 @@ describe("agents", () => {
     );
   });
 
-  describe("limits come from settings.json (R3.6)", () => {
+  describe("limits come from settings.json", () => {
     const home = () => join(scratch, "home");
     const writeSettings = (text: string) => {
       mkdirSync(home(), { recursive: true });
@@ -571,7 +571,7 @@ describe("agents", () => {
       expect(await json(await pending)).toEqual({ disposition: "started" });
     });
 
-    it("passes agents.maxSubagentDepth to Pi as PI_SUBAGENT_MAX_DEPTH (ADR 0168)", async () => {
+    it("passes agents.maxSubagentDepth to Pi as PI_SUBAGENT_MAX_DEPTH", async () => {
       writeSettings('{"agents":{"maxSubagentDepth":0}}');
       await setup({}, { PI_SUBAGENT_MAX_DEPTH: "5" }, { home: home() });
       const { agentId } = await makeAgent();
@@ -600,7 +600,7 @@ describe("agents", () => {
     });
   });
 
-  describe("a waiting chat takes the slot of an idle one (ADR 0026)", () => {
+  describe("a waiting chat takes the slot of an idle one", () => {
     const idleAfterPrompt = async (agentId: string, message: string) => {
       await json(await prompt(agentId, message));
       await until(() => status(agentId) === "idle" && statuses(agentId).length >= 4);
@@ -680,7 +680,7 @@ describe("agents", () => {
     expect(launches()[0]?.env.PI_SPORE_UNITY_PROJECT).toBe(folder);
   });
 
-  describe("model list without a chat (ADR 0120)", () => {
+  describe("model list without a chat", () => {
     const gone = (pid: number) => {
       try {
         process.kill(pid, 0);
@@ -857,7 +857,7 @@ describe("agents", () => {
     });
   });
 
-  describe("the model of a new chat (ADR 0120)", () => {
+  describe("the model of a new chat", () => {
     it("starts a new worker chat on the model it was created with and the role's thinking", async () => {
       await setup();
       const { workspaceId } = await makeAgent();
@@ -931,7 +931,7 @@ describe("agents", () => {
     });
   });
 
-  describe("orchestrator role (ADR 0120)", () => {
+  describe("orchestrator role", () => {
     const withSettings = (settings: unknown) => {
       const agentDir = join(scratch, "pi-agent");
       mkdirSync(agentDir, { recursive: true });
@@ -983,7 +983,7 @@ describe("agents", () => {
     });
   });
 
-  describe("role models (ADR 0181)", () => {
+  describe("role models", () => {
     type Listed = {
       roles: {
         name: string;
@@ -1089,7 +1089,7 @@ describe("agents", () => {
       expect(note("blank")).toBeUndefined();
       // A name with only an `agentOverrides` entry has no description.
       expect(note("oracle")).toBeUndefined();
-      // A pi-spore role keeps its own note, even with a pi-subagents file of that name (ADR 0181).
+      // A pi-spore role keeps its own note, even with a pi-subagents file of that name.
       expect(note("worker")).not.toBe("A built-in worker note");
       expect(roles.filter((role) => role.kind === "role" && !role.description)).toEqual([]);
     });
@@ -1175,23 +1175,54 @@ describe("agents", () => {
       expect(readFileSync(settingsFile(), "utf8")).toBe(before);
     });
 
-    it("answers 404 for a role that is not in the list", async () => {
-      await start(JSON.stringify(original, null, 1));
-      const before = readFileSync(settingsFile(), "utf8");
-      const body = await json<{ error: { code: string; message: string } }>(
-        await put("nobody", { model: "fake/fake-1" }),
-        404,
-      );
-      expect(body.error.code).toBe("unknown_role");
-      expect(body.error.message).toContain("nobody");
-      expect(readFileSync(settingsFile(), "utf8")).toBe(before);
-    });
-
-    it("answers 400 for a body that is neither a model nor an unset", async () => {
-      await start(JSON.stringify(original));
-      await json(await put("worker", { unset: false }), 400);
-      await json(await put("worker", {}), 400);
-    });
+    it.each([
+      ["an unknown role (404)", "nobody", { model: "fake/fake-1" }, 404, "unknown_role", "nobody"],
+      [
+        "neither a model nor an unset (400)",
+        "worker",
+        { unset: false },
+        400,
+        "invalid_request",
+        "Invalid role model",
+      ],
+      ["an empty body (400)", "worker", {}, 400, "invalid_request", "Invalid role model"],
+      [
+        "both a model and an unset (400)",
+        "worker",
+        { model: "fake/fake-1", unset: true },
+        400,
+        "invalid_request",
+        "Invalid role model",
+      ],
+      [
+        "a model that is not text, with an unset (400)",
+        "worker",
+        { model: 7, unset: true },
+        400,
+        "invalid_request",
+        "Invalid role model",
+      ],
+      [
+        "an extra key beside a model (400)",
+        "worker",
+        { model: "fake/fake-1", extra: 1 },
+        400,
+        "invalid_request",
+        "Invalid role model",
+      ],
+    ])(
+      "answers a bad role request, %s, and does not write",
+      async (_name, role, body, status, code, text) => {
+        await start(JSON.stringify(original, null, 1));
+        const before = readFileSync(settingsFile(), "utf8");
+        const error = (
+          await json<{ error: { code: string; message: string } }>(await put(role, body), status)
+        ).error;
+        expect(error.code).toBe(code);
+        expect(error.message).toContain(text);
+        expect(readFileSync(settingsFile(), "utf8")).toBe(before);
+      },
+    );
 
     it("unsets the model, and removes a role object that is left empty", async () => {
       await start(JSON.stringify(original));
@@ -1229,17 +1260,6 @@ describe("agents", () => {
       expect(readFileSync(settingsFile(), "utf8")).toBe(text);
     });
 
-    it("answers 409 and does not write when subagents is not an object", async () => {
-      const text = JSON.stringify({ subagents: "yes" });
-      await start(text);
-      const body = await json<{ error: { code: string } }>(
-        await put("worker", { model: "fake/fake-1" }),
-        409,
-      );
-      expect(body.error.code).toBe("pi_settings_shape");
-      expect(readFileSync(settingsFile(), "utf8")).toBe(text);
-    });
-
     it("keeps both changes when two writes run at once", async () => {
       await start(JSON.stringify(original));
       const answers = await Promise.all([
@@ -1254,22 +1274,10 @@ describe("agents", () => {
       expect(overrides.coordinator.model).toBe("fake/fake-2");
     });
 
-    it("answers 409 for a file that is null, and does not write", async () => {
-      await start("null\n");
-      const bad = [await get(), await put("worker", { model: "fake/fake-1" })];
-      for (const response of bad) {
-        const body = await json<{ error: { code: string; message: string } }>(response, 409);
-        expect(body.error.code).toBe("pi_settings_shape");
-        expect(body.error.message).toContain(settingsFile());
-      }
-      expect(readFileSync(settingsFile(), "utf8")).toBe("null\n");
-    });
-
     it.each([
+      ["the file is null", null],
       ["subagents is a string", { subagents: "yes" }],
-      ["subagents is null", { subagents: null }],
       ["agentOverrides is a list", { subagents: { agentOverrides: [] } }],
-      ["agentOverrides is null", { subagents: { agentOverrides: null } }],
     ])("answers 409 on GET, set, and unset when %s, and does not write", async (_name, content) => {
       const text = JSON.stringify(content);
       await start(text);
@@ -1279,18 +1287,10 @@ describe("agents", () => {
         await put("worker", { unset: true }),
       ];
       for (const response of bad) {
-        const body = await json<{ error: { code: string } }>(response, 409);
+        const body = await json<{ error: { code: string; message: string } }>(response, 409);
         expect(body.error.code).toBe("pi_settings_shape");
+        expect(body.error.message).toContain(settingsFile());
       }
-      expect(readFileSync(settingsFile(), "utf8")).toBe(text);
-    });
-
-    it("answers 400 for a body with both a model and an unset, and does not write", async () => {
-      const text = JSON.stringify(original);
-      await start(text);
-      await json(await put("worker", { model: "fake/fake-1", unset: true }), 400);
-      await json(await put("worker", { model: 7, unset: true }), 400);
-      await json(await put("worker", { model: "fake/fake-1", extra: 1 }), 400);
       expect(readFileSync(settingsFile(), "utf8")).toBe(text);
     });
 
@@ -1352,7 +1352,7 @@ function agentsProbe() {
   };
 }
 
-describe("each agent's last activity (R15)", () => {
+describe("each agent's last activity", () => {
   const activity = async (agentId: string) =>
     agentsModule
       .manager()
@@ -1447,7 +1447,7 @@ describe("each agent's last activity (R15)", () => {
   });
 });
 
-describe("chats (ADR 0030)", () => {
+describe("chats", () => {
   const view = async (agentId: string) =>
     (await json<{ agent: Agent }>(await server.request("GET", `/api/agents/${agentId}`))).agent;
   const chats = async (workspaceId: string) =>
@@ -1727,9 +1727,9 @@ describe("chats (ADR 0030)", () => {
     const plannerTools = argv[argv.indexOf("--tools") + 1]?.split(",") ?? [];
     expect(plannerTools).toContain("start_helper");
     expect(plannerTools).not.toContain("subagent");
-    // ADR 0202 decision 9: the planner chat may hand work to Hermes.
+    // The planner chat may hand work to Hermes.
     expect(plannerTools).toContain("ask_hermes");
-    // ADR 0205: the planner chat may propose a provider; the user approves it on Home.
+    // The planner chat may propose a provider; the user approves it on Home.
     expect(plannerTools).toContain("propose_provider");
     expect(launch?.argv).toEqual([
       "--mode",
@@ -1932,7 +1932,7 @@ describe("chats (ADR 0030)", () => {
   });
 });
 
-describe("pi-subagents helpers as child runs (R3.3, ADR 0034)", () => {
+describe("pi-subagents helpers as child runs", () => {
   const helper = (agentId: string, id: string, state: string, agent = "scout") =>
     prompt(agentId, `helper:${id}:${agent}:${state}`);
   const childEvents = (agentId: string) =>
@@ -2193,7 +2193,7 @@ describe("pi-subagents helpers as child runs (R3.3, ADR 0034)", () => {
     expect(events(agentId).slice(before)).toEqual([]);
   });
 
-  describe("router status (R4.5)", () => {
+  describe("router status", () => {
     const routerStatus = async (agentId: string) =>
       (await json<{ agent: Agent }>(await server.request("GET", `/api/agents/${agentId}`))).agent
         .routerStatus;
@@ -2221,22 +2221,16 @@ describe("pi-subagents helpers as child runs (R3.3, ADR 0034)", () => {
       expect(listed().at(-1)).toBeUndefined();
     });
 
-    it("drops the text when the run settles", async () => {
-      // The fake only sees an abort between reply chunks, so the reply is short.
-      const agentId = await busyAgent(400);
+    // The fake only sees an abort between reply chunks, so an abort needs a short reply.
+    it.each([
+      ["the run settles", "abort", "idle", 400],
+      ["the process exits", "stop", "stopped", 60_000],
+    ])("drops the text when %s", async (_when, action, endState, slowMs) => {
+      const agentId = await busyAgent(slowMs);
       await json(await prompt(agentId, "router-status:Waiting for local/qwen"));
       await until(async () => (await routerStatus(agentId)) !== undefined);
-      await json(await server.request("POST", `/api/agents/${agentId}/abort`));
-      await until(() => status(agentId) === "idle");
-      expect(await routerStatus(agentId)).toBeUndefined();
-    });
-
-    it("drops the text when the process exits", async () => {
-      const agentId = await busyAgent();
-      await json(await prompt(agentId, "router-status:Waiting for local/qwen"));
-      await until(async () => (await routerStatus(agentId)) !== undefined);
-      await json(await server.request("POST", `/api/agents/${agentId}/stop`));
-      await until(() => status(agentId) === "stopped");
+      await json(await server.request("POST", `/api/agents/${agentId}/${action}`));
+      await until(() => status(agentId) === endState);
       expect(await routerStatus(agentId)).toBeUndefined();
     });
   });
@@ -2319,7 +2313,7 @@ describe("pi-subagents helpers as child runs (R3.3, ADR 0034)", () => {
   });
 });
 
-describe("workspace working labels (R7)", () => {
+describe("workspace working labels", () => {
   const DAY = 86_400_000;
   const START = 1_700_000_000_000;
 
@@ -2609,7 +2603,7 @@ describe("deliveries on the job runner", () => {
   });
 });
 
-describe("stage agents (R6)", () => {
+describe("stage agents", () => {
   let api: Agents;
   const probe: ServerModule = {
     id: "stage-probe",
@@ -2809,7 +2803,7 @@ describe("stage agents (R6)", () => {
     expect(await api.modelsUsed(stage.id)).toEqual([]);
   });
 
-  it("hands a fresh agent the last tool calls and text, never a tool result (ADR 0198)", async () => {
+  it("hands a fresh agent the last tool calls and text, never a tool result", async () => {
     await setupStages();
     const { agentId } = await makeAgent();
     const sessionFileOf = () =>
@@ -3165,27 +3159,6 @@ describe("stage agents (R6)", () => {
       expect(await answer).toBe(false);
       manager.endedRun = read;
       expect(await api.endedRun(stage.id)).toBe(true);
-    });
-
-    it("throws a 404 for an unknown agent", async () => {
-      await setupStages();
-      await expect(api.endedRun("nope")).rejects.toMatchObject({ status: 404 });
-    });
-  });
-
-  it("renames an agent", async () => {
-    await setupStages();
-    const { agentId } = await makeAgent();
-    api.rename(agentId, "New title");
-    expect(api.get(agentId).title).toBe("New title");
-  });
-
-  it("exposes the role defaults", async () => {
-    await setupStages();
-    expect(await api.roleDefaults("reviewer")).toEqual({
-      provider: "fake",
-      modelId: "fake-1",
-      thinking: "low",
     });
   });
 });

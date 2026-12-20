@@ -1,27 +1,27 @@
 import Type, { type Static, type TSchema } from "typebox";
 import { Check, Errors } from "typebox/value";
 
-/** The roles of a pipeline's stage agents. `PI_SPORE_STAGE_ROLE` holds one of them (R6). */
+/** The roles of a pipeline's stage agents. `PI_SPORE_STAGE_ROLE` holds one of them. */
 const STAGE_ROLES = ["worker", "reviewer", "adversarial-reviewer"] as const;
 export type StageRole = (typeof STAGE_ROLES)[number];
 
-/** `PI_SPORE_RUN_ROLE`: the coordinator of a run, or an agent in one of its lanes (R7). */
+/** `PI_SPORE_RUN_ROLE`: the coordinator of a run, or an agent in one of its lanes. */
 const RUN_ROLES = ["coordinator", "lane"] as const;
 
-/** How the extension finds the server: set by pi-spore on every agent process (architecture 2). */
+/** How the extension finds the server: set by pi-spore on every agent process. */
 export interface BridgeEnv {
   url: string;
   token: string;
   /** The pi-spore server's own pid, so the bash guard can refuse to stop it. */
   serverPid: number;
   /**
-   * `side`: a read-only side chat (ADR 0033). `planner`: a chat that plans one project as kanban cards
-   * (ADR 0174). `stage`: a pipeline stage agent (R6). Each gets its own rules.
+   * `side`: a read-only side chat. `planner`: a chat that plans one project as kanban cards. `stage`: a pipeline
+   * stage agent. Each gets its own rules.
    */
   chatKind: "worker" | "side" | "planner" | "stage";
   /** Set exactly when `chatKind` is `stage`. */
   stageRole?: StageRole;
-  /** Set in a run's chats (R7): the coordinator, or an agent in one of its lanes. */
+  /** Set in a run's chats: the coordinator, or an agent in one of its lanes. */
   runRole?: (typeof RUN_ROLES)[number];
   /** Set exactly when `runRole` is: the run's id. */
   runId?: string;
@@ -128,7 +128,7 @@ export class BridgeClient {
 
   /**
    * GET, or POST with a JSON body. A POST with `receipt` sends it as the Idempotency-Key, so a replayed tool call
-   * gets the first answer (R16.3).
+   * gets the first answer.
    */
   async call<const S extends TSchema>(
     schema: S,

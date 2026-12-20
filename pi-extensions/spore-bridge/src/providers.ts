@@ -1,5 +1,5 @@
 /**
- * `propose_provider` (ADR 0205, decisions 3 and 6): ask the user to add the provider a manifest names to Pi. pi-spore
+ * `propose_provider`: ask the user to add the provider a manifest names to Pi. pi-spore
  * probes it and builds the `models.json` change itself; nothing changes until the user approves on Home.
  */
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";

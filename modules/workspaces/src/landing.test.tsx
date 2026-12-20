@@ -22,7 +22,7 @@ const projects: Project[] = [
   },
 ];
 
-/** The component another module sets as the landing page, as the agent graph will (ADR 0176). */
+/** The component another module sets as the landing page, as the agent graph will. */
 const Landing: ComponentType<{ projectId?: string | undefined }> = ({ projectId }) => (
   <p>Landing: {projectId ?? "all projects"}</p>
 );

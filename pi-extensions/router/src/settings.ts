@@ -78,7 +78,7 @@ const LadderEntry = Type.Object(
   { additionalProperties: false },
 );
 
-/** A plan's three models, cheapest first (ADR 0141). `plan` names the usage file. */
+/** A plan's three models, cheapest first. `plan` names the usage file. */
 const Ladder = Type.Object(
   {
     plan: Type.String({
@@ -266,7 +266,7 @@ const RouterSection = Type.Object(
 );
 
 /** The parts of `~/.pi-spore/settings.json` the router reads. Other keys belong to the server. `null` removes a
- * built-in tier (ADR 0023). */
+ * built-in tier. */
 const SettingsFile = Type.Object({
   router: Type.Optional(RouterSection),
   tiers: Type.Optional(Type.Record(Type.String(), Type.Union([TierSchema, Type.Null()]))),
@@ -291,32 +291,32 @@ export type LadderEntry = Static<typeof LadderEntry>;
 export type Ladder = Static<typeof Ladder>;
 
 export interface RouterSettings {
-  /** Classifier model for the routing questions (ADR 0009). */
+  /** Classifier model for the routing questions. */
   classifier: string;
-  /** Cloud plans in order of preference. The task goes to the first plan that is not full (ADR 0141). */
+  /** Cloud plans in order of preference. The task goes to the first plan that is not full. */
   ladders: Ladder[];
   localTargets: LocalTarget[];
-  /** Least probability of every cheap "good" Jev answer for rung 1 (ADR 0024, 0141). */
+  /** Least probability of every cheap "good" Jev answer for rung 1. */
   threshold: number;
   /** Rung 3 when a good answer of visual, design, or foundational is below this. Pressure never lowers it. */
   heavyThreshold: number;
   /** Rung 3 when the token estimate is above this. */
   large: number;
-  /** Most sessions that may wait for a busy local target; more go to the cloud (ADR 0141). */
+  /** Most sessions that may wait for a busy local target; more go to the cloud. */
   maxQueued: number;
   /** Local first-token time, in whole seconds, above which the cloud takes a rung-1 task. 0 means no limit. */
   localMaxFirstTokenSeconds: number;
-  /** Chance a pipeline worker task goes local when "straightforward" or "visual" is its only blocker (ADR 0144, 0173). */
+  /** Chance a pipeline worker task goes local when "straightforward" or "visual" is its only blocker. */
   explore: number;
   /** The same under usage pressure. The visual question keeps `threshold`. */
   pressureThreshold: number;
-  /** Claude usage pressure: weekly above `weekly`, or 5-hour at or above `fiveHour` (R4.10). */
+  /** Claude usage pressure: weekly above `weekly`, or 5-hour at or above `fiveHour`. */
   pressure: { weekly: number; fiveHour: number };
-  /** A plan window seen longer ago than this is stale (R18.5). */
+  /** A plan window seen longer ago than this is stale. */
   usageMaxAgeMinutes: number;
   /** Which subscription plan a provider draws on. Providers not listed have no plan window. */
   plans: Record<string, string>;
-  /** Model strength order (ADR 0023), by `provider/id`. */
+  /** Model strength order, by `provider/id`. */
   tiers: Record<string, Tier>;
 }
 
@@ -423,7 +423,7 @@ export function resolveSettings(file: unknown, path: string): RouterSettings {
   const { router = {}, tiers: fileTiers = {} } = parse(SettingsFile, file, path);
   // Every key comes from the file, so merge through a Map: assigning `tiers["__proto__"] = tier` would feed the
   // prototype setter and lose the entry. A `null` removes a tier only where one was set, and a model with no tier is
-  // an error at the point of use, not here (ADR 0023).
+  // an error at the point of use, not here.
   const merged = new Map(Object.entries(DEFAULT_TIERS));
   const removed = new Set<string>();
   for (const [model, tier] of Object.entries(fileTiers)) {
@@ -454,7 +454,7 @@ export function resolveSettings(file: unknown, path: string): RouterSettings {
   return settings;
 }
 
-/** The router never routes to `spore/auto` (it would loop) or to a `top` model (ADR 0141), or to a model the file
+/** The router never routes to `spore/auto` (it would loop) or to a `top` model, or to a model the file
  * takes a tier away from, because the router could only fail on it later. */
 function checkRoutable(settings: RouterSettings, removed: ReadonlySet<string>, path: string): void {
   const check = (setting: string, model: string) => {
@@ -511,7 +511,7 @@ export interface RouterSettingEntry {
   default: unknown;
 }
 
-/** Every router setting with its resolved value, for the settings page (R17.1). */
+/** Every router setting with its resolved value, for the settings page. */
 export async function routerSettingEntries(home: string): Promise<RouterSettingEntry[]> {
   const path = join(home, "settings.json");
   const file = (await readSettingsFile(path)) as {
@@ -547,7 +547,7 @@ export function splitModel(ref: string): { provider: string; id: string } {
   return { provider: ref.slice(0, slash), id: ref.slice(slash + 1) };
 }
 
-/** The tier of a model. A model with no tier is an error at the point of use (ADR 0023). */
+/** The tier of a model. A model with no tier is an error at the point of use. */
 export function tierOf(settings: RouterSettings, ref: string): Tier {
   const tier = settings.tiers[ref];
   if (!tier) throw new Error(`${ref} has no tier; add it to "tiers" in settings.json`);

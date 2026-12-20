@@ -31,7 +31,7 @@ export function orderChats<T extends Pick<Agent, "kind" | "active" | "createdAt"
 }
 
 /**
- * Where an agent process is. `waiting`: queued for a live slot (ADR 0026). `failed`: the last start or run failed;
+ * Where an agent process is. `waiting`: queued for a live slot. `failed`: the last start or run failed;
  * the next prompt tries again.
  */
 export const AgentStatus = Type.Union([
@@ -44,7 +44,7 @@ export const AgentStatus = Type.Union([
 ]);
 export type AgentStatus = Static<typeof AgentStatus>;
 
-/** The roles of a review pipeline's stage agents (R6, ADR 0006). */
+/** The roles of a review pipeline's stage agents. */
 export const StageRole = Type.Union([
   Type.Literal("worker"),
   Type.Literal("reviewer"),
@@ -53,7 +53,7 @@ export const StageRole = Type.Union([
 export type StageRole = Static<typeof StageRole>;
 
 /**
- * `orchestrator`: a workspace chat. `planner`: a chat of a project's planner workspace, read-only (ADR 0174). The
+ * `orchestrator`: a workspace chat. `planner`: a chat of a project's planner workspace, read-only. The
  * others are the stage roles of a pipeline's agents.
  */
 export const AgentRole = Type.Union([
@@ -64,8 +64,8 @@ export const AgentRole = Type.Union([
 export type AgentRole = Static<typeof AgentRole>;
 
 /**
- * A workspace's chats (ADR 0030). `worker`: the chat that writes; only the workspace's active worker chat can run.
- * `side`: a read-only chat next to it, with read-only tools only. `stage`: an agent of a review pipeline stage (R6);
+ * A workspace's chats. `worker`: the chat that writes; only the workspace's active worker chat can run.
+ * `side`: a read-only chat next to it, with read-only tools only. `stage`: an agent of a review pipeline stage;
  * its role says what it may do.
  */
 export const ChatKind = Type.Union([
@@ -75,22 +75,22 @@ export const ChatKind = Type.Union([
 ]);
 export type ChatKind = Static<typeof ChatKind>;
 
-/** A model as `provider/id`: a provider without a slash or space, then an id without a space (ADR 0120). */
+/** A model as `provider/id`: a provider without a slash or space, then an id without a space. */
 export const ModelRef = Type.String({ pattern: "^[^\\s/]+/\\S+$" });
 export type ModelRef = Static<typeof ModelRef>;
 
 /**
- * A name that can have a default model in Pi's `subagents.agentOverrides` (ADR 0181). `role`: a pi-spore role, even
+ * A name that can have a default model in Pi's `subagents.agentOverrides`. `role`: a pi-spore role, even
  * when pi-subagents has an agent of the same name. `subagent`: any other name.
  */
 export const RoleModel = Type.Object({
   name: Type.String(),
   kind: Type.Union([Type.Literal("role"), Type.Literal("subagent")]),
-  /** One line on what the role or agent does, for the Settings page. Missing when none is known (ADR 0181). */
+  /** One line on what the role or agent does, for the Settings page. Missing when none is known. */
   description: Type.Optional(Type.String()),
   /** The raw `model` of the override. Missing when none is set. */
   model: Type.Optional(Type.String()),
-  /** The role whose model this one runs on when it has none (ADR 0175, ADR 0181). */
+  /** The role whose model this one runs on when it has none. */
   fallback: Type.Optional(Type.Literal("orchestrator")),
 });
 export type RoleModel = Static<typeof RoleModel>;
@@ -131,7 +131,7 @@ export const Agent = Type.Object({
   helpersRunning: Type.Optional(Type.Integer()),
   /** What the agent waits on while it is idle, such as a pipeline run. Set by another module; in memory only. */
   workingFor: Type.Optional(Type.String()),
-  /** "Waiting for <model>" while the router waits for a busy local model (R4.5). Missing otherwise. */
+  /** "Waiting for <model>" while the router waits for a busy local model. Missing otherwise. */
   routerStatus: Type.Optional(Type.String()),
   createdAt: Type.Integer(),
 });
@@ -162,7 +162,7 @@ export const ContextUsage = Type.Object({
 });
 export type ContextUsage = Static<typeof ContextUsage>;
 
-/** An extension dialog waiting for an answer (R5.6). Mirrors Pi's `extension_ui_request` for dialog methods. */
+/** An extension dialog waiting for an answer. Mirrors Pi's `extension_ui_request` for dialog methods. */
 export const AgentDialog = Type.Object({
   id: Type.String(),
   method: Type.Union([
@@ -208,7 +208,7 @@ export const ChildRunStep = Type.Object({
 export type ChildRunStep = Static<typeof ChildRunStep>;
 
 /**
- * A background pi-subagents helper of a worker chat (R3.3, ADR 0034): one runner process. Foreground helpers run
+ * A background pi-subagents helper of a worker chat: one runner process. Foreground helpers run
  * inside the worker's process and are not child runs.
  */
 export const ChildRun = Type.Object({
@@ -276,7 +276,7 @@ export const RenameChatRequest = Type.Object(
 );
 export type RenameChatRequest = Static<typeof RenameChatRequest>;
 
-/** Image types the chat sends to Pi and shows (R5.1). */
+/** Image types the chat sends to Pi and shows. */
 export const IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"] as const;
 
 /**
@@ -342,7 +342,7 @@ export const DialogAnswer = Type.Object(
 );
 export type DialogAnswer = Static<typeof DialogAnswer>;
 
-/** Pi's `get_available_models` data, and the answer of `GET /api/agents/models` (ADR 0120). */
+/** Pi's `get_available_models` data, and the answer of `GET /api/agents/models`. */
 export const ModelChoices = Type.Object({
   models: Type.Array(AgentModel),
   /** The router settings error when settings.json is bad; the models still list, without tiers. */

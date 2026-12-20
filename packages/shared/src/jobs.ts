@@ -9,7 +9,7 @@ export const JobState = Type.Union([
 ]);
 export type JobState = Static<typeof JobState>;
 
-/** A durable job of the runner (ADR 0004). `subject` is whatever the module that owns the kind started it with. */
+/** A durable job of the runner. `subject` is whatever the module that owns the kind started it with. */
 export const Job = Type.Object({
   id: Type.String(),
   kind: Type.String(),

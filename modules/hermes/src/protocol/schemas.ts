@@ -1,8 +1,8 @@
 import Type, { type Static, type TSchema } from "typebox";
 
-// Shapes probed on Hermes v0.23.3 (docs/spikes/hermes-protocol.md). Hermes may add fields, so objects allow unknown
+// Shapes probed on Hermes v0.23.3. Hermes may add fields, so objects allow unknown
 // keys; the fields pi-spore reads are required. Bodies pi-spore sends are closed: no extra key, and so no provider or
-// model override (ADR 0202 decision 7).
+// model override.
 
 const Open = <P extends Record<string, TSchema>>(properties: P) => Type.Object(properties);
 const Closed = <P extends Record<string, TSchema>>(properties: P) =>
@@ -47,7 +47,7 @@ const Maybe = Type.Optional(Type.String());
 
 /**
  * A control the run waits on. Its `prompt_id` is the `request_id` of the answer. The other fields are shown to the
- * user when present; the spike did not see their names on a live approval, so none is required (card Hermes 1.5).
+ * user when present; the probe of a live approval did not show their names, so none is required.
  */
 export const PendingControl = Open({
   prompt_id: Type.String(),
@@ -57,7 +57,7 @@ export const PendingControl = Open({
   question: Maybe,
 });
 
-// This build can leave the run's runtime fields blank. Blank means unknown, never a failure (ADR 0202 decision 7).
+// This build can leave the run's runtime fields blank. Blank means unknown, never a failure.
 const Blank = Type.Optional(Type.Union([Type.String(), Type.Null()]));
 const Generation = Type.Integer({ minimum: 0 });
 

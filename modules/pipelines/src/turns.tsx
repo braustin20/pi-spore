@@ -36,7 +36,7 @@ export function FindingItems({ findings }: { findings: readonly Finding[] }) {
 
 /**
  * The tests a worker added. A regression test of a bug fix is marked; a test with a proof shows the artifact path of
- * the run that shows it failing (ADR 0206).
+ * the run that shows it failing.
  */
 export function TestList({ tests }: { tests: readonly TestProof[] }) {
   return (
