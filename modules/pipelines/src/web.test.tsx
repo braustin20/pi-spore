@@ -139,7 +139,61 @@ const expanded = (root: HTMLElement) => rows(root).map((row) => row.getAttribute
 const header = (section: HTMLElement) => section.firstElementChild as HTMLElement;
 const toggle = (section: HTMLElement) => header(section).querySelector("button") as HTMLElement;
 
+const button = (root: HTMLElement, text: string) =>
+  [...root.querySelectorAll("button")].find((b) => b.textContent === text);
+const click = (root: HTMLElement, text: string) =>
+  act(async () => (button(root, text) as HTMLButtonElement).click());
+const fill = (element: HTMLElement, value: string) =>
+  act(async () => {
+    const proto = element instanceof HTMLInputElement ? HTMLInputElement : HTMLTextAreaElement;
+    Object.getOwnPropertyDescriptor(proto.prototype, "value")?.set?.call(element, value);
+    element.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+
 describe("Pipeline tab", () => {
+  it("leads with the active run, then its result before Start and earlier runs", async () => {
+    const { root, send } = await mount([]);
+    expect(root.querySelector("form")).not.toBeNull();
+    const older = run({ id: "r0", pipelineId: "old", state: "passed" });
+    const current = run({ turns: [TASK] });
+    await send([older, current]);
+    expect(root.querySelector("section")).toBe(card(root, "default"));
+    expect(rows(root)).toHaveLength(1);
+    expect(root.querySelector("form")).toBeNull();
+    expect(button(root, "Start another pipeline")).toBeUndefined();
+
+    await send([{ ...current, state: "failed", message: "check failed" }, older]);
+    expect(root.textContent).toMatch(
+      /Latest result.*check failed.*Start another pipeline.*Earlier runs.*old/,
+    );
+    expect(button(root, "Start another pipeline")?.getAttribute("aria-expanded")).toBe("false");
+    expect(root.querySelector("form")).toBeNull();
+    expect(rows(root)).toHaveLength(1);
+    expect(button(root, "Retry")).toBeUndefined();
+  });
+
+  it("keeps a folded Start draft and explicit timeline choices across updates", async () => {
+    const latest = run({ state: "passed", turns: [TASK] });
+    const { root, send } = await mount([latest], [{ id: "default", source: "built-in" }]);
+    const start = "Start another pipeline";
+    await click(root, start);
+    await fill(root.querySelector("textarea") as HTMLTextAreaElement, "My draft");
+    await send([latest]);
+    expect(root.querySelector("textarea")?.value).toBe("My draft");
+    await click(root, start);
+    await click(root, "default");
+    await send([latest]);
+    expect(rows(root)).toHaveLength(0);
+    await click(root, "default");
+    const next = run({ id: "r2", pipelineId: "next", paused: true });
+    await send([next, latest]);
+    expect(rows(card(root, "default"))).toHaveLength(2);
+    expect(button(root, start)).toBeUndefined();
+    await send([run({ id: "r2", pipelineId: "next", state: "passed" }), latest]);
+    await click(root, start);
+    expect(root.querySelector("textarea")?.value).toBe("My draft");
+  });
+
   it("opens the newest run only, and opens an older run on a click", async () => {
     const newest = run({ id: "r2", pipelineId: "new", turns: [TASK] });
     const older = run({
@@ -176,9 +230,9 @@ describe("Pipeline tab", () => {
       "a slice name, with the pipeline id as a chip after it",
       { name: "push_line tool" },
       "push_line tool",
-      /^push_line tooldefaultbuilt-inRunning/,
+      /^push_line toolRunningdefaultbuilt-in/,
     ],
-    ["no name, and no extra chip", {}, "default", /^defaultbuilt-inRunning/],
+    ["no name, and no extra chip", {}, "default", /^defaultRunningbuilt-in/],
   ])("shows the header button for a run with %s", async (_what, fields, button, text) => {
     const { root } = await mount([run(fields)]);
     const headerEl = header(card(root, "default"));
@@ -194,18 +248,11 @@ describe("Pipeline tab", () => {
     expect(input.maxLength).toBe(80);
     expect(input.placeholder).toBe("Short name of this slice");
 
-    const fill = (element: HTMLElement, value: string) =>
-      act(async () => {
-        const proto = element instanceof HTMLInputElement ? HTMLInputElement : HTMLTextAreaElement;
-        Object.getOwnPropertyDescriptor(proto.prototype, "value")?.set?.call(element, value);
-        element.dispatchEvent(new Event("input", { bubbles: true }));
-      });
-    const submit = () =>
-      act(async () => {
-        root.querySelector("form")?.requestSubmit();
-      });
+    const submit = async () => {
+      await fill(brief, "Do it");
+      await act(async () => root.querySelector("form")?.requestSubmit());
+    };
 
-    await fill(brief, "Do it");
     await submit();
     await fill(input, "  push_line tool ");
     await submit();
@@ -244,6 +291,11 @@ describe("Pipeline tab", () => {
     const log = rows(root)[2]?.closest("li")?.querySelector("details");
     expect(log?.open).toBe(false);
     expect(log?.textContent).toContain("RAW LOG LINE");
+    await click(root, "default");
+    expect(rows(root)).toHaveLength(0);
+    expect(root.textContent).toContain("gate test failed");
+    expect(root.textContent).toContain("src/a.test.ts > adds");
+    expect(root.textContent).not.toContain("RAW LOG LINE");
   });
 
   it("keeps a row the user opened open when new data arrives", async () => {
@@ -263,12 +315,6 @@ describe("Pipeline tab", () => {
 describe("Pause and Resume", () => {
   const buttons = (root: HTMLElement) =>
     [...header(card(root, "default")).querySelectorAll("button")].map((b) => b.textContent);
-  const click = (root: HTMLElement, text: string) =>
-    act(async () =>
-      (
-        [...root.querySelectorAll("button")].find((b) => b.textContent === text) as HTMLElement
-      ).click(),
-    );
 
   it("shows Pause on a running run, and a click posts pause", async () => {
     const { root, sent } = await mount([run({})]);
@@ -286,25 +332,26 @@ describe("Pause and Resume", () => {
     expect(sent).toEqual([{ method: "POST", path: "pipelines/runs/r1/resume", body: undefined }]);
   });
 
-  it("shows no Pause on a run that waits for the user", async () => {
-    const { root } = await mount([run({ state: "waiting_user" })]);
+  it("keeps the Home decision and Cancel but no Pause when folded", async () => {
+    const { root, send } = await mount([run({ turns: [TASK] })]);
+    await click(root, "default");
+    await send([run({ state: "waiting_user", turns: [TASK], message: "Round limit" })]);
+    expect(rows(root)).toHaveLength(0);
+    expect(root.textContent).toContain("The decision is on Home. Round limit");
     expect(buttons(root)).toEqual(["default", "Cancel"]);
+    expect(button(root, "Start another pipeline")).toBeUndefined();
   });
 });
 
 describe("Retry and Fresh agent", () => {
   const buttons = (root: HTMLElement) =>
     [...card(root, "default").querySelectorAll("button")].map((b) => b.textContent);
-  const click = (root: HTMLElement, text: string) =>
-    act(async () =>
-      (
-        [...root.querySelectorAll("button")].find((b) => b.textContent === text) as HTMLElement
-      ).click(),
-    );
 
   it("shows Retry and Fresh agent on a blocked run with an open turn, and posts retry and fresh", async () => {
     const open = turn({ id: "t-open" });
     const { root, sent } = await mount([run({ blocked: "no report", turns: [TASK, open] })]);
+    await click(root, "default");
+    expect(root.textContent).toContain("no report");
     expect(buttons(root)).toContain("Retry");
     expect(buttons(root)).toContain("Fresh agent");
     await click(root, "Retry");
@@ -315,6 +362,8 @@ describe("Retry and Fresh agent", () => {
 
   it("shows Retry but no Fresh agent on a blocked run whose turns all reported", async () => {
     const { root } = await mount([run({ blocked: "uncommitted files", turns: [TASK] })]);
+    await click(root, "default");
+    expect(root.textContent).toContain("uncommitted files");
     expect(buttons(root)).toContain("Retry");
     expect(buttons(root)).not.toContain("Fresh agent");
   });

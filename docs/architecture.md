@@ -1019,13 +1019,16 @@ fail_first = "artifact"
 | `POST /api/pipelines/runs/:id/cancel` | Stops a run. |
 
 - Topic `pipelines:<workspace id>` sends `{ type: "runs", runs }` on subscribe and after every change.
-- Web: a Pipeline tab (after PR) with a start form (pipeline, optional name, brief) when no run is active, and the
-  runs, newest first. Only the newest run is open; an older run shows its header and step bar until clicked. A run
-  shows a header line (the name, then the pipeline id as a chip, or the pipeline id alone; source, state, elapsed
-  time, Pause or Resume on a `running` run, Cancel; a paused run's chip says `Paused`), a step bar with each stage's state and counts (a click scrolls to the stage; a parallel group is one box with its
-  members side by side, each with its own state), the notices
-  (message up to `GATE_LOG_HEADING`, so a gate failure shows its headline and failed tests; `blocked` with Retry, and Fresh agent when the run has an open turn),
-  and a numbered timeline: every turn by `createdAt`, plus a Gates row that holds a failed gate's log in a closed
+- Web: the Pipeline tab shows the start form (pipeline, optional name, brief) when there are no runs. A `running`
+  or `waiting_user` run comes first and hides the form. Otherwise the latest result comes first, followed by the
+  folded start form. Earlier runs follow in feed order. Only the first timeline opens by default. Live updates
+  preserve explicit choices and the workspace's unsent form draft, even when folded.
+  Each header shows the name and pipeline id (or just the id), state, source, elapsed time, Pause or Resume on a
+  `running` run and Cancel on an active run. A paused run's chip says `Paused`. The step bar shows each stage's
+  state and counts (a click opens the timeline and scrolls to the stage; a parallel group is one box with its
+  members side by side). Folding the timeline keeps the header, steps, Home decision, action errors, failure
+  headline and failed tests (message up to `GATE_LOG_HEADING`), and `blocked` with Retry and, for an open turn,
+  Fresh agent. The numbered timeline shows every turn by `createdAt`, plus a Gates row that holds a failed gate's log in a closed
   block, ANSI codes removed. A fix or polish row belongs to the worker stage and names the stages it answers; a polish row or a last fix row lists each
   response (`<n>. Fixed` or `<n>. Declined: <reason>`), and the worker step counts it as `polishing` or `polished`. Each row is one line (kind and
   round, verdict, finding counts, `model`, duration, `attempt N` from 2) and opens to the summary, findings by severity (minor closed),

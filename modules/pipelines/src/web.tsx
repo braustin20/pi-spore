@@ -66,8 +66,16 @@ function useRuns(workspaceId: string): PipelineRun[] | undefined {
   return runs;
 }
 
-function StartForm({ workspace }: { workspace: Workspace }) {
+function StartForm({
+  workspace,
+  mode,
+}: {
+  workspace: Workspace;
+  mode: "empty" | "active" | "another";
+}) {
   const api = useApi();
+  const [expanded, setExpanded] = useState(false);
+  const active = mode === "active";
   const [pipelines, setPipelines] = useState<PipelineView[] | undefined>();
   const [pipeline, setPipeline] = useState("");
   const [brief, setBrief] = useState("");
@@ -76,15 +84,22 @@ function StartForm({ workspace }: { workspace: Workspace }) {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
+    if (active) return;
+    let live = true;
     api
       .get(`pipelines/workspaces/${workspace.id}`)
       .then((raw) => {
+        if (!live) return;
         const found = parse(PipelineList, raw, "pipeline list").pipelines;
         setPipelines(found);
-        setPipeline(found.find((entry) => !entry.error)?.id ?? "");
+        const choices = found.filter((entry) => !entry.error);
+        setPipeline((id) => choices.find((entry) => entry.id === id)?.id ?? choices[0]?.id ?? "");
       })
-      .catch((caught) => setError(message(caught)));
-  }, [api, workspace.id]);
+      .catch((caught) => live && setError(message(caught)));
+    return () => {
+      live = false;
+    };
+  }, [api, workspace.id, active]);
 
   const start = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -96,20 +111,26 @@ function StartForm({ workspace }: { workspace: Workspace }) {
         brief,
         ...(name.trim() ? { name: name.trim() } : {}),
       });
+      setExpanded(false);
+      setName("");
+      setBrief("");
     } catch (caught) {
       setError(message(caught));
     }
     setBusy(false);
   };
 
+  if (active) return null;
   const broken = pipelines?.filter((entry) => entry.error) ?? [];
-  return (
-    <form onSubmit={(event) => void start(event)} className="flex flex-col gap-3 p-4">
-      <SectionLabel>Start a pipeline</SectionLabel>
-      {error && <Notice tone="fail">{error}</Notice>}
+  const fields = (
+    <form onSubmit={(event) => void start(event)} className="flex flex-col gap-3">
       {pipelines?.length === 0 && <Notice>No pipelines found for this project.</Notice>}
       <Field label="Pipeline">
-        <Select value={pipeline} onChange={(event) => setPipeline(event.target.value)}>
+        <Select
+          disabled={busy}
+          value={pipeline}
+          onChange={(event) => setPipeline(event.target.value)}
+        >
           {pipelines?.map((entry) => (
             <option key={entry.id} value={entry.id} disabled={Boolean(entry.error)}>
               {entry.id} ({entry.source}){entry.error ? ", has an error" : ""}
@@ -124,6 +145,7 @@ function StartForm({ workspace }: { workspace: Workspace }) {
       ))}
       <Field label="Name">
         <Input
+          disabled={busy}
           maxLength={80}
           value={name}
           onChange={(event) => setName(event.target.value)}
@@ -132,6 +154,7 @@ function StartForm({ workspace }: { workspace: Workspace }) {
       </Field>
       <Field label="Brief">
         <Textarea
+          disabled={busy}
           rows={8}
           value={brief}
           onChange={(event) => setBrief(event.target.value)}
@@ -149,6 +172,29 @@ function StartForm({ workspace }: { workspace: Workspace }) {
         </Button>
       </div>
     </form>
+  );
+  return (
+    <div className={mode === "empty" ? "space-y-3" : "mt-1 rounded-xl border border-line"}>
+      {mode === "empty" ? (
+        <SectionLabel>Start a pipeline</SectionLabel>
+      ) : (
+        <button
+          type="button"
+          aria-expanded={expanded}
+          onClick={() => setExpanded(!expanded)}
+          className="flex w-full cursor-pointer items-center gap-2 rounded-xl p-4 text-left text-sm font-medium hover:bg-raised"
+        >
+          <ChevronRight
+            aria-hidden="true"
+            className={`size-4 shrink-0 transition-transform ${expanded ? "rotate-90" : ""}`}
+          />
+          Start another pipeline
+          {busy && <Spinner />}
+        </button>
+      )}
+      {error && <Notice tone="fail">{error}</Notice>}
+      {mode === "empty" ? fields : expanded && <div className="px-4 pb-4">{fields}</div>}
+    </div>
   );
 }
 
@@ -179,10 +225,12 @@ function RunCard({
   const api = useApi();
   const [error, setError] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
-  const [open, setOpen] = useState(defaultOpen);
+  const [chosen, setOpen] = useState<boolean>();
+  const open = chosen ?? defaultOpen;
   // A step click on a closed card opens it; the row exists only after that render.
   const [pendingStep, setPendingStep] = useState<number | undefined>();
-  const shown = shownState(run);
+  const shown =
+    run.blocked && !run.paused ? { text: "Stuck", tone: "warn" as const } : shownState(run);
 
   useEffect(() => {
     if (pendingStep === undefined) return;
@@ -209,41 +257,48 @@ function RunCard({
   return (
     <section
       aria-label={`Run of ${run.pipelineId}`}
-      className="flex flex-col gap-2 rounded-xl border border-line bg-raised/40 p-3"
+      className="flex flex-col gap-3 rounded-xl border border-line bg-raised/40 p-4 [overflow-wrap:anywhere]"
     >
-      <div className="flex flex-wrap items-center gap-1.5">
-        <button
-          type="button"
-          aria-expanded={open}
-          onClick={() => setOpen(!open)}
-          className="flex cursor-pointer items-center gap-1.5 font-medium"
-        >
-          <ChevronRight
-            aria-hidden="true"
-            className={`size-3.5 shrink-0 transition-transform ${open ? "rotate-90" : ""}`}
-          />
-          {run.name ?? run.pipelineId}
-        </button>
-        {run.name && <Chip>{run.pipelineId}</Chip>}
-        <Chip>{run.source}</Chip>
-        <Chip tone={shown.tone}>{shown.text}</Chip>
-        <span className="text-xs text-muted">{elapsed(run, now)}</span>
-        <span className="flex-1" />
-        {run.state === "running" && (
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={busy}
-            onClick={() => void act(run.paused ? "resume" : "pause")}
+      <div className="flex flex-col gap-3">
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            aria-expanded={open}
+            onClick={() => setOpen(!open)}
+            className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left text-sm font-medium max-md:-my-2 max-md:min-h-11"
           >
-            {run.paused ? "Resume" : "Pause"}
-          </Button>
-        )}
-        {isActive(run) && (
-          <Button size="sm" variant="ghost" disabled={busy} onClick={() => void act("cancel")}>
-            Cancel
-          </Button>
-        )}
+            <ChevronRight
+              aria-hidden="true"
+              className={`size-4 shrink-0 transition-transform ${open ? "rotate-90" : ""}`}
+            />
+            {run.name ?? run.pipelineId}
+          </button>
+          {busy && <Spinner />}
+          <Chip tone={shown.tone} className="bg-panel">
+            {shown.text}
+          </Chip>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {run.name && <Chip>{run.pipelineId}</Chip>}
+          <Chip>{run.source}</Chip>
+          <span className="text-xs text-muted">{elapsed(run, now)}</span>
+          {isActive(run) && (
+            <div className="ml-auto flex flex-wrap gap-2">
+              {run.state === "running" && (
+                <Button
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => void act(run.paused ? "resume" : "pause")}
+                >
+                  {run.paused ? "Resume" : "Pause"}
+                </Button>
+              )}
+              <Button size="sm" disabled={busy} onClick={() => void act("cancel")}>
+                Cancel
+              </Button>
+            </div>
+          )}
+        </div>
       </div>
       <StepBar
         run={run}
@@ -252,24 +307,27 @@ function RunCard({
           setPendingStep(index);
         }}
       />
-      {open && run.state === "waiting_user" && (
-        <Notice tone="warn">The decision is on Home. {run.message}</Notice>
+      {run.state === "waiting_user" && (
+        <Notice tone="warn" className="bg-panel">
+          The decision is on Home. {notice}
+        </Notice>
       )}
-      {open && run.state !== "waiting_user" && notice && (
-        <Notice tone={run.state === "failed" ? "fail" : "info"}>
+      {(open || run.state === "failed") && run.state !== "waiting_user" && notice && (
+        <Notice tone={run.state === "failed" ? "fail" : "info"} className="bg-panel">
           <span className="whitespace-pre-wrap">{notice}</span>
         </Notice>
       )}
-      {open && run.blocked && (
-        <Notice tone="warn">
-          <p className="m-0">The run is stuck: {run.blocked}</p>
-          <div className="mt-2 flex gap-2">
-            <Button size="sm" disabled={busy} onClick={() => void act("retry")}>
+      {run.blocked && (
+        <Notice tone="warn" className="bg-panel">
+          <p className="m-0 font-medium">The run is stuck</p>
+          <p className="mt-1 text-fg">{run.blocked}</p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <Button size="sm" variant="primary" disabled={busy} onClick={() => void act("retry")}>
               Retry
             </Button>
             {/* A block with no open turn (a gate action, uncommitted files) has no agent to replace. */}
             {run.turns.some((turn) => turn.reportedAt === undefined && !turn.error) && (
-              <Button size="sm" variant="ghost" disabled={busy} onClick={() => void act("fresh")}>
+              <Button size="sm" disabled={busy} onClick={() => void act("fresh")}>
                 Fresh agent
               </Button>
             )}
@@ -282,11 +340,11 @@ function RunCard({
   );
 }
 
-/** The Pipeline tab: start a run, then watch its steps and turns. */
 function PipelineTab({ workspace }: { workspace: Workspace }) {
   const runs = useRuns(workspace.id);
   const [now, setNow] = useState(() => Date.now());
-  const anyActive = runs?.some(isActive) ?? false;
+  const active = runs?.find(isActive);
+  const anyActive = Boolean(active);
   useEffect(() => {
     if (!anyActive) return;
     setNow(Date.now());
@@ -300,26 +358,42 @@ function PipelineTab({ workspace }: { workspace: Workspace }) {
       </div>
     );
   }
+  const lead = active ?? runs[0];
+  const earlier = runs.filter((run) => run !== lead);
+  const card = (run: PipelineRun) => (
+    <RunCard
+      key={run.id}
+      run={run}
+      workspaceId={workspace.id}
+      now={now}
+      defaultOpen={run === lead}
+    />
+  );
+  // Keep the cards and draft keyed together as runs move into history.
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
-      {!anyActive && <StartForm key={workspace.id} workspace={workspace} />}
-      {runs.length === 0 ? (
-        <EmptyState icon={Workflow} title="No runs yet">
-          Start a pipeline above.
-        </EmptyState>
-      ) : (
-        <div className="flex flex-col gap-3 p-4">
-          {runs.map((run, index) => (
-            <RunCard
-              key={run.id}
-              run={run}
-              workspaceId={workspace.id}
-              now={now}
-              defaultOpen={index === 0}
-            />
-          ))}
-        </div>
-      )}
+      <div className="flex flex-col gap-3 p-4">
+        {lead && <SectionLabel>{active ? "Active run" : "Latest result"}</SectionLabel>}
+        {[
+          lead && card(lead),
+          <StartForm
+            key={workspace.id}
+            workspace={workspace}
+            mode={active ? "active" : lead ? "another" : "empty"}
+          />,
+          earlier.length > 0 && (
+            <SectionLabel key="earlier" className="mt-3">
+              Earlier runs
+            </SectionLabel>
+          ),
+          ...earlier.map(card),
+        ]}
+        {!lead && (
+          <EmptyState icon={Workflow} title="No runs yet">
+            Start a pipeline above.
+          </EmptyState>
+        )}
+      </div>
     </div>
   );
 }

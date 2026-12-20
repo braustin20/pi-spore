@@ -5,7 +5,7 @@ import { ChevronRight } from "lucide-react";
 export function GateLog({ text }: { text: string }) {
   return (
     <details className="group rounded-lg border border-line bg-panel text-sm">
-      <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-1.5 [&::-webkit-details-marker]:hidden">
+      <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-1.5 max-md:min-h-11 [&::-webkit-details-marker]:hidden">
         <ChevronRight
           aria-hidden="true"
           className="size-3.5 shrink-0 text-muted transition-transform group-open:rotate-90"

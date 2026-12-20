@@ -128,7 +128,7 @@ export function StepBar({
         type="button"
         aria-label={`${stage.name}: ${state}`}
         onClick={() => onStep(index)}
-        className={`flex cursor-pointer items-center gap-1.5 ${shape} px-2 py-1 text-xs hover:bg-raised`}
+        className={`flex cursor-pointer items-center gap-1.5 ${shape} px-2 py-1 text-xs hover:bg-raised max-md:min-h-11 max-md:min-w-11`}
       >
         {STEP_ICONS[state]}
         {count ? `${stage.name} · ${count}` : stage.name}
@@ -250,7 +250,7 @@ function TurnBody({ turn, workspaceId }: { turn: PipelineTurn; workspaceId: stri
   const findings = report?.findings ?? [];
   const minor = findings.filter((finding) => finding.severity === "minor");
   return (
-    <div className="mt-1.5 flex flex-col gap-1.5 text-sm">
+    <div className="mt-1.5 flex flex-col gap-1.5 text-sm max-md:[&_button]:min-h-11">
       {report && <p className="m-0 whitespace-pre-wrap">{report.summary}</p>}
       {SEVERITIES.map(({ severity, title, tone }) => {
         const found = findings.filter((finding) => finding.severity === severity);
@@ -303,7 +303,7 @@ function TurnBody({ turn, workspaceId }: { turn: PipelineTurn; workspaceId: stri
             Waiting for an answer from{" "}
             <a
               href={`#/workspaces/${turn.question.askedWorkspaceId}/chats/${turn.question.askedAgentId}`}
-              className="text-accent-strong"
+              className="text-accent-strong max-md:inline-flex max-md:min-h-11 max-md:items-center"
             >
               {turn.question.askedTitle}
             </a>
@@ -317,7 +317,7 @@ function TurnBody({ turn, workspaceId }: { turn: PipelineTurn; workspaceId: stri
       )}
       <a
         href={`#/workspaces/${workspaceId}/chats/${turn.agentId}`}
-        className="text-xs text-accent-strong"
+        className="flex items-center text-xs text-accent-strong max-md:min-h-11"
       >
         Open chat
       </a>
@@ -376,13 +376,13 @@ export function Timeline({
           <li
             key={entry.key}
             id={first ? `step-${run.id}-${entry.stageIndex}` : undefined}
-            className="border-t border-line py-2 first:border-t-0"
+            className="border-t border-line py-2"
           >
             <button
               type="button"
               aria-expanded={open}
               onClick={() => setChosen((before) => ({ ...before, [entry.key]: !open }))}
-              className="flex w-full cursor-pointer flex-wrap items-center gap-1.5 text-left"
+              className="flex w-full cursor-pointer flex-wrap items-center gap-1.5 text-left max-md:min-h-11"
             >
               <ChevronRight
                 aria-hidden="true"
