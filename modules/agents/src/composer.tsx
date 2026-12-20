@@ -25,8 +25,7 @@ interface Attachment {
   image: PromptImage;
 }
 
-const isImageType = (type: string): type is PromptImage["mimeType"] =>
-  (IMAGE_TYPES as readonly string[]).includes(type);
+const imageType = (type: string) => IMAGE_TYPES.find((allowed) => allowed === type);
 
 /** A file's bytes as base64, without the `data:` prefix. */
 function readBase64(file: File): Promise<string> {
@@ -107,22 +106,23 @@ export function Composer({
   }, [chatId, text]);
 
   const addFiles = (files: readonly File[]) => {
-    const wrong = files.filter((file) => !isImageType(file.type));
+    const wrong = files.filter((file) => !imageType(file.type));
     setRefused(
       wrong.length > 0
         ? `Only PNG, JPEG, WebP, and GIF images can be sent: ${wrong.map((file) => file.name || file.type).join(", ")}`
         : undefined,
     );
     for (const file of files) {
-      const mimeType = file.type;
-      if (!isImageType(mimeType)) continue;
+      const mimeType = imageType(file.type);
+      if (!mimeType) continue;
       readBase64(file)
         .then((data) => {
           const attachment: Attachment = {
             id: nextId.current++,
             name: file.name || "pasted image",
-            url: `data:image/${String(mimeType).slice("image/".length)};base64,${data}`,
-            image: { mimeType, data },
+            url: `data:${mimeType};base64,${data}`,
+            // TypeBox infers never for the mapped literal union in PromptImage.
+            image: { mimeType: mimeType as PromptImage["mimeType"], data },
           };
           setAttachments((current) => [...current, attachment]);
         })
