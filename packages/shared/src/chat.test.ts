@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { applyPiEvent, type ChatState, chatActivity, emptyChat, toolActivity } from "./chat.js";
+import {
+  applyPiEvent,
+  type ChatMessage,
+  type ChatState,
+  chatActivity,
+  emptyChat,
+  toolActivity,
+} from "./chat.js";
 
 const replay = (events: unknown[], start: ChatState = emptyChat()) =>
   events.reduce(applyPiEvent, start);
@@ -89,6 +96,51 @@ describe("applyPiEvent", () => {
   it("does not duplicate a message that a snapshot already had", () => {
     const start: ChatState = { ...emptyChat(), messages: [user] };
     expect(applyPiEvent(start, { type: "message_end", message: user }).messages).toEqual([user]);
+  });
+
+  it("preserves parallel tool results by call id during live updates and transcript reduction", () => {
+    const timestamp = 10;
+    const results: ChatMessage[] = [
+      ...[1, 2, 3, 4].map((number) => ({
+        role: "toolResult",
+        toolCallId: `read-${number}`,
+        toolName: "read",
+        content: `read ${number}`,
+        isError: number === 4,
+        timestamp,
+      })),
+      {
+        role: "toolResult",
+        toolCallId: "bash-1",
+        toolName: "bash",
+        content: "done",
+        isError: false,
+        timestamp,
+      },
+    ];
+    const events = results.map((message) => ({ type: "message_end", message }));
+    const replayed = {
+      ...results[2],
+      role: "toolResult",
+      content: "replayed",
+      timestamp: timestamp + 1,
+    };
+    let live = replay(events);
+    live = applyPiEvent(live, { type: "message_end", message: replayed });
+    const fresh = replay([...events, { type: "message_end", message: replayed }]);
+    const expected = [...results];
+    expected[2] = replayed;
+
+    expect(live.messages).toEqual(expected);
+    expect(fresh.messages).toEqual(expected);
+
+    const withoutIds: ChatMessage[] = [
+      { role: "toolResult", content: "missing", timestamp },
+      { role: "toolResult", toolCallId: "", content: "empty", timestamp },
+    ];
+    expect(
+      replay(withoutIds.map((message) => ({ type: "message_end", message }))).messages,
+    ).toEqual(withoutIds);
   });
 
   it("keeps the latest queue and ignores unknown events and garbage", () => {
