@@ -722,12 +722,13 @@ describe("deliveries", () => {
     const server = await start();
     const first = await workspace(server, "shutdown-first");
     const second = await sibling(server, first.workspaceId, "shutdown-second");
-    await json(
-      await server.request("POST", `/api/agents/${first.agentId}/prompt`, {
-        message: "ready",
-      }),
-    );
-    await until(() => said(server, first.agentId).includes("assistant: echo: ready"));
+    expect(
+      await json(
+        await server.request("POST", `/api/agents/${first.agentId}/prompt`, {
+          message: "ready",
+        }),
+      ),
+    ).toEqual({ disposition: "started" });
     const { question } = await json<{ question: Question }>(
       await asAgent(server, second.agentId, second.workspaceId)("POST", "questions", {
         question: "Go on?",
