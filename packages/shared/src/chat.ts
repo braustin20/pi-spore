@@ -141,7 +141,6 @@ export function routedModel(chat: ChatState): { provider: string; id: string } |
   return undefined;
 }
 
-/** Other messages share a role and timestamp; tool results share a nonempty tool call id instead. */
 function sameMessage(a: ChatMessage, b: ChatMessage): boolean {
   if (a.role !== b.role) return false;
   if (a.role === "toolResult") {
