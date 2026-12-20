@@ -20,11 +20,38 @@ const categories = new Map([
   ["run_action", "run"],
 ]);
 
+const decisionTools = new Set([
+  "request_human_input",
+  "ask_user",
+  "ask_orchestrator",
+  "ask_coordinator",
+  "ask_hermes",
+  "answer_stage",
+  "answer_lane",
+  "kanban_start_card",
+  "open_pr",
+  "open_run_pr",
+  "propose_provider",
+]);
+
+function needsAttention(name: string, args: Block | undefined, details: Block | undefined) {
+  if (decisionTools.has(name) || details?.questionId || details?.approvalId || details?.blocked)
+    return true;
+  if (name === "start_lane" || name === "revise_lane") return Boolean(args?.model);
+  if (name === "report") return Boolean(args?.verdict || args?.findings);
+  return (
+    name === "run_status" &&
+    Array.isArray(details?.lanes) &&
+    details.lanes.some(
+      (lane) => lane.blocked || lane.state === "approval" || lane.state === "failed",
+    )
+  );
+}
+
 function resultState(name: string, result: ChatMessage) {
   if (result.isError) return "error";
-  if (name !== "check" && name !== "run_action") return "done";
-  const details = result.details;
-  const status = details && typeof details === "object" && "status" in details && details.status;
+  if (name !== "check" && name !== "run_action" && name !== "stop_action") return "done";
+  const status = (result.details as Block | undefined)?.status;
   switch (status) {
     case "succeeded":
       return "done";
@@ -35,7 +62,7 @@ function resultState(name: string, result: ChatMessage) {
     case "queued":
     case "running":
       // A background result records the launch, not the run's current state.
-      return "launched";
+      return name === "run_action" ? "launched" : "unknown";
     default:
       return "unknown";
   }
@@ -48,6 +75,7 @@ export interface Call {
   args: unknown;
   output: unknown;
   images: ImageRef[];
+  routine: boolean;
   state: ReturnType<typeof resultState> | "running" | "queued" | "waiting";
 }
 
@@ -70,6 +98,7 @@ function describeCall(
   result: ChatMessage | undefined,
   tool: RunningTool | undefined,
   queued: boolean,
+  interrupted: boolean,
 ): Call {
   const name = String(block.name ?? "tool");
   const partial = tool?.partial;
@@ -78,6 +107,10 @@ function describeCall(
     : partial && typeof partial === "object" && "content" in partial
       ? partial.content
       : partial;
+  const images = Array.isArray(output) ? output.filter(isImageRef) : [];
+  const pending = tool ? "running" : queued && !interrupted ? "queued" : "waiting";
+  const state = result ? resultState(name, result) : pending;
+  const details = result ? result.details : (partial as Block | undefined)?.details;
   return {
     type: "call",
     key,
@@ -87,8 +120,13 @@ function describeCall(
         ? block.arguments
         : block.argsText || block.arguments,
     output,
-    images: Array.isArray(output) ? output.filter(isImageRef) : [],
-    state: result ? resultState(name, result) : tool ? "running" : queued ? "queued" : "waiting",
+    images,
+    state,
+    routine:
+      !interrupted &&
+      !images.length &&
+      (state === "done" || state === "launched" || state === "running" || state === "queued") &&
+      !needsAttention(name, block.arguments as Block, details as Block | undefined),
   };
 }
 
@@ -167,14 +205,10 @@ export function activityRows(
           block,
           results.get(id),
           live.get(id),
-          !interrupted && queued.has(id),
+          queued.has(id),
+          interrupted,
         );
-        const routine =
-          !interrupted &&
-          categories.has(call.name) &&
-          !call.images.length &&
-          (call.state === "done" || call.state === "running" || call.state === "queued");
-        if (routine && group) {
+        if (call.routine && group) {
           for (const { item } of pending) group.push(item);
           pending.length = 0;
           group.push(call);
@@ -182,7 +216,7 @@ export function activityRows(
           endGroup();
           const items = [call];
           parts.push({ type: "activity", items });
-          if (routine) group = items;
+          if (call.routine) group = items;
         }
         continue;
       }
@@ -215,8 +249,8 @@ export function activityRows(
 export function breakdown(calls: Call[]): string[] {
   const counts = new Map<string, number>();
   for (const call of calls) {
-    const category = categories.get(call.name);
-    if (category) counts.set(category, (counts.get(category) ?? 0) + 1);
+    const category = categories.get(call.name) ?? "other";
+    counts.set(category, (counts.get(category) ?? 0) + 1);
   }
   return [...counts].map(
     ([category, count]) =>

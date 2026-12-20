@@ -66,6 +66,7 @@ function summary(name: string, args: unknown): string {
   if (typeof args !== "object" || args === null) return "";
   if (name === "bash" && "command" in args && typeof args.command === "string")
     return bashSummary(args.command);
+  if ("path" in args && typeof args.path === "string") return args.path;
   const first = Object.values(args).find((value) => typeof value === "string");
   return typeof first === "string" ? (first.split("\n")[0] ?? "") : "";
 }
@@ -192,6 +193,8 @@ function useDisclosures() {
   };
 }
 
+const activityBody = "mt-1.5 ml-1.5 flex flex-col gap-1 border-l-2 border-line pl-3 max-md:pl-2.5";
+
 function Activity({
   items,
   remember,
@@ -212,6 +215,7 @@ function Activity({
     );
   });
   if (!grouped) return children;
+  const launched = calls.filter((call) => call.state === "launched").length;
   const running = calls.filter((call) => call.state === "running").length;
   const queued = calls.filter((call) => call.state === "queued").length;
   const runningText = running ? `${running} running` : "";
@@ -231,6 +235,7 @@ function Activity({
           />
           <span className="flex flex-wrap items-center gap-x-2 gap-y-1 max-md:gap-x-1.5">
             <span className="font-medium text-accent-strong">{calls.length} actions</span>
+            {launched > 0 && <span> · {launched} launched</span>}
             {runningText && (
               <span className="inline-flex items-center gap-2 text-run">
                 <span className="text-muted"> · </span>
@@ -242,7 +247,7 @@ function Activity({
             {labels && <span className="max-md:hidden"> · {labels}</span>}
           </span>
         </summary>
-        <div className="mt-1.5 ml-1.5 flex flex-col gap-2 border-l-2 border-line pl-3 max-md:pl-2.5">
+        <div className={activityBody}>
           {labels && <span className="text-[13px] text-muted md:hidden">{labels}</span>}
           {children}
         </div>
@@ -257,21 +262,35 @@ function Activity({
 }
 
 function ToolCall({ call, ref }: { call: Call; ref: React.RefCallback<HTMLDetailsElement> }) {
-  const { name, args, state, images } = call;
+  const { name, args, state, images, routine } = call;
   const output = plainText(call.output);
   return (
     <div className="flex flex-col gap-2">
       <details
         ref={ref}
-        className="group mx-auto w-full max-w-(--prose) rounded-lg border border-line bg-panel text-sm open:max-w-none"
+        className={cn(
+          "group mx-auto w-full max-w-(--prose) text-sm",
+          routine ? "max-md:text-[13px]" : "rounded-lg border border-line bg-panel open:max-w-none",
+        )}
       >
-        <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-1.5 max-md:min-h-11 [&::-webkit-details-marker]:hidden">
+        <summary
+          className={cn(
+            "flex min-h-9 cursor-pointer list-none items-center gap-2 max-md:min-h-11 [&::-webkit-details-marker]:hidden",
+            routine ? "max-md:gap-1.5" : "px-3 py-1.5",
+          )}
+        >
           <ChevronRight
             aria-hidden="true"
-            className="size-3.5 shrink-0 text-muted transition-transform group-open:rotate-90"
+            className={cn(
+              "size-3.5 shrink-0 transition-transform group-open:rotate-90",
+              routine ? "text-accent-strong" : "text-muted",
+            )}
           />
           <code
-            className={cn("font-medium", TOOL_TONE[state] === "fail" ? "text-fail" : "text-fg")}
+            className={cn(
+              "truncate font-medium",
+              TOOL_TONE[state] === "fail" ? "text-fail" : "text-fg",
+            )}
           >
             {name}
           </code>
@@ -281,7 +300,11 @@ function ToolCall({ call, ref }: { call: Call; ref: React.RefCallback<HTMLDetail
           {state === "running" && <Spinner />}
           <Chip tone={TOOL_TONE[state]}>{state}</Chip>
         </summary>
-        <div className="flex flex-col gap-2 border-t border-line p-2">
+        <div
+          className={
+            routine ? `${activityBody} *:bg-panel` : "flex flex-col gap-2 border-t border-line p-2"
+          }
+        >
           <Pre>{typeof args === "string" ? args : json(args)}</Pre>
           {output && <Pre>{clip(output)}</Pre>}
         </div>

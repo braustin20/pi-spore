@@ -170,29 +170,45 @@ it("keeps open calls and Thinking through parallel streaming, settlement and a f
   expect(container.textContent).not.toContain("queued");
 });
 
-it("leaves action failures, launches, questions and image output outside routine work", async () => {
+const launch = (id: string) => ({
+  ...call(id, "run_action"),
+  arguments: { name: "test", background: true },
+});
+
+it("counts launches around a failed check and keeps decisions, blockers and images visible", async () => {
   const image = { type: "image", mimeType: "image/png", ref: "image", bytes: 1 };
   await show(
     [
       batch(
-        call("a"),
-        call("b"),
+        call("plan.md", "artifacts_write"),
+        call("first", "edit"),
+        launch("test1"),
         call("lint", "check"),
-        call("server", "run_action"),
+      ),
+      result("plan.md"),
+      result("first"),
+      result("test1", "running"),
+      result("lint", "failed"),
+      batch(thought, call("src"), call("diff", "bash"), call("fix", "edit"), launch("test2")),
+      result("src"),
+      result("diff"),
+      result("fix"),
+      result("test2", "queued"),
+      batch(
         call("ask", "request_human_input"),
+        call("start", "kanban_start_card"),
+        call("info", "new_tool"),
+        call("lanes", "run_status"),
         call("photo"),
         call("preview"),
-        call("c"),
-        call("d"),
+        call("next"),
       ),
-      result("a"),
-      result("b"),
-      result("lint", "failed"),
-      result("server", "running"),
       result("ask"),
+      { ...result("start"), details: { approvalId: "pending" } },
+      result("info"),
+      { ...result("lanes"), details: { lanes: [{ blocked: "missing model" }] } },
       { ...result("photo"), content: [image] },
-      result("c"),
-      result("d"),
+      result("next"),
     ],
     {
       busy: true,
@@ -202,15 +218,45 @@ it("leaves action failures, launches, questions and image output outside routine
     },
   );
   expect(summaries().map((node) => node.textContent)).toEqual([
-    "2 actions · 2 reads",
+    "3 actions · 1 launched · 1 other · 1 edit · 1 run",
     "checklintfailed",
-    "run_actionserverlaunched",
+    "Thinking",
+    "4 actions · 1 launched · 1 read · 1 command · 1 edit · 1 run",
     "request_human_inputaskdone",
+    "kanban_start_cardstartdone",
+    "new_toolinfodone",
+    "run_statuslanesdone",
     "readphotodone",
     "readpreviewrunning",
-    "2 actions · 2 reads",
+    "readnextdone",
   ]);
   const images = container.querySelectorAll("img");
   expect(images).toHaveLength(2);
   for (const img of images) expect(img.closest("details")).toBeNull();
+});
+
+it("opens a lone artifact write directly and keeps it open alongside a launch and live work", async () => {
+  const write = {
+    ...call("notes", "artifacts_write"),
+    arguments: { scope: "workspace", path: "notes.md", content: "Test launched." },
+  };
+  const start = [batch(write), result("notes")];
+  await show(start);
+  const [summary] = summaries();
+  expect(summary?.textContent).toBe("artifacts_writenotes.mddone");
+  summary?.click();
+  expect(container.querySelectorAll("details")).toHaveLength(1);
+  expect(container.querySelector("details[open]")?.textContent).toMatch(
+    /Test launched.*output notes/s,
+  );
+
+  await show([...start, batch(launch("test")), result("test", "running")], {
+    streaming: batch(call("new", "new_tool")),
+    busy: true,
+  });
+  expect(summaries()[0]?.textContent).toBe("3 actions · 1 launched · 1 queued");
+  expect(container.querySelector("details[open] details[open]")?.textContent).toContain(
+    "output notes",
+  );
+  expect(container.querySelector('[aria-live="polite"]')?.textContent).toBe("1 queued");
 });
