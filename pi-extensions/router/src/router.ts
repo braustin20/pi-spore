@@ -92,6 +92,7 @@ export interface RouterDeps {
 /** How long to wait between looks at a busy local target's lock. */
 const LOCK_POLL_MS = 1_000;
 const STATUS_KEY = "pi-spore-router";
+const SESSION_HINT = "Start a new session to choose a new route.";
 
 function lastUserText(messages: RouterRequest["messages"]): string {
   const message = messages.filter((candidate) => candidate.role === "user").at(-1);
@@ -168,11 +169,13 @@ function checkedRoute(
   setting: string,
   ref: string,
   thinking: ThinkingLevel,
+  detail?: string,
 ) {
+  const invalid = (issue: string) => new RouterConfigError(detail ? `${issue}. ${detail}` : issue);
   const model = lookup(ctx, ref);
-  if (!model) throw new RouterConfigError(missingModel(setting, ref));
+  if (!model) throw invalid(missingModel(setting, ref));
   const issue = thinkingLevelIssue(setting, ref, thinking, getSupportedThinkingLevels(model));
-  if (issue) throw new RouterConfigError(issue);
+  if (issue) throw invalid(issue);
   return { model, thinkingLevel: thinking };
 }
 
@@ -244,6 +247,7 @@ export class Router {
         "previous response",
         `${model.provider}/${model.id}`,
         thinkingLevel ?? state?.thinking ?? entry.thinking,
+        SESSION_HINT,
       );
     }
     if (!state) return this.decideNew(request, routing);
@@ -271,7 +275,7 @@ export class Router {
     } else if (state.failures > 0) {
       next = { ...state, failures: 0 };
     }
-    const route = checkedRoute(ctx, "pinned route", state.model, state.thinking);
+    const route = checkedRoute(ctx, "pinned route", state.model, state.thinking, SESSION_HINT);
     if (target) {
       try {
         await this.holdLocal(target, ctx, request.signal);
@@ -455,8 +459,14 @@ export class Router {
     error: unknown,
   ): Promise<ModelRoute<RouterState>> {
     const { plan, entry, setting } = firstLadderEntry(settings, 3);
-    const route = checkedRoute(ctx, setting, entry.model, entry.thinking);
     const reasons = [`router error: ${errorText(error)}`, ...warnings];
+    const route = checkedRoute(
+      ctx,
+      setting,
+      entry.model,
+      entry.thinking,
+      `Fallback after ${reasons[0]}`,
+    );
     await this.record(ctx, {
       at: this.deps.now(),
       kind: "error",

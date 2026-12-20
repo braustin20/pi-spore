@@ -587,8 +587,11 @@ describe("Router: settings errors", () => {
       reason: "direct",
       previous: { model, thinkingLevel: "xhigh" },
     });
-    await expect(router.route(pinned, ctx)).rejects.toThrow(RouterConfigError);
-    await expect(router.route(direct, ctx)).rejects.toThrow(RouterConfigError);
+    for (const request of [pinned, direct]) {
+      const failed = router.route(request, ctx);
+      await expect(failed).rejects.toThrow(RouterConfigError);
+      await expect(failed).rejects.toThrow("Start a new session");
+    }
     expect(announced).toEqual([]);
   });
 
@@ -634,9 +637,11 @@ describe("Router: router errors", () => {
     ctx.getSystemPrompt = () => {
       throw new Error("prompt is gone");
     };
-    await expect(router.route(userRequest(BRIEF), ctx)).rejects.toThrow(
+    const failed = router.route(userRequest(BRIEF), ctx);
+    await expect(failed).rejects.toThrow(
       `router.ladders[0].rungs[2].model ${OPUS} is not in Pi's model catalog`,
     );
+    await expect(failed).rejects.toThrow("prompt is gone");
     expect(notices.some(({ message }) => message.includes("→"))).toBe(false);
     expect((await readRecords(home, 1)).records).toEqual([]);
   });
