@@ -6,6 +6,7 @@ import type { ComponentType } from "react";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { writeDraft } from "./drafts.js";
 import { agentsWeb } from "./web.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -62,6 +63,7 @@ let root: Root | undefined;
 afterEach(() => {
   act(() => root?.unmount());
   container?.remove();
+  localStorage.clear();
   vi.unstubAllGlobals();
   window.location.hash = "";
 });
@@ -132,6 +134,23 @@ async function choose(menu: HTMLElement, name: string | RegExp) {
   if (!item) throw new Error(`no menu item ${String(name)}`);
   await act(async () => item.click());
 }
+
+it("defaults to Wide, keeps the draft when changing width and remembers it in another chat", async () => {
+  writeDraft(localStorage, worker.id, "Unsent");
+  await render({ phone: false });
+  const draft = container?.querySelector("textarea");
+  const menu = await open(byName("Chat actions"));
+  expect(byName(/Wide.*1500 px.*current/, menu)).toBeDefined();
+  await choose(menu, /Compact.*800 px/);
+  expect(container?.querySelector("textarea")).toBe(draft);
+  expect(draft?.value).toBe("Unsent");
+
+  act(() => root?.unmount());
+  container?.remove();
+  await render({ phone: true, agent: side });
+  const reopened = await open(byName("Chat actions"));
+  expect(byName(/Compact.*800 px.*current/, reopened)).toBeDefined();
+});
 
 describe("the chat row on a phone", () => {
   it("merges the header and the chat bar into one row", async () => {
