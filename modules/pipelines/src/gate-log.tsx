@@ -1,4 +1,4 @@
-import { GATE_LOG_HEADING } from "@pi-spore/shared";
+import { GATE_LOG_HEADING, type PipelineRun } from "@pi-spore/shared";
 import { ChevronRight } from "lucide-react";
 
 /** A failed gate's log tail, folded: the lines can be long and are rarely what you need first. */
@@ -17,6 +17,21 @@ export function GateLog({ text }: { text: string }) {
       </pre>
     </details>
   );
+}
+
+export function runMessage(run: PipelineRun) {
+  const message = run.message ?? "";
+  const parts = splitRunMessage(message);
+  // Before gate rounds and log headings, the whole gate failure message was a raw log.
+  if (
+    run.state === "failed" &&
+    run.stages[run.stageIndex]?.gates &&
+    !run.gateRuns.length &&
+    parts.log === undefined
+  ) {
+    return { notice: message.match(/^gate .+ failed(?=\n|$)/)?.[0] ?? "Gate failed", log: message };
+  }
+  return parts;
 }
 
 /** A run's message. A gate failure carries its log after GATE_LOG_HEADING; the rest is the notice. */

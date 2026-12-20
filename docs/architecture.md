@@ -1022,14 +1022,15 @@ fail_first = "artifact"
 - Web: the Pipeline tab shows the start form (pipeline, optional name, brief) when there are no runs. A `running`
   or `waiting_user` run comes first and hides the form. Otherwise the latest result comes first, followed by the
   folded start form. Earlier runs follow in feed order. Only the first timeline opens by default. Live updates
-  preserve explicit choices and the workspace's unsent form draft, even when folded.
+  preserve explicit row choices and the workspace's unsent form draft, even when folded. If the selected
+  pipeline is missing or invalid after a refresh, the user must choose a replacement before starting.
   Each header shows the name and pipeline id (or just the id), state, source, elapsed time, Pause or Resume on a
   `running` run and Cancel on an active run. A paused run's chip says `Paused`. The step bar shows each stage's
   state and counts (a click opens the timeline and scrolls to the stage; a parallel group is one box with its
   members side by side). Folding the timeline keeps the header, steps, Home decision, action errors, failure
   headline and failed tests (message up to `GATE_LOG_HEADING`), and `blocked` with Retry and, for an open turn,
-  Fresh agent. The numbered timeline shows every turn by `createdAt`, plus a Gates row that holds a failed gate's log in a closed
-  block, ANSI codes removed. A fix or polish row belongs to the worker stage and names the stages it answers; a polish row or a last fix row lists each
+  Fresh agent. The numbered timeline shows every turn by `createdAt`, plus a Gates row that holds a failed
+  gate's log in a closed block, ANSI codes removed. Older logs without a heading also stay in this block. A fix or polish row belongs to the worker stage and names the stages it answers; a polish row or a last fix row lists each
   response (`<n>. Fixed` or `<n>. Declined: <reason>`), and the worker step counts it as `polishing` or `polished`. Each row is one line (kind and
   round, verdict, finding counts, `model`, duration, `attempt N` from 2) and opens to the summary, findings by severity (minor closed),
   tests with proofs, the route, Jev's answer, and a link to the agent's chat. Only the newest or running row is open

@@ -194,6 +194,25 @@ describe("Pipeline tab", () => {
     expect(root.querySelector("textarea")?.value).toBe("My draft");
   });
 
+  it("requires a replacement when the draft's pipeline disappears", async () => {
+    const catalog = [{ id: "original", source: "project" }];
+    const { root, send, sent } = await mount([], catalog);
+    await fill(root.querySelector("textarea") as HTMLTextAreaElement, "My draft");
+    await send([run({})]);
+    catalog[0] = { id: "replacement", source: "project" };
+    await send([run({ state: "passed" })]);
+    await click(root, "Start another pipeline");
+    const select = root.querySelector("select") as HTMLSelectElement;
+    expect(select.value).toBe("");
+    expect(button(root, "Start")?.disabled).toBe(true);
+    await act(async () => {
+      select.value = "replacement";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await click(root, "Start");
+    expect(sent[0]?.body).toEqual({ pipeline: "replacement", brief: "My draft" });
+  });
+
   it("opens the newest run only, and opens an older run on a click", async () => {
     const newest = run({ id: "r2", pipelineId: "new", turns: [TASK] });
     const older = run({
@@ -298,6 +317,20 @@ describe("Pipeline tab", () => {
     expect(root.textContent).not.toContain("RAW LOG LINE");
   });
 
+  it("keeps an older gate's unmarked log out of the failure notice", async () => {
+    const failed = run({
+      state: "failed",
+      stageIndex: 2,
+      message: "gate test failed\nRAW LOG LINE",
+    });
+    const { root } = await mount([failed]);
+    expect(root.querySelector('[role="alert"]')?.textContent).toBe("gate test failed");
+    expect(root.querySelector("details")?.textContent).toContain("RAW LOG LINE");
+    await click(root, "default");
+    expect(root.textContent).toContain("gate test failed");
+    expect(root.textContent).not.toContain("RAW LOG LINE");
+  });
+
   it("keeps a row the user opened open when new data arrives", async () => {
     const before = run({ turns: [TASK, REVIEW], stageIndex: 1 });
     const { root, send } = await mount([before]);
@@ -309,6 +342,12 @@ describe("Pipeline tab", () => {
     const more = turn({ id: "t-fix", kind: "fix", stageIndex: 1, createdAt: 13 * MIN });
     await send([{ ...before, turns: [TASK, REVIEW, more] }]);
     expect(expanded(root)).toEqual(["true", "false", "true"]);
+
+    const next = run({ id: "r2", pipelineId: "next" });
+    await send([next, { ...before, state: "passed", turns: [TASK, REVIEW, more] }]);
+    expect(rows(card(root, "default"))).toHaveLength(0);
+    await click(root, "default");
+    expect(expanded(card(root, "default"))[0]).toBe("true");
   });
 });
 

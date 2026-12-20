@@ -34,7 +34,7 @@ import {
 import { ChevronRight, Workflow } from "lucide-react";
 import { type SubmitEvent, useEffect, useState } from "react";
 import { Type } from "typebox";
-import { splitRunMessage } from "./gate-log.js";
+import { runMessage } from "./gate-log.js";
 import { formatDuration, isActive, StepBar, Timeline } from "./timeline.js";
 import { openFindings, SEVERITIES } from "./turns.js";
 
@@ -77,14 +77,18 @@ function StartForm({
   const [expanded, setExpanded] = useState(false);
   const active = mode === "active";
   const [pipelines, setPipelines] = useState<PipelineView[] | undefined>();
-  const [pipeline, setPipeline] = useState("");
+  const [selection, setSelection] = useState<string>();
   const [brief, setBrief] = useState("");
   const [name, setName] = useState("");
   const [error, setError] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    if (active) return;
+    if (active) {
+      setPipelines(undefined);
+      setError(undefined);
+      return;
+    }
     let live = true;
     api
       .get(`pipelines/workspaces/${workspace.id}`)
@@ -92,8 +96,7 @@ function StartForm({
         if (!live) return;
         const found = parse(PipelineList, raw, "pipeline list").pipelines;
         setPipelines(found);
-        const choices = found.filter((entry) => !entry.error);
-        setPipeline((id) => choices.find((entry) => entry.id === id)?.id ?? choices[0]?.id ?? "");
+        setSelection((id) => id ?? found.find((entry) => !entry.error)?.id ?? "");
       })
       .catch((caught) => live && setError(message(caught)));
     return () => {
@@ -101,6 +104,7 @@ function StartForm({
     };
   }, [api, workspace.id, active]);
 
+  const pipeline = pipelines?.find((entry) => entry.id === selection && !entry.error)?.id ?? "";
   const start = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
     setBusy(true);
@@ -127,10 +131,16 @@ function StartForm({
       {pipelines?.length === 0 && <Notice>No pipelines found for this project.</Notice>}
       <Field label="Pipeline">
         <Select
+          required
           disabled={busy}
           value={pipeline}
-          onChange={(event) => setPipeline(event.target.value)}
+          onChange={(event) => setSelection(event.target.value)}
         >
+          {!pipeline && (
+            <option value="" disabled>
+              Choose a pipeline
+            </option>
+          )}
           {pipelines?.map((entry) => (
             <option key={entry.id} value={entry.id} disabled={Boolean(entry.error)}>
               {entry.id} ({entry.source}){entry.error ? ", has an error" : ""}
@@ -251,8 +261,7 @@ function RunCard({
     setBusy(false);
   };
 
-  // A failed gate's log sits in the timeline's Gates row; the notice keeps the headline and the failed tests.
-  const notice = run.message && splitRunMessage(run.message).notice;
+  const { notice } = runMessage(run);
 
   return (
     <section
@@ -335,7 +344,7 @@ function RunCard({
         </Notice>
       )}
       {error && <Notice tone="fail">{error}</Notice>}
-      {open && <Timeline run={run} workspaceId={workspaceId} now={now} />}
+      <Timeline run={run} workspaceId={workspaceId} now={now} visible={open} />
     </section>
   );
 }

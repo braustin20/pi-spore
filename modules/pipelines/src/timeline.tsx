@@ -11,7 +11,7 @@ import {
   X,
 } from "lucide-react";
 import { Fragment, type ReactNode, useState } from "react";
-import { GateLog, splitRunMessage } from "./gate-log.js";
+import { GateLog, runMessage } from "./gate-log.js";
 import { EarlyStopLine, FindingItems, routeText, SEVERITIES, TestList } from "./turns.js";
 
 type StepState =
@@ -327,10 +327,11 @@ function TurnBody({ turn, workspaceId }: { turn: PipelineTurn; workspaceId: stri
 
 function GatesBody({ run, state }: { run: PipelineRun; state: StepState }) {
   if (state === "failed") {
+    const { log } = runMessage(run);
+    if (!log) return null;
     return (
       <div className="mt-1.5">
-        {/* Runs from before the log heading carry the whole log in the message, maybe with color codes. */}
-        <GateLog text={stripAnsi(splitRunMessage(run.message ?? "").log ?? run.message ?? "")} />
+        <GateLog text={stripAnsi(log)} />
       </div>
     );
   }
@@ -346,13 +347,16 @@ export function Timeline({
   run,
   workspaceId,
   now,
+  visible = true,
 }: {
   run: PipelineRun;
   workspaceId: string;
   now: number;
+  visible?: boolean;
 }) {
   // The user's choices only. A row with no choice follows the default, so new data cannot close a row.
   const [chosen, setChosen] = useState<Record<string, boolean>>({});
+  if (!visible) return null;
   const entries = entriesOf(run);
   const isLive = (entry: Entry) =>
     "turn" in entry
