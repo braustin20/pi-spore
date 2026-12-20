@@ -160,12 +160,13 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
   CLI with `pi --session <path>`.
 - The chat page matches tool results and running tools to calls by id. The shared event reducer identifies tool
   results by equal nonempty tool call ids, independent of timestamp, so parallel results at one timestamp all remain.
-  Results without a usable id stay separate; other messages still match by role and timestamp. It folds adjacent
-  routine calls across tool-only messages, without changing the transcript. Text, Thinking, images, user input,
-  compaction, standalone output, reply endings, errors and nonroutine calls split groups. Only the live batch can
-  show queued calls. For `check` and `run_action`, only `details.status: "succeeded"` counts as success. A background
-  launch says nothing about the run's current state. The page keeps open disclosures by call id across reconnects,
-  not reloads.
+  Results without a usable id stay separate; other messages still match by role and timestamp. Planner and workspace
+  chats fold routine calls across tool-only messages, including `kanban_read_card` and `kanban_list_cards`, without
+  changing the transcript. Only Thinking between grouped calls folds with them. Text, images, user input, compaction,
+  standalone output, reply endings, errors and nonroutine calls split groups. Only the live batch can show queued
+  calls. For `check` and `run_action`, only `details.status: "succeeded"` counts as success. A background launch says
+  nothing about the run's current state. Open disclosures follow calls by id and Thinking by message and block
+  position as groups change. They survive reconnects, not reloads.
 - Extension dialogs (`extension_ui_request`) become pending prompts on the chat and on Home. The answer goes back as
   `extension_ui_response`. Dialogs with a timeout resolve on their own as Pi defines.
 - **spore-bridge** (`pi-extensions/spore-bridge/`, package `@pi-spore/spore-bridge`) is a Pi extension that adds

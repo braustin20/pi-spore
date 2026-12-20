@@ -121,11 +121,12 @@ What exists now:
   as 64 px thumbnails with a round remove button above the text; a drop lights the box border in the accent. A
   warning shows above the box when the chat's model takes no images. Extension dialogs show as cards; select dialogs
   as numbered option rows.
-- **Chat activity:** two or more adjacent routine calls fold into one unboxed row. An accent chevron precedes
-  the count and a muted breakdown ("20 actions · 12 reads · 8 searches"). During work the count takes the accent
-  and the row shows a spinner with the running count in blue and the queued count in muted text, when present.
-  Open the row to see the calls along an indented line. Each call still opens separately. A lone call, a problem,
-  a question or an approval stays in view. The working timer ticks outside the announced status.
+- **Chat activity:** two or more routine calls fold into one unboxed row with an accent chevron. On desktop the
+  count has a muted breakdown ("6 actions · 1 card · 1 search · 2 reads · 1 listing · 1 command"). On phones
+  the breakdown sits inside the open row. During work both show the count in the accent, a spinner with the
+  running count in blue and the queued count in muted text, when present. Open the row to see the calls and
+  any Thinking between them along an indented line. Each opens separately. Thinking never counts as an action.
+  A lone call, a problem, a question or an approval stays in view. The working timer ticks outside the announced status.
 - **Images in messages:** thumbnails at most 192 px high with a `--line` border, under the user's text and under a
   tool call (visible while it is folded). A click opens the full-size viewer over a dimmed page; Escape closes it.
   Images the agent links by path show the same way with the path under them. A remote image is a small box with
