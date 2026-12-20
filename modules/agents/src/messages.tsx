@@ -1,17 +1,15 @@
 import { type ChatMessage, type ImageRef, isImageRef, type RunningTool } from "@pi-spore/shared";
 import { Chip, cn, Spinner } from "@pi-spore/ui";
 import { ChevronRight } from "lucide-react";
-import { type ComponentType, createContext, type ReactNode, useContext } from "react";
+import { type ComponentType, createContext, type ReactNode, useContext, useRef } from "react";
 import Markdown, { type Components, defaultUrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { type ActivityRow, activityRows, breakdown, type Call } from "./activity-rows.js";
 import { bashSummary } from "./bash-summary.js";
 import { ChatImages, ImageRow, LinkedImage, RemoteImage } from "./images-web.js";
 import { isImagePath, keepFileUrls, linkTarget } from "./links.js";
 
-type Block = Record<string, unknown> & { type?: unknown };
-
-const blocksOf = (message: ChatMessage): Block[] =>
-  Array.isArray(message.content) ? (message.content as Block[]) : [];
+type Block = Record<string, unknown>;
 
 /** The text of a user or tool message: a string, or the text blocks of a block list. */
 function plainText(content: unknown): string {
@@ -26,11 +24,7 @@ function plainText(content: unknown): string {
 
 /** The image blocks of a message's content, as refs. */
 function imagesOf(content: unknown): ImageRef[] {
-  if (Array.isArray(content)) return content.filter(isImageRef);
-  // A partial tool result is `{ content: [...] }`.
-  if (typeof content === "object" && content !== null && "content" in content)
-    return imagesOf((content as { content: unknown }).content);
-  return [];
+  return Array.isArray(content) ? content.filter(isImageRef) : [];
 }
 
 function json(value: unknown): string {
@@ -47,7 +41,18 @@ function clip(text: string, max = 4_000): string {
   return `${text.slice(0, max / 2)}\n... ${text.length - max} characters hidden ...\n${text.slice(-max / 2)}`;
 }
 
-const TOOL_TONE = { running: "run", error: "fail", done: "ok", waiting: "neutral" } as const;
+const TOOL_TONE = {
+  running: "run",
+  error: "fail",
+  failed: "fail",
+  interrupted: "warn",
+  cancelled: "neutral",
+  launched: "neutral",
+  unknown: "neutral",
+  done: "ok",
+  waiting: "neutral",
+  queued: "neutral",
+} as const;
 
 /** A one-line hint of a tool call's arguments for the collapsed row, such as the path or command. */
 function summary(name: string, args: unknown): string {
@@ -157,37 +162,90 @@ function MarkdownText({ text }: { text: string }) {
   );
 }
 
-function ToolCall({
-  block,
-  result,
-  running,
+// A call can move under a group or back out of one. Save native disclosure state
+// when React detaches the ref and restore it under the new parent by call ID.
+function useDisclosures() {
+  const open = useRef(new Set<string>());
+  return (keys: string[], parent?: string) => (node: HTMLDetailsElement | null) => {
+    if (!node) return;
+    if (!node.open && keys.some((key) => open.current.has(key))) node.open = true;
+    return () => {
+      // An open single call stays visible when it gains a parent disclosure.
+      for (const key of parent ? [...keys, parent] : keys) {
+        if (node.open) open.current.add(key);
+        else open.current.delete(key);
+      }
+    };
+  };
+}
+
+function Activity({
+  calls,
+  remember,
 }: {
-  block: Block;
-  result?: ChatMessage;
-  running?: RunningTool;
+  calls: Call[];
+  remember: ReturnType<typeof useDisclosures>;
 }) {
-  const name = String(block.name ?? "tool");
-  const args =
-    block.arguments && Object.keys(block.arguments as object).length > 0
-      ? block.arguments
-      : block.argsText;
-  const state = running ? "running" : result ? (result.isError ? "error" : "done") : "waiting";
-  const output = result
-    ? plainText(result.content)
-    : running?.partial !== undefined
-      ? plainText(running.partial)
-      : "";
-  // Images stay visible while the call is folded, such as a camera capture.
-  const images = imagesOf(result ? result.content : running?.partial);
+  const grouped = calls.length > 1;
+  const items = calls.map((call) => (
+    <ToolCall
+      key={call.key}
+      call={call}
+      ref={remember([call.key], grouped ? undefined : `group:${call.key}`)}
+    />
+  ));
+  if (!grouped) return items;
+  const running = calls.filter((call) => call.state === "running").length;
+  const queued = calls.filter((call) => call.state === "queued").length;
+  const live = running + queued > 0;
+  return (
+    <details
+      ref={remember(calls.map((call) => `group:${call.key}`))}
+      className="group/activity text-sm"
+    >
+      <summary className="flex min-h-9 cursor-pointer list-none items-center gap-2 text-muted max-md:min-h-11 max-md:text-[13px] [&::-webkit-details-marker]:hidden">
+        <ChevronRight
+          aria-hidden="true"
+          className="size-3.5 shrink-0 text-accent-strong transition-transform group-open/activity:rotate-90"
+        />
+        <span
+          className="flex flex-wrap items-center gap-x-2 gap-y-1 max-md:gap-x-1.5"
+          aria-live={live ? "polite" : undefined}
+          aria-atomic="true"
+        >
+          <span className={cn("font-medium", live ? "text-accent-strong" : "text-fg")}>
+            {calls.length} actions
+          </span>
+          {running > 0 && (
+            <span className="inline-flex items-center gap-2 text-run">
+              <span className="text-muted"> · </span>
+              <Spinner className="border-run border-t-transparent" />
+              {running} running
+            </span>
+          )}
+          {queued > 0 && <span> · {queued} queued</span>}
+          {!live && breakdown(calls).map((label) => <span key={label}> · {label}</span>)}
+        </span>
+      </summary>
+      <div className="ml-1.5 flex flex-col gap-2 border-l-2 border-line pl-3">{items}</div>
+    </details>
+  );
+}
+
+function ToolCall({ call, ref }: { call: Call; ref: React.RefCallback<HTMLDetailsElement> }) {
+  const { name, args, state, images } = call;
+  const output = plainText(call.output);
   return (
     <div className="flex flex-col gap-2">
-      <details className="group rounded-lg border border-line bg-panel text-sm">
-        <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-1.5 [&::-webkit-details-marker]:hidden">
+      <details ref={ref} className="group rounded-lg border border-line bg-panel text-sm">
+        <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-1.5 max-md:min-h-11 [&::-webkit-details-marker]:hidden">
           <ChevronRight
             aria-hidden="true"
             className="size-3.5 shrink-0 text-muted transition-transform group-open:rotate-90"
           />
-          <code className={cn("font-medium", state === "error" ? "text-fail" : "text-fg")}>
+          <code
+            className={cn("font-medium", TOOL_TONE[state] === "fail" ? "text-fail" : "text-fg")}
+          >
             {name}
           </code>
           <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted">
@@ -207,16 +265,14 @@ function ToolCall({
 }
 
 function AssistantMessage({
-  message,
-  results,
-  running,
+  row: { message, parts },
+  remember,
   streaming,
   footer,
 }: {
-  message: ChatMessage;
-  results: Map<string, ChatMessage>;
-  running: Map<string, RunningTool>;
-  streaming?: boolean;
+  row: ActivityRow;
+  remember: ReturnType<typeof useDisclosures>;
+  streaming: boolean;
   footer?: ReactNode;
 }) {
   return (
@@ -226,35 +282,22 @@ function AssistantMessage({
         streaming && "border-l-2 border-accent pl-3",
       )}
     >
-      {blocksOf(message).map((block, index) => {
-        const key = `${index}-${String(block.type)}`;
-        if (block.type === "text" && typeof block.text === "string")
-          return <MarkdownText key={key} text={block.text} />;
-        if (
-          block.type === "thinking" &&
-          typeof block.thinking === "string" &&
-          block.thinking.trim()
-        ) {
-          return (
-            <Fold key={key} label="Thinking">
-              <MarkdownText text={block.thinking} />
-            </Fold>
-          );
+      {parts.map((part, index) => {
+        const key = `${index}-${part.type}`;
+        switch (part.type) {
+          case "text":
+            return <MarkdownText key={key} text={part.text} />;
+          case "thinking":
+            return (
+              <Fold key={key} label="Thinking">
+                <MarkdownText text={part.text} />
+              </Fold>
+            );
+          case "image":
+            return <ImageRow key={key} images={[part.image]} />;
+          default:
+            return <Activity key={part.calls[0]?.key} calls={part.calls} remember={remember} />;
         }
-        if (block.type === "toolCall") {
-          const id = String(block.id ?? "");
-          const result = results.get(id);
-          const live = running.get(id);
-          return (
-            <ToolCall
-              key={key}
-              block={block}
-              {...(result ? { result } : {})}
-              {...(live ? { running: live } : {})}
-            />
-          );
-        }
-        return null;
       })}
       {message.stopReason === "error" && (
         <p className="m-0 text-sm text-fail">
@@ -267,24 +310,13 @@ function AssistantMessage({
   );
 }
 
-/** A reply that has produced nothing to read yet shows only as the working indicator, not as an empty box. */
-function hasVisibleContent(message: ChatMessage): boolean {
-  return blocksOf(message).some(
-    (block) =>
-      block.type === "toolCall" ||
-      (block.type === "text" && typeof block.text === "string" && block.text.trim() !== "") ||
-      (block.type === "thinking" &&
-        typeof block.thinking === "string" &&
-        block.thinking.trim() !== ""),
-  );
-}
-
 export function MessageList({
   agentId,
   workspaceId,
   messages,
   streaming,
   running,
+  busy = false,
   footer,
 }: {
   /** The chat, whose routes serve its images. */
@@ -293,28 +325,19 @@ export function MessageList({
   messages: readonly ChatMessage[];
   streaming?: ChatMessage;
   running: readonly RunningTool[];
+  busy?: boolean;
   /** What to show under a reply that ends a run. */
   footer?: (message: ChatMessage) => ReactNode;
 }) {
-  // Tool results arrive as their own messages; show each inside the call it answers.
-  const results = new Map<string, ChatMessage>();
-  for (const message of messages) {
-    if (message.role === "toolResult" && typeof message.toolCallId === "string")
-      results.set(message.toolCallId, message);
-  }
-  const runningById = new Map(running.map((tool) => [tool.toolCallId, tool]));
-  const shownCalls = new Set<string>();
-  for (const message of [...messages, ...(streaming ? [streaming] : [])]) {
-    for (const block of blocksOf(message))
-      if (block.type === "toolCall") shownCalls.add(String(block.id));
-  }
+  const remember = useDisclosures();
+  const rows = activityRows(messages, streaming, running, busy);
 
   return (
     <ChatImages agentId={agentId}>
       <WorkspaceContext value={workspaceId}>
         <div className="flex flex-col gap-5">
-          {messages.map((message, index) => {
-            const key = `${message.role}-${message.timestamp ?? index}-${index}`;
+          {rows.map((row) => {
+            const { message, key } = row;
             switch (message.role) {
               case "user": {
                 const text = plainText(message.content);
@@ -332,15 +355,16 @@ export function MessageList({
                 return (
                   <AssistantMessage
                     key={key}
-                    message={message}
-                    results={results}
-                    running={runningById}
-                    footer={message.stopReason !== "toolUse" && footer?.(message)}
+                    row={row}
+                    remember={remember}
+                    streaming={message === streaming}
+                    footer={
+                      message !== streaming && message.stopReason !== "toolUse" && footer?.(message)
+                    }
                   />
                 );
               case "toolResult":
-                // Shown inside its tool call; only an orphan result is shown on its own.
-                return shownCalls.has(String(message.toolCallId)) ? null : (
+                return (
                   <div key={key} className="flex flex-col gap-2">
                     <Pre>{clip(plainText(message.content))}</Pre>
                     <ImageRow images={imagesOf(message.content)} />
@@ -364,14 +388,6 @@ export function MessageList({
                 return null;
             }
           })}
-          {streaming && hasVisibleContent(streaming) && (
-            <AssistantMessage
-              message={streaming}
-              results={results}
-              running={runningById}
-              streaming
-            />
-          )}
         </div>
       </WorkspaceContext>
     </ChatImages>

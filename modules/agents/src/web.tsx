@@ -510,6 +510,7 @@ function ChatView({
             workspaceId={workspace.id}
             messages={chat.messages}
             running={chat.running}
+            busy={busy}
             {...(chat.streaming ? { streaming: chat.streaming } : {})}
             {...(footer ? { footer } : {})}
           />

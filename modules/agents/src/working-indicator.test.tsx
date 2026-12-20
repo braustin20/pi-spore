@@ -30,14 +30,14 @@ afterEach(() => vi.useRealTimers());
 
 const render = (since: number, label = "Running bash: npm test") =>
   act(() => root?.render(<WorkingIndicator label={label} since={since} />));
-const count = () => container?.querySelector("[role=status] .font-mono")?.textContent;
+const count = () => container?.querySelector(".font-mono")?.textContent;
 
 describe("WorkingIndicator", () => {
   it("shows the animated spore logo with the label", () => {
     render(NOW, "Thinking");
     const status = container?.querySelector("[role=status]");
     expect(status?.textContent).toContain("Thinking");
-    expect(status?.querySelector("svg.spore-logo-working")).not.toBeNull();
+    expect(container?.querySelector("svg.spore-logo-working")).not.toBeNull();
   });
 
   it.each([
@@ -48,6 +48,7 @@ describe("WorkingIndicator", () => {
     expect(count()).toBe(shown);
     act(() => vi.advanceTimersByTime(1_000));
     expect(count()).toBe(next);
+    expect(container?.querySelector("[role=status]")?.textContent).toBe("Running bash: npm test");
   });
 
   it("keeps the count when the page mounts it again", () => {
