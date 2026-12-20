@@ -155,6 +155,7 @@ async function render(trees: GraphTree[], projectId?: string, waits: [string, Us
           </TooltipProvider>
         </ApiContext>,
       );
+      await import("./canvas.js");
     });
   };
   await show(projectId);
