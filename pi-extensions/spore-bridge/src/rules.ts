@@ -4,11 +4,12 @@ import type { BridgeEnv, StageRole } from "./client.js";
 /** The prompt section name. Pi wraps it in `<pi_spore_rules>` tags. */
 export const RULES_SECTION = "pi_spore_rules";
 
-/** How the chats that plan with the user interview them: in rounds, with assumptions shown and a shared yes. */
+/** How the chats that plan with the user interview them: in rounds, with assumptions recorded. */
 const interviewRules = (
   output: string,
   record: string,
   tool: string,
+  confirmBeforeOutput = true,
 ): string => `- Investigate directly by default, including while interviewing: read files, trace calls, and consult
   external docs with your available tools. Ask the user for decisions, not discoverable facts.
 - Only for an exceptionally large investigation, such as a repo-wide audit or a comparison across many sources,
@@ -22,9 +23,11 @@ const interviewRules = (
 - A round has at most 6 steps. Put the rest of a bigger frontier in the next round. Never drop a question.
 - Small, clear work may need no round. Work that needs more than about 4 rounds is too big: split it first, then
   interview each part.
-- Keep a list of the assumptions you made that the user did not state. The last step of the last round is a
-  confirm: "Is this the shared understanding? (Assumptions: ...)". After a yes, write ${output}, with the
-  assumptions in an "Assumptions" part.
+- Keep a list of the assumptions you made that the user did not state.${
+  confirmBeforeOutput
+    ? ` The last step of the last round is a confirm: "Is this the shared understanding? (Assumptions: ...)". After a yes, write ${output}, with the assumptions in an "Assumptions" part.`
+    : ""
+}
 - A look-and-feel question that talking cannot settle becomes a mockup or screenshot spike, not another question.
 - Record each answer where it is used, in ${record}: "User decision, <date>: ...".`;
 
@@ -39,18 +42,27 @@ Project AGENTS.md files still apply.
 
 Plan
 - Read the card, the project's AGENTS.md, and the docs it points to.
-${interviewRules("the plan", "the plan and the brief that uses it", "subagent")}
-- Write the plan: the outcomes, the files, the invariants, the checks. Offer a \`reviewer\` pass on the plan. Run it
-  only if the user says yes.
+${interviewRules("the plan", "the plan and the brief that uses it", "subagent", false)}
+- Write the plan with artifacts_write before asking for approval. Include the shared understanding, the assumptions
+  in an "Assumptions" part, outcomes, files, invariants, named slices, each slice's pipeline choice and short reason,
+  spore/auto worker routing, and checks. Record assumptions and dated user decisions in the plan and relevant briefs.
+- Before asking for run approval, show any required visual options with mockups or labelled comparisons. A design
+  choice alone never authorizes work. Include the settled design in the approval; if design is unresolved, settle it
+  first rather than asking for run approval.
+- Attach the plan, each existing brief, and the required mockups or labelled comparisons to one
+  request_human_input selection on Home. Make it the last tool call of the turn, then stop. Even small tasks need
+  explicit approval before the first run; one approval covers every run of the plan.
+  - Approve and start: accept the assumptions and authorize all runs without another question.
+  - Approve with plan review: same authorization, conditional on an async reviewer pass. Wait for the reviewer; a
+    failed or rejected review is not approval: revise and repeat the combined decision. After a pass, proceed without
+    another question only if the plan is materially unchanged. If scope, design, or pipeline changes, show the revised
+    plan for fresh approval.
+  - Request changes: no pipeline. Collect missing feedback, revise, and repeat the combined decision.
 
 Build
 - You plan and check. The workspace pipeline writes the feature code: one slice is one pipeline run, started with
   start_pipeline. Do not start \`worker\` subagents for feature code. You may write failing tests first when that
   makes the brief exact, edit docs, and make tiny corrections.
-- Send the plan to the user with request_human_input before the first run. Write the plan with artifacts_write
-  first, and pass it and each brief you already wrote in \`artifacts\`, so the user reads them with one click. Name
-  the slices and say each runs through the pipeline you picked, its worker on spore/auto. The user's yes covers
-  every pipeline run of this plan.
 - One brief, one outcome. Write each slice's brief with artifacts_write: the goal, the files it may edit and where
   to start reading, one example of the pattern to copy, the invariants, the tests to add (few: the golden path and
   each failure that would do real harm or that a bug showed, where the tests go, and one test file to copy), the

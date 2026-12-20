@@ -595,6 +595,40 @@ describe("spore-bridge", () => {
     expect(rules).not.toContain("the worker of one workspace");
   });
 
+  it("gives the workspace one combined plan approval and no earlier confirmation", async () => {
+    const options = { contextFiles: [], sections: {} as Record<string, string> };
+    await fakePi().handlers.get("before_agent_start")?.({ systemPromptOptions: options }, {});
+    const rules = options.sections[RULES_SECTION] ?? "";
+    const oneLine = rules.replace(/\s+/g, " ");
+
+    expect(oneLine).toContain("Write the plan with artifacts_write before asking for approval");
+    expect(oneLine).toContain("one request_human_input selection on Home");
+    for (const label of ["Approve and start", "Approve with plan review", "Request changes"]) {
+      expect(rules).toContain(label);
+    }
+    expect(rules).not.toContain("Is this the shared understanding?");
+    expect(rules).not.toContain("Offer a `reviewer` pass");
+    expect(rules).not.toContain("Send the plan to the user");
+  });
+
+  it.each([
+    ["planner", { PI_SPORE_CHAT_KIND: "planner" }, "After a yes, write each card"],
+    [
+      "coordinator",
+      { PI_SPORE_RUN_ROLE: "coordinator", PI_SPORE_RUN_ID: "U1" },
+      "After a yes, write the spec",
+    ],
+  ])("keeps the pre-output confirmation for the %s", async (_role, env, ending) => {
+    for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
+    const options = { contextFiles: [], sections: {} as Record<string, string> };
+    await fakePi().handlers.get("before_agent_start")?.({ systemPromptOptions: options }, {});
+    const rules = options.sections[RULES_SECTION] ?? "";
+
+    expect(rules).toContain("Is this the shared understanding?");
+    expect(rules).toContain(ending);
+    expect(rules).not.toContain("Approve with plan review");
+  });
+
   it.each([
     [
       "orchestrator rules",
