@@ -822,11 +822,18 @@ export function createAgentsModule(
           "role model change (send only model, unset: true, or thinking: a level or null)",
         );
         const role = c.req.param("role");
-        if (!(await roleModels()).roles.some((entry) => entry.name === role))
-          throw new ApiError(404, "unknown_role", `Unknown role: ${role}`);
-        const setting = "model" in request || ("thinking" in request && request.thinking !== null);
-        const models = setting ? await agents.availableModels() : [];
-        await writeRoleModel(agentDir, role, request, models);
+        const entry = (await roleModels()).roles.find((entry) => entry.name === role);
+        if (!entry) throw new ApiError(404, "unknown_role", `Unknown role: ${role}`);
+        // Probe before joining the write queue unless the role gains a model while waiting.
+        const needsModels =
+          "model" in request || ("thinking" in request && request.thinking && entry.model?.trim());
+        const models = needsModels ? await agents.availableModels() : undefined;
+        await writeRoleModel(
+          agentDir,
+          role,
+          request,
+          async () => models ?? agents.availableModels(),
+        );
         return c.json(await roleModels());
       });
 

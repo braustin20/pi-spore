@@ -159,7 +159,7 @@ export function writeRoleModel(
   agentDir: string,
   role: string,
   request: SetRoleModelRequest,
-  models: AgentModel[],
+  availableModels: () => Promise<AgentModel[]>,
 ): Promise<void> {
   const run = queue.then(async () => {
     const { path, settings, overrides } = await loadSettings(agentDir);
@@ -174,6 +174,7 @@ export function writeRoleModel(
       if (Object.keys(override).length === 0) delete overrides[role];
     } else {
       const ref = "model" in request ? request.model : override?.model;
+      const models = typeof ref === "string" && ref.trim() ? await availableModels() : [];
       const listed = models.find((model) => `${model.provider}/${model.id}` === ref);
       if ("model" in request && !listed)
         throw new ApiError(422, "unknown_model", `Unknown model: ${request.model}`);

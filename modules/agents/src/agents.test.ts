@@ -1244,6 +1244,13 @@ describe("agents", () => {
       },
     );
 
+    it("saves thinking without probing Pi when the role has no model of its own", async () => {
+      await start(JSON.stringify(original));
+      await json(await put("planner", { thinking: "max" }));
+      expect(readSettings().subagents.agentOverrides.planner).toEqual({ thinking: "max" });
+      expect(existsSync(record)).toBe(false);
+    });
+
     it("unsets the model, and removes a role object that is left empty", async () => {
       await start(JSON.stringify(original));
       await json(await put("orchestrator", { unset: true }));
