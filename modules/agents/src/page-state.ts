@@ -7,7 +7,6 @@ import {
   type ChildRun,
   type ContextUsage,
   emptyChat,
-  routedModel as sharedRoutedModel,
   toolActivity,
 } from "@pi-spore/shared";
 
@@ -146,6 +145,12 @@ export function activity(state: PageState): string | undefined {
 }
 
 /** The physical model of the newest answer. */
-export function routedModel(state: PageState): { provider: string; id: string } | undefined {
-  return sharedRoutedModel(state.chat);
+export function routedModel({ chat }: PageState) {
+  const reply = chat.streaming ?? chat.messages.findLast((message) => message.role === "assistant");
+  if (typeof reply?.provider !== "string" || typeof reply.model !== "string") return;
+  return {
+    provider: reply.provider,
+    id: reply.model,
+    ...(typeof reply.thinkingLevel === "string" ? { thinkingLevel: reply.thinkingLevel } : {}),
+  };
 }

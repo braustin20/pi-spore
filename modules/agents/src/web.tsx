@@ -5,8 +5,6 @@ import {
   type Agent,
   AgentList,
   CommandList,
-  MODEL_TIERS,
-  ModelList,
   orderChats,
   parse,
   type Workspace,
@@ -18,9 +16,7 @@ import {
   Menu,
   MenuItem,
   MenuLabel,
-  ModelPicker,
   Notice,
-  Select,
   Tooltip,
   useConfirm,
   useFollowBottom,
@@ -37,12 +33,13 @@ import {
   useState,
 } from "react";
 import Type from "typebox";
+import { ChatPicker } from "./chat-picker.js";
 import { CHAT_WIDTHS, useChatWidth } from "./chat-width.js";
 import { ChatBar, type ChatBarProps, rowChats, TitleForm } from "./chats.js";
 import { Composer, DialogCard } from "./composer.js";
 import { Helpers } from "./helpers.js";
 import { MessageList, setFileLink } from "./messages.js";
-import { activity, emptyPage, reducePage, routedModel } from "./page-state.js";
+import { activity, emptyPage, reducePage } from "./page-state.js";
 import { PhoneChatItems, PhoneChatPicker } from "./phone-row.js";
 import { RoleModelsSection } from "./role-models-section.js";
 import { parseWorkspaceWorking, reduceAgentList, workspaceStatuses } from "./status.js";
@@ -61,7 +58,6 @@ export * from "./web-contract.js";
 const AgentBody = Type.Object({ agent: Type.Object({ id: Type.String() }) });
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
-const modelKey = (model: { provider: string; id: string }) => `${model.provider}/${model.id}`;
 
 const STATUS_TONE = {
   busy: "run",
@@ -275,7 +271,6 @@ function ChatView({
   const phone = usePhone();
   const [state, dispatch] = useReducer(reducePage, undefined, emptyPage);
   const [renaming, setRenaming] = useState(false);
-  const [models, setModels] = useState<ModelList | undefined>();
   const [error, setError] = useState<string | undefined>();
   const follow = useFollowBottom();
   const { width, chooseWidth } = useChatWidth();
@@ -323,14 +318,6 @@ function ChatView({
     [api, agentId],
   );
 
-  const loadModels = () => {
-    if (models) return;
-    api
-      .get(`agents/${agentId}/models`)
-      .then((body) => setModels(parse(ModelList, body, "models")))
-      .catch((caught: unknown) => setError(message(caught)));
-  };
-
   const loadCommands = useCallback(async () => {
     return parse(CommandList, await api.get(`agents/${agentId}/commands`), "commands").commands;
   }, [api, agentId]);
@@ -340,15 +327,6 @@ function ChatView({
   // Runs only in an active workspace, and only as the active worker chat or a side chat.
   const older = agent?.kind === "worker" && !agent.active;
   const active = workspace.state === "active" && agent?.active === true;
-  const currentModel = state.model ? modelKey(state.model) : "";
-  const modelOptions = models?.models ?? (state.model ? [state.model] : []);
-  // A virtual model such as spore/auto answers through another model; the picker names it.
-  const routed = routedModel(state);
-  const routedTo = routed && modelKey(routed) !== currentModel ? routed : undefined;
-  const current = modelOptions.find((model) => modelKey(model) === currentModel) ?? state.model;
-  const currentLabel = current
-    ? `${current.name ?? current.id} (${current.provider})${routedTo ? ` → ${routedTo.id}` : ""}`
-    : "Model";
 
   const canCompact = !busy && active;
   const canStop =
@@ -358,56 +336,6 @@ function ChatView({
     !children.some((run) => run.state === "running");
   const compact = () => void call("POST", "compact");
   const stop = () => void call("POST", "stop");
-
-  const controls = (
-    <>
-      {agent?.kind === "stage" ? (
-        // A stage's model is fixed, so it is a label, not a choice.
-        <span
-          role="status"
-          aria-label="Model"
-          title={currentLabel}
-          className="min-w-0 flex-1 truncate text-sm text-muted"
-        >
-          {currentLabel}
-        </span>
-      ) : (
-        <ModelPicker
-          value={currentModel}
-          label={currentLabel}
-          models={modelOptions}
-          tiers={MODEL_TIERS}
-          onOpen={loadModels}
-          onChange={(value) => {
-            const [provider, ...rest] = value.split("/");
-            void call("POST", "model", { provider, modelId: rest.join("/") });
-          }}
-          tierError={models?.tierError}
-          disabled={!active}
-          className="min-w-11 flex-1"
-          aria-label="Model for the next message"
-        />
-      )}
-      <Select
-        value={state.thinkingLevel ?? ""}
-        onFocus={loadModels}
-        onChange={(event) => void call("POST", "thinking", { level: event.target.value })}
-        disabled={!active}
-        className="w-24 shrink-0 @max-sm:w-20"
-        aria-label="Thinking level"
-        title="Thinking level"
-      >
-        {!state.thinkingLevel && <option value="">Thinking</option>}
-        {(models?.thinkingLevels ?? (state.thinkingLevel ? [state.thinkingLevel] : [])).map(
-          (level) => (
-            <option key={level} value={level}>
-              {level}
-            </option>
-          ),
-        )}
-      </Select>
-    </>
-  );
 
   return (
     <section aria-label="Chat" className="@container flex h-full min-h-0 flex-col">
@@ -629,7 +557,7 @@ function ChatView({
             busy={busy}
             disabled={!active}
             loadCommands={loadCommands}
-            controls={controls}
+            controls={<ChatPicker state={state} agentId={agentId} active={active} />}
             imageInput={state.model?.input?.includes("image")}
             onSend={async (text, whileBusy, images) => {
               await call("POST", "prompt", {

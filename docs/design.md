@@ -99,7 +99,7 @@ later):
   ("Thinking...", "review 1/2", "waiting for Strata", "gates failed"), and chips (`PR #42`, `lane 2/5`, routed
   model).
 - **Chat:** messages with rendered Markdown, collapsed tool calls, and proposals shown as numbered option blocks.
-  The composer row shows project, isolation (worktree, branch, main), model, and thinking level.
+  The composer shows the model and effort in one compact button.
 - **Right panel:** tabs. The changes tab lists files with `Added`/`Modified` and `+`/`-` counts, plus a header card
   for the PR (state badge, branch → base, checks).
 - **Top bar:** a centered command bar ("Search or run a command", `Ctrl K`), the theme menu, and the server status
@@ -127,11 +127,16 @@ What exists now:
   the chat picker, status, context percentage when known and Chat actions in view while typing. Chat actions
   also holds the new and close commands.
 - **Composer:** Abort interrupts the current turn. Stop agent ends the process and keeps the chat. While busy,
-  the split send button offers Steer and Follow up. On a phone the Abort square replaces the model and thinking
-  controls while the agent works. Images come in by paste, drop, or the image button and show
+  the split send button offers Steer and Follow up. On a phone the Abort square replaces the model and effort
+  button while the agent works. Images come in by paste, drop, or the image button and show
   as 64 px thumbnails with a round remove button above the text; a drop lights the box border in the accent. A
   warning shows above the box when the chat's model takes no images. Extension dialogs show as cards; select dialogs
   as numbered option rows.
+- **Model and effort:** the button shows the confirmed selection, for example `Astra · High`. Only the name
+  truncates. It opens **This chat** in a popover above the composer or a bottom sheet on a phone. The model row
+  opens **All models** in place, with search, suggestions, folded providers and a Back button. Names and ids wrap.
+  Effort has a dotted slider with labeled stops. Tap, drag or use the arrow keys. The fill and thumb animate
+  unless reduced motion is on. An unknown or unsupported value gets an explanation, not a guessed stop.
 - **Chat activity:** two or more routine calls fold into one unboxed row with an accent chevron and action count.
   Both widths keep the launch count visible ("3 actions · 1 launched"), even beside the blue spinner and running
   count or the muted queued count. When work settles, desktop adds a muted breakdown ("1 other · 1 edit · 1 run").
