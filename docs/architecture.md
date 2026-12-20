@@ -168,12 +168,18 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
 - The chat page matches tool results and running tools to calls by id. The shared event reducer identifies tool
   results by equal nonempty tool call ids, independent of timestamp, so parallel results at one timestamp all remain.
   Results without a usable id stay separate; other messages still match by role and timestamp. Planner and workspace
-  chats fold routine calls across tool-only messages, including `kanban_read_card` and `kanban_list_cards`, without
-  changing the transcript. Only Thinking between grouped calls folds with them. Text, images, user input, compaction,
-  standalone output, reply endings, errors and nonroutine calls split groups. Only the live batch can show queued
-  calls. For `check` and `run_action`, only `details.status: "succeeded"` counts as success. A background launch says
-  nothing about the run's current state. Open disclosures follow calls by id and Thinking by message and block
-  position as groups change. They survive reconnects, not reloads.
+  chats fold routine successes, live work and recorded launches across tool-only messages without changing the
+  transcript. Tool categories only label the breakdown. Unlisted tools such as `artifacts_write` count as “other”.
+  Only Thinking between grouped calls folds with them. Text, user input, compaction, standalone output and reply
+  endings split groups. Errors, unresolved calls, images (including partials), blockers, questions and approvals
+  stay separate even when the tool successfully filed a request. The page uses tool names and structured arguments
+  and results, never output text, to identify these exceptions. A `run_status` summary flags a blocked, failed
+  or approval-pending lane separately from the lookup's own result. Only the live batch can show queued calls.
+  For `check`, `run_action` and `stop_action`, only `details.status: "succeeded"` counts as success. The page
+  counts a launch for `run_action` results of `queued` or `running`, and for `start_helper`, `start_pipeline`
+  or `cut_run` results with a run id.
+  A launch says nothing about completion or current progress. Open disclosures follow calls by id and Thinking
+  by message and block position as groups change. They survive reconnects, not reloads.
 - Extension dialogs (`extension_ui_request`) become pending prompts on the chat and on Home. The answer goes back as
   `extension_ui_response`. Dialogs with a timeout resolve on their own as Pi defines.
 - **spore-bridge** (`pi-extensions/spore-bridge/`, package `@pi-spore/spore-bridge`) is a Pi extension that adds
