@@ -133,7 +133,7 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
   - `AgentsKey.createStage(workspaceId, { role, title, model? })` inserts the row and starts nothing, so the
     pipelines module commits it with the `deliver` that starts it. `roleDefaults(role)` reads
     `subagents.agentOverrides.<role>`, with `planner` and `coordinator` falling back to `orchestrator` when they
-    have no entry (ADR 0175, ADR 0181); `availableModels(callerAgentId?)` lists the models Pi can run (a busy
+    set neither model nor thinking (ADR 0175, ADR 0181); `availableModels(callerAgentId?)` lists the models Pi can run (a busy
     caller's own process answers, so it does not wait for a slot it holds); `modelsUsed(agentId)` lists the physical
     models Pi recorded on the agent's assistant messages; `sessionRoles(workspaceId)` lists the session file and role of each agent that has a session,
     so the `usage` module can split token use per role.
@@ -2851,25 +2851,31 @@ The resolver is `createSettings` in `packages/server-core`; modules reach it as 
   `server.allowedLogins` asks first ("Change remote access?"), because a wrong value can lock you out. The
   "Workspace settings" panel stays read-only. Other web modules add panels between "Global settings" and
   "Workspace settings" through `SettingsPageKey` (`modules/projects/src/web-contract.ts`), sorted by `order`. The
-  agents module adds "Role models" there: one row per role and subagent with a model picker and Reset, which save
-  at once with `PUT /api/agents/role-models/:name` and show the list it answers (ADR 0181). The hermes module adds
+  agents module adds "Role models" there: each role and subagent has a model picker, Reset model and Thinking.
+  Changes save at once with `PUT /api/agents/role-models/:name` and show the list it answers. They apply only to
+  new sessions. Routed workers may use the router's thinking level instead. The hermes module adds
   "Hermes": the connector's status (section 11h).
 
-- Role models (ADR 0181) live in Pi's own file, not in pi-spore's: `<agentDir>/settings.json` (`PI_CODING_AGENT_DIR`,
-  else `~/.pi/agent`), key `subagents.agentOverrides.<name>.model`. pi-subagents reads the same key for its helpers.
+- Role defaults (ADR 0181, ADR 0215) live in Pi's own file, `<agentDir>/settings.json` (`PI_CODING_AGENT_DIR`,
+  else `~/.pi/agent`), at `subagents.agentOverrides.<name>.model` and `.thinking`. pi-subagents reads the same keys.
   `GET /api/agents/role-models` lists the pi-spore roles (`orchestrator`, `planner`, `coordinator`, `worker`,
   `reviewer`, `adversarial-reviewer`), pi-subagents' built-in agents (the `agents/` folder of the installed package),
   the user's agents (`<agentDir>/agents/**/*.md`), and every name already in `agentOverrides`. Each entry has `name`,
-  `kind` (`role` or `subagent`), `model` when set, and `fallback: "orchestrator"` for `planner` and `coordinator`. Each
-  also has `description`: one line on what the name does. A pi-spore role has a fixed note, even when pi-subagents has
+  `kind` (`role` or `subagent`), `model` and `thinking` when set, and `fallback: "orchestrator"` for `planner` and
+  `coordinator`. These two inherit both defaults only when neither key is a nonblank string. Setting just one
+  leaves the other at Pi's default. The page distinguishes legacy `false` from `"off"` and Default.
+  A `description` says what the name does. A pi-spore role has a fixed note, even when pi-subagents has
   an agent of that name. Any other name has the frontmatter `description` of its file, the user's file winning over the
   built-in one; a name with no file, or with an empty value or an unquoted YAML block (`>`, `|`), has none.
-  `PUT /api/agents/role-models/:name` takes `{ model }` or `{ unset: true }` and answers the new list. The model must
-  be in `GET /api/agents/models` (422 `unknown_model`); the name must be listed (404 `unknown_role`). It changes only
-  that `model` key; unset also removes the name's object when it is left empty. Writes go to `<file>.tmp`, then a
-  rename, one at a time. A file that is not plain JSON answers 409 `pi_settings_not_json`, and a container that is
-  not an object 409 `pi_settings_shape`; neither is rewritten. Agent tokens cannot reach these routes. The code is
-  `modules/agents/src/role-models.ts`.
+  `PUT /api/agents/role-models/:name` changes one key for a listed name (404 `unknown_role`). `{ model }` requires
+  a model in `GET /api/agents/models` (422 `unknown_model`); `{ unset: true }` clears only the model. A model change
+  preserves thinking and the page flags any mismatch. `{ thinking }` sets a standard Pi level, including `"off"`.
+  The writer checks the role's own model in the queued write (422 `unsupported_thinking` for a known mismatch).
+  Without a model or known support, all standard levels are available and the page says support is unverified.
+  Default sends `{ thinking: null }` to clear only thinking. Either clear removes an empty role object.
+  Writes go to `<file>.tmp`, then a rename, one at a time. A file that is not plain JSON answers 409
+  `pi_settings_not_json`, and a container that is not an object 409 `pi_settings_shape`; neither is rewritten.
+  Agent tokens cannot reach these routes. The code is `modules/agents/src/role-models.ts`.
 
 Declared keys (`GET /api/projects/settings` lists them all with their source, plus the router keys of section 10;
 the Settings page, `#/settings`, shows that list):
@@ -3209,9 +3215,9 @@ row and is tried again on the next sweep. Each kind of data deleted gets one log
 
   | Route | Does |
   |---|---|
-  | `GET /api/agents/models` | The models Pi offers, `{ models }`, for the start dropdowns when no chat runs (ADR 0120). Starts a short-lived Pi process that counts against `agents.maxLive`; cached for 60 s. 502 `models_unavailable` if Pi fails or answers badly. A model listed in `tiers` in `settings.json` has its router `tier`. The tiers are read on each call, not cached. If `settings.json` is bad, the models still list without tiers, and `tierError` names the problem. |
-  | `GET /api/agents/role-models` | Each role and subagent type with its default model from Pi's `settings.json` (ADR 0181, section 13). 409 `pi_settings_not_json` or `pi_settings_shape` for a file pi-spore cannot read. |
-  | `PUT /api/agents/role-models/:name` | Sets `{ model }` or removes `{ unset: true }` that name's `agentOverrides.<name>.model`, and answers the new list (ADR 0181). 422 `unknown_model`, 404 `unknown_role`. |
+  | `GET /api/agents/models` | The models Pi offers, `{ models }`, even without a chat (ADR 0120). Each model with known reasoning support has `thinkingLevels` from Pi's `getSupportedThinkingLevels` (ADR 0215). Starts a short-lived Pi process that counts against `agents.maxLive`; cached for 60 s. 502 `models_unavailable` if Pi fails or answers badly. A model listed in `tiers` in `settings.json` has its router `tier`. The tiers are read on each call, not cached. If `settings.json` is bad, the models still list without tiers, and `tierError` names the problem. |
+  | `GET /api/agents/role-models` | Each role and subagent type with its saved model and thinking overrides from Pi's `settings.json` (ADR 0181, ADR 0215, section 13). 409 `pi_settings_not_json` or `pi_settings_shape` for a file pi-spore cannot read. |
+  | `PUT /api/agents/role-models/:name` | Sets `{ model }` or `{ thinking }`, or clears one with `{ unset: true }` or `{ thinking: null }` respectively. Answers the new list (ADR 0181, ADR 0215). 422 `unknown_model` or `unsupported_thinking`, 404 `unknown_role`. |
   | `GET /api/agents/:id/models` | The chat's models and thinking levels, `{ models, thinkingLevels }`, asked of its Pi process. Models get `tier` and the answer gets `tierError` the same way as above. |
   | `GET /api/agents?workspaceId=` | The workspace's chats: the active orchestrator chat, side chats, then older orchestrator chats, newest first in each group. |
   | `POST /api/agents` `{ workspaceId, model? }` | The active orchestrator chat; the first call creates it (201), on `model` when given (ADR 0120). |

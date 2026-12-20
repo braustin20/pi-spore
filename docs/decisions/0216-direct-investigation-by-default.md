@@ -1,4 +1,4 @@
-# 0215. Investigate directly by default; reserve helpers for exceptional investigations
+# 0216. Investigate directly by default; reserve helpers for exceptional investigations
 
 - Status: Accepted
 - Date: 2026-12-14

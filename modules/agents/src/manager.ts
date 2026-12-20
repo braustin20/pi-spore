@@ -1,11 +1,12 @@
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import { pid } from "node:process";
+import { type Api, getSupportedThinkingLevels, type Model } from "@earendil-works/pi-ai";
 import { type AgentTokens, ApiError, type EventHub, type Logger } from "@pi-spore/module-api";
 import {
   type Agent,
   type AgentDialog,
-  type AgentModel,
+  AgentModel,
   type AgentRole,
   type AgentStatus,
   applyPiEvent,
@@ -18,7 +19,6 @@ import {
   chatTitle,
   type DialogAnswer,
   emptyChat,
-  ModelChoices,
   parse,
   routedModel,
   type Workspace,
@@ -275,6 +275,17 @@ const textOf = (content: unknown): string => {
     .filter((text): text is string => typeof text === "string")
     .join("\n");
 };
+
+const PiModelList = Type.Object({
+  models: Type.Array(
+    Type.Object({
+      ...AgentModel.properties,
+      thinkingLevelMap: Type.Optional(
+        Type.Record(Type.String(), Type.Union([Type.String(), Type.Null()])),
+      ),
+    }),
+  ),
+});
 
 const asModel = (value: unknown): AgentModel | undefined => {
   if (typeof value !== "object" || value === null) return undefined;
@@ -787,7 +798,11 @@ export class AgentManager {
   private async readModels(process: PiProcess): Promise<AgentModel[]> {
     try {
       const data = await process.request("get_available_models", {}, this.options.startTimeoutMs);
-      const { models } = parse(ModelChoices, data, "Pi model list");
+      const { models } = parse(PiModelList, data, "Pi model list");
+      for (const model of models) {
+        if (model.reasoning !== undefined)
+          model.thinkingLevels = getSupportedThinkingLevels(model as Model<Api>);
+      }
       this.modelCache = { at: this.options.now(), models };
       return models;
     } catch (error) {

@@ -11,15 +11,16 @@ import { RoleModelsSection } from "./role-models-section.js";
 
 const MODELS = {
   models: [
-    { provider: "anthropic", id: "claude-a", name: "Claude A" },
-    { provider: "openai", id: "gpt-x" },
+    { provider: "anthropic", id: "claude-a", name: "Claude A", thinkingLevels: ["off", "high"] },
+    { provider: "openai", id: "gpt-x", thinkingLevels: ["off"] },
   ],
 };
 
 const LIST: RoleModelsResponse = {
   roles: [
-    { name: "orchestrator", kind: "role", model: "anthropic/claude-a" },
-    { name: "worker", kind: "role", fallback: "orchestrator" },
+    { name: "orchestrator", kind: "role", model: "anthropic/claude-a", thinking: "high" },
+    { name: "planner", kind: "role", fallback: "orchestrator", thinking: false },
+    { name: "coordinator", kind: "role", fallback: "orchestrator", thinking: "off" },
     { name: "scout", kind: "subagent", description: "Looks around the code" },
     { name: "reviewer", kind: "subagent" },
   ],
@@ -64,11 +65,14 @@ const rowOf = (root: Element, name: string) => picker(root, name).closest("li") 
 
 const resetOf = (root: Element, name: string) => {
   const found = [...rowOf(root, name).querySelectorAll("button")].find(
-    (each) => each.textContent === "Reset",
+    (each) => each.textContent === "Reset model",
   );
   if (!found) throw new Error(`no Reset for ${name}`);
   return found;
 };
+
+const thinking = (root: Element, name: string) =>
+  rowOf(root, name).querySelector(`select[aria-label='Thinking for ${name}']`) as HTMLSelectElement;
 
 const searchBox = () =>
   document.querySelector<HTMLInputElement>("input[aria-label='Search models']") as HTMLInputElement;
@@ -103,14 +107,21 @@ describe("the Role models section", () => {
       [...section.querySelectorAll("button[aria-label^='Model for ']")].map((each) =>
         each.getAttribute("aria-label"),
       );
-    expect(names(group("pi-spore agents"))).toEqual(["Model for orchestrator", "Model for worker"]);
+    expect(names(group("pi-spore agents"))).toEqual([
+      "Model for orchestrator",
+      "Model for planner",
+      "Model for coordinator",
+    ]);
     expect(names(group("Subagents"))).toEqual(["Model for scout", "Model for reviewer"]);
     expect(group("pi-spore agents").textContent).toContain("pi-spore agents");
     expect(group("Subagents").textContent).toContain("Subagents");
 
     expect(rowOf(root, "scout").textContent).toContain("Looks around the code");
     expect(picker(root, "orchestrator").textContent).toBe("Claude A");
-    expect(picker(root, "worker").textContent).toBe("Same as orchestrator");
+    expect(picker(root, "planner").textContent).toBe("Same as orchestrator");
+    expect(thinking(root, "planner").selectedOptions[0]?.textContent).toBe("false (legacy)");
+    expect(picker(root, "coordinator").textContent).toBe("Pi default");
+    expect(thinking(root, "coordinator").value).toBe("off");
     expect(picker(root, "reviewer").textContent).toBe("Pi default");
     expect(resetOf(root, "orchestrator").disabled).toBe(false);
     expect(resetOf(root, "reviewer").disabled).toBe(true);
@@ -125,6 +136,44 @@ describe("the Role models section", () => {
     });
     expect(picker(root, "scout").textContent).toBe("openai/gpt-x");
     expect(resetOf(root, "scout").disabled).toBe(false);
+  });
+
+  it("saves thinking on a subagent and restores inheritance when clearing a role's thinking", async () => {
+    const roles = structuredClone(LIST.roles);
+    const { root, send } = await render(async (_method, path, body) => {
+      const row = roles.find((role) => path.endsWith(`/${role.name}`));
+      if (!row) throw new Error(path);
+      const { thinking } = body as { thinking: string | null };
+      if (thinking === null) delete row.thinking;
+      else row.thinking = thinking;
+      return { roles: [...roles] };
+    });
+    const chooseLevel = (name: string, value: string) =>
+      act(async () => {
+        const select = thinking(root, name);
+        select.value = value;
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+    expect(rowOf(root, "scout").textContent).toContain("support unverified");
+    await chooseLevel("scout", "max");
+    expect(send).toHaveBeenCalledWith("PUT", "agents/role-models/scout", { thinking: "max" });
+    expect(thinking(root, "scout").value).toBe("max");
+    await chooseLevel("coordinator", "");
+    expect(send).toHaveBeenLastCalledWith("PUT", "agents/role-models/coordinator", {
+      thinking: null,
+    });
+    expect(picker(root, "coordinator").textContent).toBe("Same as orchestrator");
+  });
+
+  it("shows a saved level that the new model cannot use without offering it", async () => {
+    const { root } = await render(async () => withModel("orchestrator", "openai/gpt-x"));
+    await choose(picker(root, "orchestrator"), "gpt-x");
+    const select = thinking(root, "orchestrator");
+    expect(select.selectedOptions[0]?.textContent).toBe("high");
+    expect(
+      [...select.options].filter((option) => !option.disabled).map((option) => option.value),
+    ).toEqual(["", "off"]);
+    expect(rowOf(root, "orchestrator").textContent).toContain("not available for openai/gpt-x");
   });
 
   it("resets a role with unset", async () => {
@@ -154,6 +203,7 @@ describe("the Role models section", () => {
     // The server may finish two writes in either order, so the second waits for the first answer.
     expect(send).toHaveBeenCalledTimes(1);
     expect(picker(root, "reviewer").disabled).toBe(true);
+    expect(thinking(root, "reviewer").disabled).toBe(true);
 
     const scoutSaved = withModel("scout", "openai/gpt-x");
     await act(async () => answers[0]?.(scoutSaved));

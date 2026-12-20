@@ -19,7 +19,14 @@ import { workspacesModule } from "@pi-spore/mod-workspaces/server";
 import type { ServerModule } from "@pi-spore/module-api";
 import { TIERS } from "@pi-spore/router";
 import { createTestServer, type TestServer } from "@pi-spore/server-core/testing";
-import { type Agent, type ChatState, MODEL_TIERS, type Workspace } from "@pi-spore/shared";
+import {
+  type Agent,
+  type ChatState,
+  MODEL_TIERS,
+  type ModelChoices,
+  type RoleModelsResponse,
+  type Workspace,
+} from "@pi-spore/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FAKE_PNG } from "../test-fixtures/png.mjs";
 import type { AgentChange, Agents, LaunchHook } from "./contract.js";
@@ -693,8 +700,11 @@ describe("agents", () => {
     it("starts a short-lived process, stops it, and serves the next call from the cache", async () => {
       await setup();
       const list = () => server.request("GET", "/api/agents/models");
-      const first = await json<{ models: { id: string }[] }>(await list());
-      expect(first.models.map((model) => model.id)).toEqual(["fake-1", "fake-2"]);
+      const first = await json<ModelChoices>(await list());
+      expect(first.models).toMatchObject([
+        { id: "fake-1", thinkingLevels: ["off", "low", "medium", "high", "xhigh"] },
+        { id: "fake-2", thinkingLevels: ["off"] },
+      ]);
       expect(launches()).toHaveLength(1);
       await until(() => gone(launches()[0]?.pid as number));
       await json(await list());
@@ -984,15 +994,7 @@ describe("agents", () => {
   });
 
   describe("role models", () => {
-    type Listed = {
-      roles: {
-        name: string;
-        kind: string;
-        model?: string;
-        fallback?: string;
-        description?: string;
-      }[];
-    };
+    type Listed = RoleModelsResponse;
     const agentDir = () => join(scratch, "pi-agent");
     const settingsFile = () => join(agentDir(), "settings.json");
     const builtinDir = () => join(scratch, "builtin-agents");
@@ -1036,6 +1038,7 @@ describe("agents", () => {
           name: "orchestrator",
           kind: "role",
           model: "fake/fake-1",
+          thinking: "xhigh",
           description: "The chat that plans a workspace's work and checks it.",
         },
         {
@@ -1053,6 +1056,7 @@ describe("agents", () => {
         {
           name: "worker",
           kind: "role",
+          thinking: "low",
           description: "The agent that writes the code, in a workspace or a pipeline stage.",
         },
         {
@@ -1187,6 +1191,22 @@ describe("agents", () => {
       ],
       ["an empty body (400)", "worker", {}, 400, "invalid_request", "Invalid role model"],
       [
+        "invalid thinking (400)",
+        "worker",
+        { thinking: false },
+        400,
+        "invalid_request",
+        "Invalid role model",
+      ],
+      [
+        "unsupported thinking (422)",
+        "orchestrator",
+        { thinking: "minimal" },
+        422,
+        "unsupported_thinking",
+        "fake/fake-1 does not support thinking level minimal",
+      ],
+      [
         "both a model and an unset (400)",
         "worker",
         { model: "fake/fake-1", unset: true },
@@ -1223,6 +1243,13 @@ describe("agents", () => {
         expect(readFileSync(settingsFile(), "utf8")).toBe(before);
       },
     );
+
+    it("saves thinking without probing Pi when the role has no model of its own", async () => {
+      await start(JSON.stringify(original));
+      await json(await put("planner", { thinking: "max" }));
+      expect(readSettings().subagents.agentOverrides.planner).toEqual({ thinking: "max" });
+      expect(existsSync(record)).toBe(false);
+    });
 
     it("unsets the model, and removes a role object that is left empty", async () => {
       await start(JSON.stringify(original));
@@ -1305,20 +1332,35 @@ describe("agents", () => {
       expect(names).not.toContain("open");
     });
 
-    it("starts a chat created after a PUT on the new orchestrator model", async () => {
+    it("starts a fresh chat on the saved thinking level and changes each override independently", async () => {
       await start(JSON.stringify(original));
+      const expected = readSettings();
+      const saved = await json<Listed>(await put("orchestrator", { thinking: "high" }));
+      expect(saved).toEqual(await json<Listed>(await get()));
+      expect(saved.roles.find((role) => role.name === "orchestrator")?.thinking).toBe("high");
+      expected.subagents.agentOverrides.orchestrator.thinking = "high";
+      expect(readSettings()).toEqual(expected);
       await json(await put("orchestrator", { model: "fake/fake-2" }));
+      expected.subagents.agentOverrides.orchestrator.model = "fake/fake-2";
+      expect(readSettings()).toEqual(expected);
       const { agentId } = await makeAgent();
       await json(await prompt(agentId, "one"));
       // The first launch lists the models for the PUT; the chat's is the second.
       await until(() => existsSync(record) && launches().length === 2);
       const argv = launches()[1]?.argv ?? [];
-      expect(argv.slice(argv.indexOf("--provider"), argv.indexOf("--provider") + 4)).toEqual([
+      expect(argv.slice(argv.indexOf("--provider"), argv.indexOf("--provider") + 6)).toEqual([
         "--provider",
         "fake",
         "--model",
         "fake-2",
+        "--thinking",
+        "high",
       ]);
+      await json(await put("orchestrator", { thinking: "off" }));
+      expect(readSettings().subagents.agentOverrides.orchestrator.thinking).toBe("off");
+      await json(await put("orchestrator", { thinking: null }));
+      delete expected.subagents.agentOverrides.orchestrator.thinking;
+      expect(readSettings()).toEqual(expected);
     });
   });
 
