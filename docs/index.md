@@ -46,7 +46,7 @@ section, update this map in the same change.
   test gates.
 - [12. Kanban](architecture.md#12-kanban): the board, cards, and how cards move with workspaces and runs.
 - [13. Settings](architecture.md#13-settings): settings sources, keys, and the Settings page.
-- [14. Data layout](architecture.md#14-data-layout): the files under `~/.pi-spore/`.
+- [14. Data layout](architecture.md#14-data-layout): the files under `~/.pi-spore/`, Project Agent memory and retention.
 - [15. API, events, CLI](architecture.md#15-api-events-cli): REST routes, WebSocket topics, and CLI commands.
 - [16. Open questions](architecture.md#16-open-questions): a pointer to open-questions.md.
 
@@ -267,9 +267,11 @@ section, update this map in the same change.
 - [0217](decisions/0217-validate-the-selected-route.md): Warn about stale router entries and fail only on selection.
   Accepted; changes 0141.
 - [0218](decisions/0218-project-agent.md): One Project Agent per project, with separate planner chats.
-  Accepted; changes the entry and identity in 0174; amended by 0219.
+  Accepted; changes the entry and identity in 0174; amended by 0219 and 0220.
 - [0219](decisions/0219-project-status.md): Planners read live project status on demand through a read-only tool.
   Accepted; amends 0174 and 0218.
+- [0220](decisions/0220-portable-project-memory.md): Private Project Agent notes and explicit global preferences
+  in portable Markdown. Accepted; amends 0218.
 
 ## Hermes operator docs
 

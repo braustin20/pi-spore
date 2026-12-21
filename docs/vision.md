@@ -205,7 +205,7 @@ not built in v1.
 - R13.1 Terminals open in the workspace directory with its env.
 - R13.2 Terminals survive a browser reload and reconnect.
 
-## R14. Artifacts
+## R14. Artifacts and private memory
 
 - R14.1 Artifacts live outside every working copy and never go into Git, in two scopes: per workspace (plans,
   specs, briefs, diffs, reports, verdicts, routing records, test proofs) and per project (decisions, spikes, notes
@@ -214,6 +214,10 @@ not built in v1.
   Markdown and image files inside the repository.
 - R14.3 Artifacts are kept after archive.
 - R14.4 Agents write, read, and list artifacts through tools, limited to their own workspace and its project.
+- R14.5 The user can inspect, create, correct and forget private Project Agent notes without starting a model.
+  Portable Markdown outside Git survives chat and workspace cleanup. A note belongs to one project unless written
+  explicitly as a global development preference for every project. Keep the source and distinguish user corrections
+  from verification. Shared project requirements, architecture and decisions belong in Git (ADR 0220).
 
 ## R15. Attention
 

@@ -193,6 +193,20 @@ export {
   UpdateCardRequest,
 } from "./kanban.js";
 export {
+  CorrectMemoryRequest,
+  CreateMemoryRequest,
+  ForgetMemoryRequest,
+  MEMORY_MAX_BYTES,
+  MemoryId,
+  MemoryList,
+  MemoryMetadata,
+  MemoryNote,
+  MemoryOwner,
+  MemoryReceipt,
+  MemoryScope,
+  MemorySummary,
+} from "./memory.js";
+export {
   AnswerStageRequest,
   AskStageRequest,
   BridgeCutRunRequest,
