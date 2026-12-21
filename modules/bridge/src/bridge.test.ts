@@ -10,6 +10,7 @@ import { artifactsModule } from "@pi-spore/mod-artifacts/server";
 import { attentionModule, INBOX_TOPIC } from "@pi-spore/mod-attention/server";
 import { createGithubPrModule } from "@pi-spore/mod-github-pr/server";
 import { cardBrief, kanbanModule } from "@pi-spore/mod-kanban/server";
+import { memoryModule } from "@pi-spore/mod-memory/server";
 import { pipelinesModule } from "@pi-spore/mod-pipelines/server";
 import { projectsModule } from "@pi-spore/mod-projects/server";
 import { runsModule } from "@pi-spore/mod-runs/server";
@@ -86,6 +87,7 @@ async function start(
       }),
       pipelinesModule,
       runsModule,
+      memoryModule,
       bridgeModule,
     ],
     {

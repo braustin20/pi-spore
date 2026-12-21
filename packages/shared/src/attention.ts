@@ -3,6 +3,7 @@ import { ActionRun } from "./actions.js";
 import { AgentDialog, AgentStatus, ChatKind } from "./agents.js";
 import { ArtifactScope } from "./artifacts.js";
 import { Job } from "./jobs.js";
+import { MEMORY_APPROVAL } from "./memory.js";
 import { WorkspaceState } from "./workspaces.js";
 
 /** One option of a `select` or `multiselect` step. `description` and `preview` are Markdown. */
@@ -302,6 +303,10 @@ export function itemKey(item: InboxItem): string {
 /** The title and body of a notification for an item: a desktop one, or a phone push. */
 export function notification(item: InboxItem): { title: string; body: string } {
   if (item.kind === "notice") return { title: item.title, body: item.detail ?? "" };
+  // A chat's automatic title can be the start of the private note request.
+  if (item.kind === "approval" && item.approval.kind === MEMORY_APPROVAL) {
+    return { title: "Memory approval", body: item.approval.title };
+  }
   const chat = item.chat.title ? `, ${item.chat.title}` : "";
   const where = `${item.workspace.name} (${item.workspace.projectName}${chat})`;
   switch (item.kind) {

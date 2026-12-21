@@ -66,6 +66,9 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
   a pending delivery, so a later message never overtakes an earlier one. This holds for every chat, with or without comments: a delivery
   that cannot be sent (Pi fails to start, for example) holds later messages behind it until it goes out. A message that
   starts with `/` is a slash command: hooks skip it, so staged comments stay for the next message. The `changes` module uses it for staged diff comments (section 11d).
+  `AgentsKey.addUserPromptHook` sees the original submission before additions, including commands, never a delivery.
+  It can read asynchronously and return a function to run in the prompt transaction for non-commands. The bridge
+  uses it to bind a memory request to the version on disk (section 14).
 - **Chats** (ADR 0030, ADR 0033, ADR 0120). The role of a workspace chat is `orchestrator`: a new chat starts on
   `subagents.agentOverrides.orchestrator` (model, thinking) from Pi's settings, and on Pi's own default when that
   override is missing. The `worker` role is a subagent on `spore/auto`; `worker` stays only as a chat `kind`, in
@@ -3273,8 +3276,8 @@ The server and agent stderr are not written to files.
 ### Project Agent memory
 
 The `memory` module owns the Markdown files above ([ADR 0220](decisions/0220-portable-project-memory.md)).
-There is no notes table. The service is available to the workbench, not agent tokens. Even for global preferences
-the project in the route must be registered.
+There is no notes table. Only the workbench can use the project-specific routes. Even for global preferences
+the project in the route must be registered. The bridge exposes a separate planner-only API below.
 
 The module registers its editor with `WorkspaceViewKey.setMemory`. `#/project-agents/<project>/memory` skips
 planner resolution and never mounts Chat. The project switcher stays in Memory. The view is keyed by project;
@@ -3303,7 +3306,7 @@ Registering the same folder again gives it a new ID, so its old notes remain on 
 Internally `create`, `correct` and `forget` take an optional third argument `{ key, source }`
 ([ADR 0221](decisions/0221-project-agent-memory-writes.md)). The workbench routes never pass it. Memory trusts
 its module caller to validate inputs (including nonblank source IDs, citations and explanations), establish
-consent and resolve sources. There is no bridge access yet.
+consent and resolve sources.
 
 - `request` (chat and request IDs) or `approval` (Home approval ID) records a human direction. Creation and
   correction set `user-confirmed`. Format 1 keeps the original `source` and evidence. Optional `correctedBy`
@@ -3321,6 +3324,47 @@ Surface the first error: even a stale version leaves a reservation without a rec
 after publication. Retry stops with 409 `memory_uncertain`: inspect Memory before requesting a fresh change.
 These records outlive chat cleanup and HTTP receipts. Back up SQLite as well as Markdown to preserve replay
 protection.
+
+**Planner bridge.** `/api/bridge/memory` requires the active planner chat of its own planner workspace. The
+agent token identifies both. No project, path, actor or status input. These are server routes, not Pi tools yet.
+
+- `GET` returns `MemoryList`; `GET /:scope/:id` returns `MemoryNote`, including original evidence and the
+  latest correction reference when present. The Memory tab displays both.
+- `GET /reports/:runId?turnId=…` returns one `BridgeMemoryReport` (run ID, turn ID and summary). Use a run ID
+  from project status. Omitting `turnId` selects the last worker report. The run must have ended (passed, failed
+  or stopped) in a workspace of this project. No briefs, reviewer reports or automatic ingestion.
+- `POST` takes `BridgeMemoryRequest` and a tool call ID as `Idempotency-Key`. Supply `action` (`save`, `correct`
+  or `forget`), `scope`, `id` and `version` for an existing note, and `title`, `body`, `conditions` unless
+  forgetting or using direct global text. `BridgeMemoryResult` gives the action and either receipt, status and
+  source kind, or scope and the Home approval ID.
+
+The bridge recognizes `Remember [this] for the project: …`, `Remember [this] for all projects: …`,
+`Correct project note <id>: …` and `Forget global note <id>` (either scope for correct and forget). The opening
+must start the user's message. Save and correct need content. The prompt gets `Memory request: ` and JSON with
+`requestId`, action, scope and, for a readable target, ID and version. Another user submission, including a
+command, invalidates the previous unused grant in that chat. `bridge_memory_grants` binds the change by digest,
+not by storing another prompt. Send the matching `requestId` with the change. A project summary may paraphrase.
+For a global save or correction send only `text` in place of the three fields: the exact trimmed instruction
+content, one line up to 500 UTF-16 units. The server checks the digest, uses that body, derives a short title
+and leaves conditions empty. Longer text, rewrites and inferred preferences need Home.
+
+Without `requestId`, only a project save can pass a `source` instead: `{ kind: "report", runId, turnId }`
+checked as above or `{ kind: "planner", citation, explanation }` for an independent planner check. The server
+checks the references, not the truth or relevance of a claim. Keep versions and conditions, minimize private
+content and never treat memory as authority to act or publish.
+
+With neither, the bridge files a `memory-change` approval. Use this for unclear targets and for sharing a project
+note as a separate global preference. Home shows the exact proposal as literal JSON. The approval notification
+omits the chat title and note. Only approval of that unchanged subject applies it; decline changes nothing.
+Attention retains the proposal with its approval, not in bridge receipts.
+
+`bridge_memory_calls` binds a tool call digest to a change digest and optional approval ID. Filing or consuming
+consent commits with that binding. Identical payloads in the same chat, even under new tool IDs, reuse the first
+approval ID (including after decline) or the same Memory operation key, even after the report expires. A new
+explicit request has a new ID. A replay does not say whether an approval is still open. After a crash between
+checking consent and reserving the file write, the same change can finish; once reserved, Memory's uncertainty
+rule above applies. Approval retries use the approval ID even if the file changed before Attention recorded the
+decision.
 
 ### Retention
 
@@ -3366,6 +3410,7 @@ row and is tried again on the next sweep. Each kind of data deleted gets one log
 - `GET /api/bridge/project-status` is planner-only and answers `{ status }`. It derives the project from the
   authenticated planner workspace, not a caller-supplied selector, and refuses non-planner callers with 403
   `not_a_planner`. It has no project selector or path input and returns the same status as the user route.
+- Planner memory reads, writes and report lookup under `/api/bridge/memory` are in section 14.
 - CLI for approvals: `pi-spore approvals list [--all]`, `pi-spore approvals approve <id>`, `pi-spore approvals
   decline <id> [--note text]`.
 - `POST /api/bridge/reports` takes a stage agent's `report` (section 8), read-only callers included.

@@ -1,6 +1,8 @@
 import Type, { type Static } from "typebox";
 
 export const MEMORY_MAX_BYTES = 64 * 1024;
+export const MEMORY_APPROVAL = "memory-change";
+export const MEMORY_GLOBAL_TEXT_LIMIT = 500;
 export const MemoryId = Type.String({ pattern: "^[0-9A-Z]{26}$" });
 export const MemoryScope = Type.Union([Type.Literal("project"), Type.Literal("global")]);
 export type MemoryScope = Static<typeof MemoryScope>;
@@ -16,6 +18,45 @@ export const CorrectMemoryRequest = Type.Object({ version, ...fields }, strict);
 export type CorrectMemoryRequest = Static<typeof CorrectMemoryRequest>;
 export const ForgetMemoryRequest = Type.Object({ version }, strict);
 export type ForgetMemoryRequest = Static<typeof ForgetMemoryRequest>;
+
+const save = { action: Type.Literal("save") };
+const correct = { action: Type.Literal("correct"), id: MemoryId, version };
+const forget = { action: Type.Literal("forget"), id: MemoryId, version };
+export const MemoryProposal = Type.Union([
+  Type.Object({ ...save, scope: MemoryScope, ...fields }, strict),
+  Type.Object({ ...correct, scope: MemoryScope, ...fields }, strict),
+  Type.Object({ ...forget, scope: MemoryScope }, strict),
+]);
+export type MemoryProposal = Static<typeof MemoryProposal>;
+
+const project = Type.Literal("project");
+const directProject = { scope: project, requestId: MemoryId, ...fields };
+const directGlobal = {
+  scope: Type.Literal("global"),
+  requestId: MemoryId,
+  text: Type.String({ pattern: "\\S", maxLength: MEMORY_GLOBAL_TEXT_LIMIT }),
+};
+const lesson = Type.Union([
+  Type.Object({ kind: Type.Literal("report"), runId: MemoryId, turnId: MemoryId }, strict),
+  Type.Object({ kind: Type.Literal("planner"), citation: text, explanation: text }, strict),
+]);
+export const BridgeMemoryRequest = Type.Union([
+  MemoryProposal,
+  Type.Object({ ...save, ...directProject }, strict),
+  Type.Object({ ...correct, ...directProject }, strict),
+  Type.Object({ ...save, ...directGlobal }, strict),
+  Type.Object({ ...correct, ...directGlobal }, strict),
+  Type.Object({ ...forget, scope: MemoryScope, requestId: MemoryId }, strict),
+  Type.Object({ ...save, scope: project, ...fields, source: lesson }, strict),
+]);
+export type BridgeMemoryRequest = Static<typeof BridgeMemoryRequest>;
+
+export const BridgeMemoryReport = Type.Object({
+  runId: MemoryId,
+  turnId: MemoryId,
+  summary: text,
+});
+export type BridgeMemoryReport = Static<typeof BridgeMemoryReport>;
 
 export const MemoryOwner = Type.Union([
   Type.Object({ scope: Type.Literal("project"), projectId: MemoryId }, strict),
@@ -61,6 +102,24 @@ export const MemoryNote = Type.Object(
 export type MemoryNote = Static<typeof MemoryNote>;
 export const MemoryReceipt = Type.Object({ ...identity, version }, strict);
 export type MemoryReceipt = Static<typeof MemoryReceipt>;
+const action = Type.Union([save.action, correct.action, forget.action]);
+export const BridgeMemoryResult = Type.Union([
+  Type.Object({ action, scope: MemoryScope, approvalId: MemoryId }, strict),
+  Type.Object(
+    {
+      action,
+      receipt: MemoryReceipt,
+      status: Type.Union([summary.status, Type.Literal("forgotten")]),
+      source: Type.Union([
+        Type.Literal("request"),
+        Type.Literal("report"),
+        Type.Literal("planner"),
+      ]),
+    },
+    strict,
+  ),
+]);
+export type BridgeMemoryResult = Static<typeof BridgeMemoryResult>;
 export const MemorySummary = Type.Object(summary, strict);
 export type MemorySummary = Static<typeof MemorySummary>;
 export const MemoryList = Type.Object({

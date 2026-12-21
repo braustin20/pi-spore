@@ -178,6 +178,7 @@ it("keeps a correction through a conflict and requires fresh review before savin
     version: "c".repeat(64),
     status: "user-confirmed",
     correctedAt: 1,
+    correctedBy: { kind: "user", reference: "Home approval 123" },
     revision: 2,
   };
   send.mockResolvedValueOnce(receipt(current)).mockRejectedValueOnce(changed);
@@ -191,6 +192,7 @@ it("keeps a correction through a conflict and requires fresh review before savin
   expect(text).toContain("User-confirmed · Revision 2");
   expect(text).toContain("Test run · run-42");
   expect(text).toContain("Clean build passed");
+  expect(text).toContain("Home approval 123");
   expect(text).toContain("predate this correction");
   await click("Forget…");
   expect(document.querySelector("[role=alertdialog]")?.textContent).toContain("from Orchard?");

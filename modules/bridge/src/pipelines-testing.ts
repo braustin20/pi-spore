@@ -21,6 +21,7 @@ import { artifactsModule } from "@pi-spore/mod-artifacts/server";
 import { attentionModule } from "@pi-spore/mod-attention/server";
 import { createGithubPrModule } from "@pi-spore/mod-github-pr/server";
 import { kanbanModule } from "@pi-spore/mod-kanban/server";
+import { memoryModule } from "@pi-spore/mod-memory/server";
 import { type Pipelines, PipelinesKey, pipelinesModule } from "@pi-spore/mod-pipelines/server";
 import { projectsModule } from "@pi-spore/mod-projects/server";
 import { runsModule } from "@pi-spore/mod-runs/server";
@@ -102,6 +103,7 @@ export async function start(
       }),
       pipelinesModule,
       runsModule,
+      memoryModule,
       bridgeModule,
       ...(options.extraModules ?? []),
     ],
@@ -152,7 +154,7 @@ export async function workspace(
     await server.request("POST", "/api/agents", { workspaceId: workspace.id }),
     201,
   );
-  return { workspaceId: workspace.id, agentId: agent.id, folder };
+  return { projectId: project.id, workspaceId: workspace.id, agentId: agent.id, folder };
 }
 
 /** The agent's messages as seen live. */
@@ -289,14 +291,14 @@ export async function runUntil(
   state: PipelineRun["state"],
   bugFix = false,
 ) {
-  const { workspaceId } = await workspace(server, name);
+  const { workspaceId, projectId } = await workspace(server, name);
   userPipeline(server.paths.root, "p", pipeline);
   const { run } = await json<{ run: PipelineRun }>(
     await (bugFix ? startBugFix : startRun)(server, workspaceId),
     201,
   );
   await until(async () => (await getRun(server, run.id)).state === state);
-  return { workspaceId, run: await getRun(server, run.id) };
+  return { workspaceId, projectId, run: await getRun(server, run.id) };
 }
 
 export const kinds = (run: PipelineRun) => run.turns.map((turn) => `${turn.kind}${turn.round}`);
