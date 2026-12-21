@@ -107,47 +107,48 @@ export default function catalog(pi: ExtensionAPI) {
     statSync(join(getAgentDir(), "models.json"), { throwIfNoEntry: false })?.ctimeMs;
   const initial = stamp();
 
-  const seed = (ctx: ExtensionContext, data: ModelServerSnapshot) => {
+  const seed = (ctx: ExtensionContext, server: ModelServerState) => {
     const registry = ctx.modelRegistry;
     if (registry.getError() || stamp() !== initial) return "reload";
-    for (const [name, own] of registered) {
+    const { name } = server.config;
+    const own = registered.get(name);
+    if (own) {
       if (
         registry.getRegisteredProviderConfig(name) !== own ||
         registry.getRegisteredNativeProvider(name)
       )
         return "conflict";
+      return "ok";
     }
-    for (const server of data.servers) {
-      const { name } = server.config;
-      if (registered.has(name)) continue;
-      if (registry.getProvider(name)) return "conflict";
-      pi.registerProvider(name, provider(home, server));
-      const own = registry.getRegisteredProviderConfig(name);
-      if (!own) return "reload";
-      registered.set(name, own);
-    }
+    if (registry.getProvider(name)) return "conflict";
+    pi.registerProvider(name, provider(home, server));
+    const entry = registry.getRegisteredProviderConfig(name);
+    if (!entry) return "reload";
+    registered.set(name, entry);
     return "ok";
   };
 
   pi.on("session_start", (_event, ctx) => {
-    const data = snapshot(home);
-    if (!data.servers.length) return;
-    const result = seed(ctx, data);
-    if (result !== "ok")
-      ctx.ui.notify(
-        "Model server conflict or invalid Pi settings. Check providers and relaunch Pi.",
-        "error",
-      );
+    for (const server of snapshot(home).servers) {
+      if (seed(ctx, server) !== "ok")
+        ctx.ui.notify(
+          `Cannot register ${server.config.name}. Check Pi providers and relaunch Pi.`,
+          "error",
+        );
+    }
   });
 
   const sync = async (
     ctx: ExtensionContext,
     data: ModelServerSnapshot,
+    name: string,
   ): Promise<CatalogReply["status"]> => {
-    const status = seed(ctx, data);
-    if (status !== "ok" || !registered.size) return status;
+    const server = data.servers.find((entry) => entry.config.name === name);
+    if (!server) return "reload";
+    const status = seed(ctx, server);
+    if (status !== "ok") return status;
     const result = await ctx.modelRegistry.refresh({
-      providers: [...registered.keys()],
+      providers: [name],
       allowNetwork: false,
       force: true,
     });
@@ -165,16 +166,17 @@ export default function catalog(pi: ExtensionAPI) {
   pi.registerCommand(CATALOG_API, {
     description: "Sync desktop model servers",
     async handler(args, ctx) {
-      const [request, candidate] = args.split(" ");
-      if (!request || !/^r\d+$/.test(request)) return;
+      const [request, action, name] = args.split(" ");
+      if (!request || !/^r\d+$/.test(request) || !Check(TrustedModelServer.properties.name, name))
+        return;
       const reply: CatalogReply = { request, generation: 0, status: "reload" };
       try {
         const data = snapshot(home);
         reply.generation = data.generation;
         if (!ctx.isIdle()) reply.status = "busy";
-        else if (!candidate) reply.status = await sync(ctx, data);
-        else if (Check(TrustedModelServer.properties.name, candidate)) {
-          if (ctx.modelRegistry.getProvider(candidate)) reply.status = "conflict";
+        else if (action === "sync") reply.status = await sync(ctx, data, name);
+        else if (action === "check") {
+          if (ctx.modelRegistry.getProvider(name)) reply.status = "conflict";
           else if (!ctx.modelRegistry.getError() && stamp() === initial) reply.status = "ok";
         }
       } catch {

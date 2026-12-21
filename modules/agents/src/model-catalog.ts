@@ -4,6 +4,7 @@ import { basename, join } from "node:path";
 import { ApiError } from "@pi-spore/module-api";
 import {
   type AgentModel,
+  CATALOG_API,
   catalogModels,
   type ModelServerFailure,
   ModelServerIds,
@@ -139,12 +140,19 @@ export class ModelCatalog {
     return { generation, servers: servers.map((server) => modelServerView(server, now)) };
   }
 
-  project(models: readonly AgentModel[]): AgentModel[] {
+  releaseManualNames(models: readonly AgentModel[]) {
+    const { servers, removed } = this.snapshot();
+    if (!removed?.length) return;
+    const names = new Set(models.map((model) => model.provider));
+    const remaining = removed.filter((name) => !names.has(name));
+    if (remaining.length !== removed.length) this.save(servers, remaining);
+  }
+
+  project(models: readonly (AgentModel & { api?: string })[]): AgentModel[] {
     const { servers } = this.list();
     const names = new Set(servers.map(({ config }) => config.name));
-    for (const name of this.snapshot().removed ?? []) names.add(name);
     return [
-      ...models.filter((model) => !names.has(model.provider)),
+      ...models.filter((model) => model.api !== CATALOG_API && !names.has(model.provider)),
       ...servers.flatMap((server) =>
         catalogModels(server).map(
           (model): AgentModel => ({

@@ -2894,14 +2894,16 @@ module owns a separate catalog, outside the resolver. The user API is under `/ap
   `modelServerView` adds `stale` and `selectableIds`. After a failure only `lastSuccess.ids` shows the old ids;
   `selectableIds` stays empty until success. A removed server's pending request cannot update a replacement.
   The optional `removed` list remembers names, not ids or credentials, so a stale typed choice cannot pass as a
-  manual override. Adding that name again clears it from `removed`.
+  manual override. Adding that name again or seeing Pi list an unmanaged provider under it clears the name.
+  Rows marked `spore-catalog` never count as evidence of a manual provider.
 - Both model list routes and `AgentsKey.availableModels` combine cached unmanaged Pi models with current
   `selectableIds`, even when a running caller or a slow probe still lists an older generation. Chat, stage, role,
   card and router settings writes check new selections. Losing a model does not rewrite any existing choice.
 - At `session_start` the catalog extension checks ownership before registering providers. It uses the shared
   profile, text only and thinking off. Its `refreshModels` reads the snapshot offline. Before a managed
   `set_model`, the manager checks `get_commands` for the extension's own `spore-catalog` command. The command
-  refreshes only managed providers, with network disabled. Pi must handle it and acknowledge the request and
+  refreshes only the selected provider, with network disabled. A name conflict identifies that server and does
+  not prevent another server from registering. Pi must handle the command and acknowledge the request and
   current generation by widget. A busy chat must retry when idle. A missing command, changed Pi configuration
   or failed sync requires relaunch. No model fallback runs. `agents_agents.model_endpoint` pins the selection
   across stops and forks: reusing the alias at another endpoint cannot redirect the chat.

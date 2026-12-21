@@ -31,8 +31,10 @@ const models = (...ids: string[]) =>
 const fetchModels = vi.fn<typeof fetch>();
 let server: TestServer;
 let agents: Agents;
+let baseEnv: NodeJS.ProcessEnv;
 
 beforeEach(async () => {
+  baseEnv = { PATH: process.env.PATH, FAKE_PI_MODELS: "taken/model" };
   vi.stubGlobal("fetch", fetchModels.mockReset());
   server = await createTestServer([
     projectsModule,
@@ -45,7 +47,7 @@ beforeEach(async () => {
         args: [fileURLToPath(new URL("../test-fixtures/fake-pi.mjs", import.meta.url))],
       },
       resourceArgs: async () => ["--no-extensions"],
-      baseEnv: { PATH: process.env.PATH, FAKE_PI_MODELS: "taken/model" },
+      baseEnv,
     }),
     {
       id: "catalog-probe",
@@ -121,6 +123,20 @@ it("discards a delayed answer after removal and re-adding the same name", async 
   held.answer(models("obsolete"));
   expect((await pending).status).toBe(409);
   expect((await list()).servers.map((s) => s.selectableIds)).toEqual([["new"]]);
+});
+
+it("allows a manual Pi provider to reclaim a removed name without reviving catalog rows", async () => {
+  fetchModels.mockResolvedValueOnce(models("old"));
+  await add();
+  expect((await server.request("DELETE", `${path}/lab`)).status).toBe(200);
+  expect(() => agents.checkModelSelection("lab/old")).toThrow("not available");
+  baseEnv.FAKE_PI_MODELS = "lab/manual";
+  server.advance(60_000);
+  expect(await agents.availableModels()).toMatchObject([
+    { provider: "lab", id: "manual", name: "lab/manual" },
+  ]);
+  expect(() => agents.checkModelSelection("lab/manual")).not.toThrow();
+  expect((await server.request("POST", path, config)).status).toBe(409);
 });
 
 it("keeps failed rows for display and replaces only that server on a valid empty list", async () => {

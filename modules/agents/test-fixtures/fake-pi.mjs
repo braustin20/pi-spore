@@ -764,9 +764,9 @@ const handle = async (command) => {
         process.exit(3);
       }
       if (command.message.startsWith("/spore-catalog ")) {
-        const [, request, name] = command.message.split(" ");
+        const [, request, action, name] = command.message.split(" ");
         const data = catalog();
-        if (!name) registered = managed(data);
+        if (action === "sync") registered = managed(data);
         const status = name === "hidden" ? "conflict" : "ok";
         writeWidget("spore-catalog", [
           JSON.stringify({ request, generation: data.generation, status }),

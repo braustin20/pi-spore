@@ -768,6 +768,7 @@ describe("agents", () => {
       await json(await server.request("DELETE", `${path}/lab`));
       server.advance(60_000);
       expect(await manager.availableModels(agent.id)).toMatchObject(expected.slice(0, 2));
+      expect((await select(agent.id, "org/b")).status).toBe(422);
       await manager.stop(agent.id);
       publish("org/b");
       await json(

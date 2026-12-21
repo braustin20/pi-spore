@@ -99,6 +99,7 @@ export type CatalogReply = Static<typeof CatalogReply>;
 export function catalogModels({ config, selectableIds }: ModelServerView) {
   const { contextWindow, maxOutput, cost } = config.profile;
   return selectableIds.map((id) => ({
+    api: CATALOG_API,
     provider: config.name,
     id,
     name: id,

@@ -128,7 +128,7 @@ export class PiProcess {
     });
   }
 
-  async syncCatalog(timeout: number, candidate?: string): Promise<number> {
+  async syncCatalog(timeout: number, action: "check" | "sync", name: string): Promise<number> {
     const request = `r${this.nextId++}`;
     const reload = new ApiError(
       409,
@@ -147,7 +147,7 @@ export class PiProcess {
       const result = await this.request(
         "prompt",
         {
-          message: `/${CATALOG_API} ${request}${candidate ? ` ${candidate}` : ""}`,
+          message: `/${CATALOG_API} ${request} ${action} ${name}`,
         },
         timeout,
       );
@@ -159,7 +159,11 @@ export class PiProcess {
       this.catalogReplies.delete(request);
     }
     if (reply?.status === "conflict")
-      throw new ApiError(409, "provider_in_use", "Pi provider name in use. Choose an unused name.");
+      throw new ApiError(
+        409,
+        "provider_in_use",
+        `Pi provider ${name} is in use. Choose an unused name.`,
+      );
     if (reply?.status === "busy") throw new ApiError(409, "agent_busy", "Retry when Pi is idle");
     if (reply?.status !== "ok") throw reload;
     return reply.generation;

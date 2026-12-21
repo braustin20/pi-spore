@@ -689,7 +689,11 @@ export class AgentManager {
     if (server) {
       const idle = () => !live.chat.busy && !live.unstarted.size && live.status !== "busy";
       if (!idle()) throw new ApiError(409, "agent_busy", "Retry when Pi is idle");
-      const generation = await process.syncCatalog(this.options.startTimeoutMs);
+      const generation = await process.syncCatalog(
+        this.options.startTimeoutMs,
+        "sync",
+        server.name,
+      );
       if (!idle() || generation !== catalog.list().generation || catalog.selection(ref) !== server)
         throw new ApiError(
           409,
@@ -850,6 +854,7 @@ export class AgentManager {
           Clean(AgentModel, row);
           return row;
         });
+      this.options.catalog.releaseManualNames(models);
       this.modelCache = { at: this.options.now(), models };
       return models;
     } catch (error) {
@@ -880,7 +885,7 @@ export class AgentManager {
         onExit: () => {},
       });
       try {
-        if (candidate) await process.syncCatalog(this.options.startTimeoutMs, candidate);
+        if (candidate) await process.syncCatalog(this.options.startTimeoutMs, "check", candidate);
         return await this.readModels(process);
       } finally {
         await process.stop(1_000);
