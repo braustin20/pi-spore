@@ -1273,10 +1273,8 @@ function WorkspacesView({
   );
 }
 
-function useWorkspaceLists(refreshKey?: string) {
-  const api = useApi();
+function useProjects(api: ApiClient, refreshKey?: string) {
   const [projects, setProjects] = useState<Project[]>();
-  const [workspaces, setWorkspaces] = useState<Workspace[]>();
   const [error, setError] = useState<string>();
   // biome-ignore lint/correctness/useExhaustiveDependencies: refreshKey reloads the project list after navigation.
   useEffect(() => {
@@ -1295,6 +1293,13 @@ function useWorkspaceLists(refreshKey?: string) {
       current = false;
     };
   }, [api, refreshKey]);
+  return { projects, error };
+}
+
+function useWorkspaceLists() {
+  const api = useApi();
+  const { projects, error } = useProjects(api);
+  const [workspaces, setWorkspaces] = useState<Workspace[]>();
   useEffect(
     () =>
       api.subscribe("workspaces:list", (event) => {
@@ -1311,31 +1316,27 @@ function orderVisitedProjects(
 ): readonly Project[] | undefined {
   if (!projects) return undefined;
   const byId = new Map(projects.map((project) => [project.id, project]));
-  const visited = new Set<string>();
   const ordered: Project[] = [];
   for (const id of visits) {
     const project = byId.get(id);
-    if (!project || visited.has(id)) continue;
+    if (!project) continue;
     ordered.push(project);
-    visited.add(id);
+    byId.delete(id);
   }
-  return [...ordered, ...projects.filter((project) => !visited.has(project.id))];
-}
-
-function useProjectAgentState() {
-  const hash = useLocationHash();
-  const lists = useWorkspaceLists(hash);
-  const visits = useProjectAgentVisits();
-  return { ...lists, visits };
+  return [...ordered, ...byId.values()];
 }
 
 function useProjectAgentData(): ProjectAgentData {
-  const { projects, workspaces, visits, error } = useProjectAgentState();
+  const { projects, workspaces, error } = useWorkspaceLists();
+  const visits = useProjectAgentVisits();
   return { projects: error ? undefined : orderVisitedProjects(projects, visits), workspaces };
 }
 
 function useProjectAgentResumeHref(): string {
-  const { projects, visits, error } = useProjectAgentState();
+  const api = useApi();
+  const hash = useLocationHash();
+  const { projects, error } = useProjects(api, hash);
+  const visits = useProjectAgentVisits();
   const last = visits[0];
   if (error || !last || !projects?.some((project) => project.id === last))
     return "#/project-agents";

@@ -110,8 +110,8 @@ What exists now:
 - **Rail:** Home, Board, Runs, Workspaces, Project Agents, Projects, Usage, Settings and, when enabled, Hermes.
   A module adds an entry with
   `rail: { order, icon }` on its page; only pages that exist get one.
-- **Project Agents:** the bot opens a centered list of projects. Choose one here or use Project Agent under
-  Workspaces. The bot stays lit. The rail and phone header resume the last project viewed in this browser using its
+- **Project Agents:** the explicit directory shows a centered list of projects. Choose one here or use Project Agent
+  under Workspaces. The bot stays lit. The rail and phone header resume the last project viewed in this browser using its
   active chat; the explicit directory remains available, and a missing or removed saved project opens the directory
   instead. The project list sits beside the chat, with no workspace rows or Details. On a phone the list opens from
   the header as a bottom sheet and closes on selection. The header names the project and Project Agent. Status belongs
