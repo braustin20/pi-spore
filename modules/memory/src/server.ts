@@ -153,6 +153,7 @@ export const memoryModule: ServerModule = {
     const memory: Memory = {
       async search(projectId, input) {
         return search(
+          host.exec,
           home,
           await project(projectId),
           parse(KnowledgeQuery, input, "knowledge query"),
@@ -160,6 +161,7 @@ export const memoryModule: ServerModule = {
       },
       async inspectDocument(projectId, input) {
         return inspectDocument(
+          host.exec,
           await project(projectId),
           parse(KnowledgeDocumentRequest, input, "document request"),
         );

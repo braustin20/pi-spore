@@ -1,8 +1,6 @@
-import { execFile } from "node:child_process";
 import { lstat, realpath } from "node:fs/promises";
 import { join } from "node:path";
-import { promisify } from "node:util";
-import { ApiError } from "@pi-spore/module-api";
+import { ApiError, type Exec } from "@pi-spore/module-api";
 import { readFileInside } from "@pi-spore/module-api/node";
 import {
   type KnowledgeDocument,
@@ -12,28 +10,20 @@ import {
   parse,
 } from "@pi-spore/shared";
 
-const run = promisify(execFile);
 const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const unavailable = () => new ApiError(503, "docs_unavailable", "Project docs unavailable");
 const missing = () => new ApiError(404, "document_unavailable", "Document unavailable");
 const maxBytes = 512 * 1024;
 
-export async function documents({ vcs, path }: Project) {
+export async function documents(exec: Exec, { vcs, path }: Project) {
   if (vcs !== "git" || (await realpath(path)) !== path) throw unavailable();
-  if ((await lstat(join(path, ".git"))).isSymbolicLink()) throw unavailable();
-  // Don't inherit a caller's alternate index or checkout.
-  const env = { ...process.env };
-  for (const key of ["GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"])
-    delete env[key];
   const git = async (...args: string[]) => {
-    const { stdout, stderr } = await run("git", args, {
+    const { code, stdout, stderr } = await exec("git", args, {
       cwd: path,
-      env,
       encoding: "buffer",
-      maxBuffer: 1024 * 1024,
-      timeout: 5000,
+      timeoutMs: 5000,
     });
-    if (stderr.length) throw unavailable();
+    if (code !== 0 || stderr.length) throw unavailable();
     return utf8.decode(stdout);
   };
   if ((await git("rev-parse", "--show-toplevel")) !== `${path}\n`) throw unavailable();
@@ -109,11 +99,17 @@ export function documentPassage(
   };
 }
 
+export function characterStart(text: string, offset: number) {
+  const unit = text.charCodeAt(offset);
+  return unit >= 0xdc00 && unit <= 0xdfff ? offset - 1 : offset;
+}
+
 export async function inspectDocument(
+  exec: Exec,
   project: Project,
   { path, offset = 0 }: KnowledgeDocumentRequest,
 ) {
-  const listed = await documents(project).catch(() => {
+  const listed = await documents(exec, project).catch(() => {
     throw unavailable();
   });
   if (!listed.paths.has(path)) throw missing();
@@ -121,7 +117,6 @@ export async function inspectDocument(
     throw missing();
   });
   if (offset > text.length) throw new ApiError(400, "bad_offset", "Offset past end of document");
-  let end = offset + 8000;
-  if (text.charCodeAt(end) >= 0xdc00 && text.charCodeAt(end) <= 0xdfff) end--;
-  return documentPassage(path, text, offset, end);
+  const start = characterStart(text, offset);
+  return documentPassage(path, text, start, characterStart(text, start + 8000));
 }

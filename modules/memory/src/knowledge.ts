@@ -1,4 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
+import type { Exec } from "@pi-spore/module-api";
 import type {
   KnowledgeNote,
   KnowledgeQuery,
@@ -7,7 +8,7 @@ import type {
   MemoryOwner,
   Project,
 } from "@pi-spore/shared";
-import { documentPassage, documents, readDocument } from "./documents.js";
+import { characterStart, documentPassage, documents, readDocument } from "./documents.js";
 import { loadNote, noteCandidates } from "./files.js";
 
 type Source = MemoryNote | { path: string; body: string };
@@ -25,7 +26,7 @@ function passageEnd(body: string, offset: number) {
   const tail = body.slice(end - passageSize / 2, end);
   const boundary = Math.max(tail.lastIndexOf("\n"), tail.lastIndexOf(" "));
   if (boundary >= 0) return end - tail.length + boundary + 1;
-  return body.charCodeAt(end) >= 0xdc00 && body.charCodeAt(end) <= 0xdfff ? end - 1 : end;
+  return characterStart(body, end);
 }
 
 function rank(sources: Source[], terms: string[]): Hit[] {
@@ -92,7 +93,12 @@ function notePassage(note: MemoryNote, offset: number, end: number): KnowledgeNo
   };
 }
 
-export async function search(home: string, project: Project, { query, baseline }: KnowledgeQuery) {
+export async function search(
+  exec: Exec,
+  home: string,
+  project: Project,
+  { query, baseline }: KnowledgeQuery,
+) {
   const words = query.toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) ?? [];
   const terms = [...new Set(words.filter((word) => !stop.has(word)))];
   const result: KnowledgeResult = {
@@ -105,7 +111,7 @@ export async function search(home: string, project: Project, { query, baseline }
   };
   const sources: Source[] = [];
   const preferences: MemoryNote[] = [];
-  const listed = await documents(project).catch(() => undefined);
+  const listed = await documents(exec, project).catch(() => undefined);
   if (!listed) result.docs = "unavailable";
   else {
     if (listed.partial || listed.paths.size > 384) result.docs = "partial";
@@ -156,7 +162,7 @@ export async function search(home: string, project: Project, { query, baseline }
     .sort((a, b) => b.updatedAt - a.updatedAt);
   if (hits.length > 6 || extras.length > 3) result.omitted = true;
 
-  const eligible = docs.length ? await documents(project).catch(() => undefined) : listed;
+  const eligible = docs.length ? await documents(exec, project).catch(() => undefined) : listed;
   if (!eligible) result.docs = "unavailable";
   else if (eligible.partial) result.docs = "partial";
   const current = async (note: MemoryNote) => {

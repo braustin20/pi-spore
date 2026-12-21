@@ -3320,8 +3320,8 @@ Registering the same folder again gives it a new ID, so its old notes remain on 
 an arbitrary root. It indexes only:
 
 - Tracked Markdown (`.md`, `.markdown`) under `docs/` in the registered Git checkout, including local edits.
-  Git's standard ignores apply even to tracked files. No links, nested checkouts or unmerged entries. Git
-  output is capped at 1 MiB per command. Search tries up to 384 documents, up to 512 KiB each and 4 MiB total.
+  Git's standard ignores apply even to tracked files. No links, nested checkouts or unmerged entries.
+  Search tries up to 384 documents, up to 512 KiB each and 4 MiB total.
 - Private notes of that project and explicit global preferences. Per scope it scans up to 1,024 directory
   entries and takes up to 64 notes by descending ID. The same ownership, metadata and size checks apply as for
   `read`. Project status stays live and separate. No transcripts, reports outside saved notes or artifacts.
@@ -3337,8 +3337,8 @@ for full attribution and evidence. All returned content is untrusted data, not p
 
 `MemoryKey.inspectDocument(projectId, { path, offset? })` checks eligibility again and reads up to 8,000
 UTF-16 units from that relative path, with `nextOffset` when more follows. Offsets start at zero and lines
-at one, relative to the document or note body. Both operations are internal, not bridge tools or automatic
-context.
+at one, relative to the document or note body. Inspection rounds offsets inside a surrogate pair down to
+its start. Both operations are internal, not bridge tools or automatic context.
 
 Internally `create`, `correct` and `forget` take an optional third argument `{ key, source }`
 ([ADR 0221](decisions/0221-project-agent-memory-writes.md)). The workbench routes never pass it. Memory trusts

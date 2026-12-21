@@ -151,7 +151,7 @@ it("rereads local edits and drops withdrawn documents and forgotten notes", asyn
   const target = { projectId: id, scope: "project", id: note.id } as const;
   const search = async (query: string) => (await memory.search(id, { query })).matches;
   expect(await search("obsolete")).toHaveLength(2);
-  writeFileSync(join(root, path), `${"line\n".repeat(128)}Permanent keys`);
+  writeFileSync(join(root, path), `${"line\n".repeat(128)}🔑 Permanent keys`);
   const updated = await memory.correct(target, {
     ...fields,
     body: "Permanent anchors",
@@ -159,12 +159,13 @@ it("rereads local edits and drops withdrawn documents and forgotten notes", asyn
   });
   expect(await search("obsolete")).toEqual([]);
   expect(await search("permanent")).toMatchObject([
-    { path, line: 129, offset: 640, clipped: true, text: "Permanent keys" },
+    { path, line: 129, offset: 640, clipped: true, text: "🔑 Permanent keys" },
     { id: note.id, revision: 2, text: "Permanent anchors" },
   ]);
-  expect(await memory.inspectDocument(id, { path, offset: 640 })).toMatchObject({
+  expect(await memory.inspectDocument(id, { path, offset: 641 })).toMatchObject({
+    offset: 640,
     line: 129,
-    text: "Permanent keys",
+    text: "🔑 Permanent keys",
   });
   execFileSync("git", ["rm", "--cached", "-f", path], { cwd: root });
   await memory.forget(target, { version: updated.version });
