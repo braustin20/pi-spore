@@ -2797,10 +2797,12 @@ R11.
     open → Review, PR merged → Done. `github-pr` finds a workspace's PR by itself (section 11e), also one an agent
     opened with `gh`, so the card reaches Review and Done without the publish form.
 - Project status is a bounded read model (`GET /api/workspaces/projects/:projectId/status`). It includes In progress
-  and Review cards plus blocked non-Done cards, their direct dependencies, uncarded active workspaces, open planner
-  decisions without payloads, cached PR state, and a verified `docs/index.md` path. Each group is capped at 20 entries
-  and each card at 5 prerequisites; omitted counts and `partial` report truncation. The planner-only bridge route uses
-  the same reader and cached facts, with no network PR refresh or saved snapshot.
+  and Review cards plus blocked non-Done cards, their direct prerequisites, related workspaces and uncarded active
+  workspaces. It gives the latest pipeline state for each workspace (including paused, asking and blocked flags),
+  cached PR state and a verified `docs/index.md` path. Open questions and approvals cover the whole project,
+  including the planner, without decision payloads. Each group is capped at 20 entries and each card at 5
+  prerequisites; omitted counts and `partial` report truncation. The planner-only bridge route uses the same reader
+  and cached facts, with no network PR refresh or saved snapshot.
 
 API under `/api/kanban`:
 
@@ -3147,6 +3149,12 @@ and switcher to the same `setMain` chat pane, without Details. `#/project-agents
 an open chat of that workspace. A missing or mismatched chat id shows that workspace's active chat. The pane is
 keyed by workspace id so a previous project's messages and pending loads cannot cross the switch. Legacy planner
 workspace and chat links replace the current history entry with the corresponding Project Agents route.
+
+The Project Agent chat shows **Current work** between the chat controls and transcript (ADR 0219). It starts
+collapsed with priority counts. Expand it for a scrollable list of decisions, cards, prerequisites, workspaces,
+pipelines and last-known PRs with links to their sources. The view reads project status (section 12) on open and
+on Refresh. It batches changes from `kanban:board`, `workspaces:list`, `attention:inbox` and the returned
+workspaces' `pipelines:<id>` and `github-pr:<id>` topics into fresh reads. Event payloads never supply the rows.
 
 The workspace view has three panes: the workspace list (grouped by project, sorted by name, then active, parked,
 and archived behind a toggle, newest activity first), the selected workspace's middle pane, and a right column with workspace details and module

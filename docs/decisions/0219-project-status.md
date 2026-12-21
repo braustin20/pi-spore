@@ -17,19 +17,20 @@ and would add a second source of truth.
   `GET /api/bridge/project-status` and returns compact JSON. The bridge derives the project from the authenticated
   planner workspace, never from a request parameter, and refuses ordinary, side, stage, and other non-planner callers.
 - The bridge route uses the same `readProjectStatus` closure as `GET /api/workspaces/projects/:projectId/status`.
-  Both return the same bounded local facts: stable ids and links, active cards and direct dependencies, uncarded active
-  workspaces, cached pull requests, planner decisions without their payloads, omissions, partial/stale/unavailable
-  markers, and the verified docs path. There is no project selector, caller-supplied path, network PR refresh, new data
-  model, or persisted status memory.
+  Both return the same bounded local facts: stable ids and links, active cards and direct dependencies, related and
+  uncarded active workspaces, their latest pipelines, cached pull requests, omissions, partial/stale/unavailable
+  markers, and the verified docs path. Open questions and approvals include every workspace of the project,
+  including the planner, without their payloads. There is no project selector on the tool, caller-supplied path,
+  network PR refresh, new data model, or persisted status memory.
 - Fresh planner threads briefly orient the user with this tool before planning and refresh it for current-status
   questions. They follow returned card and source links and use `docs/index.md` only when the status
   verifies it. Empty results are not confused with unavailable information, and Done or archived cards do not prove
   integration.
-- The Project Agent remains a chat-only view. The next UI slice adds an inline, read-only **Current work** summary to
-  that view, not Details panels. This slice supplies the tool and routes only; it does not change the UI.
+- The Project Agent chat shows the same local facts in an inline, read-only **Current work** summary, not a Details
+  panel. It starts collapsed and refreshes from the workbench status route on changes and on request. Decisions
+  link to Home. PR states are last known, not live checks.
 
 ## Consequences
 
 Current-work answers come from live local records without new write powers or a lasting status memory. The existing
-planner card permissions, launch boundaries, and chat-only identity remain unchanged. The inline summary is a later UI
-change, so no Details panel is introduced here.
+planner card permissions, launch boundaries, and chat-only identity remain unchanged.

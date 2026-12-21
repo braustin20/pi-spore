@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
+import type { WorkspaceMainProps } from "@pi-spore/mod-workspaces/web";
 import { type ApiClient, ApiContext, type WebHost } from "@pi-spore/module-api";
-import type { Agent, Workspace } from "@pi-spore/shared";
+import type { Agent, ProjectStatus, Workspace } from "@pi-spore/shared";
 import { PHONE_QUERY, TooltipProvider } from "@pi-spore/ui";
 import type { ComponentType } from "react";
 import { act } from "react";
@@ -39,7 +40,7 @@ const worker: Agent = {
 const side: Agent = { ...worker, id: "a2", kind: "side", title: "Look around" };
 
 function mainPane() {
-  let main: ComponentType<{ workspace: Workspace; chatId?: string }> | undefined;
+  let main: ComponentType<WorkspaceMainProps> | undefined;
   const view = {
     setMain: (pane: typeof main) => (main = pane),
     setStatus: () => {},
@@ -65,8 +66,25 @@ afterEach(() => {
   container?.remove();
   localStorage.clear();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
   window.location.hash = "";
 });
+
+function mount(api: ApiClient) {
+  const Pane = mainPane();
+  container = document.body.appendChild(document.createElement("div"));
+  root = createRoot(container);
+  return (props: WorkspaceMainProps) =>
+    act(async () => {
+      root?.render(
+        <ApiContext value={api}>
+          <TooltipProvider>
+            <Pane {...props} />
+          </TooltipProvider>
+        </ApiContext>,
+      );
+    });
+}
 
 async function render({
   phone,
@@ -80,7 +98,6 @@ async function render({
   shown?: Workspace;
 }) {
   screen(phone);
-  const Pane = mainPane();
   const sent: { path: string; body: unknown }[] = [];
   const api = {
     get: async () => ({ agents: chats }),
@@ -98,17 +115,7 @@ async function render({
       return () => {};
     },
   } as unknown as ApiClient;
-  container = document.body.appendChild(document.createElement("div"));
-  await act(async () => {
-    root = createRoot(container as HTMLElement);
-    root.render(
-      <ApiContext value={api}>
-        <TooltipProvider>
-          <Pane workspace={shown} chatId={agent.id} />
-        </TooltipProvider>
-      </ApiContext>,
-    );
-  });
+  await mount(api)({ workspace: shown, chatId: agent.id });
   return sent;
 }
 
@@ -239,6 +246,198 @@ describe("the chat row on a phone", () => {
     expect(links[1]?.textContent).toContain("(side chat)");
     await act(async () => links[1]?.click());
     expect(window.location.hash).toBe("#/workspaces/w1/chats/a2");
+  });
+});
+
+describe("Current work in the Project Agent chat", () => {
+  const empty: ProjectStatus = {
+    projectId: "p1",
+    decisions: [],
+    cards: [],
+    workspaces: [],
+    pullRequests: [],
+    docs: "missing",
+    partial: false,
+    omitted: { decisions: 0, cards: 0, workspaces: 0, pullRequests: 0 },
+  };
+  const card = {
+    id: "c1",
+    title: "Export colors",
+    href: "#/board/c1",
+    column: "review",
+    workspaceId: "palette",
+  } as const;
+  const current: ProjectStatus = {
+    ...empty,
+    decisions: [
+      {
+        id: "q1",
+        kind: "question",
+        workspaceId: "palette",
+        href: "#/",
+        label: "Question · Palette",
+      },
+    ],
+    cards: [
+      {
+        id: "c2",
+        title: "Publish sample",
+        href: "#/board/c2",
+        column: "ready",
+        blocked: true,
+        prerequisites: [{ kind: "card", ...card, open: true }],
+        omittedPrerequisites: 0,
+      },
+      { ...card, blocked: false, prerequisites: [], omittedPrerequisites: 0 },
+    ],
+    workspaces: [
+      {
+        id: "palette",
+        href: "#/workspaces/palette",
+        name: "Palette",
+        state: "active",
+        prNumber: 42,
+        pipeline: {
+          id: "r1",
+          href: "#/workspaces/palette?pane=pipeline&run=r1",
+          pipelineId: "release",
+          state: "running",
+          paused: true,
+          asking: true,
+          blocked: true,
+        },
+      },
+      { id: "other", href: "#/workspaces/other", name: "Sketch", state: "active", prNumber: 42 },
+    ],
+    pullRequests: [
+      {
+        number: 42,
+        href: "#/workspaces/palette?pane=pr",
+        state: "open",
+        lastKnown: true,
+        stale: true,
+      },
+    ],
+    docs: "docs/index.md",
+  };
+
+  function setup(phone: boolean) {
+    screen(phone);
+    vi.useFakeTimers();
+    const read = vi.fn<(path: string) => Promise<ProjectStatus>>().mockResolvedValue(current);
+    const events = new Map<string, (event: unknown) => void>();
+    const show = mount({
+      get: async (path: string) => (path.startsWith("agents?") ? { agents: [worker] } : read(path)),
+      send: async () => ({}),
+      subscribe(topic: string, listener: (event: unknown) => void) {
+        events.set(topic, listener);
+        if (topic === "agent:a1") listener({ type: "snapshot", agent: worker });
+        else if (topic !== "agents:list") listener({});
+        return () => events.delete(topic);
+      },
+    } as unknown as ApiClient);
+    const openProject = (projectId = "p1") =>
+      show({
+        workspace: { ...workspace, id: `plan-${projectId}`, projectId, planner: true },
+        projectAgent: { name: projectId, switcher: null },
+      });
+    return { openProject, show, read, events };
+  }
+
+  it("links decisions, blockers and shared work and coalesces live updates without disturbing the composer", async () => {
+    const { openProject, events, read } = setup(true);
+    await openProject();
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    expect(read).toHaveBeenCalledWith("workspaces/projects/p1/status");
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(container?.textContent).toContain("1 decision · 1 blocked · 1 in review");
+    expect(byName("Publish sample")).toBeUndefined();
+    const composer = container?.querySelector("textarea");
+    await act(async () => byName("Current work")?.click());
+    expect(container?.textContent).toContain("waits for Export colors");
+    expect(container?.textContent?.match(/last known, stale/g)).toHaveLength(1);
+    expect(container?.textContent).toContain("docs/index.md");
+    expect(byName(/Question · Palette/)?.getAttribute("href")).toBe("#/");
+    expect(byName("Sketch")?.getAttribute("href")).toBe("#/workspaces/other");
+    expect(byName(/Pipeline running .*paused, asking, blocked/)?.getAttribute("href")).toBe(
+      "#/workspaces/palette?pane=pipeline&run=r1",
+    );
+    expect(byName("PR #42")?.getAttribute("href")).toBe("#/workspaces/palette?pane=pr");
+    await act(async () => byName("Export colors")?.click());
+    expect(window.location.hash).toBe(card.href);
+    read.mockResolvedValue(empty);
+    for (const topic of [
+      "kanban:board",
+      "attention:inbox",
+      "workspaces:list",
+      "pipelines:palette",
+      "github-pr:palette",
+    ]) {
+      const emit = events.get(topic);
+      if (!emit) throw new Error(`Missing subscription: ${topic}`);
+      emit({ title: "Unrelated" });
+    }
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    expect(read).toHaveBeenCalledTimes(3);
+    expect(container?.textContent).toContain("No current work");
+    expect(container?.textContent).not.toMatch(/Unrelated|Export colors|docs\/index.md/);
+    expect(byName("Current work")?.getAttribute("aria-expanded")).toBe("true");
+    expect(container?.querySelector("textarea")).toBe(composer);
+    expect(events.has("pipelines:palette")).toBe(false);
+  });
+
+  it("recovers from unavailable status and distinguishes partial records from empty work", async () => {
+    const { openProject, read } = setup(false);
+    read.mockRejectedValueOnce(new Error("Unavailable")).mockResolvedValueOnce({
+      ...empty,
+      partial: true,
+      docs: "unavailable",
+      pullRequests: "unavailable",
+      omitted: { ...empty.omitted, cards: 2 },
+      cards: [
+        {
+          ...card,
+          workspaceId: null,
+          blocked: true,
+          prerequisites: [{ kind: "unavailable" }],
+          omittedPrerequisites: 3,
+        },
+      ],
+    });
+    await openProject();
+    expect(container?.textContent).toContain("Unavailable");
+    await act(async () => byName("Current work")?.click());
+    await act(async () => byName("Refresh current work")?.click());
+    expect(container?.textContent).toContain("1+ blocked · 1+ in review · Partial");
+    expect(container?.textContent).toContain("Prerequisites unavailable: 1");
+    expect(container?.textContent).toContain("Prerequisites omitted: 3");
+    expect(container?.textContent).toContain("Workspace unavailable");
+    expect(container?.textContent).toContain("Pull requests unavailable");
+    expect(container?.textContent).not.toMatch(/docs\/index.md|No current work/);
+  });
+
+  it("ignores late reads after refresh and project changes and skips ordinary chats", async () => {
+    const { openProject, read, show } = setup(false);
+    await show({ workspace });
+    expect(read).not.toHaveBeenCalled();
+    const first = Promise.withResolvers<ProjectStatus>();
+    const next = Promise.withResolvers<ProjectStatus>();
+    read
+      .mockReturnValueOnce(first.promise)
+      .mockResolvedValueOnce(empty)
+      .mockReturnValueOnce(next.promise)
+      .mockResolvedValue({ ...empty, projectId: "p2" });
+    await openProject();
+    expect(container?.textContent).toContain("Loading…");
+    await act(async () => byName("Refresh current work")?.click());
+    await act(async () => first.resolve(current));
+    expect(container?.textContent).toContain("No current work");
+    await act(async () => byName("Refresh current work")?.click());
+    await openProject("p2");
+    await act(async () => next.resolve(current));
+    expect(read).toHaveBeenLastCalledWith("workspaces/projects/p2/status");
+    expect(container?.textContent).toContain("No current work");
+    expect(container?.textContent).not.toContain("1 decision");
   });
 });
 
