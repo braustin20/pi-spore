@@ -42,8 +42,8 @@ section, update this map in the same change.
 - [11h. Remote peers (Hermes)](architecture.md#11h-remote-peers-hermes): the Hermes profile `pi-spore` as a remote
   teammate, the connector, `ask_hermes` handoffs, the chat page, the MCP listener and requests from Hermes
   (`reply_hermes`), the trust boundary with its ports, the provider manifest, and the provider probe.
-- [11i. Assistant messaging](architecture.md#11i-assistant-messaging): desktop setup, credentials, project grants
-  and the planned messaging boundary.
+- [11i. Assistant messaging](architecture.md#11i-assistant-messaging): desktop setup, credentials, project grants,
+  durable threads and the planned listeners.
 - [11. Unity module](architecture.md#11-unity-module): Unity detection, the Library copy, the editor lease, and
   test gates.
 - [12. Kanban](architecture.md#12-kanban): the board, cards, and how cards move with workspaces and runs.

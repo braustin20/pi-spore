@@ -223,6 +223,17 @@ export {
   CreateMessagingAssistantRequest,
   MessagingAssistant,
   MessagingAssistantList,
+  MessagingReceipt,
+  MessagingReplies,
+  MessagingReply,
+  MessagingReplyPage,
+  MessagingRetryKey,
+  MessagingStatus,
+  MessagingSubmit,
+  MessagingThread,
+  MessagingThreadTarget,
+  MessagingTransition,
+  MessagingUserReply,
   ReplaceMessagingGrantsRequest,
 } from "./messaging.js";
 export {

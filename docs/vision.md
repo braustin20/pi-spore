@@ -293,9 +293,10 @@ not built in v1.
   once per project (ADR 0224). Setup issues a private credential per identity, not per display name. Revocation
   is permanent. Removing and restoring access starts a new grant. Desktop history stays private: a new grant
   cannot resume earlier work or read earlier replies.
-- R19.10 The planned channel allows only messages, questions and replies, without per-message acceptance.
-  No tasks, approvals, model configuration, raw memory, Hermes sessions or terminal. Setup does not process
-  messages or add a UI.
+- R19.10 The messaging service records notices, questions and replies without per-message acceptance.
+  The user can read threads and reply through the desktop API. Assistants can poll only their own requests
+  and addressed replies through the service. No tasks, approvals, model configuration, raw memory, Hermes
+  sessions or terminal. No automated responder or UI yet.
 - R19.11 Planned: a scoped CLI and separate opt-in loopback and Tailscale messaging listeners. No Serve or
   Funnel for messaging. The scope applies to the CLI and API, not to the assistant process.
 

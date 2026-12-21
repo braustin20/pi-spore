@@ -2704,7 +2704,7 @@ the apply and its route back.
 
 ## 11i. Assistant messaging
 
-`modules/messaging` implements desktop setup only ([ADR 0224](decisions/0224-scoped-assistant-messaging.md)).
+`modules/messaging` owns setup and conversations ([ADR 0224](decisions/0224-scoped-assistant-messaging.md)).
 Under `/api/messaging/assistants`, the main server requires the user token. Mutations require a fresh
 `Idempotency-Key` per operation. Retry the same request with the same key.
 
@@ -2715,7 +2715,7 @@ Under `/api/messaging/assistants`, the main server requires the user token. Muta
 | `PUT /:id/grants` `{ projectIds }` | Replace the whole set. An empty list ends all grants. |
 | `DELETE /:id` | Revoke the assistant permanently and end all grants. |
 
-Mutations return the assistant's id, label, creation and revocation times, credential file location and current
+Setup mutations return the assistant's id, label, creation and revocation times, credential file location and current
 project grants. Only the server chooses ids and file names. It creates the private file exclusively before
 committing access. The operator transfers the credential privately. SQLite holds only its SHA-256 verifier in
 `messaging_assistants`. Revocation invalidates the bearer regardless of any remaining file copies.
@@ -2725,13 +2725,37 @@ committing access. The operator transfers the credential privately. SQLite holds
 core caches a response, or after it expires, a retry cannot issue another credential or restore removed access.
 A replayed response describes the original change. Use `GET` to see current state.
 
-`MessagingLookupKey` takes a bearer and project id and returns the assistant, project and grant ids or no
-access. It checks project registration through `ProjectsKey`. Future message reads, replies and processing must
-check the current grant, not just the assistant id. Never expose earlier replies or resume pending work across
-grants. History stays on the desktop.
+Under `/:assistantId/projects/:projectId` on the same desktop routes:
 
-No messaging listeners, CLI, message storage, processing or UI yet. The planned loopback and Tailscale listeners
-are independently opt-in, on separate ports, with the same messaging-only authority. No Serve or Funnel. The
+- `GET /thread` returns `{ entries }` in insertion order, including ended grants. Each has an id, grant id,
+  author, text and creation time. Assistant entries include kind, status and reason. Replies name the request id.
+- `POST /replies` `{ grantId, requestId, text }` addresses the assistant on that grant. It returns the user
+  reply (201). The first reply answers an open question. Follow-ups do not change terminal outcomes.
+
+`MessagingLookupKey` resolves a bearer and project id to assistant, project and grant ids or no access.
+The service checks project registration through `ProjectsKey` and verifies the exact live grant after the
+project read, in the same transaction as each operation. `messaging_entries` stores requests and replies
+in one sequence. Peer submissions and user replies store their retry keys with the entries.
+A peer retry for the same assistant and project returns the same request id and current status.
+Changed input or a key from an ended grant gets 422, never a new request. Peer calls bypass the desktop
+response cache.
+
+`MessagingPeerKey` exposes three calls, not routes on the main server. All take a bearer first:
+
+- `submit` takes an `Idempotency-Key` and `{ projectId, kind, text }`. A `notice` is `delivered` when recorded,
+  not necessarily read. A `question` starts `accepted`.
+- `status` takes `{ projectId, requestId }`. Both calls return `{ requestId, status, reason }`. The reason is
+  null unless the question failed (`unavailable` or `declined`).
+- `replies` takes `{ projectId, requestId, after?, limit? }` and returns `{ replies }`, each with `id`,
+  `author` (`user` or `recipient`), `text` and `createdAt`. Pass the last reply id as `after` to poll for
+  more. The default limit is 50, maximum 100. No push.
+
+Only a trusted consumer can use `MessagingRecipientKey` to mark a question delivered, answer it with external
+reply text or mark it failed. It must supply the original assistant, project, grant and request ids. No
+consumer is wired yet. Peer text is data, never authorization.
+
+No messaging listeners, CLI or UI yet. The planned loopback and Tailscale listeners are independently
+opt-in, on separate ports, with the same messaging-only authority. No Serve or Funnel. The
 operator must restrict the Tailscale port by source with its own firewall rule. Neither the CLI nor the API
 sandboxes a local process or changes desktop authentication.
 
@@ -3565,7 +3589,7 @@ row and is tried again on the next sweep. Each kind of data deleted gets one log
   with its body; a read-only token may read), `POST /api/bridge/cards`, `POST /api/bridge/cards/:id` (change), and
   `POST /api/bridge/cards/:id/start` (files an approval). The mutating
   ones refuse a read-only side chat with 403 `read_only_chat`.
-- User-only assistant setup under `/api/messaging/assistants` is in section 11i.
+- User-only assistant setup, thread reads and replies under `/api/messaging/assistants` are in section 11i.
 - `GET /api/bridge/project-status` is planner-only and answers `{ status }`. It derives the project from the
   authenticated planner workspace, not a caller-supplied selector, and refuses non-planner callers with 403
   `not_a_planner`. It has no project selector or path input and returns the same status as the user route.

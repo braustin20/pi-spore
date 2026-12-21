@@ -1,25 +1,24 @@
 import { join } from "node:path";
 import { ProjectsKey } from "@pi-spore/mod-projects/server";
-import { ApiError, defineInterface, type ServerModule } from "@pi-spore/module-api";
+import { ApiError, type ServerModule } from "@pi-spore/module-api";
 import {
   CreateMessagingAssistantRequest,
   type MessagingAssistant,
   parseJsonBody,
   ReplaceMessagingGrantsRequest,
 } from "@pi-spore/shared";
-import { issueCredential, verifier } from "./credential.js";
+import { setupConversations } from "./conversations.js";
+import { issueCredential } from "./credential.js";
 
-export interface MessagingScope {
-  assistantId: string;
-  projectId: string;
-  grantId: string;
-}
-
-export type MessagingLookup = (
-  bearer: string,
-  projectId: string,
-) => Promise<MessagingScope | undefined>;
-export const MessagingLookupKey = defineInterface<MessagingLookup>("messaging", "lookup");
+export {
+  type MessagingLookup,
+  MessagingLookupKey,
+  type MessagingPeer,
+  MessagingPeerKey,
+  type MessagingRecipient,
+  MessagingRecipientKey,
+  type MessagingScope,
+} from "./conversations.js";
 
 const MIGRATIONS = [
   `CREATE TABLE messaging_assistants (
@@ -43,6 +42,23 @@ const MIGRATIONS = [
     request TEXT NOT NULL,
     result TEXT NOT NULL
   )`,
+  `CREATE TABLE messaging_entries (
+    seq INTEGER PRIMARY KEY,
+    id TEXT UNIQUE NOT NULL,
+    grant_id TEXT NOT NULL REFERENCES messaging_grants(id),
+    request_id TEXT REFERENCES messaging_entries(id),
+    author TEXT NOT NULL,
+    kind TEXT,
+    text TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    status TEXT,
+    reason TEXT,
+    retry_key TEXT,
+    UNIQUE (grant_id, author, retry_key)
+  );
+  CREATE INDEX messaging_replies ON messaging_entries(request_id, seq);
+  CREATE INDEX messaging_history ON messaging_grants(assistant_id, project_id);
+  CREATE UNIQUE INDEX messaging_user_keys ON messaging_entries(retry_key) WHERE author = 'user'`,
 ];
 
 type Change = CreateMessagingAssistantRequest | { id: string; projectIds: string[] | null };
@@ -56,29 +72,7 @@ export const messagingModule: ServerModule = {
     const projects = host.use(ProjectsKey);
     store.migrate("messaging", MIGRATIONS);
 
-    host.provide(MessagingLookupKey, async (bearer, projectId) => {
-      const scope = store.get<MessagingScope>(
-        `SELECT a.id AS assistantId, g.project_id AS projectId, g.id AS grantId
-         FROM messaging_assistants a JOIN messaging_grants g ON g.assistant_id = a.id
-         WHERE a.verifier = ? AND a.revoked_at IS NULL AND g.project_id = ? AND g.ended_at IS NULL`,
-        verifier(bearer),
-        projectId,
-      );
-      if (!scope) return undefined;
-      try {
-        await projects.get(projectId);
-      } catch (error) {
-        if (error instanceof ApiError && error.code === "project_not_found") return undefined;
-        throw error;
-      }
-      // Access may have changed during the project read. A regrant cannot revive this grant.
-      return store.get(
-        "SELECT 1 FROM messaging_grants WHERE id = ? AND ended_at IS NULL",
-        scope.grantId,
-      )
-        ? scope
-        : undefined;
-    });
+    setupConversations(host, projects);
 
     const credentialFile = (id: string) => join(host.home.root, "messaging", `${id}.token`);
     function metadata(id: string): MessagingAssistant {
