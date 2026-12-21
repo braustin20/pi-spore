@@ -1,3 +1,4 @@
+export { Dialog, Popover } from "radix-ui";
 export { cn } from "./cn.js";
 export { Button, type ButtonProps } from "./components/button.js";
 export { Chip, type Tone } from "./components/chip.js";
@@ -13,7 +14,7 @@ export { LazyView } from "./components/lazy-view.js";
 export { ListRow } from "./components/list-row.js";
 export { Markdown, MarkdownEditor } from "./components/markdown.js";
 export { Menu, MenuItem, MenuLabel } from "./components/menu.js";
-export { ModelPicker, type PickerModel } from "./components/model-picker.js";
+export { ModelPicker, ModelPickerList, type PickerModel } from "./components/model-picker.js";
 export { Notice } from "./components/notice.js";
 export { Page, PageHeader } from "./components/page.js";
 export { Panel, PanelHeader } from "./components/panel.js";

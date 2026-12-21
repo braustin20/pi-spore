@@ -130,6 +130,10 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     the branch and the full context meter as space permits. Desktop and phone share the Chat actions menu:
     Compact, Rename, Stop agent and Chat width. Stop agent ends the process but keeps the chat. Abort in the
     composer interrupts the current turn.
+  - The composer’s **This chat** picker changes model and effort (Pi’s thinking level) independently. It reads
+    `GET /api/agents/:id/models` on open and again when the chat’s model changes. The chat stream confirms both
+    values: Pi can change effort on a model switch. A failed list refresh leaves the confirmed selection in place.
+    Picking a model returns to the overview. Dragging effort sends one change on release. Neither edits role defaults.
   - The chat view is keyed by chat id. Live snapshots and width changes keep the same composer, chat panels
     and scroll box. The scroll box's content and the composer or older-chat banner share one centered width,
     Wide (1500 px) by default. Planner and workspace chats share the choice in `localStorage` under
@@ -151,8 +155,8 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     `ask_orchestrator` only outside one), `--exclude-tools 'mcp__*'`, and a read-only token. A stage `worker` has
     Pi's normal tools less `contact_supervisor` (`--exclude-tools contact_supervisor`): that pi-subagents tool works
     only in a child pi-subagents started, so it always fails in a stage agent (ADR 0179).
-  - The model cannot change (`POST /api/agents/:id/model` answers 409 `stage_model_fixed`; the chat has no model
-    picker and shows the model read-only, with the routed model after `→`), because the pipeline judges a reviewer
+  - The model cannot change (`POST /api/agents/:id/model` answers 409 `stage_model_fixed`; the picker shows a
+    fixed model and still lets the user change effort), because the pipeline judges a reviewer
     by the model it ran on (R4.4). A stage whose agent failed continues on Retry, or gets a fresh agent on Fresh
     agent (section 8, "Failed turns").
   - `turnError(agentId)` says why the agent's last run failed, as `{ error, provider? }`: the error of a `failed`
@@ -463,7 +467,7 @@ export interface ServerHost {
   page (`scale > 1`). The chat header and the chat bar are one row on a phone: a chat picker, the state chip,
   the context percentage when known, and Chat actions. On a phone this menu also offers New chat, Side chat,
   Side chat with context, and Close this chat. The composer is shorter on a phone and keeps one button row:
-  while the agent works, Abort takes the place of the model and thinking controls, and the send button is a split
+  while the agent works, Abort takes the place of the model and effort button, and the send button is a split
   button whose arrow menu picks Steer (the default) or Follow up.
   Hover-only controls also show with `touch:` (`@media (hover: none)`). `packages/web/public` holds the web app
   manifest, the icons, and the service worker `sw.js` (ADR 0196; push and notification taps only, no `fetch`
@@ -1287,8 +1291,8 @@ See [ADR 0009](decisions/0009-model-routing.md), [ADR 0010](decisions/0010-local
   each decision as a notice (`spore/auto: rung 2 claude → <model> (high) (...)`), which is live only. A new `info`
   notice replaces earlier `info` notices, so one shows; `warning` and `error` notices stay, up to 5. A notice with
   the same level and text as one shown replaces it at the newest place, so a repeated warning shows once. The model
-  picker names the model that answered last (`→ <model>` after `Auto (pi-spore router)`), read from the physical
-  model Pi records on each assistant message, so it survives reloads and reconnects.
+  picker keeps **Auto** as the selection. It shows the last reply’s physical model separately, with effort only
+  when Pi recorded it on that assistant message. This survives reloads and reconnects.
 - Local targets are a list in settings: `{ model, thinking, contextWindow, budget, concurrency, healthUrl? }`.
   Default: Strata `strata/qwen3.8-flash-next-unsloth-ud-iq2_xs`, level `high`, 131072 tokens, budget 0.5,
   concurrency 1, health URL `http://127.0.0.1:8080/health`. A second local server is one more entry.

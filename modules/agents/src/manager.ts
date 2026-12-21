@@ -686,7 +686,10 @@ export class AgentManager {
     const model = asModel(
       await (await this.ensureRunning(live)).request("set_model", { provider, modelId }),
     );
-    if (model) live.model = model;
+    if (!model || model.provider !== provider || model.id !== modelId) {
+      throw new ApiError(502, "model_unconfirmed", `Pi did not confirm ${provider}/${modelId}`);
+    }
+    live.model = model;
     // With no session file yet, the next launch starts a new session on the role default, so keep the pick on the
     // row. A resumed session carries its own model.
     if (!(await hasSessionFile(live.record.sessionFile))) {
@@ -700,7 +703,10 @@ export class AgentManager {
   async setThinking(id: string, level: string): Promise<void> {
     const live = this.get(id);
     await (await this.ensureRunning(live)).request("set_thinking_level", { level });
-    live.thinkingLevel = level;
+    // Pi can clamp a request. Its change event precedes the RPC response and carries the actual level.
+    if (live.thinkingLevel !== level) {
+      throw new ApiError(409, "thinking_unconfirmed", `Pi did not apply effort ${level}`);
+    }
     if (!(await hasSessionFile(live.record.sessionFile))) {
       live.record.thinking = level;
       this.options.saveThinking(live.record.id, level);

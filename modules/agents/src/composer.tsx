@@ -303,7 +303,9 @@ export function Composer({
           >
             <ImagePlus />
           </Button>
-          {(!busy || !phone) && controls}
+          {(!busy || !phone) && controls && (
+            <div className="min-w-0 flex-1 md:min-w-36">{controls}</div>
+          )}
           {busy && (
             <Button
               onClick={onAbort}
@@ -359,12 +361,12 @@ export function Composer({
           ) : (
             <Button
               variant="primary"
-              className="ml-auto shrink-0 max-md:px-4"
+              className="ml-auto shrink-0 max-md:min-w-11 max-md:px-0"
               onClick={send}
               disabled={disabled || sending || empty}
             >
               <ArrowUp />
-              Send
+              <span className="max-md:sr-only">Send</span>
             </Button>
           )}
         </div>

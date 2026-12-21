@@ -84,7 +84,7 @@ function ModelText({ model, showProvider }: { model: PickerModel; showProvider: 
   );
 }
 
-function PickerBody({
+export function ModelPickerList({
   value,
   models,
   tiers,
@@ -92,6 +92,7 @@ function PickerBody({
   tierError,
   onPick,
   searchRef,
+  renderModel,
 }: {
   value: string;
   models: readonly PickerModel[];
@@ -100,6 +101,7 @@ function PickerBody({
   tierError?: string | undefined;
   onPick: (value: string) => void;
   searchRef: RefObject<HTMLInputElement | null>;
+  renderModel?: (model: PickerModel, highlighted: boolean) => ReactNode;
 }) {
   const [query, setQuery] = useState("");
   const [highlight, setHighlight] = useState(0);
@@ -112,6 +114,19 @@ function PickerBody({
         query,
       )
     : [];
+
+  function item(model: PickerModel, showProvider: boolean, highlighted = false) {
+    const key = keyOf(model);
+    return (
+      <Item key={key} selected={key === value} highlighted={highlighted} onPick={() => onPick(key)}>
+        {renderModel ? (
+          renderModel(model, highlighted)
+        ) : (
+          <ModelText model={model} showProvider={showProvider} />
+        )}
+      </Item>
+    );
+  }
 
   function onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
     if (!query) return;
@@ -153,16 +168,7 @@ function PickerBody({
         matches.length === 0 ? (
           <p className="px-2 py-1.5 text-muted">No models match</p>
         ) : (
-          matches.map((model, index) => (
-            <Item
-              key={keyOf(model)}
-              selected={keyOf(model) === value}
-              highlighted={index === highlight}
-              onPick={() => onPick(keyOf(model))}
-            >
-              <ModelText model={model} showProvider />
-            </Item>
-          ))
+          matches.map((model, index) => item(model, true, index === highlight))
         )
       ) : (
         <>
@@ -179,15 +185,7 @@ function PickerBody({
           {suggested.length > 0 && (
             <section aria-label="Suggested">
               <h3 className={heading}>Suggested</h3>
-              {suggested.map((model) => (
-                <Item
-                  key={keyOf(model)}
-                  selected={keyOf(model) === value}
-                  onPick={() => onPick(keyOf(model))}
-                >
-                  <ModelText model={model} showProvider />
-                </Item>
-              ))}
+              {suggested.map((model) => item(model, true))}
             </section>
           )}
           {byProvider.length > 0 && (
@@ -207,19 +205,7 @@ function PickerBody({
                       <Icon aria-hidden="true" className="size-3.5 shrink-0" />
                       {provider} ({list.length})
                     </button>
-                    {open && (
-                      <div className="pl-4">
-                        {list.map((model) => (
-                          <Item
-                            key={keyOf(model)}
-                            selected={keyOf(model) === value}
-                            onPick={() => onPick(keyOf(model))}
-                          >
-                            <ModelText model={model} showProvider={false} />
-                          </Item>
-                        ))}
-                      </div>
-                    )}
+                    {open && <div className="pl-4">{list.map((model) => item(model, false))}</div>}
                   </div>
                 );
               })}
@@ -298,7 +284,7 @@ export function ModelPicker({
           }}
           className="z-50 max-h-[60vh] min-w-[max(16rem,var(--radix-popover-trigger-width))] max-w-[90vw] overflow-y-auto rounded-xl border border-line bg-panel p-1 text-sm text-fg"
         >
-          <PickerBody
+          <ModelPickerList
             value={value}
             models={models}
             tiers={tiers}
