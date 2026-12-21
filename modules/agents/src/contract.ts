@@ -146,7 +146,14 @@ export type DeliveryContextHook = (
   query: DeliveryQuery | DeliveryNotice,
 ) => Promise<DeliveryContext>;
 
+/** Called when the isolated process is ready. Recheck access and claim before sending. */
+export type DispatchQuestion = (send: (evidence: string) => Promise<string>) => Promise<string>;
+
 export interface Agents {
+  answerProjectQuestion(
+    checkAccess: () => Promise<void>,
+    dispatch: DispatchQuestion,
+  ): Promise<string>;
   /**
    * Queues a message for the agent as a durable delivery (architecture 6): a prompt when it is idle, a follow-up when
    * it is busy, a start first when it is stopped. A parked workspace keeps it until it is resumed. The row and its

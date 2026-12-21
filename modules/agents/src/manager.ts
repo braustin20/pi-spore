@@ -351,8 +351,8 @@ export class AgentManager {
   private readonly waiting: (() => void)[] = [];
   private readonly images: ChatImages;
   private inspectCount = 1;
-  /** Model-list processes now running. They hold a slot like a chat does. */
-  private probes = 0;
+  private readonly waitingQuestions: (() => void)[] = [];
+  private transientProcesses = 0;
   private modelCache: { at: number; models: AgentModel[] } | undefined;
   private modelsInFlight: Promise<AgentModel[]> | undefined;
 
@@ -843,7 +843,7 @@ export class AgentManager {
   }
 
   liveCount(): number {
-    return this.othersLive(undefined) + this.probes;
+    return this.othersLive(undefined) + this.transientProcesses;
   }
 
   /**
@@ -890,9 +890,18 @@ export class AgentManager {
     }
   }
 
+  async withQuestionSlot(run: () => Promise<string>): Promise<string> {
+    await this.acquireSlot(undefined, true);
+    try {
+      return await run();
+    } finally {
+      this.transientProcesses--;
+      this.releaseSlot();
+    }
+  }
+
   async probeModels(candidate?: string): Promise<AgentModel[]> {
     await this.acquireSlot();
-    this.probes++;
     try {
       const { cwd, env, args } = await this.options.probe();
       const process = new PiProcess(this.options.pi, {
@@ -914,7 +923,7 @@ export class AgentManager {
         await process.stop(1_000);
       }
     } finally {
-      this.probes--;
+      this.transientProcesses--;
       this.releaseSlot();
     }
   }
@@ -980,7 +989,8 @@ export class AgentManager {
   private othersLive(self: Live | undefined): number {
     let count = 0;
     for (const live of this.agents.values()) {
-      if (live !== self && (live.process?.alive || live.starting)) count++;
+      if (live !== self && (live.process?.alive || (live.starting && live.status !== "waiting")))
+        count++;
     }
     return count;
   }
@@ -1121,18 +1131,23 @@ export class AgentManager {
     }
   }
 
-  /** Waits for a free live slot, in arrival order. */
-  private async acquireSlot(live?: Live): Promise<void> {
-    while (this.othersLive(live) + this.probes + this.runningChildren() >= this.options.maxLive) {
+  /** Background questions never evict a chat. Reserve non-chat slots before yielding. */
+  private async acquireSlot(live?: Live, quiet = false): Promise<void> {
+    while (
+      this.othersLive(live) + this.transientProcesses + this.runningChildren() >=
+      this.options.maxLive
+    ) {
       if (live && live.status !== "waiting") this.setStatus(live, "waiting");
-      const turn = new Promise<void>((resolve) => this.waiting.push(resolve));
-      this.evictIdle();
+      const queue = quiet ? this.waitingQuestions : this.waiting;
+      const turn = new Promise<void>((resolve) => queue.push(resolve));
+      if (!quiet) this.evictIdle();
       await turn;
     }
+    if (!live) this.transientProcesses++;
   }
 
   private releaseSlot(): void {
-    this.waiting.shift()?.();
+    (this.waiting.shift() ?? this.waitingQuestions.shift())?.();
   }
 
   private async start(live: Live, replacement?: ModelPick): Promise<PiProcess> {

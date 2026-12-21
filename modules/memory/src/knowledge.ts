@@ -102,6 +102,7 @@ export async function search(
   home: string,
   project: Project,
   { query, baseline }: KnowledgeQuery,
+  includeGlobal = true,
 ) {
   const words = query.toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) ?? [];
   const terms = [...new Set(words.filter((word) => !stop.has(word)))];
@@ -134,7 +135,8 @@ export async function search(
       }
     }
   }
-  const owners: MemoryOwner[] = [{ scope: "project", projectId: project.id }, { scope: "global" }];
+  const owners: MemoryOwner[] = [{ scope: "project", projectId: project.id }];
+  if (includeGlobal) owners.push({ scope: "global" });
   for (const owner of owners) {
     const files = await noteCandidates(home, owner).catch(() => undefined);
     if (!files) {

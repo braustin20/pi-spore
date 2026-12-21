@@ -327,6 +327,7 @@ export const workspacesModule: ServerModule = {
       list: (filter = {}) => listRows(filter).map(toWorkspace),
       create,
       planner,
+      projectStatus: (projectId) => readStatus?.(projectId),
       setProjectStatusReader(read) {
         if (readStatus) throw new Error("A project status reader is already registered");
         readStatus = read;

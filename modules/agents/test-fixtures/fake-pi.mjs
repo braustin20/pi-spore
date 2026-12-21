@@ -158,6 +158,7 @@ if (forkSource) {
 }
 
 const appendEntry = (entry) => {
+  if (!sessionFile) return;
   const id = `e${++entryCount}`;
   const line = `${JSON.stringify({ ...entry, id, parentId: lastEntryId })}\n`;
   lastEntryId = id;
@@ -626,6 +627,14 @@ async function run(text, images = []) {
   }
 
   let reply = images.length > 0 ? `echo: ${text} [${images.length} images]` : `echo: ${text}`;
+  const question = arg("--record-question");
+  if (question && argv.includes("--no-session")) {
+    appendFileSync(
+      question,
+      `${JSON.stringify({ argv, env: Object.keys(process.env), cwd: process.cwd(), model, thinkingLevel, text })}\n`,
+    );
+    reply = JSON.stringify({ status: "answered", text: "Use the release branch." });
+  }
   if (text === "screenshot") {
     await screenshot();
     reply = "Here is the screenshot.";
@@ -749,8 +758,9 @@ const handle = async (command) => {
   switch (type) {
     case "get_state":
       return respond(id, type, {
-        model,
+        model: { ...model, api: model.api ?? "fake" },
         thinkingLevel,
+        autoCompactionEnabled: false,
         isStreaming: streaming,
         sessionFile,
         sessionId: "s",
