@@ -99,6 +99,7 @@ async function render(cardFields: Partial<Card>, models: "ok" | "fails") {
     get: async (path: string) => {
       if (path === "projects") return { projects: [project] };
       if (path === "workspaces") return { workspaces: [workspace] };
+      if (path === "agents/model-servers") return { generation: 0, servers: [] };
       if (path === "agents/models") {
         if (models === "fails") throw new Error("pi is not installed");
         return MODELS;
@@ -343,6 +344,7 @@ describe("the model picker in the card-start approval view", () => {
       get: async (path: string) => {
         if (path === "projects") return { projects: [project] };
         if (path === "workspaces") return { workspaces: [workspace] };
+        if (path === "agents/model-servers") return { generation: 0, servers: [] };
         if (path === "agents/models") return MODELS;
         throw new Error(`unexpected GET ${path}`);
       },

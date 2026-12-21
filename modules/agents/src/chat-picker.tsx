@@ -1,5 +1,5 @@
-import { useApi } from "@pi-spore/module-api";
-import { MODEL_TIERS, ModelList, parse } from "@pi-spore/shared";
+import { useApi, useModelChoices } from "@pi-spore/module-api";
+import { MODEL_TIERS } from "@pi-spore/shared";
 import {
   Button,
   cn,
@@ -39,33 +39,6 @@ function modelRow(model: PickerModel, highlighted = false) {
   );
 }
 
-function useChoices(path: string, model: string, open: boolean) {
-  const api = useApi();
-  const [attempt, setAttempt] = useState(0);
-  const request = `${path}:${model}:${attempt}`;
-  const [result, setResult] = useState<{ request: string; list?: ModelList; error?: string }>();
-  useEffect(() => {
-    if (!open) return;
-    let current = true;
-    setResult(undefined);
-    api
-      .get(`${path}/models`)
-      .then((body) => {
-        if (current) setResult({ request, list: parse(ModelList, body, "models") });
-      })
-      .catch((error: unknown) => {
-        if (current) setResult({ request, error: message(error) });
-      });
-    return () => {
-      current = false;
-    };
-  }, [api, open, path, request]);
-  return {
-    ...(result?.request === request ? result : undefined),
-    retry: () => setAttempt(attempt + 1),
-  };
-}
-
 export function ChatPicker({
   state,
   agentId,
@@ -90,7 +63,12 @@ export function ChatPicker({
   const row = useRef<HTMLButtonElement>(null);
   const path = `agents/${agentId}`;
   const key = state.model ? keyOf(state.model) : "";
-  const { list, error, retry } = useChoices(path, key, open && active);
+  const { list, error, picker } = useModelChoices({
+    chatPath: path,
+    model: key,
+    enabled: open && active,
+  });
+  const checking = picker.servers?.filter((server) => server.checking).map((server) => server.name);
   const model = list?.models.find((item) => keyOf(item) === key) ?? state.model;
   const name = model ? nameOf(model) : "Model";
   const level = state.thinkingLevel;
@@ -199,6 +177,7 @@ export function ChatPicker({
           <ModelPickerList
             value={key}
             models={list.models}
+            status={picker}
             tiers={MODEL_TIERS}
             tierError={list.tierError}
             searchRef={search}
@@ -239,11 +218,11 @@ export function ChatPicker({
           {error ? (
             <Notice tone="fail" className="mt-4">
               Could not load models and effort: {error}{" "}
-              <Button size="sm" onClick={retry}>
+              <Button size="sm" onClick={picker.open}>
                 Retry
               </Button>
             </Notice>
-          ) : list ? (
+          ) : list?.thinkingLevels ? (
             <Effort
               key={key}
               levels={list.thinkingLevels}
@@ -254,7 +233,7 @@ export function ChatPicker({
             />
           ) : (
             <p role="status" className="mt-4 text-muted">
-              Loading models and effort…
+              {checking?.length ? `Checking ${checking.join(", ")}…` : "Loading models and effort…"}
             </p>
           )}
           <p className="mt-5 border-t border-line pt-3.5 text-[13px] text-muted">

@@ -2841,7 +2841,7 @@ API under `/api/kanban`:
   agent's workspace with a link to its chat. Home shows a `card-start` approval with the card, whether it is
   blocked, the reason, and a target picker.
 - A Model picker (ADR 0120) sits in the "new workspace" form (through `CreateForm`'s `children`), in the card
-  editor, and in the `card-start` approval. Its list comes from `GET /api/agents/models`, loaded once per picker.
+  editor, and in the `card-start` approval. It loads `GET /api/agents/models` on mount and checks again on open.
   It is the shared `ModelPicker` from `@pi-spore/ui`: a search box, a Suggested group (`spore/auto`, then tiered
   models low to high), and the other models folded under their provider. Its first item sends no model: in a start
   it is "Card's model (…)" when the card has one, else "Default (orchestrator setting)"; in the editor it clears the
@@ -2900,6 +2900,11 @@ module owns a separate catalog, outside the resolver. The user API is under `/ap
 - Both model list routes and `AgentsKey.availableModels` combine cached unmanaged Pi models with current
   `selectableIds`, even when a running caller or a slow probe still lists an older generation. Chat, stage, role,
   card and router settings writes check new selections. Losing a model does not rewrite any existing choice.
+- Chat, card and Settings pickers use `useModelChoices` in `packages/module-api`. On open it reads the server
+  list, asks for non-forced refreshes of stale servers and reads the current choices from `agents/models` or
+  `agents/:id/models` for a chat. Refresh and Retry force only the named server. After discovery the hook
+  rereads both lists. It ignores superseded responses. Settings shares one result across the Model servers,
+  Role models and Global settings panels. Loading the page alone does not trigger discovery.
 - At `session_start` the catalog extension checks ownership before registering providers. It uses the shared
   profile, text only and thinking off. Its `refreshModels` reads the snapshot offline. Before a managed
   `set_model`, the manager checks `get_commands` for the extension's own `spore-catalog` command. The command
@@ -3000,8 +3005,9 @@ The resolver is `createSettings` in `packages/server-core`; modules reach it as 
   bounds and the key's unit for a number (an empty field says "Enter a number" and sends nothing), a select of titles
   for a literal choice, a text field for a string (empty saves `null` when the schema allows `null`), and for a
   `format: "model"` string the model picker with "Custom…" to type a `provider/id`. A typed model that Pi does not list
-  gets a warning. A `format: "classifier"` string edits as text, because no route lists classifier models. The Settings page loads the list once from `GET /api/agents/models`; when that fails, it shows one
-  warning and the model fields take typed ids. Saving or resetting the two router lists waits for a working catalog.
+  gets a warning. A new id for a trusted server must be selectable even when typed. A `format: "classifier"`
+  string edits as text, because no route lists classifier models. When `GET /api/agents/models` fails, Settings
+  shows a warning and the model fields take typed ids. Saving or resetting the two router lists waits for a working catalog.
   For each rung and local target the page warns about unsupported thinking both on load and in the form. The form
   offers only levels Pi lists for the exact `provider/id`. It keeps an unsupported value visible but disabled, even
   after a model change, and blocks Save until the user chooses a supported level. For an unlisted model or missing

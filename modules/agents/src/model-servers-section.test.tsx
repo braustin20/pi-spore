@@ -1,5 +1,11 @@
 // @vitest-environment happy-dom
-import { type ApiClient, ApiContext, ApiRequestError } from "@pi-spore/module-api";
+import {
+  type ApiClient,
+  ApiContext,
+  ApiRequestError,
+  SettingsModelsContext,
+  useModelChoices,
+} from "@pi-spore/module-api";
 import { modelServerView, type TrustedModelServer } from "@pi-spore/shared";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
@@ -23,6 +29,15 @@ afterEach(async () => {
   container.remove();
 });
 
+function Settings() {
+  const models = useModelChoices({ settings: true });
+  return (
+    <SettingsModelsContext value={models}>
+      <ModelServersSection />
+    </SettingsModelsContext>
+  );
+}
+
 async function render() {
   const get = vi.fn<ApiClient["get"]>().mockResolvedValue(empty);
   const send = vi.fn<ApiClient["send"]>();
@@ -30,8 +45,16 @@ async function render() {
   root = createRoot(container);
   await act(async () => {
     root.render(
-      <ApiContext value={{ get, send } as unknown as ApiClient}>
-        <ModelServersSection />
+      <ApiContext
+        value={
+          {
+            get: (url: string) =>
+              url === "agents/models" ? Promise.resolve({ models: [] }) : get(url),
+            send,
+          } as unknown as ApiClient
+        }
+      >
+        <Settings />
       </ApiContext>,
     );
   });

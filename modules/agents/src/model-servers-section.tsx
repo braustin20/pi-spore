@@ -1,53 +1,27 @@
-import { useApi } from "@pi-spore/module-api";
-import { ModelServerList, ModelServerView, parse, type TrustedModelServer } from "@pi-spore/shared";
+import { type ModelServerStatus, useApi, useSettingsModels } from "@pi-spore/module-api";
+import type { TrustedModelServer } from "@pi-spore/shared";
 import { Button, Notice, Panel, PanelHeader, useConfirm } from "@pi-spore/ui";
 import { Plus } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { AddModelServer } from "./add-model-server.js";
-import {
-  discoveryFailure,
-  errorText,
-  listModelServers,
-  modelServersPath,
-  refreshModelServer,
-} from "./model-server-api.js";
+import { errorText, removeModelServer, trustModelServer } from "./model-server-api.js";
 
 export function ModelServersSection() {
   const api = useApi();
-  const [servers, setServers] = useState<ModelServerView[]>();
-  const [error, setError] = useState<string>();
+  const {
+    picker: { servers, serverError },
+    reload,
+  } = useSettingsModels();
   const [adding, setAdding] = useState(false);
   const [saving, setSaving] = useState(false);
-  const latest = useRef<Promise<ModelServerList>>(undefined);
-  const load = useCallback(async () => {
-    const request = listModelServers(api);
-    latest.current = request;
-    try {
-      const list = await request;
-      if (latest.current !== request) return;
-      setServers(list.servers);
-      setError(undefined);
-    } catch (caught) {
-      if (latest.current !== request) return;
-      setServers(undefined);
-      setError(errorText(caught));
-    }
-  }, [api]);
-
-  useEffect(() => {
-    void load();
-    return () => {
-      latest.current = undefined;
-    };
-  }, [load]);
 
   async function trust(config: TrustedModelServer) {
     setSaving(true);
     try {
-      parse(ModelServerView, await api.send("POST", modelServersPath, config), "model server");
+      await trustModelServer(api, config);
       setAdding(false);
     } finally {
-      await load();
+      await reload();
       setSaving(false);
     }
   }
@@ -62,67 +36,46 @@ export function ModelServersSection() {
         )}
       </PanelHeader>
       <div className="flex flex-col gap-3">
-        {error && (
+        {serverError && (
           <Notice tone="fail">
-            Could not load model servers: {error} <Button onClick={load}>Retry</Button>
+            {serverError} <Button onClick={reload}>Retry</Button>
           </Notice>
         )}
-        {!servers && !error && <p className="m-0 text-sm text-muted">Loading…</p>}
+        {!servers && !serverError && <p className="m-0 text-sm text-muted">Loading…</p>}
         {adding && <AddModelServer busy={saving} cancel={() => setAdding(false)} trust={trust} />}
         {servers?.map((server) => (
-          <ServerRow key={server.config.name} server={server} reload={load} />
+          <ServerRow key={server.name} server={server} />
         ))}
       </div>
     </Panel>
   );
 }
 
-function freshness({ lastSuccess, stale, failure }: ModelServerView) {
-  if (!lastSuccess) return "Never updated";
-  const count = lastSuccess.ids.length;
-  const time = new Date(lastSuccess.at).toLocaleString(undefined, {
-    dateStyle: "short",
-    timeStyle: "short",
-  });
-  if (failure) return `${count} last known · ${time}`;
-  return `${count} ${count === 1 ? "model" : "models"} · ${stale ? "Stale" : "Updated"} ${time}`;
-}
-
-function ServerRow({ server, reload }: { server: ModelServerView; reload: () => Promise<void> }) {
+function ServerRow({ server }: { server: ModelServerStatus }) {
   const api = useApi();
+  const { picker, reload } = useSettingsModels();
   const { confirm, dialog } = useConfirm();
-  const [busy, setBusy] = useState<"refresh" | "remove">();
+  const [removing, setRemoving] = useState(false);
   const [error, setError] = useState<string>();
-  const {
-    config: { name, endpoint },
-    failure,
-    lastSuccess,
-  } = server;
+  const { name, endpoint, checking, freshness, lastKnown } = server;
 
-  async function run(action: "refresh" | "remove") {
-    if (action === "remove") {
-      const yes = await confirm({
-        title: "Remove model server?",
-        message: `This stops trusted access to ${name} at ${endpoint}. It does not reassign chats, roles, defaults or routes.`,
-        confirmLabel: "Remove server",
-        tone: "danger",
-      });
-      if (!yes) return;
-    }
-    setBusy(action);
+  async function remove() {
+    const yes = await confirm({
+      title: "Remove model server?",
+      message: `This stops trusted access to ${name} at ${endpoint}. It does not reassign chats, roles, defaults or routes.`,
+      confirmLabel: "Remove server",
+      tone: "danger",
+    });
+    if (!yes) return;
+    setRemoving(true);
     setError(undefined);
     try {
-      if (action === "refresh") {
-        await refreshModelServer(api, name, true);
-      } else {
-        const path = `${modelServersPath}/${encodeURIComponent(name)}`;
-        parse(ModelServerList, await api.send("DELETE", path), "model servers");
-      }
+      await removeModelServer(api, name);
     } catch (caught) {
       setError(errorText(caught));
     } finally {
       await reload();
-      setBusy(undefined);
+      setRemoving(false);
     }
   }
 
@@ -134,12 +87,12 @@ function ServerRow({ server, reload }: { server: ModelServerView; reload: () => 
         <span className="text-muted">{endpoint}</span>
       </div>
       <span aria-live="polite" className="text-muted">
-        {busy === "refresh" ? "Checking…" : freshness(server)}
+        {checking ? "Checking…" : freshness}
       </span>
-      {failure && (
+      {server.error && (
         <Notice tone="warn" className="md:col-span-full">
-          {discoveryFailure[failure.reason]}
-          {lastSuccess && " Last-known models can’t be selected."}
+          {server.error}
+          {lastKnown && " Last-known models can’t be selected."}
         </Notice>
       )}
       {error && (
@@ -148,10 +101,10 @@ function ServerRow({ server, reload }: { server: ModelServerView; reload: () => 
         </Notice>
       )}
       <div className="flex justify-between gap-2 md:col-start-3 md:row-start-1">
-        <Button disabled={!!busy} onClick={() => run("refresh")}>
-          {failure ? "Retry" : "Refresh"}
+        <Button disabled={removing || picker.loading} onClick={() => picker.refresh(name)}>
+          {server.error ? "Retry" : "Refresh"}
         </Button>
-        <Button variant="danger" disabled={!!busy} onClick={() => run("remove")}>
+        <Button variant="danger" disabled={removing || checking} onClick={remove}>
           Remove
         </Button>
       </div>

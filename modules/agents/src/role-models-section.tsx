@@ -1,7 +1,6 @@
-import { useApi } from "@pi-spore/module-api";
+import { useApi, useSettingsModels } from "@pi-spore/module-api";
 import {
   MODEL_TIERS,
-  ModelChoices,
   parse,
   type RoleModel,
   RoleModelsResponse,
@@ -24,18 +23,12 @@ export function RoleModelsSection() {
   const api = useApi();
   const [roles, setRoles] = useState<RoleModel[] | undefined>();
   const [error, setError] = useState<string | undefined>();
-  const [choices, setChoices] = useState<ModelChoices>({ models: [] });
-  const [modelsError, setModelsError] = useState<string | undefined>();
 
   useEffect(() => {
     api
       .get("agents/role-models")
       .then((body) => setRoles(parse(RoleModelsResponse, body, "role models").roles))
       .catch((caught: unknown) => setError(errorText(caught)));
-    api
-      .get("agents/models")
-      .then((body) => setChoices(parse(ModelChoices, body, "models")))
-      .catch((caught: unknown) => setModelsError(errorText(caught)));
   }, [api]);
 
   const queue = useRef<Promise<unknown>>(Promise.resolve());
@@ -60,7 +53,6 @@ export function RoleModelsSection() {
           only the model to use Pi's default thinking.
         </p>
         {error && <Notice tone="fail">{error}</Notice>}
-        {modelsError && <Notice tone="warn">Could not load the model list: {modelsError}.</Notice>}
         {!roles && !error && <p className="text-muted">Loading...</p>}
         {roles &&
           GROUPS.map(({ kind, title }) => (
@@ -70,7 +62,7 @@ export function RoleModelsSection() {
                 {roles
                   .filter((role) => role.kind === kind)
                   .map((role) => (
-                    <RoleRow key={role.name} role={role} choices={choices} save={save} />
+                    <RoleRow key={role.name} role={role} save={save} />
                   ))}
               </ul>
             </section>
@@ -86,13 +78,12 @@ export function RoleModelsSection() {
 
 function RoleRow({
   role,
-  choices,
   save,
 }: {
   role: RoleModel;
-  choices: ModelChoices;
   save: (name: string, body: SetRoleModelRequest) => Promise<void>;
 }) {
+  const { list: choices, picker } = useSettingsModels();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>();
   const value = role.model?.trim() ? role.model : "";
@@ -101,7 +92,7 @@ function RoleRow({
     role.fallback === "orchestrator" && !(typeof thinking === "string" && thinking.trim())
       ? "Same as orchestrator"
       : "Pi default";
-  const listed = choices.models.find((model) => `${model.provider}/${model.id}` === value);
+  const listed = choices?.models.find((model) => `${model.provider}/${model.id}` === value);
   const label = value === "" ? defaultLabel : (listed?.name ?? value);
   const levels = listed?.thinkingLevels ?? LEVELS;
   const saved = levels.find((level) => level === thinking);
@@ -128,11 +119,12 @@ function RoleRow({
         <ModelPicker
           value={value}
           label={label}
-          models={choices.models}
+          models={choices?.models ?? []}
+          status={picker}
           tiers={MODEL_TIERS}
           onChange={(model) => run(model === "" ? { unset: true } : { model })}
           defaultLabel={defaultLabel}
-          tierError={choices.tierError}
+          tierError={choices?.tierError}
           disabled={busy}
           // A raw model id can be long with no spaces; the trigger grows and wraps it rather than cutting it off.
           className="h-auto min-h-8 w-full py-1 lg:w-64 lg:shrink-0 [&>span]:whitespace-normal [&>span]:[overflow-wrap:anywhere]"

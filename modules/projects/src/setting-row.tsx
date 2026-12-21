@@ -13,7 +13,7 @@ import {
 } from "@pi-spore/ui";
 import { type ReactNode, useState } from "react";
 import { finishDraft, formShapeError } from "./draft.js";
-import { hasUnsupportedThinking, useModels } from "./models.js";
+import { hasUnsupportedThinking, modelRefs, useModels, useUnavailableModel } from "./models.js";
 import { descriptionOf, isSchema, titleOf } from "./schema.js";
 import { valueEditor } from "./setting-editors.js";
 import { SettingValue } from "./setting-value.js";
@@ -102,6 +102,7 @@ function SettingRow({
     });
   const jsonText = draft && (draft.json ?? (form ? undefined : pretty(draft.value)));
   const models = useModels();
+  const unavailable = useUnavailableModel();
   const routerList = key === "router.ladders" || key === "router.localTargets";
   const needsCatalog = routerList && !models;
   const invalidThinking =
@@ -151,10 +152,15 @@ function SettingRow({
   const saveDraft = () => {
     if (!draft) return;
     // Broken JSON or an unfinished form throws inside `run`, so the row shows why and nothing is sent.
-    void run(() => ({
-      key,
-      value: jsonText === undefined ? finishDraft(draft.value) : parseJson(jsonText),
-    }));
+    void run(() => {
+      const next = jsonText === undefined ? finishDraft(draft.value) : parseJson(jsonText);
+      const existing = new Set(modelRefs(schema, value));
+      for (const ref of modelRefs(schema, next)) {
+        if (!existing.has(ref) && unavailable?.(ref))
+          throw new Error(`${ref} is unavailable. Refresh models or choose another model.`);
+      }
+      return { key, value: next };
+    });
   };
 
   return (

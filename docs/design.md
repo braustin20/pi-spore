@@ -157,6 +157,10 @@ What exists now:
 - **Model and effort:** the button shows the confirmed selection, for example `Astra · High`. Only the name
   truncates. It opens **This chat** in a popover above the composer or a bottom sheet on a phone. The model row
   opens **All models** in place, with search, suggestions, folded providers and a Back button. Names and ids wrap.
+  Model lists here, in Settings and on the board show each trusted server’s count, freshness and Refresh action
+  below search. Checking disables Refresh. A failure shows the reason and Retry. Last-known rows are dimmed,
+  dated and disabled. A successful empty list says “0 models”. If the current model is missing, a notice names
+  it and explains that the selection hasn’t changed.
   Effort has a dotted slider with labeled stops. Tap, drag or use the arrow keys. The fill and thumb animate
   unless reduced motion is on. An unknown or unsupported value gets an explanation, not a guessed stop.
 - **Chat activity:** two or more routine calls fold into one unboxed row with an accent chevron and action count.
