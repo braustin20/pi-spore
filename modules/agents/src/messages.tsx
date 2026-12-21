@@ -18,6 +18,7 @@ import {
   useContext,
   useLayoutEffect,
   useRef,
+  useState,
 } from "react";
 import Markdown, { type Components, defaultUrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -306,17 +307,20 @@ function goalOnly() {
 
 const UserMessage = memo(function UserMessage({
   content,
+  text,
+  occurrence,
   remember,
-  queued = false,
+  queued,
 }: {
   content: unknown;
+  text: string;
+  occurrence: number;
   remember: ReturnType<typeof useDisclosures>;
-  queued?: boolean;
+  queued: boolean;
 }) {
-  const text = plainText(content);
   const card = !Array.isArray(content) || content.length === 1 ? cardHandoff(text) : undefined;
   if (queued && !card) return <p className="m-0">Queued (follow-up): {text}</p>;
-  const foldRef = (key: string) => remember([`card:${card?.id}:${key}`]);
+  const foldRef = (key: string) => remember([`card:${occurrence}:${key}:${text}`]);
   return (
     <div className="flex justify-end">
       <div
@@ -558,6 +562,47 @@ export function MessageList({
   const remember = useDisclosures();
   const rows = activityRows(messages, streaming, running, busy, pending);
 
+  // Pi queues only text. Number identical prompts in delivery order, so the next
+  // delivered copy takes the disclosure keys of the first matching follow-up.
+  const copies = new Map<string, number>();
+  const [queueEnds, setQueueEnds] = useState(() => new Map<string, number>());
+  const nextEnds = new Map<string, number>();
+  useLayoutEffect(() => {
+    if (
+      nextEnds.size !== queueEnds.size ||
+      [...nextEnds].some(([text, end]) => queueEnds.get(text) !== end)
+    ) {
+      setQueueEnds(nextEnds);
+    }
+  });
+  const userMessage = (content: unknown, rowKey?: string) => {
+    const text = plainText(content);
+    const occurrence = copies.get(text) ?? 0;
+    copies.set(text, occurrence + 1);
+    return (
+      <UserMessage
+        key={rowKey ?? `f-${occurrence}-${text}`}
+        content={content}
+        text={text}
+        occurrence={occurrence}
+        remember={remember}
+        queued={rowKey === undefined}
+      />
+    );
+  };
+
+  const followUps = (texts: string[]) => {
+    // A queue update can remove a copy before its message arrives. Keep the
+    // remaining copies at the tail rather than transferring the first one's state.
+    for (const text of texts) nextEnds.set(text, (nextEnds.get(text) ?? 0) + 1);
+    for (const [text, count] of nextEnds) {
+      const end = Math.max(queueEnds.get(text) ?? 0, (copies.get(text) ?? 0) + count);
+      copies.set(text, end - count);
+      nextEnds.set(text, end);
+    }
+    return texts.map((text) => userMessage(text));
+  };
+
   return (
     <ChatImages agentId={agentId}>
       <WorkspaceContext value={workspaceId}>
@@ -566,7 +611,7 @@ export function MessageList({
             const { message, key } = row;
             switch (message.role) {
               case "user":
-                return <UserMessage key={key} content={message.content} remember={remember} />;
+                return userMessage(message.content, key);
               case "assistant":
                 return (
                   <AssistantMessage
@@ -615,9 +660,7 @@ export function MessageList({
                 Queued (steer): {queued}
               </p>
             ))}
-            {queue.followUp.map((queued) => (
-              <UserMessage key={`f-${queued}`} content={queued} remember={remember} queued />
-            ))}
+            {followUps(queue.followUp)}
           </div>
         )}
       </WorkspaceContext>

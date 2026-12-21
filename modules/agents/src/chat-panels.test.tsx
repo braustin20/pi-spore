@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { type ApiClient, ApiContext, type WebHost } from "@pi-spore/module-api";
-import type { Agent, ChatMessage, Workspace } from "@pi-spore/shared";
+import { type Agent, type ChatMessage, emptyChat, type Workspace } from "@pi-spore/shared";
 import { TooltipProvider } from "@pi-spore/ui";
 import type { ComponentType } from "react";
 import { act } from "react";
@@ -222,6 +222,43 @@ describe("chat panels", () => {
     );
     expect(scroller.querySelectorAll("details")[2]?.open).toBe(true);
     expect(unavailable?.textContent).toContain("Private project context unavailable.");
+  });
+
+  it("keeps repeated handoffs of the same card independent through delivery and a fresh snapshot", async () => {
+    const text = `${header}Same notes.\n\nPrivate project context unavailable.`;
+    const message = (timestamp: number) => ({
+      role: "user",
+      timestamp,
+      content: [{ type: "text", text }],
+    });
+    const { scroller, emit } = await renderChat([message(1)]);
+    const pi = (event: unknown) => act(() => emit({ type: "pi", event }));
+    pi({ type: "queue_update", followUp: [text, text] });
+    const folds = scroller.querySelectorAll("details");
+    folds[1]?.querySelector("summary")?.click();
+    folds[2]?.querySelector("summary")?.click();
+    pi({ type: "queue_update", followUp: [text] });
+    expect(scroller.querySelectorAll("details")[2]?.open).toBe(false);
+    pi({ type: "message_end", message: message(2) });
+    act(() =>
+      emit({
+        type: "snapshot",
+        agent,
+        chat: {
+          ...emptyChat(),
+          messages: [message(1), message(2)],
+          queue: { steering: [], followUp: [text] },
+        },
+      }),
+    );
+    expect([...scroller.querySelectorAll("details")].map((fold) => fold.open)).toEqual([
+      false,
+      true,
+      true,
+      false,
+      false,
+      false,
+    ]);
   });
 
   it("keeps pasted Markdown, malformed evidence and attachments readable", async () => {
