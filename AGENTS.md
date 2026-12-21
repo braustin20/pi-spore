@@ -37,24 +37,22 @@ agents across Git projects, with first-class Unity support. Read these before ch
 ## Delegation (ADR 0120, ADR 0162)
 
 - The chat plans and checks. The workspace pipeline writes the feature code: one slice is one `start_pipeline` run,
-  its worker on `spore/auto`. After the covered yes, the chat may write failing tests first, edit docs, and make tiny
-  corrections within the confirmed plan.
+  its worker on `spore/auto`. The chat may write failing tests first, edit docs, and make tiny corrections.
 - `scout` and `researcher` remain read-only helpers; a `reviewer` is not a routine plan prerequisite and runs when
   explicitly requested. After drafting the full plan with `artifacts_write`, ask once on Home with one final bulleted
-  shared-understanding confirm. Yes covers only the named implementation and all its described runs, even small
-  jobs; No starts nothing. Reconfirm material scope, design, or pipeline changes. Planner and coordinator use the
-  same confirm for their explicitly named action. Pipeline reviews, tests, gates, required visual comparisons, and separate
-  GitHub, model, and Unity permissions remain in force. Ordinary card text is not a standing grant.
+  shared-understanding confirm. The plan's Yes covers implementation, runs, fixes, and cuts within its named scope,
+  even small jobs; No starts nothing. Reconfirm only material scope, design, or pipeline changes. Planner and
+  coordinator use the same confirm for their explicitly named action. Pipeline reviews, tests, gates, required visual
+  comparisons, and separate GitHub, model, and Unity permissions remain in force. Ordinary card text is not a grant.
 - One brief per run: one outcome, the files it may edit, one example of the pattern, the invariants, a short Out of
   scope part (trust boundary, defences and features not to add, code to match), the tests to add (few), one pass or
   fail command. One run per workspace at a time; wait for its end message.
 - After each run that passes, read the real diff and check it for conciseness: extra validation, duplicated types,
   code that skips an existing seam, changes outside the brief, tests of trivial behavior, and comments that restate
   the code or cite documents are cuts. The reviewers and the last fix check conciseness too, so read the end message
-  first and cut only what they left. Send the exact cuts with `cut_run` only within the covered confirmation. It
-  gives them to the run's worker, then the gates. A new run is only for work covered by that confirmation. If
-  `cut_run` refuses or the work is material, get fresh confirmation before another run. After three runs without
-  success, re-split the task or take it over only within that confirmation; otherwise get fresh confirmation first.
+  first and cut only what they left. Send the exact cuts with `cut_run`. It gives them to the run's worker, then the
+  gates. A new run is only for new work, or when `cut_run` refuses. After three runs, re-split the task or take it
+  over.
 
 ## Module rules
 

@@ -3,7 +3,6 @@
 - Status: Accepted; amends [0120](0120-orchestrator-chat-and-card-models.md) (the routine plan-review offer only)
 - Date: 2026-12-21
 - Requirements: R3, R6, R7, R11, R15
-- Changes: [0120](0120-orchestrator-chat-and-card-models.md) (the workspace plan-review offer and conditional branch)
 - Preserves: [0162](0162-orchestrator-starts-pipeline-runs.md) (plan consent covers described runs) and
   [0200](0200-questions-link-to-artifacts.md) (artifact links)
 
@@ -34,10 +33,7 @@ across those roles. Yes should authorize only the action explicitly named in it,
   before asking, attaches the plan, relevant existing briefs, and approved visuals for optional reading, and names
   slices, pipelines, routing, and checks. Settle unresolved design with required comparisons first; picking a design
   never starts work.
-- This is guidance only. Reuse the existing trusted prompt composition and Markdown/Read controls. Do not add a
-  supervision mechanism, runtime authorization, remote power, UI, schema, configuration, or validation change. Ordinary
-  card text is not a grant; a future explicitly approved supervision grant would cover only its named work without
-  re-asking.
+- This is prompt guidance using the existing Markdown/Read controls, not a new permission or supervision mechanism.
 
 ## Consequences
 

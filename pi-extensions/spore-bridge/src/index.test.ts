@@ -603,19 +603,19 @@ describe("spore-bridge", () => {
       "workspace",
       {},
       "start the described implementation and every run it names",
-      "start only the described implementation and its covered runs",
+      "The plan's Yes covers implementation, runs, fixes, cuts",
     ],
     [
       "planner",
       { PI_SPORE_CHAT_KIND: "planner" },
       "write the proposed cards only",
-      "Never start work",
+      "Proposed card adds and updates require a Yes",
     ],
     [
       "coordinator",
       { PI_SPORE_RUN_ROLE: "coordinator", PI_SPORE_RUN_ID: "U1" },
       "write the agreed spec artifact",
-      "it does not start lanes or expand authority",
+      "A spec Yes alone grants no lane authority",
     ],
   ])("gives the %s one final named-action confirmation", async (_role, env, action, boundary) => {
     for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
@@ -624,7 +624,8 @@ describe("spore-bridge", () => {
     const rules = options.sections[RULES_SECTION] ?? "";
     const oneLine = rules.replace(/\s+/g, " ");
 
-    expect(rules).toContain("\n  **Is this the shared understanding?**\n\n  **Outcome**\n\n  - ");
+    expect(oneLine).toContain("**Is this the shared understanding?**");
+    expect(oneLine).toContain("**Outcome** - ");
     for (const phrase of [
       "**Decisions**",
       "**Assumptions**",
@@ -633,19 +634,16 @@ describe("spore-bridge", () => {
       "last tool call of your turn, then stop",
       "self-contained Markdown",
       "Omit empty groups",
-      "A no authorizes no action",
       `**Yes: ${action}**`,
       boundary,
-      "does not grant separate GitHub, model, Unity",
     ]) {
       expect(oneLine).toContain(phrase);
     }
+    for (const label of ["Approve and start", "Approve with plan review", "Request changes"]) {
+      expect(oneLine).not.toContain(label);
+    }
     expect(oneLine).not.toContain("(Assumptions: ...)");
-    expect(oneLine).not.toContain("Approve and start");
-    expect(oneLine).not.toContain("Approve with plan review");
-    expect(oneLine).not.toContain("Request changes");
     expect(oneLine).not.toContain("reviewer pass");
-    expect(oneLine).not.toContain("conditional on a reviewer");
   });
 
   it("walks the workspace plan and the Yes, No, material-change, and design paths", async () => {
@@ -660,74 +658,17 @@ describe("spore-bridge", () => {
     expect(confirmAt).toBeGreaterThan(planAt);
     for (const phrase of [
       "Write the full plan with `artifacts_write` before the final confirmation",
-      "Attach the plan, each relevant existing brief, and approved visuals such as mockups or labelled comparisons",
+      "Attach the plan, each relevant existing brief, and approved visuals",
       "optional reading",
-      "named slices",
-      "pipeline choice",
-      "`spore/auto` worker routing",
-      "checks",
-      "start_pipeline",
-      "start only the described implementation and its covered runs",
-      "one yes covers every run of the plan",
-      "implementation and adversarial reviews, tests, and gates",
-      "A no authorizes no action",
-      "gather feedback, revise",
-      "Reconfirm material scope, design, or pipeline changes",
-      "fresh confirmation",
-      "Settle unresolved design with the required comparisons",
+      "self-contained Markdown",
+      "**Implementation and checks** - Named slices, pipeline choices, `spore/auto` routing, and checks",
+      "No starts nothing; gather feedback, revise",
+      "Reconfirm only material scope, design, or pipeline changes",
+      "Settle unresolved design with required comparisons",
       "picking a design never starts work",
     ]) {
       expect(oneLine).toContain(phrase);
     }
-  });
-
-  it("keeps unconfirmed writes and later actions behind explicit authorization", () => {
-    const workspace = RULES.replace(/\s+/g, " ");
-    const planner = PLANNER_RULES.replace(/\s+/g, " ");
-    const coordinator = COORDINATOR_RULES.replace(/\s+/g, " ");
-
-    for (const phrase of [
-      "Before the covered yes, make no feature edits",
-      "After the confirmed yes, the workspace pipeline writes",
-      "A run that fails or stops is a fix only within the confirmed plan",
-      "New work that a run reports is not automatically authorized",
-      "A new run is only for work covered by that confirmation",
-    ]) {
-      expect(workspace).toContain(phrase);
-    }
-    expect(workspace).not.toContain("New work that a run reports is yours to decide");
-    expect(workspace).not.toContain("A run that fails or stops is a fix: a new pipeline run");
-    expect(workspace).not.toContain("A new run is only for new work");
-    expect(workspace).not.toContain("or when `cut_run` refuses");
-
-    expect(planner).toContain("unless the user answers Yes to the final confirmation");
-    expect(planner).toContain(
-      "After a Yes to the final confirmation, when a fact needs a command, a test run, or a spike, add a card for it",
-    );
-    expect(planner).not.toContain("After the final confirmation");
-    expect(planner).toContain("A no authorizes no action: gather feedback, revise");
-    expect(planner).not.toContain(
-      "- When a fact needs a command, a test run, or a spike, add a card for it.",
-    );
-
-    for (const phrase of [
-      "The spec confirmation does not authorize later lane work",
-      "When separately authorized, split the work into lanes",
-      "When separately authorized, write each lane's brief",
-      "When separately authorized, send leftover cuts with cut_lane and call merge_lane",
-      "When revise_lane is separately authorized, use it with a new brief",
-      "When cut_lane is separately authorized, send back tests",
-      "If open_run_pr is separately authorized",
-      "When the run PR is separately authorized",
-    ]) {
-      expect(coordinator).toContain(phrase);
-    }
-    expect(coordinator).not.toContain("- Split the work into lanes.");
-    expect(coordinator).not.toContain("- Write each lane's brief as an artifact:");
-    expect(coordinator).not.toContain("Then call merge_lane");
-    expect(coordinator).not.toContain(". Use revise_lane with a new brief");
-    expect(coordinator).not.toContain(". Send back tests of trivial behavior");
-    expect(coordinator).not.toContain("When every lane is merged or declined, call open_run_pr");
   });
 
   it.each([
