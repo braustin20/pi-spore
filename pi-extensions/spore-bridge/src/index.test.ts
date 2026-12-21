@@ -715,12 +715,16 @@ describe("spore-bridge", () => {
     await fakePi().handlers.get("before_agent_start")?.({ systemPromptOptions: options }, {});
     expect(options.sections[RULES_SECTION]).toBe(assembledRules(PLANNER_RULES));
     expect(PLANNER_RULES).toContain("You are the planner chat of one project");
-    expect(PLANNER_RULES).toContain("Cards are your only output");
+    expect(PLANNER_RULES).toContain("write it down as kanban cards");
     expect(PLANNER_RULES).toContain("kanban_list_cards");
     expect(PLANNER_RULES).toContain("kanban_read_card");
     expect(PLANNER_RULES).toContain("blockedBy");
     expect(PLANNER_RULES).toContain("exceptionally large investigation");
     expect(PLANNER_RULES).toContain("project_status");
+    expect(PLANNER_RULES).toContain("memory_list");
+    expect(PLANNER_RULES).toContain("requestId");
+    expect(PLANNER_RULES).toContain("500 UTF-16 units");
+    expect(PLANNER_RULES).toContain("No automatic ingestion");
     expect(PLANNER_RULES).toContain("last-known");
     expect(PLANNER_RULES).toContain("Done");
     expect(PLANNER_RULES).not.toContain("before you read deeply");
@@ -791,6 +795,145 @@ describe("spore-bridge", () => {
     vi.stubEnv("PI_SPORE_CHAT_KIND", "stage");
     vi.stubEnv("PI_SPORE_STAGE_ROLE", "worker");
     expect(fakePi().tools.has("project_status")).toBe(false);
+  });
+
+  describe("planner memory tools", () => {
+    const projectId = "P".repeat(26);
+    const noteId = "N".repeat(26);
+    const runId = "R".repeat(26);
+    const turnId = "T".repeat(26);
+    const approvalId = "A".repeat(26);
+    const version = "a".repeat(64);
+    const names = ["memory_list", "memory_read", "memory_save", "memory_correct", "memory_forget"];
+    const owner = { scope: "project", projectId };
+    const summary = {
+      id: noteId,
+      owner,
+      revision: 1,
+      title: "Cache",
+      status: "reported",
+      updatedAt: 1,
+    };
+    const note = {
+      ...summary,
+      format: 1,
+      createdAt: 1,
+      source: { kind: "Worker report", reference: `Run ${runId}, turn ${turnId}` },
+      conditions: "v2 only",
+      body: "Clear the cache on upgrade.",
+      version,
+    };
+    const receipt = { id: noteId, owner, revision: 1, version };
+
+    beforeEach(() => {
+      vi.stubEnv("PI_SPORE_CHAT_KIND", "planner");
+    });
+
+    it("registers memory tools only for planner chats and not helpers", () => {
+      const pi = fakePi();
+      for (const name of names) expect(pi.tools.has(name)).toBe(true);
+
+      for (const kind of ["worker", "side"]) {
+        vi.stubEnv("PI_SPORE_CHAT_KIND", kind);
+        for (const name of names) expect(fakePi().tools.has(name)).toBe(false);
+      }
+      vi.stubEnv("PI_SPORE_CHAT_KIND", "stage");
+      vi.stubEnv("PI_SPORE_STAGE_ROLE", "worker");
+      for (const name of names) expect(fakePi().tools.has(name)).toBe(false);
+
+      vi.stubEnv("PI_SPORE_CHAT_KIND", "planner");
+      vi.stubEnv("PI_SUBAGENT_CHILD", "1");
+      for (const name of names) expect(fakePi().tools.has(name)).toBe(false);
+    });
+
+    it("lists and reads notes with provenance and reads a targeted worker report", async () => {
+      reply("GET /api/bridge/memory", { body: { notes: [summary], errors: [] } });
+      reply(`GET /api/bridge/memory/project/${noteId}`, { body: note });
+      reply(`GET /api/bridge/memory/reports/${runId}`, {
+        body: { runId, turnId, summary: "The worker completed the check." },
+      });
+      const pi = fakePi();
+
+      const listed = await pi.tool("memory_list").execute("toolu_memory_list", {});
+      expect(listed.content[0]?.text).toContain(`project  ${noteId}  reported  Cache`);
+
+      const read = await pi
+        .tool("memory_read")
+        .execute("toolu_memory_read", { scope: "project", id: noteId });
+      expect(seen[1]).toMatchObject({
+        method: "GET",
+        path: `/api/bridge/memory/project/${noteId}`,
+        receipt: undefined,
+      });
+      expect(read.content[0]?.text).toContain(`project  ${noteId}  reported`);
+      expect(read.content[0]?.text).toContain(`Run ${runId}, turn ${turnId}`);
+      expect(read.content[0]?.text).toContain(note.body);
+
+      const report = await pi.tool("memory_read").execute("toolu_memory_report", { runId, turnId });
+      expect(seen[2]).toMatchObject({
+        method: "GET",
+        path: `/api/bridge/memory/reports/${runId}?turnId=${turnId}`,
+        receipt: undefined,
+      });
+      expect(report.content[0]?.text).toContain("The worker completed the check.");
+
+      await expect(
+        pi.tool("memory_read").execute("toolu_memory_bad", { scope: "project", id: noteId, runId }),
+      ).rejects.toThrow("either");
+      expect(seen).toHaveLength(3);
+    });
+
+    it("sends a memory write with its receipt and displays the report source", async () => {
+      reply("POST /api/bridge/memory", {
+        body: { action: "save", receipt, status: "reported", source: "report" },
+      });
+      const source = { kind: "report", runId, turnId };
+      const result = await fakePi().tool("memory_save").execute("toolu_memory_save", {
+        scope: "project",
+        title: "Cache",
+        body: "Clear the cache on upgrade.",
+        conditions: "v2 only",
+        source,
+      });
+
+      expect(seen[0]).toEqual({
+        method: "POST",
+        path: "/api/bridge/memory",
+        auth: "Bearer agent-token",
+        receipt: "toolu_memory_save",
+        body: {
+          action: "save",
+          scope: "project",
+          title: "Cache",
+          body: "Clear the cache on upgrade.",
+          conditions: "v2 only",
+          source,
+        },
+      });
+      expect(result.terminate).toBeUndefined();
+      expect(result.content[0]?.text).toContain(`project  ${noteId}  reported`);
+      expect(result.content[0]?.text).toContain(`run ${runId}`);
+      expect(result.content[0]?.text).toContain(`turn ${turnId}`);
+    });
+
+    it("files a Home proposal, says it is not saved, and stops the turn", async () => {
+      reply("POST /api/bridge/memory", {
+        body: { action: "save", scope: "project", approvalId },
+      });
+      const result = await fakePi().tool("memory_save").execute("toolu_memory_home", {
+        scope: "project",
+        title: "Cache",
+        body: "Clear the cache on upgrade.",
+        conditions: "v2 only",
+      });
+
+      expect(seen[0]).toMatchObject({ receipt: "toolu_memory_home" });
+      expect(result.terminate).toBe(true);
+      expect(result.content[0]?.text).toContain("approval required");
+      expect(result.content[0]?.text).toContain("not saved");
+      expect(result.content[0]?.text).toContain("Stop now");
+      expect(result.content[0]?.text).toContain(approvalId);
+    });
   });
 
   it.each([

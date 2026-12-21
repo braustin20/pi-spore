@@ -114,12 +114,14 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     on the main checkout, name "Plan"), found or made by `POST /api/workspaces/planner { projectId }`. Its chats are
     worker-kind chats with role `planner`: they start on `subagents.agentOverrides.planner`, else
     `agentOverrides.orchestrator` (ADR 0175), launch with
-    `PLANNER_CHAT_TOOLS` (the side chat tools plus `project_status`, `kanban_list_cards`, `kanban_read_card`,
-    `kanban_add_card`, `kanban_update_card`, `web_search`, `fetch_content`, `get_search_content`, `start_helper`
+    `PLANNER_CHAT_TOOLS` (the side chat tools plus `project_status`, `memory_list`, `memory_read`, `memory_save`,
+    `memory_correct`, `memory_forget`, `kanban_list_cards`, `kanban_read_card`, `kanban_add_card`,
+    `kanban_update_card`, `web_search`, `fetch_content`, `get_search_content`, `start_helper`
     (ADR 0194), `ask_hermes` and `cancel_hermes_ask` (ADR 0202, section 11h), `propose_provider` (ADR 0205); no
     `subagent`; `--exclude-tools 'mcp__*'`), a read-only token, and `PI_SPORE_CHAT_KIND=planner`. A launch hook that
     gives one tools fails the launch. Side chats in it answer 409 `planner_no_side_chats`. The bridge lets a planner
-    token add and edit cards, and move them only between `backlog` and `ready`. Rename, park, resume, and archive of
+    token add and edit cards, move them only between `backlog` and `ready`, and make scoped memory changes only
+    through the consent rules below. Rename, park, resume, and archive of
     the planner workspace answer 409 `planner_workspace`; it does not block removing the project. Kanban pickers leave
     it out.
     Each conversation has its own chat id and session. New chat starts empty, without a fork or a transcript
@@ -233,6 +235,13 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
   - `project_status` `{}`, only in the planner chat: reads `GET /api/bridge/project-status` and returns compact JSON
     with the same bounded local facts as the workbench status route. The bridge derives the project from the
     authenticated planner workspace, refuses every other caller, accepts no project or path, and never refreshes PRs.
+  - `memory_list` `{}`, `memory_read` `{ scope, id }` or `{ runId, turnId? }`, and `memory_save`,
+    `memory_correct`, `memory_forget`, only in the planner chat: these expose the planner memory routes in section 14.
+    Note reads and write results return compact scope, ID, status and source information; writes send the tool call ID
+    as the idempotency key.
+    A Home proposal says approval is required and is not saved by that call, and ends the turn; an identical replay
+    can refer to an already decided approval. Failures are returned to the model; retries must keep the same key and
+    never bypass consent.
   - `open_pr` `{ title, body }`, only in the orchestrator chat (not side, stage, coordinator, or lane agents; ADR
     0163): files a `workspace-pr` approval through `POST /api/bridge/workspace/pr` and ends the turn with
     `terminate: true`. The tool call id is the receipt (R16.3). The rules say to call it when card work passes check
@@ -3278,7 +3287,8 @@ The server and agent stderr are not written to files.
 
 The `memory` module owns the Markdown files above ([ADR 0220](decisions/0220-portable-project-memory.md)).
 There is no notes table. Only the workbench can use the project-specific routes. Even for global preferences
-the project in the route must be registered. The bridge exposes a separate planner-only API below.
+the project in the route must be registered. The bridge exposes a separate planner-only API below, used by the
+planner's memory Pi tools.
 
 The module registers its editor with `WorkspaceViewKey.setMemory`. `#/project-agents/<project>/memory` skips
 planner resolution and never mounts Chat. The project switcher stays in Memory. The view is keyed by project;
@@ -3327,7 +3337,8 @@ These records outlive chat cleanup and HTTP receipts. Back up SQLite as well as 
 protection.
 
 **Planner bridge.** `/api/bridge/memory` requires the active planner chat of its own planner workspace. The
-agent token identifies both. No project, path, actor or status input. These are server routes, not Pi tools yet.
+agent token identifies both. No project, path, actor or status input. The planner-only Pi tools in section 2 expose
+these routes; other chats and helpers do not register them.
 
 - `GET` returns `MemoryList`; `GET /:scope/:id` returns `MemoryNote`, including original evidence and the
   latest correction reference when present. The Memory tab displays both.
