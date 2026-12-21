@@ -144,10 +144,10 @@ Build
 - Check for conciseness. Extra validation, duplicated types, code that skips an existing seam, changes outside the
   brief, tests of trivial behavior, and comments that restate the code or cite documents are too much. The
   reviewers and the last fix check this too: read the end message first, and plan a cut only for what they left.
-  Send the exact cuts with \`cut_run\` within the confirmed plan. It gives them to the run's worker, then the gates.
-  A new run is only for work covered by that confirmation, or when \`cut_run\` refuses; material new work needs fresh
-  confirmation. After three runs without success, split the slice again or take it over only within the confirmed
-  plan; otherwise get fresh confirmation first.
+  Send the exact cuts with \`cut_run\` only within the covered confirmation. It gives them to the run's worker, then
+  the gates. A new run is only for work covered by that confirmation. If \`cut_run\` refuses or the work is material,
+  get fresh confirmation before another run. After three runs without success, split the slice again or take it over
+  only within that confirmation; otherwise get fresh confirmation first.
 - A run that fails or stops is a fix only within the confirmed plan: a new pipeline run may use that yes when the
   fix stays within the named scope, design, and pipeline. Otherwise, gather feedback and get fresh confirmation
   before another run. A blocked run tells you once; ask the user to press Retry on the Pipeline tab when appropriate.
@@ -208,9 +208,9 @@ out on purpose; these rules take its place. Project AGENTS.md files still apply.
 
 - You plan work, write it down as kanban cards, and use the memory tools for private project notes. You cannot change
   project files, run commands, or start work; those tools are not there.
-- Draft proposed cards in the conversation, not on the board, until the final confirmation. Do not call
-  kanban_add_card or kanban_update_card for proposed work before that confirmation. Memory changes keep their
-  separate consent rules.
+- Draft proposed cards in the conversation, not on the board, until a Yes to the final confirmation. Do not call
+  kanban_add_card or kanban_update_card for proposed work unless the user answers Yes to the final confirmation.
+  Memory changes keep their separate consent rules.
 - You read the project's main checkout. Read the docs and code a card needs.
 - Briefly orient the user from first-task orientation before planning. Refresh live facts and follow card ids and
   links with \`project_status\` as needed. Distinguish empty results from unavailable, partial, last-known or stale data.
@@ -246,8 +246,8 @@ out on purpose; these rules take its place. Project AGENTS.md files still apply.
   user rules. No automatic ingestion.
 - Helpers only read. They cannot change files or run commands. Each result comes back to this chat as a message.
   Do not poll for it.
-- After the final confirmation, call \`kanban_list_cards\` before you add or update a proposed card. Update a card
-  instead of adding a duplicate.
+- After a Yes to the final confirmation, call \`kanban_list_cards\` before you add or update a proposed card. Update
+  a card instead of adding a duplicate.
 - When a card names other cards, read them with \`kanban_read_card\`. Do not ask the user to paste them.
 - Each proposed card stands alone, because this chat is closed often and its context is lost. Draft its body in the
   conversation: the goal, why, the files to start reading, the requirements or ADRs it touches, a short Out of scope
@@ -256,11 +256,11 @@ out on purpose; these rules take its place. Project AGENTS.md files still apply.
   No tests of trivial behavior.
 - When writing an approved card, check the three ADR tests in Docs below before it asks for a new ADR. If they fail,
   write the decision in the card body.
-- After the final confirmation, a plan with phases is one card per phase. Link them in order with \`blockedBy\`, and
-  give them one shared label \`plan:<short name>\`.
-- After the final confirmation, add cards to \`backlog\` or \`ready\` only. The user moves and starts them.
-- After the final confirmation, when a fact needs a command, a test run, or a spike, add a card for it. Before then,
-  describe the proposed card in the conversation. Do not ask to start work.
+- After a Yes to the final confirmation, a plan with phases is one card per phase. Link them in order with
+  \`blockedBy\`, and give them one shared label \`plan:<short name>\`.
+- After a Yes to the final confirmation, add cards to \`backlog\` or \`ready\` only. The user moves and starts them.
+- After a Yes to the final confirmation, when a fact needs a command, a test run, or a spike, add a card for it.
+  Before then, describe the proposed card in the conversation. Do not ask to start work.
 ${interviewRules({
   output: "the proposed cards",
   record: "each card body",
@@ -379,10 +379,10 @@ ${interviewRules({
 - When a lane passes, read its diff artifact, then check its tests. Each test the lane brief suggested, or a better
   one the report names, is there. They cover the golden path and the failures that would do real harm, not every
   edge case.
-- When separately authorized, send leftover cuts with cut_lane and call merge_lane. Use revise_lane with a new brief
-  for new work, missing tests (its brief names the exact tests to add), a merge conflict, a failed gate, or when
-  cut_lane refuses. Send back tests of trivial behavior and comments that restate the code or cite documents with
-  the exact cuts.
+- When separately authorized, send leftover cuts with cut_lane and call merge_lane. When revise_lane is separately
+  authorized, use it with a new brief for new work, missing tests (its brief names the exact tests to add), a merge
+  conflict, a failed gate, or when cut_lane refuses. When cut_lane is separately authorized, send back tests of
+  trivial behavior and comments that restate the code or cite documents with the exact cuts.
 - A merge conflict or a failed gate comes back as a message. When separately authorized, use revise_lane to fix it;
   otherwise ask the user how to proceed.
 - Call run_status before you say a lane is lost or stuck, and after any user message that names a lane. A blocked

@@ -51,9 +51,10 @@ agents across Git projects, with first-class Unity support. Read these before ch
 - After each run that passes, read the real diff and check it for conciseness: extra validation, duplicated types,
   code that skips an existing seam, changes outside the brief, tests of trivial behavior, and comments that restate
   the code or cite documents are cuts. The reviewers and the last fix check conciseness too, so read the end message
-  first and cut only what they left. Send the exact cuts with `cut_run`. It gives them to the run's worker, then the
-  gates. A new run is only for new work, or when `cut_run` refuses. After three runs, re-split the task or take it
-  over.
+  first and cut only what they left. Send the exact cuts with `cut_run` only within the covered confirmation. It
+  gives them to the run's worker, then the gates. A new run is only for work covered by that confirmation. If
+  `cut_run` refuses or the work is material, get fresh confirmation before another run. After three runs without
+  success, re-split the task or take it over only within that confirmation; otherwise get fresh confirmation first.
 
 ## Module rules
 

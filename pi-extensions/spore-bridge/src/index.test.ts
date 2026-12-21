@@ -641,6 +641,7 @@ describe("spore-bridge", () => {
       expect(oneLine).toContain(phrase);
     }
     expect(oneLine).not.toContain("(Assumptions: ...)");
+    expect(oneLine).not.toContain("Approve and start");
     expect(oneLine).not.toContain("Approve with plan review");
     expect(oneLine).not.toContain("Request changes");
     expect(oneLine).not.toContain("reviewer pass");
@@ -690,18 +691,21 @@ describe("spore-bridge", () => {
       "After the confirmed yes, the workspace pipeline writes",
       "A run that fails or stops is a fix only within the confirmed plan",
       "New work that a run reports is not automatically authorized",
+      "A new run is only for work covered by that confirmation",
     ]) {
       expect(workspace).toContain(phrase);
     }
     expect(workspace).not.toContain("New work that a run reports is yours to decide");
     expect(workspace).not.toContain("A run that fails or stops is a fix: a new pipeline run");
+    expect(workspace).not.toContain("A new run is only for new work");
+    expect(workspace).not.toContain("or when `cut_run` refuses");
 
+    expect(planner).toContain("unless the user answers Yes to the final confirmation");
     expect(planner).toContain(
-      "Do not call kanban_add_card or kanban_update_card for proposed work before that confirmation",
+      "After a Yes to the final confirmation, when a fact needs a command, a test run, or a spike, add a card for it",
     );
-    expect(planner).toContain(
-      "After the final confirmation, when a fact needs a command, a test run, or a spike, add a card for it",
-    );
+    expect(planner).not.toContain("After the final confirmation");
+    expect(planner).toContain("A no authorizes no action: gather feedback, revise");
     expect(planner).not.toContain(
       "- When a fact needs a command, a test run, or a spike, add a card for it.",
     );
@@ -711,6 +715,8 @@ describe("spore-bridge", () => {
       "When separately authorized, split the work into lanes",
       "When separately authorized, write each lane's brief",
       "When separately authorized, send leftover cuts with cut_lane and call merge_lane",
+      "When revise_lane is separately authorized, use it with a new brief",
+      "When cut_lane is separately authorized, send back tests",
       "If open_run_pr is separately authorized",
       "When the run PR is separately authorized",
     ]) {
@@ -719,6 +725,8 @@ describe("spore-bridge", () => {
     expect(coordinator).not.toContain("- Split the work into lanes.");
     expect(coordinator).not.toContain("- Write each lane's brief as an artifact:");
     expect(coordinator).not.toContain("Then call merge_lane");
+    expect(coordinator).not.toContain(". Use revise_lane with a new brief");
+    expect(coordinator).not.toContain(". Send back tests of trivial behavior");
     expect(coordinator).not.toContain("When every lane is merged or declined, call open_run_pr");
   });
 

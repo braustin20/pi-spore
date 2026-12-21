@@ -349,8 +349,10 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     first. The rules also say to call them in the next step after the write's result, in the same turn, and never
     to end a turn to wait for the user without `request_human_input`.
   - `cut_run` `{ run, cuts }`, in the same chats as `start_pipeline`, sends leftover cuts of a passed run to that
-    run's worker, then the gates (section 15). The rules say to send leftover cuts with it, and to start a new run
-    only for new work or when it refuses.
+    run's worker, then the gates (section 15). The rules say to send leftover cuts with it only within the covered
+    confirmation, and to start a new run only for work covered by that confirmation. If cut_run refuses or the work
+    is material, get fresh confirmation before another run; a re-split or takeover after three unsuccessful runs
+    needs the same confirmation.
   - Stage questions (ADR 0179). A stage agent outside a lane gets `ask_orchestrator` `{ question }` in place of
     `request_human_input`. It posts `POST /api/bridge/stage-questions` with the tool call id as receipt and ends the
     turn with `terminate: true`. The orchestrator chat (the chats that get `start_pipeline`) gets `answer_stage`
