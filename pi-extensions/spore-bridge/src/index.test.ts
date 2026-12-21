@@ -17,6 +17,7 @@ import {
   LANE_RULES,
   PLANNER_RULES,
   PRIVACY_RULES,
+  PROJECT_AGENT_ANSWER_RULES,
   PROJECT_AGENT_ASK_RULES,
   RULES,
   RULES_SECTION,
@@ -755,7 +756,9 @@ describe("spore-bridge", () => {
     vi.stubEnv("PI_SPORE_CHAT_KIND", "planner");
     const options = { contextFiles: [], sections: {} as Record<string, string> };
     await fakePi().handlers.get("before_agent_start")?.({ systemPromptOptions: options }, {});
-    expect(options.sections[RULES_SECTION]).toBe(assembledRules(PLANNER_RULES));
+    expect(options.sections[RULES_SECTION]).toBe(
+      assembledRules(`${PLANNER_RULES}\n\n${PROJECT_AGENT_ANSWER_RULES}`),
+    );
     expect(PLANNER_RULES).toContain("You are the planner chat of one project");
     expect(PLANNER_RULES).toContain("write it down as kanban cards");
     expect(PLANNER_RULES).toContain("kanban_list_cards");
@@ -1231,6 +1234,15 @@ describe("project agent tools", () => {
     "PI_SUBAGENT_EXTENSION_BINDINGS",
   ] as const;
 
+  const rulesFor = async (env: Record<string, string>) => {
+    for (const key of envKeys) vi.stubEnv(key, undefined);
+    for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
+    const pi = fakePi();
+    const options = { contextFiles: [], sections: {} as Record<string, string> };
+    await pi.handlers.get("before_agent_start")?.({ systemPromptOptions: options }, {});
+    return options.sections[RULES_SECTION] ?? "";
+  };
+
   it("exposes ask only to an ordinary orchestrator and answer only to a planner", () => {
     const cases = [
       { env: {}, ask: true, answer: false, human: true },
@@ -1292,15 +1304,6 @@ describe("project agent tools", () => {
   });
 
   it("adds ask rules only to an ordinary orchestrator, not a worker-kind lane or helper", async () => {
-    const rulesFor = async (env: Record<string, string>) => {
-      for (const key of envKeys) vi.stubEnv(key, undefined);
-      for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
-      const pi = fakePi();
-      const options = { contextFiles: [], sections: {} as Record<string, string> };
-      await pi.handlers.get("before_agent_start")?.({ systemPromptOptions: options }, {});
-      return options.sections[RULES_SECTION] ?? "";
-    };
-
     expect(await rulesFor({})).toContain("Project Agent questions");
     for (const env of [
       {
@@ -1314,6 +1317,20 @@ describe("project agent tools", () => {
       const rules = await rulesFor(env);
       expect(rules).not.toContain("Project Agent questions");
       expect(rules).not.toContain("ask_project_agent");
+    }
+  });
+
+  it("adds answer rules only to an ordinary planner, not a planner helper", async () => {
+    const ordinary = await rulesFor({ PI_SPORE_CHAT_KIND: "planner" });
+    expect(ordinary).toContain("Project Agent questions");
+    expect(ordinary).toContain("answer_project_question");
+    for (const env of [
+      { PI_SPORE_CHAT_KIND: "planner", PI_SUBAGENT_CHILD: "1" },
+      { PI_SPORE_CHAT_KIND: "planner", PI_SUBAGENT_EXTENSION_BINDINGS: "e30=" },
+    ]) {
+      const rules = await rulesFor(env);
+      expect(rules).not.toContain("Project Agent questions");
+      expect(rules).not.toContain("answer_project_question");
     }
   });
 
