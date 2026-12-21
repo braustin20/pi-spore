@@ -66,7 +66,6 @@ export interface WorkspaceDestination extends WorkspaceTarget {
   chatId?: string | undefined;
 }
 
-/** Build a link to an existing workspace tab without adding a route or a new surface. */
 export function workspaceDestinationHref(destination: WorkspaceDestination): string {
   const workspace = encodeURIComponent(destination.workspaceId);
   const path = destination.chatId
@@ -81,7 +80,6 @@ export function workspaceDestinationHref(destination: WorkspaceDestination): str
   return `#${path}?${query.toString()}`;
 }
 
-/** Read the destination query without trusting its values. Unknown query keys are left alone. */
 export function readWorkspaceTarget(hash: string): {
   tab?: string | undefined;
   target?: WorkspaceTarget | undefined;
@@ -95,27 +93,15 @@ export function readWorkspaceTarget(hash: string): {
   if (query.has("run")) target.runId = query.get("run") ?? "";
   if (query.has("turn")) target.turnId = query.get("turn") ?? "";
   if (query.has("gate")) target.gate = query.get("gate") ?? "";
-  const positiveInteger = (key: string): number | undefined => {
-    if (!query.has(key)) return undefined;
-    const raw = query.get(key) ?? "";
-    if (!/^[1-9][0-9]*$/.test(raw)) {
-      invalid = true;
-      return undefined;
-    }
+  for (const key of ["finding", "round"] as const) {
+    const raw = query.get(key);
+    if (raw === null) continue;
     const value = Number(raw);
-    if (!Number.isSafeInteger(value)) {
+    if (!/^[1-9][0-9]*$/.test(raw) || !Number.isSafeInteger(value)) {
       invalid = true;
-      return undefined;
+      continue;
     }
-    return value;
-  };
-  if (query.has("finding")) {
-    const finding = positiveInteger("finding");
-    if (finding !== undefined) target.finding = finding;
-  }
-  if (query.has("round")) {
-    const round = positiveInteger("round");
-    if (round !== undefined) target.round = round;
+    target[key] = value;
   }
   if (invalid) target.invalid = true;
   if (Object.keys(target).length === 0) return { tab };

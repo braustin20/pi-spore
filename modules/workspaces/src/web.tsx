@@ -41,7 +41,6 @@ import {
   TabsTrigger,
   Tooltip,
   useConfirm,
-  usePane,
   usePhone,
   useStoredFlag,
   useStoredWidth,
@@ -1067,7 +1066,6 @@ function WorkspacesView({
   );
   const [tab, setTab] = useState("details");
   const phone = usePhone();
-  const pane = usePane();
   const hash = useLocationHash();
   const routeTarget = readWorkspaceTarget(hash);
 
@@ -1106,7 +1104,7 @@ function WorkspacesView({
   }, [phone, details, routeTarget.tab, setRightOpen]);
   const shown = phone
     ? phonePane({
-        pane,
+        pane: routeTarget.tab,
         tabIds: paneTabs.map((candidate) => candidate.id),
         hasWorkspace: workspace !== undefined,
       })
