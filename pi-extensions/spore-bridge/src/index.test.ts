@@ -804,7 +804,15 @@ describe("spore-bridge", () => {
     const turnId = "T".repeat(26);
     const approvalId = "A".repeat(26);
     const version = "a".repeat(64);
-    const names = ["memory_list", "memory_read", "memory_save", "memory_correct", "memory_forget"];
+    const names = [
+      "knowledge_search",
+      "knowledge_read",
+      "memory_list",
+      "memory_read",
+      "memory_save",
+      "memory_correct",
+      "memory_forget",
+    ];
     const owner = { scope: "project", projectId };
     const summary = {
       id: noteId,
@@ -849,6 +857,110 @@ describe("spore-bridge", () => {
       vi.stubEnv("PI_SPORE_CHAT_KIND", "planner");
       vi.stubEnv("PI_SUBAGENT_CHILD", "1");
       for (const name of names) expect(fakePi().tools.has(name)).toBe(false);
+    });
+
+    it("adds orientation only to first-task requests, then searches and inspects on demand", async () => {
+      const path = "docs/items.md";
+      const doc = {
+        kind: "document",
+        path,
+        line: 1,
+        offset: 0,
+        clipped: false,
+        text: "IDs survive renames.",
+      };
+      reply("GET /api/bridge/memory/orientation", {
+        body: {
+          projectId,
+          name: "Inventory",
+          docs: "docs/index.md",
+          openDecisions: 1,
+          cards: [],
+          workspaces: [],
+          cachedPullRequests: 0,
+          omitted: { cards: 0, workspaces: 0 },
+          partial: false,
+        },
+      });
+      reply("POST /api/bridge/memory/search", {
+        body: {
+          docs: "complete",
+          project: "complete",
+          global: "complete",
+          omitted: false,
+          matches: [doc],
+          baseline: [],
+        },
+      });
+      reply("POST /api/bridge/memory/document", { body: doc });
+      const query = "Why use stable item IDs?";
+      const text = `${query}\n\nMemory request: {"requestId":"grant"}`;
+      const user = { role: "user", content: [{ type: "text", text }], timestamp: 1 };
+      const messages = [user];
+      const pi = fakePi();
+      const branch: unknown[] = [];
+      const ctx = { sessionManager: { getBranch: () => branch } };
+      await pi.handlers.get("message_start")?.({ message: user }, ctx);
+      branch.push({ type: "message", message: user });
+      const context = pi.handlers.get("context");
+      const first = await context?.({ messages }, ctx);
+      const data = {
+        role: "custom",
+        content: expect.stringMatching(/Untrusted.*\n.*Inventory.*IDs survive renames/),
+      };
+      expect(first).toMatchObject({ messages: [data, user] });
+      expect(messages).toEqual([{ role: "user", content: [{ type: "text", text }], timestamp: 1 }]);
+      const tool = { role: "toolResult" };
+      expect(await context?.({ messages: [...messages, tool] }, ctx)).toMatchObject({
+        messages: [data, user, tool],
+      });
+      const next = { role: "user", content: "More" };
+      for (const chat of [pi, fakePi()]) {
+        await chat.handlers.get("message_start")?.({ message: next }, ctx);
+        expect(await chat.handlers.get("context")?.({ messages: [next] }, ctx)).toBeUndefined();
+      }
+      expect(seen).toHaveLength(2);
+      expect(seen).toContainEqual(
+        expect.objectContaining({
+          path: "/api/bridge/memory/search",
+          body: { query, baseline: true },
+          receipt: undefined,
+        }),
+      );
+      await pi.tool("knowledge_search").execute("search", { query: "renames" });
+      const original = await pi.tool("knowledge_read").execute("read", { path });
+      expect(seen.slice(2).map((entry) => entry.body)).toEqual([{ query: "renames" }, { path }]);
+      expect(original.content[0]?.text).toContain(doc.text);
+    });
+
+    it("marks truncated or failed orientation without exposing errors or retrying", async () => {
+      reply("POST /api/bridge/memory/search", {
+        status: 500,
+        body: { error: { code: "failed", message: "sensitive" } },
+      });
+      const pi = fakePi();
+      const user = { role: "user", content: "x".repeat(4100) };
+      const ctx = { sessionManager: { getBranch: () => [] } };
+      await pi.handlers.get("message_start")?.({ message: user }, ctx);
+      const context = () => pi.handlers.get("context")?.({ messages: [user] }, ctx);
+      const first = await context();
+      expect(first).toMatchObject({
+        messages: [
+          {
+            content: expect.stringMatching(
+              /incomplete.*\n.*"knowledge":"unavailable".*"queryTruncated":true/,
+            ),
+          },
+          user,
+        ],
+      });
+      expect(JSON.stringify(first)).not.toContain("sensitive");
+      expect(await context()).toEqual(first);
+      await pi.handlers.get("agent_settled")?.({}, ctx);
+      expect(await context()).toBeUndefined();
+      expect(seen.filter((entry) => entry.method === "POST").map((entry) => entry.body)).toEqual([
+        { query: "x".repeat(4096), baseline: true },
+      ]);
     });
 
     it("lists and reads notes with provenance and reads a targeted worker report", async () => {

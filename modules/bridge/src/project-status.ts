@@ -8,7 +8,9 @@ import {
   type Card,
   type CardBlocker,
   type LatestPipeline,
+  ORIENTATION_LIMIT,
   PREREQUISITE_LIMIT,
+  type ProjectOrientation,
   type ProjectStatus,
   STATUS_LABEL_LENGTH,
   STATUS_LIMIT,
@@ -36,6 +38,42 @@ function docsIndex(root: string): ProjectStatus["docs"] {
   } catch {
     return "unavailable";
   }
+}
+
+export function orientation(status: ProjectStatus, name: string): ProjectOrientation {
+  const cards = status.cards.slice(0, ORIENTATION_LIMIT).map(({ id, title, column, blocked }) => ({
+    id,
+    title,
+    column,
+    blocked,
+  }));
+  const workspaces = status.workspaces
+    .slice(0, ORIENTATION_LIMIT)
+    .map(({ id, name, state, pipeline, prNumber }) => ({
+      id,
+      name,
+      state,
+      ...(pipeline && { pipeline: pipeline.state }),
+      ...(prNumber !== undefined && { prNumber }),
+    }));
+  const omitted = {
+    cards: status.cards.length + status.omitted.cards - cards.length,
+    workspaces: status.workspaces.length + status.omitted.workspaces - workspaces.length,
+  };
+  return {
+    projectId: status.projectId,
+    name: name.slice(0, STATUS_LABEL_LENGTH).toWellFormed(),
+    docs: status.docs,
+    openDecisions: status.decisions.length + status.omitted.decisions,
+    cards,
+    workspaces,
+    cachedPullRequests:
+      status.pullRequests === "unavailable"
+        ? "unavailable"
+        : status.pullRequests.length + status.omitted.pullRequests,
+    omitted,
+    partial: status.partial || omitted.cards > 0 || omitted.workspaces > 0,
+  };
 }
 
 export async function projectStatus(projectId: string, sources: Sources): Promise<ProjectStatus> {

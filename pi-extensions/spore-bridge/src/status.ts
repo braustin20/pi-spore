@@ -17,7 +17,7 @@ export function registerProjectStatusTool(
     name: "project_status",
     label: "Project status",
     description:
-      "Read this project's current local work status as compact JSON: active cards and direct blockers, workspaces, cached pull requests, open decisions, omissions, partial/stale/unavailable markers, and the verified docs path. It takes no arguments, changes nothing, and never refreshes pull requests from the network.",
+      "Read this project's current local work status as compact JSON: active cards and direct blockers, workspaces, cached pull requests, open decisions, omissions, partial/stale/unavailable markers, and whether docs/index.md exists. Use knowledge_read to check document eligibility. This tool changes nothing and never refreshes pull requests from the network.",
     promptSnippet: "Read current project status as JSON",
     parameters: Type.Object({}),
     async execute(_toolCallId, _params, signal) {

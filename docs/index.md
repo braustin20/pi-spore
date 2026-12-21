@@ -178,7 +178,7 @@ section, update this map in the same change.
   Accepted.
 - [0173](decisions/0173-explore-visual-tasks.md): Explore also sends visual pipeline worker tasks local. Accepted.
 - [0174](decisions/0174-project-planner-chat.md): Each project has a planner chat that reads and adds cards.
-  Accepted; superseded in part by 0175, 0194, 0218 and 0219; amended by 0221.
+  Accepted; superseded in part by 0175, 0194, 0218 and 0219; amended by 0221 and 0223.
 - [0175](decisions/0175-planner-model-and-early-picks.md): The planner falls back to the orchestrator model, and a
   pick before the first message is kept. Accepted.
 - [0176](decisions/0176-live-agent-graph.md): The workspaces landing page is a live graph of all agents. Accepted;
@@ -270,13 +270,15 @@ section, update this map in the same change.
 - [0218](decisions/0218-project-agent.md): One Project Agent per project, with separate planner chats.
   Accepted; changes the entry and identity in 0174; amended by 0219 and 0220.
 - [0219](decisions/0219-project-status.md): Planners read live project status on demand through a read-only tool.
-  Accepted; amends 0174 and 0218.
+  Accepted; amends 0174 and 0218; amended by 0223.
 - [0220](decisions/0220-portable-project-memory.md): Private Project Agent notes and explicit global preferences
-  in portable Markdown. Accepted; amends 0218; amended by 0221.
+  in portable Markdown. Accepted; amends 0218; amended by 0221 and 0223.
 - [0221](decisions/0221-project-agent-memory-writes.md): Scoped Project Agent memory writes with source attribution
   and one-use consent. Accepted; amends 0174 and 0220.
 - [0222](decisions/0222-trusted-model-servers.md): Trust one model server rather than approving each model.
   Accepted; supersedes 0204, 0205 and 0212 only for trusted servers.
+- [0223](decisions/0223-planner-knowledge.md): First-task orientation and scoped planner knowledge tools.
+  Accepted; amends 0174, 0219 and 0220.
 
 ## Hermes operator docs
 

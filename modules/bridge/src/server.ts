@@ -92,7 +92,6 @@ export const bridgeModule: ServerModule = {
   ],
   core: false,
   setup(host) {
-    registerMemory(host);
     const workspaces = host.use(WorkspacesKey);
     const questions = host.use(QuestionsKey);
     const actions = host.use(ActionsKey);
@@ -113,6 +112,7 @@ export const bridgeModule: ServerModule = {
         cachedPr,
       });
     workspaces.setProjectStatusReader(readProjectStatus);
+    registerMemory(host, readProjectStatus);
     let requestWorkspacePr: Parameters<Bridge["setPrRequester"]>[0] | undefined;
     let hermesAsker: HermesAsker | undefined;
     let providerProposer: ProviderProposer | undefined;

@@ -1,9 +1,12 @@
+import { execFileSync } from "node:child_process";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { AgentsKey } from "@pi-spore/mod-agents/server";
 import type { TestServer } from "@pi-spore/server-core/testing";
 import type {
   Approval,
   BridgeMemoryReport,
+  KnowledgeResult,
   MemoryList,
   MemoryNote,
   MemoryReceipt,
@@ -59,8 +62,89 @@ async function planner(server: TestServer, projectId: string, status = 201) {
     await until(() => messages().length > index);
     return messages()[index]?.match(/Memory request: .*?"requestId":"([A-Z0-9]+)"/)?.[1];
   }
-  return { agentId: agent.id, workspaceId: workspace.id, post, get, write, list, prompt, messages };
+  const lookup = (path: string, body: unknown) =>
+    server.request("POST", `/api/bridge/memory/${path}`, body, headers);
+  return {
+    agentId: agent.id,
+    workspaceId: workspace.id,
+    post,
+    get,
+    write,
+    list,
+    prompt,
+    messages,
+    lookup,
+  };
 }
+
+it("orients a fresh planner from current work, tracked decisions and applicable notes only", async () => {
+  const server = await start();
+  const { folder, projectId, workspaceId } = await workspace(server, "inventory", { git: true });
+  const path = "docs/decision.md";
+  const text = "Stable item IDs survive renames.";
+  mkdirSync(join(folder, "docs"));
+  writeFileSync(join(folder, path), text);
+  writeFileSync(join(folder, "docs/index.md"), "Decisions");
+  const other = await workspace(server, "other");
+  const save = async (id: string, scope: string, body: string) =>
+    json(
+      await server.request("POST", `/api/memory/projects/${id}`, { ...fields, scope, body }),
+      201,
+    );
+  await save(projectId, "global", "Prefer short answers.");
+  await save(projectId, "project", "Show item IDs in examples.");
+  await save(other.projectId, "project", "Foreign item IDs.");
+  const old = await planner(server, projectId);
+  await old.prompt("Obsolete item IDs.");
+  await until(() => servers[0]?.agents.manager().view(old.agentId).status === "idle");
+  await json(
+    await server.request("POST", "/api/agents/chats", {
+      workspaceId: old.workspaceId,
+      kind: "worker",
+    }),
+    201,
+  );
+  const chat = await planner(server, projectId, 200);
+  expect(await json(await chat.get("/orientation"))).toMatchObject({ docs: "unavailable" });
+  execFileSync("git", ["add", "docs"], { cwd: folder });
+  expect(await json(await chat.get("/orientation"))).toMatchObject({
+    projectId,
+    docs: "docs/index.md",
+    workspaces: [{ id: workspaceId, state: "active" }],
+  });
+  const query = "Why use stable item IDs?";
+  const found = await json<KnowledgeResult>(await chat.lookup("search", { query, baseline: true }));
+  expect(found.matches).toMatchObject([
+    { path, line: 1, text },
+    {
+      owner: { projectId },
+      status: "user-confirmed",
+      text: "Show item IDs in examples.",
+      conditions: "v2 only",
+    },
+  ]);
+  expect(found.baseline).toMatchObject([
+    { owner: { scope: "global" }, status: "user-confirmed", text: "Prefer short answers." },
+  ]);
+  expect(await json(await chat.lookup("document", { path }))).toMatchObject({
+    path,
+    line: 1,
+    text,
+  });
+  expect((await old.lookup("search", { query })).status).toBe(403);
+});
+
+it("rejects knowledge reads by non-planners and project or root overrides", async () => {
+  const server = await start();
+  const worker = await workspace(server, "work");
+  const chat = await planner(server, worker.projectId);
+  const call = asAgent(server, worker.agentId, worker.workspaceId);
+  expect((await call("POST", "memory/search", { query: "ids" })).status).toBe(403);
+  expect((await call("GET", "memory/orientation")).status).toBe(403);
+  expect((await chat.lookup("search", { query: "ids", projectId: "other" })).status).toBe(400);
+  expect((await chat.lookup("document", { path: "docs/a.md", root: "other" })).status).toBe(400);
+  expect((await chat.get("/orientation?projectId=other")).status).toBe(400);
+});
 
 it("binds one project change per submission and replays its receipt even after forget", async () => {
   const server = await start();

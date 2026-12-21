@@ -3,6 +3,10 @@ import type {
   CorrectMemoryRequest,
   CreateMemoryRequest,
   ForgetMemoryRequest,
+  KnowledgeDocument,
+  KnowledgeDocumentRequest,
+  KnowledgeQuery,
+  KnowledgeResult,
   MemoryList,
   MemoryNote,
   MemoryReceipt,
@@ -34,6 +38,8 @@ export interface MemoryLesson {
 }
 
 export interface Memory {
+  search(projectId: string, input: KnowledgeQuery): Promise<KnowledgeResult>;
+  inspectDocument(projectId: string, input: KnowledgeDocumentRequest): Promise<KnowledgeDocument>;
   list(projectId: string): Promise<MemoryList>;
   read(target: MemoryTarget): Promise<MemoryNote>;
   create(

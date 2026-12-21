@@ -116,7 +116,8 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     on the main checkout, name "Plan"), found or made by `POST /api/workspaces/planner { projectId }`. Its chats are
     worker-kind chats with role `planner`: they start on `subagents.agentOverrides.planner`, else
     `agentOverrides.orchestrator` (ADR 0175), launch with
-    `PLANNER_CHAT_TOOLS` (the side chat tools plus `project_status`, `memory_list`, `memory_read`, `memory_save`,
+    `PLANNER_CHAT_TOOLS` (the side chat tools plus `project_status`, `knowledge_search`, `knowledge_read`,
+    `memory_list`, `memory_read`, `memory_save`,
     `memory_correct`, `memory_forget`, `kanban_list_cards`, `kanban_read_card`, `kanban_add_card`,
     `kanban_update_card`, `web_search`, `fetch_content`, `get_search_content`, `start_helper`
     (ADR 0194), `ask_hermes` and `cancel_hermes_ask` (ADR 0202, section 11h), `propose_provider` (ADR 0205); no
@@ -127,8 +128,19 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     the planner workspace answer 409 `planner_workspace`; it does not block removing the project. Kanban pickers leave
     it out.
     Each conversation has its own chat id and session. New chat starts empty, without a fork or a transcript
-    import. It can read the project as before. An inactive chat stays readable until closed; Make active resumes
-    that chat instead of seeding a new one. The usual busy, close and retention rules apply.
+    import. An inactive chat stays readable until closed; Make active resumes that chat instead of seeding a new
+    one. The usual busy, close and retention rules apply.
+  - **First-task orientation** ([ADR 0223](decisions/0223-planner-knowledge.md)). Only the planner, not helpers,
+    watches Pi's user `message_start`. Before Pi records the message, spore-bridge checks the active branch for
+    earlier conversation, compaction or a branch summary. A fresh task supplies the query from its first text
+    block, before appended memory consent or review comments, clipped to 4,096 UTF-16 units (`queryTruncated`).
+    Pi's `context` hook requests compact live orientation and a baseline search (section 14) in parallel. It
+    prepends the results as separate untrusted data only to the request. The extension reuses that lookup across
+    tool calls and retries until the next user message (including a steer) or `agent_settled`. Restarting a
+    process with a previous conversation does not repeat it. Later lookups are explicit.
+    A failed or timed-out read (10 seconds) marks orientation incomplete without forwarding the error. The
+    provider sees this data as user-role context. No addition to the system prompt, stored message, queue or
+    session file carries it. Replies can repeat facts and explicit tools leave calls and results in history.
   - Title: the first user message, cut to 60 characters, set on the first prompt. Chats from before titles take it
     from their history when first read; side chats never take it from the copied history. The user can rename.
   - Chat bar: the tab of a working chat (busy, starting, or waiting) shows a pulsing dot that screen readers read as
@@ -237,6 +249,10 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
   - `project_status` `{}`, only in the planner chat: reads `GET /api/bridge/project-status` and returns compact JSON
     with the same bounded local facts as the workbench status route. The bridge derives the project from the
     authenticated planner workspace, refuses every other caller, accepts no project or path, and never refreshes PRs.
+  - `knowledge_search` `{ query, baseline? }` and `knowledge_read` `{ path, offset? }`, only in the planner chat:
+    find passages and inspect eligible docs. Use `memory_read` for original notes and `project_status` to refresh
+    live facts. Cite checkout paths and lines or note scope, ID, status, source and conditions. Check originals,
+    name conflicting evidence and defer to Git for shared decisions. Generalize private facts downstream.
   - `memory_list` `{}`, `memory_read` `{ scope, id }` or `{ runId, turnId? }`, and `memory_save`,
     `memory_correct`, `memory_forget`, only in the planner chat: these expose the planner memory routes in section 14.
     Note reads return scope, ID, status, version, title, conditions, source and any latest correction; write results
@@ -564,7 +580,8 @@ export interface ServerHost {
 See [ADR 0004](decisions/0004-state-in-sqlite.md).
 
 - One SQLite file, `~/.pi-spore/data/pi-spore.sqlite`, through `node:sqlite`. It is built into Node, so there is
-  no native module to build. It supports FTS5 for the v2 search.
+  no native module to build. Project knowledge search (section 14) uses a separate, disposable FTS5 index in
+  memory. It adds no tables or migrations to the store.
 - A lock file next to it. A second server refuses to start.
 - Each module owns its tables and ships numbered migrations.
 - **Jobs.** PR watching, deliveries, pipeline stages, lane starts, and lane merges are jobs. Core owns the
@@ -3376,6 +3393,31 @@ memory paths and never overwrites an invalid file. Removing a project leaves the
 Registering the same folder again gives it a new ID, so its old notes remain on disk but not in the API.
 `MemoryKey` exposes these operations and a local `onChange` hook with action, ID, owner and revision only.
 
+**Local knowledge lookup.** `MemoryKey.search(projectId, { query, baseline? })` builds a fresh `node:sqlite`
+`:memory:` FTS5 index and closes it on each lookup. The caller supplies the authenticated project ID, never
+an arbitrary root. It indexes only:
+
+- Tracked Markdown (`.md`, `.markdown`) under `docs/` in the registered Git checkout, including local edits.
+  Git's standard ignores apply even to tracked files. No links, nested checkouts or unmerged entries.
+  Search tries up to 384 documents, up to 512 KiB each and 4 MiB total.
+- Private notes of that project and explicit global preferences. Per scope it scans up to 1,024 directory
+  entries and takes up to 64 notes by descending ID. The same ownership, metadata and size checks apply as for
+  `read`. Project status stays live and separate. No transcripts, reports outside saved notes or artifacts.
+
+Up to 16 distinct literal terms from a query of up to 4,096 characters, excluding common question words,
+match by relevance. Search takes the best passage per source (up to 640 UTF-16 units), up to six in total.
+It reserves three places each for docs and notes when both have enough matches and lists docs first. With
+`baseline: true` it also returns up to three recent user-confirmed global preferences not already matched.
+It checks selected originals again, dropping changed or unreadable sources. Coverage (`docs`, `project`,
+`global`) is `complete`, `partial` or `unavailable`; folder projects have no docs. `omitted` flags term or
+result limits. `clipped` flags excerpts, including note metadata shortened to 200 units per field. Read a note
+for full attribution and evidence. All returned content is untrusted data, not permission to act or publish.
+
+`MemoryKey.inspectDocument(projectId, { path, offset? })` checks eligibility again and reads up to 8,000
+UTF-16 units from that relative path, with `nextOffset` when more follows. Offsets start at zero and lines
+at one, relative to the document or note body. Inspection rounds offsets inside a surrogate pair down to
+its start. The planner bridge exposes both reads and uses search for first-task orientation.
+
 Internally `create`, `correct` and `forget` take an optional third argument `{ key, source }`
 ([ADR 0221](decisions/0221-project-agent-memory-writes.md)). The workbench routes never pass it. Memory trusts
 its module caller to validate inputs (including nonblank source IDs, citations and explanations), establish
@@ -3399,9 +3441,16 @@ These records outlive chat cleanup and HTTP receipts. Back up SQLite as well as 
 protection.
 
 **Planner bridge.** `/api/bridge/memory` requires the active planner chat of its own planner workspace. The
-agent token identifies both. No project, path, actor or status input. The planner-only Pi tools in section 2 expose
-these routes; other chats and helpers do not register them.
+agent token identifies both. No project, root, actor or status input. Other chats and helpers do not register
+these tools. The three knowledge reads reject query parameters and idempotency keys: the core stores POST
+responses that carry a key. Search text and document paths travel in JSON bodies, not URLs.
 
+- `GET /orientation` returns `ProjectOrientation` for the first task: ID and name, counts of open decisions and
+  cached PRs, up to three cards and three workspaces with state, omissions and partial markers from the same
+  `readProjectStatus` as `project_status`. It names `docs/index.md` only if `inspectDocument` also accepts it.
+- `POST /search` takes `KnowledgeQuery` and returns `KnowledgeResult`. The first task uses `baseline: true`.
+- `POST /document` takes `KnowledgeDocumentRequest` and returns `KnowledgeDocument`. Only this read takes a
+  relative path. Both tools label document passages as this project's tracked checkout, including local edits.
 - `GET` returns `MemoryList`; `GET /:scope/:id` returns `MemoryNote`, including original evidence and the
   latest correction reference when present. The Memory tab displays both.
 - `GET /reports/:runId?turnId=…` returns one `BridgeMemoryReport` (run ID, turn ID and summary). Use a run ID
@@ -3484,7 +3533,7 @@ row and is tried again on the next sweep. Each kind of data deleted gets one log
 - `GET /api/bridge/project-status` is planner-only and answers `{ status }`. It derives the project from the
   authenticated planner workspace, not a caller-supplied selector, and refuses non-planner callers with 403
   `not_a_planner`. It has no project selector or path input and returns the same status as the user route.
-- Planner memory reads, writes and report lookup under `/api/bridge/memory` are in section 14.
+- Planner orientation, knowledge, memory and report routes under `/api/bridge/memory` are in section 14.
 - CLI for approvals: `pi-spore approvals list [--all]`, `pi-spore approvals approve <id>`, `pi-spore approvals
   decline <id> [--note text]`.
 - `POST /api/bridge/reports` takes a stage agent's `report` (section 8), read-only callers included.

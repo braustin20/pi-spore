@@ -3,6 +3,7 @@ import { AgentsKey } from "@pi-spore/mod-agents/server";
 import { ApprovalsKey } from "@pi-spore/mod-attention/server";
 import { type MemoryDirection, MemoryKey } from "@pi-spore/mod-memory/server";
 import { PipelinesKey } from "@pi-spore/mod-pipelines/server";
+import { ProjectsKey } from "@pi-spore/mod-projects/server";
 import { WorkspacesKey } from "@pi-spore/mod-workspaces/server";
 import { ApiError, type BridgeCaller, bridgeCaller, type ServerHost } from "@pi-spore/module-api";
 import {
@@ -10,25 +11,33 @@ import {
   BridgeMemoryRequest,
   type BridgeMemoryResult,
   chatTitle,
+  KnowledgeDocumentRequest,
+  KnowledgeQuery,
   MEMORY_APPROVAL,
   MEMORY_MAX_BYTES,
   MemoryId,
   MemoryProposal,
   MemoryScope,
+  type ProjectStatus,
   parse,
   parseJsonBody,
 } from "@pi-spore/shared";
 import Type from "typebox";
 import { digest, memoryConsent } from "./memory-consent.js";
+import { orientation } from "./project-status.js";
 
 const reportQuery = Type.Object(
   { turnId: Type.Optional(MemoryId) },
   { additionalProperties: false },
 );
 
-export function registerMemory(host: ServerHost) {
+export function registerMemory(
+  host: ServerHost,
+  readProjectStatus: (projectId: string) => Promise<ProjectStatus>,
+) {
   const { store, routes } = host;
   const agents = host.use(AgentsKey);
+  const projects = host.use(ProjectsKey);
   const workspaces = host.use(WorkspacesKey);
   const memory = host.use(MemoryKey);
   const approvals = host.use(ApprovalsKey);
@@ -216,6 +225,38 @@ export function registerMemory(host: ServerHost) {
   routes.use("/memory/*", async (c, next) => {
     c.header("Cache-Control", "no-store");
     await next();
+  });
+  routes.use("/memory/:lookup", async (c, next) => {
+    parse(Type.Object({}, { additionalProperties: false }), c.req.query(), "lookup query");
+    // The core stores POST responses carrying an idempotency key. Never cache private reads.
+    if (c.req.header("idempotency-key") !== undefined)
+      throw new ApiError(400, "unexpected_receipt", "Do not send Idempotency-Key for a lookup");
+    await next();
+  });
+  routes.post("/memory/search", async (c) => {
+    const projectId = projectOf(bridgeCaller(c));
+    const input = parseJsonBody(KnowledgeQuery, await c.req.text(), "knowledge search");
+    return c.json(await memory.search(projectId, input));
+  });
+  routes.post("/memory/document", async (c) => {
+    const projectId = projectOf(bridgeCaller(c));
+    const input = parseJsonBody(KnowledgeDocumentRequest, await c.req.text(), "document read");
+    return c.json(await memory.inspectDocument(projectId, input));
+  });
+  routes.get("/memory/orientation", async (c) => {
+    const projectId = projectOf(bridgeCaller(c));
+    const project = await projects.get(projectId);
+    const summary = orientation(await readProjectStatus(projectId), project.name);
+    if (project.vcs !== "git") summary.docs = "unavailable";
+    if (summary.docs === "docs/index.md") {
+      // Status checks for a regular file, not eligibility for knowledge retrieval.
+      try {
+        await memory.inspectDocument(projectId, { path: summary.docs });
+      } catch {
+        summary.docs = "unavailable";
+      }
+    }
+    return c.json(summary);
   });
   routes.get("/memory", async (c) => c.json(await memory.list(projectOf(bridgeCaller(c)))));
   routes.get("/memory/reports/:runId", (c) => {
