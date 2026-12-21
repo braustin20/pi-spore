@@ -153,7 +153,10 @@ export interface Agents {
    * job on the runner are written at once, so a caller inside `store.transaction` commits them together with its own
    * changes.
    */
-  deliver(agentId: string, message: string, context?: DeliveryQuery | DeliveryNotice): void;
+  deliver(agentId: string, message: string, context?: DeliveryQuery | DeliveryNotice): string;
+  deliveryPending(deliveryId: string): boolean;
+  /** Cancels just this delivery. Returns false if it is no longer pending. */
+  cancelDelivery(deliveryId: string): boolean;
   /** Cancel only pending private context notices, leaving all other messages in place. */
   dropNotices(agentId: string): void;
   /** Only the query or note identity is queued. Prepare after startup on every send attempt. */

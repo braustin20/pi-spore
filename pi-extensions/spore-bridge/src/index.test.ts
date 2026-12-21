@@ -17,6 +17,8 @@ import {
   LANE_RULES,
   PLANNER_RULES,
   PRIVACY_RULES,
+  PROJECT_AGENT_ANSWER_RULES,
+  PROJECT_AGENT_ASK_RULES,
   RULES,
   RULES_SECTION,
   SIDE_RULES,
@@ -577,7 +579,9 @@ describe("spore-bridge", () => {
     };
     await fakePi().handlers.get("before_agent_start")?.({ systemPromptOptions: options }, {});
     expect(options.contextFiles.map((file) => file.path)).toEqual(["/work/project/AGENTS.md"]);
-    expect(options.sections[RULES_SECTION]).toBe(assembledRules(RULES));
+    expect(options.sections[RULES_SECTION]).toBe(
+      assembledRules(`${RULES}\n\n${PROJECT_AGENT_ASK_RULES}`),
+    );
   });
 
   it("gives the chat the orchestrator rules and keeps the pi-spore rules", async () => {
@@ -752,7 +756,9 @@ describe("spore-bridge", () => {
     vi.stubEnv("PI_SPORE_CHAT_KIND", "planner");
     const options = { contextFiles: [], sections: {} as Record<string, string> };
     await fakePi().handlers.get("before_agent_start")?.({ systemPromptOptions: options }, {});
-    expect(options.sections[RULES_SECTION]).toBe(assembledRules(PLANNER_RULES));
+    expect(options.sections[RULES_SECTION]).toBe(
+      assembledRules(`${PLANNER_RULES}\n\n${PROJECT_AGENT_ANSWER_RULES}`),
+    );
     expect(PLANNER_RULES).toContain("You are the planner chat of one project");
     expect(PLANNER_RULES).toContain("write it down as kanban cards");
     expect(PLANNER_RULES).toContain("kanban_list_cards");
@@ -1215,6 +1221,245 @@ describe("spore-bridge", () => {
     vi.stubEnv("PI_SPORE_CHAT_KIND", "reviewer");
     const pi = fakePi();
     expect(pi.tools.size).toBe(0);
+  });
+});
+
+describe("project agent tools", () => {
+  const envKeys = [
+    "PI_SPORE_CHAT_KIND",
+    "PI_SPORE_STAGE_ROLE",
+    "PI_SPORE_RUN_ROLE",
+    "PI_SPORE_RUN_ID",
+    "PI_SUBAGENT_CHILD",
+    "PI_SUBAGENT_EXTENSION_BINDINGS",
+  ] as const;
+
+  const roleFor = async (env: Record<string, string>) => {
+    for (const key of envKeys) vi.stubEnv(key, undefined);
+    for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
+    const pi = fakePi();
+    const options = { contextFiles: [], sections: {} as Record<string, string> };
+    await pi.handlers.get("before_agent_start")?.({ systemPromptOptions: options }, {});
+    return { pi, rules: options.sections[RULES_SECTION] ?? "" };
+  };
+
+  it("exposes tools and role rules only where they belong", async () => {
+    const excluded = { ask: false, answer: false, askRules: false, answerRules: false };
+    const cases = [
+      {
+        env: {},
+        ask: true,
+        answer: false,
+        human: true,
+        askRules: true,
+        answerRules: false,
+      },
+      {
+        env: { PI_SPORE_CHAT_KIND: "planner" },
+        ask: false,
+        answer: true,
+        human: true,
+        askRules: false,
+        answerRules: true,
+      },
+      { env: { PI_SPORE_CHAT_KIND: "side" }, human: true, ...excluded },
+      {
+        env: { PI_SPORE_RUN_ROLE: "coordinator", PI_SPORE_RUN_ID: "U1" },
+        human: true,
+        ...excluded,
+      },
+      {
+        env: { PI_SPORE_CHAT_KIND: "stage", PI_SPORE_STAGE_ROLE: "worker" },
+        human: false,
+        ...excluded,
+      },
+      {
+        env: { PI_SPORE_CHAT_KIND: "stage", PI_SPORE_STAGE_ROLE: "reviewer" },
+        human: false,
+        ...excluded,
+      },
+      {
+        env: {
+          PI_SPORE_CHAT_KIND: "worker",
+          PI_SPORE_RUN_ROLE: "lane",
+          PI_SPORE_RUN_ID: "U1",
+        },
+        human: false,
+        ...excluded,
+      },
+      {
+        env: {
+          PI_SPORE_CHAT_KIND: "stage",
+          PI_SPORE_STAGE_ROLE: "worker",
+          PI_SPORE_RUN_ROLE: "lane",
+          PI_SPORE_RUN_ID: "U1",
+        },
+        human: false,
+        ...excluded,
+      },
+      { env: { PI_SUBAGENT_CHILD: "1" }, human: undefined, ...excluded },
+      { env: { PI_SUBAGENT_EXTENSION_BINDINGS: "e30=" }, human: undefined, ...excluded },
+      {
+        env: { PI_SPORE_CHAT_KIND: "planner", PI_SUBAGENT_CHILD: "1" },
+        human: undefined,
+        ...excluded,
+      },
+      {
+        env: { PI_SPORE_CHAT_KIND: "planner", PI_SUBAGENT_EXTENSION_BINDINGS: "e30=" },
+        human: undefined,
+        ...excluded,
+      },
+    ];
+
+    for (const test of cases) {
+      const { pi, rules } = await roleFor(test.env);
+      const where = JSON.stringify(test.env);
+      expect(pi.tools.has("ask_project_agent"), where).toBe(test.ask);
+      expect(pi.tools.has("answer_project_question"), where).toBe(test.answer);
+      expect(rules.includes("Use ask_project_agent for a narrow question"), where).toBe(
+        test.askRules,
+      );
+      expect(rules.includes("Answer a delivered ask_project_agent request"), where).toBe(
+        test.answerRules,
+      );
+      if (test.human !== undefined)
+        expect(pi.tools.has("request_human_input"), where).toBe(test.human);
+    }
+  });
+
+  it("posts ask_project_agent with the receipt and stops for the durable answer", async () => {
+    reply("POST /api/bridge/project-questions", {
+      status: 201,
+      body: { requestId: "req-1", state: "pending" },
+    });
+    const input = {
+      question: "Which keys should we keep?",
+      scope: "Add a cache",
+      cardId: "card-1",
+      disposition: "consequential" as const,
+    };
+    const result = await fakePi().tool("ask_project_agent").execute("toolu_project_ask", input);
+
+    expect(seen).toEqual([
+      {
+        method: "POST",
+        path: "/api/bridge/project-questions",
+        auth: "Bearer agent-token",
+        receipt: "toolu_project_ask",
+        body: input,
+      },
+    ]);
+    expect(result.details).toEqual({ requestId: "req-1", state: "pending" });
+    expect(result.terminate).toBe(true);
+    expect(result.content[0]?.text).toContain("Stop now");
+    expect(result.content[0]?.text).toContain("do not poll");
+  });
+
+  it("passes sourced and reversible answers with their receipts", async () => {
+    vi.stubEnv("PI_SPORE_CHAT_KIND", "planner");
+    reply(
+      "POST /api/bridge/project-answers",
+      { body: { requestId: "req-1", state: "answered" } },
+      { body: { requestId: "req-2", state: "answered" } },
+    );
+    const pi = fakePi();
+    const sourcedInput = {
+      requestId: "req-1",
+      kind: "sourced" as const,
+      answer: "Keep all keys",
+      sources: ["docs/cache.md#keys"],
+    };
+    const reversibleInput = {
+      requestId: "req-2",
+      kind: "reversible" as const,
+      answer: "Keep recent keys",
+      reason: "They can be evicted later",
+    };
+    const sourced = await pi.tool("answer_project_question").execute("toolu_sourced", sourcedInput);
+    const reversible = await pi
+      .tool("answer_project_question")
+      .execute("toolu_reversible", reversibleInput);
+
+    expect(seen.map((entry) => [entry.path, entry.receipt, entry.body])).toEqual([
+      ["/api/bridge/project-answers", "toolu_sourced", sourcedInput],
+      ["/api/bridge/project-answers", "toolu_reversible", reversibleInput],
+    ]);
+    expect(sourced.details).toEqual({ requestId: "req-1", state: "answered" });
+    expect(reversible.details).toEqual({ requestId: "req-2", state: "answered" });
+    expect(sourced.terminate).toBeUndefined();
+    expect(reversible.terminate).toBeUndefined();
+  });
+
+  it("files one consequential Home escalation and stops the planner", async () => {
+    vi.stubEnv("PI_SPORE_CHAT_KIND", "planner");
+    reply("POST /api/bridge/project-answers", {
+      body: { requestId: "req-3", state: "escalated", homeQuestionId: "home-3" },
+    });
+    const input = {
+      requestId: "req-3",
+      kind: "escalate" as const,
+      reason: "The save format changes",
+      options: ["Keep all", "Migrate"],
+    };
+    const result = await fakePi().tool("answer_project_question").execute("toolu_escalate", input);
+
+    expect(seen).toEqual([
+      {
+        method: "POST",
+        path: "/api/bridge/project-answers",
+        auth: "Bearer agent-token",
+        receipt: "toolu_escalate",
+        body: input,
+      },
+    ]);
+    expect(result.details).toEqual({
+      requestId: "req-3",
+      state: "escalated",
+      homeQuestionId: "home-3",
+    });
+    expect(result.terminate).toBe(true);
+    expect(result.content[0]?.text).toContain("Home");
+    expect(result.content[0]?.text).toContain("home-3");
+    expect(result.content[0]?.text).toContain("Stop now");
+    expect(result.content[0]?.text).toContain("do not file another question");
+  });
+
+  it("uses provider-friendly enums and validates tool arguments", async () => {
+    const ask = fakePi().tool("ask_project_agent");
+    const askSchema = ask.parameters as unknown as {
+      properties: Record<string, { enum?: string[] }>;
+    };
+    expect(askSchema.properties.disposition?.enum).toEqual([
+      "consequential",
+      "uncertain",
+      "conflict",
+    ]);
+    expect(JSON.stringify(ask.parameters)).not.toContain("anyOf");
+
+    vi.stubEnv("PI_SPORE_CHAT_KIND", "planner");
+    const pi = fakePi();
+    const answer = pi.tool("answer_project_question");
+    const answerSchema = answer.parameters as unknown as {
+      properties: Record<string, { enum?: string[] }>;
+    };
+    expect(answerSchema.properties.kind?.enum).toEqual(["sourced", "reversible", "escalate"]);
+    expect(JSON.stringify(answer.parameters)).not.toContain("anyOf");
+    const parameters = {
+      name: "answer_project_question",
+      parameters: answer.parameters,
+    } as unknown as PiTool;
+    const call = (args: unknown) =>
+      validateToolArguments(parameters, {
+        type: "toolCall",
+        id: "t1",
+        name: "answer_project_question",
+        arguments: args,
+      } as unknown as ToolCall);
+
+    expect(() =>
+      call({ requestId: "req-1", kind: "sourced", answer: "Keep", sources: ["docs/a"] }),
+    ).not.toThrow();
+    expect(() => call({ requestId: "req-1", kind: "other" })).toThrow();
   });
 });
 
@@ -1919,7 +2164,7 @@ describe("spore-bridge run tools", () => {
 
     expect(pi.tools.has("request_human_input")).toBe(true);
     for (const name of [...RUN_TOOLS, "ask_coordinator"]) expect(pi.tools.has(name)).toBe(false);
-    expect(await rulesOf(pi)).toBe(assembledRules(RULES));
+    expect(await rulesOf(pi)).toBe(assembledRules(`${RULES}\n\n${PROJECT_AGENT_ASK_RULES}`));
   });
 
   it.each(["coordinator", "lane"])(

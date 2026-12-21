@@ -3,7 +3,8 @@
 - Status: Accepted; superseded in part by [0175](0175-planner-model-and-early-picks.md),
   [0194](0194-read-only-helpers-for-planner-and-coordinator.md), [0218](0218-project-agent.md) (entry and identity),
   and [0219](0219-project-status.md) (live status tool); amended by
-  [0221](0221-project-agent-memory-writes.md) (memory tools) and [0223](0223-planner-knowledge.md) (knowledge tools)
+  [0221](0221-project-agent-memory-writes.md) (memory tools), [0223](0223-planner-knowledge.md) (knowledge tools),
+  and [0230](0230-project-agent-questions.md) (project question answers)
 - Date: 2026-11-11
 - Requirements: R3.9, R11 (kanban)
 
