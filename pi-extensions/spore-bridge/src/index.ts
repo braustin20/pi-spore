@@ -89,7 +89,8 @@ const questionArtifact = Type.Object(
     path: Type.String({
       minLength: 1,
       maxLength: 255,
-      description: "Relative path of a file you wrote with artifacts_write, such as briefs/auth.md",
+      description:
+        "Relative path of a file you wrote with artifacts_write, for optional reading, such as briefs/auth.md",
     }),
     label: Type.Optional(
       Type.String({
@@ -200,8 +201,9 @@ export default function sporeBridge(pi: ExtensionAPI) {
         "can continue from the answer alone. Give choices when there are a few clear options; the user may still " +
         "answer in their own words. For several related decisions, use steps: each step is one question of type " +
         "text, select, multiselect, or confirm. Put each option's details in its description, and a code example " +
-        "or a text diagram in a code block in its preview. Keep each prompt short. Pass the files the user should " +
-        "read first, such as a plan or a brief, in artifacts; each shows as a Read button on the question.",
+        "or a text diagram in a code block in its preview. Keep each prompt short. Pass relevant files, such as a " +
+        "plan, brief, or approved visual, in artifacts for optional reading; each shows as a Read button on the " +
+        "question. The prompt must remain self-contained.",
       promptSnippet:
         "Ask the user a question that waits on Home; the answer arrives later as a message",
       promptGuidelines: [
@@ -241,7 +243,7 @@ export default function sporeBridge(pi: ExtensionAPI) {
             minItems: 1,
             maxItems: 6,
             description:
-              "Artifact files the user should read before answering, such as the plan or a brief. Each shows as a Read button",
+              "Optional artifact files for reading, such as a plan, brief, or approved visual. Each shows as a Read button; the prompt must remain self-contained",
           }),
         ),
       }),

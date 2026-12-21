@@ -38,8 +38,12 @@ agents across Git projects, with first-class Unity support. Read these before ch
 
 - The chat plans and checks. The workspace pipeline writes the feature code: one slice is one `start_pipeline` run,
   its worker on `spore/auto`. The chat may write failing tests first, edit docs, and make tiny corrections.
-- `scout`, `researcher`, and `reviewer` are always allowed. Ask the user before the first run, with the plan.
-  That yes covers every pipeline run of the plan.
+- `scout` and `researcher` remain read-only helpers; a `reviewer` is not a routine plan prerequisite and runs when
+  explicitly requested. After drafting the full plan with `artifacts_write`, ask once on Home with one final bulleted
+  shared-understanding confirm. Yes covers only the named implementation and all its described runs, even small
+  jobs; No starts nothing. Reconfirm material scope, design, or pipeline changes. Planner and coordinator use the
+  same confirm for their explicitly named action. Pipeline reviews, tests, gates, required visual comparisons, and separate
+  GitHub, model, and Unity permissions remain in force. Ordinary card text is not a standing grant.
 - One brief per run: one outcome, the files it may edit, one example of the pattern, the invariants, a short Out of
   scope part (trust boundary, defences and features not to add, code to match), the tests to add (few), one pass or
   fail command. One run per workspace at a time; wait for its end message.

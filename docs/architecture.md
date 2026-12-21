@@ -295,22 +295,35 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     make it ask the user, with the folder and the list. The orchestrator and coordinator rules name the tests to add
     in each brief and check them when the work comes back (ADR 0199).
     The orchestrator, planner, and coordinator rules share one interview block (`interviewRules` in
-    `pi-extensions/spore-bridge/src/rules.ts`). The chat interviews the user in rounds before it writes the plan, the
-    cards, or the spec. One round is one `request_human_input` call whose steps are the frontier: every open decision
-    that does not depend on another open one, each with a recommendation. The chat investigates facts directly with
-    its available tools, including during the interview: read files, trace calls, and consult external docs. It asks
-    the user for decisions, not discoverable facts. Only an exceptionally large investigation, such as a repo-wide
-    audit or comparison across many sources, may use a scout or researcher with a distinct question; use its findings
-    rather than duplicating work. More than about 4 rounds means the work is split first.
-    The planner and coordinator keep the pre-output confirm, "Is this the shared understanding?", that lists the
-    assumptions the user did not state. The workspace orchestrator instead writes the plan with `artifacts_write`,
-    without that earlier confirmation, then makes one `request_human_input` selection on Home as its last tool call.
-    That selection attaches the plan, existing briefs, and any required mockups or labelled comparisons, and offers
-    "Approve and start", "Approve with plan review", or "Request changes". Direct approval covers every run of the
-    plan; review approval starts no runs until the async reviewer passes and requires fresh approval after material
-    changes. Request changes starts no run; the agent revises the plan before another decision. A design choice alone
-    never authorizes work, and an unresolved design is settled before run approval. A look-and-feel question
-    becomes a mockup or screenshot spike. Each answer is recorded where it is used, as "User decision, <date>: ...".
+    `pi-extensions/spore-bridge/src/rules.ts`; [ADR 0225](decisions/0225-confirm-the-named-action.md)). They investigate
+    directly with their available tools, including during the interview: read files, trace calls, and consult external
+    docs. They ask the user for decisions, not discoverable facts. Only an exceptionally large investigation, such as
+    a repo-wide audit or comparison across many sources, may use a scout or researcher with a distinct question; use
+    its findings rather than duplicating work. Clarification can take rounds: one round is one `request_human_input`
+    call whose steps are the frontier: every open decision that does not depend on another open one, each with a
+    recommendation. Small clear work may skip a clarification round, but every plan still ends with one final
+    confirmation; there is no earlier or second approval for the same action. More than about 4 rounds means the work
+    is split first.
+    The final call is one `request_human_input` on Home with exactly one confirm step, as the last tool call, then
+    stop. Its self-contained Markdown prompt starts **Is this the shared understanding?**, then **Outcome** with short
+    `-` bullets, separate **Decisions** and **Assumptions**, and **Implementation and checks** when relevant. Omit
+    empty groups, do not use a parenthesized summary, and end with a bold role-specific Yes action. Attachments use
+    the existing Read controls for optional reading; they do not replace the prompt. This is prompt guidance using
+    the existing trusted composition and Markdown controls.
+    - The workspace writes the full plan with `artifacts_write` before asking, attaches the plan, relevant existing
+      briefs, and approved visuals for optional reading, and summarizes named slices, pipelines, `spore/auto` routing,
+      and checks. Yes starts only the described implementation and covers all its described runs, even for a small
+      job. There is no routine plan-review offer or reviewer prerequisite; an explicitly requested reviewer remains,
+      and declared implementation/adversarial reviews, tests, gates, and required visual comparisons remain. No starts
+      nothing; gather feedback, revise, and reconfirm. Material scope, design, or pipeline changes need a fresh
+      confirmation. Settle unresolved design with required comparisons first; picking a design never starts work.
+    - The planner's Yes writes proposed cards only and never starts work. The coordinator names the actual next action,
+      normally writing the agreed spec artifact; its Yes does not start lanes or expand authority. Later actions need
+      their own explicit instruction or named confirmation unless already covered by an explicit grant. Separate GitHub,
+      model, Unity, memory, privacy, and lane rules remain unchanged.
+    Record each answer where it is used, in the plan, cards, spec, and relevant briefs, as "User decision, <date>: ...";
+    keep assumptions and dated decisions in outputs. Ordinary card text is not a grant; a future explicitly approved
+    supervision grant would cover only its named work without re-asking, and no supervision mechanism is added here.
     Every role's rules include one shared privacy block (`PRIVACY_RULES`, ADR 0031) after the role and lane rules,
     and before the docs. Private repositories are potentially public. The block is in the shared prompts for every
     project. It requires minimized capture and retrieval; "the user", relative paths, placeholders, and synthetic fixtures

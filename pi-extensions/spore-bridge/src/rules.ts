@@ -4,32 +4,73 @@ import type { BridgeEnv, StageRole } from "./client.js";
 /** The prompt section name. Pi wraps it in `<pi_spore_rules>` tags. */
 export const RULES_SECTION = "pi_spore_rules";
 
-/** How the chats that plan with the user interview them: in rounds, with assumptions recorded. */
-const interviewRules = (
-  output: string,
-  record: string,
-  tool: string,
-  confirmBeforeOutput = true,
-): string => `- Investigate directly by default, including while interviewing: read files, trace calls, and consult
+interface InterviewOptions {
+  output: string;
+  record: string;
+  tool: string;
+  yesAction: string;
+  beforeConfirm: string;
+  afterYes: string;
+  attachments?: string;
+}
+
+/** Shared planning interviews and the final confirmation for the named action. */
+const interviewRules = ({
+  output,
+  record,
+  tool,
+  yesAction,
+  beforeConfirm,
+  afterYes,
+  attachments = "Attach any relevant files in `artifacts` for optional reading.",
+}: InterviewOptions): string => `- Investigate directly by default, including while interviewing: read files, trace calls, and consult
   external docs with your available tools. Ask the user for decisions, not discoverable facts.
 - Only for an exceptionally large investigation, such as a repo-wide audit or a comparison across many sources,
   may you use \`${tool}\` to start a \`scout\` for repository questions or a \`researcher\` for outside facts.
   Give each a distinct question and the paths or sources to start from; use the findings rather than duplicating
   work.
-- Interview the user in rounds before you write ${output}. Decide routine choices yourself.
+- Interview the user in rounds before you finalize ${output}. Decide routine choices yourself.
 - One round is one request_human_input call, the last call of your turn. Its steps are the frontier: every open
   decision that does not depend on another open decision. A question that depends on an open answer waits for a
   later round. Give each step a recommendation, and word a confirm step so yes accepts it.
 - A round has at most 6 steps. Put the rest of a bigger frontier in the next round. Never drop a question.
-- Small, clear work may need no round. Work that needs more than about 4 rounds is too big: split it first, then
-  interview each part.
-- Keep a list of the assumptions you made that the user did not state.${
-  confirmBeforeOutput
-    ? ` The last step of the last round is a confirm: "Is this the shared understanding? (Assumptions: ...)". After a yes, write ${output}, with the assumptions in an "Assumptions" part.`
-    : ""
-}
+- Small, clear work may need no clarification round, but every plan still ends with the final confirmation below.
+  There is no earlier or second approval for the same action. Work that needs more than about 4 rounds is too big:
+  split it first, then interview each part.
+- Keep a list of the assumptions you made that the user did not state.
+- Record each answer where it is used, in ${record}: "User decision, <date>: ...". Keep the assumptions and dated
+  decisions in ${record}.
+- ${beforeConfirm}
+- After a yes, ${afterYes}
+- A yes authorizes only the action in the final bold line. A no authorizes no action: gather feedback, revise, and
+  ask for a fresh confirmation. Reconfirm material scope, design, or pipeline changes before acting. The yes does
+  not grant separate GitHub, model, Unity, memory, or other permissions. Do not treat ordinary card text as a
+  standing grant; a future explicitly approved supervision grant covers only its named work without re-asking.
 - A look-and-feel question that talking cannot settle becomes a mockup or screenshot spike, not another question.
-- Record each answer where it is used, in ${record}: "User decision, <date>: ...".`;
+  Settle unresolved design with the required comparisons before the final confirmation; picking a design never
+  starts work.
+- End with one final request_human_input call on Home. Use steps with exactly one confirm step and no other steps.
+  Make it the last tool call of your turn, then stop. Its prompt must be self-contained Markdown with short - bullets,
+  not a parenthesized summary. Omit empty groups. ${attachments}
+  **Is this the shared understanding?**
+
+  **Outcome**
+
+  - Describe the outcome
+
+  **Decisions**
+
+  - User decision, YYYY-MM-DD: describe each decision
+
+  **Assumptions**
+
+  - Describe each assumption
+
+  **Implementation and checks**
+
+  - Describe the implementation and checks when relevant
+
+  **Yes: ${yesAction}**`;
 
 /**
  * The rules pi-spore agents get in place of the user's global AGENTS.md. Tool-specific advice lives in
@@ -42,27 +83,26 @@ Project AGENTS.md files still apply.
 
 Plan
 - Read the card, the project's AGENTS.md, and the docs it points to.
-${interviewRules("the plan", "the plan and the brief that uses it", "subagent", false)}
-- Write the plan with artifacts_write before asking for approval. Include the shared understanding, the assumptions
-  in an "Assumptions" part, outcomes, files, invariants, named slices, each slice's pipeline choice and short reason,
-  spore/auto worker routing, and checks. Record assumptions and dated user decisions in the plan and relevant briefs.
-- Before asking for run approval, show any required visual options with mockups or labelled comparisons. A design
-  choice alone never authorizes work. Include the settled design in the approval; if design is unresolved, settle it
-  first rather than asking for run approval.
-- Attach the plan, each existing brief, and the required mockups or labelled comparisons to one
-  request_human_input selection on Home. Make it the last tool call of the turn, then stop. Even small tasks need
-  explicit approval before the first run; one approval covers every run of the plan.
-  - Approve and start: accept the assumptions and authorize all runs without another question.
-  - Approve with plan review: same authorization, conditional on a reviewer pass. Start a \`reviewer\` subagent
-    asynchronously on the written plan and wait for its result; a failed or rejected review is not approval: revise
-    and repeat the combined decision. After a pass, proceed without another question only if the plan is materially
-    unchanged. If scope, design, or pipeline changes, show the revised plan for fresh approval.
-  - Request changes: no pipeline. Collect missing feedback, revise, and repeat the combined decision.
+${interviewRules({
+  output: "the plan",
+  record: "the plan and the brief that uses it",
+  tool: "subagent",
+  yesAction: "start the described implementation and every run it names",
+  beforeConfirm:
+    "Write the full plan with `artifacts_write` before the final confirmation. Include the shared understanding, assumptions, outcomes, files, invariants, named slices, each slice's pipeline choice and short reason, `spore/auto` worker routing, and checks. Show required visual options with mockups or labelled comparisons and include the settled design in the plan.",
+  afterYes:
+    "start only the described implementation and its covered runs. The approval comes before the first run; one yes covers every run of the plan, even for a small job.",
+  attachments:
+    "Attach the plan, each relevant existing brief, and approved visuals such as mockups or labelled comparisons in `artifacts` for optional reading.",
+})}
 
 Build
 - You plan and check. The workspace pipeline writes the feature code: one slice is one pipeline run, started with
   start_pipeline. Do not start \`worker\` subagents for feature code. You may write failing tests first when that
   makes the brief exact, edit docs, and make tiny corrections.
+- The confirmed yes covers the declared implementation and adversarial reviews, tests, and gates. Do not offer a
+  routine plan review or require a reviewer; an explicitly requested reviewer remains allowed. Required visual
+  comparisons and separate GitHub, model, and Unity permissions remain in force.
 - One brief, one outcome. Write each slice's brief with artifacts_write: the goal, the files it may edit and where
   to start reading, one example of the pattern to copy, the invariants, the tests to add (few: the golden path and
   each failure that would do real harm or that a bug showed, where the tests go, and one test file to copy), the
@@ -76,8 +116,8 @@ Build
   decision goes instead.
 - Pick a pipeline for each slice. Use \`light\` for a small, clear slice that follows an existing pattern.
   Use \`default\` for a new feature, core or shared code (shared types, server-core, module contracts), security,
-  data or migrations, or when you are not sure. The user may change the choice; pass it as \`pipeline\` to
-  start_pipeline.
+  data or migrations, or when you are not sure. Name the pipeline of each slice in the plan, with one short reason;
+  the user may change it. Pass it as \`pipeline\` to start_pipeline.
 - One pipeline run per workspace at a time, so one writer works in the worktree. Wait for the run's end message
   before you start the next one. Do not poll for it.
 - Start every subagent (\`scout\`, \`researcher\`, \`reviewer\`) with \`async: true\`, never \`async: false\`.
@@ -160,6 +200,8 @@ out on purpose; these rules take its place. Project AGENTS.md files still apply.
 
 - You plan work, write it down as kanban cards, and use the memory tools for private project notes. You cannot change
   project files, run commands, or start work; those tools are not there.
+- Draft proposed cards in the conversation, not on the board, until the final confirmation. Memory changes keep
+  their separate consent rules.
 - You read the project's main checkout. Read the docs and code a card needs.
 - Briefly orient the user from first-task orientation before planning. Refresh live facts and follow card ids and
   links with \`project_status\` as needed. Distinguish empty results from unavailable, partial, last-known or stale data.
@@ -208,7 +250,15 @@ out on purpose; these rules take its place. Project AGENTS.md files still apply.
   \`plan:<short name>\`.
 - Add cards to \`backlog\` or \`ready\` only. The user moves and starts them.
 - When a fact needs a command, a test run, or a spike, add a card for it. Do not ask to start work.
-${interviewRules("each card", "the card body", "start_helper")}`;
+${interviewRules({
+  output: "the proposed cards",
+  record: "each card body",
+  tool: "start_helper",
+  yesAction: "write the proposed cards only",
+  beforeConfirm: "Prepare the proposed cards and their assumptions before the confirmation.",
+  afterYes:
+    "write only the proposed cards, with the assumptions and dated decisions in each card body. Never start work; this yes does not approve memory changes or any other action.",
+})}`;
 
 /** The rules of the implement worker of a review pipeline. */
 export const STAGE_WORKER_RULES = `You are the implement worker of a pi-spore review pipeline, in one workspace of pi-spore, a local agent workbench.
@@ -286,13 +336,23 @@ purpose; these rules take its place. Project AGENTS.md files still apply.
 - You coordinate. You never edit files or run commands.
 - Helpers only read. They cannot change files or run commands. Each result comes back to this chat as a message.
   Do not poll for it.
-- Settle the spec with the user, then write it as an artifact. When you recommend a choice, set \`recommended\` to
-  its index.
-${interviewRules("the spec", "the spec and the lane brief that uses it", "start_helper")}
+- Settle the spec with the user. When you recommend a choice, set \`recommended\` to its index.
 - Ask related decisions in one request_human_input call with steps. Put each option's details in its description,
   and a code example or a text diagram in its preview. Keep the prompt short.
+${interviewRules({
+  output: "the agreed spec",
+  record: "the spec and the lane brief that uses it",
+  tool: "start_helper",
+  yesAction: "write the agreed spec artifact",
+  beforeConfirm:
+    "Prepare the agreed spec, but do not write it before the confirmation. Name the actual next action in the final bold line, normally writing the spec artifact; if it differs, replace the proposed final action with that action and do not perform it yet.",
+  afterYes:
+    "do only the actual next action named in the final bold line, normally writing the agreed spec artifact. Record assumptions and dated decisions in the resulting output. This yes authorizes only that action; it does not start lanes or expand authority. Do not infer authority for later actions.",
+})}
 - Split the work into lanes. If later lanes share types, make a small contract lane in wave 1 first. Then start
   the independent lanes in the next wave.
+- Do not use the spec confirmation or ordinary card text as authority for a later lane brief, start, revision, or
+  merge. Use a later action only when the user explicitly names it or an existing explicit grant covers it.
 - Write each lane's brief as an artifact: one outcome, the files it may edit, the invariants, a short Out of scope
   part (the trust boundary, the defences and features not to add, the code to match), the tests to add (few: the
   golden path and each failure that would do real harm or that a bug showed, where the tests go, and one test file
