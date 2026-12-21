@@ -2752,12 +2752,24 @@ response cache.
 `MessagingPeerKey` exposes three calls, not routes on the main server. All take a bearer first:
 
 - `submit` takes an `Idempotency-Key` and `{ projectId, kind, text }`. A `notice` is `delivered` when recorded,
-  not necessarily read. A `question` starts `accepted`.
+  not necessarily read. A `question` starts `accepted`. A `model_change` takes `server` instead of `text`.
 - `status` takes `{ projectId, requestId }`. Both calls return `{ requestId, status, reason }`. The reason is
-  null unless the question failed (`unavailable` or `declined`).
+  null unless a question failed (`unavailable` or `declined`) or discovery failed (`unavailable`).
 - `replies` takes `{ projectId, requestId, after?, limit? }` and returns `{ replies }`, each with `id`,
   `author` (`user` or `recipient`), `text` and `createdAt`. Pass the last reply id as `after` to poll for
   more. The default limit is 50, maximum 100. No push.
+
+Any current grant can signal a global trusted server alias ([ADR 0228](decisions/0228-model-change-receipts.md)).
+The `model_change` entry stores the alias as its text, so the retry comparison includes it. The same row
+is the durable operation: `refresh_state` starts `queued` with status `accepted`. The first submission waits
+for discovery. After checking the project and original grant again, messaging commits `running` and calls
+`AgentsKey.refreshModelServer` without yielding. It checks access again before publishing the result on that
+entry. No agent turn, job event, reply or notification. Notice text never triggers discovery.
+
+Success (`refreshed`) or an unknown alias (`informational`) clears `refresh_state`. A failed discovery
+leaves `unresolved`. Startup resumes queued entries in the background. It treats `running` as `interrupted`
+without calling the catalog again. Both failures show only `failed` / `unavailable`. An ended grant cannot
+resume work or publish a late result. Ending access does not undo a discovery already dispatched.
 
 Only a trusted consumer can use `MessagingRecipientKey` to mark a question delivered, answer it with external
 reply text or mark it failed. It must supply the original assistant, project, grant and request ids. No
@@ -3012,7 +3024,8 @@ module owns a separate catalog, outside the resolver. The user API is under `/ap
   USD per million tokens. These apply to all current and future ids.
 - `POST /:name/refresh` with `{ force: false }` refreshes only if there is no success or it is at least 60 seconds
   old. `{ force: true }` and `AgentsKey.refreshModelServer(name)` always request discovery. Concurrent reads share
-  work. A force during discovery queues a follow-up. There is no polling or peer route.
+  work. A force during discovery queues a follow-up. There is no polling or direct peer catalog route.
+  Assistant messaging can request discovery by alias (section 11i).
 - Only `GET <endpoint>/models`, no redirects, 10 seconds, 2 MiB, at most 1,024 ids. The OpenAI `object: "list"`
   response supplies only `data[].id`, including any slashes. A duplicate id fails the whole refresh. A valid empty
   list replaces this server's ids. A bad answer, key or connection sets a safe failure code instead.

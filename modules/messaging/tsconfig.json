@@ -16,6 +16,12 @@
       "path": "../../packages/shared"
     },
     {
+      "path": "../agents"
+    },
+    {
+      "path": "../workspaces"
+    },
+    {
       "path": "../projects"
     },
     {

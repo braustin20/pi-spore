@@ -1,4 +1,5 @@
 import Type, { type Static } from "typebox";
+import { TrustedModelServer } from "./model-servers.js";
 
 const strict = { additionalProperties: false };
 const label = Type.String({ pattern: "\\S", maxLength: 100 });
@@ -30,6 +31,7 @@ export type MessagingAssistantList = Static<typeof MessagingAssistantList>;
 const id = Type.String({ pattern: "^[A-Za-z0-9_-]+$", maxLength: 128 });
 const text = Type.String({ pattern: "^(?=\\s*\\S)[^\\x00\\uD800-\\uDFFF]+$", maxLength: 8_000 });
 const kind = Type.Union([Type.Literal("notice"), Type.Literal("question")]);
+const modelChange = Type.Literal("model_change");
 const target = { projectId: id, requestId: id };
 const reason = Type.Union([Type.Literal("unavailable"), Type.Literal("declined")]);
 const status = Type.Union([
@@ -37,10 +39,18 @@ const status = Type.Union([
   Type.Literal("delivered"),
   Type.Literal("answered"),
   Type.Literal("failed"),
+  Type.Literal("refreshed"),
+  Type.Literal("informational"),
 ]);
 
 export const MessagingRetryKey = Type.String({ pattern: "^[!-~]+$", maxLength: 128 });
-export const MessagingSubmit = Type.Object({ projectId: id, kind, text }, strict);
+export const MessagingSubmit = Type.Union([
+  Type.Object({ projectId: id, kind, text }, strict),
+  Type.Object(
+    { projectId: id, kind: modelChange, server: TrustedModelServer.properties.name },
+    strict,
+  ),
+]);
 export type MessagingSubmit = Static<typeof MessagingSubmit>;
 export const MessagingStatus = Type.Object(target, strict);
 export type MessagingStatus = Static<typeof MessagingStatus>;
@@ -82,7 +92,13 @@ export const MessagingThread = Type.Object(
     entries: Type.Array(
       Type.Union([
         Type.Object(
-          { ...entry, grantId: id, author: Type.Literal("assistant"), kind, ...outcome },
+          {
+            ...entry,
+            grantId: id,
+            author: Type.Literal("assistant"),
+            kind: Type.Union([kind, modelChange]),
+            ...outcome,
+          },
           strict,
         ),
         Type.Object({ ...reply, grantId: id, requestId: id }, strict),

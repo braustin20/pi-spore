@@ -4,8 +4,10 @@ import { type AddressInfo, connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { json, text } from "node:stream/consumers";
+import { createAgentsModule } from "@pi-spore/mod-agents/server";
 import { projectsModule } from "@pi-spore/mod-projects/server";
 import { vcsFolderModule } from "@pi-spore/mod-vcs-folder/server";
+import { workspacesModule } from "@pi-spore/mod-workspaces/server";
 import { createTestServer, TEST_TOKEN } from "@pi-spore/server-core/testing";
 import { MessagingAssistant, MessagingReceipt, type Project, parse } from "@pi-spore/shared";
 import { expect, it, onTestFinished, vi } from "vitest";
@@ -29,7 +31,10 @@ async function start(settings: object, lookup: () => "127.0.0.1" | undefined = (
       ports[name] = (listener.address() as AddressInfo).port;
     },
   });
-  const server = await createTestServer([projectsModule, vcsFolderModule, messaging], { home });
+  const server = await createTestServer(
+    [projectsModule, vcsFolderModule, workspacesModule, createAgentsModule(), messaging],
+    { home },
+  );
   onTestFinished(async () => {
     for (const listener of listeners) {
       listener.closeAllConnections();

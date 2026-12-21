@@ -310,6 +310,10 @@ not built in v1.
 - R19.11 Separate opt-in loopback and Tailscale listeners offer the same messaging API. The operator limits
   the Tailscale port by source in the desktop firewall. No Serve or Funnel for messaging. The scope applies
   to the API and CLI, not to the assistant process.
+- R19.12 Any current assistant project grant can signal a model change by global trusted server alias
+  (ADR 0228). Only the desktop discovers models. Unknown aliases trigger no fetch. The thread and scoped
+  receipt record a coarse result, never model ids or settings. No inference, notification or automatic
+  repeat of an uncertain attempt.
 
 ## Out of scope for v1
 

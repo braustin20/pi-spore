@@ -1,8 +1,8 @@
 # Assistant messaging
 
-Both listeners are off by default. They offer only notices, questions, status and addressed replies.
-No tasks, approvals, model changes, raw memory, sessions or terminal access. Messages are input, not user
-permission. The scoped CLI and HTTP API are available; there is no messaging UI or automatic responder yet.
+Both listeners are off by default. They offer notices, questions, model discovery signals, status and
+addressed replies. No tasks, approvals, model configuration, raw memory, sessions or terminal access.
+Messages are input, not user permission. There is no messaging UI or automatic responder yet.
 The CLI and API limit what they serve; they do not sandbox a local assistant or prevent it from independently
 reaching the desktop UI and user token.
 
@@ -10,7 +10,9 @@ reaching the desktop UI and user token.
 
 1. With the user's approval, enroll one identity per assistant and grant only the intended projects through
    the [desktop API](architecture.md#11i-assistant-messaging). The user token stays on the desktop. There is
-   no per-message approval. Use the project id, not its name.
+   no per-message approval. Use the project id, not its name. **Every current grant can request discovery
+   on any globally trusted model server by alias.** This can change the available models for all projects.
+   The assistant cannot add a server or select a model.
 2. The enrollment result names a private credential file under `~/.pi-spore/messaging/`. Give only the
    intended assistant access to its file. For a remote assistant, transfer it privately over an authenticated,
    encrypted channel. Keep the directory `0700` and file `0600` at both ends. Never put the bearer in settings,
@@ -71,6 +73,11 @@ printf '%s' '{"projectId":"project-1","kind":"notice","text":"Ready"}' |
     --credential-file /home/operator/.pi-spore/messaging/assistant.token \
     --retry-key example-notice-1 --port 7431
 
+printf '%s' '{"projectId":"project-1","kind":"model_change","server":"lab"}' |
+  pi-spore messaging submit \
+    --credential-file /home/operator/.pi-spore/messaging/assistant.token \
+    --retry-key example-change-1 --port 7431
+
 printf '%s' '{"projectId":"project-1","requestId":"request-1"}' |
   pi-spore messaging status \
     --credential-file /home/operator/.pi-spore/messaging/assistant.token --port 7431
@@ -113,17 +120,24 @@ most 64 KiB. Only the fields below are allowed. Ids are 1–128 ASCII letters, d
 
 | Exact path | Body | HTTP 200 JSON |
 |---|---|---|
-| `/submit` | `{ projectId, kind, text }` | `{ requestId, status, reason }` |
+| `/submit` | `{ projectId, kind, text }` or `{ projectId, kind: "model_change", server }` | `{ requestId, status, reason }` |
 | `/status` | `{ projectId, requestId }` | `{ requestId, status, reason }` |
 | `/replies` | `{ projectId, requestId, after?, limit? }` | `{ replies: [{ id, author, text, createdAt }, …] }` |
 
 - Submit requires `Idempotency-Key`: 1–128 visible ASCII characters without spaces. Use a new key for
   each submission. Retry the same body with the same key, even across transports. It returns the same
   request id and **current** status, not a cached response. The bearer and project grant are checked again.
-- `kind` is `notice` or `question`. Text must be nonblank, at most 8,000 characters, without NUL or unpaired
-  surrogates. A notice is `delivered` when recorded, not necessarily read. A question starts `accepted`;
+- With `text`, `kind` is `notice` or `question`. Text must be nonblank, at most 8,000 characters, without
+  NUL or unpaired surrogates. A notice is `delivered` when recorded, not necessarily read. A question starts `accepted`;
   it can become `delivered`, `answered` or `failed`. `reason` is null except on failure (`unavailable` or
   `declined`). A desktop reply answers an open question. Follow-ups do not change a terminal outcome.
+- `model_change` takes only a desktop server alias: 1–63 lowercase ASCII letters, digits or hyphens,
+  starting with a letter or digit. Secret-like names are rejected. Never send a URL, credential, settings
+  or text. A notice never triggers discovery. The first submission waits for discovery; status and concurrent
+  retries can show `accepted` while pending. `refreshed` means discovery succeeded, even for an empty list.
+  `informational` means no matching trusted server; unknown aliases trigger no fetch. Both have null `reason`.
+  Failure or interruption gives `failed` with `reason: "unavailable"`. A retry with the same key never starts
+  another refresh. No model ids, diagnostics, inference, notifications or automatic replies.
 - Poll replies in insertion order. `author` is `user` or `recipient`. `createdAt` is Unix time in milliseconds.
   Pass the last reply id as `after` to continue exclusively. `limit` is an integer from 1 to 100 (default 50).
   No push, WebSockets, setup, thread browsing, user reply or recipient transitions on these ports.

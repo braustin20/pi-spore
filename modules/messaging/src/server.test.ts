@@ -6,11 +6,14 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createAgentsModule } from "@pi-spore/mod-agents/server";
 import { type Projects, ProjectsKey, projectsModule } from "@pi-spore/mod-projects/server";
 import { vcsFolderModule } from "@pi-spore/mod-vcs-folder/server";
+import { workspacesModule } from "@pi-spore/mod-workspaces/server";
 import { createTestServer, type TestServer } from "@pi-spore/server-core/testing";
 import {
   MessagingAssistant,
@@ -21,7 +24,7 @@ import {
   type Project,
   parse,
 } from "@pi-spore/shared";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   type MessagingLookup,
   MessagingLookupKey,
@@ -41,12 +44,16 @@ let peer: MessagingPeer;
 let transition: MessagingRecipient;
 let projects: Projects;
 let expireCoreResponses: () => void;
+const resourceArgs = vi.fn(async () => ["--no-extensions"]);
+const fetchModels = vi.fn<typeof fetch>();
 
 async function start(firstId = 0) {
   server = await createTestServer(
     [
       projectsModule,
       vcsFolderModule,
+      workspacesModule,
+      createAgentsModule({ resourceArgs, pi: { command: "unused", args: [] } }),
       messagingModule,
       {
         id: "messaging-probe",
@@ -66,10 +73,13 @@ async function start(firstId = 0) {
 }
 
 beforeEach(async () => {
+  vi.stubGlobal("fetch", fetchModels.mockReset());
+  resourceArgs.mockClear();
   home = mkdtempSync(join(tmpdir(), "pi-spore-messaging-"));
   await start();
 });
 afterEach(() => {
+  vi.unstubAllGlobals();
   server.close();
   rmSync(home, { recursive: true, force: true });
 });
@@ -319,6 +329,178 @@ it("isolates assistants and projects and keeps ended grants and stale retries de
     { id: pending.requestId, status: "accepted" },
     { id: fresh.requestId },
   ]);
+});
+
+function modelChange(projectId: string) {
+  const config = {
+    name: "lab",
+    endpoint: "https://lab.example/v1",
+    profile: {
+      streamingText: true,
+      tools: true,
+      contextWindow: 8192,
+      maxOutput: 1024,
+      cost: "free",
+    },
+  };
+  writeFileSync(
+    join(home, "model-servers.json"),
+    JSON.stringify({ version: 1, generation: 1, servers: [{ config }] }),
+  );
+  return { projectId, kind: "model_change", server: config.name } as const;
+}
+
+function holdDiscovery() {
+  const started = Promise.withResolvers<void>();
+  const response = Promise.withResolvers<Response>();
+  fetchModels.mockImplementationOnce(() => {
+    started.resolve();
+    return response.promise;
+  });
+  return { started: started.promise, respond: response.resolve };
+}
+
+function holdDispatch() {
+  const queued = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  let checks = 0;
+  projects.registerTrait({
+    id: "pause",
+    async detect() {
+      if (++checks === 2) {
+        queued.resolve();
+        await resume.promise;
+      }
+      return undefined;
+    },
+  });
+  return { queued: queued.promise, resume: resume.resolve };
+}
+
+it("refreshes once across concurrent and restarted retries and publishes only a quiet receipt", async () => {
+  const { projectId, scope, bearer } = await setupThread();
+  const change = modelChange(projectId);
+  const held = holdDiscovery();
+  const send = () => peer.submit(bearer, "change", change);
+  server.events.published.length = 0;
+  const first = send();
+  await held.started;
+  const { requestId, status } = await send();
+  expect(status).toBe("accepted");
+  await expect(peer.submit(bearer, "change", { ...change, server: "other" })).rejects.toMatchObject(
+    { status: 422 },
+  );
+  held.respond(Response.json({ object: "list", data: [{ id: "internal/model" }] }));
+  const result = { requestId, status: "refreshed", reason: null };
+  expect(await first).toEqual(result);
+  expect(server.events.published).toEqual([]);
+  server.close();
+  await start(100);
+  expect(await send()).toEqual(result);
+  expect(await peer.status(bearer, { projectId, requestId })).toEqual(result);
+  expect(await history(scope)).toMatchObject([
+    { id: requestId, kind: "model_change", text: "lab", status: "refreshed", reason: null },
+  ]);
+  expect(fetchModels).toHaveBeenCalledExactlyOnceWith(
+    "https://lab.example/v1/models",
+    expect.objectContaining({ method: "GET", redirect: "manual" }),
+  );
+  expect(resourceArgs).not.toHaveBeenCalled();
+});
+
+it("never discovers from notices, unknown aliases or supplied destinations and settings", async () => {
+  const { projectId, bearer } = await setupThread();
+  const change = modelChange(projectId);
+  const catalog = () => readFileSync(join(home, "model-servers.json"), "utf8");
+  const before = catalog();
+  for (const fields of [
+    { server: "https://other.example" },
+    { server: "127.0.0.1" },
+    { text: "extra" },
+    { secretRef: "none" },
+  ]) {
+    await expect(peer.submit(bearer, "bad", { ...change, ...fields })).rejects.toMatchObject({
+      name: "ValidationError",
+    });
+  }
+  await peer.submit(bearer, "notice", { projectId, kind: "notice", text: JSON.stringify(change) });
+  expect(await peer.submit(bearer, "unknown", { ...change, server: "other" })).toMatchObject({
+    status: "informational",
+    reason: null,
+  });
+  expect(fetchModels).not.toHaveBeenCalled();
+  expect(catalog()).toBe(before);
+});
+
+it("resumes only queued discovery and keeps failed and interrupted attempts unavailable", async () => {
+  const { projectId, bearer } = await setupThread();
+  const change = modelChange(projectId);
+  const send = (id: string) => peer.submit(bearer, id, change);
+  fetchModels.mockRejectedValueOnce(new Error("private network detail"));
+  const failed = await send("failure");
+  expect(failed).toEqual({
+    requestId: expect.any(String),
+    status: "failed",
+    reason: "unavailable",
+  });
+  const held = holdDiscovery();
+  void send("in-flight");
+  await held.started;
+  const pending = holdDispatch();
+  void send("queued");
+  await pending.queued;
+  const { requestId } = await send("queued");
+  server.close();
+  fetchModels.mockResolvedValueOnce(Response.json({ object: "list", data: [] }));
+  await start(100);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  expect(await send("failure")).toEqual(failed);
+  expect(await send("in-flight")).toMatchObject({ status: "failed", reason: "unavailable" });
+  expect(await peer.status(bearer, { projectId, requestId })).toEqual({
+    requestId,
+    status: "refreshed",
+    reason: null,
+  });
+  expect(fetchModels).toHaveBeenCalledTimes(3);
+});
+
+it("blocks queued discovery and late results when access ends and is restored", async () => {
+  const { projectId, scope, bearer } = await setupThread();
+  const change = modelChange(projectId);
+  const send = () => peer.submit(bearer, "change", change);
+  const held = holdDiscovery();
+  const first = send();
+  await held.started;
+  const { requestId } = await send();
+  const pending = holdDispatch();
+  const second = peer.submit(bearer, "queued", change);
+  await pending.queued;
+  for (const projectIds of [[], [projectId]]) {
+    await assistant(
+      await server.request(
+        "PUT",
+        `${root}/${scope.assistantId}/grants`,
+        { projectIds },
+        key(`replace-${projectIds.length}`),
+      ),
+      200,
+    );
+  }
+  pending.resume();
+  held.respond(Response.json({ object: "list", data: [] }));
+  await expect(second).rejects.toMatchObject({ status: 404 });
+  await expect(first).rejects.toMatchObject({ status: 404 });
+  server.close();
+  await start(100);
+  await expect(send()).rejects.toMatchObject({ status: 422 });
+  await expect(peer.status(bearer, { projectId, requestId })).rejects.toMatchObject({
+    status: 404,
+  });
+  expect(await history(scope)).toMatchObject([
+    { id: requestId, status: "accepted" },
+    { status: "accepted" },
+  ]);
+  expect(fetchModels).toHaveBeenCalledOnce();
 });
 
 it("drops a late answer when the project disappears during the access check", async () => {

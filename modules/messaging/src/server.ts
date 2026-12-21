@@ -60,6 +60,7 @@ const MIGRATIONS = [
   CREATE INDEX messaging_replies ON messaging_entries(request_id, seq);
   CREATE INDEX messaging_history ON messaging_grants(assistant_id, project_id);
   CREATE UNIQUE INDEX messaging_user_keys ON messaging_entries(retry_key) WHERE author = 'user'`,
+  `ALTER TABLE messaging_entries ADD COLUMN refresh_state TEXT`,
 ];
 
 type Change = CreateMessagingAssistantRequest | { id: string; projectIds: string[] | null };
@@ -195,7 +196,7 @@ export function createMessagingModule(test?: ListenerTestOptions): ServerModule 
       );
     });
   }
-  return { id: "messaging", requires: ["projects"], core: false, setup };
+  return { id: "messaging", requires: ["projects", "agents"], core: false, setup };
 }
 
 export const messagingModule = createMessagingModule();
