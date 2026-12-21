@@ -239,10 +239,7 @@ it("orders parallel lane handoffs and targets the blocking finding, stalled turn
   await send("runs:list", parent);
   await send("pipelines:export", { ...single, workspaceId: "export" });
   await send("pipelines:button", download);
-  await send("pipelines:csv", { ...single, workspaceId: "csv", name: csv.name }, writer, {
-    ...download,
-    id: writer.id,
-  });
+  await send("pipelines:csv", { ...single, workspaceId: "csv", name: csv.name }, writer);
   expect(listeners.size).toBe(4);
   expect(page.textContent).toContain("CSV writer: review blocked");
   expect(page.textContent).toContain("Download: gate failed");

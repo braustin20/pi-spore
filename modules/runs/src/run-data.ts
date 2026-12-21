@@ -105,9 +105,8 @@ export function PipelineFeed({
     const unsubscribe = api.subscribe(`pipelines:${workspaceId}`, (raw) => {
       if (!listening) return;
       const snapshot = parse(PipelineEvent, raw, "pipeline event");
-      const runs = snapshot.runs.filter((run) => run.workspaceId === workspaceId);
       update((before) =>
-        new Map(before).set(workspaceId, reconcile(before.get(workspaceId), runs)),
+        new Map(before).set(workspaceId, reconcile(before.get(workspaceId), snapshot.runs)),
       );
     });
     return () => {
