@@ -1,6 +1,6 @@
 # 0172. Playwright is a dev tool for screenshots only
 
-- Status: Accepted
+- Status: Accepted; [0224](0224-workspace-viewport-check.md) makes one exception to the screenshots-only rule
 - Date: 2026-11-10
 
 ## Context

@@ -488,7 +488,7 @@ function ChatView({
           follow.onScroll();
         }}
         className={cn(
-          "min-h-0 overflow-y-auto [scrollbar-gutter:stable_both-edges] [scrollbar-width:thin]",
+          "relative min-h-0 overflow-y-auto [scrollbar-gutter:stable_both-edges] [scrollbar-width:thin]",
           projectAgent ? "flex-[1_1_25%]" : "flex-1",
         )}
       >

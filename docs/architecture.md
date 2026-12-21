@@ -2819,7 +2819,7 @@ R11.
   brief as a follow-up after its current run. A card with an open workspace answers 409 `card_has_workspace`. A
   blocked card answers 409 `card_blocked` unless the request carries `confirmBlocked: true`; the board asks the user
   first.
-- Ordinary new and existing workspaces also get private evidence ([ADR 0224](decisions/0224-private-card-context.md)).
+- Ordinary new and existing workspaces also get private evidence ([ADR 0225](decisions/0225-private-card-context.md)).
   Snapshot the title, labels and notes in that order as a search query, capped at 4,096 UTF-16 units. At send
   time call `MemoryKey.search` for the receiving workspace's project with `baseline: true` (section 14). Send
   the sourced passages and preferences with conditions, evidence status, revision, clipping, coverage and

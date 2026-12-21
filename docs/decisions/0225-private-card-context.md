@@ -1,4 +1,4 @@
-# 0224. Private evidence in orchestrator card prompts
+# 0225. Private evidence in orchestrator card prompts
 
 - Status: Accepted; amends [0220](0220-portable-project-memory.md) (access, retention and durable change delivery)
 - Date: 2026-12-21
