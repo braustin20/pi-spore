@@ -3030,7 +3030,13 @@ The resolver is `createSettings` in `packages/server-core`; modules reach it as 
   `server.allowedLogins` asks first ("Change remote access?"), because a wrong value can lock you out. The
   "Workspace settings" panel stays read-only. Other web modules add panels between "Global settings" and
   "Workspace settings" through `SettingsPageKey` (`modules/projects/src/web-contract.ts`), sorted by `order`. The
-  agents module adds "Role models" there: each role and subagent has a model picker, Reset model and Thinking.
+  agents module adds "Model servers" before "Role models". Add server requires a new provider name, a fixed
+  OpenAI-compatible base URL, limits, pricing and confirmation of streaming text chat and tools for every
+  current and future model. The optional key field takes only the desktop file name without `.key`. The browser
+  sends a file reference, never the key. Trust and refresh saves even if discovery fails. Refresh and Retry
+  force discovery for one server. The panel reads the list on open and after each change. Removing a server
+  requires confirmation and stops trusted access. None of these actions reassign chats, roles, defaults or routes.
+- In "Role models" each role and subagent has a model picker, Reset model and Thinking.
   Changes save at once with `PUT /api/agents/role-models/:name` and show the list it answers. They apply only to
   new sessions. Routed workers may use the router's thinking level instead. The hermes module adds
   "Hermes": the connector's status (section 11h).

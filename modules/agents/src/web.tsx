@@ -52,6 +52,7 @@ import { Composer, DialogCard } from "./composer.js";
 import { CurrentWork } from "./current-work.js";
 import { Helpers } from "./helpers.js";
 import { MessageList, setFileLink } from "./messages.js";
+import { ModelServersSection } from "./model-servers-section.js";
 import { activity, emptyPage, reducePage } from "./page-state.js";
 import { PhoneChatItems, PhoneChatPicker } from "./phone-row.js";
 import { RoleModelsSection } from "./role-models-section.js";
@@ -704,7 +705,9 @@ export const agentsWeb: WebModule = {
     const view = host.use(WorkspaceViewKey);
     view.setMain((props) => <ChatPane key={props.workspace.id} {...props} />);
     view.setStatus(useAgentStatus);
-    host.use(SettingsPageKey).addSection({
+    const settings = host.use(SettingsPageKey);
+    settings.addSection({ id: "model-servers", order: 5, component: ModelServersSection });
+    settings.addSection({
       id: "role-models",
       order: 10,
       component: RoleModelsSection,

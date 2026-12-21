@@ -110,7 +110,10 @@ What exists now:
 - **Rail:** Home, Board, Runs, Workspaces, Project Agents, Usage, Settings and, when enabled, Hermes.
   The phone header has the same links. A module adds an entry with `rail: { order, icon }` on its page.
 - **Settings:** a full-width Projects link with a folder icon and a trailing chevron sits above Global settings.
-  Settings stays lit on the project list and project details.
+  Settings stays lit on the project list and project details. The Model servers panel comes before Role models.
+  Add server opens an inline form. Choosing Common rates reveals four prices. Each row shows the name, API base URL, model
+  count, freshness and actions. On phones the fields and rows stack, with Refresh or Retry beside Remove.
+  A failed refresh marks the last count and time as last known, not as a successful empty list.
 - **Home:** the Project Agents panel links to the directory with **All agents →**. Each project name opens its
   agent. The status sits beside the name on desktop and below it on phones. The running workspace count opens
   an indented list with workspace and chat links, extra chat count, activity, status and time. On phones the
