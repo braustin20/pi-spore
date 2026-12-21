@@ -37,6 +37,7 @@ import type {
   AgentChange,
   AgentHandoff,
   AgentLiveState,
+  DeliveryContext,
   LaunchContext,
   ModelCall,
 } from "./contract.js";
@@ -166,6 +167,7 @@ interface Live {
   /** The bridge token of the running process. */
   token?: string;
   starting?: Promise<PiProcess>;
+  preparingContext?: boolean;
   stopping: boolean;
   chat: ChatState;
   /** False until the transcript has been read once, so a stopped agent's snapshot still shows its history. */
@@ -539,10 +541,20 @@ export class AgentManager {
     message: string,
     whileBusy: "steer" | "followUp" = "steer",
     images: readonly { type: "image"; data: string; mimeType: string }[] = [],
-  ): Promise<string> {
+    prepare?: (workspace: Workspace) => Promise<DeliveryContext>,
+  ) {
     const live = this.get(id);
-    const process = await this.ensureRunning(live);
-    this.clearIdle(live);
+    let process: PiProcess;
+    let context: DeliveryContext | undefined;
+    // A waiting agent must not evict this process while the delivery reads its sources.
+    if (prepare) live.preparingContext = true;
+    try {
+      process = await this.ensureRunning(live);
+      this.clearIdle(live);
+      if (prepare) context = await prepare(this.options.workspace(live.record.workspaceId));
+    } finally {
+      if (prepare) delete live.preparingContext;
+    }
     this.setWaiting(live, null);
     if (live.record.title === null) this.setTitle(live, chatTitle(message));
     // Pi 1.5.0 removes a queued steer on delivery by its text, and only when that text is not empty
@@ -554,7 +566,7 @@ export class AgentManager {
         ? `(${images.length > 1 ? "images" : "image"})`
         : message;
     const fields = {
-      message: piMessage,
+      message: context ? `${piMessage}\n\n${context.text}` : piMessage,
       ...(images.length > 0 ? { images } : {}),
       ...(live.chat.busy ? { streamingBehavior: whileBusy } : {}),
     };
@@ -565,12 +577,17 @@ export class AgentManager {
       result = await process.request<{ disposition?: string }>("prompt", fields);
     } catch (error) {
       live.unstarted.delete(token);
+      // A refusal can echo the prompt into the durable error and logs.
+      if (context) {
+        this.armIdle(live);
+        throw new Error("Pi did not accept the prompt with private context.");
+      }
       throw error;
     }
     const disposition = result?.disposition ?? "started";
     // Only a started run sends the `agent_start` that clears it; a command or a queued message never does.
     if (disposition !== "started") live.unstarted.delete(token);
-    return disposition;
+    return { disposition, commit: context?.commit };
   }
 
   /**
@@ -1514,6 +1531,7 @@ export class AgentManager {
   }
 
   private isIdle(live: Live): boolean {
+    if (live.preparingContext) return false;
     const queued = live.chat.queue.steering.length + live.chat.queue.followUp.length;
     if (!live.process?.alive || live.chat.busy || queued > 0 || live.dialogs.size > 0) return false;
     // A running helper delivers its result to this process.

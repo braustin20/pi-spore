@@ -1,5 +1,6 @@
 import { AgentsKey } from "@pi-spore/mod-agents/server";
 import { ApprovalsKey, HomeItemsKey } from "@pi-spore/mod-attention/server";
+import { MemoryKey } from "@pi-spore/mod-memory/server";
 import { ProjectsKey } from "@pi-spore/mod-projects/server";
 import { RunsKey } from "@pi-spore/mod-runs/server";
 import { WorkspacesKey } from "@pi-spore/mod-workspaces/server";
@@ -27,6 +28,7 @@ import {
   type Workspace,
 } from "@pi-spore/shared";
 import { dueState, localDay } from "./board.js";
+import { cardContext, cardQuery } from "./context.js";
 import { type Cards, CardsKey } from "./contract.js";
 
 export * from "./contract.js";
@@ -71,6 +73,14 @@ const MIGRATIONS = [
   "ALTER TABLE kanban_cards ADD COLUMN model TEXT",
   // Set when retention deletes the card's workspace. The board hides the card until it leaves Done.
   "ALTER TABLE kanban_cards ADD COLUMN archived_at INTEGER",
+  `CREATE TABLE kanban_note_receipts (
+    project_id TEXT NOT NULL,
+    workspace_id TEXT NOT NULL,
+    scope TEXT NOT NULL,
+    note_id TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    PRIMARY KEY (project_id, workspace_id, scope, note_id)
+  )`,
 ];
 
 /** The approval kind of `kanban_start_card`. */
@@ -165,7 +175,7 @@ function checkDue(due: string): string {
 
 export const kanbanModule: ServerModule = {
   id: "kanban",
-  requires: ["projects", "workspaces", "agents", "attention", "runs"],
+  requires: ["projects", "workspaces", "agents", "attention", "runs", "memory"],
   core: false,
   setup(host) {
     host.store.migrate("kanban", MIGRATIONS);
@@ -175,6 +185,7 @@ export const kanbanModule: ServerModule = {
     const approvals = host.use(ApprovalsKey);
     const homeItems = host.use(HomeItemsKey);
     const runs = host.use(RunsKey);
+    agents.setDeliveryContext(cardContext(host.store, host.use(MemoryKey)));
 
     const load = (id: string): CardRow => {
       const row = host.store.get<CardRow>("SELECT * FROM kanban_cards WHERE id = ?", id);
@@ -595,7 +606,13 @@ export const kanbanModule: ServerModule = {
           row.id,
         );
         move(load(row.id), "in-progress", undefined, run ? "run-started" : "workspace-started");
-        agents.deliver(chatId, cardBrief(toCard(load(row.id)), options.origin));
+        const linked = toCard(load(row.id));
+        const ordinary = !run && !runs.runOf(workspace.id) && !runs.laneOf(workspace.id);
+        agents.deliver(
+          chatId,
+          cardBrief(linked, options.origin),
+          ordinary ? cardQuery(linked) : undefined,
+        );
       });
       publish();
       return {
@@ -718,6 +735,7 @@ export const kanbanModule: ServerModule = {
     // no longer blocks, so its blocker links go.
     workspaces.beforeDeleteWorkspace(async (workspace) => {
       host.store.transaction(() => {
+        host.store.run("DELETE FROM kanban_note_receipts WHERE workspace_id = ?", workspace.id);
         host.store.run(
           "UPDATE kanban_cards SET workspace_id = NULL, archived_at = ? WHERE workspace_id = ?",
           host.now(),

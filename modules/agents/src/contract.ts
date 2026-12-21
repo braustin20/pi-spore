@@ -123,6 +123,22 @@ export type UserPromptHook = (
   message: string,
 ) => Promise<(() => string | undefined) | undefined>;
 
+export interface DeliveryQuery {
+  query: string;
+  queryTruncated: boolean;
+}
+
+export interface DeliveryContext {
+  text: string;
+  /** Runs in the transaction that marks the delivery done. */
+  commit?(): void;
+}
+
+export type DeliveryContextHook = (
+  workspace: Workspace,
+  query: DeliveryQuery,
+) => Promise<DeliveryContext>;
+
 export interface Agents {
   /**
    * Queues a message for the agent as a durable delivery (architecture 6): a prompt when it is idle, a follow-up when
@@ -130,7 +146,9 @@ export interface Agents {
    * job on the runner are written at once, so a caller inside `store.transaction` commits them together with its own
    * changes.
    */
-  deliver(agentId: string, message: string): void;
+  deliver(agentId: string, message: string, context?: DeliveryQuery): void;
+  /** Only the query is queued. Prepare the addition after startup on every send attempt. */
+  setDeliveryContext(prepare: DeliveryContextHook): void;
   /**
    * The workspace's active worker chat, created first if the workspace has none yet, as `POST /api/agents` does.
    * Throws a 404 ApiError for an unknown workspace. `model` (`provider/id`) is the model of a chat created by this

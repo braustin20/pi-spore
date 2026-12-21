@@ -15,6 +15,7 @@ import { actionsModule } from "@pi-spore/mod-actions/server";
 import { type AgentEvent, createAgentsModule } from "@pi-spore/mod-agents/server";
 import { artifactsModule } from "@pi-spore/mod-artifacts/server";
 import { attentionModule } from "@pi-spore/mod-attention/server";
+import { type Memory, MemoryKey, memoryModule } from "@pi-spore/mod-memory/server";
 import { pipelinesModule } from "@pi-spore/mod-pipelines/server";
 import { projectsModule } from "@pi-spore/mod-projects/server";
 import { runsModule } from "@pi-spore/mod-runs/server";
@@ -47,25 +48,36 @@ let agents: ReturnType<typeof createAgentsModule>;
 let scratch: string;
 let record: string;
 let cards: Cards;
+let memory: Memory;
+let beforeLaunch: (() => Promise<void>) | undefined;
 
 /** Hands the test the module's interface, as another module would get it. */
 const probe: ServerModule = {
   id: "probe",
-  requires: ["kanban"],
+  requires: ["kanban", "memory"],
   core: false,
   setup(host) {
     cards = host.use(CardsKey);
+    memory = host.use(MemoryKey);
   },
 };
 
 beforeEach(async () => {
   scratch = realpathSync(mkdtempSync(join(tmpdir(), "pi-spore-kanban-")));
   record = join(scratch, "launches.jsonl");
+  beforeLaunch = undefined;
   agents = createAgentsModule({
     pi: { command: process.execPath, args: [FAKE_PI] },
-    resourceArgs: async () => ["--no-extensions"],
+    resourceArgs: async () => {
+      await beforeLaunch?.();
+      return ["--no-extensions"];
+    },
     roleDefaults: async () => ({ provider: "fake", modelId: "orchestrator-1", thinking: "high" }),
-    baseEnv: { PATH: process.env.PATH, FAKE_PI_RECORD: record },
+    baseEnv: {
+      PATH: process.env.PATH,
+      FAKE_PI_RECORD: record,
+      FAKE_PI_REFUSE_FILE: join(scratch, "refuse"),
+    },
     idleStopMs: 60_000,
     startTimeoutMs: 1_000,
   });
@@ -80,6 +92,7 @@ beforeEach(async () => {
     artifactsModule,
     pipelinesModule,
     runsModule,
+    memoryModule,
     kanbanModule,
     probe,
   ]);
@@ -407,7 +420,106 @@ describe("blockers", () => {
   });
 });
 
+const receipts = () => server.store.all("SELECT * FROM kanban_note_receipts ORDER BY scope");
+
 describe("starting work from a card", () => {
+  it("adds bounded project evidence and global preferences privately on new and existing starts", async () => {
+    const { id: projectId } = await addProject("game");
+    const note = {
+      scope: "project" as const,
+      title: "Crafting",
+      conditions: "Version two only",
+      body: `Private layout ${"x".repeat(700)} clipped tail`,
+    };
+    const saved = await memory.create(projectId, note);
+    const withdrawn = await memory.create(projectId, { ...note, body: "Outdated layout" });
+    beforeLaunch = async () => {
+      await memory.forget(
+        { projectId, scope: "project", id: withdrawn.id },
+        { version: withdrawn.version },
+      );
+    };
+    await memory.create((await addProject("other")).id, { ...note, body: "Other project layout" });
+    const global = await memory.create(projectId, {
+      ...note,
+      scope: "global",
+      title: "Style",
+      body: "Prefer short names",
+    });
+    const card = await addCard({ title: "Polish", labels: ["crafting"], body: "x".repeat(5000) });
+    const first = await startCard(card.id, { projectId, isolation: "in-place" });
+    const message = userMessages(first.chatId)[0] ?? "";
+    expect(message).not.toMatch(/Other project layout|Outdated layout|clipped tail/);
+    expect(JSON.parse(message.split("\n").at(-1) ?? "")).toMatchObject({
+      queryTruncated: true,
+      docs: "unavailable",
+      matches: [
+        {
+          id: saved.id,
+          revision: 1,
+          status: "user-confirmed",
+          conditions: note.conditions,
+          source: { reference: "Workbench" },
+          clipped: true,
+          text: expect.stringContaining("Private layout"),
+        },
+      ],
+      baseline: [{ id: global.id, text: "Prefer short names" }],
+    });
+    expect((await getCard(card.id)).card.body).toBe(card.body);
+    const recipient = { project_id: projectId, workspace_id: first.workspace.id };
+    expect(receipts()).toEqual([
+      { ...recipient, scope: "global", note_id: global.id, revision: 1 },
+      { ...recipient, scope: "project", note_id: saved.id, revision: 1 },
+    ]);
+
+    await memory.correct(
+      { projectId, scope: "project", id: saved.id },
+      {
+        version: saved.version,
+        title: note.title,
+        conditions: "",
+        body: "Updated layout",
+      },
+    );
+    const next = await addCard({ title: "Adjust", body: "Crafting" });
+    await startCard(next.id, { workspaceId: first.workspace.id });
+    expect(userMessages(first.chatId).at(-1)).toContain("Updated layout");
+    expect(receipts()).toMatchObject([{ revision: 1 }, { note_id: saved.id, revision: 2 }]);
+  });
+
+  it("records nothing on refusal and refreshes a queued brief after withdrawal", async () => {
+    const { id: projectId } = await addProject("game");
+    const note = await memory.create(projectId, {
+      scope: "project",
+      title: "Crafting",
+      conditions: "",
+      body: "Withdrawn layout",
+    });
+    const card = await addCard({ title: "Crafting", projectId });
+    const refuse = join(scratch, "refuse");
+    writeFileSync(refuse, "Prompt refused");
+    const { chatId } = parse(
+      StartCardResponse,
+      await json(
+        await server.request("POST", `/api/kanban/cards/${card.id}/start`, {
+          isolation: "in-place",
+        }),
+        201,
+      ),
+      "start",
+    );
+    await until(() => !!agents.manager().view(chatId).deliveryError);
+    expect(receipts()).toEqual([]);
+    await memory.forget({ projectId, scope: "project", id: note.id }, { version: note.version });
+    rmSync(refuse);
+    await json(await server.request("POST", `/api/agents/${chatId}/prompt`, { message: "Next" }));
+    await until(() => userMessages(chatId).includes("Next"));
+    expect(userMessages(chatId)[0]).toContain(`(card ${card.id})`);
+    expect(userMessages(chatId)[0]).not.toContain("Withdrawn layout");
+    expect(receipts()).toEqual([]);
+  });
+
   it("starts a workspace named after the card, links it, and moves the card to In progress", async () => {
     const game = await addProject("game");
     const card = await addCard({ title: "Fix crafting UI", column: "ready" });
@@ -435,7 +547,7 @@ describe("starting work from a card", () => {
     ]);
     // The new workspace's worker chat gets the brief, so the work starts.
     const brief = cardBrief(result.card, "The user started it here.");
-    await until(() => userMessages(result.chatId).includes(brief));
+    expect(userMessages(result.chatId)[0]).toContain(brief);
     expect((await getCard(card.id)).history.at(-1)).toMatchObject({
       from: "ready",
       to: "in-progress",
@@ -717,7 +829,7 @@ describe("starting work in an existing workspace", () => {
         "Make the buttons bigger.",
       ].join("\n"),
     );
-    await until(() => userMessages(agent.id).includes(brief));
+    expect(userMessages(agent.id)[0]).toContain(brief);
     expect((await getCard(card.id)).history.at(-1)).toMatchObject({
       to: "in-progress",
       reason: "workspace-started",
@@ -757,7 +869,9 @@ describe("starting work in an existing workspace", () => {
             : undefined;
         return pi?.type === "queue_update" ? [pi] : [];
       });
-    await until(() => queued().some((update) => update.followUp?.includes(brief)));
+    await until(() =>
+      queued().some((update) => update.followUp?.some((text) => text.startsWith(brief))),
+    );
     expect(queued().every((update) => (update.steering ?? []).length === 0)).toBe(true);
   });
 

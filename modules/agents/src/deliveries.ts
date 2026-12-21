@@ -1,5 +1,6 @@
 import type { JobRunner, Logger, StepOutcome, Store } from "@pi-spore/module-api";
 import type { Workspace } from "@pi-spore/shared";
+import type { DeliveryQuery } from "./contract.js";
 
 export const DELIVERIES_MIGRATION = `CREATE TABLE agents_deliveries (
   id TEXT PRIMARY KEY,
@@ -31,6 +32,7 @@ interface Row {
 export interface DeliveryOptions {
   /** How the message goes in while the chat works. */
   whileBusy: "steer" | "followUp";
+  context?: DeliveryQuery;
   images: { type: "image"; data: string; mimeType: string }[];
 }
 
@@ -44,7 +46,11 @@ export interface DeliveriesOptions {
   /** Whether the agent's chat can run. An older worker chat keeps its rows until it is made active again. */
   canRun(agentId: string): boolean;
   /** Sends the message to the agent, starting it first if needed. Resolves when Pi accepts it. */
-  send(agentId: string, message: string, options?: DeliveryOptions): Promise<void>;
+  send(
+    agentId: string,
+    message: string,
+    options?: DeliveryOptions,
+  ): Promise<StepOutcome<never>["commit"]>;
   /** The error of an agent's pending delivery was set or cleared. Called inside the step's commit. */
   changed(agentId: string): void;
   /** A message for the agent was stored. Called inside `add`'s transaction. */
@@ -179,10 +185,11 @@ export class Deliveries {
     );
     // Retention deleted it.
     if (!row) return { next: null };
+    let accepted: StepOutcome<never>["commit"];
     try {
       const workspace = this.options.workspaceOf(row.agent_id);
       if (workspace.state !== "active" || !this.options.canRun(row.agent_id)) return { wait: true };
-      await this.options.send(
+      accepted = await this.options.send(
         row.agent_id,
         row.message,
         row.options ? (JSON.parse(row.options) as DeliveryOptions) : undefined,
@@ -216,6 +223,7 @@ export class Deliveries {
           this.options.now(),
           row.id,
         );
+        accepted?.();
         if (row.error !== null) this.options.changed(row.agent_id);
       },
     };
