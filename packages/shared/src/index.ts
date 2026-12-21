@@ -207,6 +207,17 @@ export {
   MemorySummary,
 } from "./memory.js";
 export {
+  type ModelServerFailure,
+  ModelServerIds,
+  ModelServerList,
+  ModelServerSnapshot,
+  type ModelServerState,
+  ModelServerView,
+  modelServerView,
+  RefreshModelServerRequest,
+  TrustedModelServer,
+} from "./model-servers.js";
+export {
   AnswerStageRequest,
   AskStageRequest,
   BridgeCutRunRequest,

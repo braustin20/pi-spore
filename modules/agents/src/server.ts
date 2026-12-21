@@ -17,10 +17,12 @@ import {
   orderChats,
   PromptRequest,
   parseJsonBody,
+  RefreshModelServerRequest,
   RenameChatRequest,
   SetModelRequest,
   SetRoleModelRequest,
   SetThinkingRequest,
+  TrustedModelServer,
   type Workspace,
 } from "@pi-spore/shared";
 import {
@@ -48,6 +50,7 @@ import {
   SPORE_SKILLS,
 } from "./launch.js";
 import { AgentManager, type AgentRecord, type ManagerOptions } from "./manager.js";
+import { ModelCatalog } from "./model-catalog.js";
 import { FALLBACK_ROLES, listRoleModels, writeRoleModel } from "./role-models.js";
 import type { PiCommand } from "./rpc.js";
 import { declareAgentSettings } from "./settings.js";
@@ -353,6 +356,7 @@ export function createAgentsModule(
         maxCount: options.maxImagesPerMessage ?? resolved.get(keys.maxImagesPerMessage).value,
       };
       manager = agents;
+      const catalog = new ModelCatalog(host.home.root, host.now);
       projects.registerModels(() => agents.availableModels());
       for (const row of host.store.all<Row>("SELECT * FROM agents_agents"))
         agents.track(toRecord(row));
@@ -520,6 +524,7 @@ export function createAgentsModule(
         },
         roleDefaults: (role) => agents.roleDefaults(role),
         availableModels: (callerAgentId) => agents.availableModels(callerAgentId),
+        refreshModelServer: async (name) => structuredClone(await catalog.refresh(name, true)),
         modelsUsed: (agentId) => agents.modelsUsed(agentId),
         handoff: (agentId) => agents.handoff(agentId),
         // A delivery that waits with no error starts a new run, such as the continue message of a pipeline Retry, so
@@ -806,6 +811,30 @@ export function createAgentsModule(
       host.routes.get("/models", async (c) =>
         c.json(await withTiers(host.home.root, await agents.availableModels())),
       );
+
+      host.routes.get("/model-servers", (c) => c.json(catalog.list()));
+      host.routes.post("/model-servers", async (c) => {
+        const config = parseJsonBody(
+          TrustedModelServer,
+          await c.req.text(),
+          "trusted model server",
+        );
+        const models = await agents.availableModels().catch(() => {
+          throw new ApiError(502, "models_unavailable", "Cannot check Pi provider names");
+        });
+        return c.json(await catalog.add(config, models), 201);
+      });
+      host.routes.delete("/model-servers/:name", (c) =>
+        c.json(catalog.remove(c.req.param("name"))),
+      );
+      host.routes.post("/model-servers/:name/refresh", async (c) => {
+        const { force } = parseJsonBody(
+          RefreshModelServerRequest,
+          await c.req.text(),
+          "model refresh",
+        );
+        return c.json(await catalog.refresh(c.req.param("name"), force));
+      });
 
       // Default models of the roles and subagent types, in Pi's own settings file. Before "/:id" too.
       const roleModels = async () => ({

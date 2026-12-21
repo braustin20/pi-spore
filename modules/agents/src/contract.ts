@@ -6,6 +6,7 @@ import type {
   AgentRole,
   ChatKind,
   ChildRun,
+  ModelServerView,
   StageRole,
   Workspace,
 } from "@pi-spore/shared";
@@ -144,6 +145,8 @@ export interface Agents {
    * request) passes its id as `callerAgentId`; its own process answers when it runs, so no second process starts.
    */
   availableModels(callerAgentId?: string): Promise<AgentModel[]>;
+  /** Forces discovery for an already trusted name. A failed discovery returns display-only history. */
+  refreshModelServer(name: string): Promise<ModelServerView>;
   /**
    * The distinct physical models (`provider/id`) Pi recorded on the agent's assistant messages, in the order they
    * first appear. Empty when the agent has no session yet.

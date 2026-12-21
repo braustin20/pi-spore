@@ -1,0 +1,96 @@
+import Type, { type Static } from "typebox";
+import { IsUrl } from "typebox/format";
+import { looksLikeSecret, ProviderManifest } from "./provider-manifest.js";
+
+const closed = { additionalProperties: false };
+const tokens = Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER });
+const rate = Type.Number({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER });
+const profile = Type.Refine(
+  Type.Object(
+    {
+      streamingText: Type.Literal(true),
+      tools: Type.Literal(true),
+      contextWindow: tokens,
+      maxOutput: tokens,
+      /** USD per million tokens, common to every model on this server. */
+      cost: Type.Union([
+        Type.Literal("free"),
+        Type.Object({ input: rate, output: rate, cacheRead: rate, cacheWrite: rate }, closed),
+      ]),
+    },
+    closed,
+  ),
+  (value) => value.maxOutput < value.contextWindow,
+  () => "The output limit must leave room for input",
+);
+
+export const TrustedModelServer = Type.Object(
+  {
+    name: Type.Refine(ProviderManifest.properties.id, (name) => !looksLikeSecret(name)),
+    endpoint: Type.Refine(
+      ProviderManifest.properties.endpoint,
+      (url) => url.length <= 2048 && IsUrl(url) && !url.includes("\\") && !looksLikeSecret(url),
+      () => "Expected an HTTP(S) API root without credentials, query or fragment",
+    ),
+    secretRef: Type.Optional(ProviderManifest.properties.secretRef),
+    profile,
+  },
+  closed,
+);
+export type TrustedModelServer = Static<typeof TrustedModelServer>;
+
+export const RefreshModelServerRequest = Type.Object({ force: Type.Boolean() }, closed);
+
+export const ModelServerIds = Type.Array(
+  Type.String({ pattern: "^[^\\s\\x00-\\x1f\\x7f]+$", maxLength: 256 }),
+  { maxItems: 1024, uniqueItems: true },
+);
+const failureReason = Type.Enum([
+  "key",
+  "network",
+  "timeout",
+  "http",
+  "oversized",
+  "invalid",
+] as const);
+export type ModelServerFailure = Static<typeof failureReason>;
+
+const state = {
+  config: TrustedModelServer,
+  lastSuccess: Type.Optional(Type.Object({ at: Type.Integer(), ids: ModelServerIds }, closed)),
+  failure: Type.Optional(Type.Object({ at: Type.Integer(), reason: failureReason }, closed)),
+};
+const ModelServerState = Type.Object(state, closed);
+export type ModelServerState = Static<typeof ModelServerState>;
+const generation = Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER });
+export const ModelServerSnapshot = Type.Object(
+  {
+    version: Type.Literal(1),
+    generation,
+    servers: Type.Refine(
+      Type.Array(ModelServerState),
+      (servers) => new Set(servers.map(({ config }) => config.name)).size === servers.length,
+    ),
+  },
+  closed,
+);
+export type ModelServerSnapshot = Static<typeof ModelServerSnapshot>;
+
+export const ModelServerView = Type.Object(
+  { ...state, stale: Type.Boolean(), selectableIds: ModelServerIds },
+  closed,
+);
+export type ModelServerView = Static<typeof ModelServerView>;
+export const ModelServerList = Type.Object(
+  { generation, servers: Type.Array(ModelServerView) },
+  closed,
+);
+export type ModelServerList = Static<typeof ModelServerList>;
+
+export function modelServerView(server: ModelServerState, now: number): ModelServerView {
+  return {
+    ...server,
+    stale: !server.lastSuccess || now - server.lastSuccess.at >= 60_000,
+    selectableIds: server.failure ? [] : (server.lastSuccess?.ids ?? []),
+  };
+}

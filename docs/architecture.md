@@ -2509,6 +2509,8 @@ Tests use the fake Hermes; they are not live proof (card Hermes 2.3).
 
 ### Provider manifest (ADR 0204)
 
+For a separate provider that the user trusts for all its models, see [Settings](#13-settings) (ADR 0221).
+
 A provider manifest hands a ready inference service from the server side (Unraid) to the desktop. It is a JSON file
 in the project artifacts, `providers/<id>.json`. Today the user relays it by hand: Homelab Maintainer checks the
 service and writes it with [the runbook's prompt](hermes/provider-manifest.md) (card Hermes 3.3).
@@ -2865,6 +2867,28 @@ API under `/api/kanban`:
   from modules.
 - The project file is checked on load and must not contain model keys. Model choices live in Pi settings, global
   settings, or local overrides.
+
+**Trusted model servers** ([ADR 0221](decisions/0221-trusted-model-servers.md)) are global only. The agents
+module owns a separate catalog, outside the resolver. The user API is under `/api/agents/model-servers`:
+
+- `GET` lists the generation and servers without fetching. `POST` adds a `TrustedModelServer`, refreshes it and
+  returns its view (201). Its `name` is an unused provider slug. Add refuses duplicates and names visible to
+  Pi's `availableModels`; hidden providers are not checked yet. `DELETE /:name` removes it and returns the list.
+  There is no update in place. No Settings UI or Pi registration reads this catalog yet.
+- `endpoint` is an HTTP(S) API root without user info, query or fragment. `secretRef` is absent, `none` or
+  `file:~/.pi-spore/providers/<name>.key`. `profile` requires `streamingText: true`, `tools: true`, `contextWindow`,
+  `maxOutput` smaller than that window, and `cost`: `free` or `input`, `output`, `cacheRead` and `cacheWrite` in
+  USD per million tokens. These apply to all current and future ids.
+- `POST /:name/refresh` with `{ force: false }` refreshes only if there is no success or it is at least 60 seconds
+  old. `{ force: true }` and `AgentsKey.refreshModelServer(name)` always request discovery. Concurrent reads share
+  work. A force during discovery queues a follow-up. There is no polling or peer route.
+- Only `GET <endpoint>/models`, no redirects, 10 seconds, 2 MiB, at most 1,024 distinct ids. The OpenAI
+  `object: "list"` response supplies only `data[].id`, including any slashes. A valid empty list replaces this
+  server's ids. A bad answer, key or connection sets a safe failure code instead.
+- `ModelServerSnapshot` in `packages/shared` checks `model-servers.json` on load. Each atomic replacement advances
+  `generation`. Version 1 stores `servers: [{ config, lastSuccess?: { at, ids }, failure?: { at, reason } }]`.
+  `modelServerView` adds `stale` and `selectableIds`. After a failure only `lastSuccess.ids` shows the old ids;
+  `selectableIds` stays empty until success. A removed server's pending request cannot update a replacement.
 
 The resolver is `createSettings` in `packages/server-core`; modules reach it as `host.settings`.
 
@@ -3245,6 +3269,7 @@ open flags are not touched. The archive button shows on touch screens. Diffs are
 ```text
 ~/.pi-spore/
   settings.json          global settings and disabled modules (projects live in the store)
+  model-servers.json     trusted servers and desktop model discovery snapshot (0600, ADR 0221)
   router-stats.json      local cold prefill sums per model: written by the usage module, read by the router (ADR 0213)
   token                  API token (0600)
   data/pi-spore.sqlite   store (+ .lock)

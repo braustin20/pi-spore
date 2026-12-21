@@ -1,6 +1,6 @@
 # 0212. The provider flow adds a model to a Pi provider that already exists
 
-- Status: Accepted
+- Status: Accepted; superseded only for trusted model servers by [0221](0221-trusted-model-servers.md)
 - Date: 2026-12-06
 - Requirements: R4, R16.3, R19
 - Changes: [ADR 0205](0205-provider-apply-and-rollback.md), decision 3
