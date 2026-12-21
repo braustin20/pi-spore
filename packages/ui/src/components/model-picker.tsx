@@ -21,7 +21,7 @@ interface PickerStatus {
         freshness: string;
         checking: boolean;
         error: string | undefined;
-        lastKnown: { ids: string[]; at: number } | undefined;
+        lastKnown: { ids: string[]; time: string } | undefined;
       }[]
     | undefined;
   serverError: string | undefined;
@@ -136,8 +136,7 @@ export function ModelPickerList({
   const servers = status?.servers ?? [];
   const history = servers.flatMap(({ name, lastKnown }) => {
     if (!lastKnown) return [];
-    const time = new Date(lastKnown.at).toLocaleTimeString(undefined, { timeStyle: "short" });
-    return lastKnown.ids.map((id) => ({ provider: name, id, lastKnown: time }));
+    return lastKnown.ids.map((id) => ({ provider: name, id, lastKnown: lastKnown.time }));
   });
   const { suggested, byProvider } = group([...models, ...history], tiers, !tierError);
   const current = value || defaultModel;

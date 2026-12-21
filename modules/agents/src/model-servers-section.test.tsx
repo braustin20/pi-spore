@@ -156,6 +156,11 @@ it("rejects a key path, keeps the form on a name conflict and shows a saved serv
   expect(container.textContent).toContain("Never updated");
   expect(container.textContent).not.toContain("0 models");
 
+  send.mockRejectedValueOnce(new ApiRequestError(409, "server_replaced", "Server was replaced"));
+  get.mockResolvedValueOnce({ generation: 2, servers: [failed] });
+  await click("Retry");
+  expect(container.textContent).toContain("Server was replaced");
+
   send.mockRejectedValueOnce(new ApiRequestError(404, "unknown_model_server", "Server removed"));
   await click("Retry");
   expect(container.textContent).not.toContain(config.endpoint);

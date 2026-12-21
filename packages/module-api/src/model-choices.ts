@@ -7,6 +7,7 @@ import {
   parse,
 } from "@pi-spore/shared";
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { ApiRequestError } from "./errors.js";
 import { useApi } from "./web-context.js";
 
 export const modelServersPath = "agents/model-servers";
@@ -23,9 +24,9 @@ const failures: Record<ModelServerFailure, string> = {
 function status(
   { config, lastSuccess, failure, stale }: ModelServerView,
   checking: boolean,
-  rejected: boolean,
+  rejection: string | undefined,
 ) {
-  const error = rejected ? "Could not refresh this server." : failure && failures[failure.reason];
+  const error = rejection ?? (failure && failures[failure.reason]);
   const count = lastSuccess?.ids.length;
   const time =
     lastSuccess &&
@@ -38,7 +39,7 @@ function status(
     endpoint: config.endpoint,
     checking,
     error,
-    lastKnown: error ? lastSuccess : undefined,
+    lastKnown: error && lastSuccess && time ? { ids: lastSuccess.ids, time } : undefined,
     freshness: !lastSuccess
       ? "Never updated"
       : error
@@ -67,7 +68,7 @@ export function useModelChoices({
   const [servers, setServers] = useState<ModelServerView[]>();
   const [error, setError] = useState<string>();
   const [serverError, setServerError] = useState<string>();
-  const [rejected, setRejected] = useState<string[]>([]);
+  const [rejected, setRejected] = useState<Map<string, string>>();
   const [checking, setChecking] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
   const latest = useRef(0);
@@ -97,7 +98,7 @@ export function useModelChoices({
           if (!current()) return;
           if (action === "open") names = views.filter((s) => s.stale).map((s) => s.config.name);
         }
-        setRejected([]);
+        setRejected(undefined);
         if (names.length) {
           setChecking(names);
           pending.current = Promise.allSettled(
@@ -110,7 +111,18 @@ export function useModelChoices({
           const results = await pending.current;
           pending.current = undefined;
           if (!current()) return;
-          setRejected(names.filter((_, i) => results[i]?.status === "rejected"));
+          const errors = new Map<string, string>();
+          names.forEach((name, i) => {
+            const result = results[i];
+            if (result?.status !== "rejected") return;
+            const reason = result.reason;
+            errors.set(
+              name,
+              (reason instanceof ApiRequestError && reason.message) ||
+                "Could not refresh this server.",
+            );
+          });
+          setRejected(errors);
           await readServers();
         }
       } catch (caught) {
@@ -150,7 +162,7 @@ export function useModelChoices({
   const open = () => load("open");
   const refresh = (force: string) => load({ force });
   const views = servers?.map((server) =>
-    status(server, checking.includes(server.config.name), rejected.includes(server.config.name)),
+    status(server, checking.includes(server.config.name), rejected?.get(server.config.name)),
   );
   const failed = new Set(views?.filter((server) => server.error).map((server) => server.name));
   const available =
