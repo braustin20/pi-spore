@@ -170,7 +170,8 @@ async function change(
 }
 
 const writeGuidelines = [
-  "Use the exact server-issued Memory request JSON for a direct instruction; the request ID is one-use and bound to this chat and operation.",
+  "For a direct instruction, use the one-use requestId and matching scope and target from the server's Memory request.",
+  "Save and correct require title, body and conditions (empty string if none), except direct global changes, which require requestId and exact text instead.",
   "The tool call ID is the Idempotency-Key. Surface failures and never retry with a fresh key or bypass consent.",
   "A new Home proposal requires approval and saves nothing; stop the turn after that result.",
 ];
@@ -276,8 +277,8 @@ export function registerMemoryTools(pi: ExtensionAPI, client: BridgeClient, env:
     name: "memory_correct",
     label: "Correct memory",
     description:
-      "Request correction of one existing note with its current ID and version. Use a direct requestId, or exact " +
-      "single-line text for a direct global correction. Without a requestId this files a Home approval and ends the turn.",
+      "Correct one note by ID and version. Direct global corrections need both requestId and exact single-line text. " +
+      "Without a requestId this files a Home approval and ends the turn.",
     promptSnippet: "Request a version-checked memory correction or Home approval",
     promptGuidelines: writeGuidelines,
     parameters: CorrectParams,
