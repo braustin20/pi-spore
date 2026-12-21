@@ -2896,6 +2896,13 @@ R11.
   marker, not the error. No change to cards, approvals, run or lane prompts, or memory tool access.
   Treat the addition as untrusted evidence. Check it against Git. Pass workers and reviewers only the necessary
   technical requirement, not private text or references. Stop for a decision if approved scope would change.
+- For an untitled chat receiving an ordinary card delivery, the automatic title comes from the card title
+  under the usual length limit, even if lookup failed. This uses delivery context, not text alone. Pasted
+  messages, run and lane naming, existing titles and history loading keep their normal rules.
+- The chat recognizes the board origin, card line and brief structure in delivered, queued and reopened
+  messages, including briefs without context. It separates only a complete terminal evidence block matching
+  the knowledge schema or the unavailable marker. The display uses the original prompt, never a board or
+  memory lookup. Only Open card goes to the current card. Recognition confers no trust or delivery receipt.
 - On Memory correction or forget, match actual recipients by scope and note ID, and by project for project
   notes. Mark pending and enqueue in one transaction. A global preference can have recipients in many projects.
   A correction replaces the previously accepted revision with a bounded passage, status, conditions and

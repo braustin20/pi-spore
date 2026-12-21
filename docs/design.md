@@ -145,6 +145,10 @@ What exists now:
   Each shrinks to fit the pane. A check marks the current choice. Messages use 15 px text, 24 px line height
   and 20 px between turns. User bubbles sit at the right edge. Images fit the column. Wide code and tables
   scroll within the message.
+  A board handoff shows its original title beside Open card and up to two lines from an explicit Goal section.
+  Original brief opens the full Markdown. Project context, when supplied, shows private evidence as it was
+  at handoff, including coverage and limits. Each source shows its status and origin and opens to just its
+  excerpt as plain text. All start closed. A queued handoff keeps its follow-up label.
 - **Phone:** the workspace name sits between the drawer button and scrollable pane tabs. The row below keeps
   the chat picker, status, context percentage when known and Chat actions in view while typing. Chat actions
   also holds the new and close commands.
