@@ -89,6 +89,16 @@ happy-dom does not lay out the page. To check layout or visual work by eye, take
 
 The script is not a test. It is not part of `npm test` or the pipeline gates.
 
+### Check desktop workspace scrolling (ADR 0224)
+
+The only Playwright test runs separately from `npm test`, CI and the gates. It needs the installed dependencies
+and matching Chromium. It uses synthetic data and no server. Rebuild before each run:
+
+```sh
+PI_SPORE_HOME=/dev/null npm run build -w @pi-spore/web
+node scripts/check-workspace-viewport.mjs
+```
+
 ## Testing rules
 
 - Tests are deterministic: no network, no real models, no real clock, no sleeps. Use fakes:
