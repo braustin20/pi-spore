@@ -822,6 +822,7 @@ describe("spore-bridge", () => {
       conditions: "v2 only",
       body: "Clear the cache on upgrade.",
       version,
+      correctedBy: { kind: "user", reference: `Home approval ${approvalId}` },
     };
     const receipt = { id: noteId, owner, revision: 1, version };
 
@@ -867,6 +868,10 @@ describe("spore-bridge", () => {
       });
       expect(read.content[0]?.text).toContain(`project  ${noteId}  reported`);
       expect(read.content[0]?.text).toContain(`Run ${runId}, turn ${turnId}`);
+      expect(read.content[0]?.text).toContain(`version ${version}`);
+      expect(read.content[0]?.text).toContain(`title ${note.title}`);
+      expect(read.content[0]?.text).toContain(`conditions ${note.conditions}`);
+      expect(read.content[0]?.text).toContain(`Home approval ${approvalId}`);
       expect(read.content[0]?.text).toContain(note.body);
 
       const report = await pi.tool("memory_read").execute("toolu_memory_report", { runId, turnId });

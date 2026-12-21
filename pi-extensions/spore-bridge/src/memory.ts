@@ -107,23 +107,20 @@ function assertId(value: unknown, label: string): string {
   return value;
 }
 
-function validateWriteIds(params: WriteParams): void {
-  if (params.requestId !== undefined) assertId(params.requestId, "request ID");
-  if ("id" in params && params.id !== undefined) assertId(params.id, "memory ID");
-  if ("source" in params && params.source?.kind === "report") {
-    assertId(params.source.runId, "run ID");
-    assertId(params.source.turnId, "turn ID");
-  }
-}
-
 function noteLine(note: Note): string {
-  return `${note.owner.scope}  ${note.id}  ${note.status}  ${note.source.kind}: ${note.source.reference}`;
+  const corrected = note.correctedBy
+    ? `  corrected by ${note.correctedBy.kind}: ${note.correctedBy.reference}`
+    : "";
+  return [
+    `${note.owner.scope}  ${note.id}  ${note.status}  version ${note.version}`,
+    `title ${note.title}  conditions ${note.conditions || "(none)"}  ${note.source.kind}: ${note.source.reference}${corrected}`,
+  ].join("\n");
 }
 
 function writeSource(result: MemoryResult, params: WriteParams): string {
   if (!("receipt" in result)) return `approval ${result.approvalId}`;
-  if (result.source === "request") {
-    return `request ${assertId(params.requestId, "request ID")}`;
+  if (result.source === "request" && params.requestId) {
+    return `request ${params.requestId}`;
   }
   if ("source" in params && params.source?.kind === "report") {
     return `report run ${params.source.runId}, turn ${params.source.turnId}`;
@@ -141,7 +138,6 @@ async function change(
   params: WriteParams,
   signal: AbortSignal | undefined,
 ): Promise<ToolResult> {
-  validateWriteIds(params);
   const result = await client.call(BridgeMemoryResult, "memory", {
     body: { ...params, action },
     receipt: toolCallId,
@@ -186,7 +182,7 @@ export function registerMemoryTools(pi: ExtensionAPI, client: BridgeClient, env:
     label: "List memory",
     description:
       "List this project's private memory notes and global preferences with their scope, ID, status, and title. " +
-      "Use memory_read for a note's source and body or a targeted worker report.",
+      "Use memory_read for a note's metadata, source, and body or a targeted worker report.",
     promptSnippet: "List this project's private memory notes and global preferences",
     parameters: Type.Object({}, strict),
     async execute(_toolCallId, _params, signal) {
@@ -241,9 +237,6 @@ export function registerMemoryTools(pi: ExtensionAPI, client: BridgeClient, env:
       }
       if (params.scope === undefined || params.id === undefined) {
         throw new Error("A memory note read needs both scope and id");
-      }
-      if (params.scope !== "project" && params.scope !== "global") {
-        throw new Error("Memory scope must be project or global");
       }
       const id = assertId(params.id, "memory ID");
       const note = await client.call(

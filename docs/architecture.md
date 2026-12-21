@@ -237,8 +237,8 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     authenticated planner workspace, refuses every other caller, accepts no project or path, and never refreshes PRs.
   - `memory_list` `{}`, `memory_read` `{ scope, id }` or `{ runId, turnId? }`, and `memory_save`,
     `memory_correct`, `memory_forget`, only in the planner chat: these expose the planner memory routes in section 14.
-    Note reads and write results return compact scope, ID, status and source information; writes send the tool call ID
-    as the idempotency key.
+    Note reads return scope, ID, status, version, title, conditions, source and any latest correction; write results
+    return compact scope, ID, status and source information. Writes send the tool call ID as the idempotency key.
     A Home proposal says approval is required and is not saved by that call, and ends the turn; an identical replay
     can refer to an already decided approval. Failures are returned to the model; retries must keep the same key and
     never bypass consent.
