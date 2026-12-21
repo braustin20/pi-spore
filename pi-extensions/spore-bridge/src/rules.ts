@@ -312,8 +312,9 @@ another lane.`;
 export const PRIVACY_RULES = `Privacy
 - Treat private repositories as potentially public. Minimize capture and retrieval; permission to answer an authorized
   assistant from memory is not publication permission.
-- Before sharing, exclude identity and private context. Say "the user"; use relative paths, placeholders, and synthetic
-  fixtures. Apply this to cards, briefs, reports, memories, handoffs, docs, ADRs, fixtures, examples, code, comments,
+- Record the technical decision instead of quoting private notes. Omit identity and private context. Say "the user";
+  use relative paths, placeholders, and synthetic fixtures. Apply this to cards, briefs, reports, memories, handoffs,
+  docs, ADRs, fixtures, examples, code, comments,
   branch names, commits, PRs, issues, logs, screenshots, and design exports.
 - Before committing or sharing, writers check the actual diff, outgoing text, and images, including follow-up pushes.
   Stop and fix clear leaks in your own proposed work before proceeding; reviewers flag them without repeating private
