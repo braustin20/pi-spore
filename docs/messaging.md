@@ -2,7 +2,8 @@
 
 Both listeners are off by default. They offer notices, questions, model discovery signals, status and
 addressed replies. No tasks, approvals, model configuration, raw memory, sessions or terminal access.
-Messages are input, not user permission. There is no messaging UI or automatic responder yet.
+Messages are input, not user permission. New questions can get automatic Project Agent replies.
+There is no messaging UI.
 The CLI and API limit what they serve; they do not sandbox a local assistant or prevent it from independently
 reaching the desktop UI and user token.
 
@@ -13,6 +14,13 @@ reaching the desktop UI and user token.
    no per-message approval. Use the project id, not its name. **Every current grant can request discovery
    on any globally trusted model server by alias.** This can change the available models for all projects.
    The assistant cannot add a server or select a model.
+
+   **Every current grant, including an existing one, permits automatic answers.** A question can spend model
+   capacity and send private project context to the planner's provider without review. The server supplies a
+   short selection of recent exchanges on this grant, matching project notes and tracked, non-ignored Markdown
+   in the project's `docs/` (including edits), and limited local work status. No global preferences, human chats,
+   file tools or bridge access. The model is asked to summarize facts without private references. This is not a
+   guarantee against a misleading answer or unwanted disclosure. Review grants before enabling either listener.
 2. The enrollment result names a private credential file under `~/.pi-spore/messaging/`. Give only the
    intended assistant access to its file. For a remote assistant, transfer it privately over an authenticated,
    encrypted channel. Keep the directory `0700` and file `0600` at both ends. Never put the bearer in settings,
@@ -131,6 +139,15 @@ most 64 KiB. Only the fields below are allowed. Ids are 1–128 ASCII letters, d
   NUL or unpaired surrogates. A notice is `delivered` when recorded, not necessarily read. A question starts `accepted`;
   it can become `delivered`, `answered` or `failed`. `reason` is null except on failure (`unavailable` or
   `declined`). A desktop reply answers an open question. Follow-ups do not change a terminal outcome.
+- Only new questions queue isolated turns, in grant order. The receipt does not wait for capacity or inference.
+  Poll for `answered` and read the `recipient` reply. A question needing a user decision stays `delivered`;
+  the user can reply through the desktop API. A refusal is `failed` / `declined`. An unavailable model,
+  invalid result or interrupted attempt is `failed` / `unavailable`. Retrying the submission key never
+  requests another turn. No reply, notice or model signal wakes a chat.
+- The isolated process needs an explicit provider and model from the planner role, its normal orchestrator
+  fallback or Pi's configured defaults. It uses Pi's model and authentication files, not the user's extensions
+  or arbitrary environment variables. Extension-only models and credentials that depend on missing environment
+  variables may be unavailable. There is no automatic switch to a different model.
 - `model_change` takes only a desktop server alias: 1–63 lowercase ASCII letters, digits or hyphens,
   starting with a letter or digit. Secret-like names are rejected. Never send a URL, credential, settings
   or text. A notice never triggers discovery. The first submission waits for discovery; status and concurrent
@@ -205,4 +222,5 @@ Revoke a compromised or retired identity immediately through the desktop API. De
 file deletion alone does not revoke access. Revocation is permanent. Removing and restoring a project starts
 a fresh grant: old replies stay desktop-only and pending work never resumes. To stop a transport, switch it
 off and restart. Disable both to stop all peer traffic. Remove the dedicated firewall allowance when retiring
-Tailscale messaging. Switching off a listener does not erase history or revoke credentials.
+Tailscale messaging. Switching off a listener does not erase history, revoke credentials or cancel queued work.
+Ending a grant blocks late answers but cannot retract data already sent to a provider or a peer.

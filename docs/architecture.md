@@ -39,7 +39,7 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
 - One process per agent keeps the behavior of the `pi` CLI exactly. Extensions that keep per-process state still
   work. Examples: the Strata pid leases in `strata-model.ts`, and `process.env` changes. One crashing extension
   takes down one agent, not the server.
-- Launch arguments: `--session <path>` (or `--session-dir` for a new one, or `--fork <worker session> --session-dir`
+- Chat launch arguments (for isolated answers see section 11i): `--session <path>` (or `--session-dir` for a new one, or `--fork <worker session> --session-dir`
   for the first start of a side chat with the worker's context), `--model`, `--thinking`, `--tools` and
   `--exclude-tools` for side chats (below), `--no-extensions` plus one `-e` per extension from the user's setup minus
   `agents.excludeExtensions` (ADR 0025), `-e <repo>/pi-extensions/router` (section 10; skipped when the user's setup
@@ -47,7 +47,7 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
   Agents and model probes get `PI_SPORE_HOME`; probes get no bridge URL or token. After the user's skills comes
   `--skill <repo>/pi-skills/project-wiki` (`SPORE_SKILLS`, ADR 0193; skipped the same way). The cwd is the
   workspace directory. pi-spore's rules come from spore-bridge, not from a prompt file (ADR 0031).
-- Env given to each agent (the server's env minus `ORCA_*` and `HERDR_*`): `PI_SPORE_URL`, `PI_SPORE_TOKEN` (this
+- Env given to each chat agent (the server's env minus `ORCA_*` and `HERDR_*`): `PI_SPORE_URL`, `PI_SPORE_TOKEN` (this
   process's agent token, ADR 0032), `PI_SPORE_SERVER_PID` (the server's pid, for the bash guard, ADR 0160), `PI_SPORE_AGENT_ID`, `PI_SPORE_WORKSPACE_ID`, `PI_SPORE_CHAT_KIND` (`worker`,
   `side`, `planner`, or `stage`), `PI_SPORE_UNITY_PROJECT` (Unity projects), and from launch hooks `PI_SPORE_RUN_ID` and `PI_SPORE_RUN_ROLE`
   (`coordinator` or `lane`, section 9). Later: the workspace action env.
@@ -2772,8 +2772,34 @@ without calling the catalog again. Both failures show only `failed` / `unavailab
 resume work or publish a late result. Ending access does not undo a discovery already dispatched.
 
 Only a trusted consumer can use `MessagingRecipientKey` to mark a question delivered, answer it with external
-reply text or mark it failed. It must supply the original assistant, project, grant and request ids. No
-consumer is wired yet. Peer text is data, never authorization.
+reply text or mark it failed. It must supply the original assistant, project, grant and request ids. Automatic
+answers use the same transitions ([ADR 0229](decisions/0229-isolated-project-answers.md)).
+
+A new `question` adds `answer_state = queued` and an `answer_attempt` id on its request row. Old questions
+stay untouched. A single consumer per grant takes rows in sequence. It returns the initial receipt without
+waiting for inference. `AgentsKey.answerProjectQuestion` waits for live capacity behind chats, without evicting
+an idle chat. The consumer checks the project, grant and queued attempt before launch and context preparation,
+then again when claiming `running`. The claim commits immediately before sending the prompt. Completion checks
+the same scope and attempt. Answering manually clears pending work. Ending a grant blocks a late result.
+
+`modules/agents/src/question.ts` runs a fresh `pi --mode rpc` with no tools, session file, bridge token,
+launch hooks, MCP, skills, templates, context files or extension discovery. Its private temporary cwd is also
+its Pi directory. It uses model and credential files by link, disables automatic retry and compaction, and
+loads only the workbench model extensions needed for managed models or `spore/auto`. It confirms the planner
+role's model before sending any question. It neither reads nor updates an active chat, creates a workspace,
+records a transcript, nor publishes chat events, notifications or model errors.
+
+The server supplies untrusted JSON. `MemoryKey.projectEvidence` searches eligible local docs and project notes
+without global memory or source metadata. `WorkspacesKey.projectStatus` uses the bridge's local reader when
+available. Send at most three active card summaries and three workspace and pipeline states, without links,
+ids or decisions. Include only nearby exchanges from the same grant (up to three earlier notices or questions
+and their latest replies, clipped to 640 characters each), matching question terms or the latest exchange for
+a short follow-up. No tools to fetch more. Guidance to summarize and omit private material is not a filter.
+
+Only a completed, validated answer becomes a `recipient` reply. A decline ends as `failed` / `declined`.
+A missing user decision stays `waiting` internally and `delivered` to the peer. Invalid output and processing
+failures stay `unresolved`. Startup resumes `queued` work but marks `running` attempts `interrupted`; both
+failure states show only `failed` / `unavailable`. Replays return status without another attempt.
 
 `src/listener.ts` starts independent `node:http` servers from global settings in `onStarted`.
 `messaging.loopback.enabled` and `messaging.tailscale.enabled` default to false. Their `.port` settings
@@ -2790,8 +2816,8 @@ The scoped CLI in `packages/cli/src/messaging.ts` reads one JSON object from std
 `--retry-key`, and `--port` defaults to 7431. It checks a private regular credential file, its parent
 directory modes, and the issued credential format. It does not read the desktop token or honor desktop
 URL, port, or token overrides. It does not follow redirects, use a proxy, or fall back to another address.
-Success prints only validated JSON; errors use safe stderr and a nonzero exit. There is no messaging UI
-or automatic responder. The CLI and API do not sandbox a local process or change desktop authentication.
+Success prints only validated JSON; errors use safe stderr and a nonzero exit. There is no messaging UI.
+The CLI and API do not sandbox a local process or change desktop authentication.
 
 ## 11. Unity module
 

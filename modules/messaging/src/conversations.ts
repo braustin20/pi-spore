@@ -1,5 +1,7 @@
 import { AgentsKey } from "@pi-spore/mod-agents/server";
+import { MemoryKey } from "@pi-spore/mod-memory/server";
 import type { Projects } from "@pi-spore/mod-projects/server";
+import { WorkspacesKey } from "@pi-spore/mod-workspaces/server";
 import { ApiError, defineInterface, type ServerHost } from "@pi-spore/module-api";
 import {
   type MessagingReceipt,
@@ -12,10 +14,22 @@ import {
   MessagingThreadTarget,
   MessagingTransition,
   MessagingUserReply,
+  ORIENTATION_LIMIT,
   parse,
   parseJsonBody,
 } from "@pi-spore/shared";
+import Type from "typebox";
 import { verifier } from "./credential.js";
+
+const strict = { additionalProperties: false };
+const Answer = Type.Union([
+  Type.Object(
+    { status: Type.Literal("answered"), text: MessagingUserReply.properties.text },
+    strict,
+  ),
+  Type.Object({ status: Type.Literal("declined") }, strict),
+  Type.Object({ status: Type.Literal("needs_user") }, strict),
+]);
 
 export interface MessagingScope {
   assistantId: string;
@@ -53,6 +67,8 @@ function conflict(): never {
 export function setupConversations(host: ServerHost, projects: Projects): MessagingPeer {
   const { store, routes, newId, now } = host;
   const agents = host.use(AgentsKey);
+  const memory = host.use(MemoryKey);
+  const workspaces = host.use(WorkspacesKey);
 
   function lookup(bearer: string, projectId: string) {
     return store.get<MessagingScope>(
@@ -183,7 +199,147 @@ export function setupConversations(host: ServerHost, projects: Projects): Messag
     });
   }
 
+  type Question = MessagingScope & {
+    requestId: string;
+    attempt: string;
+    seq: number;
+    text: string;
+    state: "queued" | "running";
+  };
+
+  async function evidence({ projectId, grantId, text, seq }: Question) {
+    const knowledge = await memory.projectEvidence(projectId, text);
+    const status = await workspaces.projectStatus(projectId);
+    const work = status
+      ? {
+          partial:
+            status.partial ||
+            status.cards.length > ORIENTATION_LIMIT ||
+            status.workspaces.length > ORIENTATION_LIMIT,
+          cards: status.cards
+            .slice(0, ORIENTATION_LIMIT)
+            .map(({ title, column, blocked }) => ({ title, column, blocked })),
+          workspaces: status.workspaces
+            .slice(0, ORIENTATION_LIMIT)
+            .map(({ state, pipeline }) => ({ state, pipeline: pipeline?.state })),
+        }
+      : "unavailable";
+    const words = (value: string) => value.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? [];
+    const terms = new Set(words(text));
+    // A preceding question may have received its answer after this question arrived.
+    const previous = store
+      .all<{ message: string; reply: string | null }>(
+        `SELECT substr(e.text, 1, 640) AS message,
+         (SELECT substr(r.text, 1, 640) FROM messaging_entries r
+          WHERE r.grant_id = e.grant_id AND r.request_id = e.id ORDER BY r.seq DESC LIMIT 1) AS reply
+       FROM messaging_entries e WHERE e.grant_id = ? AND e.seq < ? AND e.kind IN ('notice', 'question')
+       ORDER BY e.seq DESC LIMIT 3`,
+        grantId,
+        seq,
+      )
+      .filter(
+        ({ message, reply }, index) =>
+          (index === 0 && terms.size <= 2) ||
+          words(`${message} ${reply ?? ""}`).some((word) => terms.has(word)),
+      )
+      .reverse();
+    return JSON.stringify({ question: text, previous, knowledge, work });
+  }
+
+  async function answer(target: Question) {
+    const { grantId, requestId, attempt } = target;
+    let change: MessagingTransition = { status: "failed", reason: "unavailable" };
+    let remaining: "interrupted" | "waiting" | "unresolved" | null = "interrupted";
+    let expected = target.state;
+    if (target.state === "queued") {
+      try {
+        const checkAccess = () =>
+          withGrant(target, () => {
+            if (
+              !store.get(
+                `SELECT 1 FROM messaging_entries WHERE id = ? AND grant_id = ?
+            AND answer_attempt = ? AND answer_state = 'queued'`,
+                requestId,
+                grantId,
+                attempt,
+              )
+            )
+              notFound();
+          });
+        const output = await agents.answerProjectQuestion(checkAccess, async (send) => {
+          await checkAccess();
+          const input = await evidence(target);
+          return withProject(target, () => {
+            grantTransaction(target, () => {
+              const claim = store.run(
+                `UPDATE messaging_entries SET answer_state = 'running'
+                 WHERE id = ? AND grant_id = ? AND answer_attempt = ? AND answer_state = 'queued'`,
+                requestId,
+                grantId,
+                attempt,
+              );
+              if (!claim.changes) notFound();
+            });
+            expected = "running";
+            return send(input);
+          });
+        });
+        const result = parse(Answer, JSON.parse(output), "project answer");
+        remaining = result.status === "needs_user" ? "waiting" : null;
+        change =
+          result.status === "needs_user"
+            ? { status: "delivered" }
+            : result.status === "declined"
+              ? { status: "failed", reason: "declined" }
+              : result;
+      } catch {
+        remaining = "unresolved";
+      }
+    }
+    await withGrant(target, () => {
+      const current = store.run(
+        `UPDATE messaging_entries SET answer_state = ?
+         WHERE id = ? AND grant_id = ? AND answer_attempt = ? AND answer_state = ?`,
+        remaining,
+        requestId,
+        grantId,
+        attempt,
+        expected,
+      );
+      if (current.changes) applyTransition(grantId, requestId, change);
+    });
+  }
+
+  const draining = new Set<string>();
+  async function drain(grantId: string) {
+    if (draining.has(grantId)) return;
+    draining.add(grantId);
+    try {
+      for (;;) {
+        const next = store.get<Question>(
+          `SELECT e.id AS requestId, e.seq, e.text, e.answer_state AS state, e.answer_attempt AS attempt,
+                  g.id AS grantId, g.assistant_id AS assistantId, g.project_id AS projectId
+           FROM messaging_entries e JOIN messaging_grants g ON g.id = e.grant_id
+           WHERE e.grant_id = ? AND e.answer_state IN ('queued', 'running') AND g.ended_at IS NULL
+           ORDER BY e.seq LIMIT 1`,
+          grantId,
+        );
+        if (!next) return;
+        await answer(next);
+      }
+    } catch (error) {
+      if (error instanceof ApiError && error.code === "message_not_found") return;
+      host.log.error("Cannot process a messaging question");
+    } finally {
+      draining.delete(grantId);
+    }
+  }
+
   host.onStarted(() => {
+    for (const { grantId } of store.all<{ grantId: string }>(
+      `SELECT DISTINCT grant_id AS grantId FROM messaging_entries WHERE answer_state IN ('queued', 'running')`,
+    ))
+      void drain(grantId);
     const pending = store.all<Refresh>(
       `SELECT e.id AS requestId, e.text AS server, e.refresh_state AS state,
               g.id AS grantId, g.assistant_id AS assistantId, g.project_id AS projectId
@@ -221,8 +377,9 @@ export function setupConversations(host: ServerHost, projects: Projects): Messag
         }
         const requestId = newId();
         store.run(
-          `INSERT INTO messaging_entries (id, grant_id, author, kind, text, created_at, status, retry_key, refresh_state)
-           VALUES (?, ?, 'assistant', ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO messaging_entries (id, grant_id, author, kind, text, created_at, status, retry_key,
+                                           refresh_state, answer_state, answer_attempt)
+           VALUES (?, ?, 'assistant', ?, ?, ?, ?, ?, ?, ?, ?)`,
           requestId,
           grantId,
           kind,
@@ -231,11 +388,18 @@ export function setupConversations(host: ServerHost, projects: Projects): Messag
           kind === "notice" ? "delivered" : "accepted",
           key,
           kind === "model_change" ? "queued" : null,
+          kind === "question" ? "queued" : null,
+          kind === "question" ? newId() : null,
         );
+        if (kind === "question") return { grantId, result: receipt(grantId, requestId) };
         if (kind === "model_change")
           return { ...scope, requestId, server: text, state: "queued" } as const;
         return receipt(grantId, requestId);
       });
+      if ("result" in admitted) {
+        void drain(admitted.grantId);
+        return admitted.result;
+      }
       return "state" in admitted ? refresh(admitted) : admitted;
     },
     async status(bearer, input) {
@@ -296,11 +460,24 @@ export function setupConversations(host: ServerHost, projects: Projects): Messag
       key ?? null,
     );
     store.run(
-      `UPDATE messaging_entries SET status = 'answered'
+      `UPDATE messaging_entries SET status = 'answered', answer_state = NULL
        WHERE id = ? AND kind = 'question' AND status IN ('accepted', 'delivered')`,
       requestId,
     );
     return { id, author, text, createdAt };
+  }
+
+  function applyTransition(grantId: string, requestId: string, change: MessagingTransition) {
+    if (change.status === "answered") {
+      reply(grantId, requestId, change.text);
+    } else {
+      store.run(
+        "UPDATE messaging_entries SET status = ?, reason = ? WHERE id = ?",
+        change.status,
+        change.status === "failed" ? change.reason : null,
+        requestId,
+      );
+    }
   }
 
   host.provide(MessagingRecipientKey, async ({ requestId, ...scope }, transition) => {
@@ -308,16 +485,9 @@ export function setupConversations(host: ServerHost, projects: Projects): Messag
     return withGrant(scope, ({ grantId }) => {
       const current = receipt(grantId, requestId, true);
       if (current.status === "answered" || current.status === "failed") return current;
-      if (change.status === "answered") {
-        reply(grantId, requestId, change.text);
-      } else {
-        store.run(
-          "UPDATE messaging_entries SET status = ?, reason = ? WHERE id = ?",
-          change.status,
-          change.status === "failed" ? change.reason : null,
-          requestId,
-        );
-      }
+      if (change.status === "failed")
+        store.run("UPDATE messaging_entries SET answer_state = NULL WHERE id = ?", requestId);
+      applyTransition(grantId, requestId, change);
       return receipt(grantId, requestId);
     });
   });

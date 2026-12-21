@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { json, text } from "node:stream/consumers";
 import { createAgentsModule } from "@pi-spore/mod-agents/server";
+import { memoryModule } from "@pi-spore/mod-memory/server";
 import { projectsModule } from "@pi-spore/mod-projects/server";
 import { vcsFolderModule } from "@pi-spore/mod-vcs-folder/server";
 import { workspacesModule } from "@pi-spore/mod-workspaces/server";
@@ -32,7 +33,14 @@ async function start(settings: object, lookup: () => "127.0.0.1" | undefined = (
     },
   });
   const server = await createTestServer(
-    [projectsModule, vcsFolderModule, workspacesModule, createAgentsModule(), messaging],
+    [
+      projectsModule,
+      vcsFolderModule,
+      workspacesModule,
+      memoryModule,
+      createAgentsModule({ maxLive: 0 }),
+      messaging,
+    ],
     { home },
   );
   onTestFinished(async () => {

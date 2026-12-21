@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { json } from "node:stream/consumers";
 import { createAgentsModule } from "@pi-spore/mod-agents/server";
+import { memoryModule } from "@pi-spore/mod-memory/server";
 import { createMessagingModule } from "@pi-spore/mod-messaging/server";
 import { projectsModule } from "@pi-spore/mod-projects/server";
 import { vcsFolderModule } from "@pi-spore/mod-vcs-folder/server";
@@ -70,7 +71,14 @@ async function start(home: string, firstId = 0): Promise<Running> {
     },
   });
   const server = await createTestServer(
-    [projectsModule, vcsFolderModule, workspacesModule, createAgentsModule(), messaging],
+    [
+      projectsModule,
+      vcsFolderModule,
+      workspacesModule,
+      memoryModule,
+      createAgentsModule({ maxLive: 0 }),
+      messaging,
+    ],
     { home, firstId },
   );
   running = { server, listeners, ports };
