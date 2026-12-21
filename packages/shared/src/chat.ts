@@ -46,6 +46,11 @@ export interface ChatState {
   /** The assistant message being streamed, if any. */
   streaming?: ChatMessage;
   running: RunningTool[];
+  /** Calls in the current batch still awaiting a toolResult, even after execution ends. */
+  pending: {
+    toolCallId: string;
+    ended?: { isError: boolean; details: unknown; images: ImageRef[] };
+  }[];
   queue: { steering: string[]; followUp: string[] };
   /** True between `agent_start` and `agent_settled`. */
   busy: boolean;
@@ -54,6 +59,7 @@ export interface ChatState {
 export const emptyChat = (): ChatState => ({
   messages: [],
   running: [],
+  pending: [],
   queue: { steering: [], followUp: [] },
   busy: false,
 });
@@ -225,14 +231,18 @@ export function applyPiEvent(state: ChatState, raw: unknown): ChatState {
   if (typeof raw !== "object" || raw === null) return state;
   const event = raw as Event;
   switch (event.type) {
+    case "turn_start":
+    case "turn_end":
     case "agent_start":
-      return { ...state, busy: true };
-    case "agent_settled":
-      return { ...state, busy: false, running: [] };
+    case "agent_settled": {
+      const { streaming: _lost, ...rest } = state;
+      const busy = event.type === "agent_start" || (state.busy && event.type !== "agent_settled");
+      return { ...rest, busy, running: [], pending: [] };
+    }
     case "message_start": {
       const message = event.message as ChatMessage | undefined;
       if (!message) return state;
-      return message.role === "assistant" ? { ...state, streaming: message } : state;
+      return message.role === "assistant" ? { ...state, streaming: message, pending: [] } : state;
     }
     case "message_update": {
       if (!state.streaming || typeof event.assistantMessageEvent !== "object") return state;
@@ -245,9 +255,21 @@ export function applyPiEvent(state: ChatState, raw: unknown): ChatState {
       const message = event.message as ChatMessage | undefined;
       if (!message) return state;
       const messages = withMessage(state.messages, message);
+      if (message.role === "toolResult") {
+        const pending = state.pending.filter((call) => call.toolCallId !== message.toolCallId);
+        return { ...state, messages, pending };
+      }
       if (message.role !== "assistant") return { ...state, messages };
       const { streaming: _done, ...rest } = state;
-      return { ...rest, messages };
+      const pending =
+        state.busy && message.stopReason === "toolUse" && Array.isArray(message.content)
+          ? (message.content as Block[]).flatMap((block) =>
+              block.type === "toolCall" && typeof block.id === "string" && block.id
+                ? [{ toolCallId: block.id }]
+                : [],
+            )
+          : [];
+      return { ...rest, messages, pending };
     }
     case "tool_execution_start":
       return {
@@ -268,11 +290,26 @@ export function applyPiEvent(state: ChatState, raw: unknown): ChatState {
           tool.toolCallId === event.toolCallId ? { ...tool, partial: event.partialResult } : tool,
         ),
       };
-    case "tool_execution_end":
+    case "tool_execution_end": {
+      const result = event.result as Block | undefined;
+      const partial = state.running.find((tool) => tool.toolCallId === event.toolCallId)?.partial as
+        | Block
+        | undefined;
+      const preview = partial?.content ?? partial;
+      const images = Array.isArray(result?.content) ? result.content.filter(isImageRef) : [];
+      const ended = {
+        isError: event.isError === true,
+        details: result?.details ?? partial?.details,
+        images: !images.length && Array.isArray(preview) ? preview.filter(isImageRef) : images,
+      };
       return {
         ...state,
         running: state.running.filter((tool) => tool.toolCallId !== event.toolCallId),
+        pending: state.pending.map((call) =>
+          call.toolCallId === event.toolCallId ? { ...call, ended } : call,
+        ),
       };
+    }
     case "queue_update":
       return {
         ...state,

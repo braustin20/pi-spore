@@ -1,4 +1,10 @@
-import { type ChatMessage, type ImageRef, isImageRef, type RunningTool } from "@pi-spore/shared";
+import {
+  type ChatMessage,
+  type ChatState,
+  type ImageRef,
+  isImageRef,
+  type RunningTool,
+} from "@pi-spore/shared";
 
 type Block = Record<string, unknown>;
 
@@ -50,20 +56,20 @@ function attentionMarker(name: string, details: Block | undefined) {
   }
 }
 
-function resultState(name: string, result: ChatMessage) {
+function resultState(name: string, result: Block, finishing: boolean) {
   if (result.isError) return "error";
   const details = result.details as Block | undefined;
+  const action = name === "check" || name === "run_action" || name === "stop_action";
+  const status = details?.status;
+  if (action && (status === "failed" || status === "cancelled" || status === "interrupted"))
+    return status;
+  if (finishing) return "finishing";
   if (name === "start_helper" || name === "start_pipeline" || name === "cut_run")
     return details?.runId ? "launched" : "unknown";
-  if (name !== "check" && name !== "run_action" && name !== "stop_action") return "done";
-  const status = details?.status;
+  if (!action) return "done";
   switch (status) {
     case "succeeded":
       return "done";
-    case "failed":
-    case "cancelled":
-    case "interrupted":
-      return status;
     case "queued":
     case "running":
       // A background result records the launch, not the run's current state.
@@ -103,7 +109,7 @@ function describeCall(
   block: Block,
   result: ChatMessage | undefined,
   tool: RunningTool | undefined,
-  queued: boolean,
+  pending: ChatState["pending"][number] | undefined,
   interrupted: boolean,
 ): Call {
   const name = String(block.name ?? "tool");
@@ -113,10 +119,12 @@ function describeCall(
     : partial && typeof partial === "object" && "content" in partial
       ? partial.content
       : partial;
-  const images = Array.isArray(output) ? output.filter(isImageRef) : [];
-  const pending = tool ? "running" : queued && !interrupted ? "queued" : "waiting";
-  const state = result ? resultState(name, result) : pending;
-  const payload = result ?? (partial as Block | undefined);
+  const ended = pending?.ended;
+  const images = Array.isArray(output) ? output.filter(isImageRef) : (ended?.images ?? []);
+  const outcome = result ?? ended;
+  const live = tool ? "running" : pending && !interrupted ? "queued" : "waiting";
+  const state = outcome ? resultState(name, outcome, !result) : live;
+  const payload = outcome ?? (partial as Block | undefined);
   const details = payload?.details as Block | undefined;
   const attention = attentionMarker(name, details);
   return {
@@ -135,7 +143,11 @@ function describeCall(
       !interrupted &&
       !attention &&
       !images.length &&
-      (state === "done" || state === "launched" || state === "running" || state === "queued") &&
+      (state === "done" ||
+        state === "launched" ||
+        state === "running" ||
+        state === "queued" ||
+        state === "finishing") &&
       !isDecision(name, block.arguments as Block, details),
   };
 }
@@ -149,13 +161,12 @@ export function activityRows(
   streaming: ChatMessage | undefined,
   running: readonly RunningTool[],
   busy: boolean,
+  pendingCalls: ChatState["pending"],
 ): ActivityRow[] {
   const transcript = streaming ? [...messages, streaming] : messages;
   const results = new Map<string, ChatMessage>();
   const callIds = new Set<string>();
-  const queued = new Set<string>();
-  // Only the current batch can have calls waiting to start. Older gaps aren't a queue.
-  const current = streaming ?? messages.findLast((message) => message.role !== "toolResult");
+  const batch = new Map(pendingCalls.map((call) => [call.toolCallId, call]));
   for (const message of transcript) {
     const id = message.toolCallId;
     if (message.role === "toolResult" && typeof id === "string" && id) results.set(id, message);
@@ -163,15 +174,12 @@ export function activityRows(
     for (const block of blocksOf(message)) {
       if (block.type !== "toolCall" || typeof block.id !== "string" || !block.id) continue;
       callIds.add(block.id);
-      if (busy && message === current && (streaming || message.stopReason === "toolUse"))
-        queued.add(block.id);
+      if (busy && message === streaming) batch.set(block.id, { toolCallId: block.id });
     }
   }
   const live = new Map(
     running.filter((tool) => tool.toolCallId).map((tool) => [tool.toolCallId, tool]),
   );
-  // Busy alone can describe a new turn after an interrupted batch.
-  if (!streaming && !running.some((tool) => queued.has(tool.toolCallId))) queued.clear();
 
   const seen = new Set<string>();
   const rows: ActivityRow[] = [];
@@ -207,6 +215,8 @@ export function activityRows(
     const interrupted = stopped(message);
     for (const [position, block] of blocksOf(message).entries()) {
       if (block.type === "toolCall") {
+        if (message === streaming && (typeof block.name !== "string" || !block.name.trim()))
+          continue;
         const id = typeof block.id === "string" ? block.id : "";
         if (id && seen.has(id)) continue;
         if (id) seen.add(id);
@@ -215,7 +225,7 @@ export function activityRows(
           block,
           results.get(id),
           live.get(id),
-          queued.has(id),
+          batch.get(id),
           interrupted,
         );
         if (call.routine && group) {
