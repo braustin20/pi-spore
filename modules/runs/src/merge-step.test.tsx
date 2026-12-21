@@ -48,6 +48,7 @@ async function render(shown: Run) {
     addPanel: (added: { component: typeof panel }) => (panel = added.component),
   };
   runsWeb.setup({
+    provide: () => {},
     use: () => ({ ...view, addApprovalView: () => {}, DeclineNote: NoNote }),
     addPage: () => {},
   } as unknown as WebHost);

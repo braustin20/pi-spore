@@ -72,9 +72,10 @@ function Handles({ handles }: { handles: readonly NodeHandle[] }) {
   ));
 }
 
-/** A pod: a link to its agent's chat, or a plain box for a step without an agent. Its helpers go in `children`. */
-function Pod({
+/** A pod opens its agent's chat unless the view supplies a more specific destination. */
+export function Pod({
   agent,
+  destination = agent && `#/workspaces/${agent.workspaceId}/chats/${agent.agentId}`,
   className,
   style,
   shape,
@@ -84,12 +85,13 @@ function Pod({
   meta,
   children,
 }: {
-  agent: GraphAgent | undefined;
+  agent?: GraphAgent | undefined;
+  destination?: string | (() => void);
   className: string;
   style?: CSSProperties;
   shape?: ReactNode;
   role: string;
-  title: string | undefined;
+  title?: string | undefined;
   /** What a hover says beyond the one line the pod has room for. */
   hover?: string | undefined;
   meta: string;
@@ -107,12 +109,14 @@ function Pod({
     </>
   );
   const props = { className: cn("ag-pod", className), style, "data-pod": "", title: hover };
-  return agent ? (
-    <a
-      {...props}
-      href={`#/workspaces/${agent.workspaceId}/chats/${agent.agentId}`}
-      draggable={false}
-    >
+  if (typeof destination === "function")
+    return (
+      <button {...props} type="button" onClick={destination}>
+        {body}
+      </button>
+    );
+  return destination ? (
+    <a {...props} href={destination} draggable={false}>
       {body}
     </a>
   ) : (
@@ -234,7 +238,14 @@ function StepPod({ id, data }: NodeProps<StepNode>) {
   );
 }
 
-function threadPath(x1: number, y1: number, x2: number, y2: number, stacked: boolean, bend = 0) {
+export function threadPath(
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  stacked: boolean,
+  bend = 0,
+) {
   // On a phone the root thread runs down the left, then turns into the group's first step.
   if (stacked && x2 !== x1)
     return `M${x1},${y1} L${x1},${y2 - 46} C${x1 + bend},${y2 - 16} ${x2},${y2 - 34} ${x2},${y2}`;

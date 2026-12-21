@@ -46,6 +46,7 @@ function workspacePage(api: ApiClient) {
     addPage: (page: WebPage) => pages.push(page),
   } as unknown as WebHost);
   runsWeb.setup({
+    provide: () => {},
     api,
     addPage: (page: WebPage) => pages.push(page),
     use: () => ({ ...(view as object), addApprovalView: () => {}, DeclineNote: NoNote }),

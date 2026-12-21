@@ -40,6 +40,9 @@ import { type SubmitEvent, useEffect, useState } from "react";
 import Type from "typebox";
 import { subscribeRuns } from "./run-data.js";
 import { RunPane } from "./run-pane.js";
+import { type RunGraphView, RunViewKey } from "./web-contract.js";
+
+export { type RunGraphInput, type RunGraphView, RunViewKey } from "./web-contract.js";
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -464,7 +467,19 @@ export const runsWeb: WebModule = {
     attention.addApprovalView("run-pr", RunPrView);
     const view = host.use(WorkspaceViewKey);
     view.addPanel({ id: "run", order: 7, component: RunPanel });
-    view.addTab({ id: "run", title: "Run", order: 7, component: RunPane });
+    let graph: RunGraphView | undefined;
+    host.provide(RunViewKey, {
+      setGraph(renderer) {
+        if (graph) throw new Error("The Run graph is set twice");
+        graph = renderer;
+      },
+    });
+    view.addTab({
+      id: "run",
+      title: "Run",
+      order: 7,
+      component: (props) => <RunPane {...props} renderGraph={graph} />,
+    });
     host.addPage({
       path: "/runs",
       title: "Runs",

@@ -2,9 +2,17 @@ import type { Workspace } from "@pi-spore/shared";
 import { Spinner, Tabs, TabsContent, TabsList, TabsTrigger } from "@pi-spore/ui";
 import { ChevronDown } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
-import { Agents, Jump, Status } from "./run-agents.js";
+import { Agents, Jump, Status, statusTone } from "./run-agents.js";
 import { active, PipelineFeed, type Pipelines, useRelatedRuns } from "./run-data.js";
-import { type ActivityEntry, activity, type Context, destinations, overview } from "./run-view.js";
+import {
+  type ActivityEntry,
+  activity,
+  type Context,
+  destinations,
+  graphInput,
+  overview,
+} from "./run-view.js";
+import type { RunGraphView } from "./web-contract.js";
 
 function Activity({ events }: { events: ActivityEntry[] }) {
   const list = useRef<HTMLOListElement>(null);
@@ -90,7 +98,9 @@ function choice(context: Context, workspace: Workspace) {
 export function RunPane({
   workspace,
   chatId,
+  renderGraph,
 }: {
+  renderGraph: RunGraphView | undefined;
   workspace: Workspace;
   chatId?: string | undefined;
 }) {
@@ -114,6 +124,18 @@ export function RunPane({
   }
   const links = destinations(workspace.id, chatId);
   const summary = context && overview(context, pipelines);
+  const [view, setView] = useState<{ tab: string; key?: string; lane?: string }>({
+    tab: "Activity",
+  });
+  const graph =
+    current &&
+    renderGraph?.(
+      graphInput(current.context, pipelines, links, (lane) =>
+        setView({ tab: "Agents", key: current.key, lane }),
+      ),
+      statusTone,
+    );
+  if (view.tab === "Graph" && (!graph || current?.key !== view.key)) setView({ tab: "Activity" });
   return (
     <div className="flex min-h-0 flex-1 flex-col text-sm [overflow-wrap:anywhere]">
       {[...sources].map((id) => (
@@ -155,9 +177,13 @@ export function RunPane({
               </div>
             )}
           </div>
-          <Tabs defaultValue="Activity" className="flex-1">
+          <Tabs
+            value={view.tab}
+            onValueChange={(tab) => setView({ tab, key: current.key })}
+            className="flex-1"
+          >
             <TabsList aria-label="Run view" className="gap-0 px-0">
-              {["Activity", "Agents"].map((view) => (
+              {(graph ? ["Activity", "Agents", "Graph"] : ["Activity", "Agents"]).map((view) => (
                 <TabsTrigger
                   key={view}
                   value={view}
@@ -171,8 +197,18 @@ export function RunPane({
               <Activity key={current.key} events={activity(context, pipelines, links)} />
             </TabsContent>
             <TabsContent key={current.key} value="Agents" className="overflow-y-auto p-4">
-              <Agents context={context} pipelines={pipelines} links={links} />
+              <Agents
+                context={context}
+                pipelines={pipelines}
+                links={links}
+                focusLane={view.key === current.key ? view.lane : undefined}
+              />
             </TabsContent>
+            {graph && (
+              <TabsContent value="Graph" className="min-w-0 overflow-y-auto p-4">
+                {graph}
+              </TabsContent>
+            )}
           </Tabs>
         </>
       )}

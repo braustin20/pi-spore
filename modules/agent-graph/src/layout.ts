@@ -116,7 +116,7 @@ export const rootHandles = (root: { x: number; y: number; r: number }) => [
 ];
 
 /** A group's steps in rounds: a step with `beside` joins the round before it. */
-function toRounds(steps: readonly GraphStep[]): GraphStep[][] {
+export function toRounds(steps: readonly GraphStep[]): GraphStep[][] {
   const rounds: GraphStep[][] = [];
   for (const step of steps) {
     const last = rounds.at(-1);
