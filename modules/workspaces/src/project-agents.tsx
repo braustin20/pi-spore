@@ -118,7 +118,7 @@ export function ProjectAgents({
   }, [api, project, needsPlanner]);
 
   if (error) return <Notice tone="fail">{error}</Notice>;
-  if (!projects) return null;
+  if (!projects) return <p className="p-4 text-sm text-muted">Loading...</p>;
   if (!params.projectId)
     return (
       <Page className="max-w-[45rem] py-8 max-md:py-8">

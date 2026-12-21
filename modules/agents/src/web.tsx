@@ -148,11 +148,7 @@ function ChatPane({ workspace, chatId, projectAgent }: WorkspaceMainProps) {
       // An archived workspace starts no chat (409 workspace_archived); it shows the chats it still has.
       if (!archived) await api.send("POST", "agents", { workspaceId });
       const body = await api.get(`agents?workspaceId=${encodeURIComponent(workspaceId)}`);
-      setChats(
-        parse(AgentList, body, "chat list").agents.filter(
-          (agent) => agent.workspaceId === workspaceId,
-        ),
-      );
+      setChats(parse(AgentList, body, "chat list").agents);
     } catch (caught) {
       setError(message(caught));
     }

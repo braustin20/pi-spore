@@ -114,8 +114,9 @@ describe("the chat on screen", () => {
     let update: (event: unknown) => void;
     const api = {
       get: async (path: string) => {
-        if (path.endsWith("w2")) await next.promise;
-        return { agents };
+        if (path === `agents?workspaceId=${first.id}`) return { agents: [old, active] };
+        await next.promise;
+        return { agents: [other] };
       },
       send: async (_method: string, path: string) => {
         if (path === "agents/old/activate") {
