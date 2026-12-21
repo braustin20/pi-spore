@@ -12,12 +12,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Agents, AgentsKey, createAgentsModule } from "@pi-spore/mod-agents/server";
+import { createAttentionModule } from "@pi-spore/mod-attention/server";
 import { memoryModule } from "@pi-spore/mod-memory/server";
 import { type Projects, ProjectsKey, projectsModule } from "@pi-spore/mod-projects/server";
 import { vcsFolderModule } from "@pi-spore/mod-vcs-folder/server";
 import { WorkspacesKey, workspacesModule } from "@pi-spore/mod-workspaces/server";
 import { createTestServer, type TestServer } from "@pi-spore/server-core/testing";
 import {
+  Inbox,
   MessagingAssistant,
   MessagingAssistantList,
   MessagingReceipt,
@@ -50,6 +52,7 @@ let turns: ReturnType<typeof vi.fn<Agents["answerProjectQuestion"]>>;
 let expireCoreResponses: () => void;
 const resourceArgs = vi.fn(async () => ["--no-extensions"]);
 const fetchModels = vi.fn<typeof fetch>();
+const pushes: string[] = [];
 
 const fakePi = fileURLToPath(new URL("../../agents/test-fixtures/fake-pi.mjs", import.meta.url));
 async function start(firstId = 0, maxLive = 0, piArgs: string[] = []) {
@@ -67,6 +70,12 @@ async function start(firstId = 0, maxLive = 0, piArgs: string[] = []) {
         pi: {
           command: process.execPath,
           args: [fakePi, "--record-question", join(home, "questions"), ...piArgs],
+        },
+      }),
+      createAttentionModule({
+        async sendPush(_, payload) {
+          pushes.push(payload);
+          return 201;
         },
       }),
       messagingModule,
@@ -105,6 +114,7 @@ async function start(firstId = 0, maxLive = 0, piArgs: string[] = []) {
 beforeEach(async () => {
   vi.stubGlobal("fetch", fetchModels.mockReset());
   resourceArgs.mockClear();
+  pushes.length = 0;
   home = mkdtempSync(join(tmpdir(), "pi-spore-messaging-"));
   mkdirSync(join(home, "pi"));
   writeFileSync(
@@ -539,6 +549,94 @@ function holdAnswer() {
   return { sent: sent.promise, return: result.resolve };
 }
 
+async function inbox() {
+  const response = await server.request("GET", "/api/attention/inbox");
+  return parse(Inbox, await response.json(), "inbox").items;
+}
+
+async function actionFor(scope: MessagingScope, requestId: string) {
+  const items = await inbox();
+  expect(items).toHaveLength(1);
+  const [item] = items;
+  if (item?.kind !== "notice" || item.messaging?.requestId !== requestId)
+    throw new Error("Missing messaging item");
+  return (action: string, retryKey: string, fields = {}) =>
+    server.request(
+      "POST",
+      `${threadPath(scope)}/home`,
+      { grantId: scope.grantId, requestId, attempt: item.id, action, ...fields },
+      key(retryKey),
+    );
+}
+
+it("pushes each decision once and sends only the user's explicit answer or decline", async () => {
+  const { scope, bearer, projectId, question } = await setupThread();
+  await server.request("POST", "/api/attention/push/subscriptions", {
+    endpoint: "https://push.example/test",
+    keys: { p256dh: "test", auth: "test" },
+  });
+  for (const action of ["answer", "decline"]) {
+    const turn = holdAnswer();
+    const { requestId } = await peer.submit(bearer, action, question);
+    await turn.sent;
+    turn.return('{"status":"needs_user"}');
+    await finished(turns.mock.calls.length - 1);
+    const act = await actionFor(scope, requestId);
+    expect((await peer.submit(bearer, action, question)).status).toBe("delivered");
+    await transition({ ...scope, requestId }, { status: "delivered" });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(pushes).toHaveLength(action === "answer" ? 1 : 2);
+    expect(pushes.at(-1)).not.toMatch(/branch|Helper|app/);
+    if (action === "answer") {
+      server.close();
+      await start(100);
+      expect(pushes).toHaveLength(1);
+    }
+    expect((await act("retry", `wrong-${action}`)).status).toBe(409);
+    const fields = action === "answer" ? { text: "Use main" } : {};
+    expect((await act(action, action, { ...fields, server: "other" })).status).toBe(400);
+    expect((await act(action, `do-${action}`, fields)).status).toBe(200);
+    expect((await act(action, `late-${action}`, fields)).status).toBe(404);
+    const read = { projectId, requestId };
+    expect(await peer.status(bearer, read)).toEqual({
+      requestId,
+      status: action === "answer" ? "answered" : "failed",
+      reason: action === "answer" ? null : "declined",
+    });
+    expect((await peer.replies(bearer, read)).replies).toMatchObject(
+      action === "answer" ? [{ author: "user", text: "Use main" }] : [],
+    );
+    expect(await inbox()).toEqual([]);
+  }
+  expect(turns).toHaveBeenCalledOnce();
+});
+
+it("retries only the open attempt and invalidates actions after a reply or revoked access", async () => {
+  const { scope, bearer, question } = await setupThread();
+  turns.mockRejectedValue(new Error("private details"));
+  const fail = async (key: string) => {
+    const { requestId } = await peer.submit(bearer, key, question);
+    await finished(turns.mock.calls.length - 1);
+    return { requestId, act: await actionFor(scope, requestId) };
+  };
+  const first = await fail("one");
+  const retry = () => first.act("retry", "retry");
+  expect((await retry()).status).toBe(200);
+  await finished(1);
+  expect((await retry()).status).toBe(200);
+  expireCoreResponses();
+  expect((await retry()).status).toBe(404);
+  const fresh = await actionFor(scope, first.requestId);
+  await respond(scope, first.requestId, "Manual", "manual");
+  expect(await inbox()).toEqual([]);
+  expect((await fresh("retry", "stale")).status).toBe(404);
+  const next = await fail("two");
+  await server.request("DELETE", `${root}/${scope.assistantId}`, undefined, key("revoke"));
+  expect(await inbox()).toEqual([]);
+  expect((await next.act("retry", "revoked")).status).toBe(404);
+  expect(turns).toHaveBeenCalledTimes(3);
+});
+
 it("orders questions and suppresses late results after a manual answer or regrant", async () => {
   const { projectId, scope, bearer, question } = await setupThread();
   const first = holdAnswer();
@@ -602,6 +700,12 @@ it("keeps decisions open and never replays declined, malformed or interrupted an
     expect(await ask(key)).toMatchObject({ status: "failed", reason: "unavailable" });
   expect(turns).not.toHaveBeenCalled();
   expect(await history(scope)).toHaveLength(4);
+  const items = await inbox();
+  expect(items.map((item) => item.kind === "notice" && item.messaging?.state).sort()).toEqual([
+    "interrupted",
+    "unresolved",
+    "waiting",
+  ]);
 });
 
 function modelChange(projectId: string) {
@@ -703,6 +807,30 @@ it("never discovers from notices, unknown aliases or supplied destinations and s
   });
   expect(fetchModels).not.toHaveBeenCalled();
   expect(catalog()).toBe(before);
+  expect(await inbox()).toEqual([]);
+});
+
+it("retries discovery on the stored alias and dismisses a new failure without changing the receipt", async () => {
+  const { projectId, scope, bearer } = await setupThread();
+  const change = modelChange(projectId);
+  fetchModels.mockRejectedValueOnce(new Error("private network detail"));
+  const failure = await peer.submit(bearer, "change", change);
+  const { requestId } = failure;
+  const act = await actionFor(scope, requestId);
+  expect(JSON.stringify(await inbox())).not.toContain("private network detail");
+  const held = holdDiscovery();
+  expect((await act("retry", "retry")).status).toBe(200);
+  await held.started;
+  expect(await inbox()).toEqual([]);
+  expect((await peer.submit(bearer, "change", change)).status).toBe("accepted");
+  held.respond(new Response(null, { status: 503 }));
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  expect((await act("dismiss", "old")).status).toBe(404);
+  const dismiss = await actionFor(scope, requestId);
+  expect((await dismiss("dismiss", "dismiss")).status).toBe(200);
+  expect(await inbox()).toEqual([]);
+  expect(await peer.status(bearer, { projectId, requestId })).toEqual(failure);
+  expect(fetchModels).toHaveBeenCalledTimes(2);
 });
 
 it("resumes only queued discovery and keeps failed and interrupted attempts unavailable", async () => {
@@ -778,22 +906,28 @@ it("blocks queued discovery and late results when access ends and is restored", 
 
 it("drops a late answer when the project disappears during the access check", async () => {
   const { projectId, scope, bearer, question } = await setupThread();
+  const turn = holdAnswer();
   const { requestId } = await peer.submit(bearer, "ask", question);
+  await turn.sent;
+  turn.return('{"status":"needs_user"}');
+  await finished();
   const resume = Promise.withResolvers<void>();
-  let first = true;
+  const reading = Promise.withResolvers<void>();
+  let checks = 0;
   projects.registerTrait({
     id: "pause",
     async detect() {
-      if (first) {
-        first = false;
-        await resume.promise;
-      }
+      if (++checks === 2) reading.resolve();
+      if (checks <= 2) await resume.promise;
       return undefined;
     },
   });
   const late = transition({ ...scope, requestId }, { status: "answered", text: "Late" });
+  const snapshot = inbox();
+  await reading.promise;
   expect((await server.request("DELETE", `/api/projects/${projectId}`)).status).toBe(200);
   resume.resolve();
   await expect(late).rejects.toMatchObject({ status: 404 });
-  expect(await history(scope)).toMatchObject([{ id: requestId, status: "accepted" }]);
+  expect(await snapshot).toEqual([]);
+  expect(await history(scope)).toMatchObject([{ id: requestId, status: "delivered" }]);
 });

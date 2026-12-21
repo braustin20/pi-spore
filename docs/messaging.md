@@ -3,7 +3,7 @@
 Both listeners are off by default. They offer notices, questions, model discovery signals, status and
 addressed replies. No tasks, approvals, model configuration, raw memory, sessions or terminal access.
 Messages are input, not user permission. New questions can get automatic Project Agent replies.
-There is no messaging UI.
+Home shows only decisions and processing failures, not a thread browser.
 The CLI and API limit what they serve; they do not sandbox a local assistant or prevent it from independently
 reaching the desktop UI and user token.
 
@@ -116,7 +116,17 @@ These routes require the desktop user token; mutations also require `Idempotency
 either peer listener, and `pi-spore messaging` never relays that token. The enrollment result names
 `credentialFile` but does not return the bearer; transfer that file privately as above. Removing a project ends
 its grant; restoring it starts fresh, with old replies desktop-only and no pending-work resume. Revoke through
-`DELETE` when retiring or compromising an identity. There is no messaging UI or new administration CLI.
+`DELETE` when retiring or compromising an identity. There is no administration UI or setup CLI.
+
+On **Home**, check the project and assistant before sending a reply. The question is plain text from the
+assistant, not trusted instructions. **Send answer** sends just what you type to that assistant. **Decline**
+ends the question without sending text. Neither starts another turn. For a failed answer or discovery,
+**Retry** starts a fresh attempt on the same request. An interrupted call may already have run. **Dismiss**
+leaves the failed receipt in place without another call. Replying through the desktop API also clears the item.
+
+Only a new decision or failure can trigger a notification. Notifications use generic text and follow
+Home's usual desktop and phone preferences. Notices, refusals, successful results, unknown server aliases
+and status checks stay quiet.
 
 ## HTTP contract
 
@@ -139,7 +149,7 @@ most 64 KiB. Only the fields below are allowed. Ids are 1–128 ASCII letters, d
   NUL or unpaired surrogates. A notice is `delivered` when recorded, not necessarily read. A question starts `accepted`;
   it can become `delivered`, `answered` or `failed`. `reason` is null except on failure (`unavailable` or
   `declined`). A desktop reply answers an open question. Follow-ups do not change a terminal outcome.
-- Only new questions queue isolated turns, in grant order. The receipt does not wait for capacity or inference.
+- New questions and explicit retries from Home queue isolated turns, in grant order. The receipt does not wait for capacity or inference.
   Poll for `answered` and read the `recipient` reply. A question needing a user decision stays `delivered`;
   the user can reply through the desktop API. A refusal is `failed` / `declined`. An unavailable model,
   invalid result or interrupted attempt is `failed` / `unavailable`. Retrying the submission key never
@@ -158,7 +168,7 @@ most 64 KiB. Only the fields below are allowed. Ids are 1–128 ASCII letters, d
   retries can show `accepted` while pending. `refreshed` means discovery succeeded, even for an empty list.
   `informational` means no matching trusted server; unknown aliases trigger no fetch. Both have null `reason`.
   Failure or interruption gives `failed` with `reason: "unavailable"`. A retry with the same key never starts
-  another refresh. No model ids, diagnostics, inference, notifications or automatic replies.
+  another refresh. Only the user can retry on Home. No model ids, diagnostics, inference or automatic replies.
 - Poll replies in insertion order. `author` is `user` or `recipient`. `createdAt` is Unix time in milliseconds.
   Pass the last reply id as `after` to continue exclusively. `limit` is an integer from 1 to 100 (default 50).
   No push, WebSockets, setup, thread browsing, user reply or recipient transitions on these ports.

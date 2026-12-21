@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { json } from "node:stream/consumers";
 import { createAgentsModule } from "@pi-spore/mod-agents/server";
+import { attentionModule } from "@pi-spore/mod-attention/server";
 import { memoryModule } from "@pi-spore/mod-memory/server";
 import { createMessagingModule } from "@pi-spore/mod-messaging/server";
 import { projectsModule } from "@pi-spore/mod-projects/server";
@@ -77,6 +78,7 @@ async function start(home: string, firstId = 0): Promise<Running> {
       workspacesModule,
       memoryModule,
       createAgentsModule({ maxLive: 0 }),
+      attentionModule,
       messaging,
     ],
     { home, firstId },

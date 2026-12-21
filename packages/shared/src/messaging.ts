@@ -87,6 +87,36 @@ export type MessagingTransition = Static<typeof MessagingTransition>;
 export const MessagingThreadTarget = Type.Object({ assistantId: id, projectId: id }, strict);
 export const MessagingUserReply = Type.Object({ grantId: id, requestId: id, text }, strict);
 export type MessagingUserReply = Static<typeof MessagingUserReply>;
+const problem = { grantId: id, requestId: id, attempt: id };
+export const MessagingAction = Type.Union([
+  Type.Object({ ...problem, action: Type.Literal("answer"), text }, strict),
+  Type.Object(
+    {
+      ...problem,
+      action: Type.Union([Type.Literal("decline"), Type.Literal("retry"), Type.Literal("dismiss")]),
+    },
+    strict,
+  ),
+]);
+export type MessagingAction = Static<typeof MessagingAction>;
+export const MessagingProblem = Type.Object(
+  {
+    ...MessagingThreadTarget.properties,
+    grantId: id,
+    requestId: id,
+    project: Type.String(),
+    assistant: label,
+    kind: Type.Union([Type.Literal("question"), modelChange]),
+    text,
+    state: Type.Union([
+      Type.Literal("waiting"),
+      Type.Literal("unresolved"),
+      Type.Literal("interrupted"),
+    ]),
+  },
+  strict,
+);
+export type MessagingProblem = Static<typeof MessagingProblem>;
 export const MessagingThread = Type.Object(
   {
     entries: Type.Array(

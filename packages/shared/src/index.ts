@@ -221,8 +221,10 @@ export {
 } from "./memory.js";
 export {
   CreateMessagingAssistantRequest,
+  MessagingAction,
   MessagingAssistant,
   MessagingAssistantList,
+  MessagingProblem,
   MessagingReceipt,
   MessagingReplies,
   MessagingReply,

@@ -16,6 +16,12 @@
       "path": "../../packages/shared"
     },
     {
+      "path": "../../packages/ui"
+    },
+    {
+      "path": "../attention"
+    },
+    {
       "path": "../memory"
     },
     {

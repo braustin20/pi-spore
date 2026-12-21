@@ -9,7 +9,7 @@ section, update this map in the same change.
 - [design.md](design.md): the visual design: feel, themes, type, shape, layout, components, and accessibility.
 - [open-questions.md](open-questions.md): unsettled points, each with where it is used.
 - [messaging.md](messaging.md): assistant messaging settings, private transfer, scoped CLI, remote HTTP examples,
-  firewall, contract, automatic Project Agent answers, trusted server refresh receipts and rollback.
+  firewall, contract, automatic Project Agent answers, trusted server refresh receipts, Home actions and rollback.
 
 ## Architecture
 
@@ -45,7 +45,7 @@ section, update this map in the same change.
   teammate, the connector, `ask_hermes` handoffs, the chat page, the MCP listener and requests from Hermes
   (`reply_hermes`), the trust boundary with its ports, the provider manifest, and the provider probe.
 - [11i. Assistant messaging](architecture.md#11i-assistant-messaging): desktop setup, credentials, project grants,
-  durable threads, isolated answers, quiet model discovery and separate loopback and Tailscale listeners.
+  durable threads, isolated answers, model discovery, Home actions and separate loopback and Tailscale listeners.
 - [11. Unity module](architecture.md#11-unity-module): Unity detection, the Library copy, the editor lease, and
   test gates.
 - [12. Kanban](architecture.md#12-kanban): the board, cards, and how cards move with workspaces and runs.

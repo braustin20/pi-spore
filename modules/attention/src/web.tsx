@@ -8,6 +8,7 @@ import {
 import { type ApiClient, useApi, type WebModule } from "@pi-spore/module-api";
 import {
   type Approval,
+  type HomeNotice,
   type InboxChat,
   type InboxItem,
   type InboxWorkspace,
@@ -51,6 +52,7 @@ export * from "./web-contract.js";
 
 /** Views of approval kinds, added by the modules that own them. */
 const approvalViews = new Map<string, ComponentType<ApprovalViewProps>>();
+const noticeViews = new Map<string, ComponentType<{ item: HomeNotice }>>();
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -234,8 +236,8 @@ const TITLES: Record<InboxItem["kind"], string> = {
   notice: "Needs you",
 };
 
-/** An item a module added to Home: a title, what is wrong, and a link to where to fix it. */
 function NoticeCard({ item }: { item: Extract<InboxItem, { kind: "notice" }> }) {
+  const View = noticeViews.get(item.source);
   return (
     <Panel aria-label={`${TITLES.notice}: ${item.title}`}>
       <div className="flex flex-col gap-2.5">
@@ -246,14 +248,20 @@ function NoticeCard({ item }: { item: Extract<InboxItem, { kind: "notice" }> }) 
             {ago(item.at, Date.now())}
           </span>
         </div>
-        {item.detail && <p className="m-0 text-sm text-muted">{item.detail}</p>}
-        <div>
-          <Button size="sm" asChild>
-            <a href={itemHref(item)} className="no-underline">
-              Open
-            </a>
-          </Button>
-        </div>
+        {View ? (
+          <View item={item} />
+        ) : (
+          <>
+            {item.detail && <p className="m-0 text-sm text-muted">{item.detail}</p>}
+            <div>
+              <Button size="sm" asChild>
+                <a href={itemHref(item)} className="no-underline">
+                  Open
+                </a>
+              </Button>
+            </div>
+          </>
+        )}
       </div>
     </Panel>
   );
@@ -620,6 +628,7 @@ export const attentionWeb: WebModule = {
     });
     addChatPanel("attention", ({ chatId }) => <ChatAsks store={store} chatId={chatId} />);
     host.provide(AttentionWebKey, {
+      addNoticeView: (source, view) => noticeViews.set(source, view),
       addApprovalView: (kind, view) => {
         approvalViews.set(kind, view);
       },
