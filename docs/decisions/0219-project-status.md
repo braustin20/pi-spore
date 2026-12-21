@@ -1,0 +1,35 @@
+# 0219. Planners read live project status on demand
+
+- Status: Accepted; amends [0174](0174-project-planner-chat.md) (planner allowlist) and
+  [0218](0218-project-agent.md) (chat-only Project Agent view)
+- Date: 2026-12-21
+- Requirements: R3.9, R3.10, R11
+
+## Context
+
+A fresh Project Agent chat can lose the context needed to answer what is happening now. The workbench already has a
+bounded local status read model, but a planner has no tool that reads it. A saved status snapshot would become stale
+and would add a second source of truth.
+
+## Decision
+
+- Add the zero-argument, read-only `project_status` tool to the planner allowlist only. It calls
+  `GET /api/bridge/project-status` and returns compact JSON. The bridge derives the project from the authenticated
+  planner workspace, never from a request parameter, and refuses ordinary, side, stage, and other non-planner callers.
+- The bridge route uses the same `readProjectStatus` closure as `GET /api/workspaces/projects/:projectId/status`.
+  Both return the same bounded local facts: stable ids and links, active cards and direct dependencies, uncarded active
+  workspaces, cached pull requests, planner decisions without their payloads, omissions, partial/stale/unavailable
+  markers, and the verified docs path. There is no project selector, caller-supplied path, network PR refresh, new data
+  model, or persisted status memory.
+- Fresh planner threads briefly orient the user with this tool before planning and refresh it for current-status
+  questions. They follow returned card and source links and use `docs/index.md` only when the status
+  verifies it. Empty results are not confused with unavailable information, and Done or archived cards do not prove
+  integration.
+- The Project Agent remains a chat-only view. The next UI slice adds an inline, read-only **Current work** summary to
+  that view, not Details panels. This slice supplies the tool and routes only; it does not change the UI.
+
+## Consequences
+
+Current-work answers come from live local records without new write powers or a lasting status memory. The existing
+planner card permissions, launch boundaries, and chat-only identity remain unchanged. The inline summary is a later UI
+change, so no Details panel is introduced here.

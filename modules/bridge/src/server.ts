@@ -208,6 +208,17 @@ export const bridgeModule: ServerModule = {
       workspaceId: caller.workspaceId,
     });
 
+    host.routes.get("/project-status", async (c) => {
+      const caller = bridgeCaller(c);
+      if (!workspaces.get(caller.workspaceId).planner)
+        throw new ApiError(
+          403,
+          "not_a_planner",
+          "Project status is available only to a planner chat",
+        );
+      return c.json({ status: await readProjectStatus(projectOf(caller)) });
+    });
+
     host.routes.get("/cards", (c) => {
       const caller = bridgeCaller(c);
       const projectId = projectOf(caller);

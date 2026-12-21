@@ -26,6 +26,7 @@ import type {
   ChatState,
   Inbox,
   InboxEvent,
+  ProjectStatus,
   Question,
 } from "@pi-spore/shared";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -1156,6 +1157,62 @@ describe("cards from agents", () => {
     ]) {
       const listed = await json<{ workspaces: { id: string }[] }>(await call("GET", "cards"));
       expect(listed.workspaces.map((workspace) => workspace.id)).toEqual([home.workspaceId]);
+    }
+  });
+});
+
+describe("project status from a planner", () => {
+  it("matches the UI status for the authenticated project and ignores a project selector", async () => {
+    const server = await start();
+    const home = await workspace(server, "status-home");
+    const other = await workspace(server, "status-other");
+    const plan = await plannerChat(server, home.workspaceId);
+    const { workspace: planned } = await json<{ workspace: { projectId: string } }>(
+      await server.request("GET", `/api/workspaces/${plan.workspaceId}`),
+    );
+    const { workspace: foreign } = await json<{ workspace: { projectId: string } }>(
+      await server.request("GET", `/api/workspaces/${other.workspaceId}`),
+    );
+    await json(
+      await asAgent(server, home.agentId, home.workspaceId)("POST", "cards", {
+        title: "Current",
+        column: "in-progress",
+      }),
+      201,
+    );
+
+    const ui = await json<ProjectStatus>(
+      await server.request("GET", `/api/workspaces/projects/${planned.projectId}/status`),
+    );
+    const bridge = await json<{ status: ProjectStatus }>(
+      await asAgent(
+        server,
+        plan.agentId,
+        plan.workspaceId,
+        true,
+      )("GET", `project-status?projectId=${foreign.projectId}`),
+    );
+
+    expect(bridge.status).toEqual(ui);
+    expect(bridge.status.projectId).toBe(planned.projectId);
+    expect(bridge.status.cards).toEqual(
+      expect.arrayContaining([expect.objectContaining({ title: "Current" })]),
+    );
+    expect(JSON.stringify(bridge.status)).not.toContain(foreign.projectId);
+  });
+
+  it("refuses ordinary and read-only side chats", async () => {
+    const server = await start();
+    const { agentId, workspaceId } = await workspace(server, "status-nonplanner");
+    for (const readOnly of [false, true]) {
+      const response = await asAgent(
+        server,
+        agentId,
+        workspaceId,
+        readOnly,
+      )("GET", "project-status");
+      expect(response.status).toBe(403);
+      expect(await response.json()).toMatchObject({ error: { code: "not_a_planner" } });
     }
   });
 });
