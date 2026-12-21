@@ -467,7 +467,9 @@ function ProjectAgents({
                   className="max-w-full md:max-w-1/2"
                   title={planner.detail}
                 >
-                  Agent {planner.detail ?? RUNNING_TEXT[planner.status].toLowerCase()}
+                  {planner.detail
+                    ? `Agent: ${planner.detail}`
+                    : `Agent ${RUNNING_TEXT[planner.status].toLowerCase()}`}
                 </StatusLine>
               ) : (
                 <span className="text-xs text-muted">Agent idle</span>
