@@ -1239,6 +1239,20 @@ The `runs` module (not core, requires `projects`, `workspaces`, `agents`, `artif
   error, and Retry, which calls the pipeline's retry route. A running run's card has Cancel, with
   a confirm that names what stops. Home shows a `run-pr` approval with the head and base and an editable title and
   body. The body shows as rendered Markdown, with Preview and Edit buttons.
+- **Run tab.** This read-only workspace tab follows `runs:list` and `pipelines:<workspace>` for the open
+  workspace and the selected coordinator's lane workspaces. It defaults to the workspace's coordinator run,
+  otherwise the active or latest local pipeline. The selector also offers a lane's parent run and earlier
+  local executions. An explicit choice lasts while the tab stays mounted in this workspace.
+  - Activity orders run, lane, lane question and execution creation, turn reports (including verdicts and
+    fixes), and execution ends by their recorded times, breaking ties by event kind and source id. The tab
+    keeps observed questions and completed work across snapshots. Only a lane's observed `pipelineRunId` in
+    its workspace connects an attempt to that lane. Earlier attempts not seen here may be missing.
+  - The topics are snapshots, not a history. `runs:list` has only open questions. Stage question and answer
+    times are on the bridge responses, not on the pipeline topic. A question disappearing is not a dated
+    decision. Gate rounds, merge steps and the PR-opened state have no event times here either.
+  - Agents shows the current coordinator, lanes by wave, the current execution's latest turn per agent and
+    latest gate rounds. A blocking finding is a review result, not a blocked job. Links open existing chats,
+    Changes, Pipeline targets (section 8) or Home. Only a failed gate with a log offers an output link.
 - CLI: `pi-spore run start <project> <name> [--base <line>] [--gate <action>]...`, `run list [--project <id>]`,
   `run show <run>`, `run cancel <run>`.
 

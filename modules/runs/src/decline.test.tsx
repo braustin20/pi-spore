@@ -46,7 +46,10 @@ afterEach(() => container?.remove());
 /** Render the run panel with one run. `refuse` makes every send fail with that message. */
 async function render(shown: Run, refuse?: string) {
   let panel: ComponentType<{ workspace: Workspace; onLoaded: () => void }> | undefined;
-  const view = { addPanel: (added: { component: typeof panel }) => (panel = added.component) };
+  const view = {
+    addTab: () => {},
+    addPanel: (added: { component: typeof panel }) => (panel = added.component),
+  };
   runsWeb.setup({
     use: () => ({ ...view, addApprovalView: () => {}, DeclineNote: NoNote }),
     addPage: () => {},

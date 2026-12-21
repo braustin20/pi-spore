@@ -152,7 +152,7 @@ What exists now:
   its host and a Load button (ADR 0061).
   With no workspace selected, the middle shows the "Start a workspace" form.
 - **Right panel:** a "Details" tab (workspace info, rename, park, resume, archive, then the module panels Actions
-  and Unity as collapsible sections), a "Changes" tab, a "PR" tab, a "Pipeline" tab and a "Terminals" tab. The Changes tab is wide: a scope
+  and Unity as collapsible sections), a "Changes" tab, a "PR" tab, a "Pipeline" tab, a "Run" tab and a "Terminals" tab. The Changes tab is wide: a scope
   select, the file list with status chips and `DiffCount`, and the diff with line numbers, `--diff-add` and
   `--diff-del` tinted rows, and code colored with role tokens. A comment button sits on each line's left edge. The Terminals tab widens the column to 40rem (at most
   half the window) and shows a tab per terminal with a status dot and a close button, a new button, a font button
@@ -163,6 +163,11 @@ What exists now:
   source, elapsed time and controls. Folding the timeline leaves the steps, failures, Home decision and blocker
   actions in view. With no runs, the start form is open. Otherwise, “Start another pipeline” folds below the
   latest result and above “Earlier runs”. It is absent while a run is active.
+- **Run:** an optional normal-width tab beside Pipeline, in the existing sheet on phones. The context picker,
+  title, status and blockers sit above both views. Activity opens first: timed handoffs, oldest first, on a
+  thin line with accent dots. It holds the visible row while reading older events and follows new events at
+  the end. Agents shows the latest work, models and status grouped by wave and lane when there are lanes.
+  Untimed results stay out of the timeline. Links lead to the work or decision, not a second set of controls.
 - **Top bar:** brand, theme menu, server status dot. The command bar comes later. The brand is the spore logo in
   `--accent` before the "pi-spore" name.
 - **Icons:** the favicon is the spore logo in the theme's `--accent`. The page redraws it when the theme changes.
