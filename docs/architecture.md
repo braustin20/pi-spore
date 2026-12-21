@@ -3150,10 +3150,11 @@ workspace is 409 `bad_state`.
 `#/project-agents` lists registered projects, without opening any planner workspace or mounting a chat. Choosing a
 project or the Project Agent shortcut under Workspaces opens `#/project-agents/<project>`. The page finds the
 planner in `workspaces:list` or calls the planner resolver for that project. It passes the workspace, project name
-and switcher to the same `setMain` chat pane, without Details. `#/project-agents/<project>/chats/<chat>` selects
-an open chat of that workspace. A missing or mismatched chat id shows that workspace's active chat. The pane is
-keyed by workspace id so a previous project's messages and pending loads cannot cross the switch. Legacy planner
-workspace and chat links replace the current history entry with the corresponding Project Agents route.
+and header to the same `setMain` chat pane, without Details. The header holds the project switcher and links to
+Chat and Memory. `#/project-agents/<project>/chats/<chat>` selects an open chat of that workspace. A missing or
+mismatched chat id shows that workspace's active chat. The pane is keyed by workspace id so a previous project's
+messages and pending loads cannot cross the switch. Legacy planner workspace and chat links replace the current
+history entry with the corresponding Project Agents route.
 
 The Project Agent chat shows **Current work** between the chat controls and transcript (ADR 0219). It starts
 collapsed with priority counts. Expand it for a scrollable list of decisions, cards, prerequisites, workspaces,
@@ -3268,8 +3269,15 @@ The server and agent stderr are not written to files.
 ### Project Agent memory
 
 The `memory` module owns the Markdown files above ([ADR 0220](decisions/0220-portable-project-memory.md)).
-There is no notes table. The service is available to the workbench, not agent tokens. The editor is planned.
-No chat, workspace or model is needed. Even for global preferences the project in the route must be registered.
+There is no notes table. The service is available to the workbench, not agent tokens. Even for global preferences
+the project in the route must be registered.
+
+The module registers its editor with `WorkspaceViewKey.setMemory`. `#/project-agents/<project>/memory` skips
+planner resolution and never mounts Chat. The project switcher stays in Memory. The view is keyed by project;
+only the project ID enters browser visit history. Note selection and drafts live in the mounted view, not the URL
+or browser storage. The reader displays Markdown as text. Corrections keep the scope and original source. After
+a conflict, saving stays disabled until the user reviews the latest note and explicitly chooses to keep the draft
+against that version. Forget requires a fresh read and confirmation after a conflict.
 
 Under `/api/memory/projects/:projectId`:
 

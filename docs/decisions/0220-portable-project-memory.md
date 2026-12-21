@@ -32,7 +32,7 @@ permission to publish. The workbench does not scan or rewrite private details.
   the original claim, not the correction.
 - Memory is independent of chat and workspace retention ([0121](0121-retention.md)). Removing a project does not
   purge notes. Forget removes the active file, not delivered messages or external backups. No body history.
-- The planned Project Agent editor sits beside Chat. Chat remains the default and keeps Current work
+- The Project Agent editor sits beside Chat. Chat remains the default and keeps Current work
   ([0219](0219-project-status.md)). The service does not require a planner workspace or a running model.
 
 ## Consequences

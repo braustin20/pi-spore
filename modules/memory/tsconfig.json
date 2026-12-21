@@ -4,13 +4,16 @@
     "rootDir": "src",
     "outDir": "dist",
     "types": ["node"],
+    "jsx": "react-jsx",
     "lib": ["es2024", "dom", "dom.iterable"]
   },
   "include": ["src"],
   "references": [
     { "path": "../../packages/module-api" },
     { "path": "../../packages/shared" },
+    { "path": "../../packages/ui" },
     { "path": "../projects" },
+    { "path": "../workspaces" },
     { "path": "../vcs-folder" },
     { "path": "../../packages/server-core" }
   ]

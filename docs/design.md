@@ -121,6 +121,12 @@ What exists now:
   the header as a bottom sheet and closes on selection. The header names the project and Project Agent. Status belongs
   to the chat. The tabs (phone: chat picker) mark the current selection and label the active conversation separately.
   New chat is visible at both widths. An older conversation shows Make active in place of the composer.
+- **Memory:** beside Chat, which opens first. The privacy notice explains what outside Git means and who may
+  receive answers based on the notes. On wide screens the list sits beside the reader or editor. In narrow panes
+  Notes returns to the list and Cancel leaves the editor. The list separates this project from global preferences.
+  New starts in this project. Global saves and Forget name the impact on all projects. The reader shows plain
+  Markdown, status, original source, evidence, conditions, dates and revision. Broken files have their own rows
+  with a location, problem and Retry after manual repair.
 - **Workspace list:** one group per project, sorted by name, with a divider heading when there are two or more.
   Inside a project: Active, then Parked; Archived behind "Show archived". Newest activity first. Each row: name,
   age, branch, and a status line from the agent ("Working", "Idle", "Agent failed", "Parked").

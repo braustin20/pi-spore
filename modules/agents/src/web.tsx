@@ -226,11 +226,20 @@ function ChatPane({ workspace, chatId, projectAgent }: WorkspaceMainProps) {
         </div>
       );
     }
-    return error ? (
-      <div className="p-4">
-        <Notice tone="fail">{error}</Notice>
-      </div>
-    ) : null;
+    return (
+      <>
+        {projectAgent && (
+          <header className="flex min-h-13 flex-wrap items-center gap-2 border-b border-line bg-panel px-4 max-md:gap-1 max-md:px-0">
+            {projectAgent.header}
+          </header>
+        )}
+        {error && (
+          <div className="p-4">
+            <Notice tone="fail">{error}</Notice>
+          </div>
+        )}
+      </>
+    );
   }
   return (
     <>
@@ -375,7 +384,7 @@ function ChatView({
       <header
         className={cn(
           "flex min-h-11 shrink-0 items-center gap-2 border-b border-line px-4 max-md:gap-1 max-md:px-0",
-          bar.planner && "min-h-13 bg-panel",
+          bar.planner && "min-h-13 flex-wrap bg-panel",
         )}
       >
         {renaming ? (
@@ -387,17 +396,7 @@ function ChatView({
         ) : (
           <>
             {projectAgent ? (
-              <>
-                {projectAgent.switcher}
-                <h1 className="m-0 flex min-w-0 flex-1 items-center gap-3 text-sm max-md:gap-2">
-                  <span title={projectAgent.name} className="truncate font-semibold">
-                    {projectAgent.name}
-                  </span>
-                  <span className="shrink-0 font-normal text-muted max-md:text-xs">
-                    Project Agent
-                  </span>
-                </h1>
-              </>
+              projectAgent.header
             ) : phone && !bar.planner ? (
               <PhoneChatPicker {...bar} />
             ) : (
@@ -407,7 +406,7 @@ function ChatView({
             )}
             {agent && (
               <div className="flex max-w-[30%] shrink-0 items-center gap-1">
-                {bar.planner && <span className="text-xs text-muted">Chat</span>}
+                {bar.planner && <span className="sr-only">Chat</span>}
                 <div className="flex min-w-0">
                   <StateChip agent={agent} />
                 </div>

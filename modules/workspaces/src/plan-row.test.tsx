@@ -48,14 +48,10 @@ let view: WorkspaceView | undefined;
 workspacesWeb.setup({
   provide: (_key: unknown, provided: WorkspaceView) => {
     view = provided;
+    provided.setMemory(({ project }) => <div>Notes for {project.name}</div>);
     provided.setMain(({ workspace, chatId, projectAgent }) => {
       main(workspace.id, chatId);
-      return (
-        <p>
-          {projectAgent?.switcher}
-          {projectAgent?.name}
-        </p>
-      );
+      return <div>{projectAgent?.header}</div>;
     });
   },
   addPage: (page: WebPage) => pages.push(page),
@@ -152,6 +148,25 @@ it("lists every project without opening a chat and resolves only the chosen Proj
   expect(main).toHaveBeenCalledWith("plan", undefined);
   expect(container.querySelector('a[aria-current="page"]')?.textContent).toBe("Game");
   expect(container.textContent).not.toContain("Details");
+});
+
+it("switches projects in Memory without resolving a planner until Chat opens", async () => {
+  const { show, send } = setup([], [project, projectTwo]);
+  const memory = "/project-agents/:projectId/memory";
+  await show(memory, { projectId: "p2" });
+  expect(container.textContent).toContain("Notes for Tools");
+  expect(container.querySelector('a[href="#/project-agents/p1/memory"]')?.textContent).toBe("Game");
+  await show(memory, { projectId: "p1" });
+  expect(container.textContent).toContain("Notes for Game");
+  expect(container.textContent).not.toContain("Notes for Tools");
+  expect(main).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
+  expect(container.querySelector('a[href="#/project-agents/p1"]')?.textContent).toBe("Chat");
+  await show("/project-agents/:projectId", { projectId: "p1" });
+  expect(main).toHaveBeenCalledWith("plan", undefined);
+  expect(container.querySelector('a[href="#/project-agents/p1/memory"]')?.textContent).toBe(
+    "Memory",
+  );
 });
 
 it("does not offer a Project Agent for a removed project", async () => {

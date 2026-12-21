@@ -2,7 +2,7 @@
 
 - Status: Accepted; changes only the entry and identity in [0174](0174-project-planner-chat.md);
   amended by [0219](0219-project-status.md) (live status and chat-only summary) and
-  [0220](0220-portable-project-memory.md) (planned Memory editor beside Chat)
+  [0220](0220-portable-project-memory.md) (Memory editor beside Chat)
 - Date: 2026-12-21
 - Requirements: R2.8, R3.10, R5.7
 
