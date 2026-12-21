@@ -247,6 +247,9 @@ not built in v1.
 - R17.2 Resolve order, later wins: defaults → global → project file → local override → run/workspace override.
 - R17.3 The project file may be committed and never holds model choices. Model choices live in Pi settings or in
   pi-spore's global or local settings.
+- R17.4 The user can trust one OpenAI-compatible model server globally for all current and future model ids.
+  One confirmed streaming text and tools profile sets safe limits and prices. Discovery alone never changes a
+  model choice. A failed refresh leaves the last list visible but unavailable for new selections (ADR 0222).
 
 ## R18. Subscription usage
 

@@ -86,6 +86,7 @@ export const projectsModule: ServerModule = {
     host.store.migrate("projects", MIGRATIONS);
     const keys = declareSettings(host.settings);
     let listModels: (() => Promise<AgentModel[]>) | undefined;
+    let checkSelection: ((ref: string) => void) | undefined;
     const providers: VcsProvider[] = [];
     const traits: TraitDefinition[] = [];
     const guards: RemovalGuard[] = [];
@@ -118,9 +119,10 @@ export const projectsModule: ServerModule = {
     };
 
     const projects: Projects = {
-      registerModels(list) {
+      registerModels(list, check) {
         if (listModels) throw new Error("Model catalog is registered twice");
         listModels = list;
+        checkSelection = check;
       },
       registerVcs(provider) {
         if (providers.some((existing) => existing.kind === provider.kind)) {
@@ -322,6 +324,27 @@ export const projectsModule: ServerModule = {
       return { setting };
     };
 
+    const modelRefs = (key: string, data: Readonly<Record<string, unknown>>): string[] => {
+      if (key === "tiers") {
+        if (!isObject(data.tiers)) return [];
+        return Object.entries(data.tiers).flatMap(([ref, tier]) =>
+          typeof tier === "string" ? [ref] : [],
+        );
+      }
+      if (!isObject(data.router)) return [];
+      const { localTargets, ladders } = data.router;
+      const rows =
+        key === "router.ladders"
+          ? (Array.isArray(ladders) ? ladders : []).flatMap((entry) =>
+              isObject(entry) && Array.isArray(entry.rungs) ? entry.rungs : [],
+            )
+          : localTargets;
+      if (!Array.isArray(rows)) return [];
+      return rows.flatMap((entry) =>
+        isObject(entry) && typeof entry.model === "string" ? [entry.model] : [],
+      );
+    };
+
     host.routes.put("/settings", async (c) => {
       const body = parseJsonBody(SaveSettingRequest, await c.req.text(), "save setting request");
       const { key } = body;
@@ -333,10 +356,19 @@ export const projectsModule: ServerModule = {
         models = await listModels();
       }
       // The router reads this file too, so its parser checks every save, not only router keys.
-      await host.settings.write({ file: "global" }, key, changeFor(body), (data, path) => {
-        const settings = resolveSettings(data, path);
-        if (models) checkThinking(key, settings, models);
-      });
+      await host.settings.write(
+        { file: "global" },
+        key,
+        changeFor(body),
+        (data, path, previous) => {
+          const settings = resolveSettings(data, path);
+          if (models) checkThinking(key, settings, models);
+          if (checkSelection && (models || key === "tiers")) {
+            const existing = new Set(modelRefs(key, previous));
+            for (const ref of modelRefs(key, data)) if (!existing.has(ref)) checkSelection(ref);
+          }
+        },
+      );
       return c.json(savedEntry(await globalEntries(), key));
     });
 

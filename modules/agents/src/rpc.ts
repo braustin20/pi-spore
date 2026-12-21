@@ -1,5 +1,9 @@
 import { type ChildProcess, spawn } from "node:child_process";
-import type { AgentDialog } from "@pi-spore/shared";
+import { fileURLToPath } from "node:url";
+import { ApiError } from "@pi-spore/module-api";
+import { type AgentDialog, CATALOG_API, CatalogReply } from "@pi-spore/shared";
+import Type from "typebox";
+import { Check } from "typebox/value";
 import { CHILD_RUNS_WIDGET, INSPECT_WIDGET } from "./child-runs.js";
 
 /** How to start Pi: `{ command: "pi", args: [] }` for real, a fake in tests. `--mode rpc` is added after `args`. */
@@ -29,6 +33,15 @@ export class PiRequestError extends Error {
   override name = "PiRequestError";
 }
 
+const CatalogCommand = Type.Object({
+  name: Type.Literal(CATALOG_API),
+  source: Type.Literal("extension"),
+  sourceInfo: Type.Object({
+    path: Type.Literal(
+      fileURLToPath(new URL("../../../pi-extensions/catalog/src/index.ts", import.meta.url)),
+    ),
+  }),
+});
 const ROUTER_STATUS_KEY = "pi-spore-router";
 const DIALOG_METHODS = new Set(["select", "confirm", "input", "editor"]);
 const STDERR_TAIL = 4_000;
@@ -44,6 +57,7 @@ export class PiProcess {
   private readonly child: ChildProcess;
   private readonly pending = new Map<string, Pending>();
   private nextId = 1;
+  private readonly catalogReplies = new Map<string, CatalogReply | undefined>();
   private stderr = "";
   private exited = false;
 
@@ -112,6 +126,47 @@ export class PiProcess {
       this.pending.set(id, { resolve: resolve as (data: unknown) => void, reject, timer });
       this.write({ id, type, ...fields });
     });
+  }
+
+  async syncCatalog(timeout: number, action: "check" | "sync", name: string): Promise<number> {
+    const request = `r${this.nextId++}`;
+    const reload = new ApiError(
+      409,
+      "catalog_reload",
+      "Could not sync model servers. Check Pi providers and relaunch Pi.",
+    );
+    let reply: CatalogReply | undefined;
+    try {
+      const list = await this.request("get_commands", {}, timeout);
+      if (
+        !Check(Type.Object({ commands: Type.Array(Type.Unknown()) }), list) ||
+        !list.commands.some((command) => Check(CatalogCommand, command))
+      )
+        throw reload;
+      this.catalogReplies.set(request, undefined);
+      const result = await this.request(
+        "prompt",
+        {
+          message: `/${CATALOG_API} ${request} ${action} ${name}`,
+        },
+        timeout,
+      );
+      if (!Check(Type.Object({ disposition: Type.Literal("handled") }), result)) throw reload;
+      reply = this.catalogReplies.get(request);
+    } catch {
+      throw reload;
+    } finally {
+      this.catalogReplies.delete(request);
+    }
+    if (reply?.status === "conflict")
+      throw new ApiError(
+        409,
+        "provider_in_use",
+        `Pi provider ${name} is in use. Choose an unused name.`,
+      );
+    if (reply?.status === "busy") throw new ApiError(409, "agent_busy", "Retry when Pi is idle");
+    if (reply?.status !== "ok") throw reload;
+    return reply.generation;
   }
 
   answerDialog(answer: {
@@ -192,6 +247,17 @@ export class PiProcess {
       );
     } else if (method === "notify" && typeof record.message === "string") {
       this.options.onNotice(String(record.notifyType ?? record.level ?? "info"), record.message);
+    } else if (method === "setWidget" && record.widgetKey === CATALOG_API) {
+      const lines = record.widgetLines;
+      if (!Array.isArray(lines) || typeof lines[0] !== "string") return;
+      let reply: unknown;
+      try {
+        reply = JSON.parse(lines[0]);
+      } catch {
+        return;
+      }
+      if (Check(CatalogReply, reply) && this.catalogReplies.has(reply.request))
+        this.catalogReplies.set(reply.request, reply);
     } else if (method === "setWidget" && record.widgetKey === CHILD_RUNS_WIDGET) {
       this.options.onChildRuns(record.widgetLines);
     } else if (method === "setStatus" && record.statusKey === ROUTER_STATUS_KEY) {

@@ -2,6 +2,7 @@ import { Check, ChevronDown, ChevronRight } from "lucide-react";
 import { Popover } from "radix-ui";
 import { type KeyboardEvent, type ReactNode, type RefObject, useRef, useState } from "react";
 import { cn } from "../cn.js";
+import { Button } from "./button.js";
 import { control } from "./field.js";
 import { Notice } from "./notice.js";
 
@@ -10,6 +11,24 @@ export interface PickerModel {
   id: string;
   name?: string;
   tier?: string;
+  lastKnown?: string;
+}
+
+interface PickerStatus {
+  servers:
+    | readonly {
+        name: string;
+        freshness: string;
+        checking: boolean;
+        error: string | undefined;
+        lastKnown: { ids: string[]; time: string } | undefined;
+      }[]
+    | undefined;
+  serverError: string | undefined;
+  error: string | undefined;
+  loading: boolean;
+  open: () => void;
+  refresh: (name: string) => void;
 }
 
 const AUTO_KEY = "spore/auto";
@@ -22,7 +41,7 @@ const byText = (a: PickerModel, b: PickerModel) => textOf(a).localeCompare(textO
 function search(suggested: readonly PickerModel[], rest: readonly PickerModel[], query: string) {
   const needle = query.toLowerCase();
   const matches = (model: PickerModel) =>
-    [textOf(model), model.id, model.provider].some((part) => part.toLowerCase().includes(needle));
+    [textOf(model), keyOf(model)].some((part) => part.toLowerCase().includes(needle));
   return [...suggested.filter(matches), ...rest.filter(matches).sort(byText)];
 }
 
@@ -53,21 +72,25 @@ const heading = "px-2 pt-2 pb-1 text-[11px] font-semibold tracking-wider text-mu
 function Item({
   selected,
   highlighted,
+  disabled,
   onPick,
   children,
 }: {
   selected: boolean;
   highlighted?: boolean;
+  disabled?: boolean;
   onPick: () => void;
   children: ReactNode;
 }) {
   return (
     <button
       type="button"
+      disabled={disabled}
       aria-current={selected || undefined}
+      data-model-item=""
       data-highlighted={highlighted || undefined}
       onClick={onPick}
-      className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left outline-none hover:bg-raised focus-visible:bg-raised data-[highlighted]:bg-raised max-md:min-h-11"
+      className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left outline-none hover:bg-raised focus-visible:bg-raised data-[highlighted]:bg-raised disabled:cursor-not-allowed disabled:opacity-60 max-md:min-h-11"
     >
       <span className="min-w-0 flex-1 truncate">{children}</span>
       {selected && <Check aria-hidden="true" className="size-4 shrink-0 text-accent-strong" />}
@@ -93,6 +116,8 @@ export function ModelPickerList({
   onPick,
   searchRef,
   renderModel,
+  defaultModel,
+  status,
 }: {
   value: string;
   models: readonly PickerModel[];
@@ -101,12 +126,23 @@ export function ModelPickerList({
   tierError?: string | undefined;
   onPick: (value: string) => void;
   searchRef: RefObject<HTMLInputElement | null>;
+  defaultModel?: string | undefined;
+  status?: PickerStatus | undefined;
   renderModel?: (model: PickerModel, highlighted: boolean) => ReactNode;
 }) {
   const [query, setQuery] = useState("");
   const [highlight, setHighlight] = useState(0);
   const [openProviders, setOpenProviders] = useState<ReadonlySet<string>>(new Set());
-  const { suggested, byProvider } = group(models, tiers, !tierError);
+  const servers = status?.servers ?? [];
+  const history = servers.flatMap(({ name, lastKnown }) => {
+    if (!lastKnown) return [];
+    return lastKnown.ids.map((id) => ({ provider: name, id, lastKnown: lastKnown.time }));
+  });
+  const { suggested, byProvider } = group([...models, ...history], tiers, !tierError);
+  const current = value || defaultModel;
+  const missing =
+    current && !status?.loading && !status?.error && !models.some((m) => keyOf(m) === current);
+  const failed = servers.some((server) => server.error && current?.startsWith(`${server.name}/`));
   const matches = query
     ? search(
         suggested,
@@ -115,14 +151,26 @@ export function ModelPickerList({
       )
     : [];
 
+  const selectable = matches.filter((model) => model.lastKnown === undefined);
+  const active = Math.min(highlight, selectable.length - 1);
+
   function item(model: PickerModel, showProvider: boolean, highlighted = false) {
     const key = keyOf(model);
     return (
-      <Item key={key} selected={key === value} highlighted={highlighted} onPick={() => onPick(key)}>
+      <Item
+        key={key}
+        selected={key === value}
+        highlighted={highlighted}
+        disabled={!!status?.loading || model.lastKnown !== undefined}
+        onPick={() => onPick(key)}
+      >
         {renderModel ? (
           renderModel(model, highlighted)
         ) : (
           <ModelText model={model} showProvider={showProvider} />
+        )}
+        {model.lastKnown !== undefined && (
+          <span className="block text-xs text-muted">Last known {model.lastKnown}</span>
         )}
       </Item>
     );
@@ -133,11 +181,11 @@ export function ModelPickerList({
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       const step = event.key === "ArrowDown" ? 1 : -1;
-      setHighlight((index) => Math.max(0, Math.min(matches.length - 1, index + step)));
+      setHighlight(Math.max(0, Math.min(selectable.length - 1, active + step)));
     } else if (event.key === "Enter") {
       event.preventDefault();
-      const model = matches[highlight];
-      if (model) onPick(keyOf(model));
+      const model = selectable[active];
+      if (model && !status?.loading) onPick(keyOf(model));
     }
   }
 
@@ -164,11 +212,38 @@ export function ModelPickerList({
         onKeyDown={onKeyDown}
         className={cn(control, "mb-1 h-8 w-full px-2.5 max-md:min-h-11")}
       />
+      {missing && (
+        <Notice tone="warn" className="my-1">
+          {current} {failed ? "is unavailable" : "is no longer listed"}. Your selection hasn’t
+          changed.
+        </Notice>
+      )}
+      {status && (status.serverError || status.error) && (
+        <Notice tone="fail">
+          {status.serverError ?? status.error}{" "}
+          <Button size="sm" disabled={status.loading} onClick={status.open}>
+            Retry
+          </Button>
+        </Notice>
+      )}
+      {status &&
+        servers.map((server) => (
+          <div key={server.name} className="flex items-center gap-2 px-2 py-1 text-xs text-muted">
+            <div aria-live="polite" className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+              <strong className="text-fg">{server.name}</strong> ·{" "}
+              {server.checking ? "Checking…" : server.freshness}
+              {server.error && !server.checking && <p className="text-warn">{server.error}</p>}
+            </div>
+            <Button size="sm" disabled={status.loading} onClick={() => status.refresh(server.name)}>
+              {server.error ? "Retry" : "Refresh"}
+            </Button>
+          </div>
+        ))}
       {query ? (
         matches.length === 0 ? (
           <p className="px-2 py-1.5 text-muted">No models match</p>
         ) : (
-          matches.map((model, index) => item(model, true, index === highlight))
+          matches.map((model) => item(model, true, model === selectable[active]))
         )
       ) : (
         <>
@@ -203,7 +278,9 @@ export function ModelPickerList({
                       className="flex w-full cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-muted outline-none hover:bg-raised focus-visible:bg-raised max-md:min-h-11"
                     >
                       <Icon aria-hidden="true" className="size-3.5 shrink-0" />
-                      {provider} ({list.length})
+                      <span className="min-w-0 [overflow-wrap:anywhere]">
+                        {provider} ({list.length})
+                      </span>
                     </button>
                     {open && <div className="pl-4">{list.map((model) => item(model, false))}</div>}
                   </div>
@@ -228,6 +305,8 @@ export function ModelPicker({
   tiers,
   onChange,
   onOpen,
+  defaultModel,
+  status,
   disabled,
   defaultLabel,
   tierError,
@@ -240,6 +319,8 @@ export function ModelPicker({
   tiers: readonly string[];
   onChange: (value: string) => void;
   onOpen?: (() => void) | undefined;
+  defaultModel?: string | undefined;
+  status?: PickerStatus | undefined;
   disabled?: boolean | undefined;
   defaultLabel?: string | undefined;
   tierError?: string | undefined;
@@ -253,7 +334,10 @@ export function ModelPicker({
       open={open}
       onOpenChange={(next) => {
         setOpen(next);
-        if (next) onOpen?.();
+        if (next) {
+          status?.open();
+          onOpen?.();
+        }
       }}
     >
       <Popover.Trigger asChild>
@@ -282,13 +366,16 @@ export function ModelPicker({
             event.preventDefault();
             searchRef.current?.focus();
           }}
-          className="z-50 max-h-[60vh] min-w-[max(16rem,var(--radix-popover-trigger-width))] max-w-[90vw] overflow-y-auto rounded-xl border border-line bg-panel p-1 text-sm text-fg"
+          collisionPadding={8}
+          className="z-50 max-h-[60vh] min-w-[min(90vw,max(16rem,var(--radix-popover-trigger-width)))] max-w-[90vw] overflow-y-auto rounded-xl border border-line bg-panel p-1 text-sm text-fg"
         >
           <ModelPickerList
             value={value}
             models={models}
+            status={status}
             tiers={tiers}
             defaultLabel={defaultLabel}
+            defaultModel={defaultModel}
             tierError={tierError}
             onPick={(picked) => {
               setOpen(false);

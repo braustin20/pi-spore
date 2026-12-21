@@ -1,15 +1,35 @@
+import { SettingsModelsContext } from "@pi-spore/module-api";
 import type { ModelChoices } from "@pi-spore/shared";
 import { Notice } from "@pi-spore/ui";
-import { createContext, useContext } from "react";
-import { type Field, isModel, isSchema, type JsonSchema } from "./schema.js";
+import { useContext } from "react";
+import {
+  type Field,
+  fieldsOf,
+  isModel,
+  isSchema,
+  itemSchemaOf,
+  type JsonSchema,
+  modelChoiceRecordOf,
+} from "./schema.js";
 
 /** The models Pi lists, or undefined while they load or when the load failed. */
-export const ModelsContext = createContext<ModelChoices | undefined>(undefined);
-
-export const useModels = () => useContext(ModelsContext);
+export const useModels = () => useContext(SettingsModelsContext)?.list;
 
 export const listedModel = (choices: ModelChoices | undefined, ref: string) =>
   choices?.models.find((model) => `${model.provider}/${model.id}` === ref);
+
+export function useUnavailableModel() {
+  return useContext(SettingsModelsContext)?.unavailable;
+}
+
+export function modelRefs(schema: JsonSchema, value: unknown): string[] {
+  if (isModel(schema) && typeof value === "string") return [value.trim()];
+  const item = itemSchemaOf(schema);
+  if (item && Array.isArray(value)) return value.flatMap((entry) => modelRefs(item, entry));
+  if (!isSchema(value)) return [];
+  if (modelChoiceRecordOf(schema)) return Object.keys(value).filter((key) => value[key] !== null);
+  return fieldsOf(schema).flatMap((field) => modelRefs(field.schema, value[field.name]));
+}
 
 function thinkingSupport(choices: ModelChoices, { model, thinking }: JsonSchema) {
   if (typeof model !== "string") return;

@@ -17,10 +17,12 @@ import {
   orderChats,
   PromptRequest,
   parseJsonBody,
+  RefreshModelServerRequest,
   RenameChatRequest,
   SetModelRequest,
   SetRoleModelRequest,
   SetThinkingRequest,
+  TrustedModelServer,
   type Workspace,
 } from "@pi-spore/shared";
 import {
@@ -49,6 +51,7 @@ import {
   SPORE_SKILLS,
 } from "./launch.js";
 import { AgentManager, type AgentRecord, type ManagerOptions } from "./manager.js";
+import { ModelCatalog } from "./model-catalog.js";
 import { FALLBACK_ROLES, listRoleModels, writeRoleModel } from "./role-models.js";
 import type { PiCommand } from "./rpc.js";
 import { declareAgentSettings } from "./settings.js";
@@ -101,6 +104,7 @@ const MIGRATIONS = [
   DELIVERIES_OPTIONS_MIGRATION,
   // A thinking level picked before the first message, kept for the next new session.
   "ALTER TABLE agents_agents ADD COLUMN thinking TEXT",
+  "ALTER TABLE agents_agents ADD COLUMN model_endpoint TEXT",
 ];
 
 interface Row {
@@ -116,6 +120,7 @@ interface Row {
   waiting_since: number | null;
   closed: number;
   model: string | null;
+  model_endpoint: string | null;
   thinking: string | null;
 }
 
@@ -132,6 +137,7 @@ const toRecord = (row: Row): AgentRecord => ({
   waitingSince: row.waiting_since,
   closed: row.closed === 1,
   model: row.model,
+  modelEndpoint: row.model_endpoint,
   thinking: row.thinking,
 });
 
@@ -168,18 +174,19 @@ const REF = /^[0-9a-f]{64}$/;
  */
 async function withTiers(
   home: string,
+  catalog: ModelCatalog,
   models: readonly AgentModel[],
 ): Promise<{ models: AgentModel[]; tierError?: string }> {
   try {
     const { tiers } = await loadSettings(home);
     return {
-      models: models.map((model) => {
+      models: catalog.project(models).map((model) => {
         const tier = tiers[`${model.provider}/${model.id}`];
         return tier ? { ...model, tier } : model;
       }),
     };
   } catch (error) {
-    return { models: [...models], tierError: (error as Error).message };
+    return { models: catalog.project(models), tierError: (error as Error).message };
   }
 }
 
@@ -247,7 +254,12 @@ export function createAgentsModule(
       const baseRoleDefaults =
         options.roleDefaults ?? ((role: string) => readRoleDefaults(agentDir, role));
 
+      const catalog = new ModelCatalog(host.home.root, host.now);
       const agents = new AgentManager({
+        catalog,
+        saveEndpoint: (id, endpoint) => {
+          host.store.run("UPDATE agents_agents SET model_endpoint = ? WHERE id = ?", endpoint, id);
+        },
         pi: options.pi ?? { command: "pi", args: [] },
         events: host.events,
         log: host.log,
@@ -262,6 +274,7 @@ export function createAgentsModule(
         },
         env: async (agent, workspace) => {
           const extra: Record<string, string> = {
+            PI_SPORE_HOME: host.home.root,
             PI_SPORE_AGENT_ID: agent.id,
             PI_SPORE_WORKSPACE_ID: workspace.id,
             // spore-bridge gives side chats, planner chats, and stage agents their own rules.
@@ -342,12 +355,16 @@ export function createAgentsModule(
         idleStopMs: options.idleStopMs ?? resolved.get(keys.idleStopMinutes).value * 60_000,
         startTimeoutMs: options.startTimeoutMs ?? 30_000,
         modelsCacheMs: options.modelsCacheMs ?? 60_000,
-        probe: async () => ({
-          cwd: host.home.root,
-          // No PI_SPORE_URL or token: this process is not an agent and has no bridge.
-          env: agentEnv(options.baseEnv ?? process.env, {}),
-          args: [...(await resourceArgs(host.home.root)), "--no-session"],
-        }),
+        probe: async () => {
+          const env = agentEnv(options.baseEnv ?? process.env, { PI_SPORE_HOME: host.home.root });
+          delete env.PI_SPORE_URL;
+          delete env.PI_SPORE_TOKEN;
+          return {
+            cwd: host.home.root,
+            env,
+            args: [...(await resourceArgs(host.home.root)), "--no-session"],
+          };
+        },
         imageCacheBytes: options.imageCacheBytes ?? 64 * MIB,
       });
       const imageLimits = {
@@ -355,7 +372,10 @@ export function createAgentsModule(
         maxCount: options.maxImagesPerMessage ?? resolved.get(keys.maxImagesPerMessage).value,
       };
       manager = agents;
-      projects.registerModels(() => agents.availableModels());
+      const checkModelSelection = (ref: string) => {
+        catalog.selection(ref);
+      };
+      projects.registerModels(() => agents.availableModels(), checkModelSelection);
       for (const row of host.store.all<Row>("SELECT * FROM agents_agents"))
         agents.track(toRecord(row));
 
@@ -422,8 +442,8 @@ export function createAgentsModule(
 
       const insert = (row: Row): Agent => {
         host.store.run(
-          `INSERT INTO agents_agents (id, workspace_id, role, kind, active, title, forked_from, session_file, created_at, model)
-           VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`,
+          `INSERT INTO agents_agents (id, workspace_id, role, kind, active, title, forked_from, session_file, created_at, model, model_endpoint)
+           VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)`,
           row.id,
           row.workspace_id,
           row.role,
@@ -433,6 +453,7 @@ export function createAgentsModule(
           row.forked_from,
           row.created_at,
           row.model,
+          row.model_endpoint,
         );
         agents.track(toRecord(row));
         const agent = agents.view(row.id);
@@ -463,7 +484,7 @@ export function createAgentsModule(
       const newRow = (
         workspaceId: string,
         kind: Row["kind"],
-        forkedFrom: string | null,
+        forkedFrom: Row | null,
         model: string | null,
         { role, title }: { role: AgentRole; title: string | null } = {
           role: "orchestrator",
@@ -476,12 +497,13 @@ export function createAgentsModule(
         kind,
         active: 1,
         title,
-        forked_from: forkedFrom,
+        forked_from: forkedFrom?.id ?? null,
         session_file: null,
         created_at: host.now(),
         waiting_since: null,
         closed: 0,
         model,
+        model_endpoint: forkedFrom?.model_endpoint ?? catalog.selection(model)?.endpoint ?? null,
         thinking: null,
       });
 
@@ -522,6 +544,8 @@ export function createAgentsModule(
         },
         roleDefaults: (role) => agents.roleDefaults(role),
         availableModels: (callerAgentId) => agents.availableModels(callerAgentId),
+        checkModelSelection,
+        refreshModelServer: async (name) => structuredClone(await catalog.refresh(name, true)),
         modelsUsed: (agentId) => agents.modelsUsed(agentId),
         handoff: (agentId) => agents.handoff(agentId),
         // A delivery that waits with no error starts a new run, such as the continue message of a pipeline Retry, so
@@ -722,26 +746,27 @@ export function createAgentsModule(
         requireActive(workspace);
         return inOrder(workspace.id, async () => {
           if (request.kind === "worker") {
-            await retireWorker(workspace.id);
-            const agent = insert(
-              newRow(workspace.id, "worker", null, request.model ?? null, workerRole(workspace)),
+            const row = newRow(
+              workspace.id,
+              "worker",
+              null,
+              request.model ?? null,
+              workerRole(workspace),
             );
+            await retireWorker(workspace.id);
+            const agent = insert(row);
             workerChanged(agent);
             return c.json({ agent }, 201);
           }
-          let forkedFrom: string | null = null;
-          if (request.fork) {
-            const worker = activeWorker(workspace.id);
-            if (!worker?.session_file) {
-              throw new ApiError(
-                409,
-                "nothing_to_fork",
-                "The orchestrator chat has no messages yet, so there is no context to copy",
-              );
-            }
-            forkedFrom = worker.id;
+          const worker = request.fork ? activeWorker(workspace.id) : null;
+          if (request.fork && !worker?.session_file) {
+            throw new ApiError(
+              409,
+              "nothing_to_fork",
+              "The orchestrator chat has no messages yet, so there is no context to copy",
+            );
           }
-          return c.json({ agent: insert(newRow(workspace.id, "side", forkedFrom, null)) }, 201);
+          return c.json({ agent: insert(newRow(workspace.id, "side", worker ?? null, null)) }, 201);
         });
       });
 
@@ -809,8 +834,33 @@ export function createAgentsModule(
 
       // Before "/:id", or "models" is read as an agent id.
       host.routes.get("/models", async (c) =>
-        c.json(await withTiers(host.home.root, await agents.availableModels())),
+        c.json(await withTiers(host.home.root, catalog, await agents.availableModels())),
       );
+
+      host.routes.get("/model-servers", (c) => c.json(catalog.list()));
+      host.routes.post("/model-servers", async (c) => {
+        const config = parseJsonBody(
+          TrustedModelServer,
+          await c.req.text(),
+          "trusted model server",
+        );
+        const models = await agents.probeModels(config.name).catch((error) => {
+          if (error instanceof ApiError && error.status === 409) throw error;
+          throw new ApiError(502, "models_unavailable", "Cannot check Pi provider names");
+        });
+        return c.json(await catalog.add(config, models), 201);
+      });
+      host.routes.delete("/model-servers/:name", (c) =>
+        c.json(catalog.remove(c.req.param("name"))),
+      );
+      host.routes.post("/model-servers/:name/refresh", async (c) => {
+        const { force } = parseJsonBody(
+          RefreshModelServerRequest,
+          await c.req.text(),
+          "model refresh",
+        );
+        return c.json(await catalog.refresh(c.req.param("name"), force));
+      });
 
       // Default models of the roles and subagent types, in Pi's own settings file. Before "/:id" too.
       const roleModels = async () => ({
@@ -834,11 +884,8 @@ export function createAgentsModule(
         const needsModels =
           "model" in request || ("thinking" in request && request.thinking && entry.model?.trim());
         const models = needsModels ? await agents.availableModels() : undefined;
-        await writeRoleModel(
-          agentDir,
-          role,
-          request,
-          async () => models ?? agents.availableModels(),
+        await writeRoleModel(agentDir, role, request, async () =>
+          models ? catalog.project(models) : agents.availableModels(),
         );
         return c.json(await roleModels());
       });
@@ -981,7 +1028,7 @@ export function createAgentsModule(
 
       host.routes.get("/:id/models", async (c) => {
         const list = await agents.models(c.req.param("id"));
-        return c.json({ ...list, ...(await withTiers(host.home.root, list.models)) });
+        return c.json({ ...list, ...(await withTiers(host.home.root, catalog, list.models)) });
       });
 
       host.routes.get("/:id/commands", async (c) =>

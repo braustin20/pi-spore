@@ -142,10 +142,12 @@ async function render(
   params: Record<string, string>,
   get: (path: string) => unknown,
   send: (method: string, path: string, body: unknown) => Promise<unknown>,
+  servers: unknown[] = [],
 ) {
   const Page = pageAt(path);
   const api = {
-    get: (asked: string) => Promise.resolve(get(asked)),
+    get: (asked: string) =>
+      Promise.resolve(asked === "agents/model-servers" ? { generation: 0, servers } : get(asked)),
     send,
   } as unknown as ApiClient;
   return mount(api, <Page params={params} />);
@@ -565,14 +567,36 @@ describe("the global settings panel", () => {
     });
   });
 
-  it("saves a typed model Pi does not list, with a warning", async () => {
+  it("rejects a typed last-known id but saves an unlisted manual model with a warning", async () => {
     const { get } = start([modelSetting()]);
     const send = vi.fn(async () => ({}));
-    const root = await render("/settings", {}, get, send);
+    const root = await render("/settings", {}, get, send, [
+      {
+        config: {
+          name: "lab",
+          endpoint: "https://lab.example/v1",
+          profile: {
+            streamingText: true,
+            tools: true,
+            contextWindow: 8192,
+            maxOutput: 1024,
+            cost: "free",
+          },
+        },
+        lastSuccess: { at: 1000, ids: ["alpha"] },
+        failure: { at: 2000, reason: "network" },
+        stale: false,
+        selectableIds: [],
+      },
+    ]);
     const row = () => rowOf(root, "fake.model");
     await click(row(), "Edit");
     await click(row(), "Custom…");
     expect(row().textContent).not.toContain("Pi does not list");
+    await type(row(), "lab/alpha");
+    await click(row(), "Save");
+    expect(send).not.toHaveBeenCalled();
+    expect(row().textContent).toContain("lab/alpha is unavailable");
     await type(row(), "local/unknown-1");
     expect(row().textContent).toContain("Pi does not list this model, so Pi cannot run it.");
     await click(row(), "Save");

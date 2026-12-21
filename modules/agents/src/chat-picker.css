@@ -32,7 +32,7 @@
   outline: 2px solid var(--accent-strong);
 }
 
-.chat-model-list button:not([aria-expanded]) {
+.chat-model-list button[data-model-item] {
   min-height: 62px;
   padding-block: 10px;
   border-bottom: 1px solid var(--line);

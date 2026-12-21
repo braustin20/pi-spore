@@ -163,7 +163,7 @@ export interface ResolvedProjectConfig extends ProjectConfigView {
 export type RemovalGuard = (project: Project) => void;
 
 export interface Projects {
-  registerModels(list: () => Promise<AgentModel[]>): void;
+  registerModels(list: () => Promise<AgentModel[]>, checkSelection?: (ref: string) => void): void;
   registerVcs(provider: VcsProvider): void;
   registerTrait(trait: TraitDefinition): void;
   addRemovalGuard(guard: RemovalGuard): void;

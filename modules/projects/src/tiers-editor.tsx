@@ -1,7 +1,7 @@
 import { Button, Chip, HelpTip } from "@pi-spore/ui";
 import { type ReactNode, useState } from "react";
 import { AddingDraft } from "./draft.js";
-import { useModels } from "./models.js";
+import { useModels, useUnavailableModel } from "./models.js";
 import { ChoiceEditor, ModelEditor } from "./scalar-editors.js";
 import {
   type Choice,
@@ -130,6 +130,7 @@ export function TiersEditor({ name, schema, value, onChange, defaultValue }: Edi
   const set = (next: JsonSchema, adding = model) =>
     onChange(adding === "" ? next : new AddingDraft(next, adding));
   const [tier, setTier] = useState(choices[0]?.value);
+  const unavailable = useUnavailableModel();
   const added = model.trim();
   const taken = Object.hasOwn(tiers, added);
   const malformed = added !== "" && !MODEL_REF.test(added);
@@ -186,7 +187,7 @@ export function TiersEditor({ name, schema, value, onChange, defaultValue }: Edi
           />
           {tierEditor("Tier of the model to add", tier, setTier)}
           <Button
-            disabled={added === "" || taken || malformed}
+            disabled={added === "" || taken || malformed || unavailable?.(added)}
             onClick={() => set({ ...tiers, [added]: tier }, "")}
           >
             Add

@@ -7,6 +7,13 @@ export {
   type ModuleInterfaces,
   type ModuleManifest,
 } from "./manifest.js";
+export {
+  type ModelServerStatus,
+  modelServersPath,
+  SettingsModelsContext,
+  useModelChoices,
+  useSettingsModels,
+} from "./model-choices.js";
 export type {
   ApiClient,
   EventHub,

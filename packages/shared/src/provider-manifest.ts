@@ -88,7 +88,7 @@ const looksLikeJwt = (text: string) =>
     );
   });
 
-const looksLikeSecret = (text: string) =>
+export const looksLikeSecret = (text: string) =>
   secretPatterns.some((pattern) => pattern.test(text)) ||
   looksLikeJwt(text) ||
   (text.match(/[A-Za-z0-9+/=_]{32,}/g) ?? []).some((run) => /[A-Za-z]/.test(run) && /\d/.test(run));

@@ -237,9 +237,9 @@ section, update this map in the same change.
 - [0203](decisions/0203-hermes-mcp-port-locked-by-desktop-firewall.md): The desktop firewall, not a Tailscale grant,
   limits the Hermes MCP port to `hermes-docker`. Accepted.
 - [0204](decisions/0204-provider-manifest.md): A versioned, secret-free provider manifest hands a ready inference
-  service to the desktop. Accepted.
+  service to the desktop. Accepted; superseded for trusted servers by 0222.
 - [0205](decisions/0205-provider-apply-and-rollback.md): pi-spore probes a manifest's provider, applies it to Pi
-  after one yes, routes to it after a second. Accepted; changed by 0212.
+  after one yes, routes to it after a second. Accepted; changed by 0212; superseded for trusted servers by 0222.
 - [0206](decisions/0206-fail-first-proof-only-for-bug-fixes.md): A fail-first proof is needed only for the
   regression test of a bug fix. Accepted.
 - [0207](decisions/0207-lean-tests-and-lean-comments.md): Few, targeted tests and brief comments with no document
@@ -253,7 +253,8 @@ section, update this map in the same change.
 - [0211](decisions/0211-new-adr-only-when-three-tests-pass.md): A new ADR only when a decision is hard to reverse,
   surprising, and a real trade-off, in every project. Accepted.
 - [0212](decisions/0212-provider-flow-adds-a-model-to-an-existing-provider.md): The provider flow adds a model to a
-  Pi provider that already exists, when its endpoint and api match. Accepted; changes 0205.
+  Pi provider that already exists, when its endpoint and api match. Accepted; changes 0205; superseded for trusted
+  servers by 0222.
 - [0213](decisions/0213-router-reads-measured-local-speed.md): The router reads a measured snapshot of local prefill
   speed and passes the local target over when the first token would come too late; calibration splits outcomes by
   model. Accepted; changes 0141 and 0144.
@@ -274,6 +275,8 @@ section, update this map in the same change.
   in portable Markdown. Accepted; amends 0218; amended by 0221.
 - [0221](decisions/0221-project-agent-memory-writes.md): Scoped Project Agent memory writes with source attribution
   and one-use consent. Accepted; amends 0174 and 0220.
+- [0222](decisions/0222-trusted-model-servers.md): Trust one model server rather than approving each model.
+  Accepted; supersedes 0204, 0205 and 0212 only for trusted servers.
 
 ## Hermes operator docs
 
