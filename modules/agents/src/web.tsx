@@ -49,6 +49,7 @@ import {
   TitleForm,
 } from "./chats.js";
 import { Composer, DialogCard } from "./composer.js";
+import { CurrentWork } from "./current-work.js";
 import { Helpers } from "./helpers.js";
 import { MessageList, setFileLink } from "./messages.js";
 import { activity, emptyPage, reducePage } from "./page-state.js";
@@ -471,6 +472,8 @@ function ChatView({
         </div>
       )}
 
+      {projectAgent && <CurrentWork projectId={workspace.projectId} />}
+
       <div
         ref={follow.ref}
         onScroll={follow.onScroll}
@@ -484,7 +487,10 @@ function ChatView({
           details.open = !details.open;
           follow.onScroll();
         }}
-        className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable_both-edges] [scrollbar-width:thin]"
+        className={cn(
+          "min-h-0 overflow-y-auto [scrollbar-gutter:stable_both-edges] [scrollbar-width:thin]",
+          projectAgent ? "flex-[1_1_25%]" : "flex-1",
+        )}
       >
         <div className={`${column} flex flex-col gap-3 py-5`} style={columnStyle}>
           {agent?.kind === "side" && (

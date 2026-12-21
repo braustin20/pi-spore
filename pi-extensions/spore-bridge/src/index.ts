@@ -23,6 +23,7 @@ import { registerProviderTools } from "./providers.js";
 import { registerReportTool } from "./report.js";
 import { applyRules } from "./rules.js";
 import { registerRunTools } from "./runs.js";
+import { registerProjectStatusTool } from "./status.js";
 
 /** How long one wait for a run may hold a request; the server caps it at 30 s. */
 const WAIT_MS = 25_000;
@@ -268,6 +269,7 @@ export default function sporeBridge(pi: ExtensionAPI) {
   // Side chats get only request_human_input and the two read-only artifact tools (the launch allowlist),
   // so the card tools and artifacts_write stay off there.
   registerCardTools(pi, client, env);
+  registerProjectStatusTool(pi, client, env);
   registerArtifactTools(pi, client);
   registerReportTool(pi, client, env);
   registerRunTools(pi, client, env);

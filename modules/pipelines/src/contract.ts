@@ -2,6 +2,7 @@ import { type BridgeCaller, defineInterface } from "@pi-spore/module-api";
 import type {
   AnswerStageRequest,
   AskStageRequest,
+  LatestPipeline,
   PipelineRun,
   PipelineTurn,
   StageQuestion,
@@ -122,5 +123,10 @@ export interface Pipelines {
       | undefined,
   ): void;
 }
+
+/** The newest run without loading past runs, reports or live chat state. */
+export const LatestPipelineKey = defineInterface<
+  (workspaceId: string) => LatestPipeline | undefined
+>("pipelines", "latest");
 
 export const PipelinesKey = defineInterface<Pipelines>("pipelines", "pipelines");

@@ -110,13 +110,14 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     on the main checkout, name "Plan"), found or made by `POST /api/workspaces/planner { projectId }`. Its chats are
     worker-kind chats with role `planner`: they start on `subagents.agentOverrides.planner`, else
     `agentOverrides.orchestrator` (ADR 0175), launch with
-    `PLANNER_CHAT_TOOLS` (the side chat tools plus `kanban_list_cards`, `kanban_read_card`, `kanban_add_card`,
-    `kanban_update_card`, `web_search`, `fetch_content`, `get_search_content`, `start_helper` (ADR 0194),
-    `ask_hermes` and `cancel_hermes_ask` (ADR 0202, section 11h), `propose_provider` (ADR 0205); no `subagent`; `--exclude-tools 'mcp__*'`), a read-only
-    token, and `PI_SPORE_CHAT_KIND=planner`. A launch hook that gives one tools fails the launch. Side chats in it answer 409
-    `planner_no_side_chats`. The bridge lets a planner token add and edit cards, and move them only between
-    `backlog` and `ready`. Rename, park, resume, and archive of the planner workspace answer 409
-    `planner_workspace`; it does not block removing the project. Kanban pickers leave it out.
+    `PLANNER_CHAT_TOOLS` (the side chat tools plus `project_status`, `kanban_list_cards`, `kanban_read_card`,
+    `kanban_add_card`, `kanban_update_card`, `web_search`, `fetch_content`, `get_search_content`, `start_helper`
+    (ADR 0194), `ask_hermes` and `cancel_hermes_ask` (ADR 0202, section 11h), `propose_provider` (ADR 0205); no
+    `subagent`; `--exclude-tools 'mcp__*'`), a read-only token, and `PI_SPORE_CHAT_KIND=planner`. A launch hook that
+    gives one tools fails the launch. Side chats in it answer 409 `planner_no_side_chats`. The bridge lets a planner
+    token add and edit cards, and move them only between `backlog` and `ready`. Rename, park, resume, and archive of
+    the planner workspace answer 409 `planner_workspace`; it does not block removing the project. Kanban pickers leave
+    it out.
     Each conversation has its own chat id and session. New chat starts empty, without a fork or a transcript
     import. It can read the project as before. An inactive chat stays readable until closed; Make active resumes
     that chat instead of seeding a new one. The usual busy, close and retention rules apply.
@@ -225,6 +226,9 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     decision comes back as a new user message. Without `workspaceId` the target is a new workspace with isolation
     `new` unless another is given; `run: true` asks for a new run. A run's coordinator gets the list, read, and add
     tools (ADR 0154); see section 9.
+  - `project_status` `{}`, only in the planner chat: reads `GET /api/bridge/project-status` and returns compact JSON
+    with the same bounded local facts as the workbench status route. The bridge derives the project from the
+    authenticated planner workspace, refuses every other caller, accepts no project or path, and never refreshes PRs.
   - `open_pr` `{ title, body }`, only in the orchestrator chat (not side, stage, coordinator, or lane agents; ADR
     0163): files a `workspace-pr` approval through `POST /api/bridge/workspace/pr` and ends the turn with
     `terminate: true`. The tool call id is the receipt (R16.3). The rules say to call it when card work passes check
@@ -2797,6 +2801,13 @@ R11.
   - Later modules move cards through `CardsKey.workChanged(workspaceId, column, reason)`: pipeline passed or PR
     open → Review, PR merged → Done. `github-pr` finds a workspace's PR by itself (section 11e), also one an agent
     opened with `gh`, so the card reaches Review and Done without the publish form.
+- Project status is a bounded read model (`GET /api/workspaces/projects/:projectId/status`). It includes In progress
+  and Review cards plus blocked non-Done cards, their direct prerequisites, related workspaces and uncarded active
+  workspaces. It gives the latest pipeline state for each workspace (including paused, asking and blocked flags),
+  cached PR state and a verified `docs/index.md` path. Open questions and approvals cover the whole project,
+  including the planner, without decision payloads. Each group is capped at 20 entries and each card at 5
+  prerequisites; omitted counts and `partial` report truncation. The planner-only bridge route uses the same reader
+  and cached facts, with no network PR refresh or saved snapshot.
 
 API under `/api/kanban`:
 
@@ -3144,6 +3155,12 @@ an open chat of that workspace. A missing or mismatched chat id shows that works
 keyed by workspace id so a previous project's messages and pending loads cannot cross the switch. Legacy planner
 workspace and chat links replace the current history entry with the corresponding Project Agents route.
 
+The Project Agent chat shows **Current work** between the chat controls and transcript (ADR 0219). It starts
+collapsed with priority counts. Expand it for a scrollable list of decisions, cards, prerequisites, workspaces,
+pipelines and last-known PRs with links to their sources. The view reads project status (section 12) on open and
+on Refresh. It batches changes from `kanban:board`, `workspaces:list`, `attention:inbox` and the returned
+workspaces' `pipelines:<id>` and `github-pr:<id>` topics into fresh reads. Event payloads never supply the rows.
+
 The Project Agents rail entry and phone header resume the last successfully viewed project in this browser. The
 browser stores only project ids, newest first, and validates them against the current project list. Resume links omit
 the chat id so the active conversation opens; an explicit older-chat route keeps its history. The directory,
@@ -3287,6 +3304,9 @@ row and is tried again on the next sweep. Each kind of data deleted gets one log
   with its body; a read-only token may read), `POST /api/bridge/cards`, `POST /api/bridge/cards/:id` (change), and
   `POST /api/bridge/cards/:id/start` (files an approval). The mutating
   ones refuse a read-only side chat with 403 `read_only_chat`.
+- `GET /api/bridge/project-status` is planner-only and answers `{ status }`. It derives the project from the
+  authenticated planner workspace, not a caller-supplied selector, and refuses non-planner callers with 403
+  `not_a_planner`. It has no project selector or path input and returns the same status as the user route.
 - CLI for approvals: `pi-spore approvals list [--all]`, `pi-spore approvals approve <id>`, `pi-spore approvals
   decline <id> [--note text]`.
 - `POST /api/bridge/reports` takes a stage agent's `report` (section 8), read-only callers included.

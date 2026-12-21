@@ -9,6 +9,8 @@ import {
   type CreateWorkspaceResponse,
   type Isolation,
   PlannerWorkspaceRequest,
+  ProjectStatus,
+  parse,
   parseJsonBody,
   RenameWorkspaceRequest,
   type SettingsView,
@@ -319,11 +321,16 @@ export const workspacesModule: ServerModule = {
     const deleteListeners: DeleteListener[] = [];
     /** The workspaces inside `archive`, so a reader of a worktree can tell a removal from a broken copy. */
     const removingNow = new Set<string>();
+    let readStatus: Parameters<Workspaces["setProjectStatusReader"]>[0] | undefined;
     const workspaces: Workspaces = {
       get: (id) => toWorkspace(load(id)),
       list: (filter = {}) => listRows(filter).map(toWorkspace),
       create,
       planner,
+      setProjectStatusReader(read) {
+        if (readStatus) throw new Error("A project status reader is already registered");
+        readStatus = read;
+      },
       archive: (id, options) => archive(id, options),
       archiving: () => removingNow,
       archiveOnMerge: async (id) => {
@@ -508,6 +515,16 @@ export const workspacesModule: ServerModule = {
         "create workspace request",
       );
       return c.json(await create(request), 201);
+    });
+
+    host.routes.get("/projects/:projectId/status", async (c) => {
+      const projectId = parse(
+        ProjectStatus.properties.projectId,
+        c.req.param("projectId"),
+        "project id",
+      );
+      if (!readStatus) throw new ApiError(503, "status_unavailable", "Project status needs bridge");
+      return c.json(await readStatus(projectId));
     });
 
     host.routes.post("/planner", async (c) => {

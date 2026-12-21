@@ -928,7 +928,16 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
           return filed;
         });
       };
-      host.use(BridgeKey).setPrRequester(requestWorkspacePr);
+      const bridge = host.use(BridgeKey);
+      bridge.setPrRequester(requestWorkspacePr);
+      bridge.setCachedPrReader((workspaceId) => {
+        const row = load(workspaceId);
+        if (!row) return undefined;
+        const { number, state } = viewOf(row);
+        const checkedAt = row.polled_at ?? row.created_at;
+        const stale = row.message !== null || host.now() - checkedAt > maxInterval;
+        return { number, state, checkedAt, stale };
+      });
 
       approvals.register({
         kind: WORKSPACE_PR,

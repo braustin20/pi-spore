@@ -36,6 +36,7 @@ import {
   type HomeItems,
   HomeItemsKey,
   type HomeSource,
+  type OpenDecision,
   type Questions,
   QuestionsKey,
 } from "./contract.js";
@@ -602,6 +603,28 @@ export const createAttentionModule = ({
     );
 
     const questions: Questions = {
+      openDecisions(workspaceIds) {
+        // Approval titles can embed the names of blockers from other projects.
+        const rows = host.store.all<OpenDecision & { agentId: string }>(
+          `WITH places AS (SELECT value FROM json_each(?))
+           SELECT id, workspace_id AS workspaceId, agent_id AS agentId, 'question' AS kind,
+                  NULL AS approvalKind, created_at FROM attention_questions
+           WHERE state = 'open' AND workspace_id IN places
+           UNION ALL
+           SELECT id, workspace_id, agent_id, 'approval', kind, created_at FROM attention_approvals
+           WHERE state = 'open' AND workspace_id IN places
+           ORDER BY created_at DESC, id DESC`,
+          JSON.stringify([...workspaceIds]),
+        );
+        return rows.filter(({ agentId }) => {
+          try {
+            return workspaceIds.has(agents.get(agentId).workspaceId) && !agents.isClosed(agentId);
+          } catch (error) {
+            if (error instanceof ApiError && error.code === "agent_not_found") return false;
+            throw error;
+          }
+        });
+      },
       file: (caller, request) => {
         const { question, choices, recommended, steps } = request;
         if (steps && (question !== undefined || choices || recommended !== undefined))

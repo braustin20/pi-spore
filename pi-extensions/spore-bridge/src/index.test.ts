@@ -720,6 +720,9 @@ describe("spore-bridge", () => {
     expect(PLANNER_RULES).toContain("kanban_read_card");
     expect(PLANNER_RULES).toContain("blockedBy");
     expect(PLANNER_RULES).toContain("exceptionally large investigation");
+    expect(PLANNER_RULES).toContain("project_status");
+    expect(PLANNER_RULES).toContain("last-known");
+    expect(PLANNER_RULES).toContain("Done");
     expect(PLANNER_RULES).not.toContain("before you read deeply");
   });
 
@@ -751,6 +754,43 @@ describe("spore-bridge", () => {
     }
     // A planner chat has no `kanban_start_card`: its launch tool list leaves it out, not this extension.
     expect(pi.tools.has("request_human_input")).toBe(true);
+  });
+
+  it("registers project_status only for planners and returns its compact JSON", async () => {
+    vi.stubEnv("PI_SPORE_CHAT_KIND", "planner");
+    const pi = fakePi();
+    expect(pi.tools.has("project_status")).toBe(true);
+    const status = {
+      projectId: "p1",
+      decisions: [],
+      cards: [],
+      workspaces: [],
+      pullRequests: "unavailable",
+      docs: "docs/index.md",
+      omitted: { decisions: 0, cards: 0, workspaces: 0, pullRequests: 0 },
+      partial: false,
+    };
+    reply("GET /api/bridge/project-status", { body: { status } });
+
+    const result = await pi.tool("project_status").execute("toolu_status", {});
+
+    expect(seen[0]).toEqual({
+      method: "GET",
+      path: "/api/bridge/project-status",
+      auth: "Bearer agent-token",
+      receipt: undefined,
+      body: undefined,
+    });
+    expect(JSON.parse(result.content[0]?.text ?? "")).toEqual(status);
+    expect(result.details).toEqual(status);
+
+    for (const kind of ["worker", "side"]) {
+      vi.stubEnv("PI_SPORE_CHAT_KIND", kind);
+      expect(fakePi().tools.has("project_status")).toBe(false);
+    }
+    vi.stubEnv("PI_SPORE_CHAT_KIND", "stage");
+    vi.stubEnv("PI_SPORE_STAGE_ROLE", "worker");
+    expect(fakePi().tools.has("project_status")).toBe(false);
   });
 
   it.each([

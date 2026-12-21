@@ -6,6 +6,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -24,8 +25,17 @@ import { vcsFolderModule } from "@pi-spore/mod-vcs-folder/server";
 import { vcsGitModule } from "@pi-spore/mod-vcs-git/server";
 import { workspacesModule } from "@pi-spore/mod-workspaces/server";
 import { createTestServer, type TestServer } from "@pi-spore/server-core/testing";
-import type { Approval, Workspace, WorkspacePrSubject } from "@pi-spore/shared";
+import {
+  type Approval,
+  type Card,
+  type CreateCardRequest,
+  ProjectStatus,
+  parse,
+  type Workspace,
+  type WorkspacePrSubject,
+} from "@pi-spore/shared";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { IMPLEMENT, startRun, userPipeline } from "./pipelines-testing.js";
 import { bridgeModule } from "./server.js";
 import { json } from "./testing.js";
 
@@ -332,6 +342,191 @@ describe("a chat asks to open its workspace's PR", () => {
       expect(remoteHas(origin, line)).toBe(false);
     },
   );
+});
+
+describe("project status", () => {
+  const path = (projectId: string) => `/api/workspaces/projects/${projectId}/status`;
+  const status = async (server: TestServer, projectId: string) =>
+    parse(
+      ProjectStatus,
+      await json(await server.request("GET", path(projectId))),
+      "project status",
+    );
+  const add = async (server: TestServer, projectId: string, request: CreateCardRequest) =>
+    (
+      await json<{ card: Card }>(
+        await server.request("POST", "/api/kanban/cards", { projectId, ...request }),
+        201,
+      )
+    ).card;
+  const link = async (server: TestServer, card: Card, workspaceId: string) =>
+    json(await server.request("POST", `/api/kanban/cards/${card.id}/start`, { workspaceId }), 201);
+
+  it("joins shared work once and follows decisions, board blockers and cached PR changes without polling", async () => {
+    const server = await start();
+    server.services.jobs.stop();
+    const {
+      workspace: { id, projectId },
+      call,
+    } = await branchWorkspace(server, "shared");
+    const first = await add(server, projectId, { title: "First" });
+    await link(server, first, id);
+    await link(server, await add(server, projectId, { title: "Second" }), id);
+    const next = await add(server, projectId, {
+      title: "Next",
+      column: "ready",
+      blockedBy: [{ kind: "card", id: first.id }],
+    });
+    const { approval } = await json<{ approval: Approval }>(await ask(call), 201);
+    expect(await status(server, projectId)).toMatchObject({
+      decisions: [{ id: approval.id, kind: "approval", href: "#/" }],
+      pullRequests: [],
+    });
+    await json(await decide(server, approval.id, "approve", {}));
+    userPipeline(server.paths.root, "p", IMPLEMENT);
+    const { run } = await json<{ run: { id: string } }>(await startRun(server, id), 201);
+    const calls = ghCalls();
+    const current = await status(server, projectId);
+    expect(current).toMatchObject({
+      decisions: [],
+      partial: false,
+      workspaces: [
+        {
+          id,
+          prNumber: 1,
+          pipeline: {
+            id: run.id,
+            state: "running",
+            href: `#/workspaces/${id}?pane=pipeline&run=${run.id}`,
+          },
+        },
+      ],
+      pullRequests: [{ number: 1, state: "open", lastKnown: true, stale: false }],
+    });
+    expect(current.cards).toHaveLength(3);
+    expect(current.cards[0]).toMatchObject({
+      id: next.id,
+      blocked: true,
+      prerequisites: [{ id: first.id, column: "review", open: true, href: `#/board/${first.id}` }],
+    });
+    server.advance(600_000);
+    expect((await status(server, projectId)).pullRequests).toMatchObject([{ stale: true }]);
+    expect(ghCalls()).toEqual(calls);
+    const gh = JSON.parse(readFileSync(ghState(), "utf8"));
+    gh.prs[0].state = "MERGED";
+    writeFileSync(ghState(), JSON.stringify(gh));
+    await json(await server.request("GET", `/api/github-pr/workspaces/${id}?refresh=1`));
+    expect(await status(server, projectId)).toMatchObject({
+      cards: [],
+      workspaces: [{ id, state: "active" }],
+      pullRequests: [{ state: "merged", stale: false }],
+    });
+    expect(ghCalls()).toHaveLength(calls.length + 1);
+  });
+
+  it("hides foreign links and decision payloads and rejects agent credentials", async () => {
+    const server = await start();
+    server.services.jobs.stop();
+    const { workspace: own, call } = await branchWorkspace(server, "local");
+    const { workspace: other, call: foreign } = await branchWorkspace(server, "elsewhere");
+    const blocker = await add(server, other.projectId, { title: "Foreign title" });
+    const moved = await add(server, other.projectId, { title: "Moved" });
+    await link(server, moved, other.id);
+    await json(
+      await server.request("PATCH", `/api/kanban/cards/${moved.id}`, { projectId: own.projectId }),
+    );
+    const card = await add(server, own.projectId, {
+      title: "Blocked",
+      body: "Payload",
+      blockedBy: [
+        { kind: "workspace", id: other.id },
+        { kind: "card", id: blocker.id },
+      ],
+    });
+    await json(
+      await call("POST", `cards/${card.id}/start`, {
+        target: { kind: "existing", workspaceId: own.id },
+        reason: "Payload",
+      }),
+      201,
+    );
+    await json(await foreign("POST", "questions", { question: "Foreign prompt" }), 201);
+    const view = await status(server, own.projectId);
+    expect(view).toMatchObject({
+      partial: true,
+      decisions: [{ kind: "approval" }],
+      workspaces: [{ id: own.id }],
+      cards: [
+        { id: card.id, prerequisites: [{ kind: "unavailable" }, { kind: "unavailable" }] },
+        { id: moved.id, workspaceId: null },
+      ],
+    });
+    for (const text of [other.projectId, other.id, blocker.id, "Foreign", "elsewhere", "Payload"])
+      expect(JSON.stringify(view)).not.toContain(text);
+    const token = server.agentTokens.issue({
+      workspaceId: own.id,
+      agentId: "agent",
+      readOnly: true,
+    });
+    expect(
+      (
+        await server.request("GET", path(other.projectId), undefined, {
+          "x-pi-spore-token": "",
+          authorization: `Bearer ${token}`,
+        })
+      ).status,
+    ).toBe(401);
+  });
+
+  it("keeps planner decisions but not planner work, verifies the docs path and reports omissions", async () => {
+    const server = await start({ withoutGithubPr: true });
+    const root = join(scratch, "plain");
+    mkdirSync(root);
+    const {
+      project: { id },
+    } = await json<{ project: { id: string } }>(
+      await server.request("POST", "/api/projects", { path: root }),
+      201,
+    );
+    const { workspace } = await json<{ workspace: Workspace }>(
+      await server.request("POST", "/api/workspaces/planner", { projectId: id }),
+    );
+    expect(await status(server, id)).toMatchObject({
+      decisions: [],
+      cards: [],
+      workspaces: [],
+      pullRequests: "unavailable",
+      docs: "missing",
+    });
+    const call = await chatOf(server, workspace.id);
+    await json(await call("POST", "questions", { question: "Private prompt" }), 201);
+    mkdirSync(join(root, "docs"));
+    const index = join(root, "docs/index.md");
+    symlinkSync(ghState(), index);
+    expect((await status(server, id)).docs).toBe("unavailable");
+    rmSync(index);
+    writeFileSync(index, "# Index");
+    const blockedBy = [];
+    for (let i = 0; i < 20; i++) {
+      const card = await add(server, id, { title: `Phase ${i}`, column: "in-progress" });
+      if (i < 6) blockedBy.push({ kind: "card" as const, id: card.id });
+    }
+    const blocked = await add(server, id, { title: "x".repeat(150), blockedBy });
+    const view = await status(server, id);
+    expect(view).toMatchObject({
+      decisions: [{ kind: "question", workspaceId: workspace.id }],
+      docs: "docs/index.md",
+      workspaces: [],
+      partial: true,
+      omitted: { cards: 1 },
+    });
+    expect(JSON.stringify(view)).not.toContain("Private prompt");
+    expect(view.cards).toHaveLength(20);
+    expect(view.cards[0]).toMatchObject({ id: blocked.id, omittedPrerequisites: 1 });
+    expect(view.cards[0]?.prerequisites).toHaveLength(5);
+    expect(view.cards[0]?.title).toMatch(/…$/);
+    expect((await server.request("GET", path("missing"))).status).toBe(404);
+  });
 });
 
 describe("a chat pushes its workspace's branch", () => {
