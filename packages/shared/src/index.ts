@@ -72,11 +72,13 @@ export {
   WriteArtifactRequest,
 } from "./artifacts.js";
 export {
+  AnswerProjectQuestionRequest,
   AnswerQuestionRequest,
   Approval,
   ApprovalList,
   ApprovalState,
   ApproveRequest,
+  AskProjectAgentRequest,
   BridgeRunLog,
   DeclineRequest,
   FileQuestionRequest,
@@ -90,6 +92,7 @@ export {
   itemKey,
   LinkedArtifact,
   notification,
+  ProjectQuestionReceipt,
   PushFocusRequest,
   type PushPayload,
   PushSubscriptionRequest,

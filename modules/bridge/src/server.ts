@@ -1,6 +1,7 @@
 import { ActionsKey } from "@pi-spore/mod-actions/server";
+import { AgentsKey } from "@pi-spore/mod-agents/server";
 import { type ArtifactOwner, ArtifactsKey } from "@pi-spore/mod-artifacts/server";
-import { QuestionsKey } from "@pi-spore/mod-attention/server";
+import { ProjectQuestionsKey, QuestionsKey } from "@pi-spore/mod-attention/server";
 import { CardsKey } from "@pi-spore/mod-kanban/server";
 import { LatestPipelineKey, PipelinesKey } from "@pi-spore/mod-pipelines/server";
 import { ProjectsKey } from "@pi-spore/mod-projects/server";
@@ -10,9 +11,11 @@ import { ApiError, type BridgeCaller, bridgeCaller, type ServerModule } from "@p
 import {
   type ActionRun,
   AnswerLaneRequest,
+  AnswerProjectQuestionRequest,
   AnswerStageRequest,
   AskCoordinatorRequest,
   AskHermesRequest,
+  AskProjectAgentRequest,
   AskStageRequest,
   BridgeAddCardRequest,
   type BridgeArtifactFile,
@@ -52,6 +55,7 @@ import {
   type ProviderProposer,
 } from "./contract.js";
 import { registerMemory } from "./memory.js";
+import { digest } from "./memory-consent.js";
 import { projectStatus } from "./project-status.js";
 
 export * from "./contract.js";
@@ -94,6 +98,8 @@ export const bridgeModule: ServerModule = {
   setup(host) {
     const workspaces = host.use(WorkspacesKey);
     const questions = host.use(QuestionsKey);
+    const projectQuestions = host.use(ProjectQuestionsKey);
+    const agents = host.use(AgentsKey);
     const actions = host.use(ActionsKey);
     const cards = host.use(CardsKey);
     const artifacts = host.use(ArtifactsKey);
@@ -593,6 +599,67 @@ export const bridgeModule: ServerModule = {
       const caller = bridgeCaller(c);
       const request = parseJsonBody(StageReport, await c.req.text(), "report");
       return c.json(await pipelines.report(caller, request));
+    });
+
+    const projectCall = (caller: BridgeCaller, key: string | undefined, body: string) => {
+      if (!key?.trim() || key.length > 512)
+        throw new ApiError(
+          400,
+          "receipt_missing",
+          "Send the tool call id as Idempotency-Key (1–512 characters)",
+        );
+      return { key: digest([caller.agentId, key]), hash: digest(body) };
+    };
+    const requireWorker = (caller: BridgeCaller, role: "orchestrator" | "planner") => {
+      const agent = agents.get(caller.agentId);
+      const workspace = workspaces.get(caller.workspaceId);
+      if (
+        agent.workspaceId !== workspace.id ||
+        agent.kind !== "worker" ||
+        agent.role !== role ||
+        !agent.active ||
+        agents.isClosed(agent.id) ||
+        workspace.state !== "active" ||
+        workspace.planner !== (role === "planner") ||
+        (role === "orchestrator" &&
+          (caller.readOnly || runs.runOf(workspace.id) || runs.laneOf(workspace.id)))
+      )
+        throw new ApiError(403, "wrong_chat", `This requires an active ${role} chat outside a run`);
+      return workspace;
+    };
+    const linkedCard = (workspaceId: string, cardId?: string) => {
+      const linked = cards.forWorkspace(workspaceId);
+      if (cardId && !linked.some((card) => card.id === cardId))
+        throw new ApiError(404, "card_not_found", "That card is not linked to this workspace");
+      if (!cardId && linked.length > 1)
+        throw new ApiError(400, "card_required", "Select the relevant linked card with cardId");
+      return cardId ?? linked[0]?.id;
+    };
+    host.routes.post("/project-questions", async (c) => {
+      const caller = bridgeCaller(c);
+      const body = await c.req.text();
+      const workspace = requireWorker(caller, "orchestrator");
+      const call = projectCall(caller, c.req.header("idempotency-key"), body);
+      const request = parseJsonBody(AskProjectAgentRequest, body, "project question");
+      const replay = projectQuestions.replayAsk(call);
+      if (replay) return c.json(replay, 201);
+      linkedCard(workspace.id, request.cardId);
+      const planner = await workspaces.planner(workspace.projectId);
+      const agent = await agents.activeWorker(planner.id);
+      // Either chat or the linked work can change while the planner is being created.
+      requireWorker(caller, "orchestrator");
+      requireWorker({ agentId: agent.id, workspaceId: planner.id }, "planner");
+      const cardId = linkedCard(workspace.id, request.cardId);
+      if (cardId) request.cardId = cardId;
+      return c.json(projectQuestions.ask(caller, agent.id, request, call), 201);
+    });
+    host.routes.post("/project-answers", async (c) => {
+      const caller = bridgeCaller(c);
+      const body = await c.req.text();
+      requireWorker(caller, "planner");
+      const call = projectCall(caller, c.req.header("idempotency-key"), body);
+      const request = parseJsonBody(AnswerProjectQuestionRequest, body, "project answer");
+      return c.json(projectQuestions.answer(caller, request, call));
     });
 
     // A stage agent asks its run's asking chat. Reviewers are read-only and may ask.

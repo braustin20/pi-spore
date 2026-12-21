@@ -71,6 +71,66 @@ export const LinkedArtifact = Type.Object(
 );
 export type LinkedArtifact = Static<typeof LinkedArtifact>;
 
+const requiredText = (maxLength: number) => Type.String({ pattern: "\\S", maxLength });
+const requestId = requiredText(100);
+const strict = { additionalProperties: false };
+
+export const AskProjectAgentRequest = Type.Object(
+  {
+    question: requiredText(1_500),
+    scope: requiredText(800),
+    cardId: Type.Optional(requestId),
+    /** When present only escalation is allowed. */
+    disposition: Type.Optional(
+      Type.Union([
+        Type.Literal("consequential"),
+        Type.Literal("uncertain"),
+        Type.Literal("conflict"),
+      ]),
+    ),
+  },
+  strict,
+);
+export type AskProjectAgentRequest = Static<typeof AskProjectAgentRequest>;
+
+export const AnswerProjectQuestionRequest = Type.Union([
+  Type.Object(
+    {
+      requestId,
+      kind: Type.Literal("sourced"),
+      answer: requiredText(2_000),
+      sources: Type.Array(requiredText(300), { minItems: 1, maxItems: 6 }),
+    },
+    strict,
+  ),
+  Type.Object(
+    {
+      requestId,
+      kind: Type.Literal("reversible"),
+      answer: requiredText(2_000),
+      reason: requiredText(800),
+    },
+    strict,
+  ),
+  Type.Object(
+    {
+      requestId,
+      kind: Type.Literal("escalate"),
+      reason: requiredText(800),
+      options: Type.Array(requiredText(200), { minItems: 2, maxItems: 8, uniqueItems: true }),
+    },
+    strict,
+  ),
+]);
+export type AnswerProjectQuestionRequest = Static<typeof AnswerProjectQuestionRequest>;
+
+export const ProjectQuestionReceipt = Type.Union([
+  Type.Object({ requestId, state: Type.Literal("pending") }, strict),
+  Type.Object({ requestId, state: Type.Literal("answered") }, strict),
+  Type.Object({ requestId, state: Type.Literal("escalated"), homeQuestionId: requestId }, strict),
+]);
+export type ProjectQuestionReceipt = Static<typeof ProjectQuestionReceipt>;
+
 const answerText = Type.String({ minLength: 1, maxLength: 20_000 });
 
 /** The user's answer to one step. The server checks it against the step (exactly one of `label` and `other`). */
