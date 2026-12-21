@@ -17,10 +17,12 @@ interface Receipt extends MemoryTarget {
   revision: number;
   pending: number | null;
   observed: number | null;
+  skipped: number | null;
 }
 
 const receipts = `SELECT workspace_id AS workspaceId, project_id AS projectId, scope,
-  note_id AS id, revision, pending_since AS pending, observed_revision AS observed FROM kanban_note_receipts`;
+  note_id AS id, revision, pending_since AS pending, observed_revision AS observed,
+  skipped_revision AS skipped FROM kanban_note_receipts`;
 const identity = "workspace_id = ? AND scope = ? AND note_id = ?";
 const withdrawn = 0;
 const guidance = [
@@ -30,7 +32,7 @@ const guidance = [
 
 // Only in-flight prompts hold earlier cursors. Once they settle, the intervening edits can be collected.
 interface ChangeCursor {
-  next?: { edit: MemoryChange; tail: ChangeCursor };
+  next?: { edit: MemoryChange | Receipt; tail: ChangeCursor };
 }
 
 function changedRevision(edit: MemoryChange, target: MemoryTarget) {
@@ -47,8 +49,15 @@ export async function cardContext(
   workspaces: Workspaces,
 ) {
   let changes: ChangeCursor = {};
-  const retire = ({ workspaceId, scope, id }: Receipt) => {
+  const track = (edit: MemoryChange | Receipt) => {
+    changes.next = { edit, tail: {} };
+    changes = changes.next.tail;
+  };
+  const retire = (receipt: Receipt) => {
+    const { workspaceId, scope, id } = receipt;
     store.run(`DELETE FROM kanban_note_receipts WHERE ${identity}`, workspaceId, scope, id);
+    // A late card commit must distinguish a retired receipt from a first delivery.
+    track(receipt);
   };
   const mark = (workspaceId: string, { scope, id }: DeliveryNotice, observed: number | null) => {
     store.run(
@@ -79,7 +88,9 @@ export async function cardContext(
         // Remember skipped revisions separately: they were never accepted, but must not replay on resume.
         for (const receipt of pending) if (receipt.observed === withdrawn) retire(receipt);
         store.run(
-          "UPDATE kanban_note_receipts SET pending_since = NULL WHERE workspace_id = ?",
+          `UPDATE kanban_note_receipts SET pending_since = NULL,
+           skipped_revision = COALESCE(observed_revision, skipped_revision), observed_revision = NULL
+           WHERE workspace_id = ? AND pending_since IS NOT NULL`,
           workspace.id,
         );
       }
@@ -92,8 +103,7 @@ export async function cardContext(
   memory.onChange((edit) => {
     const { owner, id, action } = edit;
     if (action === "create") return;
-    changes.next = { edit, tail: {} };
-    changes = changes.next.tail;
+    track(edit);
     store.transaction(() => {
       for (const receipt of store.all<Receipt>(
         `${receipts} WHERE scope = ? AND note_id = ?`,
@@ -108,18 +118,52 @@ export async function cardContext(
     });
   });
 
-  const recheck = (
+  const record = (
     cursor: ChangeCursor,
     workspaceId: string,
     target: MemoryTarget,
-    accepted: number,
+    revision: number,
+    kind: "card" | "correction" | "unchanged",
   ) => {
-    let observed = accepted;
+    const { projectId, scope, id } = target;
+    let observed = revision;
     while (cursor.next) {
-      observed = changedRevision(cursor.next.edit, target) ?? observed;
-      cursor = cursor.next.tail;
+      const { edit, tail } = cursor.next;
+      if ("workspaceId" in edit) {
+        if (edit.workspaceId === workspaceId && edit.scope === scope && edit.id === id) return;
+      } else observed = changedRevision(edit, target) ?? observed;
+      cursor = tail;
     }
-    if (observed !== accepted) {
+    if (kind === "card") {
+      const result = store.run(
+        `INSERT INTO kanban_note_receipts (project_id, workspace_id, scope, note_id, revision)
+         VALUES (?, ?, ?, ?, ?) ON CONFLICT DO UPDATE SET revision = excluded.revision, skipped_revision = NULL
+         WHERE excluded.revision > revision AND excluded.revision >= COALESCE(skipped_revision, 0)`,
+        projectId,
+        workspaceId,
+        scope,
+        id,
+        revision,
+      );
+      if (!result.changes) return;
+    } else {
+      if (kind === "correction") {
+        store.run(
+          `UPDATE kanban_note_receipts SET revision = ?, skipped_revision = NULL WHERE ${identity}`,
+          revision,
+          workspaceId,
+          scope,
+          id,
+        );
+      }
+      store.run(
+        `UPDATE kanban_note_receipts SET pending_since = NULL, observed_revision = NULL WHERE ${identity}`,
+        workspaceId,
+        scope,
+        id,
+      );
+    }
+    if (observed !== revision) {
       mark(workspaceId, target, observed);
       reroute(workspaceId);
     }
@@ -143,20 +187,12 @@ export async function cardContext(
       commit() {
         for (const source of [...knowledge.matches, ...knowledge.baseline]) {
           if (source.kind !== "note") continue;
-          store.run(
-            `INSERT INTO kanban_note_receipts (project_id, workspace_id, scope, note_id, revision)
-             VALUES (?, ?, ?, ?, ?) ON CONFLICT DO UPDATE SET revision = excluded.revision, observed_revision = NULL`,
-            projectId,
-            workspaceId,
-            source.owner.scope,
-            source.id,
-            source.revision,
-          );
-          recheck(
+          record(
             prepared,
             workspaceId,
             { projectId, scope: source.owner.scope, id: source.id },
             source.revision,
+            "card",
           );
         }
       },
@@ -171,22 +207,23 @@ export async function cardContext(
     if (!receipt) return { text: undefined };
     const current = await memory.passage(receipt);
     const previous = JSON.stringify({ scope, id, revision: receipt.revision });
+    const unchanged =
+      current?.revision === receipt.revision || current?.revision === receipt.skipped;
     return {
       text: !current
         ? `Withdrawn: ${previous}\n${guidance}`
-        : current.revision !== receipt.revision
-          ? `Correction to ${previous}\n${guidance}\n${JSON.stringify(current)}`
-          : undefined,
+        : unchanged
+          ? undefined
+          : `Correction to ${previous}\n${guidance}\n${JSON.stringify(current)}`,
       commit() {
         if (!current) return retire(receipt);
-        store.run(
-          `UPDATE kanban_note_receipts SET revision = ?, pending_since = NULL, observed_revision = NULL WHERE ${identity}`,
-          current.revision,
+        record(
+          prepared,
           workspace.id,
-          scope,
-          id,
+          receipt,
+          current.revision,
+          unchanged ? "unchanged" : "correction",
         );
-        recheck(prepared, workspace.id, receipt, current.revision);
       },
     };
   });
@@ -199,7 +236,8 @@ export async function cardContext(
         (note) => note?.revision ?? withdrawn,
         () => null,
       );
-      if (observed === (receipt.observed ?? receipt.revision)) continue;
+      if (observed === receipt.revision || (observed !== null && observed === receipt.skipped))
+        continue;
       mark(receipt.workspaceId, receipt, observed);
     }
     changed.add(receipt.workspaceId);

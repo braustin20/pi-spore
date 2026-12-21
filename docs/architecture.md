@@ -2798,7 +2798,7 @@ R11.
   ADR 0120),
   `kanban_links` ("blocked by": a card or a workspace), `kanban_events` (each move between columns, with its
   reason) and `kanban_note_receipts` (last accepted revision per project, workspace, owner scope and note ID,
-  plus pending time and observed revision for change notices).
+  plus pending time, observed revision and last skipped revision for change notices).
 - Columns are fixed in v1: Backlog, Ready, In progress, Review, Done. `position` orders a column from 0; every move
   renumbers the columns it touches.
 - A blocker is open while its card is not in Done or its workspace is not archived. A card is blocked while any
@@ -2835,7 +2835,7 @@ R11.
   active orchestrator, as follow-ups if busy. Without one, wait for a replacement. On handover drop only the
   previous chat's pending notices and queue them for the current chat in pending order. Never start a chat.
   Cancel notices on park or archive. Keep skipped correction revisions separate from accepted ones so there
-  is no catch-up on resume or restart. A later edit while active still qualifies.
+  is no catch-up on resume or restart, even after a file needs repair. A later edit while active still qualifies.
 - A card also starts a new run (R7): `POST /api/kanban/cards/:id/start` `{ run: true, base?, projectId?, model?,
   confirmBlocked? }` creates it through `RunsKey.create` (section 9), named after the card (cut to 120 characters).
   The card links to the run workspace and moves to In progress with reason `run-started`, and its brief goes to the
@@ -3432,8 +3432,8 @@ on startup it checks receipts against `MemoryKey.passage` and restores pending d
 serialized writes and returns the first bounded passage. Only a missing file in an accessible directory means
 withdrawal, even at the same revision. Invalid or unavailable sources need repair and retry. If a change races
 card or correction acceptance, the commit records the latest matching change and schedules another check.
-Several changes can collapse into one notice.
-No file watcher or transcript comparison.
+Several changes can collapse into one notice. A late card commit cannot replace a newer receipt or restore
+one retired during handover. No file watcher or transcript comparison.
 
 **Local knowledge lookup.** `MemoryKey.search(projectId, { query, baseline? })` builds a fresh `node:sqlite`
 `:memory:` FTS5 index and closes it on each lookup. The caller supplies the authenticated project ID, never

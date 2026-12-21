@@ -83,6 +83,9 @@ const MIGRATIONS = [
   )`,
   `ALTER TABLE kanban_note_receipts ADD COLUMN pending_since INTEGER;
    ALTER TABLE kanban_note_receipts ADD COLUMN observed_revision INTEGER;`,
+  `ALTER TABLE kanban_note_receipts ADD COLUMN skipped_revision INTEGER;
+   UPDATE kanban_note_receipts SET skipped_revision = observed_revision, observed_revision = NULL
+     WHERE pending_since IS NULL;`,
 ];
 
 /** The approval kind of `kanban_start_card`. */
