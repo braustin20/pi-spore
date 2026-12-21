@@ -3139,6 +3139,14 @@ an open chat of that workspace. A missing or mismatched chat id shows that works
 keyed by workspace id so a previous project's messages and pending loads cannot cross the switch. Legacy planner
 workspace and chat links replace the current history entry with the corresponding Project Agents route.
 
+The Project Agents rail entry and phone header resume the last successfully viewed project in this browser. The
+browser stores only project ids, newest first, and validates them against the current project list. Resume links omit
+the chat id so the active conversation opens; an explicit older-chat route keeps its history. The directory,
+ordinary workspaces, failed planner creation, and background updates do not record a visit. If the newest id is
+missing, invalid, or removed, the rail uses `#/project-agents` rather than trying an older id. Invalid or unavailable
+storage leaves the directory in place. `WorkspaceViewKey.useProjectAgentData` exposes read-only visit-ordered projects
+and the live registered workspaces for Home, without fetching or activating chats.
+
 The workspace view has three panes: the workspace list (grouped by project, sorted by name, then active, parked,
 and archived behind a toggle, newest activity first), the selected workspace's middle pane, and a right column with workspace details and module
 panels. Routes: `#/workspaces` and `#/workspaces/in/<project>` (filtered to a project) show the landing page, and

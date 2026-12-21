@@ -72,10 +72,12 @@ import {
 import Type from "typebox";
 import { ago, groupByProject, type ProjectGroup, reduceWorkspaceList } from "./list.js";
 import { defaultWidths, layoutPanels, type PanelSize, phonePane } from "./panel-layout.js";
+import { useProjectAgentVisits } from "./project-agent-visits.js";
 import { ProjectAgents } from "./project-agents.js";
 import {
   type CreateWorkspaceFormProps,
   type LandingButton,
+  type ProjectAgentData,
   projectAgentHref,
   readWorkspaceTarget,
   type UseWorkspaceStatus,
@@ -1271,17 +1273,29 @@ function WorkspacesView({
   );
 }
 
-function useWorkspaceLists() {
+function useWorkspaceLists(refreshKey?: string) {
   const api = useApi();
   const [projects, setProjects] = useState<Project[]>();
   const [workspaces, setWorkspaces] = useState<Workspace[]>();
   const [error, setError] = useState<string>();
+  // The rail uses the hash as a reload trigger so project registration does not go stale in the shell.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: refreshKey reloads the project list after navigation.
   useEffect(() => {
+    let current = true;
     api
       .get("projects")
-      .then((body) => setProjects(parse(ProjectList, body, "project list").projects))
-      .catch((caught: unknown) => setError(message(caught)));
-  }, [api]);
+      .then((body) => {
+        if (!current) return;
+        setProjects(parse(ProjectList, body, "project list").projects);
+        setError(undefined);
+      })
+      .catch((caught: unknown) => {
+        if (current) setError(message(caught));
+      });
+    return () => {
+      current = false;
+    };
+  }, [api, refreshKey]);
   useEffect(
     () =>
       api.subscribe("workspaces:list", (event) => {
@@ -1290,6 +1304,43 @@ function useWorkspaceLists() {
     [api],
   );
   return { projects, workspaces, error };
+}
+
+function orderVisitedProjects(
+  projects: readonly Project[] | undefined,
+  visits: readonly string[],
+): readonly Project[] | undefined {
+  if (!projects) return undefined;
+  const byId = new Map(projects.map((project) => [project.id, project]));
+  const visited = new Set<string>();
+  const ordered: Project[] = [];
+  for (const id of visits) {
+    const project = byId.get(id);
+    if (!project || visited.has(id)) continue;
+    ordered.push(project);
+    visited.add(id);
+  }
+  return [...ordered, ...projects.filter((project) => !visited.has(project.id))];
+}
+
+function useProjectAgentState() {
+  const hash = useLocationHash();
+  const lists = useWorkspaceLists(hash);
+  const visits = useProjectAgentVisits();
+  return { ...lists, visits };
+}
+
+function useProjectAgentData(): ProjectAgentData {
+  const { projects, workspaces, visits, error } = useProjectAgentState();
+  return { projects: error ? undefined : orderVisitedProjects(projects, visits), workspaces };
+}
+
+function useProjectAgentResumeHref(): string {
+  const { projects, visits, error } = useProjectAgentState();
+  const last = visits[0];
+  if (error || !last || !projects?.some((project) => project.id === last))
+    return "#/project-agents";
+  return projectAgentHref(last);
 }
 
 function ProjectAgentsPage({ params }: { params: Readonly<Record<string, string>> }) {
@@ -1343,11 +1394,12 @@ export const workspacesWeb: WebModule = {
         useStatus = hook;
       },
       CreateForm,
+      useProjectAgentData,
     });
     host.addPage({
       path: "/project-agents",
       title: "Project Agents",
-      rail: { order: 15, icon: Bot },
+      rail: { order: 15, icon: Bot, useHref: useProjectAgentResumeHref },
       component: ProjectAgentsPage,
     });
     host.addPage({
