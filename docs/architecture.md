@@ -1253,6 +1253,9 @@ The `runs` module (not core, requires `projects`, `workspaces`, `agents`, `artif
   - Agents shows the current coordinator, lanes by wave, the current execution's latest turn per agent and
     latest gate rounds. A blocking finding is a review result, not a blocked job. Links open existing chats,
     Changes, Pipeline targets (section 8) or Home. Only a failed gate with a log offers an output link.
+  - `RunViewKey.setGraph` lets `agent-graph` offer a third view for the selected context (section 11g). It
+    receives the same statuses, current lane executions and destinations as the lists. Changing context or
+    losing parallel relationships while viewing Graph returns to Activity.
 - CLI: `pi-spore run start <project> <name> [--base <line>] [--gate <action>]...`, `run list [--project <id>]`,
   `run show <run>`, `run cancel <run>`.
 
@@ -2124,6 +2127,13 @@ See [ADR 0176](decisions/0176-live-agent-graph.md). Requirements R3.3, R6, R7, R
     (about 400 ms; a failed one flashes `--fail` first), then leaves state on `animationend`. Reduced motion: a
     fade.
   - No trees: "No agents work now." and a link to the New workspace page.
+- In the Run tab, the web module uses `RunViewKey` from `runs`, not the landing page topic or saved positions.
+  The compact graph loads on demand and reuses the pods and thread paths. For a coordinator it combines
+  `dependsOn` with lower-wave barriers, excluding declined lanes. It removes transitive shortcuts before
+  checking for a fork or join. Ownership alone never qualifies. Lanes without a current execution open their
+  section in Agents. For a pipeline, only a multi-member `stageGroups` group qualifies. The graph uses the
+  same steps and rounds as the landing page, including fixes, polish and gates alongside reviews. Only the
+  latest gate round can target gate details; other rounds open the containing execution.
 
 ## 11h. Remote peers (Hermes)
 

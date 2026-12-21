@@ -4,6 +4,7 @@ import {
   type Lane,
   type PipelineRun,
   type PipelineTurn,
+  type Run,
   stageGroups,
 } from "@pi-spore/shared";
 import { active, lanePipeline, type Pipelines, type RelatedRun } from "./run-data.js";
@@ -70,6 +71,55 @@ export function laneStatus(lane: Lane, run?: PipelineRun) {
   }[lane.state];
 }
 
+export function coordinatorStatus(run: Run) {
+  if (run.state === "finished") return "PR opened";
+  return run.state === "cancelled" ? "Cancelled" : "Running";
+}
+
+function currentLane(run: Run, lane: Lane, pipelines: Pipelines) {
+  const pipeline = lanePipeline(lane, pipelines);
+  const status = laneStatus(lane, pipeline);
+  const asking =
+    status === "Running" && run.questions.some((question) => question.laneId === lane.id);
+  return { pipeline, asking, status: asking ? "Waiting for answer" : status };
+}
+
+export function graphInput(
+  context: Context,
+  pipelines: Pipelines,
+  links: Destinations,
+  showLane: (id: string) => void,
+) {
+  if ("run" in context) {
+    const { run } = context;
+    return {
+      run,
+      coordinator: {
+        status: coordinatorStatus(run),
+        destination: transcript(run.workspaceId, run.coordinatorAgentId),
+      },
+      lane(lane: Lane) {
+        const { status, pipeline } = currentLane(run, lane, pipelines);
+        return {
+          status,
+          destination: pipeline ? links.pipeline(pipeline) : () => showLane(lane.id),
+        };
+      },
+    };
+  }
+  return {
+    pipeline: context,
+    href: (target?: WorkspaceTarget) => links.pipeline(context, target),
+    turn: (turn: PipelineTurn) => ({
+      status: turnStatus(context, turn),
+      destination:
+        turn.kind === "task" && !turn.error && !context.blocked
+          ? transcript(context.workspaceId, turn.agentId)
+          : links.pipeline(context, { turnId: turn.id }),
+    }),
+  };
+}
+
 export function latestGates(run: PipelineRun) {
   return [...new Map(run.gateRuns.map((gate) => [gate.stage, gate])).values()];
 }
@@ -104,13 +154,10 @@ export function overview(context: Context, pipelines: Pipelines) {
   const { run } = context;
   const notes: string[] = [];
   const states = run.lanes.map((lane) => {
-    const pipeline = lanePipeline(lane, pipelines);
-    const status = laneStatus(lane, pipeline);
-    if (status === "Running" && run.questions.some((question) => question.laneId === lane.id)) {
+    const { pipeline, status, asking } = currentLane(run, lane, pipelines);
+    if (asking) {
       notes.push(`${lane.name}: waiting for coordinator`);
-      return "Waiting for answer";
-    }
-    if (status === "Blocked") {
+    } else if (status === "Blocked") {
       const open = pipeline?.turns.filter((turn) => !turn.report && !turn.error);
       notes.push(`${lane.name}: ${open?.length === 1 ? `${open[0]?.stage} ` : ""}blocked`);
     } else if (

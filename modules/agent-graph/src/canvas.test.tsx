@@ -92,6 +92,7 @@ function landing(): ComponentType<{ projectId?: string | undefined }> {
       key.owner === "agents"
         ? { useUserWaits: () => userWaits }
         : {
+            setGraph: () => {},
             setLanding: (
               given: ComponentType<{ projectId?: string | undefined }>,
               _button: LandingButton,

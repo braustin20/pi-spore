@@ -185,6 +185,7 @@ afterEach(() => {
 async function mount(id: string) {
   const tabs: WorkspaceTab[] = [];
   runsWeb.setup({
+    provide: () => {},
     addPage: () => {},
     use: () => ({
       addPanel: () => {},

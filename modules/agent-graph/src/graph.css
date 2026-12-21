@@ -530,6 +530,68 @@
   }
 }
 
+.ag-context {
+  height: auto;
+  overflow-x: auto;
+  background: var(--raised);
+}
+.ag-links {
+  stroke: var(--accent-strong);
+  stroke-width: 1.6;
+  fill: none;
+}
+.ag-compact {
+  --r: 16px;
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  height: auto;
+  padding: 38px 12px 0;
+  text-align: center;
+  white-space: normal;
+  cursor: pointer;
+  outline-offset: -3px;
+  border-radius: 12px;
+}
+.ag-compact:hover .ag-role {
+  text-decoration: underline;
+}
+.ag-compact.ag-ok {
+  --c: var(--ok);
+}
+.ag-compact.ag-warn {
+  --c: var(--warn);
+}
+.ag-compact.ag-run {
+  --c: var(--run);
+}
+.ag-compact.ag-fail {
+  --c: var(--fail);
+}
+.ag-context .ag-compact .ag-shape {
+  top: 0;
+  left: calc(50% - var(--r));
+  display: grid;
+  place-items: center;
+  background: var(--panel);
+  color: var(--c);
+  font-size: 16px;
+  box-shadow:
+    inset 0 0 0 1px var(--c),
+    0 0 0 4px color-mix(in oklab, var(--c) 10%, transparent);
+}
+.ag-context .ag-compact .ag-role,
+.ag-compact .ag-meta {
+  font-size: 13px;
+  line-height: 18px;
+  letter-spacing: normal;
+  text-transform: none;
+  color: var(--text);
+}
+.ag-compact .ag-meta {
+  color: var(--c);
+}
+
 .ag-canvas {
   --xy-attribution-background-color: transparent;
 }

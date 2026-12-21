@@ -1,8 +1,10 @@
 import type { Lane, PipelineRun, PipelineTurn } from "@pi-spore/shared";
 import { Chip, type Tone } from "@pi-spore/ui";
+import type { Ref } from "react";
 import { active, lanePipeline, type Pipelines } from "./run-data.js";
 import {
   type Context,
+  coordinatorStatus,
   type Destinations,
   laneStatus,
   latestGates,
@@ -29,9 +31,11 @@ const tones: Record<string, Tone> = {
   Merging: "run",
 };
 
+export const statusTone = (text: string) => tones[text] ?? "neutral";
+
 export function Status({ text }: { text: string }) {
   return (
-    <Chip tone={tones[text] ?? "neutral"} className="border-0 bg-raised px-2 py-0.5 font-semibold">
+    <Chip tone={statusTone(text)} className="border-0 bg-raised px-2 py-0.5 font-semibold">
       {text}
     </Chip>
   );
@@ -149,17 +153,21 @@ function Pipeline({ run, links, lane }: { run: PipelineRun; links: Destinations;
   );
 }
 
+const focusGroup = (group: HTMLElement | null) => group?.focus();
+
 function LaneGroup({
   lane,
   pipeline,
   links,
+  ref,
 }: {
+  ref?: Ref<HTMLElement> | undefined;
   lane: Lane;
   pipeline: PipelineRun | undefined;
   links: Destinations;
 }) {
   return (
-    <section className="mb-5">
+    <section ref={ref} tabIndex={-1} className="mb-5">
       <div className="mb-1 flex flex-wrap items-center justify-between gap-1">
         <strong className="text-[15px] font-semibold">
           {lane.name} · Wave {lane.wave}
@@ -184,7 +192,9 @@ export function Agents({
   context,
   pipelines,
   links,
+  focusLane,
 }: {
+  focusLane: string | undefined;
   context: Context;
   pipelines: Pipelines;
   links: Destinations;
@@ -198,6 +208,7 @@ export function Agents({
         .map((lane) => (
           <LaneGroup
             key={lane.id}
+            ref={focusLane === lane.id ? focusGroup : undefined}
             lane={lane}
             pipeline={lanePipeline(lane, pipelines)}
             links={links}
@@ -205,15 +216,7 @@ export function Agents({
         ))}
       <div className="flex flex-wrap items-center justify-between gap-1">
         <strong className="font-semibold">Coordinator</strong>
-        <Status
-          text={
-            run.state === "finished"
-              ? "PR opened"
-              : run.state === "cancelled"
-                ? "Cancelled"
-                : "Running"
-          }
-        />
+        <Status text={coordinatorStatus(run)} />
       </div>
       <Jump href={transcript(run.workspaceId, run.coordinatorAgentId)} label="Transcript" />
     </>

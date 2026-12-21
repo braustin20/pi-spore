@@ -79,7 +79,10 @@ const fixLike = (turn: PipelineTurn) => turn.kind === "fix" || turn.kind === "po
  * The steps of a run in pipeline order, with their states. A group of 2+ stages gives one
  * row per round: its members' review turns and gate runs side by side (`beside`), then the round's fix turns.
  */
-function stepsOf(run: PipelineRun, node: (agentId: string) => GraphAgent | undefined): GraphStep[] {
+export function stepsOf(
+  run: PipelineRun,
+  node: (agentId: string) => GraphAgent | undefined,
+): GraphStep[] {
   const passed = run.state === "passed";
   const ended = run.state === "failed" || run.state === "stopped";
   // A group runs as one stage and `run.stageIndex` is its first member, so compare groups.
