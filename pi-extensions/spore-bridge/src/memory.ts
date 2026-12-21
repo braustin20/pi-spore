@@ -108,12 +108,13 @@ function assertId(value: unknown, label: string): string {
 }
 
 function noteLine(note: Note): string {
+  const evidence = note.source.evidence ? `  evidence ${note.source.evidence}` : "";
   const corrected = note.correctedBy
     ? `  corrected by ${note.correctedBy.kind}: ${note.correctedBy.reference}`
     : "";
   return [
     `${note.owner.scope}  ${note.id}  ${note.status}  version ${note.version}`,
-    `title ${note.title}  conditions ${note.conditions || "(none)"}  ${note.source.kind}: ${note.source.reference}${corrected}`,
+    `title ${note.title}  conditions ${note.conditions || "(none)"}  ${note.source.kind}: ${note.source.reference}${evidence}${corrected}`,
   ].join("\n");
 }
 

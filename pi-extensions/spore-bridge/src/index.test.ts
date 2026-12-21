@@ -818,7 +818,11 @@ describe("spore-bridge", () => {
       ...summary,
       format: 1,
       createdAt: 1,
-      source: { kind: "Worker report", reference: `Run ${runId}, turn ${turnId}` },
+      source: {
+        kind: "Worker report",
+        reference: `Run ${runId}, turn ${turnId}`,
+        evidence: "The target purges old entries.",
+      },
       conditions: "v2 only",
       body: "Clear the cache on upgrade.",
       version,
@@ -868,6 +872,7 @@ describe("spore-bridge", () => {
       });
       expect(read.content[0]?.text).toContain(`project  ${noteId}  reported`);
       expect(read.content[0]?.text).toContain(`Run ${runId}, turn ${turnId}`);
+      expect(read.content[0]?.text).toContain("evidence The target purges old entries.");
       expect(read.content[0]?.text).toContain(`version ${version}`);
       expect(read.content[0]?.text).toContain(`title ${note.title}`);
       expect(read.content[0]?.text).toContain(`conditions ${note.conditions}`);
