@@ -23,9 +23,10 @@ assistant's sessions, and would treat a question like a request to run work.
   Revoking an assistant permanently ends all its grants. Enroll again with a new identity and credential.
 - Store only a verifier in SQLite. Create the credential in a fresh private file under the app home. Return the
   location, never the bearer. The operator transfers it privately. No automatic pairing or secret export.
-- Setup, storage and desktop replies are built. The planned peer API uses two independently enabled listeners,
-  one on loopback and one on the desktop's Tailscale address, on separate ports, both off by default. Both
-  accept only messaging credentials, with the same scope. No Serve or Funnel. The operator must separately restrict
+- Setup, storage, desktop replies and the [peer API](../messaging.md) are built. The CLI is planned.
+  The API uses two independent listeners, one on loopback and one on the desktop's Tailscale address,
+  on separate ports, both off by default. Both accept only messaging credentials, with the same scope.
+  No Serve or Funnel. The operator must separately restrict
   the Tailscale port to the approved source in the desktop firewall, as in [0203](0203-hermes-mcp-port-locked-by-desktop-firewall.md).
   pi-spore makes no network changes. Desktop authentication and phone access stay as in
   [0143](0143-phone-over-tailscale-serve.md).

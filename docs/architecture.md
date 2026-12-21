@@ -2754,10 +2754,16 @@ Only a trusted consumer can use `MessagingRecipientKey` to mark a question deliv
 reply text or mark it failed. It must supply the original assistant, project, grant and request ids. No
 consumer is wired yet. Peer text is data, never authorization.
 
-No messaging listeners, CLI or UI yet. The planned loopback and Tailscale listeners are independently
-opt-in, on separate ports, with the same messaging-only authority. No Serve or Funnel. The
-operator must restrict the Tailscale port by source with its own firewall rule. Neither the CLI nor the API
-sandboxes a local process or changes desktop authentication.
+`src/listener.ts` starts independent `node:http` servers from global settings in `onStarted`.
+`messaging.loopback.enabled` and `messaging.tailscale.enabled` default to false. Their `.port` settings
+(defaults 7431 and 7432) must be distinct when both are on. The first binds `127.0.0.1`, the second a
+local Tailscale IPv4 address. No fallback or polling. Each rechecks its switch before calling the peer
+service. Restart to bind, move or close a listener. Process exit closes both.
+
+Both take the same messaging bearer and expose only `POST /submit`, `/status` and `/replies`, outside
+the desktop app. See [messaging.md](messaging.md) for guards, wire format, errors and the operator's
+separate source firewall rule. No Serve or Funnel. No messaging CLI or UI yet. The API does not sandbox
+a local process or change desktop authentication.
 
 ## 11. Unity module
 
@@ -3195,7 +3201,7 @@ The token check follows for `/api/*` and sockets. pi-spore never runs `tailscale
 `pi-spore remote` prints the serve command and the URLs.
 
 The Hermes MCP listener binds the desktop's Tailscale address, on its own port and token, and is off by default
-(section 11h, ADR 0202). The planned messaging listeners also sit outside these rules (section 11i).
+(section 11h, ADR 0202). The messaging listeners also sit outside these rules (section 11i).
 
 `config.toml` sketch:
 
@@ -3589,7 +3595,8 @@ row and is tried again on the next sweep. Each kind of data deleted gets one log
   with its body; a read-only token may read), `POST /api/bridge/cards`, `POST /api/bridge/cards/:id` (change), and
   `POST /api/bridge/cards/:id/start` (files an approval). The mutating
   ones refuse a read-only side chat with 403 `read_only_chat`.
-- User-only assistant setup, thread reads and replies under `/api/messaging/assistants` are in section 11i.
+- Section 11i covers user-only setup, thread reads and replies under `/api/messaging/assistants` and the
+  separate [messaging API](messaging.md) for assistants. The latter serves no desktop routes or WebSockets.
 - `GET /api/bridge/project-status` is planner-only and answers `{ status }`. It derives the project from the
   authenticated planner workspace, not a caller-supplied selector, and refuses non-planner callers with 403
   `not_a_planner`. It has no project selector or path input and returns the same status as the user route.

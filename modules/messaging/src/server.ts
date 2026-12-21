@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { ProjectsKey } from "@pi-spore/mod-projects/server";
-import { ApiError, type ServerModule } from "@pi-spore/module-api";
+import { ApiError, type ServerHost, type ServerModule } from "@pi-spore/module-api";
 import {
   CreateMessagingAssistantRequest,
   type MessagingAssistant,
@@ -9,6 +9,7 @@ import {
 } from "@pi-spore/shared";
 import { setupConversations } from "./conversations.js";
 import { issueCredential } from "./credential.js";
+import { type ListenerTestOptions, setupListeners } from "./listener.js";
 
 export {
   type MessagingLookup,
@@ -63,16 +64,13 @@ const MIGRATIONS = [
 
 type Change = CreateMessagingAssistantRequest | { id: string; projectIds: string[] | null };
 
-export const messagingModule: ServerModule = {
-  id: "messaging",
-  requires: ["projects"],
-  core: false,
-  setup(host) {
+export function createMessagingModule(test?: ListenerTestOptions): ServerModule {
+  function setup(host: ServerHost) {
     const { store, routes, newId, now } = host;
     const projects = host.use(ProjectsKey);
     store.migrate("messaging", MIGRATIONS);
 
-    setupConversations(host, projects);
+    setupListeners(host, setupConversations(host, projects), test);
 
     const credentialFile = (id: string) => join(host.home.root, "messaging", `${id}.token`);
     function metadata(id: string): MessagingAssistant {
@@ -196,5 +194,8 @@ export const messagingModule: ServerModule = {
         }),
       );
     });
-  },
-};
+  }
+  return { id: "messaging", requires: ["projects"], core: false, setup };
+}
+
+export const messagingModule = createMessagingModule();
