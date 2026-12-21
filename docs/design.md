@@ -107,8 +107,15 @@ later):
 
 What exists now:
 
-- **Rail:** Home, Board, Workspaces, Projects, Usage. A module adds an entry with `rail: { order, icon }` on its page; only pages
-  that exist get one.
+- **Rail:** Home, Board, Runs, Workspaces, Project Agents, Projects, Usage, Settings and, when enabled, Hermes.
+  A module adds an entry with
+  `rail: { order, icon }` on its page; only pages that exist get one.
+- **Project Agents:** the bot opens a centered list of projects. Choose one here or use Project Agent under
+  Workspaces. The bot stays lit. The project list sits beside the chat, with no workspace rows or Details. On a
+  phone the list opens from the header as a bottom sheet and closes on selection. The header names the project
+  and Project Agent. Status belongs to the chat. The tabs (phone: chat picker) mark the current selection and
+  label the active conversation separately. New chat is visible at both widths. An older conversation shows
+  Make active in place of the composer.
 - **Workspace list:** one group per project, sorted by name, with a divider heading when there are two or more.
   Inside a project: Active, then Parked; Archived behind "Show archived". Newest activity first. Each row: name,
   age, branch, and a status line from the agent ("Working", "Idle", "Agent failed", "Parked").

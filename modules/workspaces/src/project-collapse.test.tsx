@@ -90,7 +90,7 @@ const group = (list: Element, name: string) => {
   return found;
 };
 const plans = (scope: Element) =>
-  [...scope.querySelectorAll("a")].filter((a) => a.textContent?.startsWith("Plan"));
+  [...scope.querySelectorAll("a")].filter((a) => a.textContent === "Project Agent");
 
 const two = [project("p1", "Game"), project("p2", "Tools")];
 const work = [workspace("w1", "p1"), workspace("w2", "p1"), workspace("w3", "p2")];

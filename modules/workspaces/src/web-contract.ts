@@ -157,16 +157,26 @@ export interface LandingButton {
   icon: ComponentType<{ className?: string }>;
 }
 
+export function projectAgentHref(projectId: string, chatId?: string): string {
+  const base = `#/project-agents/${encodeURIComponent(projectId)}`;
+  return chatId ? `${base}/chats/${encodeURIComponent(chatId)}` : base;
+}
+
+export interface WorkspaceMainProps {
+  workspace: Workspace;
+  chatId?: string;
+  projectAgent?: { name: string; switcher: ReactNode };
+}
+
 export interface WorkspaceView {
   /** Adds a section to the right column. */
   addPanel(panel: WorkspacePanel): void;
   /** Adds a tab to the right column. */
   addTab(tab: WorkspaceTab): void;
   /**
-   * Sets the middle pane for a selected workspace: the chat. `chatId` comes from `#/workspaces/<id>/chats/<chat>`.
-   * Only one module may set it.
+   * Sets the chat for a workspace or Project Agent. Only one module may set it.
    */
-  setMain(component: ComponentType<{ workspace: Workspace; chatId?: string }>): void;
+  setMain(component: ComponentType<WorkspaceMainProps>): void;
   /**
    * Sets the landing page: `/workspaces` and `/workspaces/in/<project>` with no workspace open. `button` is the
    * list header's link to it, so the workspaces module needs no name or icon for it. Only one module may
