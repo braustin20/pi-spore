@@ -1,4 +1,4 @@
-# 0221. Trust one model server rather than approving each model
+# 0222. Trust one model server rather than approving each model
 
 - Status: Accepted
 - Date: 2026-12-21

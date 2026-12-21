@@ -23,9 +23,10 @@ function Source({ note }: { note: MemoryNote }) {
           {source.evidence}
         </div>
       )}
-      {correctedAt !== undefined && (
+      {(correctedAt !== undefined || note.correctedBy) && (
         <div className="text-muted">
-          Corrected {new Date(correctedAt).toLocaleString()}. The original source and evidence
+          Corrected{correctedAt !== undefined && ` ${new Date(correctedAt).toLocaleString()}`}
+          {note.correctedBy && ` · ${note.correctedBy.reference}`}. The original source and evidence
           predate this correction.
         </div>
       )}

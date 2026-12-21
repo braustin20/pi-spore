@@ -114,6 +114,15 @@ export interface ModelCall {
   errorMessage?: string;
 }
 
+/**
+ * Receives the original user submission, including slash commands, never a delivery.
+ * For non-commands the returned function runs inside the prompt transaction.
+ */
+export type UserPromptHook = (
+  agent: Agent,
+  message: string,
+) => Promise<(() => string | undefined) | undefined>;
+
 export interface Agents {
   /**
    * Queues a message for the agent as a durable delivery (architecture 6): a prompt when it is idle, a follow-up when
@@ -267,6 +276,7 @@ export interface Agents {
    * together. It must be synchronous.
    */
   addPromptHook(hook: (agent: Agent) => string | undefined): void;
+  addUserPromptHook(hook: UserPromptHook): void;
 }
 
 export const AgentsKey = defineInterface<Agents>("agents", "agents");

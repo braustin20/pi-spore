@@ -10,6 +10,7 @@ import { artifactsModule } from "@pi-spore/mod-artifacts/server";
 import { attentionModule } from "@pi-spore/mod-attention/server";
 import { bridgeModule } from "@pi-spore/mod-bridge/server";
 import { kanbanModule } from "@pi-spore/mod-kanban/server";
+import { memoryModule } from "@pi-spore/mod-memory/server";
 import { pipelinesModule } from "@pi-spore/mod-pipelines/server";
 import { projectsModule } from "@pi-spore/mod-projects/server";
 import { runsModule } from "@pi-spore/mod-runs/server";
@@ -148,6 +149,7 @@ export async function harness(
       artifactsModule,
       pipelinesModule,
       runsModule,
+      memoryModule,
       bridgeModule,
       createHermesModule({
         timer: timers.timer,

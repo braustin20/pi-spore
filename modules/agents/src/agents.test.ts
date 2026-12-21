@@ -1803,6 +1803,7 @@ describe("chats", () => {
       ...tools,
     ]);
     expect(launch?.env.PI_SPORE_CHAT_KIND).toBe("side");
+    expect(launch?.argv[launch.argv.indexOf("--tools") + 1]).not.toContain("memory_");
     // Its bridge token is marked read-only, so bridge routes that run commands refuse it.
     expect(server.agentTokens.find(launch?.env.PI_SPORE_TOKEN)).toEqual({
       agentId: side.id,
@@ -1896,7 +1897,7 @@ describe("chats", () => {
       "--model",
       "plan-1",
       "--tools",
-      "read,grep,find,ls,request_human_input,artifacts_list,artifacts_read,project_status,kanban_list_cards,kanban_read_card,kanban_add_card,kanban_update_card,web_search,fetch_content,get_search_content,start_helper,ask_hermes,cancel_hermes_ask,propose_provider",
+      "read,grep,find,ls,request_human_input,artifacts_list,artifacts_read,project_status,memory_list,memory_read,memory_save,memory_correct,memory_forget,kanban_list_cards,kanban_read_card,kanban_add_card,kanban_update_card,web_search,fetch_content,get_search_content,start_helper,ask_hermes,cancel_hermes_ask,propose_provider",
       "--exclude-tools",
       "mcp__*",
     ]);

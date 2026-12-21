@@ -17,6 +17,7 @@ import { type Artifacts, ArtifactsKey, artifactsModule } from "@pi-spore/mod-art
 import { attentionModule } from "@pi-spore/mod-attention/server";
 import { createGithubPrModule } from "@pi-spore/mod-github-pr/server";
 import { type Cards, CardsKey, kanbanModule } from "@pi-spore/mod-kanban/server";
+import { memoryModule } from "@pi-spore/mod-memory/server";
 import { pipelinesModule } from "@pi-spore/mod-pipelines/server";
 import { type Projects, ProjectsKey, projectsModule } from "@pi-spore/mod-projects/server";
 import { type Runs, RunsKey, runsModule } from "@pi-spore/mod-runs/server";
@@ -176,6 +177,7 @@ export async function start(
           ]),
       pipelinesModule,
       runsModule,
+      memoryModule,
       bridgeModule,
       probe,
     ],

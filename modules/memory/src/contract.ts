@@ -19,12 +19,38 @@ export interface MemoryChange extends Omit<MemoryReceipt, "version"> {
   action: "create" | "correct" | "forget";
 }
 
+export interface MemoryDirection {
+  key: string;
+  source:
+    | { kind: "request"; chatId: string; requestId: string }
+    | { kind: "approval"; approvalId: string };
+}
+
+export interface MemoryLesson {
+  key: string;
+  source:
+    | { kind: "report"; runId: string; turnId: string }
+    | { kind: "planner"; chatId: string; citation: string; explanation: string };
+}
+
 export interface Memory {
   list(projectId: string): Promise<MemoryList>;
   read(target: MemoryTarget): Promise<MemoryNote>;
-  create(projectId: string, input: CreateMemoryRequest): Promise<MemoryReceipt>;
-  correct(target: MemoryTarget, input: CorrectMemoryRequest): Promise<MemoryReceipt>;
-  forget(target: MemoryTarget, input: ForgetMemoryRequest): Promise<MemoryReceipt>;
+  create(
+    projectId: string,
+    input: CreateMemoryRequest,
+    operation?: MemoryDirection | MemoryLesson,
+  ): Promise<MemoryReceipt>;
+  correct(
+    target: MemoryTarget,
+    input: CorrectMemoryRequest,
+    operation?: MemoryDirection,
+  ): Promise<MemoryReceipt>;
+  forget(
+    target: MemoryTarget,
+    input: ForgetMemoryRequest,
+    operation?: MemoryDirection,
+  ): Promise<MemoryReceipt>;
   onChange(listener: (change: MemoryChange) => void): void;
 }
 

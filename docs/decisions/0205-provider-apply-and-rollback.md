@@ -2,7 +2,7 @@
 
 - Status: Accepted; decision 3 changed by [0212](0212-provider-flow-adds-a-model-to-an-existing-provider.md) (a
   matching existing provider gains a model); superseded only for trusted model servers by
-  [0221](0221-trusted-model-servers.md)
+  [0222](0222-trusted-model-servers.md)
 - Date: 2026-11-29
 - Requirements: R4, R16.3, R19
 - Builds on: [ADR 0204](0204-provider-manifest.md) (decision 7, the two layers), [ADR 0100](0100-agent-cards-and-approvals.md),

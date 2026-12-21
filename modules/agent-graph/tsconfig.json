@@ -46,6 +46,9 @@
       "path": "../kanban"
     },
     {
+      "path": "../memory"
+    },
+    {
       "path": "../bridge"
     },
     {
