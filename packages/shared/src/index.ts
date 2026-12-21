@@ -220,6 +220,21 @@ export {
   MemorySummary,
 } from "./memory.js";
 export {
+  CATALOG_API,
+  CatalogReply,
+  catalogModels,
+  type ModelServerFailure,
+  ModelServerIds,
+  ModelServerList,
+  ModelServerSnapshot,
+  type ModelServerState,
+  ModelServerView,
+  modelServerBaseUrl,
+  modelServerView,
+  RefreshModelServerRequest,
+  TrustedModelServer,
+} from "./model-servers.js";
+export {
   AnswerStageRequest,
   AskStageRequest,
   BridgeCutRunRequest,

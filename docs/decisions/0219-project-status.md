@@ -2,7 +2,7 @@
 
 - Status: Accepted; amends [0174](0174-project-planner-chat.md) (planner allowlist) and
   [0218](0218-project-agent.md) (chat-only Project Agent view); amended by
-  [0222](0222-planner-knowledge.md) (initial orientation)
+  [0223](0223-planner-knowledge.md) (initial orientation)
 - Date: 2026-12-21
 - Requirements: R3.9, R3.10, R11
 

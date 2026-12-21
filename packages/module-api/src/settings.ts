@@ -65,12 +65,16 @@ export interface Settings {
    * `key` is a declared key, or a key inside a reserved section of that file; the owner of a reserved
    * section passes `check`. Unset deletes the key, so the next layer applies. The whole new file is checked like a
    * resolve, then `check` runs; a failure answers 422 `bad_settings` or `bad_project_config` naming the key and the
-   * file, and the file is left as it was.
+   * file, and the file is left as it was. `previous` is the parsed file before the change, not yet validated.
    */
   write(
     target: { file: "global" } | { file: "local"; projectPath: string },
     key: string,
     change: { value: unknown } | { unset: true },
-    check?: (data: Record<string, unknown>, path: string) => void | Promise<void>,
+    check?: (
+      data: Record<string, unknown>,
+      path: string,
+      previous: Readonly<Record<string, unknown>>,
+    ) => void | Promise<void>,
   ): Promise<void>;
 }

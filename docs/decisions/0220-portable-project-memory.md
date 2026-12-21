@@ -2,7 +2,7 @@
 
 - Status: Accepted; amends [0218](0218-project-agent.md) (chat-only view); amended by
   [0221](0221-project-agent-memory-writes.md) (access and provenance) and
-  [0222](0222-planner-knowledge.md) (automatic access)
+  [0223](0223-planner-knowledge.md) (automatic access)
 - Date: 2026-12-21
 - Requirements: R1.6, R2.8, R14.5, R16.1
 

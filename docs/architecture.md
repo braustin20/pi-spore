@@ -43,7 +43,8 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
   for the first start of a side chat with the worker's context), `--model`, `--thinking`, `--tools` and
   `--exclude-tools` for side chats (below), `--no-extensions` plus one `-e` per extension from the user's setup minus
   `agents.excludeExtensions` (ADR 0025), `-e <repo>/pi-extensions/router` (section 10; skipped when the user's setup
-  already loads it), and `-e <repo>/pi-extensions/spore-bridge` (the same way). After the user's skills comes
+  already loads it), `-e <repo>/pi-extensions/spore-bridge` and `-e <repo>/pi-extensions/catalog` (the same way).
+  Agents and model probes get `PI_SPORE_HOME`; probes get no bridge URL or token. After the user's skills comes
   `--skill <repo>/pi-skills/project-wiki` (`SPORE_SKILLS`, ADR 0193; skipped the same way). The cwd is the
   workspace directory. pi-spore's rules come from spore-bridge, not from a prompt file (ADR 0031).
 - Env given to each agent (the server's env minus `ORCA_*` and `HERDR_*`): `PI_SPORE_URL`, `PI_SPORE_TOKEN` (this
@@ -78,7 +79,8 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
   `model` (`provider/id`).
   - The model of a new chat (ADR 0120): `AgentsKey.activeWorker(workspaceId, { model? })`, `POST /api/agents`, and an
     orchestrator chat from `POST /api/agents/chats` take an optional `model`, stored in `agents_agents.model`. On the
-    first start, `--provider` and `--model` come from it, else from `agentOverrides.orchestrator`; `--thinking`
+    first start, `--provider` and `--model` come from it, else from `agentOverrides.orchestrator`. Trusted server
+    models use an exact RPC selection instead of CLI pattern matching (section 13). For other models `--thinking`
     comes from `agents_agents.thinking`, else the role default. A model or thinking level picked in a chat that has
     no session file yet is saved in these columns too, so a process that stops before the first message keeps the
     pick (ADR 0175). A resumed session keeps its own model. An existing chat keeps its model, so
@@ -128,7 +130,7 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     Each conversation has its own chat id and session. New chat starts empty, without a fork or a transcript
     import. An inactive chat stays readable until closed; Make active resumes that chat instead of seeding a new
     one. The usual busy, close and retention rules apply.
-  - **First-task orientation** ([ADR 0222](decisions/0222-planner-knowledge.md)). Only the planner, not helpers,
+  - **First-task orientation** ([ADR 0223](decisions/0223-planner-knowledge.md)). Only the planner, not helpers,
     watches Pi's user `message_start`. Before Pi records the message, spore-bridge checks the active branch for
     earlier conversation, compaction or a branch summary. A fresh task supplies the query from its first text
     block, before appended memory consent or review comments, clipped to 4,096 UTF-16 units (`queryTruncated`).
@@ -451,6 +453,7 @@ modules/<id>/   one npm package per module, @pi-spore/mod-<id>
 pi-extensions/
   spore-bridge/ workbench tools for agents (loaded with -e)
   router/       router virtual model; also installable into plain pi
+  catalog/      trusted model server registrations from the desktop snapshot
 pi-skills/
   project-wiki/ docs index and docs lint skill (loaded with --skill, ADR 0193)
 docs/           vision, architecture, decisions, open questions
@@ -2539,6 +2542,8 @@ Tests use the fake Hermes; they are not live proof (card Hermes 2.3).
 
 ### Provider manifest (ADR 0204)
 
+For a separate provider that the user trusts for all its models, see [Settings](#13-settings) (ADR 0222).
+
 A provider manifest hands a ready inference service from the server side (Unraid) to the desktop. It is a JSON file
 in the project artifacts, `providers/<id>.json`. Today the user relays it by hand: Homelab Maintainer checks the
 service and writes it with [the runbook's prompt](hermes/provider-manifest.md) (card Hermes 3.3).
@@ -2866,7 +2871,7 @@ API under `/api/kanban`:
   agent's workspace with a link to its chat. Home shows a `card-start` approval with the card, whether it is
   blocked, the reason, and a target picker.
 - A Model picker (ADR 0120) sits in the "new workspace" form (through `CreateForm`'s `children`), in the card
-  editor, and in the `card-start` approval. Its list comes from `GET /api/agents/models`, loaded once per picker.
+  editor, and in the `card-start` approval. It loads `GET /api/agents/models` on mount and checks again on open.
   It is the shared `ModelPicker` from `@pi-spore/ui`: a search box, a Suggested group (`spore/auto`, then tiered
   models low to high), and the other models folded under their provider. Its first item sends no model: in a start
   it is "Card's model (…)" when the card has one, else "Default (orchestrator setting)"; in the editor it clears the
@@ -2895,6 +2900,53 @@ API under `/api/kanban`:
   from modules.
 - The project file is checked on load and must not contain model keys. Model choices live in Pi settings, global
   settings, or local overrides.
+
+**Trusted model servers** ([ADR 0222](decisions/0222-trusted-model-servers.md)) are global only. The agents
+module owns a separate catalog, outside the resolver. The user API is under `/api/agents/model-servers`:
+
+- `GET` lists the generation and servers without fetching. `POST` adds a `TrustedModelServer`, refreshes it and
+  returns its view (201). A fresh probe checks `name` against Pi's registry, including built-ins, manual entries
+  and extension providers without visible models. A matching URL does not permit sharing a name. `DELETE /:name`
+  removes it and returns the list. There is no update in place.
+- `endpoint` is an HTTP(S) API root without user info, query or fragment. `secretRef` is absent, `none` or
+  `file:~/.pi-spore/providers/<key>.key`. The key slug need not match the server name.
+  `profile` requires `streamingText: true`, `tools: true`, `contextWindow`,
+  `maxOutput` smaller than that window, and `cost`: `free` or `input`, `output`, `cacheRead` and `cacheWrite` in
+  USD per million tokens. These apply to all current and future ids.
+- `POST /:name/refresh` with `{ force: false }` refreshes only if there is no success or it is at least 60 seconds
+  old. `{ force: true }` and `AgentsKey.refreshModelServer(name)` always request discovery. Concurrent reads share
+  work. A force during discovery queues a follow-up. There is no polling or peer route.
+- Only `GET <endpoint>/models`, no redirects, 10 seconds, 2 MiB, at most 1,024 ids. The OpenAI `object: "list"`
+  response supplies only `data[].id`, including any slashes. A duplicate id fails the whole refresh. A valid empty
+  list replaces this server's ids. A bad answer, key or connection sets a safe failure code instead.
+- `ModelServerSnapshot` in `packages/shared` checks `model-servers.json` on load. Writes are atomic. Adding,
+  removing or refreshing a trusted server advances `generation`. Version 1 stores
+  `servers: [{ config, lastSuccess?: { at, ids }, failure?: { at, reason } }]`.
+  `modelServerView` adds `stale` and `selectableIds`. After a failure only `lastSuccess.ids` shows the old ids;
+  `selectableIds` stays empty until success. A removed server's pending request cannot update a replacement.
+  The optional `removed` list remembers names, not ids or credentials, so a stale typed choice cannot pass as a
+  manual override. Adding that name again clears it. Seeing Pi list an unmanaged provider under that name also
+  clears it, without changing `generation`. Rows marked `spore-catalog` never count as a manual provider.
+- Both model list routes and `AgentsKey.availableModels` combine cached unmanaged Pi models with current
+  `selectableIds`, even when a running caller or a slow probe still lists an older generation. Chat, stage, role,
+  card and router settings writes check new selections. Losing a model does not rewrite any existing choice.
+- Chat, card and Settings pickers use `useModelChoices` in `packages/module-api`. On open it reads the server
+  list, asks for non-forced refreshes of stale servers and reads the current choices from `agents/models` or
+  `agents/:id/models` for a chat. Refresh and Retry force only the named server. After discovery the hook
+  rereads both lists. It ignores superseded responses. Settings shares one result across the Model servers,
+  Role models and Global settings panels. Loading the page alone does not trigger discovery.
+- At `session_start` the catalog extension checks ownership before registering providers. It uses the shared
+  profile, text only and thinking off. Its `refreshModels` reads the snapshot offline. Before a managed
+  `set_model`, the manager checks `get_commands` for the extension's own `spore-catalog` command. The command
+  refreshes only the selected provider, with network disabled. A name conflict identifies that server and does
+  not prevent another server from registering. Pi must handle the command and acknowledge the request and
+  current generation by widget. A busy chat must retry when idle. A missing command, changed Pi configuration
+  or failed sync requires relaunch. No model fallback runs. `agents_agents.model_endpoint` pins the selection
+  across stops and forks: reusing the alias at another endpoint cannot redirect the chat.
+- Pi's OpenAI chat completions adapter handles streaming and tools. Its per-request fetch checks that the server
+  is still trusted and sends only to `POST <endpoint>/chat/completions`, refusing redirects. Only this fetch
+  reads the inference key file and builds the Bearer header. Pi provider metadata uses a placeholder, not a
+  credential or shell command. The extension writes no Pi configuration or discovery cache.
 
 The resolver is `createSettings` in `packages/server-core`; modules reach it as `host.settings`.
 
@@ -2944,7 +2996,9 @@ The resolver is `createSettings` in `packages/server-core`; modules reach it as 
   unsets it. Unset removes the key and any table it leaves empty, so the next layer applies. `target` is
   `{ file: "global" }` (`settings.json`) or `{ file: "local", projectPath }` (`config.local.toml`). Nothing writes
   `config.toml`, and workspace overrides stay read-only. The key must be declared, or sit in a reserved section
-  whose owner passes `check`. The whole new file is checked like a resolve, then `check` runs. A failure answers
+  whose owner passes `check`. The whole new file is checked like a resolve, then `check(data, path, previous)`
+  runs. `previous` is the parsed file before the change. The model guard compares references in just the edited
+  key without requiring the old value to be valid, so a save can repair it. A failure answers
   422 `bad_settings` or `bad_project_config`, names the key, and leaves the file as it was. Writes go to
   `<file>.tmp`, then a rename, one at a time. TOML is rewritten with smol-toml, so comments in
   `config.local.toml` are lost.
@@ -2981,8 +3035,9 @@ The resolver is `createSettings` in `packages/server-core`; modules reach it as 
   bounds and the key's unit for a number (an empty field says "Enter a number" and sends nothing), a select of titles
   for a literal choice, a text field for a string (empty saves `null` when the schema allows `null`), and for a
   `format: "model"` string the model picker with "Custom…" to type a `provider/id`. A typed model that Pi does not list
-  gets a warning. A `format: "classifier"` string edits as text, because no route lists classifier models. The Settings page loads the list once from `GET /api/agents/models`; when that fails, it shows one
-  warning and the model fields take typed ids. Saving or resetting the two router lists waits for a working catalog.
+  gets a warning. A new id for a trusted server must be selectable even when typed. A `format: "classifier"`
+  string edits as text, because no route lists classifier models. When `GET /api/agents/models` fails, Settings
+  shows a warning and the model fields take typed ids. Saving or resetting the two router lists waits for a working catalog.
   For each rung and local target the page warns about unsupported thinking both on load and in the form. The form
   offers only levels Pi lists for the exact `provider/id`. It keeps an unsupported value visible but disabled, even
   after a model change, and blocks Save until the user chooses a supported level. For an unlisted model or missing
@@ -3011,7 +3066,13 @@ The resolver is `createSettings` in `packages/server-core`; modules reach it as 
   `server.allowedLogins` asks first ("Change remote access?"), because a wrong value can lock you out. The
   "Workspace settings" panel stays read-only. Other web modules add panels between "Global settings" and
   "Workspace settings" through `SettingsPageKey` (`modules/projects/src/web-contract.ts`), sorted by `order`. The
-  agents module adds "Role models" there: each role and subagent has a model picker, Reset model and Thinking.
+  agents module adds "Model servers" before "Role models". Add server requires a new provider name, a fixed
+  OpenAI-compatible base URL, limits, pricing and confirmation of streaming text chat and tools for every
+  current and future model. The optional key field takes only the desktop file name without `.key`. The browser
+  sends a file reference, never the key. Trust and refresh saves even if discovery fails. Refresh and Retry
+  force discovery for one server. The panel reads the list on open and after each change. Removing a server
+  requires confirmation and stops trusted access. None of these actions reassign chats, roles, defaults or routes.
+- In "Role models" each role and subagent has a model picker, Reset model and Thinking.
   Changes save at once with `PUT /api/agents/role-models/:name` and show the list it answers. They apply only to
   new sessions. Routed workers may use the router's thinking level instead. The hermes module adds
   "Hermes": the connector's status (section 11h).
@@ -3275,6 +3336,7 @@ open flags are not touched. The archive button shows on touch screens. Diffs are
 ```text
 ~/.pi-spore/
   settings.json          global settings and disabled modules (projects live in the store)
+  model-servers.json     trusted servers and desktop model discovery snapshot (0600, ADR 0222)
   router-stats.json      local cold prefill sums per model: written by the usage module, read by the router (ADR 0213)
   token                  API token (0600)
   data/pi-spore.sqlite   store (+ .lock)

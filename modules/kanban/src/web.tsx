@@ -4,7 +4,7 @@ import {
   AttentionWebKey,
 } from "@pi-spore/mod-attention/web";
 import { type CreateWorkspaceFormProps, WorkspaceViewKey } from "@pi-spore/mod-workspaces/web";
-import { type ApiClient, useApi, type WebModule } from "@pi-spore/module-api";
+import { type ApiClient, useApi, useModelChoices, type WebModule } from "@pi-spore/module-api";
 import {
   type BlockerRef,
   BoardEvent,
@@ -18,7 +18,6 @@ import {
   COLUMN_TITLES,
   type CreateWorkspaceResponse,
   MODEL_TIERS,
-  ModelChoices,
   type Project,
   ProjectList,
   parse,
@@ -420,26 +419,17 @@ function ModelSelect({
   value,
   onChange,
   defaultLabel,
+  defaultModel,
   disabled = false,
 }: {
   value: string;
   onChange: (value: string) => void;
   defaultLabel: string;
+  defaultModel?: string | undefined;
   disabled?: boolean;
 }) {
-  const api = useApi();
-  const [choices, setChoices] = useState<ModelChoices>({ models: [] });
-  const [error, setError] = useState<string | undefined>();
-
-  useEffect(() => {
-    if (disabled) return;
-    api
-      .get("agents/models")
-      .then((body) => setChoices(parse(ModelChoices, body, "models")))
-      .catch((caught: unknown) => setError(message(caught)));
-  }, [api, disabled]);
-
-  const listed = choices.models.find((model) => `${model.provider}/${model.id}` === value);
+  const { list: choices, error, picker } = useModelChoices({ enabled: !disabled });
+  const listed = choices?.models.find((model) => `${model.provider}/${model.id}` === value);
   const label = value === "" ? defaultLabel : listed ? (listed.name ?? value) : value;
   return (
     <>
@@ -447,11 +437,13 @@ function ModelSelect({
         <ModelPicker
           value={value}
           label={label}
-          models={choices.models}
+          models={choices?.models ?? []}
+          status={picker}
           tiers={MODEL_TIERS}
           onChange={onChange}
           defaultLabel={defaultLabel}
-          tierError={choices.tierError}
+          defaultModel={defaultModel}
+          tierError={choices?.tierError}
           disabled={disabled}
           aria-label="Model"
         />
@@ -462,8 +454,10 @@ function ModelSelect({
 }
 
 /** A start that sends no model uses the card's model, else the orchestrator setting. */
-const startDefaultLabel = (card: Card | undefined) =>
-  card?.model ? `Card's model (${card.model})` : "Default (orchestrator setting)";
+const startDefault = (card: Card | undefined) => ({
+  defaultModel: card?.model,
+  defaultLabel: card?.model ? `Card's model (${card.model})` : "Default (orchestrator setting)",
+});
 
 /** A start in an existing workspace reuses its chat, which keeps its model. */
 function KeptModel() {
@@ -813,7 +807,7 @@ function StartWork({
             placeholder="The project's current line"
           />
         </Field>
-        <ModelSelect value={model} onChange={setModel} defaultLabel={startDefaultLabel(card)} />
+        <ModelSelect value={model} onChange={setModel} {...startDefault(card)} />
         {error && <Notice tone="fail">{error}</Notice>}
         <div className="flex gap-1.5">
           <Button
@@ -856,7 +850,7 @@ function StartWork({
         submit={submit}
         onCreated={created}
       >
-        <ModelSelect value={model} onChange={setModel} defaultLabel={startDefaultLabel(card)} />
+        <ModelSelect value={model} onChange={setModel} {...startDefault(card)} />
       </CreateForm>
       {cancel}
     </div>
@@ -1464,7 +1458,7 @@ function CardStartView({ approval, busy, approve, decline }: ApprovalViewProps) 
       {existing ? (
         <KeptModel />
       ) : (
-        <ModelSelect value={model} onChange={setModel} defaultLabel={startDefaultLabel(card)} />
+        <ModelSelect value={model} onChange={setModel} {...startDefault(card)} />
       )}
       <Note note={note} onChange={setNote} />
       <div className="flex gap-2">

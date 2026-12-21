@@ -6,6 +6,7 @@ import type {
   AgentRole,
   ChatKind,
   ChildRun,
+  ModelServerView,
   StageRole,
   Workspace,
 } from "@pi-spore/shared";
@@ -148,11 +149,15 @@ export interface Agents {
   /** The model and thinking level a role gets from the user's pi-subagents settings. */
   roleDefaults(role: string): Promise<RoleDefaults>;
   /**
-   * The models Pi can run, as `get_available_models` lists them: only providers with working auth. Cached. Throws the
+   * Cached unmanaged models from Pi plus the desktop's current selectable server models. Throws the
    * 502 `models_unavailable` ApiError when Pi's list cannot be read. An agent that blocks on this call (a bridge
    * request) passes its id as `callerAgentId`; its own process answers when it runs, so no second process starts.
    */
   availableModels(callerAgentId?: string): Promise<AgentModel[]>;
+  /** Rejects a new choice of an unavailable managed model. Manual overrides need not be listed. */
+  checkModelSelection(ref: string): void;
+  /** Forces discovery for an already trusted name. A failed discovery returns display-only history. */
+  refreshModelServer(name: string): Promise<ModelServerView>;
   /**
    * The distinct physical models (`provider/id`) Pi recorded on the agent's assistant messages, in the order they
    * first appear. Empty when the agent has no session yet.

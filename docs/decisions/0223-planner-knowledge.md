@@ -1,4 +1,4 @@
-# 0222. Project the first task's knowledge into planner requests
+# 0223. Project the first task's knowledge into planner requests
 
 - Status: Accepted; amends [0174](0174-project-planner-chat.md) (tools), [0219](0219-project-status.md)
   (initial orientation) and [0220](0220-portable-project-memory.md) (automatic access)

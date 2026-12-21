@@ -163,6 +163,15 @@ export const AgentModel = Type.Object({
   id: Type.String(),
   name: Type.Optional(Type.String()),
   contextWindow: Type.Optional(Type.Number()),
+  maxTokens: Type.Optional(Type.Number()),
+  cost: Type.Optional(
+    Type.Object({
+      input: Type.Number(),
+      output: Type.Number(),
+      cacheRead: Type.Number(),
+      cacheWrite: Type.Number(),
+    }),
+  ),
   reasoning: Type.Optional(Type.Boolean()),
   thinkingLevels: Type.Optional(Type.Array(ThinkingLevel)),
   /** What the model takes, such as `["text", "image"]`. Pi sends a placeholder for an image to a text-only model. */

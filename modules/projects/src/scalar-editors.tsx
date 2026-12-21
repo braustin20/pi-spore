@@ -1,8 +1,9 @@
+import { useSettingsModels } from "@pi-spore/module-api";
 import { MODEL_TIERS } from "@pi-spore/shared";
 import { Button, Input, ModelPicker, Notice, Select } from "@pi-spore/ui";
 import { useState } from "react";
 import { NumberDraft } from "./draft.js";
-import { listedModel, useModels } from "./models.js";
+import { listedModel } from "./models.js";
 import { choicesOf, isFraction, unitOf } from "./schema.js";
 import type { EditorProps } from "./setting-editors.js";
 
@@ -94,10 +95,10 @@ export function StringEditor({
 export const NullableStringEditor = (props: EditorProps) => <StringEditor {...props} nullable />;
 
 export function ModelEditor({ value, onChange, label }: EditorProps) {
-  const choices = useModels();
+  const { list: choices, picker, unavailable } = useSettingsModels();
   const text = typeof value === "string" ? value : "";
   const listed = listedModel(choices, text);
-  const [custom, setCustom] = useState(!listed && text !== "");
+  const [custom, setCustom] = useState(!listed && text !== "" && !unavailable(text));
   return (
     <div className={`flex flex-col gap-2 ${wide}`}>
       <div className="flex flex-wrap items-start gap-2">
@@ -120,6 +121,7 @@ export function ModelEditor({ value, onChange, label }: EditorProps) {
                   ? "Pick a model"
                   : `${text} (not available)`
             }
+            status={picker}
             models={choices.models}
             tiers={MODEL_TIERS}
             onChange={onChange}
@@ -135,7 +137,11 @@ export function ModelEditor({ value, onChange, label }: EditorProps) {
         )}
       </div>
       {custom && choices && !listed && (
-        <Notice tone="warn">Pi does not list this model, so Pi cannot run it.</Notice>
+        <Notice tone="warn">
+          {unavailable(text.trim())
+            ? "This server does not offer that model. Refresh models or choose another model."
+            : "Pi does not list this model, so Pi cannot run it."}
+        </Notice>
       )}
     </div>
   );

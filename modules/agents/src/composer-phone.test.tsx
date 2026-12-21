@@ -86,7 +86,11 @@ async function render({
   let emit: (event: unknown) => void;
   const api = {
     get: async (path: string) =>
-      path === `agents/${agent.id}/models` ? models() : { agents: [agent] },
+      path === "agents/model-servers"
+        ? { generation: 0, servers: [] }
+        : path === `agents/${agent.id}/models`
+          ? models()
+          : { agents: [agent] },
     send,
     subscribe: (topic: string, onEvent: (event: unknown) => void) => {
       if (topic === `agent:${agent.id}`) {

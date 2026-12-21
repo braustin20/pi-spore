@@ -1,6 +1,16 @@
 // @vitest-environment happy-dom
-import { type ApiClient, ApiContext, ApiRequestError } from "@pi-spore/module-api";
-import type { RoleModelsResponse } from "@pi-spore/shared";
+import {
+  type ApiClient,
+  ApiContext,
+  ApiRequestError,
+  SettingsModelsContext,
+  useModelChoices,
+} from "@pi-spore/module-api";
+import {
+  modelServerView,
+  type RoleModelsResponse,
+  type TrustedModelServer,
+} from "@pi-spore/shared";
 import { TooltipProvider } from "@pi-spore/ui";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
@@ -32,13 +42,28 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-async function render(send: (method: string, path: string, body: unknown) => Promise<unknown>) {
+function Settings() {
+  const models = useModelChoices({ settings: true });
+  return (
+    <SettingsModelsContext value={models}>
+      <RoleModelsSection />
+    </SettingsModelsContext>
+  );
+}
+
+async function render(
+  send: (method: string, path: string, body: unknown) => Promise<unknown>,
+  get?: ApiClient["get"],
+) {
   const api = {
-    get: async (path: string) => {
-      if (path === "agents/role-models") return LIST;
-      if (path === "agents/models") return MODELS;
-      throw new Error(`unexpected GET ${path}`);
-    },
+    get:
+      get ??
+      (async (path: string) => {
+        if (path === "agents/model-servers") return { generation: 0, servers: [] };
+        if (path === "agents/role-models") return LIST;
+        if (path === "agents/models") return MODELS;
+        throw new Error(`unexpected GET ${path}`);
+      }),
     send: vi.fn(send),
   } as unknown as ApiClient;
   container = document.body.appendChild(document.createElement("div"));
@@ -47,7 +72,7 @@ async function render(send: (method: string, path: string, body: unknown) => Pro
     createRoot(root).render(
       <ApiContext value={api}>
         <TooltipProvider>
-          <RoleModelsSection />
+          <Settings />
         </TooltipProvider>
       </ApiContext>,
     );
@@ -80,6 +105,10 @@ const searchBox = () =>
 /** Opens the picker, searches for `query`, and presses Enter on the first match. */
 async function choose(button: HTMLButtonElement, query: string) {
   await act(async () => button.click());
+  await searchAndEnter(query);
+}
+
+async function searchAndEnter(query: string) {
   const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
   await act(async () => {
     setValue?.call(searchBox(), query);
@@ -98,7 +127,119 @@ const withModel = (name: string, model: string | undefined): RoleModelsResponse 
   }),
 });
 
+const config: TrustedModelServer = {
+  name: "lab",
+  endpoint: "https://lab.example/v1",
+  profile: { streamingText: true, tools: true, contextWindow: 8192, maxOutput: 1024, cost: "free" },
+};
+const initial = { config, lastSuccess: { at: 1000, ids: ["alpha"] } };
+const saved = withModel("scout", "lab/alpha");
+
+function catalog() {
+  let server = modelServerView(initial, 1000);
+  let generation = 1;
+  const update = (next: typeof server) => {
+    generation++;
+    server = next;
+    return server;
+  };
+  const get = async (path: string) => {
+    if (path === "agents/role-models") return saved;
+    if (path === "agents/model-servers") return { generation, servers: [server] };
+    if (path !== "agents/models") throw new Error(path);
+    return {
+      models: [
+        ...MODELS.models,
+        ...server.selectableIds.map((id) => ({ provider: "lab", id, thinkingLevels: ["off"] })),
+      ],
+    };
+  };
+  return { get, update };
+}
+
 describe("the Role models section", () => {
+  it("refreshes stale choices on open, ignores a late initial list and saves only the explicit pick", async () => {
+    const { get, update } = catalog();
+    const late = Promise.withResolvers<unknown>();
+    const mounted = await get("agents/models");
+    let first = true;
+    const { root, send } = await render(
+      async (method) =>
+        method === "POST"
+          ? update(
+              modelServerView({ config, lastSuccess: { at: 62000, ids: ["family/beta"] } }, 62000),
+            )
+          : withModel("scout", "lab/family/beta"),
+      async (path) => {
+        if (first && path === "agents/models") {
+          first = false;
+          return late.promise;
+        }
+        return get(path);
+      },
+    );
+    expect(send).not.toHaveBeenCalled();
+    update(modelServerView(initial, 61000));
+    const trigger = picker(root, "scout");
+    await act(async () => trigger.click());
+    await act(async () => late.resolve(mounted));
+    expect(send.mock.calls).toEqual([
+      ["POST", "agents/model-servers/lab/refresh", { force: false }],
+    ]);
+    expect(trigger.textContent).toBe("lab/alpha");
+    expect(document.body.textContent).toContain("lab/alpha is no longer listed");
+    await searchAndEnter("lab/family/beta");
+    expect(send).toHaveBeenLastCalledWith("PUT", "agents/role-models/scout", {
+      model: "lab/family/beta",
+    });
+    expect(thinking(root, "scout").options).toHaveLength(2);
+  });
+
+  it("forces discovery, blocks failed history by keyboard, and clears it on a successful empty retry", async () => {
+    const { get, update } = catalog();
+    const responses = [
+      modelServerView({ ...initial, failure: { at: 2000, reason: "timeout" } }, 2000),
+      modelServerView({ config, lastSuccess: { at: 3000, ids: [] } }, 3000),
+    ];
+    const { root, send } = await render(async (method) => {
+      if (method === "POST") {
+        const next = responses.shift();
+        if (!next) throw new Error("Unexpected refresh");
+        return update(next);
+      }
+      return withModel("scout", "openai/gpt-x");
+    }, get);
+    const click = (label: string) =>
+      act(async () => {
+        const button = [...document.querySelectorAll("button")].find(
+          (b) => b.textContent === label,
+        );
+        if (!button) throw new Error(label);
+        button.click();
+      });
+    await act(async () => picker(root, "scout").click());
+    expect(send).not.toHaveBeenCalled();
+    await click("Refresh");
+    await searchAndEnter("alpha");
+    expect(document.body.textContent).toContain("timed out");
+    expect(document.querySelector("button[aria-current=true]:disabled")?.textContent).toContain(
+      "Last known",
+    );
+    expect(picker(root, "scout").textContent).toBe("lab/alpha");
+    await searchAndEnter("gpt-x");
+    await choose(picker(root, "scout"), "alpha");
+    await click("Retry");
+    expect(document.body.textContent).toContain("0 models · Updated");
+    expect(document.body.textContent).not.toContain("Last known");
+    expect(document.body.textContent).toContain("No models match");
+    const force = ["POST", "agents/model-servers/lab/refresh", { force: true }];
+    expect(send.mock.calls).toEqual([
+      force,
+      ["PUT", "agents/role-models/scout", { model: "openai/gpt-x" }],
+      force,
+    ]);
+  });
+
   it("lists roles and subagents in their groups, with descriptions and default labels", async () => {
     const { root } = await render(async () => LIST);
     const group = (title: string) =>

@@ -1,6 +1,6 @@
 # 0204. A versioned, secret-free provider manifest hands a ready inference service to the desktop
 
-- Status: Accepted
+- Status: Accepted; superseded only for trusted model servers by [0222](0222-trusted-model-servers.md)
 - Date: 2026-11-28
 - Requirements: R4, R16.3, R19
 - Builds on: [ADR 0202](0202-hermes-remote-teammate.md) (decision 3.3, "the provider setup handoff, a separate

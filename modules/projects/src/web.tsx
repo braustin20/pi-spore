@@ -1,6 +1,10 @@
-import { useApi, type WebModule } from "@pi-spore/module-api";
 import {
-  ModelChoices,
+  SettingsModelsContext,
+  useApi,
+  useModelChoices,
+  type WebModule,
+} from "@pi-spore/module-api";
+import {
   Project,
   ProjectList,
   parse,
@@ -29,7 +33,6 @@ import {
 import { ChevronRight, FolderGit2, Settings } from "lucide-react";
 import { type SubmitEvent, useCallback, useEffect, useRef, useState } from "react";
 import Type from "typebox";
-import { ModelsContext } from "./models.js";
 import { errorText, SettingsTable, useSaveSetting } from "./setting-row.js";
 import { SettingsPageKey, type SettingsSection } from "./web-contract.js";
 
@@ -379,14 +382,8 @@ function SettingsPage() {
     ),
   );
   const settings = useSaveSetting("projects/settings", load);
-  const [models, setModels] = useState<ModelChoices | undefined>();
-  const [modelsError, setModelsError] = useState<string | undefined>();
-  useEffect(() => {
-    api
-      .get("agents/models")
-      .then((body) => setModels(parse(ModelChoices, body, "models")))
-      .catch((caught: unknown) => setModelsError(errorText(caught)));
-  }, [api]);
+  const models = useModelChoices({ settings: true });
+  const modelsError = models.error;
 
   return (
     <Page>
@@ -400,38 +397,39 @@ function SettingsPage() {
         <ChevronRight aria-hidden="true" className="ml-auto size-4 text-muted" />
       </a>
       {settings.dialog}
-      <Panel>
-        <PanelHeader title="Global settings" />
-        <div className="flex flex-col gap-3">
-          {error && <Notice tone="fail">{error}</Notice>}
-          {modelsError && (
-            <Notice tone="warn">
-              Could not load the model list: {modelsError}. Reload Settings before saving or
-              resetting model ladders and local targets.
-            </Notice>
-          )}
-          {!view && !error && <p className="text-muted">Loading...</p>}
-          {view && (
-            <ModelsContext value={models}>
+      <SettingsModelsContext value={models}>
+        <Panel>
+          <PanelHeader title="Global settings" />
+          <div className="flex flex-col gap-3">
+            {error && <Notice tone="fail">{error}</Notice>}
+            {modelsError && (
+              <Notice tone="warn">
+                Could not load the model list: {modelsError}. Reload Settings before saving or
+                resetting model ladders and local targets.
+              </Notice>
+            )}
+            {!view && !error && <p className="text-muted">Loading...</p>}
+            {view && (
               <SettingsTable
                 entries={view.settings}
                 save={settings.save}
                 stale={error !== undefined}
               />
-            </ModelsContext>
-          )}
-          <p className="m-0 text-sm text-muted">
-            Edit and Reset save to <code>~/.pi-spore/settings.json</code>. Reset removes the key, so
-            the default applies. A project can also set some keys on its own page; a later source
-            wins. The <code>agents.*</code> and <code>server.*</code> keys apply after a restart.
-          </p>
-        </div>
-      </Panel>
-      {[...sections]
-        .sort((a, b) => a.order - b.order)
-        .map(({ id, component: Section }) => (
-          <Section key={id} />
-        ))}
+            )}
+            <p className="m-0 text-sm text-muted">
+              Edit and Reset save to <code>~/.pi-spore/settings.json</code>. Reset removes the key,
+              so the default applies. A project can also set some keys on its own page; a later
+              source wins. The <code>agents.*</code> and <code>server.*</code> keys apply after a
+              restart.
+            </p>
+          </div>
+        </Panel>
+        {[...sections]
+          .sort((a, b) => a.order - b.order)
+          .map(({ id, component: Section }) => (
+            <Section key={id} />
+          ))}
+      </SettingsModelsContext>
       <WorkspaceSettingsPanel />
     </Page>
   );

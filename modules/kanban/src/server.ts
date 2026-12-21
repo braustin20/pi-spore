@@ -395,6 +395,7 @@ export const kanbanModule: ServerModule = {
     /** `by`: the agent that made the card; undefined for the user. */
     const createCard = async (request: CreateCardRequest, by?: CardAuthor): Promise<Card> => {
       const blockers = await checkRefs(request.projectId, request.blockedBy);
+      if (request.model) agents.checkModelSelection(request.model);
       const column = request.column ?? "backlog";
       const id = host.newId();
       const now = host.now();
@@ -433,6 +434,7 @@ export const kanbanModule: ServerModule = {
     ): Promise<Card> => {
       const row = load(id);
       const blockers = await checkRefs(request.projectId, request.blockedBy, row.id);
+      if (request.model && request.model !== row.model) agents.checkModelSelection(request.model);
       const next: CardRow = {
         ...row,
         ...(request.title === undefined ? {} : { title: request.title.trim() }),
@@ -560,6 +562,7 @@ export const kanbanModule: ServerModule = {
       let run: Run | undefined;
       let workspace: Workspace;
       const model = options.model ?? row.model ?? undefined;
+      if (model && !existing) agents.checkModelSelection(model);
       if (target.kind === "run") {
         run = await runs.create(
           {
