@@ -81,6 +81,7 @@
 //   session it cannot measure. Each request appends a line to `<file>.requests` too, and still counts.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, watch, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { FAKE_PNG } from "./png.mjs";
 
 const argv = process.argv.slice(2);
@@ -179,6 +180,23 @@ let model = {
   input: ["text", "image"],
 };
 let thinkingLevel = arg("--thinking") ?? "medium";
+const catalogPath = join(process.env.PI_SPORE_HOME ?? ".", "model-servers.json");
+const catalog = () =>
+  existsSync(catalogPath)
+    ? JSON.parse(readFileSync(catalogPath, "utf8"))
+    : { generation: 0, servers: [] };
+const managed = (data) =>
+  data.servers.flatMap(({ config, failure, lastSuccess }) =>
+    (failure ? [] : (lastSuccess?.ids ?? [])).map((id) => ({
+      provider: config.name,
+      id,
+      name: id,
+      api: "spore-catalog",
+      reasoning: false,
+      input: ["text"],
+    })),
+  );
+let registered = managed(catalog());
 /** The `usage` field of an assistant message, as Pi writes it. */
 const usage = () => ({
   usage: {
@@ -745,6 +763,16 @@ const handle = async (command) => {
         process.stderr.write("boom: the fake agent crashed\n");
         process.exit(3);
       }
+      if (command.message.startsWith("/spore-catalog ")) {
+        const [, request, name] = command.message.split(" ");
+        const data = catalog();
+        if (!name) registered = managed(data);
+        const status = name === "hidden" ? "conflict" : "ok";
+        writeWidget("spore-catalog", [
+          JSON.stringify({ request, generation: data.generation, status }),
+        ]);
+        return respond(id, type, { disposition: "handled" });
+      }
       if (command.message.startsWith("/subagents-inspect-rpc ")) {
         inspect(command.message);
         return respond(id, type, { disposition: "handled" });
@@ -805,7 +833,15 @@ const handle = async (command) => {
       abortRun?.();
       return setTimeout(() => respond(id, type), 5);
     case "set_model":
-      model = { ...model, provider: command.provider, id: command.modelId, name: command.modelId };
+      model = registered.find(
+        (m) => m.provider === command.provider && m.id === command.modelId,
+      ) ?? {
+        ...model,
+        api: undefined,
+        provider: command.provider,
+        id: command.modelId,
+        name: command.modelId,
+      };
       appendEntry({ type: "model_change", provider: command.provider, modelId: command.modelId });
       return respond(id, type, model);
     case "set_thinking_level":
@@ -814,16 +850,27 @@ const handle = async (command) => {
       write({ type: "thinking_level_changed", level: command.level });
       return respond(id, type);
     case "get_available_models":
+      if (process.env.FAKE_PI_MODELS_GATE && existsSync(process.env.FAKE_PI_MODELS_GATE)) {
+        writeFileSync(`${process.env.FAKE_PI_MODELS_GATE}.started`, "");
+        await waitUntilGone(process.env.FAKE_PI_MODELS_GATE);
+      }
       if (process.env.FAKE_PI_MODELS === "broken") return respond(id, type, { models: "none" });
       if (process.env.FAKE_PI_MODELS) {
         const models = process.env.FAKE_PI_MODELS.split(",").map((ref) => {
           const slash = ref.indexOf("/");
-          return { ...model, provider: ref.slice(0, slash), id: ref.slice(slash + 1), name: ref };
+          return {
+            ...model,
+            api: undefined,
+            provider: ref.slice(0, slash),
+            id: ref.slice(slash + 1),
+            name: ref,
+          };
         });
-        return respond(id, type, { models });
+        return respond(id, type, { models: [...models, ...registered] });
       }
       return respond(id, type, {
         models: [
+          ...registered,
           { ...model, thinkingLevelMap: { minimal: null, xhigh: "extra" } },
           {
             provider: "fake",
@@ -859,7 +906,22 @@ const handle = async (command) => {
     }
     case "get_commands":
       return respond(id, type, {
-        commands: [{ name: "review", description: "Review the diff", source: "prompt" }],
+        commands: [
+          { name: "review", description: "Review the diff", source: "prompt" },
+          ...(process.env.FAKE_PI_NO_CATALOG
+            ? []
+            : [
+                {
+                  name: "spore-catalog",
+                  source: "extension",
+                  sourceInfo: {
+                    path: fileURLToPath(
+                      new URL("../../../pi-extensions/catalog/src/index.ts", import.meta.url),
+                    ),
+                  },
+                },
+              ]),
+        ],
       });
     case "compact":
       return respond(id, type, { summary: "compacted" });

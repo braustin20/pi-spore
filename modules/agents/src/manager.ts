@@ -10,6 +10,7 @@ import {
   type AgentRole,
   type AgentStatus,
   applyPiEvent,
+  CATALOG_API,
   type ChatKind,
   type ChatState,
   type ChildRun,
@@ -24,6 +25,7 @@ import {
   type Workspace,
 } from "@pi-spore/shared";
 import Type, { type Static } from "typebox";
+import { Check, Clean } from "typebox/value";
 import {
   type InspectResult,
   parseChildRuns,
@@ -49,8 +51,15 @@ import {
   WORKSPACE_CHAT_TOOLS,
   withModel,
 } from "./launch.js";
+import type { ModelCatalog } from "./model-catalog.js";
 import { type PiCommand, PiProcess } from "./rpc.js";
 import { readTranscript, type Transcript } from "./transcript.js";
+
+interface ModelPick {
+  provider: string;
+  id: string;
+  endpoint: string | null;
+}
 
 export interface AgentRecord {
   id: string;
@@ -70,11 +79,14 @@ export interface AgentRecord {
   closed: boolean;
   /** The model a new session starts on, `provider/id`, or null for the role's default. */
   model: string | null;
+  modelEndpoint: string | null;
   /** The thinking level a new session starts on, or null for the role's default. */
   thinking: string | null;
 }
 
 export interface ManagerOptions {
+  catalog: ModelCatalog;
+  saveEndpoint(agentId: string, endpoint: string | null): void;
   pi: PiCommand;
   events: EventHub;
   log: Logger;
@@ -280,6 +292,7 @@ const PiModelList = Type.Object({
   models: Type.Array(
     Type.Object({
       ...AgentModel.properties,
+      api: Type.Optional(Type.String()),
       thinkingLevelMap: Type.Optional(
         Type.Record(Type.String(), Type.Union([Type.String(), Type.Null()])),
       ),
@@ -288,19 +301,9 @@ const PiModelList = Type.Object({
 });
 
 const asModel = (value: unknown): AgentModel | undefined => {
-  if (typeof value !== "object" || value === null) return undefined;
-  const raw = value as Record<string, unknown>;
-  if (typeof raw.provider !== "string" || typeof raw.id !== "string") return undefined;
-  return {
-    provider: raw.provider,
-    id: raw.id,
-    ...(typeof raw.name === "string" ? { name: raw.name } : {}),
-    ...(typeof raw.contextWindow === "number" ? { contextWindow: raw.contextWindow } : {}),
-    ...(typeof raw.reasoning === "boolean" ? { reasoning: raw.reasoning } : {}),
-    ...(Array.isArray(raw.input)
-      ? { input: raw.input.filter((kind): kind is string => typeof kind === "string") }
-      : {}),
-  };
+  if (!Check(AgentModel, value)) return undefined;
+  Clean(AgentModel, value);
+  return value;
 };
 
 const asContextUsage = (value: unknown): ContextUsage | undefined => {
@@ -673,6 +676,39 @@ export class AgentManager {
     };
   }
 
+  private async applyModel(
+    live: Live,
+    process: PiProcess,
+    { provider, id: modelId, endpoint }: ModelPick,
+  ) {
+    const ref = `${provider}/${modelId}`;
+    const { catalog } = this.options;
+    const server = catalog.selection(ref);
+    if ((server?.endpoint ?? null) !== endpoint)
+      throw new ApiError(409, "server_replaced", "Model server changed. Start a new chat.");
+    if (server) {
+      const idle = () => !live.chat.busy && !live.unstarted.size && live.status !== "busy";
+      if (!idle()) throw new ApiError(409, "agent_busy", "Retry when Pi is idle");
+      const generation = await process.syncCatalog(this.options.startTimeoutMs);
+      if (!idle() || generation !== catalog.list().generation || catalog.selection(ref) !== server)
+        throw new ApiError(
+          409,
+          "catalog_changed",
+          "Models changed. Refresh and retry when Pi is idle.",
+        );
+    }
+    const result = await process.request("set_model", { provider, modelId });
+    const managed = Check(Type.Object({ api: Type.Literal(CATALOG_API) }), result);
+    const model = asModel(result);
+    if (!model || model.provider !== provider || model.id !== modelId || managed !== !!server)
+      throw new ApiError(502, "model_unconfirmed", `Pi did not confirm ${ref}`);
+    if (live.record.modelEndpoint !== endpoint) {
+      live.record.modelEndpoint = endpoint;
+      this.options.saveEndpoint(live.record.id, endpoint);
+    }
+    return model;
+  }
+
   async setModel(id: string, provider: string, modelId: string): Promise<AgentModel | undefined> {
     const live = this.get(id);
     // The pipeline judges a stage by the model it ran on, so the model is fixed at creation.
@@ -683,13 +719,11 @@ export class AgentManager {
         "A pipeline stage keeps the model it started with",
       );
     }
-    const model = asModel(
-      await (await this.ensureRunning(live)).request("set_model", { provider, modelId }),
-    );
-    if (!model || model.provider !== provider || model.id !== modelId) {
-      throw new ApiError(502, "model_unconfirmed", `Pi did not confirm ${provider}/${modelId}`);
-    }
-    live.model = model;
+    const endpoint = this.options.catalog.selection(`${provider}/${modelId}`)?.endpoint ?? null;
+    const pick = { provider, id: modelId, endpoint };
+    const replacing = !live.process?.alive && !live.starting && !!live.record.modelEndpoint;
+    const process = await this.ensureRunning(live, replacing ? pick : undefined);
+    if (!replacing) live.model = await this.applyModel(live, process, pick);
     // With no session file yet, the next launch starts a new session on the role default, so keep the pick on the
     // row. A resumed session carries its own model.
     if (!(await hasSessionFile(live.record.sessionFile))) {
@@ -721,15 +755,18 @@ export class AgentManager {
   }
 
   async models(id: string): Promise<{ models: AgentModel[]; thinkingLevels: string[] }> {
-    const process = await this.ensureRunning(this.get(id));
+    const live = this.get(id);
+    if (live.record.modelEndpoint && !live.process?.alive) {
+      // A stopped chat can choose a replacement even if its last model can no longer start.
+      return { models: await this.availableModels(), thinkingLevels: ["off"] };
+    }
+    const process = await this.ensureRunning(live);
     const [models, levels] = await Promise.all([
-      process.request<{ models?: unknown[] }>("get_available_models"),
+      this.readModels(process),
       process.request<{ levels?: unknown[] }>("get_available_thinking_levels"),
     ]);
     return {
-      models: (models?.models ?? [])
-        .map(asModel)
-        .filter((model): model is AgentModel => model !== undefined),
+      models: this.options.catalog.project(models),
       thinkingLevels: (levels?.levels ?? []).filter(
         (level): level is string => typeof level === "string",
       ),
@@ -741,7 +778,7 @@ export class AgentManager {
     const result = await process.request<{ commands?: unknown[] }>("get_commands");
     return (result?.commands ?? []).flatMap((raw) => {
       const command = raw as { name?: unknown; description?: unknown; source?: unknown };
-      if (typeof command.name !== "string") return [];
+      if (typeof command.name !== "string" || command.name === CATALOG_API) return [];
       return [
         {
           name: command.name,
@@ -787,28 +824,32 @@ export class AgentManager {
    * this call (a bridge request) passes its id as `callerAgentId`. If its process runs, that process answers: a probe
    * would wait for a slot that the caller itself holds, and a lent slot would break `maxLive`.
    */
-  availableModels(callerAgentId?: string): Promise<AgentModel[]> {
+  async availableModels(callerAgentId?: string): Promise<AgentModel[]> {
+    const { catalog } = this.options;
     const cached = this.modelCache;
     if (cached && this.options.now() - cached.at < this.options.modelsCacheMs)
-      return Promise.resolve(cached.models);
+      return catalog.project(cached.models);
     const caller =
       callerAgentId === undefined ? undefined : this.agents.get(callerAgentId)?.process;
-    if (caller?.alive) return this.readModels(caller);
+    if (caller?.alive) return catalog.project(await this.readModels(caller));
     this.modelsInFlight ??= this.probeModels().finally(() => {
       this.modelsInFlight = undefined;
     });
-    return this.modelsInFlight;
+    return catalog.project(await this.modelsInFlight);
   }
 
   /** Asks a Pi process for its model list and caches the answer. */
   private async readModels(process: PiProcess): Promise<AgentModel[]> {
     try {
       const data = await process.request("get_available_models", {}, this.options.startTimeoutMs);
-      const { models } = parse(PiModelList, data, "Pi model list");
-      for (const model of models) {
-        if (model.reasoning !== undefined)
-          model.thinkingLevels = getSupportedThinkingLevels(model as Model<Api>);
-      }
+      const models = parse(PiModelList, data, "Pi model list")
+        .models.filter((model) => model.api !== CATALOG_API)
+        .map((row) => {
+          if (row.reasoning !== undefined)
+            row.thinkingLevels = getSupportedThinkingLevels(row as Model<Api>);
+          Clean(AgentModel, row);
+          return row;
+        });
       this.modelCache = { at: this.options.now(), models };
       return models;
     } catch (error) {
@@ -821,7 +862,7 @@ export class AgentManager {
     }
   }
 
-  private async probeModels(): Promise<AgentModel[]> {
+  async probeModels(candidate?: string): Promise<AgentModel[]> {
     await this.acquireSlot();
     this.probes++;
     try {
@@ -839,6 +880,7 @@ export class AgentManager {
         onExit: () => {},
       });
       try {
+        if (candidate) await process.syncCatalog(this.options.startTimeoutMs, candidate);
         return await this.readModels(process);
       } finally {
         await process.stop(1_000);
@@ -1010,18 +1052,17 @@ export class AgentManager {
     live.loaded = true;
   }
 
-  private ensureRunning(live: Live): Promise<PiProcess> {
+  private ensureRunning(live: Live, replacement?: ModelPick): Promise<PiProcess> {
+    if (live.starting) return live.starting;
     if (live.process?.alive) return Promise.resolve(live.process);
     try {
       this.assertCanRun(live);
     } catch (error) {
       return Promise.reject(error);
     }
-    if (!live.starting) {
-      live.starting = this.start(live).finally(() => {
-        delete live.starting;
-      });
-    }
+    live.starting = this.start(live, replacement).finally(() => {
+      delete live.starting;
+    });
     return live.starting;
   }
 
@@ -1066,7 +1107,7 @@ export class AgentManager {
     this.waiting.shift()?.();
   }
 
-  private async start(live: Live): Promise<PiProcess> {
+  private async start(live: Live, replacement?: ModelPick): Promise<PiProcess> {
     await this.acquireSlot(live);
     const { record } = live;
     const workspace = this.options.workspace(record.workspaceId);
@@ -1088,12 +1129,28 @@ export class AgentManager {
     this.setStatus(live, "starting");
 
     let sessionArgs: string[];
+    let pick = replacement;
     let context: LaunchContext;
     try {
       // Inside the try: the launch hooks it reads can throw, and the slot must be freed then.
       await this.loadHistory(live);
       context = this.options.launchContext(this.view(record.id), workspace);
-      sessionArgs = await this.sessionArgs(live, workspace, context);
+      const session = await this.sessionFileArgs(live, workspace, context);
+      const choice = session.model;
+      if (choice && !pick) {
+        const selected = this.options.catalog.selection(`${choice.provider}/${choice.id}`);
+        if (selected) pick = { ...choice, endpoint: selected.endpoint };
+      }
+      if (
+        record.modelEndpoint &&
+        (!pick || (pick.provider === choice?.provider && record.modelEndpoint !== pick.endpoint))
+      )
+        throw new ApiError(409, "server_replaced", "Model server changed. Start a new chat.");
+      sessionArgs = [
+        ...session.args,
+        ...(session.defaults && !pick ? modelArgs(session.defaults) : []),
+        ...toolArgs(record, context.tools),
+      ];
     } catch (error) {
       this.releaseSlot();
       this.setStatus(live, "failed", (error as Error).message);
@@ -1129,6 +1186,7 @@ export class AgentManager {
     live.token = token;
     live.stopping = false;
 
+    let model: AgentModel | undefined;
     let state: {
       model?: unknown;
       thinkingLevel?: unknown;
@@ -1136,7 +1194,12 @@ export class AgentManager {
       isStreaming?: unknown;
     };
     try {
+      // Pi resolves CLI model patterns before extensions can check the complete provider registry.
+      if (pick) await this.applyModel(live, process, pick);
       state = await process.request("get_state", {}, this.options.startTimeoutMs);
+      model = asModel(state.model);
+      if (pick && (model?.provider !== pick.provider || model.id !== pick.id))
+        throw new Error("Pi did not restore the selected model. Relaunch Pi.");
     } catch (error) {
       const tail = process.stderrTail();
       live.stopping = true;
@@ -1157,7 +1220,6 @@ export class AgentManager {
       await this.loadHistory(live);
       this.publish(live, this.snapshotEvent(live));
     }
-    const model = asModel(state.model);
     if (model) live.model = model;
     if (typeof state.thinkingLevel === "string") live.thinkingLevel = state.thinkingLevel;
     this.publishModel(live);
@@ -1172,26 +1234,15 @@ export class AgentManager {
    * start of a side chat with its worker's context; or a new session. Side chats and reviewer stages always get
    * read-only tools.
    */
-  private async sessionArgs(
-    live: Live,
-    workspace: Workspace,
-    context: LaunchContext,
-  ): Promise<string[]> {
-    return [
-      ...(await this.sessionFileArgs(live, workspace, context)),
-      ...toolArgs(live.record, context.tools),
-    ];
-  }
-
   private async sessionFileArgs(
     live: Live,
     workspace: Workspace,
     context: LaunchContext,
-  ): Promise<string[]> {
+  ): Promise<{ args: string[]; model?: AgentModel | undefined; defaults?: RoleDefaults }> {
     const file = live.record.sessionFile;
     const dir = join(this.options.sessionsDir, workspace.id);
     if (file && (await hasSessionFile(file))) {
-      const { cwd } = await readTranscript(file);
+      const { cwd, model } = await readTranscript(file);
       if (cwd && !(await stat(cwd).catch(() => undefined))) {
         throw new ApiError(
           409,
@@ -1199,7 +1250,7 @@ export class AgentManager {
           `This chat ran in ${cwd}, which no longer exists. Its history is still readable.`,
         );
       }
-      return ["--session", file];
+      return { args: ["--session", file], model };
     }
     if (live.record.forkedFrom !== null) {
       // The copy keeps the worker's model, so no role model is forced on it.
@@ -1211,10 +1262,17 @@ export class AgentManager {
           "The orchestrator chat this side chat copies has no session file anymore.",
         );
       }
-      return ["--fork", source, "--session-dir", dir];
+      return {
+        args: ["--fork", source, "--session-dir", dir],
+        model: (await readTranscript(source)).model,
+      };
     }
-    const role = modelArgs(await this.newSessionDefaults(live, context));
-    return ["--session-dir", dir, ...role];
+    const defaults = await this.newSessionDefaults(live, context);
+    const model =
+      defaults.provider && defaults.modelId
+        ? { provider: defaults.provider, id: defaults.modelId }
+        : undefined;
+    return { args: ["--session-dir", dir], defaults, model };
   }
 
   /**

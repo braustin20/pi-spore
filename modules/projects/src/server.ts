@@ -4,6 +4,7 @@ import { ApiError, type ServerModule } from "@pi-spore/module-api";
 import {
   DEFAULT_SETTINGS,
   DEFAULT_TIERS,
+  loadSettings,
   type RouterSettings,
   resolveSettings,
   routerSettingEntries,
@@ -86,6 +87,7 @@ export const projectsModule: ServerModule = {
     host.store.migrate("projects", MIGRATIONS);
     const keys = declareSettings(host.settings);
     let listModels: (() => Promise<AgentModel[]>) | undefined;
+    let checkSelection: ((ref: string) => void) | undefined;
     const providers: VcsProvider[] = [];
     const traits: TraitDefinition[] = [];
     const guards: RemovalGuard[] = [];
@@ -118,9 +120,10 @@ export const projectsModule: ServerModule = {
     };
 
     const projects: Projects = {
-      registerModels(list) {
+      registerModels(list, check) {
         if (listModels) throw new Error("Model catalog is registered twice");
         listModels = list;
+        checkSelection = check;
       },
       registerVcs(provider) {
         if (providers.some((existing) => existing.kind === provider.kind)) {
@@ -333,9 +336,18 @@ export const projectsModule: ServerModule = {
         models = await listModels();
       }
       // The router reads this file too, so its parser checks every save, not only router keys.
-      await host.settings.write({ file: "global" }, key, changeFor(body), (data, path) => {
+      await host.settings.write({ file: "global" }, key, changeFor(body), async (data, path) => {
         const settings = resolveSettings(data, path);
         if (models) checkThinking(key, settings, models);
+        if (checkSelection && (models || key === "tiers")) {
+          const refs = (value: RouterSettings) => {
+            if (key === "tiers") return Object.keys(value.tiers);
+            if (key === "router.localTargets") return value.localTargets.map((t) => t.model);
+            return value.ladders.flatMap(({ rungs }) => rungs.map((r) => r.model));
+          };
+          const previous = new Set(refs(await loadSettings(host.home.root)));
+          for (const ref of refs(settings)) if (!previous.has(ref)) checkSelection(ref);
+        }
       });
       return c.json(savedEntry(await globalEntries(), key));
     });

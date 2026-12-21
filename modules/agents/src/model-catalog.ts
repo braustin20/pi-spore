@@ -4,6 +4,7 @@ import { basename, join } from "node:path";
 import { ApiError } from "@pi-spore/module-api";
 import {
   type AgentModel,
+  catalogModels,
   type ModelServerFailure,
   ModelServerIds,
   type ModelServerList,
@@ -108,8 +109,13 @@ export class ModelCatalog {
   }
 
   // Only discovery yields. Each commit replaces one entry in the latest snapshot, never a pre-fetch copy.
-  private save(servers: ModelServerState[]) {
-    const next = { version: 1, generation: this.snapshot().generation + 1, servers } as const;
+  private save(servers: ModelServerState[], removed = this.snapshot().removed ?? []) {
+    const next = {
+      version: 1,
+      generation: this.snapshot().generation + 1,
+      servers,
+      removed,
+    } as const;
     const temp = `${this.path}.tmp`;
     try {
       writeFileSync(temp, JSON.stringify(next), { mode: 0o600 });
@@ -133,6 +139,38 @@ export class ModelCatalog {
     return { generation, servers: servers.map((server) => modelServerView(server, now)) };
   }
 
+  project(models: readonly AgentModel[]): AgentModel[] {
+    const { servers } = this.list();
+    const names = new Set(servers.map(({ config }) => config.name));
+    for (const name of this.snapshot().removed ?? []) names.add(name);
+    return [
+      ...models.filter((model) => !names.has(model.provider)),
+      ...servers.flatMap((server) =>
+        catalogModels(server).map(
+          (model): AgentModel => ({
+            ...model,
+            thinkingLevels: ["off"],
+          }),
+        ),
+      ),
+    ];
+  }
+
+  /** Unknown manual references remain legal. Removed aliases are not manual overrides. */
+  selection(ref: string | null): TrustedModelServer | undefined {
+    if (!ref) return;
+    const name = ref.slice(0, ref.indexOf("/"));
+    const server = this.list().servers.find((s) => s.config.name === name);
+    if (!server && !this.snapshot().removed?.includes(name)) return;
+    if (!server?.selectableIds.includes(ref.slice(name.length + 1)))
+      throw new ApiError(
+        422,
+        "model_unavailable",
+        `${ref} is not available. Refresh models or choose another model.`,
+      );
+    return server.config;
+  }
+
   add(config: TrustedModelServer, models: readonly AgentModel[]) {
     const { servers } = this.snapshot();
     if (
@@ -141,13 +179,19 @@ export class ModelCatalog {
     ) {
       throw new ApiError(409, "provider_in_use", "Choose an unused provider name");
     }
-    this.save([...servers, { config }]);
+    this.save(
+      [...servers, { config }],
+      this.snapshot().removed?.filter((name) => name !== config.name),
+    );
     return this.refresh(config.name, true);
   }
 
   remove(name: string) {
     const server = this.find(name);
-    this.save(this.snapshot().servers.filter((s) => s !== server));
+    this.save(
+      this.snapshot().servers.filter((s) => s !== server),
+      [...(this.snapshot().removed ?? []), name],
+    );
     return this.list();
   }
 

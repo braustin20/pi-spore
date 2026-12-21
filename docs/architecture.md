@@ -43,7 +43,8 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
   for the first start of a side chat with the worker's context), `--model`, `--thinking`, `--tools` and
   `--exclude-tools` for side chats (below), `--no-extensions` plus one `-e` per extension from the user's setup minus
   `agents.excludeExtensions` (ADR 0025), `-e <repo>/pi-extensions/router` (section 10; skipped when the user's setup
-  already loads it), and `-e <repo>/pi-extensions/spore-bridge` (the same way). After the user's skills comes
+  already loads it), `-e <repo>/pi-extensions/spore-bridge` and `-e <repo>/pi-extensions/catalog` (the same way).
+  Agents and model probes get `PI_SPORE_HOME`; probes get no bridge URL or token. After the user's skills comes
   `--skill <repo>/pi-skills/project-wiki` (`SPORE_SKILLS`, ADR 0193; skipped the same way). The cwd is the
   workspace directory. pi-spore's rules come from spore-bridge, not from a prompt file (ADR 0031).
 - Env given to each agent (the server's env minus `ORCA_*` and `HERDR_*`): `PI_SPORE_URL`, `PI_SPORE_TOKEN` (this
@@ -74,7 +75,8 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
   `model` (`provider/id`).
   - The model of a new chat (ADR 0120): `AgentsKey.activeWorker(workspaceId, { model? })`, `POST /api/agents`, and an
     orchestrator chat from `POST /api/agents/chats` take an optional `model`, stored in `agents_agents.model`. On the
-    first start, `--provider` and `--model` come from it, else from `agentOverrides.orchestrator`; `--thinking`
+    first start, `--provider` and `--model` come from it, else from `agentOverrides.orchestrator`. Trusted server
+    models use an exact RPC selection instead of CLI pattern matching (section 13). For other models `--thinking`
     comes from `agents_agents.thinking`, else the role default. A model or thinking level picked in a chat that has
     no session file yet is saved in these columns too, so a process that stops before the first message keeps the
     pick (ADR 0175). A resumed session keeps its own model. An existing chat keeps its model, so
@@ -422,6 +424,7 @@ modules/<id>/   one npm package per module, @pi-spore/mod-<id>
 pi-extensions/
   spore-bridge/ workbench tools for agents (loaded with -e)
   router/       router virtual model; also installable into plain pi
+  catalog/      trusted model server registrations from the desktop snapshot
 pi-skills/
   project-wiki/ docs index and docs lint skill (loaded with --skill, ADR 0193)
 docs/           vision, architecture, decisions, open questions
@@ -2872,9 +2875,9 @@ API under `/api/kanban`:
 module owns a separate catalog, outside the resolver. The user API is under `/api/agents/model-servers`:
 
 - `GET` lists the generation and servers without fetching. `POST` adds a `TrustedModelServer`, refreshes it and
-  returns its view (201). Its `name` is an unused provider slug. Add refuses duplicates and names visible to
-  Pi's `availableModels`; hidden providers are not checked yet. `DELETE /:name` removes it and returns the list.
-  There is no update in place. No Settings UI or Pi registration reads this catalog yet.
+  returns its view (201). A fresh probe checks `name` against Pi's registry, including built-ins, manual entries
+  and extension providers without visible models. A matching URL does not permit sharing a name. `DELETE /:name`
+  removes it and returns the list. There is no update in place.
 - `endpoint` is an HTTP(S) API root without user info, query or fragment. `secretRef` is absent, `none` or
   `file:~/.pi-spore/providers/<key>.key`. The key slug need not match the server name.
   `profile` requires `streamingText: true`, `tools: true`, `contextWindow`,
@@ -2890,6 +2893,22 @@ module owns a separate catalog, outside the resolver. The user API is under `/ap
   `generation`. Version 1 stores `servers: [{ config, lastSuccess?: { at, ids }, failure?: { at, reason } }]`.
   `modelServerView` adds `stale` and `selectableIds`. After a failure only `lastSuccess.ids` shows the old ids;
   `selectableIds` stays empty until success. A removed server's pending request cannot update a replacement.
+  The optional `removed` list remembers names, not ids or credentials, so a stale typed choice cannot pass as a
+  manual override. Adding that name again clears it from `removed`.
+- Both model list routes and `AgentsKey.availableModels` combine cached unmanaged Pi models with current
+  `selectableIds`, even when a running caller or a slow probe still lists an older generation. Chat, stage, role,
+  card and router settings writes check new selections. Losing a model does not rewrite any existing choice.
+- At `session_start` the catalog extension checks ownership before registering providers. It uses the shared
+  profile, text only and thinking off. Its `refreshModels` reads the snapshot offline. Before a managed
+  `set_model`, the manager checks `get_commands` for the extension's own `spore-catalog` command. The command
+  refreshes only managed providers, with network disabled. Pi must handle it and acknowledge the request and
+  current generation by widget. A busy chat must retry when idle. A missing command, changed Pi configuration
+  or failed sync requires relaunch. No model fallback runs. `agents_agents.model_endpoint` pins the selection
+  across stops and forks: reusing the alias at another endpoint cannot redirect the chat.
+- Pi's OpenAI chat completions adapter handles streaming and tools. Its per-request fetch checks that the server
+  is still trusted and sends only to `POST <endpoint>/chat/completions`, refusing redirects. Only this fetch
+  reads the inference key file and builds the Bearer header. Pi provider metadata uses a placeholder, not a
+  credential or shell command. The extension writes no Pi configuration or discovery cache.
 
 The resolver is `createSettings` in `packages/server-core`; modules reach it as `host.settings`.
 

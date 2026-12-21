@@ -5,6 +5,7 @@ import { projectsModule } from "@pi-spore/mod-projects/server";
 import { vcsFolderModule } from "@pi-spore/mod-vcs-folder/server";
 import { vcsGitModule } from "@pi-spore/mod-vcs-git/server";
 import { workspacesModule } from "@pi-spore/mod-workspaces/server";
+import { DEFAULT_TIERS } from "@pi-spore/router";
 import { createTestServer, type TestServer } from "@pi-spore/server-core/testing";
 import {
   ModelServerList,
@@ -146,13 +147,33 @@ it("keeps failed rows for display and replaces only that server on a valid empty
   expect(empty.lastSuccess?.ids).toEqual([]);
   expect(empty.failure).toBeUndefined();
   expect((await list()).servers.map((s) => s.selectableIds)).toEqual([[], ["b"]]);
+  expect(await agents.availableModels()).toMatchObject([
+    { provider: "taken" },
+    { provider: "other", id: "b" },
+  ]);
+  expect(() => agents.checkModelSelection("lab/a")).toThrow("not available");
+});
+
+it("rejects a typed stale tier without blocking edits that keep a previous choice", async () => {
+  fetchModels.mockResolvedValueOnce(models("org/a", "org/b"));
+  await add();
+  const tiers = { ...DEFAULT_TIERS, "lab/org/a": "local" };
+  const save = (value: object) =>
+    server.request("PUT", "/api/projects/settings", { key: "tiers", value });
+  expect((await save(tiers)).status).toBe(200);
+  fetchModels.mockResolvedValueOnce(new Response(null, { status: 503 }));
+  await refresh(true);
+  expect((await save({ ...tiers, "lab/org/b": "local" })).status).toBe(422);
+  expect((await save({ ...tiers, "manual/new": "medium" })).status).toBe(200);
 });
 
 it("refuses conflicts and never forwards or exposes a provider key on discovery failures", async () => {
   const key = "synthetic-example-value";
   mkdirSync(join(server.paths.root, "providers"), { recursive: true });
   writeFileSync(join(server.paths.root, "providers/lab.key"), `${key}\n`);
-  expect((await server.request("POST", path, { ...config, name: "taken" })).status).toBe(409);
+  for (const name of ["taken", "hidden"]) {
+    expect((await server.request("POST", path, { ...config, name })).status).toBe(409);
+  }
   expect((await server.request("POST", path, { ...config, secretRef: key })).status).toBe(400);
   fetchModels.mockResolvedValueOnce(
     new Response(key, { status: 302, headers: { location: "https://elsewhere.example" } }),

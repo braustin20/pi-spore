@@ -270,6 +270,7 @@ describe("agents", () => {
       "subagents_enable",
     ]);
     expect(launch?.env).toEqual({
+      PI_SPORE_HOME: server.paths.root,
       PI_SPORE_AGENT_ID: agentId,
       PI_SPORE_WORKSPACE_ID: workspaceId,
       PI_SPORE_CHAT_KIND: "worker",
@@ -685,6 +686,115 @@ describe("agents", () => {
     ).id;
     await json(await prompt(agentId, "hi"));
     expect(launches()[0]?.env.PI_SPORE_UNITY_PROJECT).toBe(folder);
+  });
+
+  describe("trusted models", () => {
+    const path = "/api/agents/model-servers";
+    const config = {
+      name: "lab",
+      endpoint: "https://lab.example/v1",
+      profile: {
+        streamingText: true,
+        tools: true,
+        contextWindow: 8192,
+        maxOutput: 1024,
+        cost: "free",
+      },
+    };
+    const publish = (id: string) =>
+      vi.stubGlobal("fetch", async () => Response.json({ object: "list", data: [{ id }] }));
+    const select = (id: string, modelId: string) =>
+      server.request("POST", `/api/agents/${id}/model`, { provider: "lab", modelId });
+    afterEach(() => {
+      vi.unstubAllGlobals();
+    });
+
+    it("projects current choices over a held probe and stale caller and selects an exact id live and fresh", async () => {
+      const gate = join(scratch, "models");
+      await setup({}, { FAKE_PI_MODELS: "manual/a,spore/auto", FAKE_PI_MODELS_GATE: gate });
+      publish("a");
+      await json(await server.request("POST", path, config), 201);
+      const { agentId, workspaceId } = await makeAgent();
+      await json(await select(agentId, "a"));
+      const manager = agentsModule.manager();
+      server.advance(60_000);
+      writeFileSync(gate, "");
+      const pending = manager.availableModels();
+      await until(() => existsSync(`${gate}.started`));
+      publish("org/b");
+      await json(await server.request("POST", `${path}/lab/refresh`, { force: true }));
+      rmSync(gate);
+      const expected = [
+        { provider: "manual", id: "a" },
+        { provider: "spore", id: "auto" },
+        {
+          provider: "lab",
+          id: "org/b",
+          input: ["text"],
+          thinkingLevels: ["off"],
+          contextWindow: 8192,
+        },
+      ];
+      expect(await pending).toMatchObject(expected);
+      server.advance(60_000);
+      expect(await manager.availableModels(agentId)).toMatchObject(expected);
+      expect(await manager.availableModels()).toMatchObject(expected);
+      expect(
+        (await json<ModelChoices>(await server.request("GET", `/api/agents/${agentId}/models`)))
+          .models,
+      ).toMatchObject(expected);
+      expect((await select(agentId, "a")).status).toBe(422);
+      await json(await prompt(agentId, "bash:hold"));
+      await until(() => status(agentId) === "busy");
+      expect((await select(agentId, "org/b")).status).toBe(409);
+      await json(await prompt(agentId, "bash-done"));
+      await until(() => status(agentId) === "idle");
+      expect(await json(await select(agentId, "org/b"))).toMatchObject({ model: { id: "org/b" } });
+      const create = () =>
+        server.request("POST", "/api/agents/chats", {
+          workspaceId,
+          kind: "worker",
+          model: "lab/org/b",
+        });
+      const { agent } = await json<{ agent: Agent }>(await create(), 201);
+      await json(await prompt(agent.id, "hello"));
+      await until(() => status(agent.id) === "idle");
+      expect(manager.liveState(agent.id).model).toBe("lab/org/b");
+      vi.stubGlobal("fetch", async () => new Response(null, { status: 503 }));
+      await json(await server.request("POST", `${path}/lab/refresh`, { force: true }));
+      expect((await create()).status).toBe(422);
+      expect((await select(agent.id, "org/b")).status).toBe(422);
+      expect(manager.liveState(agent.id).model).toBe("lab/org/b");
+      await json(await server.request("DELETE", `${path}/lab`));
+      server.advance(60_000);
+      expect(await manager.availableModels(agent.id)).toMatchObject(expected.slice(0, 2));
+      await manager.stop(agent.id);
+      publish("org/b");
+      await json(
+        await server.request("POST", path, { ...config, endpoint: "https://another.example/v1" }),
+        201,
+      );
+      await expect(manager.prompt(agent.id, "do not redirect")).rejects.toMatchObject({
+        code: "server_replaced",
+      });
+    });
+
+    it("never submits a sync prompt when the catalog command is missing", async () => {
+      await setup({}, { FAKE_PI_NO_CATALOG: "1" });
+      writeFileSync(
+        join(server.paths.root, "model-servers.json"),
+        JSON.stringify({
+          version: 1,
+          generation: 1,
+          servers: [{ config, lastSuccess: { at: 0, ids: ["a"] } }],
+        }),
+      );
+      const { agentId } = await makeAgent();
+      expect(await json(await select(agentId, "a"), 409)).toMatchObject({
+        error: { code: "catalog_reload" },
+      });
+      expect(texts(await chat(agentId))).toEqual([]);
+    });
   });
 
   describe("model list without a chat", () => {
