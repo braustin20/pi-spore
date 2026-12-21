@@ -2876,15 +2876,16 @@ module owns a separate catalog, outside the resolver. The user API is under `/ap
   Pi's `availableModels`; hidden providers are not checked yet. `DELETE /:name` removes it and returns the list.
   There is no update in place. No Settings UI or Pi registration reads this catalog yet.
 - `endpoint` is an HTTP(S) API root without user info, query or fragment. `secretRef` is absent, `none` or
-  `file:~/.pi-spore/providers/<name>.key`. `profile` requires `streamingText: true`, `tools: true`, `contextWindow`,
+  `file:~/.pi-spore/providers/<key>.key`. The key slug need not match the server name.
+  `profile` requires `streamingText: true`, `tools: true`, `contextWindow`,
   `maxOutput` smaller than that window, and `cost`: `free` or `input`, `output`, `cacheRead` and `cacheWrite` in
   USD per million tokens. These apply to all current and future ids.
 - `POST /:name/refresh` with `{ force: false }` refreshes only if there is no success or it is at least 60 seconds
   old. `{ force: true }` and `AgentsKey.refreshModelServer(name)` always request discovery. Concurrent reads share
   work. A force during discovery queues a follow-up. There is no polling or peer route.
-- Only `GET <endpoint>/models`, no redirects, 10 seconds, 2 MiB, at most 1,024 distinct ids. The OpenAI
-  `object: "list"` response supplies only `data[].id`, including any slashes. A valid empty list replaces this
-  server's ids. A bad answer, key or connection sets a safe failure code instead.
+- Only `GET <endpoint>/models`, no redirects, 10 seconds, 2 MiB, at most 1,024 ids. The OpenAI `object: "list"`
+  response supplies only `data[].id`, including any slashes. A duplicate id fails the whole refresh. A valid empty
+  list replaces this server's ids. A bad answer, key or connection sets a safe failure code instead.
 - `ModelServerSnapshot` in `packages/shared` checks `model-servers.json` on load. Each atomic replacement advances
   `generation`. Version 1 stores `servers: [{ config, lastSuccess?: { at, ids }, failure?: { at, reason } }]`.
   `modelServerView` adds `stale` and `selectableIds`. After a failure only `lastSuccess.ids` shows the old ids;
