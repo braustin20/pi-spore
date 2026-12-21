@@ -175,7 +175,7 @@ section, update this map in the same change.
 - [0171](decisions/0171-built-in-themes-from-open-palettes.md): Built-in themes may use open palettes from other
   projects. Accepted.
 - [0172](decisions/0172-playwright-for-screenshots-only.md): Playwright is a dev tool for screenshots only.
-  Accepted.
+  Accepted; superseded in part by 0224.
 - [0173](decisions/0173-explore-visual-tasks.md): Explore also sends visual pipeline worker tasks local. Accepted.
 - [0174](decisions/0174-project-planner-chat.md): Each project has a planner chat that reads and adds cards.
   Accepted; superseded in part by 0175, 0194, 0218 and 0219; amended by 0221 and 0223.
@@ -279,6 +279,8 @@ section, update this map in the same change.
   Accepted; supersedes 0204, 0205 and 0212 only for trusted servers.
 - [0223](decisions/0223-planner-knowledge.md): First-task orientation and scoped planner knowledge tools.
   Accepted; amends 0174, 0219 and 0220.
+- [0224](decisions/0224-workspace-viewport-check.md): One standalone Chromium test for desktop workspace scrolling.
+  Accepted; supersedes only the screenshots-only rule in 0172.
 
 ## Hermes operator docs
 
