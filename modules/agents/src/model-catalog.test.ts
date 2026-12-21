@@ -130,12 +130,14 @@ it("allows a manual Pi provider to reclaim a removed name without reviving catal
   await add();
   expect((await server.request("DELETE", `${path}/lab`)).status).toBe(200);
   expect(() => agents.checkModelSelection("lab/old")).toThrow("not available");
+  const { generation } = await list();
   baseEnv.FAKE_PI_MODELS = "lab/manual";
   server.advance(60_000);
   expect(await agents.availableModels()).toMatchObject([
     { provider: "lab", id: "manual", name: "lab/manual" },
   ]);
   expect(() => agents.checkModelSelection("lab/manual")).not.toThrow();
+  expect((await list()).generation).toBe(generation);
   expect((await server.request("POST", path, config)).status).toBe(409);
 });
 

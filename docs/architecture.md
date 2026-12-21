@@ -2889,13 +2889,14 @@ module owns a separate catalog, outside the resolver. The user API is under `/ap
 - Only `GET <endpoint>/models`, no redirects, 10 seconds, 2 MiB, at most 1,024 ids. The OpenAI `object: "list"`
   response supplies only `data[].id`, including any slashes. A duplicate id fails the whole refresh. A valid empty
   list replaces this server's ids. A bad answer, key or connection sets a safe failure code instead.
-- `ModelServerSnapshot` in `packages/shared` checks `model-servers.json` on load. Each atomic replacement advances
-  `generation`. Version 1 stores `servers: [{ config, lastSuccess?: { at, ids }, failure?: { at, reason } }]`.
+- `ModelServerSnapshot` in `packages/shared` checks `model-servers.json` on load. Writes are atomic. Adding,
+  removing or refreshing a trusted server advances `generation`. Version 1 stores
+  `servers: [{ config, lastSuccess?: { at, ids }, failure?: { at, reason } }]`.
   `modelServerView` adds `stale` and `selectableIds`. After a failure only `lastSuccess.ids` shows the old ids;
   `selectableIds` stays empty until success. A removed server's pending request cannot update a replacement.
   The optional `removed` list remembers names, not ids or credentials, so a stale typed choice cannot pass as a
-  manual override. Adding that name again or seeing Pi list an unmanaged provider under it clears the name.
-  Rows marked `spore-catalog` never count as evidence of a manual provider.
+  manual override. Adding that name again clears it. Seeing Pi list an unmanaged provider under that name also
+  clears it, without changing `generation`. Rows marked `spore-catalog` never count as a manual provider.
 - Both model list routes and `AgentsKey.availableModels` combine cached unmanaged Pi models with current
   `selectableIds`, even when a running caller or a slow probe still lists an older generation. Chat, stage, role,
   card and router settings writes check new selections. Losing a model does not rewrite any existing choice.

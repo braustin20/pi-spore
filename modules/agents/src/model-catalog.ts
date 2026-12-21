@@ -110,13 +110,16 @@ export class ModelCatalog {
   }
 
   // Only discovery yields. Each commit replaces one entry in the latest snapshot, never a pre-fetch copy.
-  private save(servers: ModelServerState[], removed = this.snapshot().removed ?? []) {
-    const next = {
+  private saveServers(servers: ModelServerState[], removed = this.snapshot().removed ?? []) {
+    this.writeSnapshot({
       version: 1,
       generation: this.snapshot().generation + 1,
       servers,
       removed,
-    } as const;
+    });
+  }
+
+  private writeSnapshot(next: ModelServerSnapshot) {
     const temp = `${this.path}.tmp`;
     try {
       writeFileSync(temp, JSON.stringify(next), { mode: 0o600 });
@@ -141,11 +144,13 @@ export class ModelCatalog {
   }
 
   releaseManualNames(models: readonly AgentModel[]) {
-    const { servers, removed } = this.snapshot();
-    if (!removed?.length) return;
+    const snapshot = this.snapshot();
+    if (!snapshot.removed?.length) return;
     const names = new Set(models.map((model) => model.provider));
-    const remaining = removed.filter((name) => !names.has(name));
-    if (remaining.length !== removed.length) this.save(servers, remaining);
+    const remaining = snapshot.removed.filter((name) => !names.has(name));
+    // Reclaiming a manual name must not invalidate a concurrent sync of the unchanged managed models.
+    if (remaining.length !== snapshot.removed.length)
+      this.writeSnapshot({ ...snapshot, removed: remaining });
   }
 
   project(models: readonly (AgentModel & { api?: string })[]): AgentModel[] {
@@ -187,7 +192,7 @@ export class ModelCatalog {
     ) {
       throw new ApiError(409, "provider_in_use", "Choose an unused provider name");
     }
-    this.save(
+    this.saveServers(
       [...servers, { config }],
       this.snapshot().removed?.filter((name) => name !== config.name),
     );
@@ -196,7 +201,7 @@ export class ModelCatalog {
 
   remove(name: string) {
     const server = this.find(name);
-    this.save(
+    this.saveServers(
       this.snapshot().servers.filter((s) => s !== server),
       [...(this.snapshot().removed ?? []), name],
     );
@@ -237,7 +242,7 @@ export class ModelCatalog {
         latest = Array.isArray(result)
           ? { config, lastSuccess: { at, ids: result } }
           : { ...latest, failure: { at, reason: result } };
-        this.save(this.snapshot().servers.map((s) => (s.config === config ? latest : s)));
+        this.saveServers(this.snapshot().servers.map((s) => (s.config === config ? latest : s)));
       } while (refresh.again);
       return modelServerView(latest, this.now());
     } finally {
