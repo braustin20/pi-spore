@@ -640,6 +640,45 @@ describe("starting work from a card", () => {
     expect(manager.view(chatId).deliveryError).toBeUndefined();
   });
 
+  it.each(["correction", "withdrawal"])(
+    "does not replay a racing %s skipped on park after resume and restart",
+    async (change) => {
+      await stop();
+      const home = join(scratch, "home");
+      await start({ home, firstId: 0 });
+      const { id: projectId } = await addProject("game");
+      const fields = { title: "Crafting", conditions: "", body: "Old layout" };
+      const note = await memory.create(projectId, { ...fields, scope: "project" });
+      const target = { projectId, scope: "project" as const, id: note.id };
+      const correct = () =>
+        memory.correct(target, { ...fields, body: "New layout", version: note.version });
+      const manager = agents.manager();
+      const prompt = manager.prompt.bind(manager);
+      const send = vi.spyOn(manager, "prompt");
+      if (change === "withdrawal") send.mockImplementationOnce(prompt);
+      const refuse = join(scratch, "refuse");
+      send.mockImplementationOnce(async (...args) => {
+        const accepted = await prompt(...args);
+        if (change === "correction") await correct();
+        else await memory.forget(target, { version: (await memory.read(target)).version });
+        writeFileSync(refuse, "Refused");
+        return accepted;
+      });
+      const card = await addCard({ title: "Crafting", projectId });
+      const { chatId, workspace } = await startCard(card.id, { isolation: "in-place" });
+      if (change === "withdrawal") await correct();
+      await until(() => !!manager.view(chatId).deliveryError);
+      await workspaceStep(workspace.id, "park");
+      rmSync(refuse);
+      await workspaceStep(workspace.id, "resume");
+      await stop();
+      await start({ home, firstId: 1000 });
+      await json(await server.request("POST", `/api/agents/${chatId}/prompt`, { message: "Next" }));
+      await until(() => userMessages(chatId).includes("Next"));
+      expect(userMessages(chatId)).toEqual(["Next"]);
+    },
+  );
+
   it("recovers a missed forget after restart without quoting or repeating the withdrawal", async () => {
     await stop();
     const home = join(scratch, "home");
@@ -699,7 +738,7 @@ describe("starting work from a card", () => {
     });
     const card = await addCard({ title: "Crafting", projectId });
     const refuse = join(scratch, "refuse");
-    writeFileSync(refuse, "Prompt refused");
+    writeFileSync(refuse, "Prompt refused: Withdrawn layout");
     const { chatId } = parse(
       StartCardResponse,
       await json(
@@ -711,7 +750,7 @@ describe("starting work from a card", () => {
       "start",
     );
     await until(() => !!agents.manager().view(chatId).deliveryError);
-    expect(agents.manager().view(chatId).deliveryError).toBe("Prompt refused");
+    expect(agents.manager().view(chatId).deliveryError).not.toContain("Withdrawn layout");
     expect(receipts()).toEqual([]);
     await memory.forget({ projectId, scope: "project", id: note.id }, { version: note.version });
     rmSync(refuse);

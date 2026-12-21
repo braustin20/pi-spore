@@ -207,12 +207,11 @@ export class Deliveries {
       if (workspace.state !== "active" || !this.options.canRun(row.agent_id)) return { wait: true };
       accepted = await this.options.send(row.agent_id, row.message, options);
     } catch (error) {
-      const message =
-        options?.context && "id" in options.context
-          ? "Private context update failed. Check Memory and retry delivery."
-          : error instanceof Error
-            ? error.message
-            : String(error);
+      const message = options?.context
+        ? "Private context delivery failed. Check Memory and the agent, then retry."
+        : error instanceof Error
+          ? error.message
+          : String(error);
       log.warn("A delivery to an agent failed; it stays pending", {
         agent: row.agent_id,
         delivery: row.id,

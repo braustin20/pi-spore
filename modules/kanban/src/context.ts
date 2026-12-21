@@ -1,5 +1,5 @@
 import type { Agents, DeliveryNotice, DeliveryQuery } from "@pi-spore/mod-agents/server";
-import type { Memory, MemoryTarget } from "@pi-spore/mod-memory/server";
+import type { Memory, MemoryChange, MemoryTarget } from "@pi-spore/mod-memory/server";
 import type { Workspaces } from "@pi-spore/mod-workspaces/server";
 import type { ServerHost } from "@pi-spore/module-api";
 import { type Card, KNOWLEDGE_QUERY_LIMIT, type Workspace } from "@pi-spore/shared";
@@ -28,14 +28,25 @@ const guidance = [
   "Relay only necessary technical requirements, not private notes, references, attribution or machine details. Stop for a user decision if approved scope would change.",
 ].join("\n");
 
+// Only in-flight prompts hold earlier cursors. Once they settle, the intervening edits can be collected.
+interface ChangeCursor {
+  next?: { edit: MemoryChange; tail: ChangeCursor };
+}
+
+function changedRevision(edit: MemoryChange, target: MemoryTarget) {
+  const { owner, id, action, revision } = edit;
+  if (id !== target.id || owner.scope !== target.scope) return;
+  if (owner.scope === "project" && owner.projectId !== target.projectId) return;
+  return action === "forget" ? withdrawn : revision;
+}
+
 export async function cardContext(
   { store, now }: ServerHost,
   memory: Memory,
   agents: Agents,
   workspaces: Workspaces,
 ) {
-  // A change can land before the first receipt exists, or while Pi accepts a correction.
-  let generation = 0;
+  let changes: ChangeCursor = {};
   const retire = ({ workspaceId, scope, id }: Receipt) => {
     store.run(`DELETE FROM kanban_note_receipts WHERE ${identity}`, workspaceId, scope, id);
   };
@@ -78,28 +89,47 @@ export async function cardContext(
   agents.afterWorkerChange(({ workspaceId }) => reroute(workspaceId));
   workspaces.afterStateChange(route);
 
-  memory.onChange(({ owner, id, action, revision }) => {
+  memory.onChange((edit) => {
+    const { owner, id, action } = edit;
     if (action === "create") return;
-    generation++;
+    changes.next = { edit, tail: {} };
+    changes = changes.next.tail;
     store.transaction(() => {
       for (const receipt of store.all<Receipt>(
         `${receipts} WHERE scope = ? AND note_id = ?`,
         owner.scope,
         id,
       )) {
-        if (owner.scope === "project" && owner.projectId !== receipt.projectId) continue;
-        if (action === "correct" && revision === receipt.revision) continue;
-        mark(receipt.workspaceId, receipt, action === "forget" ? withdrawn : revision);
+        const observed = changedRevision(edit, receipt);
+        if (observed === undefined || observed === receipt.revision) continue;
+        mark(receipt.workspaceId, receipt, observed);
         reroute(receipt.workspaceId);
       }
     });
   });
 
+  const recheck = (
+    cursor: ChangeCursor,
+    workspaceId: string,
+    target: MemoryTarget,
+    accepted: number,
+  ) => {
+    let observed = accepted;
+    while (cursor.next) {
+      observed = changedRevision(cursor.next.edit, target) ?? observed;
+      cursor = cursor.next.tail;
+    }
+    if (observed !== accepted) {
+      mark(workspaceId, target, observed);
+      reroute(workspaceId);
+    }
+  };
+
   const prepareCard = async (
     { id: workspaceId, projectId }: Workspace,
     { query, queryTruncated }: DeliveryQuery,
   ) => {
-    const prepared = generation;
+    const prepared = changes;
     const knowledge = await memory
       .search(projectId, { query, baseline: true })
       .catch(() => undefined);
@@ -122,17 +152,20 @@ export async function cardContext(
             source.id,
             source.revision,
           );
-          if (prepared !== generation)
-            mark(workspaceId, { scope: source.owner.scope, id: source.id }, null);
+          recheck(
+            prepared,
+            workspaceId,
+            { projectId, scope: source.owner.scope, id: source.id },
+            source.revision,
+          );
         }
-        if (prepared !== generation) reroute(workspaceId);
       },
     };
   };
 
   agents.setDeliveryContext(async (workspace, request) => {
     if ("query" in request) return prepareCard(workspace, request);
-    const prepared = generation;
+    const prepared = changes;
     const { scope, id } = request;
     const receipt = store.get<Receipt>(`${receipts} WHERE ${identity}`, workspace.id, scope, id);
     if (!receipt) return { text: undefined };
@@ -153,10 +186,7 @@ export async function cardContext(
           scope,
           id,
         );
-        if (prepared !== generation) {
-          mark(workspace.id, request, null);
-          reroute(workspace.id);
-        }
+        recheck(prepared, workspace.id, receipt, current.revision);
       },
     };
   });

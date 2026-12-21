@@ -619,13 +619,14 @@ See [ADR 0004](decisions/0004-state-in-sqlite.md).
     pipeline stage whose task Pi refused (such as a provider with no API key) blocks instead of waiting forever.
   - An ordinary card start opts in to `AgentsKey.setDeliveryContext` with a bounded query in the delivery's
     `options`. The message and chat title use the plain brief. After process startup, each send attempt prepares
-    a fresh addition for Pi only. A refusal leaves the row pending with Pi's error and records no receipts.
+    a fresh addition for Pi only. A refusal leaves the row pending and records no receipts. All deliveries
+    with private context use a generic `deliveryError` because Pi's error may quote the prompt.
     On acceptance, even into Pi's follow-up queue, the step commits the workspace's note receipts
     (section 12), clears `options` and marks the row `done` together. A cancelled job cannot commit receipts.
   - Private context notices use the same queue, order and late preparation. Only one pending notice per chat,
     scope and note ID. Read the latest passage after process startup. An already current receipt finishes the
-    job without a Pi prompt. Failure to read or send leaves the job waiting with a generic `deliveryError`
-    (errors can quote private text). Retry the job, send another message, or restart to try again.
+    job without a Pi prompt. Failure to read or send leaves the job waiting. Retry the job, send another
+    message, or restart to try again.
   - Delivery is at least once: a crash between Pi's accept and the `done` write can repeat a prompt.
 - **Idempotency.** Mutating API requests carry an `Idempotency-Key`. The response is stored and replayed for a repeat
   of the same key. Server errors (5xx) are not stored, so a retry runs again. Retention deletes stored responses
@@ -3430,7 +3431,8 @@ Kanban listens to both workbench and planner writes. Since file publication and 
 on startup it checks receipts against `MemoryKey.passage` and restores pending deliveries. The read waits for
 serialized writes and returns the first bounded passage. Only a missing file in an accessible directory means
 withdrawal, even at the same revision. Invalid or unavailable sources need repair and retry. If a change races
-card or correction acceptance, the commit schedules another check. Several changes can collapse into one notice.
+card or correction acceptance, the commit records the latest matching change and schedules another check.
+Several changes can collapse into one notice.
 No file watcher or transcript comparison.
 
 **Local knowledge lookup.** `MemoryKey.search(projectId, { query, baseline? })` builds a fresh `node:sqlite`
