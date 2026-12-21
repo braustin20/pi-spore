@@ -14,6 +14,7 @@ import {
   createContext,
   memo,
   type ReactNode,
+  useCallback,
   useContext,
   useLayoutEffect,
   useRef,
@@ -201,9 +202,9 @@ function useDisclosures() {
   useLayoutEffect(() => {
     focused.current = undefined;
   });
-  return (keys: string[], parent?: string) => (node: HTMLDetailsElement | null) => {
+  const remember = (keys: string[], parent?: string) => (node: HTMLDetailsElement | null) => {
     if (!node) return;
-    if (!node.open && keys.some((key) => open.current.has(key))) node.open = true;
+    for (const key of keys) if (open.current.delete(key)) node.open = true;
     const key = focused.current;
     if (key && (keys.includes(key) || parent === key) && document.activeElement === document.body) {
       const group = node.parentElement?.closest("details");
@@ -220,6 +221,7 @@ function useDisclosures() {
       }
     };
   };
+  return useCallback(remember, []);
 }
 
 const handoffFold = "border-t border-line py-1.5 max-md:py-0 [&>summary]:text-accent-strong";
@@ -244,8 +246,13 @@ function sourceLabel(source: KnowledgeDocument | KnowledgeNote, baseline: boolea
   );
 }
 
-function ProjectContext({ context }: { context: Evidence | "unavailable" }) {
-  const remember = useDisclosures();
+function ProjectContext({
+  context,
+  foldRef,
+}: {
+  context: Evidence | "unavailable";
+  foldRef: (key: string) => React.RefCallback<HTMLDetailsElement>;
+}) {
   if (context === "unavailable") return <p>Private project context unavailable.</p>;
   const { matches, baseline } = context;
   return (
@@ -267,7 +274,7 @@ function ProjectContext({ context }: { context: Evidence | "unavailable" }) {
         return (
           <Fold
             key={key}
-            ref={remember([key])}
+            ref={foldRef(key)}
             className={handoffFold}
             label={sourceLabel(source, index >= matches.length)}
           >
@@ -299,15 +306,17 @@ function goalOnly() {
 
 const UserMessage = memo(function UserMessage({
   content,
+  remember,
   queued = false,
 }: {
   content: unknown;
+  remember: ReturnType<typeof useDisclosures>;
   queued?: boolean;
 }) {
-  const remember = useDisclosures();
   const text = plainText(content);
   const card = !Array.isArray(content) || content.length === 1 ? cardHandoff(text) : undefined;
   if (queued && !card) return <p className="m-0">Queued (follow-up): {text}</p>;
+  const foldRef = (key: string) => remember([`card:${card?.id}:${key}`]);
   return (
     <div className="flex justify-end">
       <div
@@ -330,12 +339,12 @@ const UserMessage = memo(function UserMessage({
                 {card.notes}
               </Markdown>
             </p>
-            <Fold label="Original brief" ref={remember(["brief"])} className={handoffFold}>
+            <Fold label="Original brief" ref={foldRef("brief")} className={handoffFold}>
               <MarkdownText text={card.brief} />
             </Fold>
             {card.context && (
-              <Fold label="Project context" ref={remember(["context"])} className={handoffFold}>
-                <ProjectContext context={card.context} />
+              <Fold label="Project context" ref={foldRef("context")} className={handoffFold}>
+                <ProjectContext context={card.context} foldRef={foldRef} />
               </Fold>
             )}
           </>
@@ -557,7 +566,7 @@ export function MessageList({
             const { message, key } = row;
             switch (message.role) {
               case "user":
-                return <UserMessage key={key} content={message.content} />;
+                return <UserMessage key={key} content={message.content} remember={remember} />;
               case "assistant":
                 return (
                   <AssistantMessage
@@ -607,7 +616,7 @@ export function MessageList({
               </p>
             ))}
             {queue.followUp.map((queued) => (
-              <UserMessage key={`f-${queued}`} content={queued} queued />
+              <UserMessage key={`f-${queued}`} content={queued} remember={remember} queued />
             ))}
           </div>
         )}

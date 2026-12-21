@@ -162,7 +162,7 @@ describe("chat panels", () => {
     const text = `${brief}\n\n${context}\n${JSON.stringify(data)}`;
     const { scroller, emit } = await renderChat([]);
     const pi = (event: unknown) => act(() => emit({ type: "pi", event }));
-    pi({ type: "message_end", message: { role: "user", content: [{ type: "text", text }] } });
+    pi({ type: "queue_update", followUp: [text] });
     const link = scroller.querySelector(`a[href="#/board/${id}"]`);
     expect(link?.textContent).toBe("Open card");
     expect(link?.previousElementSibling?.textContent).toBe("Warn before watering");
@@ -187,6 +187,10 @@ describe("chat panels", () => {
     project?.querySelector("summary")?.click();
     expect(project?.querySelector("blockquote")?.textContent).toBe(note.text);
     expect(evidence?.querySelector("a")).toBeNull();
+    pi({ type: "queue_update", followUp: [] });
+    expect(scroller.querySelector("details")).toBeNull();
+    pi({ type: "message_end", message: { role: "user", content: [{ type: "text", text }] } });
+    expect(scroller.textContent).not.toContain("Queued (follow-up):");
     pi({ type: "message_start", message: { role: "assistant" } });
     expect([...scroller.querySelectorAll("details")].map((fold) => fold.open)).toEqual([
       true,
