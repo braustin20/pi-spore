@@ -41,9 +41,9 @@ export const SIDE_CHAT_TOOLS: readonly string[] = [
 /**
  * The tools of a planner chat: the side chat's tools, plus `project_status` for live project facts, the kanban tools
  * to write the plan as cards, the web tools to research it, `start_helper` for read-only scouts and researchers, the
- * Hermes ask tools, which hand work to
- * a remote agent and edit nothing here, and `propose_provider`, which only files an approval on Home. Built like
- * `SIDE_CHAT_TOOLS`, so nothing that edits files or runs commands loads. Not `subagent`: that could start a worker.
+ * Hermes ask tools, which hand work to a remote agent and edit nothing here, and `propose_provider`, which only files
+ * an approval on Home. Built like `SIDE_CHAT_TOOLS`, so nothing that edits files or runs commands loads. Not `subagent`:
+ * that could start a worker.
  */
 export const PLANNER_CHAT_TOOLS: readonly string[] = [
   "--tools",
