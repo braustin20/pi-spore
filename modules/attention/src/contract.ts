@@ -87,7 +87,9 @@ export interface Approvals {
 export const ApprovalsKey = defineInterface<Approvals>("attention", "approvals");
 
 /** Reads the items one module adds to Home. Runs each time the inbox is built, so it returns what is true now. */
-export type HomeSource = () => HomeNotice[] | Promise<HomeNotice[]>;
+export type HomeSource = (
+  projectNames: ReadonlyMap<string, string>,
+) => HomeNotice[] | Promise<HomeNotice[]>;
 
 /** Items from other modules on Home. A source has no state in attention: the module owns the condition. */
 export interface HomeItems {

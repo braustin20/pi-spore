@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { HomeItemsKey } from "@pi-spore/mod-attention/server";
 import { ProjectsKey } from "@pi-spore/mod-projects/server";
 import { ApiError, type ServerHost, type ServerModule } from "@pi-spore/module-api";
 import {
@@ -60,6 +61,27 @@ const MIGRATIONS = [
   CREATE INDEX messaging_replies ON messaging_entries(request_id, seq);
   CREATE INDEX messaging_history ON messaging_grants(assistant_id, project_id);
   CREATE UNIQUE INDEX messaging_user_keys ON messaging_entries(retry_key) WHERE author = 'user'`,
+  `ALTER TABLE messaging_entries ADD COLUMN refresh_state TEXT`,
+  `ALTER TABLE messaging_entries ADD COLUMN answer_state TEXT;
+   ALTER TABLE messaging_entries ADD COLUMN answer_attempt TEXT;
+   CREATE INDEX messaging_answers ON messaging_entries(grant_id, seq)
+     WHERE answer_state IN ('queued', 'running')`,
+  `ALTER TABLE messaging_entries RENAME COLUMN answer_attempt TO attempt_id;
+   UPDATE messaging_entries SET attempt_id = id WHERE refresh_state IS NOT NULL;
+   ALTER TABLE messaging_entries ADD COLUMN settled_at INTEGER;
+   CREATE INDEX messaging_attention ON messaging_entries(grant_id)
+     WHERE answer_state IN ('waiting', 'unresolved', 'interrupted')
+        OR refresh_state IN ('unresolved', 'interrupted');
+   CREATE VIEW messaging_problems AS
+     SELECT g.id AS grantId, g.project_id AS projectId, a.id AS assistantId, a.label AS assistant,
+            e.id AS requestId, e.attempt_id AS attempt, COALESCE(e.settled_at, e.created_at) AS at,
+            e.kind, e.text, COALESCE(e.answer_state, e.refresh_state) AS state
+     FROM messaging_entries e JOIN messaging_grants g ON g.id = e.grant_id
+     JOIN messaging_assistants a ON a.id = g.assistant_id
+     WHERE g.ended_at IS NULL AND a.revoked_at IS NULL
+       AND (e.answer_state IN ('waiting', 'unresolved', 'interrupted')
+         OR e.refresh_state IN ('unresolved', 'interrupted'))
+       AND NOT EXISTS (SELECT 1 FROM messaging_entries r WHERE r.request_id = e.id AND r.author = 'user')`,
 ];
 
 type Change = CreateMessagingAssistantRequest | { id: string; projectIds: string[] | null };
@@ -70,7 +92,8 @@ export function createMessagingModule(test?: ListenerTestOptions): ServerModule 
     const projects = host.use(ProjectsKey);
     store.migrate("messaging", MIGRATIONS);
 
-    setupListeners(host, setupConversations(host, projects), test);
+    const home = host.use(HomeItemsKey);
+    setupListeners(host, setupConversations(host, projects, home), test);
 
     const credentialFile = (id: string) => join(host.home.root, "messaging", `${id}.token`);
     function metadata(id: string): MessagingAssistant {
@@ -133,13 +156,15 @@ export function createMessagingModule(test?: ListenerTestOptions): ServerModule 
               "This messaging assistant has been revoked",
             );
           }
-          if (change.projectIds === null) {
-            store.run("UPDATE messaging_assistants SET revoked_at = ? WHERE id = ?", at, id);
-          }
           for (const grant of assistant.grants) {
             if (!wanted.delete(grant.projectId)) {
+              if (store.get("SELECT 1 FROM messaging_problems WHERE grantId = ?", grant.id))
+                home.changed();
               store.run("UPDATE messaging_grants SET ended_at = ? WHERE id = ?", at, grant.id);
             }
+          }
+          if (change.projectIds === null) {
+            store.run("UPDATE messaging_assistants SET revoked_at = ? WHERE id = ?", at, id);
           }
         }
         for (const projectId of wanted) {
@@ -195,7 +220,12 @@ export function createMessagingModule(test?: ListenerTestOptions): ServerModule 
       );
     });
   }
-  return { id: "messaging", requires: ["projects"], core: false, setup };
+  return {
+    id: "messaging",
+    requires: ["projects", "agents", "memory", "workspaces", "attention"],
+    core: false,
+    setup,
+  };
 }
 
 export const messagingModule = createMessagingModule();

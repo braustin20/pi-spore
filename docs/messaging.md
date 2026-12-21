@@ -1,8 +1,9 @@
 # Assistant messaging
 
-Both listeners are off by default. They offer only notices, questions, status and addressed replies.
-No tasks, approvals, model changes, raw memory, sessions or terminal access. Messages are input, not user
-permission. The scoped CLI and HTTP API are available; there is no messaging UI or automatic responder yet.
+Both listeners are off by default. They offer notices, questions, model discovery signals, status and
+addressed replies. No tasks, approvals, model configuration, raw memory, sessions or terminal access.
+Messages are input, not user permission. New questions can get automatic Project Agent replies.
+Home shows only decisions and processing failures, not a thread browser.
 The CLI and API limit what they serve; they do not sandbox a local assistant or prevent it from independently
 reaching the desktop UI and user token.
 
@@ -10,7 +11,16 @@ reaching the desktop UI and user token.
 
 1. With the user's approval, enroll one identity per assistant and grant only the intended projects through
    the [desktop API](architecture.md#11i-assistant-messaging). The user token stays on the desktop. There is
-   no per-message approval. Use the project id, not its name.
+   no per-message approval. Use the project id, not its name. **Every current grant can request discovery
+   on any globally trusted model server by alias.** This can change the available models for all projects.
+   The assistant cannot add a server or select a model.
+
+   **Every current grant, including an existing one, permits automatic answers.** A question can spend model
+   capacity and send private project context to the planner's provider without review. The server supplies a
+   short selection of recent exchanges on this grant, matching project notes and tracked, non-ignored Markdown
+   in the project's `docs/` (including edits), and limited local work status. No global preferences, human chats,
+   file tools or bridge access. The model is asked to summarize facts without private references. This is not a
+   guarantee against a misleading answer or unwanted disclosure. Review grants before enabling either listener.
 2. The enrollment result names a private credential file under `~/.pi-spore/messaging/`. Give only the
    intended assistant access to its file. For a remote assistant, transfer it privately over an authenticated,
    encrypted channel. Keep the directory `0700` and file `0600` at both ends. Never put the bearer in settings,
@@ -71,6 +81,11 @@ printf '%s' '{"projectId":"project-1","kind":"notice","text":"Ready"}' |
     --credential-file /home/operator/.pi-spore/messaging/assistant.token \
     --retry-key example-notice-1 --port 7431
 
+printf '%s' '{"projectId":"project-1","kind":"model_change","server":"lab"}' |
+  pi-spore messaging submit \
+    --credential-file /home/operator/.pi-spore/messaging/assistant.token \
+    --retry-key example-change-1 --port 7431
+
 printf '%s' '{"projectId":"project-1","requestId":"request-1"}' |
   pi-spore messaging status \
     --credential-file /home/operator/.pi-spore/messaging/assistant.token --port 7431
@@ -101,7 +116,17 @@ These routes require the desktop user token; mutations also require `Idempotency
 either peer listener, and `pi-spore messaging` never relays that token. The enrollment result names
 `credentialFile` but does not return the bearer; transfer that file privately as above. Removing a project ends
 its grant; restoring it starts fresh, with old replies desktop-only and no pending-work resume. Revoke through
-`DELETE` when retiring or compromising an identity. There is no messaging UI or new administration CLI.
+`DELETE` when retiring or compromising an identity. There is no administration UI or setup CLI.
+
+On **Home**, check the project and assistant before sending a reply. The question is plain text from the
+assistant, not trusted instructions. **Send answer** sends just what you type to that assistant. **Decline**
+ends the question without sending text. Neither starts another turn. For a failed answer or discovery,
+**Retry** starts a fresh attempt on the same request. An interrupted call may already have run. **Dismiss**
+leaves the failed receipt in place without another call. Replying through the desktop API also clears the item.
+
+Only a new decision or failure can trigger a notification. Notifications use generic text and follow
+Home's usual desktop and phone preferences. Notices, refusals, successful results, unknown server aliases
+and status checks stay quiet.
 
 ## HTTP contract
 
@@ -113,17 +138,37 @@ most 64 KiB. Only the fields below are allowed. Ids are 1–128 ASCII letters, d
 
 | Exact path | Body | HTTP 200 JSON |
 |---|---|---|
-| `/submit` | `{ projectId, kind, text }` | `{ requestId, status, reason }` |
+| `/submit` | `{ projectId, kind, text }` or `{ projectId, kind: "model_change", server }` | `{ requestId, status, reason }` |
 | `/status` | `{ projectId, requestId }` | `{ requestId, status, reason }` |
 | `/replies` | `{ projectId, requestId, after?, limit? }` | `{ replies: [{ id, author, text, createdAt }, …] }` |
 
 - Submit requires `Idempotency-Key`: 1–128 visible ASCII characters without spaces. Use a new key for
   each submission. Retry the same body with the same key, even across transports. It returns the same
   request id and **current** status, not a cached response. The bearer and project grant are checked again.
-- `kind` is `notice` or `question`. Text must be nonblank, at most 8,000 characters, without NUL or unpaired
-  surrogates. A notice is `delivered` when recorded, not necessarily read. A question starts `accepted`;
+- With `text`, `kind` is `notice` or `question`. Text must be nonblank, at most 8,000 characters, without
+  NUL or unpaired surrogates. A notice is `delivered` when recorded, not necessarily read. A question starts `accepted`;
   it can become `delivered`, `answered` or `failed`. `reason` is null except on failure (`unavailable` or
   `declined`). A desktop reply answers an open question. Follow-ups do not change a terminal outcome.
+- New questions and explicit retries from Home queue isolated turns, in grant order. The receipt does not wait for capacity or inference.
+  Poll for `answered` and read the `recipient` reply. A question needing a user decision stays `delivered`;
+  the user can reply through the desktop API. A refusal is `failed` / `declined`. An unavailable model,
+  invalid result or interrupted attempt is `failed` / `unavailable`. Retrying the submission key never
+  requests another turn. No reply, notice or model signal wakes a chat.
+- The isolated process needs an explicit provider and model from the planner role, its normal orchestrator
+  fallback or Pi's configured defaults. A model-only override uses Pi's configured default provider.
+  Choose a fixed model. `spore/auto` is unavailable for questions. There is no automatic model switch.
+  The turn uses a temporary home and read-only snapshots of the selected provider's Pi settings and credentials.
+  It accepts line comments and trailing commas in `models.json`. It refuses command-valued credentials and
+  headers, credential environments, AWS profiles and Google credential files. It does not carry OAuth refresh
+  tokens. Extension-only models, expired credentials and keys that depend on environment variables may be
+  unavailable.
+- `model_change` takes only a desktop server alias: 1–63 lowercase ASCII letters, digits or hyphens,
+  starting with a letter or digit. Secret-like names are rejected. Never send a URL, credential, settings
+  or text. A notice never triggers discovery. The first submission waits for discovery; status and concurrent
+  retries can show `accepted` while pending. `refreshed` means discovery succeeded, even for an empty list.
+  `informational` means no matching trusted server; unknown aliases trigger no fetch. Both have null `reason`.
+  Failure or interruption gives `failed` with `reason: "unavailable"`. A retry with the same key never starts
+  another refresh. Only the user can retry on Home. No model ids, diagnostics, inference or automatic replies.
 - Poll replies in insertion order. `author` is `user` or `recipient`. `createdAt` is Unix time in milliseconds.
   Pass the last reply id as `after` to continue exclusively. `limit` is an integer from 1 to 100 (default 50).
   No push, WebSockets, setup, thread browsing, user reply or recipient transitions on these ports.
@@ -191,4 +236,5 @@ Revoke a compromised or retired identity immediately through the desktop API. De
 file deletion alone does not revoke access. Revocation is permanent. Removing and restoring a project starts
 a fresh grant: old replies stay desktop-only and pending work never resumes. To stop a transport, switch it
 off and restart. Disable both to stop all peer traffic. Remove the dedicated firewall allowance when retiring
-Tailscale messaging. Switching off a listener does not erase history or revoke credentials.
+Tailscale messaging. Switching off a listener does not erase history, revoke credentials or cancel queued work.
+Ending a grant blocks late answers but cannot retract data already sent to a provider or a peer.

@@ -39,7 +39,7 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
 - One process per agent keeps the behavior of the `pi` CLI exactly. Extensions that keep per-process state still
   work. Examples: the Strata pid leases in `strata-model.ts`, and `process.env` changes. One crashing extension
   takes down one agent, not the server.
-- Launch arguments: `--session <path>` (or `--session-dir` for a new one, or `--fork <worker session> --session-dir`
+- Chat launch arguments (for isolated answers see section 11i): `--session <path>` (or `--session-dir` for a new one, or `--fork <worker session> --session-dir`
   for the first start of a side chat with the worker's context), `--model`, `--thinking`, `--tools` and
   `--exclude-tools` for side chats (below), `--no-extensions` plus one `-e` per extension from the user's setup minus
   `agents.excludeExtensions` (ADR 0025), `-e <repo>/pi-extensions/router` (section 10; skipped when the user's setup
@@ -47,7 +47,7 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
   Agents and model probes get `PI_SPORE_HOME`; probes get no bridge URL or token. After the user's skills comes
   `--skill <repo>/pi-skills/project-wiki` (`SPORE_SKILLS`, ADR 0193; skipped the same way). The cwd is the
   workspace directory. pi-spore's rules come from spore-bridge, not from a prompt file (ADR 0031).
-- Env given to each agent (the server's env minus `ORCA_*` and `HERDR_*`): `PI_SPORE_URL`, `PI_SPORE_TOKEN` (this
+- Env given to each chat agent (the server's env minus `ORCA_*` and `HERDR_*`): `PI_SPORE_URL`, `PI_SPORE_TOKEN` (this
   process's agent token, ADR 0032), `PI_SPORE_SERVER_PID` (the server's pid, for the bash guard, ADR 0160), `PI_SPORE_AGENT_ID`, `PI_SPORE_WORKSPACE_ID`, `PI_SPORE_CHAT_KIND` (`worker`,
   `side`, `planner`, or `stage`), `PI_SPORE_UNITY_PROJECT` (Unity projects), and from launch hooks `PI_SPORE_RUN_ID` and `PI_SPORE_RUN_ROLE`
   (`coordinator` or `lane`, section 9). Later: the workspace action env.
@@ -1714,7 +1714,7 @@ See [ADR 0008](decisions/0008-questions-up-the-chain.md). Requirements R3.5, R5.
     new permission mechanism.
 - `GET /api/attention/inbox` and topic `attention:inbox` give the inbox. The topic sends the whole inbox on subscribe
   and after every change (at most once per tick). It has:
-  - Every item names its chat (`chat`: id, title, kind, active) and links to `#/workspaces/<id>/chats/<chat>`.
+  - Every agent item names its chat (`chat`: id, title, kind, active) and links to `#/workspaces/<id>/chats/<chat>`.
   - `items`, newest first: open questions; open extension dialogs of running agents; failed agents with their error;
     agents whose last run ended and that wait for the user (`finished`), unless they have an open question or a
     running helper. Pipeline stage agents are never `finished`: their pipeline reads the report and moves on. `notice` items
@@ -1783,12 +1783,14 @@ See [ADR 0008](decisions/0008-questions-up-the-chain.md). Requirements R3.5, R5.
   store, with `chatWaits(inbox)`. `AgentsWebKey.useUserWaits` calls the hook set now, so the agent graph reads the
   same waits with no second subscription. With no hook set, the list looks as before.
 - **Home sources** (ADR 0155): a module adds items to Home with `HomeItemsKey.register(name, source)`, where
-  `source()` returns the current `HomeNotice[]` (`id` stable and unique within the source, `at`, `title`, `detail?`,
+  `source(projectNames)` returns the current `HomeNotice[]` (`id` stable and unique within the source, `at`, `title`, `detail?`,
   `href`). Attention keeps no state for them. It reads every source each time it builds the inbox, so an item shows
   while its condition holds and goes when it clears. `HomeItemsKey.changed()` builds and pushes the inbox on the next
   tick, so a new item reaches the topic and the desktop notification path; a module calls it where its condition
-  changes. Only the newest inbox build publishes, so a slow source cannot bring back an item that has cleared. A source that throws is logged and skipped. Home shows a notice as a card with an Open link. Registered
-  sources:
+  changes. Only the newest inbox build publishes, so a slow source cannot bring back an item that has cleared. A source that throws is logged and skipped. A notice has an Open link unless its module registers a view
+  with `AttentionWebKey.addNoticeView`. Registered sources:
+  - `messaging`: a decision or processing failure (section 11i). Its `messaging` field holds the details for the
+    card, separate from the generic title and detail used in notifications.
   - `github-pr`: a PR whose watch is `waiting` (`#/workspaces/<id>`), in an active workspace. It calls `changed()` on
     every write of the PR row.
   - `kanban`: a card past due or due today that is not in Done (`#/board/<card id>`). It calls `changed()` on every
@@ -1813,7 +1815,8 @@ See [ADR 0008](decisions/0008-questions-up-the-chain.md). Requirements R3.5, R5.
     `https://<Host it subscribed through>`, user agent label, created at). The VAPID key pair is in
     `~/.pi-spore/vapid.json`, mode 0600, made on first start.
   - When the server starts it builds the inbox once and pushes nothing for it. After that, each new chat item
-    (question, approval, dialog, failed, finished; never a notice) sends one push to each subscription through
+    (question, approval, dialog, failed, finished) or actionable messaging item sends one push to each
+    subscription. Other notices do not push. The server uses
     `web-push` (TTL one day, urgency high), unless a desktop page has focus. The payload is `PushPayload`: the
     `notification(item)` title and body, each cut to 200 characters, the item's link, its key as the tag, and the
     Home count as the badge. `createAttentionModule({ sendPush })` lets tests pass a fake sender.
@@ -2784,16 +2787,70 @@ response cache.
 `MessagingPeerKey` exposes three calls, not routes on the main server. All take a bearer first:
 
 - `submit` takes an `Idempotency-Key` and `{ projectId, kind, text }`. A `notice` is `delivered` when recorded,
-  not necessarily read. A `question` starts `accepted`.
+  not necessarily read. A `question` starts `accepted`. A `model_change` takes `server` instead of `text`.
 - `status` takes `{ projectId, requestId }`. Both calls return `{ requestId, status, reason }`. The reason is
-  null unless the question failed (`unavailable` or `declined`).
+  null unless a question failed (`unavailable` or `declined`) or discovery failed (`unavailable`).
 - `replies` takes `{ projectId, requestId, after?, limit? }` and returns `{ replies }`, each with `id`,
   `author` (`user` or `recipient`), `text` and `createdAt`. Pass the last reply id as `after` to poll for
   more. The default limit is 50, maximum 100. No push.
 
+Any current grant can signal a global trusted server alias ([ADR 0228](decisions/0228-model-change-receipts.md)).
+The `model_change` entry stores the alias as its text, so the retry comparison includes it. The same row
+is the durable operation: `refresh_state` starts `queued` with status `accepted`. The first submission waits
+for discovery. After checking the project and original grant again, messaging commits `running` and calls
+`AgentsKey.refreshModelServer` without yielding. It checks access again before publishing the result on that
+entry. No agent turn, job event or reply. Notice text never triggers discovery.
+
+Success (`refreshed`) or an unknown alias (`informational`) clears `refresh_state`. A failed discovery
+leaves `unresolved`. Startup resumes queued entries in the background. It treats `running` as `interrupted`
+without calling the catalog again. Both failures show only `failed` / `unavailable`. An ended grant cannot
+resume work or publish a late result. Ending access does not undo a discovery already dispatched.
+
 Only a trusted consumer can use `MessagingRecipientKey` to mark a question delivered, answer it with external
-reply text or mark it failed. It must supply the original assistant, project, grant and request ids. No
-consumer is wired yet. Peer text is data, never authorization.
+reply text or mark it failed. It must supply the original assistant, project, grant and request ids. Automatic
+answers use the same transitions ([ADR 0229](decisions/0229-isolated-project-answers.md)).
+
+A new `question` adds `answer_state = queued` and an `attempt_id` on its request row. Old questions
+stay untouched. A single consumer per grant takes rows in sequence. It returns the initial receipt without
+waiting for inference. `AgentsKey.answerProjectQuestion` waits for live capacity behind chats, without evicting
+an idle chat. The consumer checks the project, grant and queued attempt before launch and context preparation,
+then again when claiming `running`. The claim commits immediately before sending the prompt. Completion checks
+the same scope and attempt. Answering manually clears pending work. Ending a grant blocks a late result.
+
+`modules/agents/src/question.ts` runs a fresh `pi --mode rpc` with no tools, session file, bridge token,
+launch hooks, MCP, skills, templates, context files or extension discovery. Its private temporary cwd is also
+its Pi and home directory. It takes read-only snapshots for the selected provider without OAuth refresh tokens.
+It rejects command-valued settings, credential environments and keyless API credentials before launching Pi.
+It disables automatic retry and compaction. Managed models use the catalog extension. The turn rejects
+`spore/auto` rather than loading the router or choosing another model. It confirms the planner role's fixed
+model before sending any question. It neither reads nor updates an active chat, creates a workspace, records
+a transcript, nor publishes chat events, notifications or model errors.
+
+The server supplies untrusted JSON. `MemoryKey.projectEvidence` searches eligible local docs and project notes
+without global memory or source metadata. `WorkspacesKey.projectStatus` uses the bridge's local reader when
+available. Send at most three active card summaries and three workspace and pipeline states, without links,
+ids or decisions. Include only nearby exchanges from the same grant (up to three earlier notices or questions
+and their latest replies, clipped to 640 characters each), matching question terms or the latest exchange for
+a short follow-up. No tools to fetch more. Guidance to summarize and omit private material is not a filter.
+
+Only a completed, validated answer becomes a `recipient` reply. A decline ends as `failed` / `declined`.
+A missing user decision stays `waiting` internally and `delivered` to the peer. Invalid output and processing
+failures stay `unresolved`. Loss of confirmation during dispatch, exit or timeout before settlement, and
+`running` attempts found at startup are `interrupted`. Startup resumes `queued` work only. Both failure
+states show only `failed` / `unavailable`. Replays return status without another attempt.
+
+Home reads `messaging_problems`, a view of waiting questions and unresolved or interrupted attempts on
+live grants without a user reply. It skips missing projects. Each notice uses the durable `attempt_id` as
+its key within the source. It shows the project, assistant and plain question or server alias. New problems
+notify with generic text (section 11b); other messaging activity is silent.
+
+`POST /:assistantId/projects/:projectId/home` under the desktop assistants route takes `{ grantId, requestId,
+attempt, action }` with the notice id as `attempt`. Only `answer` also requires and accepts `text`. The
+transaction checks the project, original grant and open attempt. For a waiting decision, `answer` writes a
+user reply directly and `decline` sets `failed` / `declined`. For a failure, `dismiss` clears the condition
+without changing the receipt. `retry` queues one new attempt on the same request, resets its receipt to
+`accepted` and uses the normal answer queue or discovery path. An interrupted call may run again. Manual
+replies and loss of access also remove the card. No action delivers to a chat.
 
 `src/listener.ts` starts independent `node:http` servers from global settings in `onStarted`.
 `messaging.loopback.enabled` and `messaging.tailscale.enabled` default to false. Their `.port` settings
@@ -2810,8 +2867,8 @@ The scoped CLI in `packages/cli/src/messaging.ts` reads one JSON object from std
 `--retry-key`, and `--port` defaults to 7431. It checks a private regular credential file, its parent
 directory modes, and the issued credential format. It does not read the desktop token or honor desktop
 URL, port, or token overrides. It does not follow redirects, use a proxy, or fall back to another address.
-Success prints only validated JSON; errors use safe stderr and a nonzero exit. There is no messaging UI
-or automatic responder. The CLI and API do not sandbox a local process or change desktop authentication.
+Success prints only validated JSON; errors use safe stderr and a nonzero exit.
+The CLI and API do not sandbox a local process or change desktop authentication.
 
 ## 11. Unity module
 
@@ -3051,7 +3108,8 @@ module owns a separate catalog, outside the resolver. The user API is under `/ap
   USD per million tokens. These apply to all current and future ids.
 - `POST /:name/refresh` with `{ force: false }` refreshes only if there is no success or it is at least 60 seconds
   old. `{ force: true }` and `AgentsKey.refreshModelServer(name)` always request discovery. Concurrent reads share
-  work. A force during discovery queues a follow-up. There is no polling or peer route.
+  work. A force during discovery queues a follow-up. There is no polling or direct peer catalog route.
+  Assistant messaging can request discovery by alias (section 11i).
 - Only `GET <endpoint>/models`, no redirects, 10 seconds, 2 MiB, at most 1,024 ids. The OpenAI `object: "list"`
   response supplies only `data[].id`, including any slashes. A duplicate id fails the whole refresh. A valid empty
   list replaces this server's ids. A bad answer, key or connection sets a safe failure code instead.

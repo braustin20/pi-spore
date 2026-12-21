@@ -159,6 +159,23 @@ export const memoryModule: ServerModule = {
           parse(KnowledgeQuery, input, "knowledge query"),
         );
       },
+      async projectEvidence(projectId, query) {
+        const {
+          matches,
+          docs,
+          project: notes,
+          omitted,
+        } = await search(host.exec, home, await project(projectId), { query }, false);
+        return {
+          partial: omitted || docs !== "complete" || notes !== "complete",
+          matches: matches.map((hit) => {
+            const { kind, text, clipped } = hit;
+            if (kind === "document") return { kind, text, clipped };
+            const { title, conditions, status } = hit;
+            return { kind, title, conditions, status, text, clipped };
+          }),
+        };
+      },
       async inspectDocument(projectId, input) {
         return inspectDocument(
           host.exec,

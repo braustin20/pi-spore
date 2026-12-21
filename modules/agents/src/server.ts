@@ -53,6 +53,7 @@ import {
 } from "./launch.js";
 import { AgentManager, type AgentRecord, type ManagerOptions } from "./manager.js";
 import { ModelCatalog } from "./model-catalog.js";
+import { answerQuestion } from "./question.js";
 import { FALLBACK_ROLES, listRoleModels, writeRoleModel } from "./role-models.js";
 import type { PiCommand } from "./rpc.js";
 import { declareAgentSettings } from "./settings.js";
@@ -256,12 +257,13 @@ export function createAgentsModule(
         options.roleDefaults ?? ((role: string) => readRoleDefaults(agentDir, role));
 
       const catalog = new ModelCatalog(host.home.root, host.now);
+      const pi = options.pi ?? { command: "pi", args: [] };
       const agents = new AgentManager({
         catalog,
         saveEndpoint: (id, endpoint) => {
           host.store.run("UPDATE agents_agents SET model_endpoint = ? WHERE id = ?", endpoint, id);
         },
-        pi: options.pi ?? { command: "pi", args: [] },
+        pi,
         events: host.events,
         log: host.log,
         sessionsDir: host.home.sessions,
@@ -568,6 +570,21 @@ export function createAgentsModule(
         availableModels: (callerAgentId) => agents.availableModels(callerAgentId),
         checkModelSelection,
         refreshModelServer: async (name) => structuredClone(await catalog.refresh(name, true)),
+        answerProjectQuestion: (checkAccess, dispatch) =>
+          agents.withQuestionSlot(async () => {
+            await checkAccess();
+            return answerQuestion(
+              {
+                pi,
+                agentDir,
+                home: host.home.root,
+                catalog,
+                defaults: await agents.roleDefaults("planner"),
+                env: options.baseEnv ?? process.env,
+              },
+              dispatch,
+            );
+          }),
         modelsUsed: (agentId) => agents.modelsUsed(agentId),
         handoff: (agentId) => agents.handoff(agentId),
         // A delivery that waits with no error starts a new run, such as the continue message of a pipeline Retry, so

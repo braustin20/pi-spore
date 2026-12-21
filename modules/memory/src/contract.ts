@@ -40,6 +40,16 @@ export interface MemoryLesson {
 
 export interface Memory {
   search(projectId: string, input: KnowledgeQuery): Promise<KnowledgeResult>;
+  projectEvidence(
+    projectId: string,
+    query: string,
+  ): Promise<{
+    partial: boolean;
+    matches: (
+      | Pick<KnowledgeDocument, "kind" | "text" | "clipped">
+      | Pick<KnowledgeNote, "kind" | "title" | "conditions" | "text" | "status" | "clipped">
+    )[];
+  }>;
   inspectDocument(projectId: string, input: KnowledgeDocumentRequest): Promise<KnowledgeDocument>;
   list(projectId: string): Promise<MemoryList>;
   read(target: MemoryTarget): Promise<MemoryNote>;

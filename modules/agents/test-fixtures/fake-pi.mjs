@@ -89,14 +89,15 @@ const arg = (name) => {
   const index = argv.indexOf(name);
   return index === -1 ? undefined : argv[index + 1];
 };
-if (process.env.FAKE_PI_RECORD) {
+const recordLaunch = arg("--record-launch") ?? process.env.FAKE_PI_RECORD;
+if (recordLaunch) {
   const env = Object.fromEntries(
     Object.entries(process.env).filter(([key]) =>
       /^(PI_SPORE_|PI_SUBAGENT_|ORCA_|HERDR_)/.test(key),
     ),
   );
   appendFileSync(
-    process.env.FAKE_PI_RECORD,
+    recordLaunch,
     `${JSON.stringify({ argv, env, cwd: process.cwd(), pid: process.pid })}\n`,
   );
 }
@@ -158,6 +159,7 @@ if (forkSource) {
 }
 
 const appendEntry = (entry) => {
+  if (!sessionFile) return;
   const id = `e${++entryCount}`;
   const line = `${JSON.stringify({ ...entry, id, parentId: lastEntryId })}\n`;
   lastEntryId = id;
@@ -626,6 +628,17 @@ async function run(text, images = []) {
   }
 
   let reply = images.length > 0 ? `echo: ${text} [${images.length} images]` : `echo: ${text}`;
+  const question = arg("--record-question");
+  if (question && argv.includes("--no-session")) {
+    const { HOME, USERPROFILE, PI_CODING_AGENT_DIR } = process.env;
+    const privateHome = HOME === PI_CODING_AGENT_DIR && USERPROFILE === PI_CODING_AGENT_DIR;
+    appendFileSync(
+      question,
+      `${JSON.stringify({ argv, env: Object.keys(process.env), privateHome, cwd: process.cwd(), model, thinkingLevel, text })}\n`,
+    );
+    if (argv.includes("--exit-on-question")) process.exit(3);
+    reply = JSON.stringify({ status: "answered", text: "Use the release branch." });
+  }
   if (text === "screenshot") {
     await screenshot();
     reply = "Here is the screenshot.";
@@ -749,8 +762,9 @@ const handle = async (command) => {
   switch (type) {
     case "get_state":
       return respond(id, type, {
-        model,
+        model: { ...model, api: model.api ?? "fake" },
         thinkingLevel,
+        autoCompactionEnabled: false,
         isStreaming: streaming,
         sessionFile,
         sessionId: "s",

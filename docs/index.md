@@ -9,7 +9,7 @@ section, update this map in the same change.
 - [design.md](design.md): the visual design: feel, themes, type, shape, layout, components, and accessibility.
 - [open-questions.md](open-questions.md): unsettled points, each with where it is used.
 - [messaging.md](messaging.md): assistant messaging settings, private transfer, scoped CLI, remote HTTP examples,
-  firewall, contract and rollback.
+  firewall, contract, automatic Project Agent answers, trusted server refresh receipts, Home actions and rollback.
 
 ## Architecture
 
@@ -45,7 +45,7 @@ section, update this map in the same change.
   teammate, the connector, `ask_hermes` handoffs, the chat page, the MCP listener and requests from Hermes
   (`reply_hermes`), the trust boundary with its ports, the provider manifest, and the provider probe.
 - [11i. Assistant messaging](architecture.md#11i-assistant-messaging): desktop setup, credentials, project grants,
-  durable threads and separate loopback and Tailscale listeners.
+  durable threads, isolated answers, model discovery, Home actions and separate loopback and Tailscale listeners.
 - [11. Unity module](architecture.md#11-unity-module): Unity detection, the Library copy, the editor lease, and
   test gates.
 - [12. Kanban](architecture.md#12-kanban): the board, cards, and how cards move with workspaces and runs.
@@ -279,7 +279,7 @@ section, update this map in the same change.
 - [0219](decisions/0219-project-status.md): Planners read live project status on demand through a read-only tool.
   Accepted; amends 0174 and 0218; amended by 0223.
 - [0220](decisions/0220-portable-project-memory.md): Private Project Agent notes and explicit global preferences
-  in portable Markdown. Accepted; amends 0218; amended by 0221, 0223 and 0225.
+  in portable Markdown. Accepted; amends 0218; amended by 0221, 0223, 0225 and 0229.
 - [0221](decisions/0221-project-agent-memory-writes.md): Scoped Project Agent memory writes with source attribution
   and one-use consent. Accepted; amends 0174 and 0220.
 - [0222](decisions/0222-trusted-model-servers.md): Trust one model server rather than approving each model.
@@ -291,9 +291,13 @@ section, update this map in the same change.
 - [0225](decisions/0225-private-card-context.md): Private evidence in orchestrator card prompts and durable
   correction and withdrawal notices for recipient workspaces. Accepted; amends 0220.
 - [0226](decisions/0226-scoped-assistant-messaging.md): One messaging grant per assistant and project.
-  Accepted; supersedes 0202 only for assistant messaging.
+  Accepted; supersedes 0202 only for assistant messaging; amended by 0229.
 - [0227](decisions/0227-confirm-the-named-action.md): One final shared-understanding confirm for the named action.
   Accepted; amends only the routine plan-review offer in 0120.
+- [0228](decisions/0228-model-change-receipts.md): Any current project grant may signal a global trusted model
+  server. Accepted; extends 0226.
+- [0229](decisions/0229-isolated-project-answers.md): Automatic, isolated Project Agent answers to new assistant
+  questions. Accepted; amends 0226 and 0220.
 - [0230](decisions/0230-project-agent-questions.md): Durable Project Agent questions return advice or one Home
   escalation without granting authority. Accepted; amends 0008 and 0174; preserves 0179 and 0202 as amended.
 

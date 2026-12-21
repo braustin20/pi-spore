@@ -323,8 +323,7 @@ export interface AttentionModuleOptions {
 
 /**
  * Home: questions from agents, and what needs the user across workspaces, built from the agents module's
- * state. Browsers follow topic `attention:inbox`, which sends the whole inbox after every change. A new chat item
- * also goes to every phone that subscribed, as a Web Push.
+ * state. Browsers follow topic `attention:inbox`, which sends the whole inbox after every change.
  */
 export const createAttentionModule = ({
   sendPush = sendWebPush,
@@ -346,7 +345,9 @@ export const createAttentionModule = ({
     };
 
     const sources = new Map<string, HomeSource>();
+    let sourceRevision = 0;
     const inbox = async (): Promise<Inbox> => {
+      const revision = sourceRevision;
       const projectNames = new Map(
         (await projects.list()).map((project) => [project.id, project.name]),
       );
@@ -474,11 +475,14 @@ export const createAttentionModule = ({
       // One failing source must not blank Home.
       for (const [source, read] of sources) {
         try {
-          for (const notice of await read()) items.push({ kind: "notice", source, ...notice });
+          for (const notice of await read(projectNames))
+            items.push({ kind: "notice", source, ...notice });
         } catch (error) {
           host.log.error("Home source failed", { source, error: String(error) });
         }
       }
+      // Access may have ended while the project list or another source was loading.
+      if (revision !== sourceRevision) return inbox();
       items.sort((a, b) => b.at - a.at);
       running.sort((a, b) => b.since - a.since);
       const interrupted = host.jobs
@@ -509,14 +513,13 @@ export const createAttentionModule = ({
     };
     /** Pages by id, and until when their last focus report counts. */
     const focus = new Map<string, number>();
-    /** Keys of the chat items already there; undefined until the first inbox. Notices never push. */
     let seen: Set<string> | undefined;
-    const chatKeys = (current: Inbox) =>
-      new Set(current.items.filter((item) => item.kind !== "notice").map(itemKey));
+    const pushes = (item: InboxItem) => item.kind !== "notice" || !!item.messaging;
+    const pushKeys = (current: Inbox) => new Set(current.items.filter(pushes).map(itemKey));
     host.onStarted(async () => {
       // What is there at start is not news, as in the web store. A newer build may have set `seen` while this one
       // ran; its keys are newer, so they stay.
-      const keys = chatKeys(await inbox());
+      const keys = pushKeys(await inbox());
       seen ??= keys;
     });
     const pushTo = async (row: SubscriptionRow, payload: string) => {
@@ -544,11 +547,9 @@ export const createAttentionModule = ({
     };
     const pushNew = (inbox: Inbox) => {
       const before = seen;
-      seen = chatKeys(inbox);
+      seen = pushKeys(inbox);
       if (before === undefined) return;
-      const fresh = inbox.items.filter(
-        (item) => item.kind !== "notice" && !before.has(itemKey(item)),
-      );
+      const fresh = inbox.items.filter((item) => pushes(item) && !before.has(itemKey(item)));
       if (fresh.length === 0) return;
       const now = host.now();
       // A focused desktop page shows a toast instead.
@@ -763,7 +764,10 @@ export const createAttentionModule = ({
         if (sources.has(name)) throw new Error(`Home source "${name}" is registered twice`);
         sources.set(name, source);
       },
-      changed,
+      changed() {
+        sourceRevision++;
+        changed();
+      },
     } satisfies HomeItems);
 
     /** Approvals being carried out, so a second click does not start the work twice. */

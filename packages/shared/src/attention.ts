@@ -4,6 +4,7 @@ import { AgentDialog, AgentStatus, ChatKind } from "./agents.js";
 import { ArtifactScope } from "./artifacts.js";
 import { Job } from "./jobs.js";
 import { MEMORY_APPROVAL } from "./memory.js";
+import { MessagingProblem } from "./messaging.js";
 import { WorkspaceState } from "./workspaces.js";
 
 /** One option of a `select` or `multiselect` step. `description` and `preview` are Markdown. */
@@ -294,6 +295,7 @@ const noticeFields = {
   at: Type.Integer(),
   title: Type.String(),
   detail: Type.Optional(Type.String()),
+  messaging: Type.Optional(MessagingProblem),
   href: Type.String(),
 };
 export const HomeNotice = Type.Object(noticeFields);

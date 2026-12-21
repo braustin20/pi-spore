@@ -12,9 +12,13 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { json } from "node:stream/consumers";
+import { createAgentsModule } from "@pi-spore/mod-agents/server";
+import { attentionModule } from "@pi-spore/mod-attention/server";
+import { memoryModule } from "@pi-spore/mod-memory/server";
 import { createMessagingModule } from "@pi-spore/mod-messaging/server";
 import { projectsModule } from "@pi-spore/mod-projects/server";
 import { vcsFolderModule } from "@pi-spore/mod-vcs-folder/server";
+import { workspacesModule } from "@pi-spore/mod-workspaces/server";
 import { createTestServer, TEST_TOKEN, type TestServer } from "@pi-spore/server-core/testing";
 import {
   MessagingAssistant,
@@ -67,10 +71,18 @@ async function start(home: string, firstId = 0): Promise<Running> {
       ports[name] = (listener.address() as AddressInfo).port;
     },
   });
-  const server = await createTestServer([projectsModule, vcsFolderModule, messaging], {
-    home,
-    firstId,
-  });
+  const server = await createTestServer(
+    [
+      projectsModule,
+      vcsFolderModule,
+      workspacesModule,
+      memoryModule,
+      createAgentsModule({ maxLive: 0 }),
+      attentionModule,
+      messaging,
+    ],
+    { home, firstId },
+  );
   running = { server, listeners, ports };
   return running;
 }
@@ -206,6 +218,18 @@ it("keeps replay stable across restart and polls current replies without desktop
   const { project, assistant, bearer } = await enroll(firstServer.server, home);
   const grant = assistant.grants[0];
   if (!grant) throw new Error("Missing project grant");
+  const change = cli({ projectId: project.id, kind: "model_change", server: "unlisted" });
+  expect(
+    await run(
+      argsFor("submit", Number(firstServer.ports.loopback), assistant.credentialFile, "change"),
+      change.deps,
+    ),
+  ).toBe(0);
+  expect(JSON.parse(change.out[0] ?? "")).toEqual({
+    requestId: expect.any(String),
+    status: "informational",
+    reason: null,
+  });
   const question = { projectId: project.id, kind: "question" as const, text: "When?" };
   const submitted = cli(question);
   expect(
