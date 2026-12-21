@@ -199,6 +199,7 @@ export {
   CorrectMemoryRequest,
   CreateMemoryRequest,
   ForgetMemoryRequest,
+  KNOWLEDGE_QUERY_LIMIT,
   KnowledgeDocument,
   KnowledgeDocumentRequest,
   KnowledgeNote,
@@ -248,7 +249,9 @@ export {
 } from "./pipelines.js";
 export {
   LatestPipeline,
+  ORIENTATION_LIMIT,
   PREREQUISITE_LIMIT,
+  ProjectOrientation,
   ProjectStatus,
   STATUS_LABEL_LENGTH,
   STATUS_LIMIT,

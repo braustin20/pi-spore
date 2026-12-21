@@ -184,7 +184,7 @@ export function registerMemoryTools(pi: ExtensionAPI, client: BridgeClient, env:
     label: "List memory",
     description:
       "List this project's private memory notes and global preferences with their scope, ID, status, and title. " +
-      "Use memory_read for a note's metadata, source, and body or a targeted worker report.",
+      "Prefer knowledge_search for focused questions. Use memory_read for one original note or worker report.",
     promptSnippet: "List this project's private memory notes and global preferences",
     parameters: Type.Object({}, strict),
     async execute(_toolCallId, _params, signal) {

@@ -83,3 +83,30 @@ export const ProjectStatus = Type.Object({
   partial: Type.Boolean(),
 });
 export type ProjectStatus = Static<typeof ProjectStatus>;
+
+export const ORIENTATION_LIMIT = 3;
+const sample = { maxItems: ORIENTATION_LIMIT };
+export const ProjectOrientation = Type.Object({
+  projectId: ProjectStatus.properties.projectId,
+  name: label,
+  docs: ProjectStatus.properties.docs,
+  openDecisions: count,
+  cards: Type.Array(
+    Type.Pick(ProjectStatus.properties.cards.items, ["id", "title", "column", "blocked"]),
+    sample,
+  ),
+  workspaces: Type.Array(
+    Type.Object({
+      id: Type.String(),
+      name: label,
+      state: WorkspaceState,
+      pipeline: Type.Optional(PipelineRunState),
+      prNumber: Type.Optional(Type.Integer()),
+    }),
+    sample,
+  ),
+  cachedPullRequests: Type.Union([count, unavailable]),
+  omitted: Type.Pick(ProjectStatus.properties.omitted, ["cards", "workspaces"]),
+  partial: Type.Boolean(),
+});
+export type ProjectOrientation = Static<typeof ProjectOrientation>;

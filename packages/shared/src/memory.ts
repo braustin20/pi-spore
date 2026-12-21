@@ -135,8 +135,12 @@ export const MemoryList = Type.Object({
 });
 export type MemoryList = Static<typeof MemoryList>;
 
+export const KNOWLEDGE_QUERY_LIMIT = 4096;
 export const KnowledgeQuery = Type.Object(
-  { query: Type.String({ maxLength: 4096 }), baseline: Type.Optional(Type.Boolean()) },
+  {
+    query: Type.String({ maxLength: KNOWLEDGE_QUERY_LIMIT }),
+    baseline: Type.Optional(Type.Boolean()),
+  },
   strict,
 );
 export type KnowledgeQuery = Static<typeof KnowledgeQuery>;

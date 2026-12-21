@@ -59,7 +59,7 @@ not built in v1.
 - R3.9 Read-only side chats run next to the orchestrator, started empty or from the orchestrator's current context
   (ADR 0030).
 - R3.10 The Project Agent uses the planner role. It can read the project, plan with cards and use private memory
-  (R14.6), not change project files or start work. A fresh chat can read project knowledge but inherits no
+  (R14.6–7), not change project files or start work. A fresh chat gets current project knowledge but inherits no
   conversation. Earlier open chats stay readable. Only one is active, and continuing an earlier one requires
   making it active (ADR 0174, ADR 0218).
 
@@ -224,6 +224,11 @@ not built in v1.
   globally. It may also save useful project lessons with their conditions: completed worker reports as reported
   only, planner checks with a citation and explanation as verified. Memory never authorizes action or publication.
   Replay must not repeat a change or restore a forgotten note (ADR 0221).
+- R14.7 On a fresh Project Agent chat's first task, automatically supply compact live work, confirmed global
+  preferences and relevant cited passages from project notes, global preferences and tracked Markdown under
+  `docs/` in the main checkout. Include local edits, never ignored, untracked or linked files. Folder projects
+  have no docs lookup. Keep the index local and disposable. Tell the model what is incomplete. Send this data
+  only in first-task model requests, not stored messages or deliveries. Later reads are explicit (ADR 0222).
 
 ## R15. Attention
 
