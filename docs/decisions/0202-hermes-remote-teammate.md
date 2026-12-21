@@ -1,6 +1,7 @@
 # 0202. The Hermes profile `pi-spore` is a remote teammate, reached through one connector and an MCP listener
 
-- Status: Accepted
+- Status: Accepted; changed in part by [0203](0203-hermes-mcp-port-locked-by-desktop-firewall.md);
+  superseded only for assistant messaging by [0226](0226-scoped-assistant-messaging.md).
 - Date: 2026-11-26
 - Requirements: R1.2, R1.4, R1.6, R7.5, R15.1, R16.2, R16.3, R17, R19
 - Changes: [ADR 0143](0143-phone-over-tailscale-serve.md) in part ("pi-spore never listens on a Tailscale address")

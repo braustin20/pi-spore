@@ -16,6 +16,7 @@ import { createInterface } from "node:readline/promises";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { type CliDeps, run } from "./cli.js";
+import { readStandardInput } from "./messaging.js";
 
 /** The file's text; undefined when it does not exist. */
 function readIfExists(path: string): string | undefined {
@@ -110,6 +111,7 @@ process.exitCode = await run(process.argv.slice(2), {
   write: (text) => process.stdout.write(text),
   err: (line) => console.error(line),
   readToken,
+  readStdin: readStandardInput,
   resolvePath: (path) => resolve(process.cwd(), path),
   newKey: randomUUID,
   now: Date.now,

@@ -1,0 +1,194 @@
+# Assistant messaging
+
+Both listeners are off by default. They offer only notices, questions, status and addressed replies.
+No tasks, approvals, model changes, raw memory, sessions or terminal access. Messages are input, not user
+permission. The scoped CLI and HTTP API are available; there is no messaging UI or automatic responder yet.
+The CLI and API limit what they serve; they do not sandbox a local assistant or prevent it from independently
+reaching the desktop UI and user token.
+
+## Before enabling a listener
+
+1. With the user's approval, enroll one identity per assistant and grant only the intended projects through
+   the [desktop API](architecture.md#11i-assistant-messaging). The user token stays on the desktop. There is
+   no per-message approval. Use the project id, not its name.
+2. The enrollment result names a private credential file under `~/.pi-spore/messaging/`. Give only the
+   intended assistant access to its file. For a remote assistant, transfer it privately over an authenticated,
+   encrypted channel. Keep the directory `0700` and file `0600` at both ends. Never put the bearer in settings,
+   a URL, argv, logs, prompts or a repository. A copy works on **either** enabled listener for all current
+   grants of that identity. No pairing or automatic transfer.
+3. For Tailscale, first restrict the dedicated TCP port in the desktop firewall to the approved source
+   Tailscale IPv4 address on the Tailscale interface. Deny other sources. Verify the restriction and revisit
+   it if the address or port changes. This is a separate rule from the Hermes MCP rule. The tailnet address
+   range alone does not identify an approved source. Never use Serve, Funnel, a proxy or port forwarding.
+   pi-spore makes no firewall or tailnet changes.
+
+## Settings and lifetime
+
+Use nested keys in the global `~/.pi-spore/settings.json` only, never project settings.
+
+| Switch (default `false`) | Port (1–65535) | Bind and allowed TCP peer |
+|---|---|---|
+| `messaging.loopback.enabled` | `messaging.loopback.port` (7431) | `127.0.0.1` only |
+| `messaging.tailscale.enabled` | `messaging.tailscale.port` (7432) | Local IPv4 in `100.64.0.0/10` on `tailscale<n>` or `utun<n>`; peer in that range |
+
+Choose distinct, unused ports separate from the desktop and Hermes MCP ports. Restart pi-spore to open,
+move or close sockets. Equal ports with both switches on prevent both starts. A desktop port collision,
+missing Tailscale address or bind failure leaves the affected listener down with a server log diagnostic.
+There is no fallback address, polling or automatic retry. Correct the cause and restart. Neither listener
+requires Hermes or the other listener. An open listener checks its switch before each operation; turning it
+off blocks calls even before restart. Turning it back on while still bound can restore access.
+
+## Scoped CLI
+
+`pi-spore messaging` is a local, scriptable client for the loopback listener only. It does not use the desktop
+API, read `~/.pi-spore/token`, or honor `PI_SPORE_URL`, `PI_SPORE_PORT`, or `PI_SPORE_TOKEN`. The bearer never
+appears in argv. Only the credential file path and nonsecret options (`--port`, and for submit `--retry-key`)
+accompany the command. The bearer is read from the file and sent only in the `Authorization` header. Enable the
+loopback listener and restart the desktop first; the CLI does not start or configure a listener.
+
+```text
+pi-spore messaging submit --credential-file <path> --retry-key <key> [--port <port>]
+pi-spore messaging status --credential-file <path> [--port <port>]
+pi-spore messaging replies --credential-file <path> [--port <port>]
+```
+
+`--credential-file` is required. A relative path is resolved from the current directory. The file must be a
+regular file, not a symlink, with mode `0600` or narrower, in a directory with mode `0700` or narrower. Its
+contents must be the 43-character base64url credential issued at enrollment. A missing, unsafe, or malformed
+file fails before any request, even when a desktop token exists.
+
+`--port` is a decimal TCP port from 1 to 65535 and defaults to `7431`. The command connects directly to
+`127.0.0.1`; it never follows a redirect, uses a proxy, or falls back to another address. Read one UTF-8 JSON
+object (at most 64 KiB) from stdin using the shapes below. Success prints only the validated JSON response on
+stdout. Failures print a controlled message on stderr and exit nonzero; input, credentials, raw exceptions, and
+server response bodies are not printed.
+
+Synthetic local examples:
+
+```sh
+printf '%s' '{"projectId":"project-1","kind":"notice","text":"Ready"}' |
+  pi-spore messaging submit \
+    --credential-file /home/operator/.pi-spore/messaging/assistant.token \
+    --retry-key example-notice-1 --port 7431
+
+printf '%s' '{"projectId":"project-1","requestId":"request-1"}' |
+  pi-spore messaging status \
+    --credential-file /home/operator/.pi-spore/messaging/assistant.token --port 7431
+
+printf '%s' '{"projectId":"project-1","requestId":"request-1","after":"reply-1","limit":50}' |
+  pi-spore messaging replies \
+    --credential-file /home/operator/.pi-spore/messaging/assistant.token --port 7431
+```
+
+Replace the synthetic ids with the receipt and reply ids returned by the API. To retry a submission, send the
+identical JSON and `--retry-key` again. The flag becomes the `Idempotency-Key` header; `status` and `replies` do
+not send it. Use `status` for the current outcome and pass the last reply id as `after` to `replies` to continue.
+The CLI does not retry or poll on its own.
+
+## Desktop-only administration
+
+Enrollment, grant replacement, thread reads, user replies, and revocation are desktop-user operations only. Use
+the authenticated desktop API under `/api/messaging/assistants`:
+
+- `POST /api/messaging/assistants` with `{ label, projectIds }` enrolls an identity and issues its credential.
+- `GET /api/messaging/assistants` lists identities and current grants.
+- `PUT /api/messaging/assistants/:id/grants` with `{ projectIds }` replaces the grant set.
+- `GET /api/messaging/assistants/:assistantId/projects/:projectId/thread` reads the desktop-only thread.
+- `POST /api/messaging/assistants/:assistantId/projects/:projectId/replies` addresses a user reply.
+- `DELETE /api/messaging/assistants/:id` permanently revokes an identity.
+
+These routes require the desktop user token; mutations also require `Idempotency-Key`. They are not available on
+either peer listener, and `pi-spore messaging` never relays that token. The enrollment result names
+`credentialFile` but does not return the bearer; transfer that file privately as above. Removing a project ends
+its grant; restoring it starts fresh, with old replies desktop-only and no pending-work resume. Revoke through
+`DELETE` when retiring or compromising an identity. There is no messaging UI or new administration CLI.
+
+## HTTP contract
+
+Use direct HTTP to the exact numeric bind address and port. Send the same `<IPv4>:<port>` as `Host`.
+No redirect, query string, `Origin`, duplicate headers or trailers. Forwarding headers convey no authority.
+Use `POST`, `Content-Type: application/json` (optional `; charset=utf-8`) and `Authorization: Bearer <credential>`.
+Read the credential from its file. No desktop, agent or MCP token. The body is one UTF-8 JSON object of at
+most 64 KiB. Only the fields below are allowed. Ids are 1–128 ASCII letters, digits, `_` or `-`.
+
+| Exact path | Body | HTTP 200 JSON |
+|---|---|---|
+| `/submit` | `{ projectId, kind, text }` | `{ requestId, status, reason }` |
+| `/status` | `{ projectId, requestId }` | `{ requestId, status, reason }` |
+| `/replies` | `{ projectId, requestId, after?, limit? }` | `{ replies: [{ id, author, text, createdAt }, …] }` |
+
+- Submit requires `Idempotency-Key`: 1–128 visible ASCII characters without spaces. Use a new key for
+  each submission. Retry the same body with the same key, even across transports. It returns the same
+  request id and **current** status, not a cached response. The bearer and project grant are checked again.
+- `kind` is `notice` or `question`. Text must be nonblank, at most 8,000 characters, without NUL or unpaired
+  surrogates. A notice is `delivered` when recorded, not necessarily read. A question starts `accepted`;
+  it can become `delivered`, `answered` or `failed`. `reason` is null except on failure (`unavailable` or
+  `declined`). A desktop reply answers an open question. Follow-ups do not change a terminal outcome.
+- Poll replies in insertion order. `author` is `user` or `recipient`. `createdAt` is Unix time in milliseconds.
+  Pass the last reply id as `after` to continue exclusively. `limit` is an integer from 1 to 100 (default 50).
+  No push, WebSockets, setup, thread browsing, user reply or recipient transitions on these ports.
+
+Application errors are JSON `{ error: { code } }` with no input or diagnostics:
+
+| HTTP | Codes |
+|---|---|
+| 400 | `ambiguous_headers`, `missing_key`, `bad_request` (encoding, JSON or schema) |
+| 401 | `unauthorized` (missing or malformed bearer header) |
+| 403 | `bad_peer`, `bad_host`, `bad_origin` |
+| 404 | `not_found` (path), `message_not_found` (unknown credential, no current grant, inaccessible request or cursor) |
+| 405 | `bad_method` |
+| 413 | `body_too_large` |
+| 415 | `bad_content_type` |
+| 422 | `idempotency_mismatch` (changed submission or key from an ended grant) |
+| 429 | `rate_limited` (120 requests per minute per listener, counted before authentication) |
+| 500 | `internal` |
+| 503 | `listener_off`, `project_unavailable` |
+
+## Synthetic remote REST example
+
+This is an example only, not live verification. It uses a placeholder Tailscale address and port.
+`http.client` connects directly, does not use proxy environment variables, and does not follow redirects; a 3xx
+response is an error. The credential path is the only argument. The bearer stays in the file and is used only in
+the header. The example prints selected nonsecret receipt fields, not the response body or credential.
+
+```sh
+python3 - /home/operator/.pi-spore/messaging/assistant.token <<'PY'
+import http.client
+import json
+from pathlib import Path
+import sys
+
+credential = Path(sys.argv[1]).read_text(encoding="utf-8").strip()
+body = {"projectId": "project-1", "kind": "notice", "text": "Ready"}
+connection = http.client.HTTPConnection("100.64.0.10", 7432, timeout=10)
+connection.request(
+    "POST",
+    "/submit",
+    body=json.dumps(body),
+    headers={
+        "Authorization": f"Bearer {credential}",
+        "Content-Type": "application/json",
+        "Idempotency-Key": "example-remote-notice-1",
+    },
+)
+response = connection.getresponse()
+payload = response.read()
+if response.status != 200:
+    raise SystemExit(f"messaging HTTP {response.status}")
+receipt = json.loads(payload)
+print(json.dumps({key: receipt[key] for key in ("requestId", "status", "reason")}))
+connection.close()
+PY
+```
+
+For `/status` or `/replies`, use the same direct connection and headers without `Idempotency-Key` and the
+corresponding JSON body. Retry a submission with the identical body and key. Do not expand the file contents
+into a shell argument, use a proxy, or use Serve or Funnel.
+
+## Rollback
+
+Revoke a compromised or retired identity immediately through the desktop API. Delete private copies;
+file deletion alone does not revoke access. Revocation is permanent. Removing and restoring a project starts
+a fresh grant: old replies stay desktop-only and pending work never resumes. To stop a transport, switch it
+off and restart. Disable both to stop all peer traffic. Remove the dedicated firewall allowance when retiring
+Tailscale messaging. Switching off a listener does not erase history or revoke credentials.

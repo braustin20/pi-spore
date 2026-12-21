@@ -445,7 +445,7 @@ packages/
   server/       the runnable server: startup and the plain-list module registry
   ui/           shared web components, stylesheet, and themes (Tailwind + Radix, ADR 0029)
   web/          React app shell (top bar, rail, theme menu) and web module registry
-  cli/          pi-spore CLI over the HTTP API, and the commands that run the server (ADR 0184)
+  cli/          pi-spore CLI over the HTTP APIs, scoped loopback messaging, and server commands (ADR 0184)
 modules/<id>/   one npm package per module, @pi-spore/mod-<id>
   src/server.ts server entry: exports the ServerModule and any interface keys and types
   src/web.tsx   web entry: exports the WebModule (pages)
@@ -2256,8 +2256,8 @@ to the listener.
 
 The main server keeps its guards unchanged. The listener does not use `guardRequest`, because its peer is not
 loopback. It has its own checks: the MCP token, a known Host, no `Origin`, and caps on body size and request rate.
-The Tailscale grant that lets Unraid reach the listener port is applied by the operator with the user's yes (card
-Hermes 1.4).
+The operator restricts the MCP port by source in the desktop firewall (ADR 0203). Assistant messaging is a
+separate channel (section 11i); its grants do not apply to MCP requests.
 
 ### Connector
 
@@ -2712,6 +2712,76 @@ the apply and its route back.
   `src/apply.test.ts`, and `src/route.test.ts` cover the probe, the first yes, and the second yes and the rollback.
   Neither fake is live proof; card Hermes 3.4 is.
 
+## 11i. Assistant messaging
+
+`modules/messaging` owns setup and conversations ([ADR 0226](decisions/0226-scoped-assistant-messaging.md)).
+Under `/api/messaging/assistants`, the main server requires the user token. Mutations require a fresh
+`Idempotency-Key` per operation. Retry the same request with the same key.
+
+| Method and suffix | Result |
+|---|---|
+| `POST` `{ label, projectIds }` | Enroll an assistant and issue its credential (201). |
+| `GET` | `{ assistants }`, including revoked identities. |
+| `PUT /:id/grants` `{ projectIds }` | Replace the whole set. An empty list ends all grants. |
+| `DELETE /:id` | Revoke the assistant permanently and end all grants. |
+
+Setup mutations return the assistant's id, label, creation and revocation times, credential file location and current
+project grants. Only the server chooses ids and file names. It creates the private file exclusively before
+committing access. The operator transfers the credential privately. SQLite holds only its SHA-256 verifier in
+`messaging_assistants`. Revocation invalidates the bearer regardless of any remaining file copies.
+
+`messaging_grants` retains ended rows. Unchanged projects keep their grant ids; regrants get new ones.
+`messaging_setup` records successful changes and their nonsecret results in the same transaction. Even before
+core caches a response, or after it expires, a retry cannot issue another credential or restore removed access.
+A replayed response describes the original change. Use `GET` to see current state.
+
+Under `/:assistantId/projects/:projectId` on the same desktop routes:
+
+- `GET /thread` returns `{ entries }` in insertion order, including ended grants. Each has an id, grant id,
+  author, text and creation time. Assistant entries include kind, status and reason. Replies name the request id.
+- `POST /replies` `{ grantId, requestId, text }` addresses the assistant on that grant. It returns the user
+  reply (201). The first reply answers an open question. Follow-ups do not change terminal outcomes.
+
+`MessagingLookupKey` resolves a bearer and project id to assistant, project and grant ids or no access.
+The service checks project registration through `ProjectsKey` and verifies the exact live grant after the
+project read, in the same transaction as each operation. `messaging_entries` stores requests and replies
+in one sequence. Peer submissions and user replies store their retry keys with the entries.
+A peer retry for the same assistant and project returns the same request id and current status.
+Changed input or a key from an ended grant gets 422, never a new request. Peer calls bypass the desktop
+response cache.
+
+`MessagingPeerKey` exposes three calls, not routes on the main server. All take a bearer first:
+
+- `submit` takes an `Idempotency-Key` and `{ projectId, kind, text }`. A `notice` is `delivered` when recorded,
+  not necessarily read. A `question` starts `accepted`.
+- `status` takes `{ projectId, requestId }`. Both calls return `{ requestId, status, reason }`. The reason is
+  null unless the question failed (`unavailable` or `declined`).
+- `replies` takes `{ projectId, requestId, after?, limit? }` and returns `{ replies }`, each with `id`,
+  `author` (`user` or `recipient`), `text` and `createdAt`. Pass the last reply id as `after` to poll for
+  more. The default limit is 50, maximum 100. No push.
+
+Only a trusted consumer can use `MessagingRecipientKey` to mark a question delivered, answer it with external
+reply text or mark it failed. It must supply the original assistant, project, grant and request ids. No
+consumer is wired yet. Peer text is data, never authorization.
+
+`src/listener.ts` starts independent `node:http` servers from global settings in `onStarted`.
+`messaging.loopback.enabled` and `messaging.tailscale.enabled` default to false. Their `.port` settings
+(defaults 7431 and 7432) must be distinct when both are on. The first binds `127.0.0.1`, the second a
+local Tailscale IPv4 address. No fallback or polling. Each rechecks its switch before calling the peer
+service. Restart to bind, move or close a listener. Process exit closes both.
+
+Both take the same messaging bearer and expose only `POST /submit`, `/status` and `/replies`, outside
+the desktop app. See [messaging.md](messaging.md) for guards, wire format, errors and the operator's
+separate source firewall rule. No Serve or Funnel.
+
+The scoped CLI in `packages/cli/src/messaging.ts` reads one JSON object from stdin and POSTs directly to
+`http://127.0.0.1:<port>/{submit,status,replies}`. It requires `--credential-file`; submit also requires
+`--retry-key`, and `--port` defaults to 7431. It checks a private regular credential file, its parent
+directory modes, and the issued credential format. It does not read the desktop token or honor desktop
+URL, port, or token overrides. It does not follow redirects, use a proxy, or fall back to another address.
+Success prints only validated JSON; errors use safe stderr and a nonzero exit. There is no messaging UI
+or automatic responder. The CLI and API do not sandbox a local process or change desktop authentication.
+
 ## 11. Unity module
 
 See [ADR 0011](decisions/0011-unity-support.md).
@@ -3165,8 +3235,8 @@ once; it proxies `https://<machine>.<tailnet>.ts.net/` to the loopback port and 
 The token check follows for `/api/*` and sockets. pi-spore never runs `tailscale` and never uses Funnel.
 `pi-spore remote` prints the serve command and the URLs.
 
-The Hermes MCP listener is the one listener outside these rules. It binds the desktop's Tailscale address, on its
-own port and token, and is off by default (section 11h, ADR 0202).
+The Hermes MCP listener binds the desktop's Tailscale address, on its own port and token, and is off by default
+(section 11h, ADR 0202). The messaging listeners also sit outside these rules (section 11i).
 
 `config.toml` sketch:
 
@@ -3383,6 +3453,8 @@ open flags are not touched. The archive button shows on touch screens. Diffs are
   hermes/                (0700) Hermes key and MCP listener token, read by the hermes module (ADR 0202)
     pi-spore.key         Hermes profile key (0600)
     mcp.token            MCP listener token (0600)
+  messaging/             (0700) assistant credentials for private transfer (ADR 0226)
+    <assistant>.token    one messaging bearer (0600)
   providers/<name>.key   provider keys the user puts there by hand; Pi reads them with !cat (ADR 0204, ADR 0205)
   providers/applies/<apply>/   (0700) models.json and settings.json bytes before and after each provider apply
                          and its route (0600)
@@ -3572,6 +3644,8 @@ row and is tried again on the next sweep. Each kind of data deleted gets one log
   with its body; a read-only token may read), `POST /api/bridge/cards`, `POST /api/bridge/cards/:id` (change), and
   `POST /api/bridge/cards/:id/start` (files an approval). The mutating
   ones refuse a read-only side chat with 403 `read_only_chat`.
+- Section 11i covers user-only setup, thread reads and replies under `/api/messaging/assistants` and the
+  separate [messaging API](messaging.md) for assistants. The latter serves no desktop routes or WebSockets.
 - `GET /api/bridge/project-status` is planner-only and answers `{ status }`. It derives the project from the
   authenticated planner workspace, not a caller-supplied selector, and refuses non-planner callers with 403
   `not_a_planner`. It has no project selector or path input and returns the same status as the user route.
@@ -3610,8 +3684,11 @@ row and is tried again on the next sweep. Each kind of data deleted gets one log
 - CLI for jobs: `pi-spore jobs [--all]` (id, kind, state, step, error), `pi-spore jobs retry <id>`, `pi-spore jobs
   cancel <id>`.
 - `GET /api/health` returns status, version, uptime, and enabled modules. Store status is added with the store.
-- The CLI (`pi-spore`) reads `~/.pi-spore/token` and calls the API. Agents use spore-bridge instead. Its server
-  address is `PI_SPORE_URL`, else `http://127.0.0.1:$PI_SPORE_PORT`, else `http://127.0.0.1:7420`.
+- The desktop CLI (`pi-spore`) reads `~/.pi-spore/token` and calls the API. Agents use spore-bridge instead. Its
+  server address is `PI_SPORE_URL`, else `http://127.0.0.1:$PI_SPORE_PORT`, else `http://127.0.0.1:7420`.
+  The `messaging submit`, `messaging status`, and `messaging replies` subcommands are independent: they dispatch
+  before that URL or token resolution and use only the scoped peer API and explicit credential file described in
+  section 11i. See [messaging.md](messaging.md) for flags, stdin/stdout, retry, polling, and safe remote examples.
 - The CLI also runs the server (ADR 0184). These commands run local programs through `CliDeps.system.run`, with argv
   and no shell; tests fake it. `CliDeps.system.capture` is the same with stdout and stderr captured into one string,
   for the program whose output must not reach the terminal.
