@@ -2,10 +2,9 @@
 import { type ApiClient, ApiContext, ApiRequestError, type WebHost } from "@pi-spore/module-api";
 import { routerSettingEntries } from "@pi-spore/router";
 import type { SettingEntry, SettingSource, Workspace } from "@pi-spore/shared";
-import type { ComponentType } from "react";
-import { act } from "react";
-import { createRoot } from "react-dom/client";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, type ComponentType, type ReactNode } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { projectsWeb, SettingsPageKey, type SettingsPageView } from "./web.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -66,8 +65,21 @@ const view = (value: string) => ({
   settings: [entry("worktree.branch_prefix", value, "workspace")],
 });
 
-let container: HTMLElement | undefined;
-afterEach(() => container?.remove());
+let container: HTMLElement;
+let reactRoot: Root;
+beforeEach(() => {
+  container = document.body.appendChild(document.createElement("div"));
+  reactRoot = createRoot(container);
+});
+afterEach(() => {
+  act(() => reactRoot.unmount());
+  container.remove();
+});
+
+async function mount(api: ApiClient, page: ReactNode) {
+  await act(async () => reactRoot.render(<ApiContext value={api}>{page}</ApiContext>));
+  return container;
+}
 
 describe("the workspace settings panel", () => {
   it("ignores a slow answer for a workspace that is no longer picked", async () => {
@@ -90,15 +102,7 @@ describe("the workspace settings panel", () => {
         return new Promise((resolve) => answers.set(path, resolve));
       },
     } as unknown as ApiClient;
-    container = document.body.appendChild(document.createElement("div"));
-    const root = container;
-    await act(async () => {
-      createRoot(root).render(
-        <ApiContext value={api}>
-          <Page />
-        </ApiContext>,
-      );
-    });
+    const root = await mount(api, <Page />);
     const select = root.querySelector("select[aria-label='Workspace']") as HTMLSelectElement;
     const pick = async (id: string) => {
       await act(async () => {
@@ -139,22 +143,12 @@ async function render(
   get: (path: string) => unknown,
   send: (method: string, path: string, body: unknown) => Promise<unknown>,
 ) {
-  container?.remove();
   const Page = pageAt(path);
   const api = {
     get: (asked: string) => Promise.resolve(get(asked)),
     send,
   } as unknown as ApiClient;
-  container = document.body.appendChild(document.createElement("div"));
-  const root = container;
-  await act(async () => {
-    createRoot(root).render(
-      <ApiContext value={api}>
-        <Page params={params} />
-      </ApiContext>,
-    );
-  });
-  return root;
+  return mount(api, <Page params={params} />);
 }
 
 function rowOf(root: HTMLElement, text: string): HTMLElement {
@@ -1024,15 +1018,7 @@ describe("the settings page slot", () => {
       get: (path: string) =>
         Promise.resolve(path === "projects/settings" ? { settings: [] } : { workspaces: [] }),
     } as unknown as ApiClient;
-    container = document.body.appendChild(document.createElement("div"));
-    const root = container;
-    await act(async () => {
-      createRoot(root).render(
-        <ApiContext value={api}>
-          <Shown />
-        </ApiContext>,
-      );
-    });
+    const root = await mount(api, <Shown />);
     const text = root.textContent ?? "";
     expect(text).toContain("Extra section");
     expect(text.indexOf("Global settings")).toBeLessThan(text.indexOf("Extra section"));
