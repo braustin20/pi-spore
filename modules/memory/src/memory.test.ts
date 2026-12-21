@@ -199,6 +199,9 @@ it("keeps planner evidence separate from a versioned human correction", async ()
     code: "memory_changed",
   });
   expect(readFileSync(file(id), "utf8")).toBe(manual);
+  const latest = await memory.read(target);
+  await memory.correct(target, { ...fields, version: latest.version });
+  expect(await memory.read(target)).not.toHaveProperty("correctedBy");
 });
 
 it("refuses to repeat a direct request interrupted after file publication", async () => {

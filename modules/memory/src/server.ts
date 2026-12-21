@@ -184,6 +184,8 @@ export const memoryModule: ServerModule = {
           if (metadata.revision === Number.MAX_SAFE_INTEGER) {
             throw new ApiError(409, "revision_limit", "Cannot increment this note's revision");
           }
+          if (operation) metadata.correctedBy = human(operation.source);
+          else delete metadata.correctedBy;
           const now = host.now();
           return saveNote(
             home,
@@ -195,7 +197,6 @@ export const memoryModule: ServerModule = {
               revision: metadata.revision + 1,
               updatedAt: now,
               correctedAt: now,
-              correctedBy: human(operation?.source),
             },
             body,
             "correct",
