@@ -168,6 +168,15 @@ export interface WorkspaceMainProps {
   projectAgent?: { name: string; switcher: ReactNode };
 }
 
+export interface ProjectAgentData {
+  /** Projects ordered by browser visit recency, then directory order. Undefined while projects load. */
+  projects: readonly Project[] | undefined;
+  /** Workspaces from the live workspace registry subscription. Undefined before the first snapshot. */
+  workspaces: readonly Workspace[] | undefined;
+}
+
+export type UseProjectAgentData = () => ProjectAgentData;
+
 export interface WorkspaceView {
   /** Adds a section to the right column. */
   addPanel(panel: WorkspacePanel): void;
@@ -190,6 +199,8 @@ export interface WorkspaceView {
   setStatus(useStatus: UseWorkspaceStatus): void;
   /** The form the workspace view shows to start a workspace. */
   CreateForm: ComponentType<CreateWorkspaceFormProps>;
+  /** Read-only Project Agent data for other pages, such as Home. */
+  useProjectAgentData: UseProjectAgentData;
 }
 
 export const WorkspaceViewKey = defineInterface<WorkspaceView>("workspaces", "view");

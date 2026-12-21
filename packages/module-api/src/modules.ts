@@ -237,6 +237,11 @@ export interface RailItem {
    * still answers its path. The rail calls it on every render, always, so it may use other hooks.
    */
   useVisible?: () => boolean;
+  /**
+   * A React hook that returns a destination override, such as resuming the last viewed item. Undefined uses the
+   * registered page path. The rail calls it on every render, always, so it may use other hooks.
+   */
+  useHref?: () => string | undefined;
 }
 
 export interface WebPage {

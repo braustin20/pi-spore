@@ -1,4 +1,10 @@
 import { type AgentsWeb, AgentsWebKey } from "@pi-spore/mod-agents/web";
+import {
+  type ProjectAgentData,
+  projectAgentHref,
+  type UseProjectAgentData,
+  WorkspaceViewKey,
+} from "@pi-spore/mod-workspaces/web";
 import { type ApiClient, useApi, type WebModule } from "@pi-spore/module-api";
 import {
   type Approval,
@@ -9,6 +15,7 @@ import {
   itemKey,
   type Job,
   notification,
+  type Project,
   type RunningItem,
 } from "@pi-spore/shared";
 import {
@@ -21,11 +28,12 @@ import {
   PageHeader,
   Panel,
   PanelHeader,
+  StatusLine,
   showToast,
   Textarea,
   usePhone,
 } from "@pi-spore/ui";
-import { Bell, CheckCheck, House } from "lucide-react";
+import { Bell, CheckCheck, ChevronDown, House } from "lucide-react";
 import {
   type ComponentType,
   type ReactNode,
@@ -46,13 +54,14 @@ const approvalViews = new Map<string, ComponentType<ApprovalViewProps>>();
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-function ago(at: number, now: number): string {
+function ago(at: number, now: number, compact = false): string {
   const seconds = Math.max(0, Math.round((now - at) / 1_000));
   if (seconds < 60) return "just now";
   const minutes = Math.round(seconds / 60);
-  if (minutes < 60) return `${minutes} min ago`;
+  if (minutes < 60) return compact ? `${minutes}m` : `${minutes} min ago`;
   const hours = Math.round(minutes / 60);
-  if (hours < 24) return `${hours} h ago`;
+  if (hours < 24) return compact ? `${hours}h` : `${hours} h ago`;
+  if (compact) return `${Math.floor(hours / 24)}d`;
   return new Date(at).toLocaleString();
 }
 
@@ -353,6 +362,133 @@ const RUNNING_TEXT: Record<RunningItem["status"], string> = {
   failed: "Failed",
 };
 
+function runningTone(run: RunningItem) {
+  return run.status === "waiting" || (run.detail && run.status !== "pipeline") ? "warn" : "run";
+}
+
+function RunningRow({ run }: { run: RunningItem }) {
+  return (
+    <li className="flex items-center gap-3 py-2.5 text-[13px] max-md:grid max-md:grid-cols-[minmax(0,1fr)_fit-content(50%)] max-md:gap-1.5">
+      <a href={`#/workspaces/${run.workspace.id}`} className="[overflow-wrap:anywhere] md:w-[28%]">
+        {run.workspace.name}
+      </a>
+      <div className="min-w-0 flex-1 max-md:col-span-2 max-md:row-start-2">
+        <div className="flex items-center gap-1">
+          <a href={chatHref(run.workspace, run.chat)} className="truncate text-fg underline">
+            {chatName(run.chat)}
+          </a>
+          {run.others !== undefined && <span className="shrink-0">· +{run.others} more</span>}
+        </div>
+        {run.activity !== undefined && (
+          <div title={run.activity} className="mt-0.5 truncate text-xs text-muted">
+            {run.activity}
+          </div>
+        )}
+      </div>
+      <Chip tone={runningTone(run)} className="min-w-0 rounded-full px-2 py-0.5 md:max-w-[30%]">
+        {run.detail ?? RUNNING_TEXT[run.status]}
+      </Chip>
+      <span className="text-xs text-muted max-md:col-span-2 md:w-19 md:text-right">
+        since {ago(run.since, Date.now(), true)}
+      </span>
+    </li>
+  );
+}
+
+function RunningWork({ name, runs }: { name: string; runs: RunningItem[] }) {
+  const [expanded, setExpanded] = useState(false);
+  const noun = runs.length === 1 ? "workspace" : "workspaces";
+  return (
+    <>
+      <Button
+        className="h-10 justify-between px-3 text-[13px] max-md:px-2 max-md:text-xs"
+        aria-label={`${runs.length} running ${noun} for ${name}`}
+        aria-expanded={expanded}
+        onClick={() => setExpanded(!expanded)}
+      >
+        <span>
+          {runs.length} <span className="max-md:hidden">running </span>
+          {noun}
+        </span>
+        <ChevronDown aria-hidden className={expanded ? "rotate-180" : ""} />
+      </Button>
+      {expanded && (
+        <ul className="col-span-2 mb-3 ml-1.5 divide-y divide-line border-l-2 border-line pl-4 max-md:pl-3">
+          {runs.map((run) => (
+            <RunningRow key={run.workspace.id} run={run} />
+          ))}
+        </ul>
+      )}
+    </>
+  );
+}
+
+function ProjectAgents({
+  projects,
+  workspaces,
+  running,
+}: ProjectAgentData & { running: RunningItem[] }) {
+  if (!projects || !workspaces) return null;
+  const groups = new Map<string, { project: Project; planner?: RunningItem; runs: RunningItem[] }>(
+    projects.map((project) => [project.id, { project, runs: [] }]),
+  );
+  const registry = new Map(workspaces.map((workspace) => [workspace.id, workspace]));
+  for (const run of running) {
+    const workspace = registry.get(run.workspace.id);
+    if (!workspace) continue;
+    const group = groups.get(workspace.projectId);
+    if (!group) continue;
+    if (workspace.planner) group.planner = run;
+    else group.runs.push(run);
+  }
+  return (
+    <Panel aria-label="Project Agents">
+      <PanelHeader title="Project Agents">
+        <a href="#/project-agents" className="text-[13px] font-medium underline">
+          All agents →
+        </a>
+      </PanelHeader>
+      <ul className="divide-y divide-line">
+        {[...groups.values()].map(({ project, planner, runs }) => (
+          <li
+            key={project.id}
+            className="grid grid-cols-[minmax(0,1fr)_202px] items-center gap-x-3 max-md:grid-cols-[minmax(0,1fr)_136px] max-md:gap-x-2"
+          >
+            <div className="flex min-h-15 items-center gap-3 py-2 text-sm max-md:flex-col max-md:items-start max-md:justify-center max-md:gap-0.5">
+              <a
+                href={projectAgentHref(project.id)}
+                className="font-semibold underline [overflow-wrap:anywhere] md:flex-1"
+              >
+                {project.name}
+              </a>
+              {planner ? (
+                <StatusLine
+                  tone={runningTone(planner)}
+                  className="max-w-full md:max-w-1/2"
+                  title={planner.detail}
+                >
+                  {planner.detail
+                    ? `Agent: ${planner.detail}`
+                    : `Agent ${RUNNING_TEXT[planner.status].toLowerCase()}`}
+                </StatusLine>
+              ) : (
+                <span className="text-xs text-muted">Agent idle</span>
+              )}
+            </div>
+            {runs.length > 0 ? (
+              <RunningWork name={project.name} runs={runs} />
+            ) : (
+              <span className="pl-3 text-[13px] text-muted max-md:pl-2 max-md:text-xs">
+                No running work
+              </span>
+            )}
+          </li>
+        ))}
+      </ul>
+    </Panel>
+  );
+}
+
 /** A restart stopped this job part way. Retry runs its step again; Cancel ends it. */
 function InterruptedJob({ job, onError }: { job: Job; onError: (text: string) => void }) {
   const api = useApi();
@@ -411,9 +547,14 @@ function reportFocus(api: ApiClient, page: string, focused: boolean): void {
 /** How often a focused desktop page says so again, well inside the 60 seconds the server keeps it. */
 const FOCUS_MS = 30_000;
 
-function makeHomePage(store: InboxStore, DialogCard: AgentsWeb["DialogCard"]) {
+function makeHomePage(
+  store: InboxStore,
+  DialogCard: AgentsWeb["DialogCard"],
+  useProjectAgentData: UseProjectAgentData,
+) {
   return function HomePage() {
     const inbox = useSyncExternalStore(store.subscribe, store.get);
+    const projectAgents = useProjectAgentData();
     const [error, setError] = useState<string | undefined>();
     useEffect(() => {
       // The badge on the app's icon counts what Home holds, so opening Home clears it.
@@ -459,57 +600,7 @@ function makeHomePage(store: InboxStore, DialogCard: AgentsWeb["DialogCard"]) {
             </ul>
           </Panel>
         )}
-        {inbox && inbox.running.length > 0 && (
-          <Panel>
-            <PanelHeader title="Running" />
-            <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
-              {inbox.running.map((run) => (
-                <li
-                  key={run.workspace.id}
-                  className="flex items-center gap-2 text-sm max-md:flex-wrap"
-                >
-                  <a
-                    href={`#/workspaces/${run.workspace.id}`}
-                    className="min-w-0 flex-1 truncate max-md:basis-full"
-                  >
-                    {run.workspace.name}
-                  </a>
-                  <span className="w-24 shrink-0 truncate text-muted max-md:w-auto">
-                    {run.workspace.projectName}
-                  </span>
-                  {/* The chat name, then what it did last, so the two read as one column. On a phone the
-                      column takes a whole line, so the long activity text has room. */}
-                  <div className="flex w-56 min-w-0 shrink-0 flex-col max-md:basis-full">
-                    <a href={chatHref(run.workspace, run.chat)} className="truncate text-muted">
-                      {chatName(run.chat)}
-                    </a>
-                    {run.activity !== undefined && (
-                      <span title={run.activity} className="truncate text-xs text-muted">
-                        {run.activity}
-                      </span>
-                    )}
-                  </div>
-                  <Chip
-                    tone={
-                      run.status === "waiting" || (run.detail && run.status !== "pipeline")
-                        ? "warn"
-                        : "run"
-                    }
-                  >
-                    {run.detail ?? RUNNING_TEXT[run.status]}
-                  </Chip>
-                  {/* A fixed slot on every row, so the columns line up with and without the count. */}
-                  <span className="w-14 shrink-0 text-xs whitespace-nowrap text-muted max-md:w-auto max-md:empty:hidden">
-                    {run.others !== undefined && `+${run.others} more`}
-                  </span>
-                  <span className="w-28 shrink-0 text-right text-xs whitespace-nowrap text-muted max-md:w-auto">
-                    since {ago(run.since, Date.now())}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          </Panel>
-        )}
+        {inbox && <ProjectAgents {...projectAgents} running={inbox.running} />}
       </Page>
     );
   };
@@ -517,10 +608,11 @@ function makeHomePage(store: InboxStore, DialogCard: AgentsWeb["DialogCard"]) {
 
 export const attentionWeb: WebModule = {
   id: "attention",
-  requires: ["agents"],
+  requires: ["agents", "workspaces"],
   core: true,
   setup(host) {
     const { DialogCard, addChatPanel, setUserWaits, shownChat } = host.use(AgentsWebKey);
+    const { useProjectAgentData } = host.use(WorkspaceViewKey);
     const store = createInboxStore(host.api, (item) => notifyItem(item, shownChat));
     setUserWaits(() => {
       const inbox = useSyncExternalStore(store.subscribe, store.get);
@@ -545,7 +637,7 @@ export const attentionWeb: WebModule = {
           return (inbox?.items.length ?? 0) + (inbox?.interrupted.length ?? 0);
         },
       },
-      component: makeHomePage(store, DialogCard),
+      component: makeHomePage(store, DialogCard, useProjectAgentData),
     });
     if (window.matchMedia(DESKTOP_QUERY).matches) {
       const page = crypto.randomUUID();

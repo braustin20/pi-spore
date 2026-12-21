@@ -12,6 +12,7 @@ let root: Root | undefined;
 afterEach(() => {
   act(() => root?.unmount());
   container?.remove();
+  window.location.hash = "";
 });
 
 async function renderApp(pages: readonly WebPage[] = []): Promise<HTMLElement> {
@@ -71,5 +72,27 @@ describe("the rail", () => {
     expect(links).toContain("#/shown");
     expect(links).toContain("#/on");
     expect(links).not.toContain("#/hidden");
+  });
+
+  it("uses a destination hook without changing highlight by registered path", async () => {
+    window.location.hash = "#/project-agents/p1/chats/old";
+    const app = await renderApp([
+      {
+        path: "/project-agents",
+        title: "Project Agents",
+        component: () => null,
+        rail: {
+          order: 1,
+          icon: NoIcon,
+          useHref: () => "#/project-agents/p1",
+        },
+      },
+    ]);
+    const links = [...app.querySelectorAll('nav[aria-label="Main"] a')];
+    expect(links).toHaveLength(2);
+    for (const link of links) {
+      expect(link.getAttribute("href")).toBe("#/project-agents/p1");
+      expect(link.getAttribute("aria-current")).toBe("page");
+    }
   });
 });

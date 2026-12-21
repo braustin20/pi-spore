@@ -276,7 +276,7 @@ function answerText(step: QuestionStep, answer: StepAnswer, n: number): string {
 }
 
 /**
- * Home's Running panel shows one row per workspace. A workspace's row shows the chat that says most about
+ * The inbox has one running row per workspace. A workspace's row shows the chat that says most about
  * its work: a stage chat that works, then a stage chat that waits for a worker slot, then the workspace's active
  * worker chat, then the newest of the rest. `others` counts the chats behind the row; a worker chat that waits
  * on its pipeline reports "pipeline", which only waits for the stage, so it does not count. A workspace that works
@@ -307,7 +307,7 @@ export function buildWorkspaceRows(items: RunningItem[]): RunningItem[] {
     } else if (item.status !== "pipeline") row.others += 1;
   }
   // A row can show an older chat than the one that first stood for its workspace, so sort the rows again: Home
-  // lists running work newest first.
+  // lists running work newest first within each project.
   const chosen = [...rows.values()];
   chosen.sort((a, b) => b.kept.since - a.kept.since);
   return chosen.map(({ kept, others }) => (others > 0 ? { ...kept, others } : kept));
@@ -584,7 +584,7 @@ export const createAttentionModule = ({
       if (change === "chat" && !agents.get(agentId).active) closeQuestions(agentId);
       changed();
     });
-    // A run starts or ends, so which workspaces work changes, and with them Home's Running panel.
+    // A run starting or ending can change Home's running workspace counts.
     agents.onWorkspaceWorkingFor(() => changed());
     // What a deleted chat or workspace asked goes with it.
     const deleteWhere = (column: "agent_id" | "workspace_id", id: string) => {

@@ -104,6 +104,9 @@ not built in v1.
 - R5.6 Extension dialogs (select, confirm, input) from Pi extensions appear in the chat and on Home.
 - R5.7 Project Agents lists all projects without selecting one or starting a chat. The directory and the shortcut
   under Workspaces open the same project chat view. It distinguishes the active chat from the one being viewed.
+  The rail and phone header resume the last successfully viewed project's active chat in this browser. The explicit
+  directory remains available, and a missing or removed last project returns to it. An explicit older-chat link
+  keeps that read-only history without making it active.
 
 ## R6. Review pipelines
 
@@ -215,7 +218,9 @@ not built in v1.
 ## R15. Attention
 
 - R15.1 A Home page shows what needs the user across projects: waiting for input, questions, approvals, extension
-  dialogs, failures, and running work.
+  dialogs, failures, and running work. Home links to every Project Agent in this browser's visit order, including
+  read-only visits. Unvisited projects follow in directory order. Each project shows its agent's status separately
+  from the count of running workspaces, which expand in place. Background activity never reorders projects.
 - R15.2 Desktop notifications.
 - R15.3 Park a workspace.
 

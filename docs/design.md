@@ -110,12 +110,17 @@ What exists now:
 - **Rail:** Home, Board, Runs, Workspaces, Project Agents, Projects, Usage, Settings and, when enabled, Hermes.
   A module adds an entry with
   `rail: { order, icon }` on its page; only pages that exist get one.
-- **Project Agents:** the bot opens a centered list of projects. Choose one here or use Project Agent under
-  Workspaces. The bot stays lit. The project list sits beside the chat, with no workspace rows or Details. On a
-  phone the list opens from the header as a bottom sheet and closes on selection. The header names the project
-  and Project Agent. Status belongs to the chat. The tabs (phone: chat picker) mark the current selection and
-  label the active conversation separately. New chat is visible at both widths. An older conversation shows
-  Make active in place of the composer.
+- **Home:** the Project Agents panel links to the directory with **All agents →**. Each project name opens its
+  agent. The status sits beside the name on desktop and below it on phones. The running workspace count opens
+  an indented list with workspace and chat links, extra chat count, activity, status and time. On phones the
+  44 px button says “2 workspaces” with the full accessible label. “No running work” is plain text.
+- **Project Agents:** the explicit directory shows a centered list of projects. Choose one here or use Project Agent
+  under Workspaces. The bot stays lit. The rail and phone header resume the last project viewed in this browser using its
+  active chat; the explicit directory remains available, and a missing or removed saved project opens the directory
+  instead. The project list sits beside the chat, with no workspace rows or Details. On a phone the list opens from
+  the header as a bottom sheet and closes on selection. The header names the project and Project Agent. Status belongs
+  to the chat. The tabs (phone: chat picker) mark the current selection and label the active conversation separately.
+  New chat is visible at both widths. An older conversation shows Make active in place of the composer.
 - **Workspace list:** one group per project, sorted by name, with a divider heading when there are two or more.
   Inside a project: Active, then Parked; Archived behind "Show archived". Newest activity first. Each row: name,
   age, branch, and a status line from the agent ("Working", "Idle", "Agent failed", "Parked").
