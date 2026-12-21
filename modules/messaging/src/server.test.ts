@@ -20,6 +20,7 @@ const root = "/api/messaging/assistants";
 let home: string;
 let server: TestServer;
 let lookup: MessagingLookup;
+let expireCoreResponses: () => void;
 
 async function start(firstId = 0) {
   server = await createTestServer(
@@ -33,6 +34,7 @@ async function start(firstId = 0) {
         core: false,
         setup(host) {
           lookup = host.use(MessagingLookupKey);
+          expireCoreResponses = () => host.pruneResponses(host.now());
         },
       },
     ],
@@ -78,14 +80,15 @@ it("issues one private credential across concurrent setup and replay after resta
   const created = await assistant(first);
   const folder = join(home, "messaging");
   expect(statSync(folder).mode & 0o777).toBe(0o700);
-  expect(readdirSync(folder)).toEqual([`${created.id}.token`]);
   expect(created.credentialFile).toBe(join(folder, `${created.id}.token`));
   expect(statSync(created.credentialFile).mode & 0o777).toBe(0o600);
   const bearer = readFileSync(created.credentialFile, "utf8");
   expect(bearer.length).toBeGreaterThanOrEqual(43);
+  expireCoreResponses();
   server.close();
   await start(100);
   const retried = await assistant(await enroll());
+  expect(readdirSync(folder)).toEqual([`${created.id}.token`]);
   const results = [created, await assistant(concurrent), retried, ...(await list())];
   expect(JSON.stringify(results).includes(bearer)).toBe(false);
   expect(results).toEqual([created, created, created, created]);
@@ -124,12 +127,13 @@ it("keeps unchanged grants, starts regrants fresh and permanently revokes only t
   expect(await lookup(other, a)).toBeUndefined();
   expect((await replace("bad", [b, "missing"])).status).toBe(404);
   expect(await lookup(bearer, b)).toBeUndefined();
-  await assistant(await replace("both", [a, b]), 200);
+  const both = await assistant(await replace("both", [a, b]), 200);
   expect(await lookup(bearer, a)).toEqual(initial);
   const retained = await lookup(bearer, b);
   expect(retained).toBeDefined();
   await assistant(await replace("remove", [b]), 200);
-  await replace("both", [a, b]);
+  expireCoreResponses();
+  expect(await assistant(await replace("both", [a, b]), 200)).toEqual(both);
   expect(await lookup(bearer, a)).toBeUndefined();
   await assistant(await replace("restore", [a, b]), 200);
   const fresh = await lookup(bearer, a);
