@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   agentEnv,
   modelArgs,
+  PLANNER_CHAT_TOOLS,
   readRoleDefaults,
   resolveResourceArgs,
   SPORE_EXTENSIONS,
@@ -190,6 +191,15 @@ describe("readRoleDefaults", () => {
     await expect(readRoleDefaults(agentDir, "worker")).rejects.toThrow(
       "settings.json is not valid JSON",
     );
+  });
+});
+
+describe("planner launch tools", () => {
+  it("allows project answers without opening the orchestrator ask tool", () => {
+    const tools = PLANNER_CHAT_TOOLS[1]?.split(",") ?? [];
+    expect(tools).toContain("answer_project_question");
+    expect(tools).toContain("request_human_input");
+    expect(tools).not.toContain("ask_project_agent");
   });
 });
 
