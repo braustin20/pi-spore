@@ -42,6 +42,8 @@ section, update this map in the same change.
 - [11h. Remote peers (Hermes)](architecture.md#11h-remote-peers-hermes): the Hermes profile `pi-spore` as a remote
   teammate, the connector, `ask_hermes` handoffs, the chat page, the MCP listener and requests from Hermes
   (`reply_hermes`), the trust boundary with its ports, the provider manifest, and the provider probe.
+- [11i. Assistant messaging](architecture.md#11i-assistant-messaging): desktop setup, credentials, project grants
+  and the planned messaging boundary.
 - [11. Unity module](architecture.md#11-unity-module): Unity detection, the Library copy, the editor lease, and
   test gates.
 - [12. Kanban](architecture.md#12-kanban): the board, cards, and how cards move with workspaces and runs.
@@ -233,7 +235,8 @@ section, update this map in the same change.
 - [0201](decisions/0201-nudge-once-on-a-model-server-error.md): Nudge a stage agent once on a model server error,
   then block; a usage limit blocks at once. Accepted.
 - [0202](decisions/0202-hermes-remote-teammate.md): The Hermes profile `pi-spore` is a remote teammate, reached
-  through one connector and an MCP listener. Accepted; changed in part by 0203.
+  through one connector and an MCP listener. Accepted; changed in part by 0203; superseded only for assistant
+  messaging by 0224.
 - [0203](decisions/0203-hermes-mcp-port-locked-by-desktop-firewall.md): The desktop firewall, not a Tailscale grant,
   limits the Hermes MCP port to `hermes-docker`. Accepted.
 - [0204](decisions/0204-provider-manifest.md): A versioned, secret-free provider manifest hands a ready inference
@@ -279,6 +282,8 @@ section, update this map in the same change.
   Accepted; supersedes 0204, 0205 and 0212 only for trusted servers.
 - [0223](decisions/0223-planner-knowledge.md): First-task orientation and scoped planner knowledge tools.
   Accepted; amends 0174, 0219 and 0220.
+- [0224](decisions/0224-scoped-assistant-messaging.md): One messaging grant per assistant and project.
+  Accepted; supersedes 0202 only for assistant messaging.
 
 ## Hermes operator docs
 

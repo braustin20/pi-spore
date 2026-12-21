@@ -2246,8 +2246,8 @@ to the listener.
 
 The main server keeps its guards unchanged. The listener does not use `guardRequest`, because its peer is not
 loopback. It has its own checks: the MCP token, a known Host, no `Origin`, and caps on body size and request rate.
-The Tailscale grant that lets Unraid reach the listener port is applied by the operator with the user's yes (card
-Hermes 1.4).
+The operator restricts the MCP port by source in the desktop firewall (ADR 0203). Assistant messaging is a
+separate channel (section 11i); its grants do not apply to MCP requests.
 
 ### Connector
 
@@ -2702,6 +2702,39 @@ the apply and its route back.
   `src/apply.test.ts`, and `src/route.test.ts` cover the probe, the first yes, and the second yes and the rollback.
   Neither fake is live proof; card Hermes 3.4 is.
 
+## 11i. Assistant messaging
+
+`modules/messaging` implements desktop setup only ([ADR 0224](decisions/0224-scoped-assistant-messaging.md)).
+Under `/api/messaging/assistants`, the main server requires the user token. Mutations require a fresh
+`Idempotency-Key` per operation. Retry the same request with the same key.
+
+| Method and suffix | Result |
+|---|---|
+| `POST` `{ label, projectIds }` | Enroll an assistant and issue its credential (201). |
+| `GET` | `{ assistants }`, including revoked identities. |
+| `PUT /:id/grants` `{ projectIds }` | Replace the whole set. An empty list ends all grants. |
+| `DELETE /:id` | Revoke the assistant permanently and end all grants. |
+
+Mutations return the assistant's id, label, creation and revocation times, credential file location and current
+project grants. Only the server chooses ids and file names. It creates the private file exclusively before
+committing access. The operator transfers the credential privately. SQLite holds only its SHA-256 verifier in
+`messaging_assistants`. Revocation invalidates the bearer regardless of any remaining file copies.
+
+`messaging_grants` retains ended rows. Unchanged projects keep their grant ids; regrants get new ones.
+`messaging_setup` records successful changes and their nonsecret results in the same transaction. Even before
+core caches a response, or after it expires, a retry cannot issue another credential or restore removed access.
+A replayed response describes the original change. Use `GET` to see current state.
+
+`MessagingLookupKey` takes a bearer and project id and returns the assistant, project and grant ids or no
+access. It checks project registration through `ProjectsKey`. Future message reads, replies and processing must
+check the current grant, not just the assistant id. Never expose earlier replies or resume pending work across
+grants. History stays on the desktop.
+
+No messaging listeners, CLI, message storage, processing or UI yet. The planned loopback and Tailscale listeners
+are independently opt-in, on separate ports, with the same messaging-only authority. No Serve or Funnel. The
+operator must restrict the Tailscale port by source with its own firewall rule. Neither the CLI nor the API
+sandboxes a local process or changes desktop authentication.
+
 ## 11. Unity module
 
 See [ADR 0011](decisions/0011-unity-support.md).
@@ -3137,8 +3170,8 @@ once; it proxies `https://<machine>.<tailnet>.ts.net/` to the loopback port and 
 The token check follows for `/api/*` and sockets. pi-spore never runs `tailscale` and never uses Funnel.
 `pi-spore remote` prints the serve command and the URLs.
 
-The Hermes MCP listener is the one listener outside these rules. It binds the desktop's Tailscale address, on its
-own port and token, and is off by default (section 11h, ADR 0202).
+The Hermes MCP listener binds the desktop's Tailscale address, on its own port and token, and is off by default
+(section 11h, ADR 0202). The planned messaging listeners also sit outside these rules (section 11i).
 
 `config.toml` sketch:
 
@@ -3355,6 +3388,8 @@ open flags are not touched. The archive button shows on touch screens. Diffs are
   hermes/                (0700) Hermes key and MCP listener token, read by the hermes module (ADR 0202)
     pi-spore.key         Hermes profile key (0600)
     mcp.token            MCP listener token (0600)
+  messaging/             (0700) assistant credentials for private transfer (ADR 0224)
+    <assistant>.token    one messaging bearer (0600)
   providers/<name>.key   provider keys the user puts there by hand; Pi reads them with !cat (ADR 0204, ADR 0205)
   providers/applies/<apply>/   (0700) models.json and settings.json bytes before and after each provider apply
                          and its route (0600)
@@ -3530,6 +3565,7 @@ row and is tried again on the next sweep. Each kind of data deleted gets one log
   with its body; a read-only token may read), `POST /api/bridge/cards`, `POST /api/bridge/cards/:id` (change), and
   `POST /api/bridge/cards/:id/start` (files an approval). The mutating
   ones refuse a read-only side chat with 403 `read_only_chat`.
+- User-only assistant setup under `/api/messaging/assistants` is in section 11i.
 - `GET /api/bridge/project-status` is planner-only and answers `{ status }`. It derives the project from the
   authenticated planner workspace, not a caller-supplied selector, and refuses non-planner callers with 403
   `not_a_planner`. It has no project selector or path input and returns the same status as the user route.

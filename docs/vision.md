@@ -13,8 +13,9 @@ not built in v1.
 - R1.1 A local server, a browser UI, and a thin CLI (`pi-spore`). One user. No accounts, no hosting.
 - R1.2 The server binds to `127.0.0.1` only and requires a token that the CLI and the UI read from
   `~/.pi-spore/`. A phone may reach it through `tailscale serve` on this machine, only on hosts and for Tailscale
-  logins the user lists (ADR 0143). Never through Funnel. The one exception is the Hermes MCP listener (R19.4): off by
-  default, its own port and token, bound to this machine's Tailscale address only (ADR 0202).
+  logins the user lists (ADR 0143). Never through Funnel. The separate Hermes MCP listener (R19.4) is off by
+  default, with its own port and token, bound to this machine's Tailscale address only (ADR 0202). The planned
+  messaging listeners are also separate and off by default (R19.11).
 - R1.3 pi-spore replaces Orca for agent and Unity work: worktrees, setup, terminals, Unity launch, agent status.
 - R1.4 Every workbench agent is a Pi agent that loads the same auth, models, settings, skills, extensions, prompt
   templates, AGENTS.md files, and MCP config as the `pi` CLI. Extensions that work in `pi` today (Strata
@@ -288,6 +289,15 @@ not built in v1.
 - R19.8 The peer's key and the listener's token live in files under `~/.pi-spore/hermes/` (folder `0700`, files
   `0600`). Neither goes into settings, argv, logs, prompts, the browser, or a repo. The user token never leaves this
   machine.
+- R19.9 Separate from Hermes task handoffs, the desktop user can enroll a usual assistant and grant it access
+  once per project (ADR 0224). Setup issues a private credential per identity, not per display name. Revocation
+  is permanent. Removing and restoring access starts a new grant. Desktop history stays private: a new grant
+  cannot resume earlier work or read earlier replies.
+- R19.10 The planned channel allows only messages, questions and replies, without per-message acceptance.
+  No tasks, approvals, model configuration, raw memory, Hermes sessions or terminal. Setup does not process
+  messages or add a UI.
+- R19.11 Planned: a scoped CLI and separate opt-in loopback and Tailscale messaging listeners. No Serve or
+  Funnel for messaging. The scope applies to the CLI and API, not to the assistant process.
 
 ## Out of scope for v1
 

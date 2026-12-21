@@ -220,6 +220,12 @@ export {
   MemorySummary,
 } from "./memory.js";
 export {
+  CreateMessagingAssistantRequest,
+  MessagingAssistant,
+  MessagingAssistantList,
+  ReplaceMessagingGrantsRequest,
+} from "./messaging.js";
+export {
   CATALOG_API,
   CatalogReply,
   catalogModels,
