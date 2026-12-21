@@ -6,12 +6,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { AddModelServer } from "./add-model-server.js";
 import {
   discoveryFailure,
+  errorText,
   listModelServers,
   modelServersPath,
   refreshModelServer,
 } from "./model-server-api.js";
-
-const errorText = (caught: unknown) => (caught instanceof Error ? caught.message : String(caught));
 
 export function ModelServersSection() {
   const api = useApi();
@@ -47,8 +46,8 @@ export function ModelServersSection() {
     try {
       parse(ModelServerView, await api.send("POST", modelServersPath, config), "model server");
       setAdding(false);
-      await load();
     } finally {
+      await load();
       setSaving(false);
     }
   }
@@ -119,10 +118,10 @@ function ServerRow({ server, reload }: { server: ModelServerView; reload: () => 
         const path = `${modelServersPath}/${encodeURIComponent(name)}`;
         parse(ModelServerList, await api.send("DELETE", path), "model servers");
       }
-      await reload();
     } catch (caught) {
       setError(errorText(caught));
     } finally {
+      await reload();
       setBusy(undefined);
     }
   }

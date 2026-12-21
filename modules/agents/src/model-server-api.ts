@@ -2,6 +2,8 @@ import type { ApiClient } from "@pi-spore/module-api";
 import { type ModelServerFailure, ModelServerList, ModelServerView, parse } from "@pi-spore/shared";
 
 export const modelServersPath = "agents/model-servers";
+export const errorText = (caught: unknown) =>
+  caught instanceof Error ? caught.message : String(caught);
 
 export async function listModelServers(api: ApiClient) {
   return parse(ModelServerList, await api.get(modelServersPath), "model servers");

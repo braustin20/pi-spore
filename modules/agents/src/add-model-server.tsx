@@ -2,6 +2,7 @@ import { parse, TrustedModelServer } from "@pi-spore/shared";
 import { Button, Checkbox, Field, Input, Notice, Select } from "@pi-spore/ui";
 import { type SubmitEvent, useState } from "react";
 import { Check } from "typebox/value";
+import { errorText } from "./model-server-api.js";
 
 const rates = {
   input: "Input",
@@ -70,7 +71,7 @@ export function AddModelServer({
     try {
       await trust(readServer(new FormData(event.currentTarget)));
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : String(caught));
+      setError(errorText(caught));
     }
   }
 
