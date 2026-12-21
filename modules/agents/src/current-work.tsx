@@ -10,6 +10,7 @@ function useProjectStatus(projectId: string) {
   const [refreshing, setRefreshing] = useState(false);
   const refresh = useRef<() => void>(undefined);
   useEffect(() => {
+    setStatus(undefined);
     let request = 0;
     let loading = false;
     let dirty = false;
@@ -136,7 +137,12 @@ function WorkRows({ status }: { status: ProjectStatus }) {
 
   function prLink(number: number) {
     const pr = prs.find((item) => item.number === number);
-    if (!pr) return <span className="text-warn">PR #{number} unavailable</span>;
+    if (!pr)
+      return (
+        <span className="text-warn">
+          PR #{number} {omitted.pullRequests ? "omitted" : "unavailable"}
+        </span>
+      );
     const shared = shownPrs.has(number);
     shownPrs.add(number);
     return (
@@ -152,7 +158,7 @@ function WorkRows({ status }: { status: ProjectStatus }) {
     if (!place)
       return (
         <span className="text-warn" title={id ?? undefined}>
-          Workspace unavailable
+          Workspace {id !== null && omitted.workspaces ? "omitted" : "unavailable"}
         </span>
       );
     const { href, name, state, pipeline, prNumber } = place;
@@ -321,7 +327,7 @@ export function CurrentWork({ projectId }: { projectId: string }) {
       <div
         id={id}
         hidden={!expanded}
-        className="max-h-[min(30%,20rem)] overflow-y-auto overscroll-contain border-b border-line bg-panel text-sm [overflow-wrap:anywhere] [scrollbar-width:thin]"
+        className="max-h-[min(30%,20rem)] overflow-y-auto overscroll-contain border-b border-line bg-panel text-sm empty:border-0 [overflow-wrap:anywhere] [scrollbar-width:thin]"
       >
         {expanded && status && status !== "unavailable" && (
           <div className="flex flex-col gap-2 px-4 py-3">

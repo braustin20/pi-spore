@@ -414,6 +414,17 @@ describe("Current work in the Project Agent chat", () => {
     expect(container?.textContent).toContain("Workspace unavailable");
     expect(container?.textContent).toContain("Pull requests unavailable");
     expect(container?.textContent).not.toMatch(/docs\/index.md|No current work/);
+
+    read.mockResolvedValueOnce({
+      ...current,
+      partial: true,
+      omitted: { ...empty.omitted, workspaces: 1, pullRequests: 1 },
+      workspaces: current.workspaces.slice(1),
+      pullRequests: [],
+    });
+    await act(async () => byName("Refresh current work")?.click());
+    expect(container?.textContent).toContain("Workspace omitted");
+    expect(container?.textContent).toContain("PR #42 omitted");
   });
 
   it("ignores late reads after refresh and project changes and skips ordinary chats", async () => {
