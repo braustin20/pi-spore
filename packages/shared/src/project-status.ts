@@ -23,7 +23,7 @@ const workspace = { ...link, name: label, state: WorkspaceState };
 
 export const LatestPipeline = Type.Object({
   id: Type.String(),
-  pipelineId: label,
+  pipelineId: Type.String(),
   state: PipelineRunState,
   paused: Type.Boolean(),
   blocked: Type.Boolean(),
@@ -38,7 +38,7 @@ const prerequisite = Type.Union([
 ]);
 
 export const ProjectStatus = Type.Object({
-  projectId: Type.String(),
+  projectId: Type.String({ minLength: 1 }),
   decisions: Type.Array(
     Type.Object({
       ...link,

@@ -9,6 +9,7 @@ import {
   type CreateWorkspaceResponse,
   type Isolation,
   PlannerWorkspaceRequest,
+  ProjectStatus,
   parse,
   parseJsonBody,
   RenameWorkspaceRequest,
@@ -517,7 +518,11 @@ export const workspacesModule: ServerModule = {
     });
 
     host.routes.get("/projects/:projectId/status", async (c) => {
-      const { projectId } = parse(PlannerWorkspaceRequest, c.req.param(), "project status request");
+      const projectId = parse(
+        ProjectStatus.properties.projectId,
+        c.req.param("projectId"),
+        "project id",
+      );
       if (!readStatus) throw new ApiError(503, "status_unavailable", "Project status needs bridge");
       return c.json(await readStatus(projectId));
     });
