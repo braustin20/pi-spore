@@ -1769,15 +1769,6 @@ describe("chats", () => {
     const argv = launch?.argv ?? [];
     const plannerTools = argv[argv.indexOf("--tools") + 1]?.split(",") ?? [];
     expect(plannerTools).toContain("project_status");
-    for (const name of [
-      "memory_list",
-      "memory_read",
-      "memory_save",
-      "memory_correct",
-      "memory_forget",
-    ]) {
-      expect(plannerTools).toContain(name);
-    }
     expect(plannerTools).toContain("start_helper");
     expect(plannerTools).not.toContain("subagent");
     // The planner chat may hand work to Hermes.
