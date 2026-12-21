@@ -7,6 +7,7 @@ import { changesWeb } from "@pi-spore/mod-changes/web";
 import { githubPrWeb } from "@pi-spore/mod-github-pr/web";
 import { hermesWeb } from "@pi-spore/mod-hermes/web";
 import { kanbanWeb } from "@pi-spore/mod-kanban/web";
+import { memoryWeb } from "@pi-spore/mod-memory/web";
 import { pipelinesWeb } from "@pi-spore/mod-pipelines/web";
 import { projectsWeb } from "@pi-spore/mod-projects/web";
 import { providersWeb } from "@pi-spore/mod-providers/web";
@@ -30,6 +31,7 @@ export const webModules: readonly WebModule[] = [
   terminalsWeb,
   changesWeb,
   artifactsWeb,
+  memoryWeb,
   githubPrWeb,
   pipelinesWeb,
   runsWeb,

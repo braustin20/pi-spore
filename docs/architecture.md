@@ -515,7 +515,7 @@ export interface ServerHost {
   `removeInside(root, target)` deletes a path only when it is inside `root`, also through symlinked folders.
 - A module reaches another only through `host.use()` with an `InterfaceKey` that the other module exports. It never
   imports another module's internals. Biome import rules enforce this.
-- Core modules: `projects`, `vcs-git`, `vcs-folder`, `workspaces`, `agents`, `chat`, `artifacts`, `attention`.
+- Core modules: `projects`, `vcs-git`, `vcs-folder`, `workspaces`, `agents`, `chat`, `artifacts`, `memory`, `attention`.
   `bridge` (spore-bridge's routes) is not core, because it needs `actions`.
 - `pi-extensions/` packages are not modules. They run inside Pi. A server module may import a pi-extension package's
   library entry for its file formats, as `usage` does with `@pi-spore/router`.
@@ -3150,10 +3150,11 @@ workspace is 409 `bad_state`.
 `#/project-agents` lists registered projects, without opening any planner workspace or mounting a chat. Choosing a
 project or the Project Agent shortcut under Workspaces opens `#/project-agents/<project>`. The page finds the
 planner in `workspaces:list` or calls the planner resolver for that project. It passes the workspace, project name
-and switcher to the same `setMain` chat pane, without Details. `#/project-agents/<project>/chats/<chat>` selects
-an open chat of that workspace. A missing or mismatched chat id shows that workspace's active chat. The pane is
-keyed by workspace id so a previous project's messages and pending loads cannot cross the switch. Legacy planner
-workspace and chat links replace the current history entry with the corresponding Project Agents route.
+and header to the same `setMain` chat pane, without Details. The header holds the project switcher and links to
+Chat and Memory. `#/project-agents/<project>/chats/<chat>` selects an open chat of that workspace. A missing or
+mismatched chat id shows that workspace's active chat. The pane is keyed by workspace id so a previous project's
+messages and pending loads cannot cross the switch. Legacy planner workspace and chat links replace the current
+history entry with the corresponding Project Agents route.
 
 The Project Agent chat shows **Current work** between the chat controls and transcript (ADR 0219). It starts
 collapsed with priority counts. Expand it for a scrollable list of decisions, cards, prerequisites, workspaces,
@@ -3247,6 +3248,8 @@ open flags are not touched. The archive button shows on touch screens. Diffs are
   worktrees/<project>/<slug>-<id>/
   artifacts/workspaces/<workspace>/   workspace artifacts (kept after archive)
   artifacts/projects/<project>/       project artifacts
+  memory/projects/<project>/<id>.md   private Project Agent note
+  memory/global/<id>.md               development preference for all projects
   pipelines/             user pipelines
   usage/<plan>.json      latest plan usage snapshots (written by the usage tap)
   usage/routing.jsonl    routing decisions (written by the router)
@@ -3262,6 +3265,36 @@ open flags are not touched. The archive button shows on touch screens. Diffs are
 ```
 
 The server and agent stderr are not written to files.
+
+### Project Agent memory
+
+The `memory` module owns the Markdown files above ([ADR 0220](decisions/0220-portable-project-memory.md)).
+There is no notes table. The service is available to the workbench, not agent tokens. Even for global preferences
+the project in the route must be registered.
+
+The module registers its editor with `WorkspaceViewKey.setMemory`. `#/project-agents/<project>/memory` skips
+planner resolution and never mounts Chat. The project switcher stays in Memory. The view is keyed by project;
+only the project ID enters browser visit history. Note selection and drafts live in the mounted view, not the URL
+or browser storage. The reader displays Markdown as text. Corrections keep the scope and original source. After
+a conflict, saving stays disabled until the user reviews the latest note and explicitly chooses to keep the draft
+against that version. Forget requires a fresh read and confirmation after a conflict.
+
+Under `/api/memory/projects/:projectId`:
+
+| Method and suffix | Contract |
+| --- | --- |
+| `GET` | `MemoryList`: summaries of project notes and all global preferences, plus `errors` with owner, ID if known, home-relative path and problem. Retry rereads disk. |
+| `POST` | `{ scope, title, body, conditions }` creates a note (201). Scope is `project` or explicitly `global`. |
+| `GET /:scope/:id` | `MemoryNote`: metadata, Markdown body and `version` (SHA-256 of the file bytes). |
+| `PUT /:scope/:id` | `{ version, title, body, conditions }` corrects the note, increments its revision and keeps the original source. |
+| `DELETE /:scope/:id` | `{ version }` forgets the note. |
+
+The server caps requests before idempotency hashing and caps each file at 64 KiB. Writes return only a
+`MemoryReceipt` (`id`, `owner`, `revision`, `version`), so replay records do not keep bodies. A stale version is
+409 `memory_changed`, including after a manual edit without a revision bump. The service refuses symlinks in
+memory paths and never overwrites an invalid file. Removing a project leaves the files under the old project ID.
+Registering the same folder again gives it a new ID, so its old notes remain on disk but not in the API.
+`MemoryKey` exposes these operations and a local `onChange` hook with action, ID, owner and revision only.
 
 ### Retention
 
@@ -3281,8 +3314,8 @@ With `retention.days = N` (N > 0), it deletes data older than N days:
 - stored API responses (`core_idempotency`);
 - jobs that ended (`done`, `cancelled`) before the limit (`core_jobs`).
 
-It never deletes active or parked workspaces, git branches, kanban cards, artifacts, the folder of an in-place
-workspace, or anything outside `~/.pi-spore`. Modules take part through `WorkspacesKey.onRetention(cutoff)` and
+It never deletes active or parked workspaces, git branches, kanban cards, artifacts, memory notes, the folder of
+an in-place workspace, or anything outside `~/.pi-spore`. Modules take part through `WorkspacesKey.onRetention(cutoff)` and
 `WorkspacesKey.beforeDeleteWorkspace(workspace)`, and attention through `AgentsKey.beforeDeleteChat(agentId)`. Each
 deletes its own rows and files. A listener that fails is logged; a workspace or chat whose cleanup failed keeps its
 row and is tried again on the next sweep. Each kind of data deleted gets one log line with a count.

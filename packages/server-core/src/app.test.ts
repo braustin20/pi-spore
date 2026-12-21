@@ -262,6 +262,17 @@ describe("remote access through tailscale serve", () => {
 });
 
 describe("idempotency keys", () => {
+  it("rejects oversized memory writes after authentication but before consuming a key", async () => {
+    server = await createTestServer([counterModule().module]);
+    const headers = { "idempotency-key": "memory-key" };
+    const body = { body: "é".repeat(33000) };
+    const path = "/api/memory/projects/example";
+    const denied = await server.request("POST", path, body, { ...headers, "x-pi-spore-token": "" });
+    expect(denied.status).toBe(401);
+    expect((await server.request("POST", path, body, headers)).status).toBe(413);
+    expect((await server.request("POST", "/api/counter/bump", body, headers)).status).toBe(201);
+  });
+
   it("replays the stored answer for a repeated key without running the handler again", async () => {
     const counter = counterModule();
     server = await createTestServer([counter.module]);

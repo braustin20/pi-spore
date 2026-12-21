@@ -165,7 +165,7 @@ export function projectAgentHref(projectId: string, chatId?: string): string {
 export interface WorkspaceMainProps {
   workspace: Workspace;
   chatId?: string;
-  projectAgent?: { name: string; switcher: ReactNode };
+  projectAgent?: { name: string; header: ReactNode };
 }
 
 export interface ProjectAgentData {
@@ -186,6 +186,7 @@ export interface WorkspaceView {
    * Sets the chat for a workspace or Project Agent. Only one module may set it.
    */
   setMain(component: ComponentType<WorkspaceMainProps>): void;
+  setMemory(component: ComponentType<{ project: Project }>): void;
   /**
    * Sets the landing page: `/workspaces` and `/workspaces/in/<project>` with no workspace open. `button` is the
    * list header's link to it, so the workspaces module needs no name or icon for it. Only one module may

@@ -21,24 +21,27 @@ import { projectAgentHref, type WorkspaceMainProps } from "./web-contract.js";
 
 const PlannerWorkspaceResponse = Type.Object({ workspace: Workspace });
 
-type ListProps = { projects: readonly Project[]; selected?: string };
+type ListProps = { projects: readonly Project[]; selected?: string; memory?: boolean };
 
-function AgentList({ projects, selected }: ListProps) {
+const memoryHref = (projectId: string) => `${projectAgentHref(projectId)}/memory`;
+
+function AgentList({ projects, selected, memory }: ListProps) {
+  const href = memory ? memoryHref : projectAgentHref;
   const phone = usePhone();
   return (
     <nav aria-label="Project Agents" className={cn("flex flex-col", !selected && "gap-1.5")}>
       {projects.map((project) => (
         <ListRow
           key={project.id}
-          href={projectAgentHref(project.id)}
+          href={href(project.id)}
           selected={project.id === selected}
           onClick={
             phone && selected
               ? (event) => {
                   event.preventDefault();
-                  // Replace the sheet's entry so Back returns to the previous chat, not the sheet.
+                  // Replace the sheet's entry so Back returns to the previous project, not the sheet.
                   if (project.id === selected) closePane();
-                  else window.location.replace(projectAgentHref(project.id));
+                  else window.location.replace(href(project.id));
                 }
               : undefined
           }
@@ -91,12 +94,16 @@ export function ProjectAgents({
   error,
   params,
   Main,
+  Memory,
+  memory,
 }: {
   projects: Project[] | undefined;
   workspaces: Workspace[] | undefined;
   error: string | undefined;
   params: Readonly<Record<string, string>>;
   Main: ComponentType<WorkspaceMainProps> | undefined;
+  Memory: ComponentType<{ project: Project }> | undefined;
+  memory: boolean;
 }) {
   const api = useApi();
   const phone = usePhone();
@@ -105,7 +112,7 @@ export function ProjectAgents({
   const [created, setCreated] = useState<Workspace>();
   const [failure, setFailure] = useState<string>();
   const planner = known ?? created;
-  const needsPlanner = workspaces !== undefined && !planner;
+  const needsPlanner = !memory && workspaces !== undefined && !planner;
   useEffect(() => {
     if (!project || !needsPlanner) return;
     api
@@ -119,11 +126,10 @@ export function ProjectAgents({
   }, [api, project, needsPlanner]);
 
   const projectId = project?.id;
-  const plannerId = planner?.id;
+  const ready = memory ? !!Memory : !!planner && !!Main;
   useEffect(() => {
-    if (error || !projectId || !plannerId || !Main) return;
-    recordProjectAgentVisit(projectId);
-  }, [error, projectId, plannerId, Main]);
+    if (!error && projectId && ready) recordProjectAgentVisit(projectId);
+  }, [error, projectId, ready]);
 
   if (error) return <Notice tone="fail">{error}</Notice>;
   if (!projects) return <p className="p-4 text-sm text-muted">Loading...</p>;
@@ -139,8 +145,41 @@ export function ProjectAgents({
       </Page>
     );
   if (!project) return <Notice tone="fail">No such project.</Notice>;
-  if (!Main) return <Notice tone="fail">No module provides the Project Agent chat.</Notice>;
-  const list = { projects, selected: project.id };
+  const list = { projects, selected: project.id, memory };
+  const header = (
+    <>
+      {phone ? <AgentSwitcher {...list} /> : <Bot aria-hidden="true" className="size-4 shrink-0" />}
+      <h1 className="m-0 flex min-w-0 flex-1 items-center gap-3 text-sm max-md:gap-2">
+        <span title={project.name} className="truncate font-semibold">
+          {project.name}
+        </span>
+        <span className="shrink-0 font-normal text-muted max-md:text-xs">Project Agent</span>
+      </h1>
+      <nav
+        aria-label="Project Agent"
+        className="flex shrink-0 gap-1 @max-[36rem]:order-last @max-[36rem]:basis-full max-md:px-2 max-md:order-last max-md:basis-full"
+      >
+        {[
+          { label: "Chat", href: projectAgentHref(project.id, params.chatId), active: !memory },
+          { label: "Memory", href: memoryHref(project.id), active: memory },
+        ].map(({ label, href, active }) => {
+          return (
+            <a
+              key={label}
+              href={href}
+              aria-current={active ? "page" : undefined}
+              className={cn(
+                "flex min-h-8 items-center rounded-lg px-3 text-sm font-medium no-underline hover:bg-raised max-md:min-h-11",
+                active ? "bg-raised text-accent-strong" : "text-muted",
+              )}
+            >
+              {label}
+            </a>
+          );
+        })}
+      </nav>
+    </>
+  );
   return (
     <div className="flex h-full min-h-0">
       {!phone && (
@@ -149,21 +188,30 @@ export function ProjectAgents({
           <AgentList {...list} />
         </aside>
       )}
-      <div className="min-w-0 flex-1">
-        {failure && !planner && <Notice tone="fail">{failure}</Notice>}
-        {planner && (
+      <div className="@container flex min-w-0 flex-1 flex-col">
+        {!memory && planner && Main ? (
           <Main
             workspace={planner}
-            projectAgent={{
-              name: project.name,
-              switcher: phone ? (
-                <AgentSwitcher {...list} />
-              ) : (
-                <Bot aria-hidden="true" className="size-4 shrink-0" />
-              ),
-            }}
+            projectAgent={{ name: project.name, header }}
             {...(params.chatId ? { chatId: params.chatId } : {})}
           />
+        ) : (
+          <>
+            <header className="flex min-h-13 shrink-0 flex-wrap items-center gap-2 border-b border-line bg-panel px-4 max-md:gap-1 max-md:px-0">
+              {header}
+            </header>
+            {memory ? (
+              Memory ? (
+                <Memory project={project} />
+              ) : (
+                <Notice tone="fail">No module provides Project Agent memory.</Notice>
+              )
+            ) : !Main ? (
+              <Notice tone="fail">No module provides the Project Agent chat.</Notice>
+            ) : (
+              failure && <Notice tone="fail">{failure}</Notice>
+            )}
+          </>
         )}
       </div>
     </div>

@@ -12,10 +12,12 @@ import {
   type Job,
   type JobList,
   JobState,
+  MEMORY_MAX_BYTES,
   parse,
   ValidationError,
 } from "@pi-spore/shared";
 import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import type { AgentTokenStore } from "./agent-tokens.js";
 import { guardRequest, type RemoteAccess } from "./guards.js";
 import type { JobService } from "./jobs.js";
@@ -129,6 +131,17 @@ export function createApp(options: AppOptions): Hono {
     }
     await next();
   });
+
+  // The idempotency hash below reads the body before a module can bound it.
+  app.use(
+    "/api/memory/*",
+    bodyLimit({
+      maxSize: MEMORY_MAX_BYTES,
+      onError: () => {
+        throw new ApiError(413, "memory_too_large", "Memory requests are limited to 64 KiB");
+      },
+    }),
+  );
 
   app.use("/api/*", async (c, next) => {
     const given = c.req.header("idempotency-key");

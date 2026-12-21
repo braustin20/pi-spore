@@ -55,6 +55,9 @@
       "path": "../../modules/artifacts"
     },
     {
+      "path": "../../modules/memory"
+    },
+    {
       "path": "../../modules/github-pr"
     },
     {

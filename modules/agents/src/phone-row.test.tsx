@@ -339,7 +339,7 @@ describe("Current work in the Project Agent chat", () => {
     const openProject = (projectId = "p1") =>
       show({
         workspace: { ...workspace, id: `plan-${projectId}`, projectId, planner: true },
-        projectAgent: { name: projectId, switcher: null },
+        projectAgent: { name: projectId, header: null },
       });
     return { openProject, show, read, events };
   }

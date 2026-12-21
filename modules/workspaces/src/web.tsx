@@ -105,6 +105,7 @@ const stepNote = (step: StepReport): Note => ({
 const panels: WorkspacePanel[] = [];
 const tabs: WorkspaceTab[] = [];
 let Main: ComponentType<WorkspaceMainProps> | undefined;
+let Memory: ComponentType<{ project: Project }> | undefined;
 let landing:
   | (LandingButton & { component: ComponentType<{ projectId?: string | undefined }> })
   | undefined;
@@ -1343,9 +1344,24 @@ function useProjectAgentResumeHref(): string {
   return projectAgentHref(last);
 }
 
-function ProjectAgentsPage({ params }: { params: Readonly<Record<string, string>> }) {
+function ProjectAgentsPage({
+  params,
+  memory = false,
+}: {
+  params: Readonly<Record<string, string>>;
+  memory?: boolean;
+}) {
   const lists = useWorkspaceLists();
-  return <ProjectAgents key={params.projectId} {...lists} params={params} Main={Main} />;
+  return (
+    <ProjectAgents
+      key={params.projectId}
+      {...lists}
+      params={params}
+      Main={Main}
+      Memory={Memory}
+      memory={memory}
+    />
+  );
 }
 
 /** `#/workspaces/new` and `#/workspaces/new/in/<project>`. */
@@ -1385,6 +1401,10 @@ export const workspacesWeb: WebModule = {
         if (Main) throw new Error("The workspace main pane is set twice");
         Main = component;
       },
+      setMemory: (component) => {
+        if (Memory) throw new Error("The Project Agent memory pane is set twice");
+        Memory = component;
+      },
       setLanding: (component, button) => {
         if (landing) throw new Error("The workspaces landing page is set twice");
         landing = { component, ...button };
@@ -1406,6 +1426,11 @@ export const workspacesWeb: WebModule = {
       path: "/project-agents/:projectId",
       title: "Project Agent",
       component: ProjectAgentsPage,
+    });
+    host.addPage({
+      path: "/project-agents/:projectId/memory",
+      title: "Project Agent",
+      component: (props) => <ProjectAgentsPage {...props} memory />,
     });
     host.addPage({
       path: "/project-agents/:projectId/chats/:chatId",
