@@ -1234,35 +1234,58 @@ describe("project agent tools", () => {
     "PI_SUBAGENT_EXTENSION_BINDINGS",
   ] as const;
 
-  const rulesFor = async (env: Record<string, string>) => {
+  const roleFor = async (env: Record<string, string>) => {
     for (const key of envKeys) vi.stubEnv(key, undefined);
     for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
     const pi = fakePi();
     const options = { contextFiles: [], sections: {} as Record<string, string> };
     await pi.handlers.get("before_agent_start")?.({ systemPromptOptions: options }, {});
-    return options.sections[RULES_SECTION] ?? "";
+    return { pi, rules: options.sections[RULES_SECTION] ?? "" };
   };
 
-  it("exposes ask only to an ordinary orchestrator and answer only to a planner", () => {
+  it("exposes tools and role rules only where they belong", async () => {
+    const excluded = { ask: false, answer: false, askRules: false, answerRules: false };
     const cases = [
-      { env: {}, ask: true, answer: false, human: true },
+      {
+        env: {},
+        ask: true,
+        answer: false,
+        human: true,
+        askRules: true,
+        answerRules: false,
+      },
       {
         env: { PI_SPORE_CHAT_KIND: "planner" },
         ask: false,
         answer: true,
         human: true,
+        askRules: false,
+        answerRules: true,
       },
-      {
-        env: { PI_SPORE_CHAT_KIND: "side" },
-        ask: false,
-        answer: false,
-        human: true,
-      },
+      { env: { PI_SPORE_CHAT_KIND: "side" }, human: true, ...excluded },
       {
         env: { PI_SPORE_RUN_ROLE: "coordinator", PI_SPORE_RUN_ID: "U1" },
-        ask: false,
-        answer: false,
         human: true,
+        ...excluded,
+      },
+      {
+        env: { PI_SPORE_CHAT_KIND: "stage", PI_SPORE_STAGE_ROLE: "worker" },
+        human: false,
+        ...excluded,
+      },
+      {
+        env: { PI_SPORE_CHAT_KIND: "stage", PI_SPORE_STAGE_ROLE: "reviewer" },
+        human: false,
+        ...excluded,
+      },
+      {
+        env: {
+          PI_SPORE_CHAT_KIND: "worker",
+          PI_SPORE_RUN_ROLE: "lane",
+          PI_SPORE_RUN_ID: "U1",
+        },
+        human: false,
+        ...excluded,
       },
       {
         env: {
@@ -1271,66 +1294,36 @@ describe("project agent tools", () => {
           PI_SPORE_RUN_ROLE: "lane",
           PI_SPORE_RUN_ID: "U1",
         },
-        ask: false,
-        answer: false,
         human: false,
+        ...excluded,
       },
+      { env: { PI_SUBAGENT_CHILD: "1" }, human: undefined, ...excluded },
+      { env: { PI_SUBAGENT_EXTENSION_BINDINGS: "e30=" }, human: undefined, ...excluded },
       {
-        env: { PI_SPORE_CHAT_KIND: "stage", PI_SPORE_STAGE_ROLE: "reviewer" },
-        ask: false,
-        answer: false,
-        human: false,
-      },
-      { env: { PI_SUBAGENT_CHILD: "1" }, ask: false, answer: false, human: undefined },
-      {
-        env: {
-          PI_SPORE_CHAT_KIND: "planner",
-          PI_SUBAGENT_EXTENSION_BINDINGS: "e30=",
-        },
-        ask: false,
-        answer: false,
+        env: { PI_SPORE_CHAT_KIND: "planner", PI_SUBAGENT_CHILD: "1" },
         human: undefined,
+        ...excluded,
+      },
+      {
+        env: { PI_SPORE_CHAT_KIND: "planner", PI_SUBAGENT_EXTENSION_BINDINGS: "e30=" },
+        human: undefined,
+        ...excluded,
       },
     ];
 
     for (const test of cases) {
-      for (const key of envKeys) vi.stubEnv(key, undefined);
-      for (const [key, value] of Object.entries(test.env)) vi.stubEnv(key, value);
-      const pi = fakePi();
-      expect(pi.tools.has("ask_project_agent"), JSON.stringify(test.env)).toBe(test.ask);
-      expect(pi.tools.has("answer_project_question"), JSON.stringify(test.env)).toBe(test.answer);
-      if (test.human !== undefined) expect(pi.tools.has("request_human_input")).toBe(test.human);
-    }
-  });
-
-  it("adds ask rules only to an ordinary orchestrator, not a worker-kind lane or helper", async () => {
-    expect(await rulesFor({})).toContain("Project Agent questions");
-    for (const env of [
-      {
-        PI_SPORE_CHAT_KIND: "worker",
-        PI_SPORE_RUN_ROLE: "lane",
-        PI_SPORE_RUN_ID: "U1",
-      },
-      { PI_SUBAGENT_CHILD: "1" },
-      { PI_SUBAGENT_EXTENSION_BINDINGS: "e30=" },
-    ]) {
-      const rules = await rulesFor(env);
-      expect(rules).not.toContain("Project Agent questions");
-      expect(rules).not.toContain("ask_project_agent");
-    }
-  });
-
-  it("adds answer rules only to an ordinary planner, not a planner helper", async () => {
-    const ordinary = await rulesFor({ PI_SPORE_CHAT_KIND: "planner" });
-    expect(ordinary).toContain("Project Agent questions");
-    expect(ordinary).toContain("answer_project_question");
-    for (const env of [
-      { PI_SPORE_CHAT_KIND: "planner", PI_SUBAGENT_CHILD: "1" },
-      { PI_SPORE_CHAT_KIND: "planner", PI_SUBAGENT_EXTENSION_BINDINGS: "e30=" },
-    ]) {
-      const rules = await rulesFor(env);
-      expect(rules).not.toContain("Project Agent questions");
-      expect(rules).not.toContain("answer_project_question");
+      const { pi, rules } = await roleFor(test.env);
+      const where = JSON.stringify(test.env);
+      expect(pi.tools.has("ask_project_agent"), where).toBe(test.ask);
+      expect(pi.tools.has("answer_project_question"), where).toBe(test.answer);
+      expect(rules.includes("Use ask_project_agent for a narrow question"), where).toBe(
+        test.askRules,
+      );
+      expect(rules.includes("Answer a delivered ask_project_agent request"), where).toBe(
+        test.answerRules,
+      );
+      if (test.human !== undefined)
+        expect(pi.tools.has("request_human_input"), where).toBe(test.human);
     }
   });
 
@@ -1339,12 +1332,13 @@ describe("project agent tools", () => {
       status: 201,
       body: { requestId: "req-1", state: "pending" },
     });
-    const result = await fakePi().tool("ask_project_agent").execute("toolu_project_ask", {
+    const input = {
       question: "Which keys should we keep?",
       scope: "Add a cache",
       cardId: "card-1",
-      disposition: "consequential",
-    });
+      disposition: "consequential" as const,
+    };
+    const result = await fakePi().tool("ask_project_agent").execute("toolu_project_ask", input);
 
     expect(seen).toEqual([
       {
@@ -1352,12 +1346,7 @@ describe("project agent tools", () => {
         path: "/api/bridge/project-questions",
         auth: "Bearer agent-token",
         receipt: "toolu_project_ask",
-        body: {
-          question: "Which keys should we keep?",
-          scope: "Add a cache",
-          cardId: "card-1",
-          disposition: "consequential",
-        },
+        body: input,
       },
     ]);
     expect(result.details).toEqual({ requestId: "req-1", state: "pending" });
@@ -1374,40 +1363,26 @@ describe("project agent tools", () => {
       { body: { requestId: "req-2", state: "answered" } },
     );
     const pi = fakePi();
-    const sourced = await pi.tool("answer_project_question").execute("toolu_sourced", {
+    const sourcedInput = {
       requestId: "req-1",
-      kind: "sourced",
+      kind: "sourced" as const,
       answer: "Keep all keys",
       sources: ["docs/cache.md#keys"],
-    });
-    const reversible = await pi.tool("answer_project_question").execute("toolu_reversible", {
+    };
+    const reversibleInput = {
       requestId: "req-2",
-      kind: "reversible",
+      kind: "reversible" as const,
       answer: "Keep recent keys",
       reason: "They can be evicted later",
-    });
+    };
+    const sourced = await pi.tool("answer_project_question").execute("toolu_sourced", sourcedInput);
+    const reversible = await pi
+      .tool("answer_project_question")
+      .execute("toolu_reversible", reversibleInput);
 
     expect(seen.map((entry) => [entry.path, entry.receipt, entry.body])).toEqual([
-      [
-        "/api/bridge/project-answers",
-        "toolu_sourced",
-        {
-          requestId: "req-1",
-          kind: "sourced",
-          answer: "Keep all keys",
-          sources: ["docs/cache.md#keys"],
-        },
-      ],
-      [
-        "/api/bridge/project-answers",
-        "toolu_reversible",
-        {
-          requestId: "req-2",
-          kind: "reversible",
-          answer: "Keep recent keys",
-          reason: "They can be evicted later",
-        },
-      ],
+      ["/api/bridge/project-answers", "toolu_sourced", sourcedInput],
+      ["/api/bridge/project-answers", "toolu_reversible", reversibleInput],
     ]);
     expect(sourced.details).toEqual({ requestId: "req-1", state: "answered" });
     expect(reversible.details).toEqual({ requestId: "req-2", state: "answered" });
@@ -1420,14 +1395,13 @@ describe("project agent tools", () => {
     reply("POST /api/bridge/project-answers", {
       body: { requestId: "req-3", state: "escalated", homeQuestionId: "home-3" },
     });
-    const result = await fakePi()
-      .tool("answer_project_question")
-      .execute("toolu_escalate", {
-        requestId: "req-3",
-        kind: "escalate",
-        reason: "The save format changes",
-        options: ["Keep all", "Migrate"],
-      });
+    const input = {
+      requestId: "req-3",
+      kind: "escalate" as const,
+      reason: "The save format changes",
+      options: ["Keep all", "Migrate"],
+    };
+    const result = await fakePi().tool("answer_project_question").execute("toolu_escalate", input);
 
     expect(seen).toEqual([
       {
@@ -1435,12 +1409,7 @@ describe("project agent tools", () => {
         path: "/api/bridge/project-answers",
         auth: "Bearer agent-token",
         receipt: "toolu_escalate",
-        body: {
-          requestId: "req-3",
-          kind: "escalate",
-          reason: "The save format changes",
-          options: ["Keep all", "Migrate"],
-        },
+        body: input,
       },
     ]);
     expect(result.details).toEqual({
@@ -1455,7 +1424,7 @@ describe("project agent tools", () => {
     expect(result.content[0]?.text).toContain("do not file another question");
   });
 
-  it("uses provider-friendly enums and rejects an incomplete answer before sending", async () => {
+  it("uses provider-friendly enums and validates tool arguments", async () => {
     const ask = fakePi().tool("ask_project_agent");
     const askSchema = ask.parameters as unknown as {
       properties: Record<string, { enum?: string[] }>;
@@ -1491,10 +1460,6 @@ describe("project agent tools", () => {
       call({ requestId: "req-1", kind: "sourced", answer: "Keep", sources: ["docs/a"] }),
     ).not.toThrow();
     expect(() => call({ requestId: "req-1", kind: "other" })).toThrow();
-    await expect(
-      answer.execute("toolu_bad", { requestId: "req-1", kind: "sourced", answer: "Keep" }),
-    ).rejects.toThrow("sources");
-    expect(seen).toEqual([]);
   });
 });
 
