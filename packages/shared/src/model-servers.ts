@@ -39,6 +39,12 @@ export const TrustedModelServer = Type.Object(
 );
 export type TrustedModelServer = Static<typeof TrustedModelServer>;
 
+export function modelServerBaseUrl(endpoint: string): string {
+  let end = endpoint.length;
+  while (end > 0 && endpoint[end - 1] === "/") end--;
+  return endpoint.slice(0, end);
+}
+
 export const RefreshModelServerRequest = Type.Object({ force: Type.Boolean() }, closed);
 
 export const ModelServerIds = Type.Array(

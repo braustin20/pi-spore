@@ -12,6 +12,7 @@ import {
   ModelServerSnapshot,
   type ModelServerState,
   type ModelServerView,
+  modelServerBaseUrl,
   modelServerView,
   type TrustedModelServer,
 } from "@pi-spore/shared";
@@ -42,7 +43,7 @@ async function discover(
   const signal = AbortSignal.timeout(10_000);
   const chunks: Uint8Array[] = [];
   try {
-    const response = await fetch(`${endpoint.replace(/\/+$/, "")}/models`, {
+    const response = await fetch(`${modelServerBaseUrl(endpoint)}/models`, {
       method: "GET",
       headers: key ? { authorization: `Bearer ${key}` } : {},
       redirect: "manual",

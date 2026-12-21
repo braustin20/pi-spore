@@ -14,6 +14,7 @@ import {
   catalogModels,
   ModelServerSnapshot,
   type ModelServerState,
+  modelServerBaseUrl,
   modelServerView,
   TrustedModelServer,
 } from "@pi-spore/shared";
@@ -39,7 +40,7 @@ function current(home: string, config: TrustedModelServer) {
 
 // The SDK sees only a placeholder. Even its retries must pass the destination check before reading a key.
 export function inferenceFetch(home: string, config: TrustedModelServer): typeof fetch {
-  const url = new URL(`${config.endpoint.replace(/\/+$/, "")}/chat/completions`).href;
+  const url = new URL(`${modelServerBaseUrl(config.endpoint)}/chat/completions`).href;
   return async (input, init) => {
     if (String(input) !== url || init?.method?.toUpperCase() !== "POST")
       throw new Error("Unexpected model server destination");
@@ -77,7 +78,7 @@ export function inferenceFetch(home: string, config: TrustedModelServer): typeof
 
 function provider(home: string, server: ModelServerState): ProviderConfig {
   const { config } = server;
-  const baseUrl = config.endpoint.replace(/\/+$/, "");
+  const baseUrl = modelServerBaseUrl(config.endpoint);
   const apiKey = "spore-catalog-placeholder";
   const send = inferenceFetch(home, config);
   return {

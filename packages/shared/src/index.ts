@@ -222,6 +222,7 @@ export {
   ModelServerSnapshot,
   type ModelServerState,
   ModelServerView,
+  modelServerBaseUrl,
   modelServerView,
   RefreshModelServerRequest,
   TrustedModelServer,
