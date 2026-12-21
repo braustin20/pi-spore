@@ -126,7 +126,8 @@ section, update this map in the same change.
 - [0110](decisions/0110-closing-chats.md): Closing a chat. Accepted.
 - [0120](decisions/0120-orchestrator-chat-and-card-models.md): The workspace chat is an orchestrator; cards choose
   its model; workers are subagents on `spore/auto`. Accepted; superseded in part by 0141, 0162, and 0175; investigation
-  guidance superseded by [0216](decisions/0216-direct-investigation-by-default.md); extended by 0189.
+  guidance superseded by [0216](decisions/0216-direct-investigation-by-default.md); routine plan-review offer amended by
+  [0227](decisions/0227-confirm-the-named-action.md); extended by 0189.
 - [0121](decisions/0121-retention.md): Delete the data of finished work after a retention time. Accepted.
 - [0130](decisions/0130-merge-on-the-users-word.md): An agent merges a PR only on the user's word. Accepted.
 - [0140](decisions/0140-pipeline-stage-agents.md): Pipeline stages run on stage agents; Jev answers inside the
@@ -290,6 +291,8 @@ section, update this map in the same change.
   correction and withdrawal notices for recipient workspaces. Accepted; amends 0220.
 - [0226](decisions/0226-scoped-assistant-messaging.md): One messaging grant per assistant and project.
   Accepted; supersedes 0202 only for assistant messaging.
+- [0227](decisions/0227-confirm-the-named-action.md): One final shared-understanding confirm for the named action.
+  Accepted; amends only the routine plan-review offer in 0120.
 
 ## Hermes operator docs
 

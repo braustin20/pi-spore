@@ -598,38 +598,77 @@ describe("spore-bridge", () => {
     expect(rules).not.toContain("the worker of one workspace");
   });
 
-  it("gives the workspace one combined plan approval and no earlier confirmation", async () => {
+  it.each([
+    [
+      "workspace",
+      {},
+      "start the described implementation and every run it names",
+      "Get the plan's Yes before the first run",
+    ],
+    [
+      "planner",
+      { PI_SPORE_CHAT_KIND: "planner" },
+      "write the proposed cards only",
+      "Proposed card adds and updates require a Yes",
+    ],
+    [
+      "coordinator",
+      { PI_SPORE_RUN_ROLE: "coordinator", PI_SPORE_RUN_ID: "U1" },
+      "write the agreed spec artifact",
+      "A spec Yes alone grants no lane authority",
+    ],
+  ])("gives the %s one final named-action confirmation", async (_role, env, action, boundary) => {
+    for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
     const options = { contextFiles: [], sections: {} as Record<string, string> };
     await fakePi().handlers.get("before_agent_start")?.({ systemPromptOptions: options }, {});
     const rules = options.sections[RULES_SECTION] ?? "";
     const oneLine = rules.replace(/\s+/g, " ");
 
-    expect(oneLine).toContain("Write the plan with artifacts_write before asking for approval");
-    expect(oneLine).toContain("one request_human_input selection on Home");
-    for (const label of ["Approve and start", "Approve with plan review", "Request changes"]) {
-      expect(rules).toContain(label);
+    expect(oneLine).toContain("**Is this the shared understanding?**");
+    expect(oneLine).toContain("**Outcome** - ");
+    for (const phrase of [
+      "**Decisions**",
+      "**Assumptions**",
+      "**Implementation and checks**",
+      "Use steps with exactly one confirm step",
+      "last tool call of your turn, then stop",
+      "self-contained Markdown",
+      "Omit empty groups",
+      `**Yes: ${action}**`,
+      boundary,
+    ]) {
+      expect(oneLine).toContain(phrase);
     }
-    expect(rules).not.toContain("Is this the shared understanding?");
-    expect(rules).not.toContain("Offer a `reviewer` pass");
-    expect(rules).not.toContain("Send the plan to the user");
+    for (const label of ["Approve and start", "Approve with plan review", "Request changes"]) {
+      expect(oneLine).not.toContain(label);
+    }
+    expect(oneLine).not.toContain("(Assumptions: ...)");
+    expect(oneLine).not.toContain("reviewer pass");
   });
 
-  it.each([
-    ["planner", { PI_SPORE_CHAT_KIND: "planner" }, "After a yes, write each card"],
-    [
-      "coordinator",
-      { PI_SPORE_RUN_ROLE: "coordinator", PI_SPORE_RUN_ID: "U1" },
-      "After a yes, write the spec",
-    ],
-  ])("keeps the pre-output confirmation for the %s", async (_role, env, ending) => {
-    for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
+  it("walks the workspace plan and the Yes, No, material-change, and design paths", async () => {
     const options = { contextFiles: [], sections: {} as Record<string, string> };
     await fakePi().handlers.get("before_agent_start")?.({ systemPromptOptions: options }, {});
     const rules = options.sections[RULES_SECTION] ?? "";
+    const oneLine = rules.replace(/\s+/g, " ");
+    const planAt = oneLine.indexOf("Write the full plan");
+    const confirmAt = oneLine.indexOf("**Is this the shared understanding?**");
 
-    expect(rules).toContain("Is this the shared understanding?");
-    expect(rules).toContain(ending);
-    expect(rules).not.toContain("Approve with plan review");
+    expect(planAt).toBeGreaterThanOrEqual(0);
+    expect(confirmAt).toBeGreaterThan(planAt);
+    for (const phrase of [
+      "Write the full plan with `artifacts_write` before the final confirmation",
+      "Attach the plan, each relevant existing brief, and approved visuals",
+      "optional reading",
+      "self-contained Markdown",
+      "**Implementation and checks** - Named slices, pipeline choices, `spore/auto` routing, and checks",
+      "No starts nothing; gather feedback, revise",
+      "Reconfirm only material scope, design, or pipeline changes",
+      "Settle unresolved design with required comparisons",
+      "picking a design never starts work",
+    ]) {
+      expect(oneLine).toContain(phrase);
+    }
   });
 
   it.each([

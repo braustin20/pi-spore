@@ -295,22 +295,21 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     make it ask the user, with the folder and the list. The orchestrator and coordinator rules name the tests to add
     in each brief and check them when the work comes back (ADR 0199).
     The orchestrator, planner, and coordinator rules share one interview block (`interviewRules` in
-    `pi-extensions/spore-bridge/src/rules.ts`). The chat interviews the user in rounds before it writes the plan, the
-    cards, or the spec. One round is one `request_human_input` call whose steps are the frontier: every open decision
-    that does not depend on another open one, each with a recommendation. The chat investigates facts directly with
-    its available tools, including during the interview: read files, trace calls, and consult external docs. It asks
-    the user for decisions, not discoverable facts. Only an exceptionally large investigation, such as a repo-wide
-    audit or comparison across many sources, may use a scout or researcher with a distinct question; use its findings
-    rather than duplicating work. More than about 4 rounds means the work is split first.
-    The planner and coordinator keep the pre-output confirm, "Is this the shared understanding?", that lists the
-    assumptions the user did not state. The workspace orchestrator instead writes the plan with `artifacts_write`,
-    without that earlier confirmation, then makes one `request_human_input` selection on Home as its last tool call.
-    That selection attaches the plan, existing briefs, and any required mockups or labelled comparisons, and offers
-    "Approve and start", "Approve with plan review", or "Request changes". Direct approval covers every run of the
-    plan; review approval starts no runs until the async reviewer passes and requires fresh approval after material
-    changes. Request changes starts no run; the agent revises the plan before another decision. A design choice alone
-    never authorizes work, and an unresolved design is settled before run approval. A look-and-feel question
-    becomes a mockup or screenshot spike. Each answer is recorded where it is used, as "User decision, <date>: ...".
+    `pi-extensions/spore-bridge/src/rules.ts`; [ADR 0227](decisions/0227-confirm-the-named-action.md)). They investigate
+    directly with available tools and ask only for decisions. Clarification may take rounds, each one
+    `request_human_input` with independent open decisions and recommendations; more than about 4 rounds means split
+    first. Every plan ends with one final `request_human_input` on Home containing one confirm step, as the last tool
+    call, then stop. Its self-contained Markdown prompt uses **Is this the shared understanding?**, **Outcome** with
+    short `-` bullets, separate **Decisions** and **Assumptions**, and **Implementation and checks** when relevant,
+    omitting empty groups and ending with a bold role-specific Yes action. Attachments are optional reading through
+    the existing Read controls. The workspace writes the full plan before asking, attaches it with relevant briefs and
+    approved visuals, and names slices, pipelines, routing, and checks. The plan's Yes covers implementation, runs,
+    fixes, cuts, and tests within its named scope; reconfirm material scope, design, or pipeline
+    changes. Planner Yes writes proposed cards only; coordinator Yes names only the actual next action and grants no
+    lane authority. No starts nothing; gather feedback, revise, and reconfirm. Unresolved design needs required
+    comparisons first; picking a design never starts work. Record dated decisions and assumptions in the outputs.
+    Ordinary card text is not a grant. A future explicit supervision grant would cover only its named work, without
+    another prompt for covered runs.
     Every role's rules include one shared privacy block (`PRIVACY_RULES`, ADR 0031) after the role and lane rules,
     and before the docs. Private repositories are potentially public. The block is in the shared prompts for every
     project. It requires minimized capture and retrieval; "the user", relative paths, placeholders, and synthetic fixtures
