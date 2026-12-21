@@ -106,8 +106,8 @@ function Reader({
   return (
     <>
       {dialog}
-      <div className="flex items-center justify-between">
-        <Button variant="ghost" onClick={onBack} disabled={busy}>
+      <div className="flex items-center justify-between @min-[42rem]:justify-end">
+        <Button variant="ghost" className="@min-[42rem]:hidden" onClick={onBack} disabled={busy}>
           ‹ Notes
         </Button>
         {data && !error && (
