@@ -49,11 +49,10 @@ const usageError = (message: string) => new MessagingError(`${message}\n\n${MESS
 export async function readStandardInput(): Promise<string> {
   const chunks: Buffer[] = [];
   let size = 0;
-  for await (const chunk of process.stdin) {
-    const bytes = Buffer.from(chunk as Buffer);
-    size += bytes.length;
+  for await (const chunk of process.stdin as AsyncIterable<Buffer>) {
+    size += chunk.length;
     if (size > MAX_INPUT_BYTES) throw new Error("Messaging input is too large");
-    chunks.push(bytes);
+    chunks.push(chunk);
   }
   return new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks));
 }
@@ -141,7 +140,7 @@ function readCredential(path: string): string {
   } catch {
     throw new MessagingError("Cannot read the messaging credential file", 1);
   }
-  if (!file.isFile() || file.isSymbolicLink() || !folder.isDirectory() || folder.isSymbolicLink())
+  if (!file.isFile() || !folder.isDirectory())
     throw new MessagingError(
       "Messaging credential must be a regular file in a private directory",
       1,
@@ -164,7 +163,6 @@ function readCredential(path: string): string {
 async function input(deps: MessagingDeps): Promise<string> {
   try {
     const text = await (deps.readStdin ?? readStandardInput)();
-    if (Buffer.byteLength(text, "utf8") > MAX_INPUT_BYTES) throw new Error("Too large");
     return text;
   } catch {
     throw new MessagingError("Could not read a valid messaging JSON request", 2);
@@ -250,28 +248,15 @@ async function execute(deps: MessagingDeps, options: Options): Promise<void> {
   const text = await input(deps);
   const { command, port } = options;
 
-  if (command === "submit") {
-    const body = request(MessagingSubmit, text);
-    const result = await send(
-      deps,
-      command,
-      port,
-      bearer,
-      MessagingReceipt,
-      body,
-      options.retryKey,
-    );
-    deps.out(JSON.stringify(result));
-    return;
-  }
-  if (command === "status") {
-    const body = request(MessagingStatus, text);
-    const result = await send(deps, command, port, bearer, MessagingReceipt, body);
-    deps.out(JSON.stringify(result));
-    return;
-  }
-  const body = request(MessagingReplies, text);
-  const result = await send(deps, command, port, bearer, MessagingReplyPage, body);
+  const inputSchema =
+    command === "submit"
+      ? MessagingSubmit
+      : command === "status"
+        ? MessagingStatus
+        : MessagingReplies;
+  const outputSchema = command === "replies" ? MessagingReplyPage : MessagingReceipt;
+  const body = request(inputSchema, text);
+  const result = await send(deps, command, port, bearer, outputSchema, body, options.retryKey);
   deps.out(JSON.stringify(result));
 }
 

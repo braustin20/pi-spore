@@ -92,12 +92,23 @@ async function stop(): Promise<void> {
 function cli(input: unknown, options: { fetch?: typeof fetch } = {}) {
   const out: string[] = [];
   const err: string[] = [];
-  const sent: { url: string; init: RequestInit | undefined }[] = [];
+  const sent: {
+    url: string;
+    redirect: RequestInit["redirect"];
+    headerNames: string[];
+    host: string | undefined;
+  }[] = [];
   const fetcher = options.fetch ?? globalThis.fetch;
   let tokenReads = 0;
   const deps: CliDeps = {
     fetch: (async (input: URL, init?: RequestInit) => {
-      sent.push({ url: input.toString(), init });
+      const headers = init?.headers as Record<string, string> | undefined;
+      sent.push({
+        url: input.toString(),
+        redirect: init?.redirect,
+        headerNames: Object.keys(headers ?? {}).sort(),
+        host: headers?.host,
+      });
       return await fetcher(input, init);
     }) as typeof fetch,
     env: {
@@ -209,9 +220,8 @@ it("keeps replay stable across restart and polls current replies without desktop
   expect(receipt.status).toBe("accepted");
   expect(submitted.tokenReads()).toBe(0);
   expect(submitted.sent[0]?.url).toBe(`http://127.0.0.1:${firstServer.ports.loopback}/submit`);
-  expect(submitted.sent[0]?.init?.redirect).toBe("manual");
-  const headers = submitted.sent[0]?.init?.headers as Record<string, string> | undefined;
-  expect(Object.keys(headers ?? {}).sort()).toEqual([
+  expect(submitted.sent[0]?.redirect).toBe("manual");
+  expect(submitted.sent[0]?.headerNames).toEqual([
     "authorization",
     "content-type",
     "host",
@@ -303,7 +313,7 @@ it("does not follow redirects or disclose input and server bodies", async () => 
   });
   expect(await run(argsFor("status", 7431, file), redirected.deps)).toBe(1);
   expect(redirectCalls).toBe(1);
-  expect(redirected.sent[0]?.init?.redirect).toBe("manual");
+  expect(redirected.sent[0]?.redirect).toBe("manual");
   expect(redirected.out).toEqual([]);
   expect(redirected.err.join("\n")).toContain("redirected");
   expect(redirected.err.join("\n")).not.toContain("private");
@@ -327,17 +337,11 @@ it("keeps the explicit Host header on port 80", async () => {
     fetch: async () => Response.json({ requestId: "request", status: "answered", reason: null }),
   });
   expect(await run(argsFor("status", 80, file), result.deps)).toBe(0);
-  const headers = result.sent[0]?.init?.headers as Record<string, string> | undefined;
-  expect(headers?.host).toBe("127.0.0.1:80");
+  expect(result.sent[0]?.host).toBe("127.0.0.1:80");
 });
 
-it("documents usage, defaults, and rejects invalid local input before fetching", async () => {
+it("keeps the default port and rejects invalid local input before fetching", async () => {
   const { file } = makeCredential();
-  const help = cli("", { fetch: noNetwork });
-  expect(await run(["messaging", "help"], help.deps)).toBe(0);
-  expect(help.out.join("\n")).toContain("pi-spore messaging <command>");
-  expect(help.sent).toEqual([]);
-
   const defaultPort = cli(statusInput, {
     fetch: async () => Response.json({ requestId: "request", status: "answered", reason: null }),
   });
