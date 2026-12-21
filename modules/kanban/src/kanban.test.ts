@@ -15,6 +15,7 @@ import { actionsModule } from "@pi-spore/mod-actions/server";
 import { type AgentEvent, createAgentsModule } from "@pi-spore/mod-agents/server";
 import { artifactsModule } from "@pi-spore/mod-artifacts/server";
 import { attentionModule } from "@pi-spore/mod-attention/server";
+import { type Memory, MemoryKey, memoryModule } from "@pi-spore/mod-memory/server";
 import { pipelinesModule } from "@pi-spore/mod-pipelines/server";
 import { projectsModule } from "@pi-spore/mod-projects/server";
 import { runsModule } from "@pi-spore/mod-runs/server";
@@ -36,7 +37,7 @@ import {
   Workspace,
 } from "@pi-spore/shared";
 import Type from "typebox";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Cards, CardsKey, cardBrief, kanbanModule } from "./server.js";
 
 const CardBody = Type.Object({ card: Card });
@@ -47,46 +48,70 @@ let agents: ReturnType<typeof createAgentsModule>;
 let scratch: string;
 let record: string;
 let cards: Cards;
+let memory: Memory;
+let beforeLaunch: (() => Promise<void>) | undefined;
 
 /** Hands the test the module's interface, as another module would get it. */
 const probe: ServerModule = {
   id: "probe",
-  requires: ["kanban"],
+  requires: ["kanban", "memory"],
   core: false,
   setup(host) {
     cards = host.use(CardsKey);
+    memory = host.use(MemoryKey);
   },
 };
 
 beforeEach(async () => {
   scratch = realpathSync(mkdtempSync(join(tmpdir(), "pi-spore-kanban-")));
   record = join(scratch, "launches.jsonl");
+  beforeLaunch = undefined;
+  await start();
+});
+
+async function start(options?: { home: string; firstId: number }) {
   agents = createAgentsModule({
     pi: { command: process.execPath, args: [FAKE_PI] },
-    resourceArgs: async () => ["--no-extensions"],
+    resourceArgs: async () => {
+      await beforeLaunch?.();
+      return ["--no-extensions"];
+    },
     roleDefaults: async () => ({ provider: "fake", modelId: "orchestrator-1", thinking: "high" }),
-    baseEnv: { PATH: process.env.PATH, FAKE_PI_RECORD: record },
+    baseEnv: {
+      PATH: process.env.PATH,
+      FAKE_PI_RECORD: record,
+      FAKE_PI_REFUSE_FILE: join(scratch, "refuse"),
+    },
     idleStopMs: 60_000,
     startTimeoutMs: 1_000,
   });
-  server = await createTestServer([
-    projectsModule,
-    vcsGitModule,
-    vcsFolderModule,
-    workspacesModule,
-    agents,
-    actionsModule,
-    attentionModule,
-    artifactsModule,
-    pipelinesModule,
-    runsModule,
-    kanbanModule,
-    probe,
-  ]);
-});
-afterEach(async () => {
+  server = await createTestServer(
+    [
+      projectsModule,
+      vcsGitModule,
+      vcsFolderModule,
+      workspacesModule,
+      agents,
+      actionsModule,
+      attentionModule,
+      artifactsModule,
+      pipelinesModule,
+      runsModule,
+      memoryModule,
+      kanbanModule,
+      probe,
+    ],
+    options,
+  );
+}
+
+async function stop() {
   await agents.manager().stopAll();
   server.close();
+}
+
+afterEach(async () => {
+  await stop();
   rmSync(scratch, { recursive: true, force: true });
 });
 
@@ -190,6 +215,24 @@ const userMessages = (agentId: string) =>
         : undefined;
     if (pi?.type !== "message_end" || pi.message?.role !== "user") return [];
     return [String(pi.message.content)];
+  });
+
+async function newWorker(workspaceId: string) {
+  const { agent } = parse(
+    Type.Object({ agent: Type.Object({ id: Type.String() }) }),
+    await json(await server.request("POST", "/api/agents", { workspaceId }), 201),
+    "agent",
+  );
+  return agent;
+}
+
+const queued = (agentId: string) =>
+  (server.events.eventsOf(`agent:${agentId}`) as AgentEvent[]).flatMap((event) => {
+    const pi =
+      event.type === "pi"
+        ? (event.event as { type: string; steering?: string[]; followUp?: string[] })
+        : undefined;
+    return pi?.type === "queue_update" ? [pi] : [];
   });
 
 async function workspaceStep(id: string, step: "park" | "resume" | "archive") {
@@ -407,7 +450,370 @@ describe("blockers", () => {
   });
 });
 
+const receipts = () => server.store.all("SELECT * FROM kanban_note_receipts ORDER BY scope");
+
 describe("starting work from a card", () => {
+  it("adds bounded project evidence and global preferences privately on new and existing starts", async () => {
+    const { id: projectId } = await addProject("game");
+    const note = {
+      scope: "project" as const,
+      title: "Crafting",
+      conditions: "Version two only",
+      body: `Private layout ${"x".repeat(700)} clipped tail`,
+    };
+    const saved = await memory.create(projectId, note);
+    const withdrawn = await memory.create(projectId, { ...note, body: "Outdated layout" });
+    beforeLaunch = async () => {
+      await memory.forget(
+        { projectId, scope: "project", id: withdrawn.id },
+        { version: withdrawn.version },
+      );
+    };
+    await memory.create((await addProject("other")).id, { ...note, body: "Other project layout" });
+    const global = await memory.create(projectId, {
+      ...note,
+      scope: "global",
+      title: "Style",
+      body: "Prefer short names",
+    });
+    const card = await addCard({ title: "Polish", labels: ["crafting"], body: "x".repeat(5000) });
+    const first = await startCard(card.id, { projectId, isolation: "in-place" });
+    const message = userMessages(first.chatId)[0] ?? "";
+    expect(message).not.toMatch(/Other project layout|Outdated layout|clipped tail/);
+    expect(JSON.parse(message.split("\n").at(-1) ?? "")).toMatchObject({
+      queryTruncated: true,
+      docs: "unavailable",
+      matches: [
+        {
+          id: saved.id,
+          revision: 1,
+          status: "user-confirmed",
+          conditions: note.conditions,
+          source: { reference: "Workbench" },
+          clipped: true,
+          text: expect.stringContaining("Private layout"),
+        },
+      ],
+      baseline: [{ id: global.id, text: "Prefer short names" }],
+    });
+    expect((await getCard(card.id)).card.body).toBe(card.body);
+    const recipient = {
+      project_id: projectId,
+      workspace_id: first.workspace.id,
+      pending_since: null,
+      observed_revision: null,
+      skipped_revision: null,
+    };
+    expect(receipts()).toEqual([
+      { ...recipient, scope: "global", note_id: global.id, revision: 1 },
+      { ...recipient, scope: "project", note_id: saved.id, revision: 1 },
+    ]);
+
+    await memory.correct(
+      { projectId, scope: "project", id: saved.id },
+      {
+        version: saved.version,
+        title: note.title,
+        conditions: "",
+        body: "Updated layout",
+      },
+    );
+    const next = await addCard({ title: "Adjust", body: "Crafting" });
+    await startCard(next.id, { workspaceId: first.workspace.id });
+    expect(userMessages(first.chatId).at(-1)).toContain("Updated layout");
+    expect(receipts()).toMatchObject([{ revision: 1 }, { note_id: saved.id, revision: 2 }]);
+  });
+
+  it("corrects only active recipients across projects, following a busy or replaced chat", async () => {
+    const { id: projectId } = await addProject("game");
+    const begin = async (projectId: string) =>
+      startCard((await addCard({ title: "Build", projectId })).id, { isolation: "in-place" });
+    const unrelated = await begin(projectId);
+    const note = await memory.create(projectId, {
+      scope: "global",
+      title: "Style",
+      conditions: "",
+      body: "Old naming",
+    });
+    const archived = await begin(projectId);
+    await workspaceStep(archived.workspace.id, "archive");
+    const other = await begin((await addProject("tools")).id);
+    await until(() => agents.manager().view(other.chatId).status === "idle");
+    await json(await server.request("POST", `/api/agents/${other.chatId}/close`));
+    const busy = await begin(projectId);
+    await until(() => agents.manager().view(busy.chatId).status === "idle");
+    const prompt = (message: string) =>
+      server.request("POST", `/api/agents/${busy.chatId}/prompt`, { message });
+    await json(await prompt("bash:build"));
+    await until(() => agents.manager().view(busy.chatId).status === "busy");
+    await json(
+      await server.request("PUT", `/api/memory/projects/${projectId}/global/${note.id}`, {
+        version: note.version,
+        title: "Style",
+        conditions: "In tests",
+        body: "Short names",
+      }),
+    );
+    const agent = await newWorker(other.workspace.id);
+    await until(() => userMessages(agent.id).length === 1);
+    const correction = userMessages(agent.id)[0] ?? "";
+    expect(correction).not.toContain("Old naming");
+    expect(JSON.parse(correction.split("\n").at(-1) ?? "")).toMatchObject({
+      id: note.id,
+      revision: 2,
+      text: "Short names",
+      conditions: "In tests",
+      status: "user-confirmed",
+      source: { reference: "Workbench" },
+    });
+    await until(() => queued(busy.chatId).some((update) => update.followUp?.includes(correction)));
+    await json(await prompt("bash-done"));
+    await until(() => userMessages(busy.chatId).includes(correction));
+    for (const { chatId } of [unrelated, archived, other])
+      expect(userMessages(chatId)).toHaveLength(1);
+  });
+
+  it("retries a refused notice on the new orchestrator with only the latest correction", async () => {
+    const { id: projectId } = await addProject("game");
+    const fields = { title: "Crafting", conditions: "", body: "Old layout" };
+    const note = await memory.create(projectId, { ...fields, scope: "project" });
+    const target = { projectId, scope: "project" as const, id: note.id };
+    const card = await addCard({ title: "Crafting", projectId });
+    const { workspace, chatId } = await startCard(card.id, { isolation: "in-place" });
+    const refuse = join(scratch, "refuse");
+    writeFileSync(refuse, "Refused private layout");
+    const first = await memory.correct(target, {
+      ...fields,
+      body: "Intermediate",
+      version: note.version,
+    });
+    await until(() => !!agents.manager().view(chatId).deliveryError);
+    expect(agents.manager().view(chatId).deliveryError).not.toContain("private layout");
+    expect(receipts()).toMatchObject([{ revision: 1 }]);
+    await json(await server.request("POST", `/api/agents/${chatId}/close`));
+    const edit = () =>
+      memory.correct(
+        target,
+        { ...fields, body: "Latest", version: first.version },
+        {
+          key: "correct",
+          source: { kind: "request", chatId: "planner", requestId: "change" },
+        },
+      );
+    await edit();
+    rmSync(refuse);
+    const agent = await newWorker(workspace.id);
+    await until(() => userMessages(agent.id).length === 1);
+    await edit();
+    await json(await server.request("POST", `/api/agents/${agent.id}/prompt`, { message: "Next" }));
+    await until(() => userMessages(agent.id).includes("Next"));
+    expect(userMessages(agent.id)).toEqual([expect.stringContaining("Latest"), "Next"]);
+    expect(userMessages(agent.id)[0]).not.toContain("Intermediate");
+    expect(receipts()).toMatchObject([{ revision: 3, pending_since: null }]);
+  });
+
+  it("rechecks a correction racing first acceptance and retries invalid evidence without withdrawing it", async () => {
+    const { id: projectId } = await addProject("game");
+    const fields = { title: "Crafting", conditions: "", body: "Old layout" };
+    const note = await memory.create(projectId, { ...fields, scope: "project" });
+    const file = join(server.paths.root, "memory/projects", projectId, `${note.id}.md`);
+    const manager = agents.manager();
+    const prompt = manager.prompt.bind(manager);
+    let corrected = "";
+    vi.spyOn(manager, "prompt").mockImplementationOnce(async (...args) => {
+      const accepted = await prompt(...args);
+      await memory.correct(
+        { projectId, scope: "project", id: note.id },
+        { ...fields, body: "New layout", version: note.version },
+      );
+      corrected = readFileSync(file, "utf8");
+      writeFileSync(file, "invalid");
+      return accepted;
+    });
+    const card = await addCard({ title: "Crafting", projectId });
+    const { chatId } = await startCard(card.id, { isolation: "in-place" });
+    await until(() => !!manager.view(chatId).deliveryError);
+    expect(userMessages(chatId)).toEqual([expect.stringContaining("Old layout")]);
+    writeFileSync(file, corrected);
+    await json(await server.request("POST", `/api/agents/${chatId}/prompt`, { message: "Next" }));
+    await until(() => userMessages(chatId).includes("Next"));
+    expect(userMessages(chatId).slice(1)).toEqual([expect.stringContaining("New layout"), "Next"]);
+    expect(manager.view(chatId).deliveryError).toBeUndefined();
+  });
+
+  it("keeps the replacement's committed correction and withdrawal when an older card commits late", async () => {
+    const { id: projectId } = await addProject("game");
+    const fields = { title: "Crafting", conditions: "", body: "Old layout" };
+    const saved = await memory.create(projectId, { ...fields, scope: "project" });
+    const forgotten = await memory.create(projectId, { ...fields, scope: "global" });
+    const card = () => addCard({ title: "Crafting", projectId });
+    const { chatId, workspace } = await startCard((await card()).id, { isolation: "in-place" });
+    const manager = agents.manager();
+    await until(() => manager.view(chatId).status === "idle");
+    const prompt = manager.prompt.bind(manager);
+    const release = Promise.withResolvers<void>();
+    vi.spyOn(manager, "prompt").mockImplementationOnce(async (...args) => {
+      const accepted = await prompt(...args);
+      await release.promise;
+      return accepted;
+    });
+    await startCard((await card()).id, { workspaceId: workspace.id });
+    await until(() => manager.view(chatId).status === "idle");
+    await memory.correct(
+      { projectId, scope: "project", id: saved.id },
+      { ...fields, body: "New layout", version: saved.version },
+    );
+    await memory.forget(
+      { projectId, scope: "global", id: forgotten.id },
+      { version: forgotten.version },
+    );
+    await json(await server.request("POST", `/api/agents/${chatId}/close`));
+    const replacement = await newWorker(workspace.id);
+    const settled = (key: string) =>
+      !server.services.jobs.list({ kind: "agents.delivery", key, states: ["running", "waiting"] })
+        .length;
+    await until(() => userMessages(replacement.id).length === 2 && settled(replacement.id));
+    release.resolve();
+    await until(() => settled(chatId) && settled(replacement.id));
+    expect(userMessages(replacement.id)).toEqual([
+      expect.stringContaining("New layout"),
+      expect.stringContaining("Withdrawn:"),
+    ]);
+    expect(receipts()).toMatchObject([{ note_id: saved.id, revision: 2, pending_since: null }]);
+  });
+
+  it.each(["correction", "withdrawal"])(
+    "does not replay a racing %s skipped on park after resume and restart",
+    async (change) => {
+      await stop();
+      const home = join(scratch, "home");
+      await start({ home, firstId: 0 });
+      const { id: projectId } = await addProject("game");
+      const fields = { title: "Crafting", conditions: "", body: "Old layout" };
+      const note = await memory.create(projectId, { ...fields, scope: "project" });
+      const target = { projectId, scope: "project" as const, id: note.id };
+      const correct = () =>
+        memory.correct(target, { ...fields, body: "New layout", version: note.version });
+      const manager = agents.manager();
+      const prompt = manager.prompt.bind(manager);
+      const send = vi.spyOn(manager, "prompt");
+      if (change === "withdrawal") send.mockImplementationOnce(prompt);
+      const refuse = join(scratch, "refuse");
+      send.mockImplementationOnce(async (...args) => {
+        const accepted = await prompt(...args);
+        if (change === "correction") await correct();
+        else await memory.forget(target, { version: (await memory.read(target)).version });
+        writeFileSync(refuse, "Refused");
+        return accepted;
+      });
+      const card = await addCard({ title: "Crafting", projectId });
+      const { chatId, workspace } = await startCard(card.id, { isolation: "in-place" });
+      if (change === "withdrawal") await correct();
+      await until(() => !!manager.view(chatId).deliveryError);
+      await workspaceStep(workspace.id, "park");
+      rmSync(refuse);
+      await workspaceStep(workspace.id, "resume");
+      await stop();
+      const file = join(home, "memory/projects", projectId, `${note.id}.md`);
+      const saved = change === "correction" ? readFileSync(file, "utf8") : undefined;
+      if (saved) writeFileSync(file, "invalid");
+      await start({ home, firstId: 1000 });
+      if (saved) {
+        await until(() => !!agents.manager().view(chatId).deliveryError);
+        writeFileSync(file, saved);
+      }
+      await json(await server.request("POST", `/api/agents/${chatId}/prompt`, { message: "Next" }));
+      await until(() => userMessages(chatId).includes("Next"));
+      expect(userMessages(chatId)).toEqual(["Next"]);
+      if (saved)
+        expect(receipts()).toMatchObject([
+          { revision: 1, skipped_revision: 2, pending_since: null },
+        ]);
+    },
+  );
+
+  it("recovers a missed forget after restart without quoting or repeating the withdrawal", async () => {
+    await stop();
+    const home = join(scratch, "home");
+    await start({ home, firstId: 0 });
+    const { id: projectId } = await addProject("game");
+    const note = await memory.create(projectId, {
+      scope: "project",
+      title: "Private title",
+      conditions: "",
+      body: "Crafting layout",
+    });
+    const card = await addCard({ title: "Crafting", projectId });
+    const { chatId, workspace } = await startCard(card.id, { isolation: "in-place" });
+    await stop();
+    // Publish without the listener, as if the server stopped before enqueue.
+    const editor = await createTestServer([projectsModule, vcsFolderModule, memoryModule], {
+      home,
+      firstId: 1000,
+    });
+    const forget = (s: TestServer) =>
+      s.request(
+        "DELETE",
+        `/api/memory/projects/${projectId}/project/${note.id}`,
+        { version: note.version },
+        { "Idempotency-Key": "forget" },
+      );
+    try {
+      await json(await forget(editor));
+    } finally {
+      editor.close();
+    }
+    await start({ home, firstId: 2000 });
+    await until(() => userMessages(chatId).length > 0);
+    expect(userMessages(chatId)).toEqual([
+      expect.stringContaining(
+        `Withdrawn: ${JSON.stringify({ scope: "project", id: note.id, revision: 1 })}`,
+      ),
+    ]);
+    expect(userMessages(chatId)[0]).not.toMatch(/Private title|Crafting layout|Workbench/);
+    expect(receipts()).toEqual([]);
+    await stop();
+    await start({ home, firstId: 3000 });
+    await json(await forget(server));
+    const next = await addCard({ title: "Crafting", projectId });
+    await startCard(next.id, { workspaceId: workspace.id });
+    expect(userMessages(chatId)).toHaveLength(1);
+    expect(userMessages(chatId)[0]).not.toMatch(/Withdrawn|Private title|Crafting layout/);
+  });
+
+  it("records nothing on refusal and refreshes a queued brief after withdrawal", async () => {
+    const { id: projectId } = await addProject("game");
+    const note = await memory.create(projectId, {
+      scope: "project",
+      title: "Crafting",
+      conditions: "",
+      body: "Withdrawn layout",
+    });
+    const card = await addCard({ title: "Crafting", projectId });
+    const refuse = join(scratch, "refuse");
+    writeFileSync(refuse, "Prompt refused: Withdrawn layout");
+    const { chatId } = parse(
+      StartCardResponse,
+      await json(
+        await server.request("POST", `/api/kanban/cards/${card.id}/start`, {
+          isolation: "in-place",
+        }),
+        201,
+      ),
+      "start",
+    );
+    await until(() => !!agents.manager().view(chatId).deliveryError);
+    expect(agents.manager().view(chatId).deliveryError).not.toContain("Withdrawn layout");
+    expect(receipts()).toEqual([]);
+    await memory.forget({ projectId, scope: "project", id: note.id }, { version: note.version });
+    rmSync(refuse);
+    await json(await server.request("POST", `/api/agents/${chatId}/prompt`, { message: "Next" }));
+    await until(() => userMessages(chatId).includes("Next"));
+    expect(userMessages(chatId)[0]).toContain(`(card ${card.id})`);
+    expect(userMessages(chatId)[0]).not.toContain("Withdrawn layout");
+    expect(receipts()).toEqual([]);
+  });
+
   it("starts a workspace named after the card, links it, and moves the card to In progress", async () => {
     const game = await addProject("game");
     const card = await addCard({ title: "Fix crafting UI", column: "ready" });
@@ -435,7 +841,7 @@ describe("starting work from a card", () => {
     ]);
     // The new workspace's worker chat gets the brief, so the work starts.
     const brief = cardBrief(result.card, "The user started it here.");
-    await until(() => userMessages(result.chatId).includes(brief));
+    expect(userMessages(result.chatId)[0]).toContain(brief);
     expect((await getCard(card.id)).history.at(-1)).toMatchObject({
       from: "ready",
       to: "in-progress",
@@ -717,7 +1123,7 @@ describe("starting work in an existing workspace", () => {
         "Make the buttons bigger.",
       ].join("\n"),
     );
-    await until(() => userMessages(agent.id).includes(brief));
+    expect(userMessages(agent.id)[0]).toContain(brief);
     expect((await getCard(card.id)).history.at(-1)).toMatchObject({
       to: "in-progress",
       reason: "workspace-started",
@@ -749,16 +1155,10 @@ describe("starting work in an existing workspace", () => {
     );
     const brief = cardBrief(result.card, "The user started it here.");
     // The busy run is not cut off: the brief waits in Pi's follow-up queue, not as a steer.
-    const queued = () =>
-      (server.events.eventsOf(`agent:${agent.id}`) as AgentEvent[]).flatMap((event) => {
-        const pi =
-          event.type === "pi"
-            ? (event.event as { type: string; steering?: string[]; followUp?: string[] })
-            : undefined;
-        return pi?.type === "queue_update" ? [pi] : [];
-      });
-    await until(() => queued().some((update) => update.followUp?.includes(brief)));
-    expect(queued().every((update) => (update.steering ?? []).length === 0)).toBe(true);
+    await until(() =>
+      queued(agent.id).some((update) => update.followUp?.some((text) => text.startsWith(brief))),
+    );
+    expect(queued(agent.id).every((update) => (update.steering ?? []).length === 0)).toBe(true);
   });
 
   it("creates the worker chat when the workspace has none", async () => {

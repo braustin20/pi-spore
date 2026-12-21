@@ -6,6 +6,7 @@ import type {
   AgentRole,
   ChatKind,
   ChildRun,
+  MemoryScope,
   ModelServerView,
   StageRole,
   Workspace,
@@ -123,6 +124,28 @@ export type UserPromptHook = (
   message: string,
 ) => Promise<(() => string | undefined) | undefined>;
 
+export interface DeliveryQuery {
+  query: string;
+  queryTruncated: boolean;
+}
+
+export interface DeliveryNotice {
+  scope: MemoryScope;
+  id: string;
+}
+
+export interface DeliveryContext {
+  /** Undefined finishes an obsolete delivery without prompting Pi. */
+  text: string | undefined;
+  /** Runs in the transaction that marks the delivery done. */
+  commit?(): void;
+}
+
+export type DeliveryContextHook = (
+  workspace: Workspace,
+  query: DeliveryQuery | DeliveryNotice,
+) => Promise<DeliveryContext>;
+
 export interface Agents {
   /**
    * Queues a message for the agent as a durable delivery (architecture 6): a prompt when it is idle, a follow-up when
@@ -130,7 +153,11 @@ export interface Agents {
    * job on the runner are written at once, so a caller inside `store.transaction` commits them together with its own
    * changes.
    */
-  deliver(agentId: string, message: string): void;
+  deliver(agentId: string, message: string, context?: DeliveryQuery | DeliveryNotice): void;
+  /** Cancel only pending private context notices, leaving all other messages in place. */
+  dropNotices(agentId: string): void;
+  /** Only the query or note identity is queued. Prepare after startup on every send attempt. */
+  setDeliveryContext(prepare: DeliveryContextHook): void;
   /**
    * The workspace's active worker chat, created first if the workspace has none yet, as `POST /api/agents` does.
    * Throws a 404 ApiError for an unknown workspace. `model` (`provider/id`) is the model of a chat created by this

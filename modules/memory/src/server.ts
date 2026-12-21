@@ -26,8 +26,8 @@ import {
   type MemoryTarget,
 } from "./contract.js";
 import { inspectDocument } from "./documents.js";
-import { listNotes, loadNote, removeNote, saveNote } from "./files.js";
-import { search } from "./knowledge.js";
+import { listNotes, loadNote, recipientNote, removeNote, saveNote } from "./files.js";
+import { notePassage, search } from "./knowledge.js";
 
 export * from "./contract.js";
 
@@ -174,6 +174,15 @@ export const memoryModule: ServerModule = {
       },
       async read({ projectId, scope, id }) {
         return loadNote(home, await ownerOf(projectId, scope), id);
+      },
+      async passage({ projectId, scope, id }) {
+        const owner = await ownerOf(projectId, scope);
+        for (;;) {
+          const writer = pending;
+          await writer;
+          const note = await recipientNote(home, owner, id);
+          if (pending === writer) return note && notePassage(note);
+        }
       },
       create: (projectId, input, operation) =>
         mutate("create", operation, [projectId, input], async () => {

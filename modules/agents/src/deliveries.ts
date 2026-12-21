@@ -1,5 +1,6 @@
 import type { JobRunner, Logger, StepOutcome, Store } from "@pi-spore/module-api";
 import type { Workspace } from "@pi-spore/shared";
+import type { DeliveryNotice, DeliveryQuery } from "./contract.js";
 
 export const DELIVERIES_MIGRATION = `CREATE TABLE agents_deliveries (
   id TEXT PRIMARY KEY,
@@ -31,6 +32,7 @@ interface Row {
 export interface DeliveryOptions {
   /** How the message goes in while the chat works. */
   whileBusy: "steer" | "followUp";
+  context?: DeliveryQuery | DeliveryNotice;
   images: { type: "image"; data: string; mimeType: string }[];
 }
 
@@ -44,7 +46,11 @@ export interface DeliveriesOptions {
   /** Whether the agent's chat can run. An older worker chat keeps its rows until it is made active again. */
   canRun(agentId: string): boolean;
   /** Sends the message to the agent, starting it first if needed. Resolves when Pi accepts it. */
-  send(agentId: string, message: string, options?: DeliveryOptions): Promise<void>;
+  send(
+    agentId: string,
+    message: string,
+    options?: DeliveryOptions,
+  ): Promise<StepOutcome<never>["commit"]>;
   /** The error of an agent's pending delivery was set or cleared. Called inside the step's commit. */
   changed(agentId: string): void;
   /** A message for the agent was stored. Called inside `add`'s transaction. */
@@ -69,6 +75,21 @@ export class Deliveries {
   /** Inserts the row and its job together, so the job runs only if the caller's transaction commits. */
   add(agentId: string, message: string, options?: DeliveryOptions): void {
     this.options.store.transaction(() => {
+      const context = options?.context;
+      if (
+        context &&
+        "id" in context &&
+        this.options.store.get(
+          `SELECT 1 FROM agents_deliveries WHERE agent_id = ? AND state = 'pending'
+         AND json_extract(options, '$.context.id') = ? AND json_extract(options, '$.context.scope') = ?`,
+          agentId,
+          context.id,
+          context.scope,
+        )
+      ) {
+        this.options.jobs.wake(DELIVERY_JOB, agentId);
+        return;
+      }
       const id = this.options.newId();
       this.options.store.run(
         "INSERT INTO agents_deliveries (id, agent_id, message, options, state, created_at) VALUES (?, ?, ?, ?, 'pending', ?)",
@@ -108,14 +129,13 @@ export class Deliveries {
   }
 
   /** Deletes the agent's pending rows and cancels their jobs. */
-  drop(agentId: string): void {
+  drop(agentId: string, noticesOnly = false): void {
     this.options.store.transaction(() => {
-      const rows = this.pendingRows(agentId);
-      for (const row of rows) this.options.jobs.cancel(row.job_id);
-      this.options.store.run(
-        "DELETE FROM agents_deliveries WHERE agent_id = ? AND state = 'pending'",
-        agentId,
-      );
+      const rows = this.pendingRows(agentId, noticesOnly);
+      for (const row of rows) {
+        this.options.jobs.cancel(row.job_id);
+        this.options.store.run("DELETE FROM agents_deliveries WHERE id = ?", row.id);
+      }
       if (rows.some((row) => row.error !== null)) this.options.changed(agentId);
     });
   }
@@ -145,9 +165,10 @@ export class Deliveries {
     });
   }
 
-  private pendingRows(agentId: string): { id: string; job_id: string; error: string | null }[] {
+  private pendingRows(agentId: string, noticesOnly = false) {
     return this.options.store.all<{ id: string; job_id: string; error: string | null }>(
-      "SELECT id, job_id, error FROM agents_deliveries WHERE agent_id = ? AND state = 'pending' AND job_id IS NOT NULL ORDER BY created_at, id",
+      `SELECT id, job_id, error FROM agents_deliveries WHERE agent_id = ? AND state = 'pending' AND job_id IS NOT NULL
+       ${noticesOnly ? "AND json_extract(options, '$.context.id') IS NOT NULL" : ""} ORDER BY created_at, id`,
       agentId,
     );
   }
@@ -179,16 +200,18 @@ export class Deliveries {
     );
     // Retention deleted it.
     if (!row) return { next: null };
+    const options = row.options ? (JSON.parse(row.options) as DeliveryOptions) : undefined;
+    let accepted: StepOutcome<never>["commit"];
     try {
       const workspace = this.options.workspaceOf(row.agent_id);
       if (workspace.state !== "active" || !this.options.canRun(row.agent_id)) return { wait: true };
-      await this.options.send(
-        row.agent_id,
-        row.message,
-        row.options ? (JSON.parse(row.options) as DeliveryOptions) : undefined,
-      );
+      accepted = await this.options.send(row.agent_id, row.message, options);
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
+      const message = options?.context
+        ? "Private context delivery failed. Check Memory and the agent, then retry."
+        : error instanceof Error
+          ? error.message
+          : String(error);
       log.warn("A delivery to an agent failed; it stays pending", {
         agent: row.agent_id,
         delivery: row.id,
@@ -216,6 +239,7 @@ export class Deliveries {
           this.options.now(),
           row.id,
         );
+        accepted?.();
         if (row.error !== null) this.options.changed(row.agent_id);
       },
     };
