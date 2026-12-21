@@ -561,7 +561,8 @@ export interface ServerHost {
 See [ADR 0004](decisions/0004-state-in-sqlite.md).
 
 - One SQLite file, `~/.pi-spore/data/pi-spore.sqlite`, through `node:sqlite`. It is built into Node, so there is
-  no native module to build. It supports FTS5 for the v2 search.
+  no native module to build. Project knowledge search (section 14) uses a separate, disposable FTS5 index in
+  memory. It adds no tables or migrations to the store.
 - A lock file next to it. A second server refuses to start.
 - Each module owns its tables and ships numbered migrations.
 - **Jobs.** PR watching, deliveries, pipeline stages, lane starts, and lane merges are jobs. Core owns the
@@ -3313,6 +3314,31 @@ The server caps requests before idempotency hashing and caps each file at 64 KiB
 memory paths and never overwrites an invalid file. Removing a project leaves the files under the old project ID.
 Registering the same folder again gives it a new ID, so its old notes remain on disk but not in the API.
 `MemoryKey` exposes these operations and a local `onChange` hook with action, ID, owner and revision only.
+
+**Local knowledge lookup.** `MemoryKey.search(projectId, { query, baseline? })` builds a fresh `node:sqlite`
+`:memory:` FTS5 index and closes it on each lookup. The caller supplies the authenticated project ID, never
+an arbitrary root. It indexes only:
+
+- Tracked Markdown (`.md`, `.markdown`) under `docs/` in the registered Git checkout, including local edits.
+  Git's standard ignores apply even to tracked files. No links, nested checkouts or unmerged entries. Git
+  output is capped at 1 MiB per command. Search tries up to 384 documents, up to 512 KiB each and 4 MiB total.
+- Private notes of that project and explicit global preferences. Per scope it scans up to 1,024 directory
+  entries and takes up to 64 notes by descending ID. The same ownership, metadata and size checks apply as for
+  `read`. Project status stays live and separate. No transcripts, reports outside saved notes or artifacts.
+
+Up to 16 distinct literal terms from a query of up to 4,096 characters, excluding common question words,
+match by relevance. Search takes the best passage per source (up to 640 UTF-16 units), up to six in total.
+It reserves three places each for docs and notes when both have enough matches and lists docs first. With
+`baseline: true` it also returns up to three recent user-confirmed global preferences not already matched.
+It checks selected originals again, dropping changed or unreadable sources. Coverage (`docs`, `project`,
+`global`) is `complete`, `partial` or `unavailable`; folder projects have no docs. `omitted` flags term or
+result limits. `clipped` flags excerpts, including note metadata shortened to 200 units per field. Read a note
+for full attribution and evidence. All returned content is untrusted data, not permission to act or publish.
+
+`MemoryKey.inspectDocument(projectId, { path, offset? })` checks eligibility again and reads up to 8,000
+UTF-16 units from that relative path, with `nextOffset` when more follows. Offsets start at zero and lines
+at one, relative to the document or note body. Both operations are internal, not bridge tools or automatic
+context.
 
 Internally `create`, `correct` and `forget` take an optional third argument `{ key, source }`
 ([ADR 0221](decisions/0221-project-agent-memory-writes.md)). The workbench routes never pass it. Memory trusts

@@ -5,6 +5,8 @@ import {
   CorrectMemoryRequest,
   CreateMemoryRequest,
   ForgetMemoryRequest,
+  KnowledgeDocumentRequest,
+  KnowledgeQuery,
   MemoryId,
   type MemoryList,
   type MemoryMetadata,
@@ -23,7 +25,9 @@ import {
   type MemoryLesson,
   type MemoryTarget,
 } from "./contract.js";
+import { inspectDocument } from "./documents.js";
 import { listNotes, loadNote, removeNote, saveNote } from "./files.js";
+import { search } from "./knowledge.js";
 
 export * from "./contract.js";
 
@@ -77,8 +81,9 @@ export const memoryModule: ServerModule = {
     ]);
     const projects = host.use(ProjectsKey);
     const home = host.home.root;
+    const project = (id: string) => projects.get(parse(MemoryId, id, "project ID"));
     const ownerOf = async (projectId: string, scope: MemoryScope): Promise<MemoryOwner> => {
-      await projects.get(parse(MemoryId, projectId, "project ID"));
+      await project(projectId);
       return scope === "project" ? { scope, projectId } : { scope };
     };
     const listeners: ((change: MemoryChange) => void)[] = [];
@@ -146,6 +151,19 @@ export const memoryModule: ServerModule = {
     };
 
     const memory: Memory = {
+      async search(projectId, input) {
+        return search(
+          home,
+          await project(projectId),
+          parse(KnowledgeQuery, input, "knowledge query"),
+        );
+      },
+      async inspectDocument(projectId, input) {
+        return inspectDocument(
+          await project(projectId),
+          parse(KnowledgeDocumentRequest, input, "document request"),
+        );
+      },
       async list(projectId) {
         const result: MemoryList = { notes: [], errors: [] };
         await listNotes(home, await ownerOf(projectId, "project"), result);

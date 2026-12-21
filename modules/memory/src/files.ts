@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { link, lstat, mkdir, open, readdir, rename, rm, unlink } from "node:fs/promises";
+import { link, lstat, mkdir, open, opendir, readdir, rename, rm, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { ApiError } from "@pi-spore/module-api";
 import { readFileInside } from "@pi-spore/module-api/node";
@@ -77,6 +77,20 @@ async function readNote(folder: string, owner: MemoryOwner, id: string): Promise
 function problem(error: unknown): string {
   if (error instanceof ValidationError) return "Invalid note filename";
   return error instanceof ApiError ? error.message : "Could not read memory from disk";
+}
+
+export async function noteCandidates(home: string, owner: MemoryOwner) {
+  const ids: string[] = [];
+  let entries = 0;
+  try {
+    for await (const { name } of await opendir(await directory(home, owner))) {
+      if (++entries > 1024) break;
+      if (name.endsWith(".md")) ids.push(name.slice(0, -3));
+    }
+  } catch (error) {
+    if (errno(error) !== "ENOENT") throw error;
+  }
+  return { ids: ids.sort().slice(-64), partial: entries > 1024 || ids.length > 64 };
 }
 
 export async function listNotes(home: string, owner: MemoryOwner, result: MemoryList) {

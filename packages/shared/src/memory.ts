@@ -134,3 +134,58 @@ export const MemoryList = Type.Object({
   ),
 });
 export type MemoryList = Static<typeof MemoryList>;
+
+export const KnowledgeQuery = Type.Object(
+  { query: Type.String({ maxLength: 4096 }), baseline: Type.Optional(Type.Boolean()) },
+  strict,
+);
+export type KnowledgeQuery = Static<typeof KnowledgeQuery>;
+
+export const KnowledgePath = Type.String({
+  maxLength: 512,
+  pattern: "^(?!.*/\\.{1,2}/)docs/[^\\x00-\\x1f\\\\]+\\.[mM](?:[dD]|[aA][rR][kK][dD][oO][wW][nN])$",
+});
+const offset = Type.Integer({ minimum: 0, maximum: 512 * 1024 });
+export const KnowledgeDocumentRequest = Type.Object(
+  { path: KnowledgePath, offset: Type.Optional(offset) },
+  strict,
+);
+export type KnowledgeDocumentRequest = Static<typeof KnowledgeDocumentRequest>;
+
+const passage = {
+  text: Type.String(),
+  offset,
+  line: Type.Integer({ minimum: 1 }),
+  clipped: Type.Boolean(),
+};
+export const KnowledgeDocument = Type.Object({
+  kind: Type.Literal("document"),
+  path: KnowledgePath,
+  ...passage,
+  nextOffset: Type.Optional(offset),
+});
+export type KnowledgeDocument = Static<typeof KnowledgeDocument>;
+export const KnowledgeNote = Type.Object({
+  kind: Type.Literal("note"),
+  ...passage,
+  ...summary,
+  conditions: fields.conditions,
+  source: Type.Object(attribution),
+  correctedAt: MemoryMetadata.properties.correctedAt,
+  correctedBy: MemoryMetadata.properties.correctedBy,
+});
+export type KnowledgeNote = Static<typeof KnowledgeNote>;
+const coverage = Type.Union([
+  Type.Literal("complete"),
+  Type.Literal("partial"),
+  Type.Literal("unavailable"),
+]);
+export const KnowledgeResult = Type.Object({
+  docs: coverage,
+  project: coverage,
+  global: coverage,
+  omitted: Type.Boolean(),
+  matches: Type.Array(Type.Union([KnowledgeDocument, KnowledgeNote]), { maxItems: 6 }),
+  baseline: Type.Array(KnowledgeNote, { maxItems: 3 }),
+});
+export type KnowledgeResult = Static<typeof KnowledgeResult>;

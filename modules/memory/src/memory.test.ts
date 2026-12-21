@@ -1,5 +1,7 @@
+import { execFileSync } from "node:child_process";
 import {
   existsSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -11,11 +13,11 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { projectsModule } from "@pi-spore/mod-projects/server";
-import { vcsFolderModule } from "@pi-spore/mod-vcs-folder/server";
+import { ProjectsKey, projectsModule } from "@pi-spore/mod-projects/server";
+import { createFolderProvider, vcsFolderModule } from "@pi-spore/mod-vcs-folder/server";
 import type { ServerModule } from "@pi-spore/module-api";
 import { createTestServer, type TestServer } from "@pi-spore/server-core/testing";
-import { MemoryList, MemoryNote, MemoryReceipt, parse } from "@pi-spore/shared";
+import { KnowledgeResult, MemoryList, MemoryNote, MemoryReceipt, parse } from "@pi-spore/shared";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { type Memory, type MemoryChange, MemoryKey, memoryModule } from "./server.js";
 
@@ -29,8 +31,14 @@ const changes: MemoryChange[] = [];
 const observer: ServerModule = {
   id: "observer",
   core: false,
-  requires: ["memory"],
+  requires: ["memory", "projects"],
   setup(host) {
+    host.use(ProjectsKey).registerVcs({
+      ...createFolderProvider(host.exec, host.home.worktrees),
+      kind: "git",
+      priority: 10,
+      detect: async (root) => existsSync(join(root, ".git")),
+    });
     memory = host.use(MemoryKey);
     memory.onChange((change) => changes.push(change));
   },
@@ -46,10 +54,19 @@ const file = (id: string) => join(server.paths.root, "memory/projects", projectI
 
 async function register(name: string): Promise<string> {
   const folder = join(scratch, name);
-  mkdirSync(folder);
+  mkdirSync(folder, { recursive: true });
   const response = await server.request("POST", "/api/projects", { path: folder });
   expect(response.status).toBe(201);
   return (await response.json()).project.id;
+}
+
+async function wiki(name: string, files: Record<string, string>) {
+  const root = join(scratch, name);
+  execFileSync("git", ["init", "-q", root]);
+  mkdirSync(join(root, "docs"));
+  for (const [path, text] of Object.entries(files)) writeFileSync(join(root, path), text);
+  execFileSync("git", ["add", "-f", "."], { cwd: root });
+  return { root, id: await register(name) };
 }
 
 beforeEach(async () => {
@@ -74,6 +91,136 @@ const list = async (id = projectId) =>
   parse(MemoryList, await (await server.request("GET", collection(id))).json(), "list");
 const read = async (url: string) =>
   parse(MemoryNote, await (await server.request("GET", url)).json(), "note");
+
+it("finds a decision alongside competing reports and only the requested global baseline", async () => {
+  const query = "Why do we use stable item IDs?";
+  const path = "docs/design.md";
+  const text = "Stable item IDs keep saves valid across renames.";
+  const { id } = await wiki("game", { [path]: text });
+  const second = await wiki("other", { [path]: "Stable item IDs in another project" });
+  const lesson = {
+    scope: "project",
+    title: "Inventory",
+    body: "Use array offsets, not stable item IDs.",
+    conditions: "Legacy saves",
+  } as const;
+  await memory.create(second.id, lesson);
+  await memory.create(id, { ...fields, scope: "project", body: "Why do we use caches?" });
+  const global = await memory.create(id, { ...fields, scope: "global" });
+  for (let i = 0; i < 7; i++) {
+    await memory.create(id, lesson, {
+      key: `run-${i}`,
+      source: { kind: "report", runId: `run-${i}`, turnId: "turn" },
+    });
+  }
+  const result = parse(
+    KnowledgeResult,
+    await memory.search(id, { query, baseline: true }),
+    "search",
+  );
+  expect(result).toMatchObject({
+    docs: "complete",
+    project: "complete",
+    global: "complete",
+    omitted: true,
+    baseline: [
+      { id: global.id, owner: { scope: "global" }, status: "user-confirmed", text: fields.body },
+    ],
+  });
+  expect(result.matches).toHaveLength(6);
+  expect(result.matches[0]).toMatchObject({ path, line: 1, text });
+  for (const hit of result.matches.slice(1)) {
+    expect(hit).toMatchObject({
+      owner: { scope: "project", projectId: id },
+      text: lesson.body,
+      status: "reported",
+      conditions: lesson.conditions,
+      source: { kind: "Worker report", reference: expect.stringContaining("run-") },
+    });
+  }
+  expect(await memory.search(id, { query: '"Why do we use" OR * NOT (?' })).toMatchObject({
+    matches: [],
+    baseline: [],
+  });
+});
+
+it("rereads local edits and drops withdrawn documents and forgotten notes", async () => {
+  const path = "docs/keys.md";
+  const { root, id } = await wiki("inventory", { [path]: "Obsolete anchors" });
+  const note = await memory.create(id, { ...fields, scope: "project", body: "Obsolete anchors" });
+  const target = { projectId: id, scope: "project", id: note.id } as const;
+  const search = async (query: string) => (await memory.search(id, { query })).matches;
+  expect(await search("obsolete")).toHaveLength(2);
+  writeFileSync(join(root, path), `${"line\n".repeat(128)}Permanent keys`);
+  const updated = await memory.correct(target, {
+    ...fields,
+    body: "Permanent anchors",
+    version: note.version,
+  });
+  expect(await search("obsolete")).toEqual([]);
+  expect(await search("permanent")).toMatchObject([
+    { path, line: 129, offset: 640, clipped: true, text: "Permanent keys" },
+    { id: note.id, revision: 2, text: "Permanent anchors" },
+  ]);
+  expect(await memory.inspectDocument(id, { path, offset: 640 })).toMatchObject({
+    line: 129,
+    text: "Permanent keys",
+  });
+  execFileSync("git", ["rm", "--cached", "-f", path], { cwd: root });
+  await memory.forget(target, { version: updated.version });
+  expect(await search("permanent")).toEqual([]);
+  await expect(memory.inspectDocument(id, { path })).rejects.toMatchObject({ status: 404 });
+});
+
+it("excludes untracked, ignored and linked files and reports incomplete sources without private errors", async () => {
+  const secret = "Excluded material";
+  const paths = [
+    "docs/ignored.md",
+    "docs/link.md",
+    "docs/hard.md",
+    "docs/large.md",
+    "docs/scratch.md",
+    "docs/file.txt",
+    "outside.md",
+  ];
+  const { root, id } = await wiki(
+    "restricted",
+    Object.fromEntries(
+      paths.filter((path) => path !== "docs/scratch.md").map((path) => [path, secret]),
+    ),
+  );
+  writeFileSync(join(root, ".gitignore"), "docs/ignored.md\n");
+  writeFileSync(join(root, "docs/scratch.md"), secret);
+  writeFileSync(join(root, "docs/large.md"), secret.repeat(40000));
+  unlinkSync(join(root, "docs/link.md"));
+  symlinkSync("scratch.md", join(root, "docs/link.md"));
+  unlinkSync(join(root, "docs/hard.md"));
+  linkSync(join(root, "outside.md"), join(root, "docs/hard.md"));
+  for (const path of [...paths, "docs/../outside.md"]) {
+    await expect(memory.inspectDocument(id, { path })).rejects.toThrow(
+      /Invalid document request|Document unavailable/,
+    );
+  }
+  const result = await memory.search(id, { query: "excluded" });
+  expect(result).toMatchObject({ matches: [], docs: "partial" });
+  expect(JSON.stringify(result)).not.toContain(root);
+  const moved = join(root, "moved");
+  renameSync(join(root, "docs"), moved);
+  symlinkSync(moved, join(root, "docs"));
+  writeFileSync(join(moved, "large.md"), secret);
+  await expect(memory.inspectDocument(id, { path: "docs/large.md" })).rejects.toMatchObject({
+    status: 404,
+  });
+  expect((await memory.search(id, { query: "excluded" })).matches).toEqual([]);
+  const broken = await create();
+  writeFileSync(file(broken.id), secret);
+  const healthy = await create();
+  expect(await memory.search(projectId, { query: "cache" })).toMatchObject({
+    docs: "unavailable",
+    project: "partial",
+    matches: [{ id: healthy.id }],
+  });
+});
 
 it("preserves scope and provenance across restart and correction, signaling only committed changes", async () => {
   const { id, owner } = await create();
