@@ -81,6 +81,8 @@ const MIGRATIONS = [
     revision INTEGER NOT NULL,
     PRIMARY KEY (project_id, workspace_id, scope, note_id)
   )`,
+  `ALTER TABLE kanban_note_receipts ADD COLUMN pending_since INTEGER;
+   ALTER TABLE kanban_note_receipts ADD COLUMN observed_revision INTEGER;`,
 ];
 
 /** The approval kind of `kanban_start_card`. */
@@ -185,7 +187,7 @@ export const kanbanModule: ServerModule = {
     const approvals = host.use(ApprovalsKey);
     const homeItems = host.use(HomeItemsKey);
     const runs = host.use(RunsKey);
-    agents.setDeliveryContext(cardContext(host.store, host.use(MemoryKey)));
+    const memory = host.use(MemoryKey);
 
     const load = (id: string): CardRow => {
       const row = host.store.get<CardRow>("SELECT * FROM kanban_cards WHERE id = ?", id);
@@ -839,5 +841,6 @@ export const kanbanModule: ServerModule = {
       });
       return c.json(body, 201);
     });
+    return cardContext(host, memory, agents, workspaces);
   },
 };

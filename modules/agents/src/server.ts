@@ -545,6 +545,7 @@ export function createAgentsModule(
           agents.view(agentId);
           queue.add(agentId, message, context && { context, whileBusy: "followUp", images: [] });
         },
+        dropNotices: (agentId) => queue.drop(agentId, true),
         setDeliveryContext: (prepare) => {
           prepareContext = prepare;
         },

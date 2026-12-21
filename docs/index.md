@@ -280,7 +280,7 @@ section, update this map in the same change.
 - [0223](decisions/0223-planner-knowledge.md): First-task orientation and scoped planner knowledge tools.
   Accepted; amends 0174, 0219 and 0220.
 - [0224](decisions/0224-private-card-context.md): Private evidence in orchestrator card prompts and durable
-  workspace receipts. Accepted; amends 0220.
+  correction and withdrawal notices for recipient workspaces. Accepted; amends 0220.
 
 ## Hermes operator docs
 

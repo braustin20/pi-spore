@@ -622,7 +622,11 @@ See [ADR 0004](decisions/0004-state-in-sqlite.md).
     a fresh addition for Pi only. A refusal leaves the row pending with Pi's error and records no receipts.
     On acceptance, even into Pi's follow-up queue, the step commits the workspace's note receipts
     (section 12), clears `options` and marks the row `done` together. A cancelled job cannot commit receipts.
-  - Delivery is at least once: a crash between Pi's accept and the `done` write sends the message again.
+  - Private context notices use the same queue, order and late preparation. Only one pending notice per chat,
+    scope and note ID. Read the latest passage after process startup. An already current receipt finishes the
+    job without a Pi prompt. Failure to read or send leaves the job waiting with a generic `deliveryError`
+    (errors can quote private text). Retry the job, send another message, or restart to try again.
+  - Delivery is at least once: a crash between Pi's accept and the `done` write can repeat a prompt.
 - **Idempotency.** Mutating API requests carry an `Idempotency-Key`. The response is stored and replayed for a repeat
   of the same key. Server errors (5xx) are not stored, so a retry runs again. Retention deletes stored responses
   older than `retention.days` (section 14).
@@ -2792,7 +2796,8 @@ R11.
   optional `model`, `provider/id` checked with a TypeBox pattern, for the chat that work from the card starts,
   ADR 0120),
   `kanban_links` ("blocked by": a card or a workspace), `kanban_events` (each move between columns, with its
-  reason) and `kanban_note_receipts` (last accepted revision per project, workspace, owner scope and note ID).
+  reason) and `kanban_note_receipts` (last accepted revision per project, workspace, owner scope and note ID,
+  plus pending time and observed revision for change notices).
 - Columns are fixed in v1: Backlog, Ready, In progress, Review, Done. `position` orders a column from 0; every move
   renumbers the columns it touches.
 - A blocker is open while its card is not in Done or its workspace is not archived. A card is blocked while any
@@ -2821,6 +2826,15 @@ R11.
   marker, not the error. No change to cards, approvals, run or lane prompts, or memory tool access.
   Treat the addition as untrusted evidence. Check it against Git. Pass workers and reviewers only the necessary
   technical requirement, not private text or references. Stop for a decision if approved scope would change.
+- On Memory correction or forget, match actual recipients by scope and note ID, and by project for project
+  notes. Mark pending and enqueue in one transaction. A global preference can have recipients in many projects.
+  A correction replaces the previously accepted revision with a bounded passage, status, conditions and
+  sources. A withdrawal names only scope, opaque ID and the accepted revision. Disregard superseded guidance.
+- The recipient is the workspace. Only ordinary card starts create receipts. Route pending notices to its
+  active orchestrator, as follow-ups if busy. Without one, wait for a replacement. On handover drop only the
+  previous chat's pending notices and queue them for the current chat in pending order. Never start a chat.
+  Cancel notices on park or archive. Keep skipped correction revisions separate from accepted ones so there
+  is no catch-up on resume or restart. A later edit while active still qualifies.
 - A card also starts a new run (R7): `POST /api/kanban/cards/:id/start` `{ run: true, base?, projectId?, model?,
   confirmBlocked? }` creates it through `RunsKey.create` (section 9), named after the card (cut to 120 characters).
   The card links to the run workspace and moves to In progress with reason `run-started`, and its brief goes to the
@@ -3384,9 +3398,10 @@ planner's memory Pi tools.
 
 Unlike planner first-task orientation, private card context (section 12) is part of an ordinary Pi prompt.
 It can reach model providers and persist in chat history, forks and later requests. Correction and forget
-change future retrieval, not material already sent. A change can race a send; receipts reflect what Pi accepted,
-not the latest file contents. There are no change notices yet. The receipts contain no text. They belong to
-workspaces, not individual chats, and survive card deletion and chat cleanup until workspace retention.
+change future retrieval, not material already sent. Notices (sections 6 and 12) have the same exposure.
+The queue and receipts store no excerpts. Receipts outlive card deletion and chat cleanup. Pi acceptance
+advances the receipt for a correction and retires it for a withdrawal. Forget while inactive or leaving active
+with a pending withdrawal retires it without a prompt. Workspace retention deletes remaining receipts.
 
 The module registers its editor with `WorkspaceViewKey.setMemory`. `#/project-agents/<project>/memory` skips
 planner resolution and never mounts Chat. The project switcher stays in Memory. The view is keyed by project;
@@ -3411,6 +3426,12 @@ The server caps requests before idempotency hashing and caps each file at 64 KiB
 memory paths and never overwrites an invalid file. Removing a project leaves the files under the old project ID.
 Registering the same folder again gives it a new ID, so its old notes remain on disk but not in the API.
 `MemoryKey` exposes these operations and a local `onChange` hook with action, ID, owner and revision only.
+Kanban listens to both workbench and planner writes. Since file publication and notification cannot be atomic,
+on startup it checks receipts against `MemoryKey.passage` and restores pending deliveries. The read waits for
+serialized writes and returns the first bounded passage. Only a missing file in an accessible directory means
+withdrawal, even at the same revision. Invalid or unavailable sources need repair and retry. If a change races
+card or correction acceptance, the commit schedules another check. Several changes can collapse into one notice.
+No file watcher or transcript comparison.
 
 **Local knowledge lookup.** `MemoryKey.search(projectId, { query, baseline? })` builds a fresh `node:sqlite`
 `:memory:` FTS5 index and closes it on each lookup. The caller supplies the authenticated project ID, never

@@ -234,9 +234,10 @@ not built in v1.
   have no docs lookup. Keep the index local and disposable. Tell the model what is incomplete. Send this data
   only in first-task model requests, not stored messages or deliveries. Later reads are explicit (ADR 0223).
 - R14.8 Refresh private card context on each send attempt. It can reach the provider and persist in the
-  orchestrator session. Correction and forget affect future retrieval, not delivered text. Track accepted
-  note revisions per workspace until workspace cleanup, without storing excerpts in the queue or receipts
-  (ADR 0224).
+  orchestrator session. Correction and forget affect future retrieval, not delivered text. Notify only active
+  ordinary workspaces that received the note, through their current orchestrator. Send a sourced replacement
+  or a withdrawal without forgotten text. Keep receipts without excerpts until withdrawal or workspace cleanup.
+  Recover pending notices after restart. A crash before recording acceptance can repeat a notice (ADR 0224).
 
 ## R15. Attention
 

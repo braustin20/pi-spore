@@ -6,6 +6,7 @@ import type {
   AgentRole,
   ChatKind,
   ChildRun,
+  MemoryScope,
   ModelServerView,
   StageRole,
   Workspace,
@@ -128,15 +129,21 @@ export interface DeliveryQuery {
   queryTruncated: boolean;
 }
 
+export interface DeliveryNotice {
+  scope: MemoryScope;
+  id: string;
+}
+
 export interface DeliveryContext {
-  text: string;
+  /** Undefined finishes an obsolete delivery without prompting Pi. */
+  text: string | undefined;
   /** Runs in the transaction that marks the delivery done. */
   commit?(): void;
 }
 
 export type DeliveryContextHook = (
   workspace: Workspace,
-  query: DeliveryQuery,
+  query: DeliveryQuery | DeliveryNotice,
 ) => Promise<DeliveryContext>;
 
 export interface Agents {
@@ -146,8 +153,10 @@ export interface Agents {
    * job on the runner are written at once, so a caller inside `store.transaction` commits them together with its own
    * changes.
    */
-  deliver(agentId: string, message: string, context?: DeliveryQuery): void;
-  /** Only the query is queued. Prepare the addition after startup on every send attempt. */
+  deliver(agentId: string, message: string, context?: DeliveryQuery | DeliveryNotice): void;
+  /** Cancel only pending private context notices, leaving all other messages in place. */
+  dropNotices(agentId: string): void;
+  /** Only the query or note identity is queued. Prepare after startup on every send attempt. */
   setDeliveryContext(prepare: DeliveryContextHook): void;
   /**
    * The workspace's active worker chat, created first if the workspace has none yet, as `POST /api/agents` does.

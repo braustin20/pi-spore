@@ -551,11 +551,18 @@ export class AgentManager {
     try {
       process = await this.ensureRunning(live);
       this.clearIdle(live);
-      if (prepare) context = await prepare(this.options.workspace(live.record.workspaceId));
+      if (prepare) {
+        context = await prepare(this.options.workspace(live.record.workspaceId));
+        if (context.text === undefined) return { disposition: "skipped", commit: context.commit };
+        this.assertCanRun(live);
+        if (this.options.workspace(live.record.workspaceId).state !== "active") {
+          throw new Error("Workspace no longer active");
+        }
+      }
     } finally {
       if (prepare) {
         delete live.preparingContext;
-        if (!context) this.armIdle(live);
+        if (context?.text === undefined) this.armIdle(live);
       }
     }
     this.setWaiting(live, null);
