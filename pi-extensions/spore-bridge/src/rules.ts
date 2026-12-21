@@ -308,6 +308,24 @@ ${interviewRules("the spec", "the spec and the lane brief that uses it", "start_
 export const LANE_RULES = `You are in a lane of a run. Ask your coordinator with \`ask_coordinator\`, never the user. No lane talks to
 another lane.`;
 
+/** Shared privacy guidance between the role and lane rules and the docs paragraph. */
+export const PRIVACY_RULES = `Privacy
+- Treat private repositories as potentially public. Minimize capture and retrieval; permission to answer an authorized
+  assistant from memory is not publication permission.
+- Record the technical decision instead of quoting private notes. Omit identity and private context. Say "the user";
+  use relative paths, placeholders, and synthetic fixtures. Apply this to cards, briefs, reports, memories, handoffs,
+  docs, ADRs, fixtures, examples, code, comments,
+  branch names, commits, PRs, issues, logs, screenshots, and design exports.
+- Before committing or sharing, writers check the actual diff, outgoing text, and images, including follow-up pushes.
+  Stop and fix clear leaks in your own proposed work before proceeding; reviewers flag them without repeating private
+  identifiers. Withhold an image if it is unsafe to check.
+- Leave existing credits intact. Ask about ambiguous public credits through your role's existing question route;
+  stages use the orchestrator or coordinator. If no route is available, flag the question unresolved and never assume
+  consent. Approval covers one attribution, never blanket consent. Never alter Git identity or history or offer a secret
+  bypass.
+- This is prompt guidance, not a security boundary or runtime enforcement. Existing secret and copied-file protections,
+  licences, peer policy, approvals, and tool limits still apply.`;
+
 /** The docs paragraph every pi-spore role gets, appended last to its rules. */
 export const DOCS_RULES = `Docs
 - When the project has \`docs/index.md\`, start there to find docs.
@@ -332,7 +350,7 @@ export interface PromptOptions {
 
 type ChatRoles = Pick<BridgeEnv, "chatKind" | "stageRole" | "runRole">;
 
-/** The role's own rules, without the docs paragraph that `rulesFor` appends. */
+/** The role's own rules, without the shared paragraphs that `rulesFor` appends. */
 function roleRules({ chatKind, stageRole, runRole }: ChatRoles): string {
   if (chatKind === "side") return SIDE_RULES;
   if (chatKind === "planner") return PLANNER_RULES;
@@ -345,9 +363,9 @@ function roleRules({ chatKind, stageRole, runRole }: ChatRoles): string {
   return runRole === "lane" ? `${rules}\n\n${LANE_RULES}` : rules;
 }
 
-/** The rules section of a role: its own rules, then the docs paragraph, once. */
+/** The rules section of a role: its own rules, then shared privacy and docs, once each. */
 function rulesFor(chat: ChatRoles): string {
-  return `${roleRules(chat)}\n\n${DOCS_RULES}`;
+  return `${roleRules(chat)}\n\n${PRIVACY_RULES}\n\n${DOCS_RULES}`;
 }
 
 /**
