@@ -218,7 +218,9 @@ not built in v1.
 ## R15. Attention
 
 - R15.1 A Home page shows what needs the user across projects: waiting for input, questions, approvals, extension
-  dialogs, failures, and running work.
+  dialogs, failures, and running work. Home links to every Project Agent in this browser's visit order, including
+  read-only visits. Unvisited projects follow in directory order. Each project shows its agent's status separately
+  from the count of running workspaces, which expand in place. Background activity never reorders projects.
 - R15.2 Desktop notifications.
 - R15.3 Park a workspace.
 

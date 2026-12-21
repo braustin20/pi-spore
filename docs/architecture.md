@@ -1643,8 +1643,8 @@ See [ADR 0008](decisions/0008-questions-up-the-chain.md). Requirements R3.5, R5.
     come from other modules' sources (below). A notice has no chat: it has `source`, `id`, `title`, optional `detail`, and
     an `href` to the module's page.
   - `running`: agents that are busy, starting, or waiting for a slot, and idle agents with a running helper
-    (`status: "helpers"`). When the helper ends, an idle agent that waits for the user is `finished` again. Home shows
-    one row per workspace, so this list has at most one item each: `chat` is the chat that row stands for, and
+    (`status: "helpers"`). When the helper ends, an idle agent that waits for the user is `finished` again. The list
+    has at most one item per workspace: `chat` is the chat that row stands for, and
     `others` counts the chats behind it (below).
 - The agents module tracks what Home needs (`AgentsKey.attention()`): when each agent entered its status, when each
   dialog opened, and `waiting_since` on `agents_agents`. `waiting_since` is set when a run settles without an abort,
@@ -1671,8 +1671,13 @@ See [ADR 0008](decisions/0008-questions-up-the-chain.md). Requirements R3.5, R5.
   previews render with `Markdown` from `@pi-spore/ui` (react-markdown with remark-gfm; no raw HTML; links open in
   a new tab; images show as links, ADR 0061); the same dialog card as the chat (from the agents web interface `AgentsWebKey`); a failure with its error;
   a finished agent with Open chat and Dismiss. The inbox also has `interrupted`: jobs a restart cut off (section
-  6), read through `host.jobs` and shown as "Interrupted work" with Retry and Cancel. Running work is a short list
-  below, one row per workspace. A row shows a stage chat that works, then a stage chat that waits for a worker slot,
+  6), read through `host.jobs` and shown as "Interrupted work" with Retry and Cancel.
+- Home's **Project Agents** panel uses `WorkspaceViewKey.useProjectAgentData` for all projects in browser visit
+  order, then unvisited projects in directory order. A project name links to its active chat; **All agents →**
+  opens `#/project-agents`. Home matches `running` rows to live workspaces by id and groups them by project id.
+  A planner row supplies the agent status, not a workspace count. Without one the agent shows as idle, even if
+  never opened. The count expands in place to show the other running rows, newest first within the project.
+  A row shows a stage chat that works, then a stage chat that waits for a worker slot,
   then the workspace's active worker chat, and the newest of the rest; "+N more" counts the workspace's other chats
   that work, and a worker chat that only waits for its stage (status `pipeline`) is not one of them. A workspace with
   a working label (section 2) and no running item gets one: status `pipeline`, the label as its detail, on its
