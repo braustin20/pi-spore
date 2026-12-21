@@ -44,7 +44,7 @@ async function renderBar(
     reactRoot?.render(
       <TooltipProvider>
         <ChatBar
-          workspaceId="w1"
+          href="#/workspaces/w1"
           chats={[main]}
           selected={main}
           canStart={canStart}
@@ -82,7 +82,7 @@ describe("ChatBar", () => {
       reactRoot?.render(
         <TooltipProvider>
           <ChatBar
-            workspaceId="w1"
+            href="#/workspaces/w1"
             chats={[busy, idle]}
             selected={idle}
             canStart
@@ -132,7 +132,7 @@ describe("ChatBar", () => {
       reactRoot?.render(
         <TooltipProvider>
           <ChatBar
-            workspaceId="w1"
+            href="#/project-agents/p1"
             chats={[planner]}
             selected={planner}
             canStart
@@ -144,13 +144,9 @@ describe("ChatBar", () => {
         </TooltipProvider>,
       ),
     );
-    const trigger = buttons().find((b) => b.getAttribute("aria-label") === "New chat");
-    const menu = await openMenu(trigger);
-    const items = [...menu.querySelectorAll<HTMLElement>("[role=menuitem]")];
-    expect(items.map((item) => item.textContent)).toEqual([
-      "New chatStart a fresh planner chat. The current one stops and stays readable.",
-    ]);
-    await act(async () => items[0]?.click());
+    expect(plus()).toBeUndefined();
+    const trigger = buttons().find((b) => b.textContent?.trim() === "New chat");
+    await act(async () => trigger?.click());
     expect(calls).toEqual([["worker", false]]);
   });
 

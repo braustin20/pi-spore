@@ -183,22 +183,24 @@ describe("the chat row on a phone", () => {
     ]);
   });
 
-  it("offers only New chat, with its hint, in a planner workspace", async () => {
+  it("distinguishes the active Project Agent chat from the one being viewed and starts a fresh one", async () => {
     const planner: Agent = { ...worker, role: "planner" };
-    const stage: Agent = { ...worker, id: "a4", role: "worker", kind: "stage", active: false };
+    const older: Agent = { ...planner, id: "a4", title: "Earlier", active: false };
     const sent = await render({
       phone: true,
-      agent: stage,
-      chats: [planner, stage],
+      agent: older,
+      chats: [planner, older],
       shown: { ...workspace, planner: true },
     });
-    const menu = await open(byName("Chat actions"));
-    const item = byName(/^New chat/, menu);
-    expect(item?.textContent).toBe(
-      "New chatStart a fresh planner chat. The current one stops and stays readable.",
+    const picker = await open(byName("Chats: Earlier"));
+    const current = picker.querySelector<HTMLAnchorElement>(
+      'a[href="#/project-agents/p1/chats/a1"]',
     );
-    expect(byName(/^Side chat/, menu)).toBeUndefined();
-    await act(async () => item?.click());
+    expect(current?.textContent).toContain("Active");
+    expect(picker.querySelector('[aria-current="page"]')?.textContent).toContain("Earlier");
+    await act(async () => current?.click());
+    await act(async () => byName(/New chat/)?.click());
+    expect(window.location.hash).toBe("#/project-agents/p1/chats/a3");
     expect(sent.filter(({ path }) => path === "agents/chats")).toEqual([
       { path: "agents/chats", body: { workspaceId: "w1", kind: "worker" } },
     ]);

@@ -178,7 +178,7 @@ section, update this map in the same change.
   Accepted.
 - [0173](decisions/0173-explore-visual-tasks.md): Explore also sends visual pipeline worker tasks local. Accepted.
 - [0174](decisions/0174-project-planner-chat.md): Each project has a planner chat that reads and adds cards.
-  Accepted; superseded in part by 0175 and 0194.
+  Accepted; superseded in part by 0175, 0194 and 0218.
 - [0175](decisions/0175-planner-model-and-early-picks.md): The planner falls back to the orchestrator model, and a
   pick before the first message is kept. Accepted.
 - [0176](decisions/0176-live-agent-graph.md): The workspaces landing page is a live graph of all agents. Accepted;
@@ -266,6 +266,8 @@ section, update this map in the same change.
   guidance only.
 - [0217](decisions/0217-validate-the-selected-route.md): Warn about stale router entries and fail only on selection.
   Accepted; changes 0141.
+- [0218](decisions/0218-project-agent.md): One Project Agent per project, with separate planner chats.
+  Accepted; changes the entry and identity in 0174.
 
 ## Hermes operator docs
 

@@ -105,7 +105,8 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     read,grep,find,ls,request_human_input,artifacts_list,artifacts_read` and `--exclude-tools 'mcp__*'` (ADR 0033,
     ADR 0070). Their bridge token is read-only, so bridge routes that run commands refuse
     it, and spore-bridge gives them their own rules.
-  - Planner chats (ADR 0174): each project has one planner workspace (`workspaces_workspaces.planner = 1`, in place
+  - Project Agent (ADR 0174, [ADR 0218](decisions/0218-project-agent.md)): the project id identifies the agent.
+    The project has at most one planner workspace (`workspaces_workspaces.planner = 1`, in place
     on the main checkout, name "Plan"), found or made by `POST /api/workspaces/planner { projectId }`. Its chats are
     worker-kind chats with role `planner`: they start on `subagents.agentOverrides.planner`, else
     `agentOverrides.orchestrator` (ADR 0175), launch with
@@ -115,15 +116,19 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     token, and `PI_SPORE_CHAT_KIND=planner`. A launch hook that gives one tools fails the launch. Side chats in it answer 409
     `planner_no_side_chats`. The bridge lets a planner token add and edit cards, and move them only between
     `backlog` and `ready`. Rename, park, resume, and archive of the planner workspace answer 409
-    `planner_workspace`; it does not block removing the project. The web shows it as a "Plan" row first under each
-    project, opens it as a chat-only page (no Details column), and leaves it out of the kanban pickers.
+    `planner_workspace`; it does not block removing the project. Kanban pickers leave it out.
+    Each conversation has its own chat id and session. New chat starts empty, without a fork or a transcript
+    import. It can read the project as before. An inactive chat stays readable until closed; Make active resumes
+    that chat instead of seeding a new one. The usual busy, close and retention rules apply.
   - Title: the first user message, cut to 60 characters, set on the first prompt. Chats from before titles take it
     from their history when first read; side chats never take it from the copied history. The user can rename.
   - Chat bar: the tab of a working chat (busy, starting, or waiting) shows a pulsing dot that screen readers read as
     "working", and the selected tab scrolls into view when the selection changes. The chat pane keeps its tabs in step
     with `agents:list` after its first load: live statuses, new chats of the workspace (such as a stage agent that a
-    pipeline or Retry starts), and closed chats. It sorts them with `orderChats`, the server's order. One "+" button after the tabs ("New chat or side
-    chat") opens a `Menu` with New chat, Side chat, and Side chat with context, each with a one-line hint. It is
+    pipeline or Retry starts), and closed chats. It sorts them with `orderChats`, the server's order. Project Agents
+    have a New chat button and an Active label independent of selection. In ordinary workspaces one "+" button
+    after the tabs ("New chat or side chat") opens a `Menu` with New chat, Side chat, and Side chat with context,
+    each with a one-line hint. It is
     disabled while the workspace is not active. `NEW_CHATS` in `modules/agents/src/chats.tsx` lists these items
     for this menu and for the phone row's "Chat actions" menu.
   - Chat header: the workspace name and status come before the branch. Container queries on the chat pane show
@@ -470,9 +475,10 @@ export interface ServerHost {
   4 px shorter than the largest height seen with no focused field, iOS has kept a stale height: `#root` is set to
   `display: none` and back, with a forced reflow between, so WebKit measures again; scroll positions are kept. The
   same heal runs a frame after a `visualViewport` resize with no focused field (ADR 0192). The heal skips a zoomed
-  page (`scale > 1`). The chat header and the chat bar are one row on a phone: a chat picker, the state chip,
-  the context percentage when known, and Chat actions. On a phone this menu also offers New chat, Side chat,
-  Side chat with context, and Close this chat. The composer is shorter on a phone and keeps one button row:
+  page (`scale > 1`). An ordinary workspace combines the chat header and chat bar on a phone: a chat picker,
+  the state chip, the context percentage when known, and Chat actions. This menu also offers New chat, Side chat,
+  Side chat with context, and Close this chat. A Project Agent keeps the picker and New chat on a separate row
+  below the project name and chat status. The composer is shorter on a phone and keeps one button row:
   while the agent works, Abort takes the place of the model and effort button, and the send button is a split
   button whose arrow menu picks Steer (the default) or Follow up.
   Hover-only controls also show with `touch:` (`@media (hover: none)`). `packages/web/public` holds the web app
@@ -3114,6 +3120,14 @@ route's body, with the same errors. `archiveOnMerge(id)` gives the workspace's o
 global setting `workspaces.archiveOnMerge` (default `true`, ADR 0197). `PATCH /api/workspaces/:id` takes `name`,
 `archiveOnMerge` (`true`, `false`, or `null` to follow the setting), or both; an empty body is 400 and an archived
 workspace is 409 `bad_state`.
+
+`#/project-agents` lists registered projects, without opening any planner workspace or mounting a chat. Choosing a
+project or the Project Agent shortcut under Workspaces opens `#/project-agents/<project>`. The page finds the
+planner in `workspaces:list` or calls the planner resolver for that project. It passes the workspace, project name
+and switcher to the same `setMain` chat pane, without Details. `#/project-agents/<project>/chats/<chat>` selects
+an open chat of that workspace. A missing or mismatched chat id shows that workspace's active chat. The pane is
+keyed by workspace id so a previous project's messages and pending loads cannot cross the switch. Legacy planner
+workspace and chat links replace the current history entry with the corresponding Project Agents route.
 
 The workspace view has three panes: the workspace list (grouped by project, sorted by name, then active, parked,
 and archived behind a toggle, newest activity first), the selected workspace's middle pane, and a right column with workspace details and module

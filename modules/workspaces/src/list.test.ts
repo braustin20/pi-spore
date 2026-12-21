@@ -105,7 +105,7 @@ describe("groupByProject", () => {
     );
   });
 
-  it("keeps a project with nothing to show, for its Plan entry", () => {
+  it("keeps a project with nothing to show, for its Project Agent entry", () => {
     const groups = groupByProject(list, projects, { showArchived: false });
     expect(groups.map((group) => [group.projectId, group.parts.length])).toEqual([
       ["p2", 1],
@@ -120,7 +120,7 @@ describe("groupByProject", () => {
     ).toEqual(["p2", "p3", "p1"]);
   });
 
-  it("keeps the visible workspaces of a removed project, with no Plan entry", () => {
+  it("keeps the visible workspaces of a removed project, with no Project Agent entry", () => {
     const gone = [
       workspace("g-active", "active", 2, "gone"),
       { ...workspace("g-plan", "active", 3, "gone"), planner: true },
@@ -129,7 +129,6 @@ describe("groupByProject", () => {
     const groups = groupByProject([...list, ...gone], projects, { showArchived: false });
     const removed = groups.find((group) => group.projectId === "gone");
     expect(removed?.plan).toBe(false);
-    expect(removed?.planner).toBeUndefined();
     expect(removed?.parts.map((part) => part.workspaces.map((each) => each.id))).toEqual([
       ["g-active"],
     ]);
@@ -141,11 +140,9 @@ describe("groupByProject", () => {
     ]);
   });
 
-  it("puts a project's planner workspace on its group, not in its parts", () => {
+  it("excludes planner workspaces from the state groups", () => {
     const planner = { ...workspace("z-plan", "active", 99), planner: true };
     const groups = groupByProject([...list, planner], projects, { showArchived: true });
-    expect(groups.find((group) => group.projectId === "p1")?.planner?.id).toBe("z-plan");
-    expect(groups.find((group) => group.projectId === "p2")?.planner).toBeUndefined();
     const ids = groups.flatMap((group) =>
       group.parts.flatMap((part) => part.workspaces.map((each) => each.id)),
     );

@@ -23,12 +23,20 @@ export const group = (chat: Agent) => {
   return chat.active ? "worker" : "older";
 };
 
-export const HINTS = {
+const HINTS = {
   worker: "Orchestrator chat: the one chat that can change files",
   side: "Side chat: read-only",
   stage: "Pipeline stage agent",
   older: "Older orchestrator chat: read-only history",
 } as const;
+
+export function hint(chat: Agent) {
+  if (chat.role === "planner")
+    return chat.active
+      ? "Active Project Agent chat"
+      : "Older Project Agent chat: read-only history";
+  return HINTS[group(chat)];
+}
 
 /** A chat that runs or waits for a slot; it must be aborted or stopped before it can close. */
 export const isWorking = (chat: Agent) => ["busy", "starting", "waiting"].includes(chat.status);
@@ -42,7 +50,7 @@ export const rowChats = (chats: readonly Agent[]): WorkspaceChat[] =>
       return {
         id: chat.id,
         label: label(chat),
-        hint: HINTS[kind],
+        hint: hint(chat),
         icon: ICONS[kind],
         working: isWorking(chat),
       };
@@ -96,7 +104,7 @@ export function TitleForm({
 }
 
 /** The ways to start a chat, shared by the chat bar's "+" menu and the phone row's actions menu. */
-const NEW_CHATS = [
+export const NEW_CHATS = [
   {
     label: "New chat",
     icon: MessageSquarePlus,
@@ -120,27 +128,13 @@ const NEW_CHATS = [
   },
 ] as const;
 
-/** A planner workspace has no side chats: it only starts a fresh planner chat. */
-const PLANNER_NEW_CHATS = [
-  {
-    label: "New chat",
-    icon: MessageSquarePlus,
-    hint: "Start a fresh planner chat. The current one stops and stays readable.",
-    kind: "worker",
-    fork: false,
-  },
-] as const;
-
-/** The items of the "+" menu and of the phone's Chat actions menu. */
-export const newChats = (planner: boolean) => (planner ? PLANNER_NEW_CHATS : NEW_CHATS);
-
 /**
  * The workspace's chats as a row of links: the active worker chat, then side chats, then older worker
  * chats, in the server's order. A "+" menu starts a fresh worker chat or a side chat, empty or with the worker's
  * context.
  */
 export type ChatBarProps = {
-  workspaceId: string;
+  href: string;
   chats: readonly Agent[];
   selected: Agent;
   /** False while the workspace is parked or archived. */
@@ -153,8 +147,22 @@ export type ChatBarProps = {
   onClose: (chat: Agent) => void;
 };
 
+export function NewPlannerChat({ canStart, onNew }: Pick<ChatBarProps, "canStart" | "onNew">) {
+  return (
+    <Button
+      variant="ghost"
+      size="sm"
+      className="shrink-0 text-sm text-fg"
+      disabled={!canStart}
+      onClick={() => onNew("worker", false)}
+    >
+      <Plus aria-hidden="true" /> New chat
+    </Button>
+  );
+}
+
 export function ChatBar({
-  workspaceId,
+  href,
   chats,
   selected,
   canStart,
@@ -168,9 +176,14 @@ export function ChatBar({
   useEffect(() => {
     currentTab.current?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   }, [selected.id]);
-  const plusLabel = planner ? "New chat" : "New chat or side chat";
+  const plusLabel = "New chat or side chat";
   return (
-    <div className="flex h-10 shrink-0 items-center gap-2 border-b border-line px-4">
+    <div
+      className={cn(
+        "flex h-10 shrink-0 items-center gap-2 border-b border-line px-4",
+        planner && "h-13 bg-panel",
+      )}
+    >
       <nav aria-label="Chats" className="relative min-w-0 flex-1 overflow-x-auto">
         <ul className="m-0 flex list-none items-center gap-1 p-0">
           {chats.map((chat) => {
@@ -184,17 +197,21 @@ export function ChatBar({
                 className={cn(
                   "flex shrink-0 items-center rounded-md text-sm hover:bg-raised/60",
                   current ? "bg-raised text-accent-strong" : "text-muted",
+                  current && planner && "bg-accent/20",
                 )}
               >
                 <a
                   ref={current ? currentTab : undefined}
-                  href={`#/workspaces/${workspaceId}/chats/${chat.id}`}
+                  href={`${href}/chats/${chat.id}`}
                   aria-current={current ? "page" : undefined}
-                  title={`${label(chat)}. ${HINTS[kind]}`}
+                  title={`${label(chat)}. ${hint(chat)}`}
                   className="flex max-w-52 items-center gap-1.5 rounded-md py-1 pl-2 text-inherit no-underline focus-visible:-outline-offset-2"
                 >
-                  <Icon aria-hidden="true" className="size-3.5 shrink-0" />
+                  {!planner && <Icon aria-hidden="true" className="size-3.5 shrink-0" />}
                   <span className="truncate">{label(chat)}</span>
+                  {planner && chat.active && (
+                    <span className="shrink-0 text-xs text-muted">Active</span>
+                  )}
                   {kind !== "worker" && <span className="sr-only">{SR_LABELS[kind]}</span>}
                   {working && (
                     <>
@@ -228,24 +245,28 @@ export function ChatBar({
           })}
         </ul>
       </nav>
-      <Menu
-        tooltip={canStart ? plusLabel : "Start a chat only in an active workspace"}
-        trigger={
-          <Button variant="ghost" size="icon-sm" aria-label={plusLabel} disabled={!canStart}>
-            <Plus />
-          </Button>
-        }
-      >
-        {newChats(planner).map((item) => (
-          <MenuItem key={item.label} onSelect={() => onNew(item.kind, item.fork)}>
-            <item.icon aria-hidden="true" className="size-3.5 shrink-0" />
-            <span className="flex flex-col">
-              {item.label}
-              <span className="text-xs text-muted">{item.hint}</span>
-            </span>
-          </MenuItem>
-        ))}
-      </Menu>
+      {planner ? (
+        <NewPlannerChat canStart={canStart} onNew={onNew} />
+      ) : (
+        <Menu
+          tooltip={canStart ? plusLabel : "Start a chat only in an active workspace"}
+          trigger={
+            <Button variant="ghost" size="icon-sm" aria-label={plusLabel} disabled={!canStart}>
+              <Plus />
+            </Button>
+          }
+        >
+          {NEW_CHATS.map((item) => (
+            <MenuItem key={item.label} onSelect={() => onNew(item.kind, item.fork)}>
+              <item.icon aria-hidden="true" className="size-3.5 shrink-0" />
+              <span className="flex flex-col">
+                {item.label}
+                <span className="text-xs text-muted">{item.hint}</span>
+              </span>
+            </MenuItem>
+          ))}
+        </Menu>
+      )}
     </div>
   );
 }

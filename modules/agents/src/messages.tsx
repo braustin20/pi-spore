@@ -6,7 +6,7 @@ import {
   type RunningTool,
 } from "@pi-spore/shared";
 import { Chip, cn, Spinner } from "@pi-spore/ui";
-import { ChevronRight } from "lucide-react";
+import { Bot, ChevronRight } from "lucide-react";
 import {
   type ComponentType,
   createContext,
@@ -346,11 +346,13 @@ function ToolCall({ call, ref }: { call: Call; ref: React.RefCallback<HTMLDetail
 
 function AssistantMessage({
   row: { message, parts },
+  projectName,
   remember,
   streaming,
   footer,
 }: {
   row: ActivityRow;
+  projectName: string | undefined;
   remember: ReturnType<typeof useDisclosures>;
   streaming: boolean;
   footer?: ReactNode;
@@ -363,6 +365,11 @@ function AssistantMessage({
           "relative isolate before:absolute before:inset-0 before:-z-10 before:-translate-x-1 before:border-l-2 before:border-accent [&_table]:bg-bg",
       )}
     >
+      {projectName && (
+        <div className="flex items-center gap-2 text-sm font-semibold text-accent-strong">
+          <Bot aria-hidden="true" className="size-4 shrink-0" /> {projectName}
+        </div>
+      )}
       {parts.map((part, index) => {
         const key = `${index}-${part.type}`;
         switch (part.type) {
@@ -388,6 +395,7 @@ function AssistantMessage({
 export function MessageList({
   agentId,
   workspaceId,
+  projectName,
   messages,
   streaming,
   running,
@@ -398,6 +406,7 @@ export function MessageList({
   /** The chat, whose routes serve its images. */
   agentId: string;
   workspaceId: string;
+  projectName?: string | undefined;
   messages: readonly ChatMessage[];
   streaming?: ChatMessage;
   running: readonly RunningTool[];
@@ -413,7 +422,7 @@ export function MessageList({
     <ChatImages agentId={agentId}>
       <WorkspaceContext value={workspaceId}>
         <div className="flex flex-col gap-5">
-          {rows.map((row) => {
+          {rows.map((row, index) => {
             const { message, key } = row;
             switch (message.role) {
               case "user": {
@@ -432,6 +441,9 @@ export function MessageList({
                   <AssistantMessage
                     key={key}
                     row={row}
+                    projectName={
+                      rows[index - 1]?.message.role === "assistant" ? undefined : projectName
+                    }
                     remember={remember}
                     streaming={message === streaming}
                     footer={

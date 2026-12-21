@@ -4,8 +4,8 @@ import type { Project, Workspace } from "@pi-spore/shared";
 import { TooltipProvider } from "@pi-spore/ui";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { workspacesWeb } from "./web.js";
+import { afterEach, expect, it, vi } from "vitest";
+import { type WorkspaceView, workspacesWeb } from "./web.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -32,36 +32,37 @@ const workspace = (id: string, planner = false): Workspace => ({
   updatedAt: 0,
 });
 
-function workspacesPage() {
-  const pages: WebPage[] = [];
-  workspacesWeb.setup({
-    provide: () => {},
-    addPage: (page: WebPage) => pages.push(page),
-  } as unknown as WebHost);
-  const page = pages.find((each) => each.path === "/workspaces");
-  if (!page) throw new Error("the workspaces module did not add its page");
-  return page.component;
-}
+const pages: WebPage[] = [];
+const main = vi.fn();
+workspacesWeb.setup({
+  provide: (_key: unknown, view: WorkspaceView) =>
+    view.setMain(({ workspace, chatId, projectAgent }) => {
+      main(workspace.id, chatId);
+      return (
+        <p>
+          {projectAgent?.switcher}
+          {projectAgent?.name}
+        </p>
+      );
+    }),
+  addPage: (page: WebPage) => pages.push(page),
+} as unknown as WebHost);
 
-let container: HTMLElement | undefined;
-let root: Root | undefined;
+let container: HTMLElement;
+let root: Root;
 afterEach(() => {
-  act(() => root?.unmount());
-  container?.remove();
+  act(() => root.unmount());
+  container.remove();
   window.location.hash = "";
+  main.mockClear();
   vi.restoreAllMocks();
 });
 
-async function render(
-  workspaces: Workspace[],
-  params: Record<string, string> = {},
-  send: (method: string, path: string, body?: unknown) => Promise<unknown> = async () => ({}),
-) {
-  const Page = workspacesPage();
-  const sent = vi.fn(send);
+function setup(workspaces: Workspace[], projects = [project]) {
+  const send = vi.fn(async () => ({ workspace: workspace("plan", true) }));
   const api = {
-    get: async () => ({ projects: [project] }),
-    send: sent,
+    get: async () => ({ projects }),
+    send,
     subscribe: (_topic: string, onEvent: (event: unknown) => void) => {
       onEvent({ type: "snapshot", workspaces });
       return () => {};
@@ -69,83 +70,72 @@ async function render(
   } as unknown as ApiClient;
   container = document.body.appendChild(document.createElement("div"));
   root = createRoot(container);
-  await act(async () => {
-    root?.render(
-      <ApiContext value={api}>
-        <TooltipProvider>
-          <Page params={params} />
-        </TooltipProvider>
-      </ApiContext>,
-    );
-  });
-  const list = container.querySelector('aside[aria-label="Workspaces"]');
-  if (!list) throw new Error("the list did not render");
-  return { list, send: sent };
+  const show = async (path: string, params: Record<string, string> = {}) => {
+    const Page = pages.find((each) => each.path === path)?.component;
+    if (!Page) throw new Error(`No page for ${path}`);
+    await act(async () => {
+      root.render(
+        <ApiContext value={api}>
+          <TooltipProvider>
+            <Page params={params} />
+          </TooltipProvider>
+        </ApiContext>,
+      );
+    });
+  };
+  return { show, send };
 }
 
-const planRow = (list: Element) =>
-  [...list.querySelectorAll<HTMLAnchorElement>("a")].find((a) => a.textContent?.startsWith("Plan"));
-
-describe("the Plan entry", () => {
-  it("shows first under a project with no workspaces, and links to its planner", async () => {
-    const empty = await render([]);
-    expect(planRow(empty.list)?.textContent).toContain("Cards only");
-    expect(empty.list.textContent).not.toContain("No workspaces.");
-    act(() => root?.unmount());
-    container?.remove();
-
-    const { list } = await render([workspace("w1"), workspace("plan", true)]);
-    // Rows only: the "New workspace" button links under the same prefix now.
-    const rows = [...list.querySelectorAll("a[href^='#/workspaces/']:not([aria-label])")];
-    expect(rows[0]?.getAttribute("href")).toBe("#/workspaces/plan");
-    expect(list.textContent).not.toContain("Work plan");
-  });
-
-  it("is not offered for a removed project", async () => {
-    const gone = (id: string, planner = false) => ({
-      ...workspace(id, planner),
-      projectId: "gone",
-    });
-    const { list } = await render([gone("w9"), gone("plan9", true)]);
-    expect(list.textContent).toContain("Work w9");
-    const plans = [...list.querySelectorAll("a")].filter((a) => a.textContent?.startsWith("Plan"));
-    expect(plans.map((a) => a.closest("[role=group]")?.getAttribute("aria-label"))).toEqual([
-      "Game",
-    ]);
-  });
-
-  it("makes the planner workspace and opens it when there is none", async () => {
-    const { list, send } = await render([workspace("w1")], {}, async () => ({
-      workspace: workspace("plan", true),
-    }));
-    await act(async () => planRow(list)?.click());
-    expect(send).toHaveBeenCalledWith("POST", "workspaces/planner", { projectId: "p1" });
-    expect(window.location.hash).toBe("#/workspaces/plan");
-  });
-
-  it("shows the error of a failed make in the list", async () => {
-    const { list } = await render([], {}, async () => {
-      throw new Error("Project p1 not found");
-    });
-    await act(async () => planRow(list)?.click());
-    expect(list.textContent).toContain("Project p1 not found");
-    expect(window.location.hash).toBe("");
-  });
+it("lists every project without opening a chat and resolves only the chosen Project Agent", async () => {
+  const { show, send } = setup([], [project, { ...project, id: "p2", name: "Tools" }]);
+  await show("/project-agents");
+  const links = [...container.querySelectorAll("a")];
+  expect(links.map((link) => link.textContent)).toEqual(["Game", "Tools"]);
+  expect(send).not.toHaveBeenCalled();
+  expect(main).not.toHaveBeenCalled();
+  const href = links[0]?.getAttribute("href");
+  expect(href).toBe("#/project-agents/p1");
+  await show("/workspaces");
+  expect(container.querySelector('[role="group"] a')?.getAttribute("href")).toBe(href);
+  expect(send).not.toHaveBeenCalled();
+  await show("/project-agents/:projectId", { projectId: "p1" });
+  expect(send).toHaveBeenCalledExactlyOnceWith("POST", "workspaces/planner", { projectId: "p1" });
+  expect(main).toHaveBeenCalledWith("plan", undefined);
+  expect(container.querySelector('a[aria-current="page"]')?.textContent).toBe("Game");
+  expect(container.textContent).not.toContain("Details");
 });
 
-describe("a planner workspace page", () => {
-  it("has no details column, and a normal one still has it", async () => {
-    const planner = await render([workspace("plan", true)], { workspaceId: "plan" });
-    expect(planRow(planner.list)?.getAttribute("aria-current")).toBe("page");
-    expect(document.body.textContent).not.toContain("Details");
-    expect(document.querySelector('[aria-label="Show details"]')).toBeNull();
-    act(() => root?.unmount());
-    container?.remove();
+it("does not offer a Project Agent for a removed project", async () => {
+  const gone = (id: string, planner = false) => ({ ...workspace(id, planner), projectId: "gone" });
+  const { show } = setup([gone("w9"), gone("plan9", true)]);
+  await show("/workspaces");
+  expect(container.textContent).toContain("Work w9");
+  expect(container.querySelectorAll('a[href^="#/project-agents/"]')).toHaveLength(1);
+  expect(container.querySelector('a[href="#/project-agents/gone"]')).toBeNull();
+});
 
-    await render([workspace("w1")], { workspaceId: "w1" });
-    expect(
-      document.querySelector('aside[aria-label="Workspace details"]') ??
-        document.querySelector('[aria-label="Show details"]'),
-    ).not.toBeNull();
-  });
+it("reports a failed planner creation without opening a chat", async () => {
+  const { show, send } = setup([]);
+  send.mockRejectedValueOnce(new Error("Project p1 not found"));
+  await show("/project-agents/:projectId", { projectId: "p1" });
+  expect(container.textContent).toContain("Project p1 not found");
+  expect(main).not.toHaveBeenCalled();
+});
+
+it("replaces legacy planner links with the same destination, keeping the chat and ordinary workspace details", async () => {
+  const { show, send } = setup([workspace("plan", true), workspace("w1")]);
+  const replace = vi.spyOn(window.location, "replace").mockImplementation(() => {});
+  await show("/workspaces/:workspaceId", { workspaceId: "plan" });
+  expect(replace).toHaveBeenLastCalledWith("#/project-agents/p1");
+  await show("/workspaces/:workspaceId/chats/:chatId", { workspaceId: "plan", chatId: "old" });
+  expect(replace).toHaveBeenLastCalledWith("#/project-agents/p1/chats/old");
+  expect(main).not.toHaveBeenCalled();
+  await show("/project-agents/:projectId/chats/:chatId", { projectId: "p1", chatId: "old" });
+  expect(main).toHaveBeenCalledWith("plan", "old");
+  expect(send).not.toHaveBeenCalled();
+  expect(container.querySelector('[aria-label="Show details"]')).toBeNull();
+  await show("/workspaces/:workspaceId", { workspaceId: "w1" });
+  expect(
+    container.querySelector('aside[aria-label="Workspace details"], [aria-label="Show details"]'),
+  ).not.toBeNull();
 });

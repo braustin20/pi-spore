@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { type ApiClient, ApiContext, type WebHost } from "@pi-spore/module-api";
-import type { Agent, Workspace } from "@pi-spore/shared";
+import { type Agent, emptyChat, type Workspace } from "@pi-spore/shared";
 import { TooltipProvider } from "@pi-spore/ui";
 import type { ComponentType } from "react";
 import { act } from "react";
@@ -100,6 +100,73 @@ describe("the chat on screen", () => {
   it("is the chat the route names", async () => {
     const { web } = await render("a2");
     expect(web.shownChat()).toBe("a2");
+  });
+
+  it("reactivates an older project chat explicitly and never shows it under a different project", async () => {
+    const { Pane, web } = setup();
+    const first = { ...workspace, planner: true };
+    const second = { ...first, id: "w2", projectId: "p2" };
+    const old: Agent = { ...chat("old", false), role: "planner", title: "Earlier" };
+    const active = { ...old, id: "current", active: true, title: "Current" };
+    const other = { ...active, workspaceId: second.id, id: "other", title: "Other" };
+    const agents = [old, active, other];
+    const next = Promise.withResolvers<void>();
+    let update: (event: unknown) => void;
+    const api = {
+      get: async (path: string) => {
+        if (path.endsWith("w2")) await next.promise;
+        return { agents };
+      },
+      send: async (_method: string, path: string) => {
+        if (path === "agents/old/activate") {
+          old.active = true;
+          active.active = false;
+          update({ type: "agent", agent: old });
+        }
+        return {};
+      },
+      subscribe: (topic: string, onEvent: (event: unknown) => void) => {
+        const agent = agents.find((item) => topic === `agent:${item.id}`);
+        if (agent) {
+          update = onEvent;
+          const messages = [{ role: "user", content: `Message for ${agent.id}` }];
+          onEvent({ type: "snapshot", agent, chat: { ...emptyChat(), messages } });
+        }
+        return () => {};
+      },
+    } as unknown as ApiClient;
+    container = document.body.appendChild(document.createElement("div"));
+    root = createRoot(container);
+    const show = (selected: Workspace) =>
+      act(async () =>
+        root?.render(
+          <ApiContext value={api}>
+            <TooltipProvider>
+              <Pane workspace={selected} chatId="old" />
+            </TooltipProvider>
+          </ApiContext>,
+        ),
+      );
+    await show(first);
+    expect(container.querySelector('a[aria-current="page"]')?.textContent).toContain("Earlier");
+    expect(
+      container.querySelector('a[href="#/project-agents/p1/chats/current"]')?.textContent,
+    ).toContain("Active");
+    expect(container.textContent).toContain("Message for old");
+    expect(container.querySelector("textarea")).toBeNull();
+    const activate = [...container.querySelectorAll("button")].find(
+      (button) => button.textContent === "Make active",
+    );
+    await act(async () => activate?.click());
+    expect(container.querySelector("textarea")?.disabled).toBe(false);
+    expect(container.querySelector('a[aria-current="page"]')?.textContent).toContain("Active");
+    await show(second);
+    expect(web.shownChat()).toBeUndefined();
+    expect(container.textContent).not.toContain("Message for old");
+    await act(async () => next.resolve());
+    expect(web.shownChat()).toBe("other");
+    expect(container.textContent).toContain("Message for other");
+    expect(container.textContent).not.toContain("Message for old");
   });
 
   it("is none after the chat pane leaves the page", async () => {

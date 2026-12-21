@@ -1803,6 +1803,55 @@ describe("chats", () => {
     expect(next).toMatchObject({ role: "planner", kind: "worker", active: true });
   });
 
+  it("keeps a project's planner, active chat and separate history across a restart", async () => {
+    const home = join(scratch, "home");
+    const probe = agentsProbe();
+    await setup({}, {}, { home }, [probe.module]);
+    const register = async (name: string) => {
+      const path = join(scratch, name);
+      mkdirSync(path);
+      return (
+        await json<{ project: { id: string } }>(
+          await server.request("POST", "/api/projects", { path }),
+          201,
+        )
+      ).project.id;
+    };
+    const planner = async (projectId: string) =>
+      (
+        await json<{ workspace: Workspace }>(
+          await server.request("POST", "/api/workspaces/planner", { projectId }),
+        )
+      ).workspace.id;
+    const projectId = await register("first");
+    const workspaceId = await planner(projectId);
+    const first = await probe.agents().activeWorker(workspaceId);
+    const reply = Promise.withResolvers<void>();
+    probe.agents().onChange((id, change) => {
+      if (id === first.id && change === "waiting") reply.resolve();
+    });
+    await json(await prompt(first.id, "release"));
+    await reply.promise;
+    const { agent: fresh } = await json<{ agent: Agent }>(
+      await newChat(workspaceId, "worker"),
+      201,
+    );
+    expect((await chat(fresh.id)).messages).toEqual([]);
+    await agentsModule.manager().stopAll();
+    server.close();
+
+    await setup({}, {}, { home, firstId: 1000 }, [probe.module]);
+    expect(await planner(projectId)).toBe(workspaceId);
+    expect((await probe.agents().activeWorker(workspaceId)).id).toBe(fresh.id);
+    expect((await chats(workspaceId)).map((agent) => agent.id)).toEqual([fresh.id, first.id]);
+    expect(texts(await chat(first.id))).toEqual(["user: release", "assistant: echo: release"]);
+    expect((await chat(fresh.id)).messages).toEqual([]);
+    const other = await planner(await register("second"));
+    const own = await probe.agents().activeWorker(other);
+    expect((await chats(other)).map((agent) => agent.id)).toEqual([own.id]);
+    expect((await chat(own.id)).messages).toEqual([]);
+  });
+
   it("starts a planner chat on the orchestrator's model and thinking when no planner override is set", async () => {
     await setup({
       roleDefaults: async (role) =>

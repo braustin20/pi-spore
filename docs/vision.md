@@ -37,6 +37,8 @@ not built in v1.
   `<project>/.pi-spore/config.toml`, copied with btrfs reflinks where the filesystem supports it. Copied files are
   never read into logs, transcripts, or artifacts.
 - R2.7 `setup` runs after a worktree is created and `teardown` runs before it is removed.
+- R2.8 Each registered project has one Project Agent. Its identity lasts for the life of the project, not the
+  life of a chat or a running model (ADR 0218).
 
 ## R3. Agents and roles
 
@@ -56,6 +58,9 @@ not built in v1.
   Only one orchestrator chat runs at a time (ADR 0030).
 - R3.9 Read-only side chats run next to the orchestrator, started empty or from the orchestrator's current context
   (ADR 0030).
+- R3.10 The Project Agent uses the planner role. It can read the project and plan with cards, not change files or
+  start work. A fresh chat can read project knowledge but inherits no conversation. Earlier open chats stay
+  readable. Only one is active, and continuing an earlier one requires making it active (ADR 0174, ADR 0218).
 
 ## R4. Model routing and local models
 
@@ -97,6 +102,8 @@ not built in v1.
 - R5.4 A context-usage meter with compact-now.
 - R5.5 Slash commands for prompt templates.
 - R5.6 Extension dialogs (select, confirm, input) from Pi extensions appear in the chat and on Home.
+- R5.7 Project Agents lists all projects without selecting one or starting a chat. The directory and the shortcut
+  under Workspaces open the same project chat view. It distinguishes the active chat from the one being viewed.
 
 ## R6. Review pipelines
 

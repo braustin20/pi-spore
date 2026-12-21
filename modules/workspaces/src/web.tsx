@@ -10,7 +10,7 @@ import {
   parse,
   SettingsView,
   type StepReport,
-  Workspace,
+  type Workspace,
 } from "@pi-spore/shared";
 import {
   Button,
@@ -48,11 +48,11 @@ import {
 } from "@pi-spore/ui";
 import {
   ArrowLeft,
+  Bot,
   ChevronDown,
   ChevronRight,
   Layers,
   Menu,
-  NotebookPen,
   PanelLeftClose,
   PanelLeftOpen,
   PanelRightClose,
@@ -72,11 +72,14 @@ import {
 import Type from "typebox";
 import { ago, groupByProject, type ProjectGroup, reduceWorkspaceList } from "./list.js";
 import { defaultWidths, layoutPanels, type PanelSize, phonePane } from "./panel-layout.js";
+import { ProjectAgents } from "./project-agents.js";
 import {
   type CreateWorkspaceFormProps,
   type LandingButton,
+  projectAgentHref,
   readWorkspaceTarget,
   type UseWorkspaceStatus,
+  type WorkspaceMainProps,
   type WorkspacePanel,
   type WorkspaceStatus,
   type WorkspaceTab,
@@ -99,7 +102,7 @@ const stepNote = (step: StepReport): Note => ({
 /** Filled by other web modules during setup; read when the workspace view renders. */
 const panels: WorkspacePanel[] = [];
 const tabs: WorkspaceTab[] = [];
-let Main: ComponentType<{ workspace: Workspace; chatId?: string }> | undefined;
+let Main: ComponentType<WorkspaceMainProps> | undefined;
 let landing:
   | (LandingButton & { component: ComponentType<{ projectId?: string | undefined }> })
   | undefined;
@@ -420,54 +423,6 @@ function WorkspaceRow({
   );
 }
 
-/** The answer of `POST /api/workspaces/planner`. */
-const PlannerWorkspaceResponse = Type.Object({ workspace: Workspace });
-
-/**
- * The project's Plan entry. It links to the planner workspace, or makes it on the first click and then
- * opens it.
- */
-function PlanRow({
-  projectId,
-  planner,
-  selected,
-  onError,
-}: {
-  projectId: string;
-  planner: Workspace | undefined;
-  selected: boolean;
-  onError: (error: string | undefined) => void;
-}) {
-  const api = useApi();
-  const make = () => {
-    onError(undefined);
-    api
-      .send("POST", "workspaces/planner", { projectId })
-      .then((body) => {
-        const { workspace } = parse(PlannerWorkspaceResponse, body, "planner workspace");
-        window.location.hash = `#/workspaces/${workspace.id}`;
-      })
-      .catch((caught: unknown) => onError(message(caught)));
-  };
-  return (
-    <ListRow
-      href={planner ? `#/workspaces/${planner.id}` : "#"}
-      selected={selected}
-      onClick={(event) => {
-        if (planner) return;
-        event.preventDefault();
-        make();
-      }}
-    >
-      <div className="flex items-center gap-2">
-        <NotebookPen aria-hidden="true" className="size-3.5 shrink-0 text-muted" />
-        <span className="min-w-0 flex-1 truncate text-sm font-medium">Plan</span>
-        <span className="shrink-0 text-xs text-muted">Cards only</span>
-      </div>
-    </ListRow>
-  );
-}
-
 function WorkspaceListColumn({
   workspaces,
   projects,
@@ -498,7 +453,6 @@ function WorkspaceListColumn({
   onArchive: (workspace: Workspace) => void;
 }) {
   const [showArchived, setShowArchived] = useStoredFlag("pi-spore.workspaces.archived", false);
-  const [planError, setPlanError] = useState<string | undefined>();
   const statuses = useStatus(workspaces ?? []);
   const projectName = (id: string) => projects.find((candidate) => candidate.id === id)?.name ?? id;
   const groups = groupByProject(workspaces ?? [], projects, { showArchived, projectId });
@@ -581,7 +535,7 @@ function WorkspaceListColumn({
         </div>
       )}
       <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-2 py-3">
-        {(error ?? planError) && <Notice tone="fail">{error ?? planError}</Notice>}
+        {error && <Notice tone="fail">{error}</Notice>}
         {workspaces === undefined && !error && (
           <p className="px-2 text-sm text-muted">Loading...</p>
         )}
@@ -597,7 +551,6 @@ function WorkspaceListColumn({
             chatId={chatId}
             statuses={statuses}
             now={now}
-            onPlanError={setPlanError}
             onArchive={onArchive}
           />
         ))}
@@ -614,7 +567,7 @@ function WorkspaceListColumn({
 }
 
 /**
- * One project's block in the list: its heading, its Plan entry, and its workspaces by state. With several projects
+ * One project's block in the list: its heading, its Project Agent, and its workspaces by state. With several projects
  * showing, the heading folds the block to just its name and a count; the choice is stored per project.
  */
 function ProjectGroupView({
@@ -624,7 +577,6 @@ function ProjectGroupView({
   chatId,
   statuses,
   now,
-  onPlanError,
   onArchive,
 }: {
   group: ProjectGroup;
@@ -633,7 +585,6 @@ function ProjectGroupView({
   chatId: string | undefined;
   statuses: ReadonlyMap<string, WorkspaceStatus>;
   now: number;
-  onPlanError: (error: string | undefined) => void;
   onArchive: (workspace: Workspace) => void;
 }) {
   const [collapsed, setCollapsed] = useStoredFlag(
@@ -670,12 +621,13 @@ function ProjectGroupView({
         </SectionLabel>
       )}
       {open && group.plan && (
-        <PlanRow
-          projectId={group.projectId}
-          planner={group.planner}
-          selected={group.planner !== undefined && group.planner.id === selectedId}
-          onError={onPlanError}
-        />
+        <ListRow
+          href={projectAgentHref(group.projectId)}
+          className="flex items-center gap-2 text-sm font-medium"
+        >
+          <Bot aria-hidden="true" className="size-4 shrink-0 text-muted" />
+          Project Agent
+        </ListRow>
       )}
       {open &&
         group.parts.map((part) => (
@@ -1058,10 +1010,8 @@ function WorkspacesView({
   const api = useApi();
   const selectedId = params.workspaceId;
   const projectId = params.projectId;
-  const [projects, setProjects] = useState<Project[]>([]);
-  const [workspaces, setWorkspaces] = useState<Workspace[] | undefined>();
+  const { projects = [], workspaces, error } = useWorkspaceLists();
   const [notes, setNotes] = useState<Note[]>([]);
-  const [error, setError] = useState<string | undefined>();
   const { confirm, dialog } = useConfirm();
   const [listOpen, setListOpen] = useStoredFlag("pi-spore.workspaces.list", true);
   const [rightOpen, setRightOpen] = useStoredFlag(
@@ -1080,28 +1030,16 @@ function WorkspacesView({
   const hash = useLocationHash();
   const routeTarget = readWorkspaceTarget(hash);
 
-  useEffect(() => {
-    api
-      .get("projects")
-      .then((body) => setProjects(parse(ProjectList, body, "project list").projects))
-      .catch((caught: unknown) => setError(message(caught)));
-  }, [api]);
-
-  useEffect(
-    () =>
-      api.subscribe("workspaces:list", (event) => {
-        setWorkspaces((current) => reduceWorkspaceList(current ?? [], event));
-      }),
-    [api],
-  );
-
   // Notes belong to the workspace they were made for.
   // biome-ignore lint/correctness/useExhaustiveDependencies: clears on selection change only
   useEffect(() => setNotes([]), [selectedId]);
 
   const workspace = workspaces?.find((candidate) => candidate.id === selectedId);
   const project = projects.find((candidate) => candidate.id === workspace?.projectId);
-  // A planner workspace is chat only: no details column and no tabs.
+  useEffect(() => {
+    if (workspace?.planner)
+      window.location.replace(projectAgentHref(workspace.projectId, params.chatId));
+  }, [workspace, params.chatId]);
   const details = workspace !== undefined && !workspace.planner;
   const paneTabs = details ? orderedTabs() : [];
   const requestedTab = paneTabs.find((candidate) => candidate.id === routeTarget.tab)?.id;
@@ -1133,6 +1071,8 @@ function WorkspacesView({
     right: !details ? "absent" : rightOpen ? rightWidth : "closed",
     wide,
   });
+
+  if (workspace?.planner) return null;
 
   let middle: ReactNode;
   let landingOpen = false;
@@ -1331,6 +1271,32 @@ function WorkspacesView({
   );
 }
 
+function useWorkspaceLists() {
+  const api = useApi();
+  const [projects, setProjects] = useState<Project[]>();
+  const [workspaces, setWorkspaces] = useState<Workspace[]>();
+  const [error, setError] = useState<string>();
+  useEffect(() => {
+    api
+      .get("projects")
+      .then((body) => setProjects(parse(ProjectList, body, "project list").projects))
+      .catch((caught: unknown) => setError(message(caught)));
+  }, [api]);
+  useEffect(
+    () =>
+      api.subscribe("workspaces:list", (event) => {
+        setWorkspaces((current) => reduceWorkspaceList(current ?? [], event));
+      }),
+    [api],
+  );
+  return { projects, workspaces, error };
+}
+
+function ProjectAgentsPage({ params }: { params: Readonly<Record<string, string>> }) {
+  const lists = useWorkspaceLists();
+  return <ProjectAgents key={params.projectId} {...lists} params={params} Main={Main} />;
+}
+
 /** `#/workspaces/new` and `#/workspaces/new/in/<project>`. */
 const NEW_PAGE_PATH = "/workspaces/new";
 
@@ -1377,6 +1343,22 @@ export const workspacesWeb: WebModule = {
         useStatus = hook;
       },
       CreateForm,
+    });
+    host.addPage({
+      path: "/project-agents",
+      title: "Project Agents",
+      rail: { order: 15, icon: Bot },
+      component: ProjectAgentsPage,
+    });
+    host.addPage({
+      path: "/project-agents/:projectId",
+      title: "Project Agent",
+      component: ProjectAgentsPage,
+    });
+    host.addPage({
+      path: "/project-agents/:projectId/chats/:chatId",
+      title: "Project Agent",
+      component: ProjectAgentsPage,
     });
     host.addPage({
       path: "/workspaces",
