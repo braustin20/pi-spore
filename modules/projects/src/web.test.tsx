@@ -2,10 +2,9 @@
 import { type ApiClient, ApiContext, ApiRequestError, type WebHost } from "@pi-spore/module-api";
 import { routerSettingEntries } from "@pi-spore/router";
 import type { SettingEntry, SettingSource, Workspace } from "@pi-spore/shared";
-import type { ComponentType } from "react";
-import { act } from "react";
-import { createRoot } from "react-dom/client";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, type ComponentType, type ReactNode } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { projectsWeb, SettingsPageKey, type SettingsPageView } from "./web.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -66,8 +65,21 @@ const view = (value: string) => ({
   settings: [entry("worktree.branch_prefix", value, "workspace")],
 });
 
-let container: HTMLElement | undefined;
-afterEach(() => container?.remove());
+let container: HTMLElement;
+let reactRoot: Root;
+beforeEach(() => {
+  container = document.body.appendChild(document.createElement("div"));
+  reactRoot = createRoot(container);
+});
+afterEach(() => {
+  act(() => reactRoot.unmount());
+  container.remove();
+});
+
+async function mount(api: ApiClient, page: ReactNode) {
+  await act(async () => reactRoot.render(<ApiContext value={api}>{page}</ApiContext>));
+  return container;
+}
 
 describe("the workspace settings panel", () => {
   it("ignores a slow answer for a workspace that is no longer picked", async () => {
@@ -90,15 +102,7 @@ describe("the workspace settings panel", () => {
         return new Promise((resolve) => answers.set(path, resolve));
       },
     } as unknown as ApiClient;
-    container = document.body.appendChild(document.createElement("div"));
-    const root = container;
-    await act(async () => {
-      createRoot(root).render(
-        <ApiContext value={api}>
-          <Page />
-        </ApiContext>,
-      );
-    });
+    const root = await mount(api, <Page />);
     const select = root.querySelector("select[aria-label='Workspace']") as HTMLSelectElement;
     const pick = async (id: string) => {
       await act(async () => {
@@ -144,16 +148,7 @@ async function render(
     get: (asked: string) => Promise.resolve(get(asked)),
     send,
   } as unknown as ApiClient;
-  container = document.body.appendChild(document.createElement("div"));
-  const root = container;
-  await act(async () => {
-    createRoot(root).render(
-      <ApiContext value={api}>
-        <Page params={params} />
-      </ApiContext>,
-    );
-  });
-  return root;
+  return mount(api, <Page params={params} />);
 }
 
 function rowOf(root: HTMLElement, text: string): HTMLElement {
@@ -940,28 +935,48 @@ describe("the tiers setting", () => {
 });
 
 describe("the project settings panel", () => {
+  const project = {
+    id: "P1",
+    name: "Game",
+    slug: "game",
+    path: "/p",
+    vcs: "git",
+    traits: [],
+    createdAt: 0,
+  };
+
+  it("links to projects from Settings without loading the list until opened", async () => {
+    const responses: Record<string, unknown> = {
+      "projects/settings": { settings: [] },
+      "agents/models": MODELS,
+      "workspaces?state=active": { workspaces: [] },
+      projects: { projects: [project] },
+      "projects/P1": { project },
+      "projects/P1/config": { warnings: [], settings: [] },
+    };
+    const get = vi.fn((path: string) => responses[path]);
+    const settings = await render("/settings", {}, get, vi.fn());
+    expect(settings.querySelector('a[href="#/settings/projects"]')?.textContent).toBe("Projects");
+    expect(get).not.toHaveBeenCalledWith("projects");
+
+    const list = await render("/settings/projects", {}, get, vi.fn());
+    expect(list.querySelector('a[href="#/settings"]')?.textContent).toBe("Settings");
+    expect(list.querySelector('a[href="#/settings/projects/P1"]')?.textContent).toBe("Game");
+
+    const detail = await render("/settings/projects/:id", { id: "P1" }, get, vi.fn());
+    expect(detail.querySelector("h1")?.textContent).toBe("Game");
+    expect(detail.querySelector('a[href="#/settings"]')?.textContent).toBe("Settings");
+    expect(detail.querySelector('a[href="#/settings/projects"]')?.textContent).toBe("Projects");
+  });
+
   it("saves to the project's local file and needs no restart", async () => {
     const prefixSchema = { type: "string", title: "Branch prefix" };
     let settings = [
       entry("worktree.copy", ["Library"], "detected", { type: "array", title: "Files to copy" }),
       entry("worktree.branch_prefix", "spore", "default", prefixSchema),
     ];
-    const get = (path: string) => {
-      if (path === "projects/P1") {
-        return {
-          project: {
-            id: "P1",
-            name: "Game",
-            slug: "game",
-            path: "/p",
-            vcs: "git",
-            traits: [],
-            createdAt: 0,
-          },
-        };
-      }
-      return { warnings: [], settings };
-    };
+    const get = (path: string) =>
+      path === "projects/P1" ? { project } : { warnings: [], settings };
     const send = vi.fn(async () => {
       settings = [
         settings[0] as SettingEntry,
@@ -969,7 +984,7 @@ describe("the project settings panel", () => {
       ];
       return {};
     });
-    const root = await render("/projects/:id", { id: "P1" }, get, send);
+    const root = await render("/settings/projects/:id", { id: "P1" }, get, send);
     await click(rowOf(root, "Branch prefix"), "Edit");
     await type(rowOf(root, "Branch prefix"), "me");
     await click(rowOf(root, "Branch prefix"), "Save");
@@ -1003,15 +1018,7 @@ describe("the settings page slot", () => {
       get: (path: string) =>
         Promise.resolve(path === "projects/settings" ? { settings: [] } : { workspaces: [] }),
     } as unknown as ApiClient;
-    container = document.body.appendChild(document.createElement("div"));
-    const root = container;
-    await act(async () => {
-      createRoot(root).render(
-        <ApiContext value={api}>
-          <Shown />
-        </ApiContext>,
-      );
-    });
+    const root = await mount(api, <Shown />);
     const text = root.textContent ?? "";
     expect(text).toContain("Extra section");
     expect(text.indexOf("Global settings")).toBeLessThan(text.indexOf("Extra section"));

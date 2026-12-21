@@ -88,13 +88,13 @@ later):
 │    │ grouped by state │ messages, tool calls,        │ changes, pipeline,  │
 │Home│ ▸ Needs you      │ proposals                    │ PR, artifacts,      │
 │Board│▸ Running        │                              │ terminal            │
-│Proj│ ▸ In review      │                              │                     │
+│Bot │ ▸ In review      │                              │                     │
 │Use │ ▸ Parked         │ composer: model, thinking,   │ file list with      │
 │    │                  │ steer / queue                │ +/- counts          │
 └────┴──────────────────┴──────────────────────────────┴─────────────────────┘
 ```
 
-- **Rail:** icons for Home, Board (kanban), Projects, Usage, Settings. Badges for counts that need you.
+- **Rail:** icons for Home, Board (kanban), Project Agents, Usage, Settings. Badges for counts that need you.
 - **Workspace list:** grouped by project, then by state, newest first. Each row has name, time, one live status line
   ("Thinking...", "review 1/2", "waiting for Strata", "gates failed"), and chips (`PR #42`, `lane 2/5`, routed
   model).
@@ -107,9 +107,10 @@ later):
 
 What exists now:
 
-- **Rail:** Home, Board, Runs, Workspaces, Project Agents, Projects, Usage, Settings and, when enabled, Hermes.
-  A module adds an entry with
-  `rail: { order, icon }` on its page; only pages that exist get one.
+- **Rail:** Home, Board, Runs, Workspaces, Project Agents, Usage, Settings and, when enabled, Hermes.
+  The phone header has the same links. A module adds an entry with `rail: { order, icon }` on its page.
+- **Settings:** a full-width Projects link with a folder icon and a trailing chevron sits above Global settings.
+  Settings stays lit on the project list and project details.
 - **Home:** the Project Agents panel links to the directory with **All agents →**. Each project name opens its
   agent. The status sits beside the name on desktop and below it on phones. The running workspace count opens
   an indented list with workspace and chat links, extra chat count, activity, status and time. On phones the

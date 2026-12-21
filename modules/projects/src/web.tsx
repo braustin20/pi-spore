@@ -26,7 +26,7 @@ import {
   TableHead,
   useConfirm,
 } from "@pi-spore/ui";
-import { FolderGit2, Settings } from "lucide-react";
+import { ChevronRight, FolderGit2, Settings } from "lucide-react";
 import { type SubmitEvent, useCallback, useEffect, useRef, useState } from "react";
 import Type from "typebox";
 import { ModelsContext } from "./models.js";
@@ -53,6 +53,13 @@ function TraitChips({ project }: { project: Project }) {
       ))}
     </span>
   );
+}
+
+function ProjectsRedirect() {
+  useEffect(() => {
+    window.location.replace(window.location.hash.replace(/^#\/*projects/, "#/settings/projects"));
+  }, []);
+  return null;
 }
 
 function ProjectsPage() {
@@ -92,7 +99,7 @@ function ProjectsPage() {
 
   return (
     <Page>
-      <PageHeader title="Projects" />
+      <PageHeader title="Projects" above={<a href="#/settings">Settings</a>} />
       <Panel>
         <PanelHeader title="Add a project" />
         <form className="flex flex-wrap items-end gap-3" onSubmit={add}>
@@ -136,7 +143,7 @@ function ProjectsPage() {
             {projects.map((project) => (
               <tr key={project.id}>
                 <TableCell>
-                  <a href={`#/projects/${project.id}`}>{project.name}</a>
+                  <a href={`#/settings/projects/${project.id}`}>{project.name}</a>
                 </TableCell>
                 <TableCell>
                   <Chip mono>{project.vcs}</Chip>
@@ -195,7 +202,7 @@ function ProjectPage({ params }: { params: Readonly<Record<string, string>> }) {
     api
       .send("DELETE", `projects/${project.id}`)
       .then(() => {
-        window.location.hash = "#/projects";
+        window.location.hash = "#/settings/projects";
       })
       .catch((caught: unknown) =>
         setError(caught instanceof Error ? caught.message : String(caught)),
@@ -204,7 +211,14 @@ function ProjectPage({ params }: { params: Readonly<Record<string, string>> }) {
 
   return (
     <Page>
-      <PageHeader title={project?.name ?? "Project"} above={<a href="#/projects">Projects</a>}>
+      <PageHeader
+        title={project?.name ?? "Project"}
+        above={
+          <>
+            <a href="#/settings">Settings</a> / <a href="#/settings/projects">Projects</a>
+          </>
+        }
+      >
         {project && (
           <>
             <Button variant="primary" asChild>
@@ -224,7 +238,7 @@ function ProjectPage({ params }: { params: Readonly<Record<string, string>> }) {
         <div className="flex flex-wrap items-center gap-2">
           <Chip mono>{project.vcs}</Chip>
           <TraitChips project={project} />
-          <code className="text-muted">{project.path}</code>
+          <code className="text-muted [overflow-wrap:anywhere]">{project.path}</code>
         </div>
       )}
       {config && (
@@ -377,6 +391,14 @@ function SettingsPage() {
   return (
     <Page>
       <PageHeader title="Settings" />
+      <a
+        href="#/settings/projects"
+        className="flex items-center gap-3 rounded-xl border border-line bg-panel px-4 py-3 font-medium text-fg hover:bg-raised"
+      >
+        <FolderGit2 aria-hidden="true" className="size-5 text-accent-strong" />
+        Projects
+        <ChevronRight aria-hidden="true" className="ml-auto size-4 text-muted" />
+      </a>
       {settings.dialog}
       <Panel>
         <PanelHeader title="Global settings" />
@@ -427,13 +449,10 @@ export const projectsWeb: WebModule = {
         sections.push(section);
       },
     });
-    host.addPage({
-      path: "/projects",
-      title: "Projects",
-      rail: { order: 20, icon: FolderGit2 },
-      component: ProjectsPage,
-    });
-    host.addPage({ path: "/projects/:id", title: "Project", component: ProjectPage });
+    host.addPage({ path: "/projects", title: "Projects", component: ProjectsRedirect });
+    host.addPage({ path: "/projects/:id", title: "Project", component: ProjectsRedirect });
+    host.addPage({ path: "/settings/projects", title: "Projects", component: ProjectsPage });
+    host.addPage({ path: "/settings/projects/:id", title: "Project", component: ProjectPage });
     host.addPage({
       path: "/settings",
       title: "Settings",

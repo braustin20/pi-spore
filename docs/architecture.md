@@ -2941,7 +2941,11 @@ The resolver is `createSettings` in `packages/server-core`; modules reach it as 
   read-only value is hidden, because the editor shows the same items. A string whose whitespace would not show (empty,
   leading or trailing, doubled, a tab or newline) shows quoted, so a stray space in an allowed login is visible. The schema helpers are in
   `modules/projects/src/schema.ts`.
-- The Settings page (`#/settings`) gives each global row Edit and Reset; the project page does the same for
+- Settings (`#/settings`) links to Projects (`#/settings/projects`) above Global settings. The project list
+  loads when opened and links to each project's page (`#/settings/projects/:id`). Both pages link back to their
+  parents and keep Settings active in the rail and phone header. Old `#/projects` and `#/projects/:id` bookmarks
+  replace the current hash without adding a history entry. Project Agents keeps its own navigation entry.
+- The Settings page gives each global row Edit and Reset; the project page does the same for
   `worktree.copy` and `worktree.branch_prefix`, the `settings` of its config route. Edit opens a control in the row that fits the schema
   (`modules/projects/src/setting-editors.tsx`): an On/Off select for a boolean, a number field with the schema's
   bounds and the key's unit for a number (an empty field says "Enter a number" and sends nothing), a select of titles

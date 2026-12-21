@@ -140,7 +140,7 @@ export function ProjectAgents({
         {projects.length ? (
           <AgentList projects={projects} />
         ) : (
-          <a href="#/projects">Add a project</a>
+          <a href="#/settings/projects">Add a project</a>
         )}
       </Page>
     );
