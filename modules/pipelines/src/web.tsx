@@ -4,7 +4,11 @@ import {
   type AttentionWeb,
   AttentionWebKey,
 } from "@pi-spore/mod-attention/web";
-import { WorkspaceViewKey } from "@pi-spore/mod-workspaces/web";
+import {
+  type WorkspaceTarget,
+  WorkspaceViewKey,
+  workspaceDestinationHref,
+} from "@pi-spore/mod-workspaces/web";
 import { useApi, type WebModule } from "@pi-spore/module-api";
 import {
   Agent,
@@ -226,11 +230,13 @@ function RunCard({
   workspaceId,
   now,
   defaultOpen,
+  target,
 }: {
   run: PipelineRun;
   workspaceId: string;
   now: number;
   defaultOpen: boolean;
+  target?: WorkspaceTarget | undefined;
 }) {
   const api = useApi();
   const [error, setError] = useState<string | undefined>();
@@ -344,12 +350,18 @@ function RunCard({
         </Notice>
       )}
       {error && <Notice tone="fail">{error}</Notice>}
-      <Timeline run={run} workspaceId={workspaceId} now={now} visible={open} />
+      <Timeline run={run} workspaceId={workspaceId} now={now} visible={open} target={target} />
     </section>
   );
 }
 
-function PipelineTab({ workspace }: { workspace: Workspace }) {
+function PipelineTab({
+  workspace,
+  target,
+}: {
+  workspace: Workspace;
+  target?: WorkspaceTarget | undefined;
+}) {
   const runs = useRuns(workspace.id);
   const [now, setNow] = useState(() => Date.now());
   const active = runs?.find(isActive);
@@ -369,19 +381,39 @@ function PipelineTab({ workspace }: { workspace: Workspace }) {
   }
   const lead = active ?? runs[0];
   const earlier = runs.filter((run) => run !== lead);
-  const card = (run: PipelineRun) => (
-    <RunCard
-      key={run.id}
-      run={run}
-      workspaceId={workspace.id}
-      now={now}
-      defaultOpen={run === lead}
-    />
-  );
+  const targetRun = target?.runId
+    ? runs.find((run) => run.id === target.runId && run.workspaceId === workspace.id)
+    : undefined;
+  const card = (run: PipelineRun) => {
+    const targeted = targetRun?.id === run.id;
+    return (
+      <RunCard
+        key={targeted ? `target:${JSON.stringify(target)}` : run.id}
+        run={run}
+        workspaceId={workspace.id}
+        now={now}
+        defaultOpen={target ? targeted : run === lead}
+        target={targeted ? target : undefined}
+      />
+    );
+  };
   // Keep the cards and draft keyed together as runs move into history.
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
       <div className="flex flex-col gap-3 p-4">
+        {target && !targetRun && (
+          <Notice tone="warn" className="bg-panel">
+            <p className="m-0">
+              The requested pipeline destination is not available in this workspace.
+            </p>
+            <a
+              href={workspaceDestinationHref({ workspaceId: workspace.id, tab: "pipeline" })}
+              className="text-accent-strong"
+            >
+              Open the Pipeline tab
+            </a>
+          </Notice>
+        )}
         {lead && <SectionLabel>{active ? "Active run" : "Latest result"}</SectionLabel>}
         {[
           lead && card(lead),

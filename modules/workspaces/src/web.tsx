@@ -61,17 +61,26 @@ import {
   Plus,
   X,
 } from "lucide-react";
-import { type ComponentType, type ReactNode, type SubmitEvent, useEffect, useState } from "react";
+import {
+  type ComponentType,
+  type ReactNode,
+  type SubmitEvent,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import Type from "typebox";
 import { ago, groupByProject, type ProjectGroup, reduceWorkspaceList } from "./list.js";
 import { defaultWidths, layoutPanels, type PanelSize, phonePane } from "./panel-layout.js";
 import {
   type CreateWorkspaceFormProps,
   type LandingButton,
+  readWorkspaceTarget,
   type UseWorkspaceStatus,
   type WorkspacePanel,
   type WorkspaceStatus,
   type WorkspaceTab,
+  type WorkspaceTarget,
   WorkspaceViewKey,
 } from "./web-contract.js";
 
@@ -862,6 +871,7 @@ function RightColumn({
   onResetWidth,
   onNotes,
   onCollapse,
+  target,
 }: {
   workspace: Workspace;
   project: Project | undefined;
@@ -873,6 +883,7 @@ function RightColumn({
   onResetWidth: () => void;
   onNotes: (notes: Note[]) => void;
   onCollapse: () => void;
+  target?: WorkspaceTarget | undefined;
 }) {
   const sortedTabs = [...tabs].sort((a, b) => a.order - b.order);
   // The panels mount while Details is open, and again for each workspace. Each mount is a new round with no panel
@@ -974,7 +985,7 @@ function RightColumn({
         </TabsContent>
         {sortedTabs.map((extra) => (
           <TabsContent key={extra.id} value={extra.id} className="flex flex-col">
-            <extra.component key={workspace.id} workspace={workspace} />
+            <extra.component key={workspace.id} workspace={workspace} target={target} />
           </TabsContent>
         ))}
       </Tabs>
@@ -1039,8 +1050,10 @@ function WorkspacesView({
     defaults.right,
   );
   const [tab, setTab] = useState("details");
+  const previousRouteTab = useRef<string | undefined>(undefined);
   const phone = usePhone();
   const pane = usePane();
+  const routeTarget = readWorkspaceTarget(window.location.hash);
 
   useEffect(() => {
     api
@@ -1066,6 +1079,24 @@ function WorkspacesView({
   // A planner workspace is chat only: no details column and no tabs.
   const details = workspace !== undefined && !workspace.planner;
   const paneTabs = details ? orderedTabs() : [];
+  const requestedTab = paneTabs.find((candidate) => candidate.id === routeTarget.tab)?.id;
+  // Removing a linked destination must not reopen the latest run as a normal tab choice.
+  useEffect(() => {
+    if (phone) {
+      previousRouteTab.current = undefined;
+      return;
+    }
+    if (routeTarget.tab !== undefined) {
+      if (details) setTab(requestedTab ?? "details");
+      previousRouteTab.current = routeTarget.tab;
+      return;
+    }
+    if (previousRouteTab.current !== undefined) setTab("details");
+    previousRouteTab.current = undefined;
+  }, [phone, details, routeTarget.tab, requestedTab]);
+  useEffect(() => {
+    if (!phone && details && routeTarget.tab !== undefined) setRightOpen(true);
+  }, [phone, details, routeTarget.tab, setRightOpen]);
   const shown = phone
     ? phonePane({
         pane,
@@ -1073,6 +1104,12 @@ function WorkspacesView({
         hasWorkspace: workspace !== undefined,
       })
     : "main";
+  const target =
+    requestedTab &&
+    ((phone && typeof shown === "object" && shown.tab === requestedTab) ||
+      (!phone && tab === requestedTab))
+      ? routeTarget.target
+      : undefined;
   const wide = tabs.find((candidate) => candidate.id === tab)?.wide === true;
   const layout = layoutPanels({
     window: windowWidth,
@@ -1133,6 +1170,11 @@ function WorkspacesView({
     middle = <Landing projectId={projectId} />;
     landingOpen = true;
   }
+
+  const selectTab = (next: string) => {
+    setTab(next);
+    if (routeTarget.tab !== undefined || routeTarget.target !== undefined) switchPane(next);
+  };
 
   const listColumn = (
     <WorkspaceListColumn
@@ -1239,6 +1281,7 @@ function WorkspacesView({
           tab={shown.tab}
           onTab={switchPane}
           size={layout.right}
+          target={target}
           phone
           onResize={setRightWidth}
           onResetWidth={() => setRightWidth(defaults.right)}
@@ -1254,8 +1297,9 @@ function WorkspacesView({
             workspace={workspace}
             project={project}
             tab={tab}
-            onTab={setTab}
+            onTab={selectTab}
             size={layout.right}
+            target={target}
             phone={false}
             onResize={setRightWidth}
             onResetWidth={() => setRightWidth(defaults.right)}

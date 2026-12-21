@@ -1,5 +1,6 @@
+import { type WorkspaceTarget, workspaceDestinationHref } from "@pi-spore/mod-workspaces/web";
 import { type PipelineRun, type PipelineTurn, stageGroups, stripAnsi } from "@pi-spore/shared";
-import { Chip, CollapsibleSection, Spinner } from "@pi-spore/ui";
+import { Chip, CollapsibleSection, Notice, Spinner } from "@pi-spore/ui";
 import {
   Check,
   ChevronRight,
@@ -10,7 +11,7 @@ import {
   TriangleAlert,
   X,
 } from "lucide-react";
-import { Fragment, type ReactNode, useState } from "react";
+import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
 import { GateLog, runMessage } from "./gate-log.js";
 import { EarlyStopLine, FindingItems, routeText, SEVERITIES, TestList } from "./turns.js";
 
@@ -162,6 +163,64 @@ type Entry =
   | { key: string; stageIndex: number; turn: PipelineTurn }
   | { key: string; stageIndex: number; gates: readonly string[] };
 
+type TargetResolution =
+  | { key?: string; finding?: number }
+  | { unavailable: string; containing: WorkspaceTarget };
+
+/** Resolve a route target against this execution, never against another run or turn. */
+function resolveTarget(run: PipelineRun, target: WorkspaceTarget): TargetResolution {
+  const containing = { runId: run.id };
+  if (target.invalid) {
+    return { unavailable: "The requested pipeline detail is not available.", containing };
+  }
+  if (target.turnId !== undefined) {
+    if (target.gate !== undefined || target.round !== undefined) {
+      return { unavailable: "The requested pipeline detail is not available.", containing };
+    }
+    const turn = run.turns.find(
+      (candidate) => candidate.id === target.turnId && candidate.runId === run.id,
+    );
+    if (!turn) {
+      return {
+        unavailable: "The requested pipeline turn is not available in this run.",
+        containing,
+      };
+    }
+    const turnTarget = { runId: run.id, turnId: turn.id };
+    if (target.finding !== undefined) {
+      const count = turn.report?.findings?.length ?? 0;
+      if (!Number.isSafeInteger(target.finding) || target.finding < 1 || target.finding > count) {
+        return {
+          unavailable: "The requested finding is not available in this turn.",
+          containing: turnTarget,
+        };
+      }
+      // Findings have no independent id; their containing turn is the honest destination.
+      return { key: turn.id, finding: target.finding };
+    }
+    return { key: turn.id };
+  }
+  if (target.finding !== undefined || target.round !== undefined) {
+    return { unavailable: "The requested pipeline detail is not available.", containing };
+  }
+  if (target.gate !== undefined) {
+    const stageIndex = run.stages.findIndex(
+      (stage) => stage.name === target.gate && stage.gates !== undefined,
+    );
+    const started = entriesOf(run).some(
+      (entry) => !("turn" in entry) && entry.stageIndex === stageIndex,
+    );
+    const round =
+      target.round === undefined ||
+      run.gateRuns.some((gate) => gate.stage === target.gate && gate.round === target.round);
+    if (stageIndex < 0 || !started || !round) {
+      return { unavailable: "The requested gate output is not available in this run.", containing };
+    }
+    return { key: `gates-${stageIndex}` };
+  }
+  return {};
+}
+
 /** All turns by time, with a Gates entry where each started gate stage comes in the run. */
 function entriesOf(run: PipelineRun): Entry[] {
   // A gate member starts with its group, and `run.stageIndex` is the group's first stage.
@@ -245,9 +304,18 @@ function TurnHead({ turn, running, now }: { turn: PipelineTurn; running: boolean
   );
 }
 
-function TurnBody({ turn, workspaceId }: { turn: PipelineTurn; workspaceId: string }) {
+function TurnBody({
+  turn,
+  workspaceId,
+  targetFinding,
+}: {
+  turn: PipelineTurn;
+  workspaceId: string;
+  targetFinding?: number | undefined;
+}) {
   const { report } = turn;
   const findings = report?.findings ?? [];
+  const targetedFinding = targetFinding === undefined ? undefined : findings[targetFinding - 1];
   const minor = findings.filter((finding) => finding.severity === "minor");
   return (
     <div className="mt-1.5 flex flex-col gap-1.5 text-sm max-md:[&_button]:min-h-11">
@@ -265,7 +333,10 @@ function TurnBody({ turn, workspaceId }: { turn: PipelineTurn; workspaceId: stri
         );
       })}
       {minor.length > 0 && (
-        <CollapsibleSection title={`${minor.length} minor`} defaultOpen={false}>
+        <CollapsibleSection
+          title={`${minor.length} minor`}
+          defaultOpen={targetedFinding?.severity === "minor"}
+        >
           <FindingItems findings={minor} />
         </CollapsibleSection>
       )}
@@ -348,15 +419,40 @@ export function Timeline({
   workspaceId,
   now,
   visible = true,
+  target,
 }: {
   run: PipelineRun;
   workspaceId: string;
   now: number;
   visible?: boolean;
+  target?: WorkspaceTarget | undefined;
 }) {
   // The user's choices only. A row with no choice follows the default, so new data cannot close a row.
   const [chosen, setChosen] = useState<Record<string, boolean>>({});
+  const resolution = target ? resolveTarget(run, target) : undefined;
+  const targetKey = resolution && "key" in resolution ? resolution.key : undefined;
+  const targetFinding = resolution && "finding" in resolution ? resolution.finding : undefined;
+  const targetRow = useRef<HTMLLIElement>(null);
+  useEffect(() => {
+    if (targetKey !== undefined) targetRow.current?.scrollIntoView?.({ block: "nearest" });
+  }, [targetKey]);
   if (!visible) return null;
+  if (resolution && "unavailable" in resolution) {
+    const destination = workspaceDestinationHref({
+      workspaceId,
+      tab: "pipeline",
+      chatId: run.askingAgentId,
+      ...resolution.containing,
+    });
+    return (
+      <div className="flex flex-col gap-2 p-4">
+        <Notice tone="warn">{resolution.unavailable}</Notice>
+        <a href={destination} className="text-accent-strong">
+          {resolution.containing.turnId ? "Open this turn" : "Open this run"}
+        </a>
+      </div>
+    );
+  }
   const entries = entriesOf(run);
   const isLive = (entry: Entry) =>
     "turn" in entry
@@ -373,12 +469,15 @@ export function Timeline({
       {entries.map((entry, position) => {
         const first = !seen.has(entry.stageIndex);
         seen.add(entry.stageIndex);
-        const open = chosen[entry.key] ?? entry.key === defaultKey;
+        const open =
+          chosen[entry.key] ??
+          (targetKey !== undefined ? entry.key === targetKey : entry.key === defaultKey);
         const stageName = run.stages[entry.stageIndex]?.name;
         const gatesState = "gates" in entry ? stepState(run, entry.stageIndex) : undefined;
         return (
           <li
             key={entry.key}
+            ref={entry.key === targetKey ? targetRow : undefined}
             id={first ? `step-${run.id}-${entry.stageIndex}` : undefined}
             className="border-t border-line py-2"
           >
@@ -413,7 +512,11 @@ export function Timeline({
             )}
             {open &&
               ("turn" in entry ? (
-                <TurnBody turn={entry.turn} workspaceId={workspaceId} />
+                <TurnBody
+                  turn={entry.turn}
+                  workspaceId={workspaceId}
+                  targetFinding={entry.key === targetKey ? targetFinding : undefined}
+                />
               ) : (
                 gatesState && <GatesBody run={run} state={gatesState} />
               ))}

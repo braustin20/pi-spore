@@ -1055,6 +1055,14 @@ fail_first = "artifact"
   open findings. The current stage of a paused run shows a pause icon, not a spinner. A chat panel shows, at the end of a
   stage chat while its turn is open on a running run that is not paused: "The pipeline goes on after this
   turn. To stop it, use Pause on the Pipeline tab."
+- Destination links: `workspaceDestinationHref` in the workspaces web contract builds a link to an existing
+  tab on the current workspace or chat route. For example,
+  `#/workspaces/<workspace>/chats/<chat>?pane=pipeline&run=<execution>&turn=<turn>` opens that execution and
+  turn, including an earlier run in another workspace. Add `finding=<one-based position>` to select the finding's
+  containing turn (findings have no independent id), or `gate=<stage name>` with optional `round=<one-based
+  round>` to select its Gates row and available output. `chatId` is optional; without it the workspace's normal
+  middle chat remains the destination. Unknown tabs, runs, turns, findings, and gates do not fall back to the
+  latest result. The containing run or Pipeline tab is offered as a link when the requested detail is unavailable.
 - CLI: `pi-spore pipeline list <workspace>`, `pipeline start <workspace> <pipeline> (--brief <text> | --brief-file
   <path>) [--name <text>]`, `pipeline runs <workspace>`, `pipeline show <run>` (both print the name when set),
   `pipeline cancel <run>`, `pipeline retry <run>`.
@@ -3112,7 +3120,9 @@ fill it through the workspaces web interface `WorkspaceViewKey`:
 - `addTab` adds a tab after Details (Terminals). A `wide` tab widens the column while it is open. Its component
   mounts only while the tab is open.
 - `setMain` sets the middle pane. The agents module sets the chat. The route `#/workspaces/<id>/chats/<chat>`
-  passes `chatId`; without it the pane shows the active orchestrator chat.
+  passes `chatId`; without it the pane shows the active orchestrator chat. A linked tab can also use
+  `?pane=<tab id>` on the workspace or chat route; desktop opens that tab without changing the middle chat, and
+  ordinary workspace and chat links omit the query so an old destination is cleared.
 - `setLanding` sets the landing page: what `#/workspaces` and `#/workspaces/in/<project>` show with no workspace
   open (ADR 0176). It also takes the label and icon of the list header's link to that page, before the New workspace
   button. The link keeps the list's project and is lit while the landing page shows. Without a landing those routes
@@ -3142,7 +3152,8 @@ its own default (640 px, or half the window). A terminal fits once when a drag e
 On a phone the view shows one pane (`phonePane` in `modules/workspaces/src/panel-layout.ts`). The chat fills the
 screen under a bar with a menu button, the workspace name and a scrollable row of right tabs.
 `?pane=list` opens the list as a drawer;
-`?pane=<tab id>` opens that tab as a full-screen sheet with a Back button. No resize handles; the stored widths and
+`?pane=<tab id>` opens that tab as a full-screen sheet with a Back button. A destination link can keep a chat in
+the route, so Back returns to that chat. No resize handles; the stored widths and
 open flags are not touched. The archive button shows on touch screens. Diffs are always unified on a phone.
 
 ## 14. Data layout

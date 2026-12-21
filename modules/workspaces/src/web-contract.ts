@@ -39,7 +39,83 @@ export interface WorkspaceTab {
   order: number;
   /** The column widens while this tab is open, for content such as a terminal. */
   wide?: boolean;
-  component: ComponentType<{ workspace: Workspace }>;
+  component: ComponentType<{ workspace: Workspace; target?: WorkspaceTarget | undefined }>;
+}
+
+/** A record within a workspace destination. Pipeline ids here are execution ids, not definition ids. */
+export interface WorkspaceTarget {
+  runId?: string;
+  turnId?: string;
+  /** The one-based position of a finding in the turn's report. */
+  finding?: number;
+  /** A gate stage name and, when known, its one-based round. */
+  gate?: string;
+  round?: number;
+  /** Set only while reading an untrusted route with a malformed numeric target. */
+  invalid?: boolean;
+}
+
+export interface WorkspaceDestination extends WorkspaceTarget {
+  workspaceId: string;
+  tab: string;
+  /** Keep this chat in the middle pane, and as the phone sheet's fallback destination. */
+  chatId?: string;
+}
+
+/** Build a link to an existing workspace tab without adding a route or a new surface. */
+export function workspaceDestinationHref(destination: WorkspaceDestination): string {
+  const workspace = encodeURIComponent(destination.workspaceId);
+  const path = destination.chatId
+    ? `/workspaces/${workspace}/chats/${encodeURIComponent(destination.chatId)}`
+    : `/workspaces/${workspace}`;
+  const query = new URLSearchParams({ pane: destination.tab });
+  if (destination.runId !== undefined) query.set("run", destination.runId);
+  if (destination.turnId !== undefined) query.set("turn", destination.turnId);
+  if (destination.finding !== undefined) query.set("finding", String(destination.finding));
+  if (destination.gate !== undefined) query.set("gate", destination.gate);
+  if (destination.round !== undefined) query.set("round", String(destination.round));
+  return `#${path}?${query.toString()}`;
+}
+
+/** Read the destination query without trusting its values. Unknown query keys are left alone. */
+export function readWorkspaceTarget(hash: string): {
+  tab?: string | undefined;
+  target?: WorkspaceTarget | undefined;
+} {
+  const at = hash.indexOf("?");
+  if (at < 0) return {};
+  const query = new URLSearchParams(hash.slice(at + 1));
+  const tab = query.get("pane") || undefined;
+  const target: WorkspaceTarget = {};
+  let invalid = false;
+  if (query.has("run")) target.runId = query.get("run") ?? "";
+  if (query.has("turn")) target.turnId = query.get("turn") ?? "";
+  if (query.has("gate")) target.gate = query.get("gate") ?? "";
+  const positiveInteger = (key: string): number | undefined => {
+    if (!query.has(key)) return undefined;
+    const raw = query.get(key) ?? "";
+    if (!/^[1-9][0-9]*$/.test(raw)) {
+      invalid = true;
+      return undefined;
+    }
+    const value = Number(raw);
+    if (!Number.isSafeInteger(value)) {
+      invalid = true;
+      return undefined;
+    }
+    return value;
+  };
+  if (query.has("finding")) {
+    const finding = positiveInteger("finding");
+    if (finding !== undefined) target.finding = finding;
+  }
+  if (query.has("round")) {
+    const round = positiveInteger("round");
+    if (round !== undefined) target.round = round;
+  }
+  if (invalid) target.invalid = true;
+  if (Object.keys(target).length === 0) return { tab };
+  return { tab, target };
 }
 
 /** One open chat of a workspace, as a link under its list row. */
