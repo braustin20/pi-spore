@@ -26,6 +26,7 @@ import {
 } from "@pi-spore/shared";
 import Type, { type Static } from "typebox";
 import { Check, Clean } from "typebox/value";
+import { cardEnvelope } from "./card-handoff.js";
 import {
   type InspectResult,
   parseChildRuns,
@@ -566,7 +567,10 @@ export class AgentManager {
       }
     }
     this.setWaiting(live, null);
-    if (live.record.title === null) this.setTitle(live, chatTitle(message));
+    if (live.record.title === null) {
+      const card = context && cardEnvelope(message);
+      this.setTitle(live, chatTitle(card?.title ?? message));
+    }
     // Pi 1.5.0 removes a queued steer on delivery by its text, and only when that text is not empty
     // (`@earendil-works/pi-coding-agent/dist/core/agent-session.js` ~746), so a picture-only steer stays queued
     // forever. A placeholder text works around it; drop this once Pi removes empty queue entries too. Only a queued

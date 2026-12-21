@@ -478,6 +478,7 @@ describe("starting work from a card", () => {
     });
     const card = await addCard({ title: "Polish", labels: ["crafting"], body: "x".repeat(5000) });
     const first = await startCard(card.id, { projectId, isolation: "in-place" });
+    expect(agents.manager().view(first.chatId).title).toBe(card.title);
     const message = userMessages(first.chatId)[0] ?? "";
     expect(message).not.toMatch(/Other project layout|Outdated layout|clipped tail/);
     expect(JSON.parse(message.split("\n").at(-1) ?? "")).toMatchObject({
@@ -858,6 +859,30 @@ describe("starting work from a card", () => {
     ).toBe("card_has_workspace");
   });
 
+  it("reopens the original card prompt and title after a board edit even when lookup failed", async () => {
+    await stop();
+    const home = join(scratch, "home");
+    await start({ home, firstId: 0 });
+    const card = await addCard({
+      projectId: (await addProject("garden")).id,
+      title: "Warn before watering",
+      body: "## Goal\nShow the forecast.",
+    });
+    vi.spyOn(memory, "search").mockRejectedValueOnce(new Error("offline"));
+    const { chatId } = await startCard(card.id, { isolation: "in-place" });
+    const prompt = `${cardBrief(card, "The user started it here.")}\n\nPrivate project context unavailable.`;
+    expect(userMessages(chatId)).toEqual([prompt]);
+    await cardCall("PATCH", card.id, { title: "New title", body: "New goal" });
+    await stop();
+    await start({ home, firstId: 1000 });
+    const [snapshot] = (await server.events.snapshot(`agent:${chatId}`)) as AgentEvent[];
+    expect(snapshot).toMatchObject({ agent: { title: card.title } });
+    expect(snapshot?.type === "snapshot" && snapshot.chat.messages[0]).toMatchObject({
+      role: "user",
+      content: prompt,
+    });
+  });
+
   it("asks before it starts a blocked card", async () => {
     const game = await addProject("game");
     const blocker = await addCard({ title: "Design first" });
@@ -1138,11 +1163,21 @@ describe("starting work in an existing workspace", () => {
       await json(await server.request("POST", "/api/agents", { workspaceId: workspace.id }), 201),
       "agent",
     );
-    await json(
-      await server.request("POST", `/api/agents/${agent.id}/prompt`, { message: "slow:300" }),
-    );
-    await until(() => agents.manager().view(agent.id).status === "busy");
     const card = await addCard({ title: "Next thing", projectId: game.id });
+    const pasted = cardBrief(card, "The user started it here.");
+    const prompt = (message: string) =>
+      server.request("POST", `/api/agents/${agent.id}/prompt`, { message });
+    await json(await prompt(pasted));
+    await until(
+      () =>
+        userMessages(agent.id).length === 1 && agents.manager().view(agent.id).status === "idle",
+    );
+    expect(agents.manager().view(agent.id).title).toMatch(/^Work on this card/);
+    const hold = join(workspace.path, ".fake-pi-hold-settle");
+    writeFileSync(hold, "");
+    await json(await prompt("turns:1"));
+    await until(() => agents.manager().view(agent.id).status === "busy");
+    await json(await server.request("POST", `/api/agents/${agent.id}/title`, { title: "My chat" }));
     const result = parse(
       StartCardResponse,
       await json(
@@ -1158,7 +1193,9 @@ describe("starting work in an existing workspace", () => {
     await until(() =>
       queued(agent.id).some((update) => update.followUp?.some((text) => text.startsWith(brief))),
     );
+    rmSync(hold);
     expect(queued(agent.id).every((update) => (update.steering ?? []).length === 0)).toBe(true);
+    expect(agents.manager().view(agent.id).title).toBe("My chat");
   });
 
   it("creates the worker chat when the workspace has none", async () => {
