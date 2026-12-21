@@ -65,6 +65,7 @@ import {
   type ReactNode,
   type SubmitEvent,
   useEffect,
+  useRef,
   useState,
   useSyncExternalStore,
 } from "react";
@@ -896,6 +897,12 @@ function RightColumn({
   chatId?: string | undefined;
 }) {
   const sortedTabs = [...tabs].sort((a, b) => a.order - b.order);
+  const currentTab = useRef<HTMLButtonElement>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reveal the trigger only on open or tab change.
+  useEffect(() => {
+    currentTab.current?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }, [tab]);
+
   // The panels mount while Details is open, and again for each workspace. Each mount is a new round with no panel
   // loaded, so a late call from an earlier round finds a different number and changes nothing.
   const mounted = tab === "details" ? workspace.id : undefined;
@@ -950,12 +957,16 @@ function RightColumn({
               phone && "[scrollbar-width:none]",
             )}
           >
-            <TabsTrigger value="details">
+            <TabsTrigger value="details" ref={tab === "details" ? currentTab : undefined}>
               Details
               {loading && <Spinner className="ml-1.5" />}
             </TabsTrigger>
             {sortedTabs.map((extra) => (
-              <TabsTrigger key={extra.id} value={extra.id}>
+              <TabsTrigger
+                key={extra.id}
+                value={extra.id}
+                ref={tab === extra.id ? currentTab : undefined}
+              >
                 {extra.title}
               </TabsTrigger>
             ))}

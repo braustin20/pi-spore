@@ -42,6 +42,7 @@ view.addTab({
     return <p data-pipeline-target={value}>{value}</p>;
   },
 });
+view.addTab({ id: "run", title: "Run", order: 2, component: () => null });
 view.setMain(({ workspace, chatId }) => <p data-chat={chatId ?? "active"}>{workspace.id}</p>);
 
 function listPage(path = "/workspaces") {
@@ -83,11 +84,29 @@ let root: Root | undefined;
 afterEach(() => {
   act(() => root?.unmount());
   container?.remove();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   window.location.hash = "";
 });
 
 describe("the phone pane row", () => {
+  it("reveals the selected Run tab when opening a direct workspace link", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query === PHONE_QUERY,
+      addEventListener() {},
+      removeEventListener() {},
+    }));
+    const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
+    window.location.hash = workspaceDestinationHref({ workspaceId: "a", tab: "run" });
+    const Page = listPage("/workspaces/:workspaceId");
+    const element = await mountPage(Page, { workspaceId: "a" }, [workspace]);
+
+    const selected = element.querySelector('[role="tab"][aria-selected="true"]');
+    expect(selected?.textContent).toBe("Run");
+    expect(scroll).toHaveBeenCalledWith({ block: "nearest", inline: "nearest" });
+    expect(scroll.mock.contexts).toEqual([selected]);
+  });
+
   it("opens a linked tab on a phone and Back returns to its chat", async () => {
     vi.stubGlobal("matchMedia", (query: string) => ({
       matches: query === PHONE_QUERY,
