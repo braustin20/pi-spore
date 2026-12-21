@@ -15,7 +15,7 @@ const source =
 function taskQuery(text: string) {
   const task =
     text.split(
-      /(?:^|\n\n)(?:Memory request: |Review comments on your changes\. Address each one\.)/,
+      /(?:^|\n\n)(?:Memory request: |No memory request issued: |Review comments on your changes\. Address each one\.)/,
       1,
     )[0] ?? "";
   return {
