@@ -603,7 +603,7 @@ describe("spore-bridge", () => {
       "workspace",
       {},
       "start the described implementation and every run it names",
-      "The plan's Yes covers implementation, runs, fixes, cuts",
+      "Get the plan's Yes before the first run",
     ],
     [
       "planner",

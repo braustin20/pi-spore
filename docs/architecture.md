@@ -304,11 +304,12 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     omitting empty groups and ending with a bold role-specific Yes action. Attachments are optional reading through
     the existing Read controls. The workspace writes the full plan before asking, attaches it with relevant briefs and
     approved visuals, and names slices, pipelines, routing, and checks. The plan's Yes covers implementation, runs,
-    fixes, cuts, and reported new work within its named scope; reconfirm only material scope, design, or pipeline
+    fixes, cuts, and tests within its named scope; reconfirm material scope, design, or pipeline
     changes. Planner Yes writes proposed cards only; coordinator Yes names only the actual next action and grants no
     lane authority. No starts nothing; gather feedback, revise, and reconfirm. Unresolved design needs required
     comparisons first; picking a design never starts work. Record dated decisions and assumptions in the outputs.
-    Ordinary card text is not a grant.
+    Ordinary card text is not a grant. A future explicit supervision grant would cover only its named work, without
+    another prompt for covered runs.
     Every role's rules include one shared privacy block (`PRIVACY_RULES`, ADR 0031) after the role and lane rules,
     and before the docs. Private repositories are potentially public. The block is in the shared prompts for every
     project. It requires minimized capture and retrieval; "the user", relative paths, placeholders, and synthetic fixtures
