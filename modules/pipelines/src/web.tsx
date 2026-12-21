@@ -231,12 +231,14 @@ function RunCard({
   now,
   defaultOpen,
   target,
+  chatId,
 }: {
   run: PipelineRun;
   workspaceId: string;
   now: number;
   defaultOpen: boolean;
   target?: WorkspaceTarget | undefined;
+  chatId?: string | undefined;
 }) {
   const api = useApi();
   const [error, setError] = useState<string | undefined>();
@@ -350,7 +352,14 @@ function RunCard({
         </Notice>
       )}
       {error && <Notice tone="fail">{error}</Notice>}
-      <Timeline run={run} workspaceId={workspaceId} now={now} visible={open} target={target} />
+      <Timeline
+        run={run}
+        workspaceId={workspaceId}
+        now={now}
+        visible={open}
+        target={target}
+        chatId={chatId}
+      />
     </section>
   );
 }
@@ -358,9 +367,11 @@ function RunCard({
 function PipelineTab({
   workspace,
   target,
+  chatId,
 }: {
   workspace: Workspace;
   target?: WorkspaceTarget | undefined;
+  chatId?: string | undefined;
 }) {
   const runs = useRuns(workspace.id);
   const [now, setNow] = useState(() => Date.now());
@@ -394,6 +405,7 @@ function PipelineTab({
         now={now}
         defaultOpen={target ? targeted : run === lead}
         target={targeted ? target : undefined}
+        chatId={chatId}
       />
     );
   };
@@ -407,7 +419,11 @@ function PipelineTab({
               The requested pipeline destination is not available in this workspace.
             </p>
             <a
-              href={workspaceDestinationHref({ workspaceId: workspace.id, tab: "pipeline" })}
+              href={workspaceDestinationHref({
+                workspaceId: workspace.id,
+                tab: "pipeline",
+                chatId,
+              })}
               className="text-accent-strong"
             >
               Open the Pipeline tab

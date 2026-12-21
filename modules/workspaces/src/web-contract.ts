@@ -39,7 +39,11 @@ export interface WorkspaceTab {
   order: number;
   /** The column widens while this tab is open, for content such as a terminal. */
   wide?: boolean;
-  component: ComponentType<{ workspace: Workspace; target?: WorkspaceTarget | undefined }>;
+  component: ComponentType<{
+    workspace: Workspace;
+    target?: WorkspaceTarget | undefined;
+    chatId?: string | undefined;
+  }>;
 }
 
 /** A record within a workspace destination. Pipeline ids here are execution ids, not definition ids. */
@@ -59,7 +63,7 @@ export interface WorkspaceDestination extends WorkspaceTarget {
   workspaceId: string;
   tab: string;
   /** Keep this chat in the middle pane, and as the phone sheet's fallback destination. */
-  chatId?: string;
+  chatId?: string | undefined;
 }
 
 /** Build a link to an existing workspace tab without adding a route or a new surface. */

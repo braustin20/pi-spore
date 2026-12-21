@@ -50,6 +50,34 @@ function listPage(path = "/workspaces") {
   return page.component;
 }
 
+async function mountPage(
+  Page: ReturnType<typeof listPage>,
+  params: Readonly<Record<string, string>>,
+  workspaces: Workspace[],
+) {
+  const api = {
+    get: async () => ({ projects: [] }),
+    send: async () => ({}),
+    subscribe: (_topic: string, onEvent: (event: unknown) => void) => {
+      onEvent({ type: "snapshot", workspaces });
+      return () => {};
+    },
+  } as unknown as ApiClient;
+  const element = document.body.appendChild(document.createElement("div"));
+  container = element;
+  root = createRoot(element);
+  await act(async () => {
+    root?.render(
+      <ApiContext value={api}>
+        <TooltipProvider>
+          <Page params={params} />
+        </TooltipProvider>
+      </ApiContext>,
+    );
+  });
+  return element;
+}
+
 let container: HTMLElement | undefined;
 let root: Root | undefined;
 afterEach(() => {
@@ -75,31 +103,53 @@ describe("the phone pane row", () => {
       turnId: "turn-b",
     });
     const Page = listPage("/workspaces/:workspaceId/chats/:chatId");
-    const api = {
-      get: async () => ({ projects: [] }),
-      send: async () => ({}),
-      subscribe: (_topic: string, onEvent: (event: unknown) => void) => {
-        onEvent({ type: "snapshot", workspaces: [workspace, other] });
-        return () => {};
-      },
-    } as unknown as ApiClient;
-    container = document.body.appendChild(document.createElement("div"));
-    root = createRoot(container);
-    await act(async () => {
-      root?.render(
-        <ApiContext value={api}>
-          <TooltipProvider>
-            <Page params={{ workspaceId: "b", chatId: "chat-b" }} />
-          </TooltipProvider>
-        </ApiContext>,
-      );
-    });
+    const element = await mountPage(Page, { workspaceId: "b", chatId: "chat-b" }, [
+      workspace,
+      other,
+    ]);
 
-    expect(container.querySelector("[data-pipeline-target]")?.textContent).toBe("b:run-b:turn-b");
-    const back = container.querySelector('button[aria-label="Back"]') as HTMLButtonElement;
+    expect(element.querySelector("[data-pipeline-target]")?.textContent).toBe("b:run-b:turn-b");
+    const back = element.querySelector('button[aria-label="Back"]') as HTMLButtonElement;
     await act(async () => back.click());
     expect(window.location.hash).toBe("#/workspaces/b/chats/chat-b");
-    expect(container.querySelector("[data-chat]")?.getAttribute("data-chat")).toBe("chat-b");
+    expect(element.querySelector("[data-chat]")?.getAttribute("data-chat")).toBe("chat-b");
+  });
+
+  it("updates a same-pane destination when only the run changes", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query === PHONE_QUERY,
+      addEventListener() {},
+      removeEventListener() {},
+    }));
+    const other = { ...workspace, id: "b", name: "Work b", path: "/tmp/b" };
+    const Page = listPage("/workspaces/:workspaceId/chats/:chatId");
+    window.location.hash = workspaceDestinationHref({
+      workspaceId: "b",
+      chatId: "chat-b",
+      tab: "pipeline",
+      runId: "run-b",
+      turnId: "turn-b",
+    });
+    const element = await mountPage(Page, { workspaceId: "b", chatId: "chat-b" }, [
+      workspace,
+      other,
+    ]);
+    expect(element.querySelector("[data-pipeline-target]")?.textContent).toBe("b:run-b:turn-b");
+
+    const changed = new Promise<void>((resolve) => {
+      window.addEventListener("hashchange", () => resolve(), { once: true });
+    });
+    await act(async () => {
+      window.location.hash = workspaceDestinationHref({
+        workspaceId: "b",
+        chatId: "chat-b",
+        tab: "pipeline",
+        runId: "run-c",
+        turnId: "turn-b",
+      });
+      await changed;
+    });
+    expect(element.querySelector("[data-pipeline-target]")?.textContent).toBe("b:run-c:turn-b");
   });
 
   it("puts the workspace name in the pane row that hides while typing", async () => {
@@ -109,26 +159,8 @@ describe("the phone pane row", () => {
       removeEventListener() {},
     }));
     const Page = listPage();
-    const api = {
-      get: async () => ({ projects: [] }),
-      send: async () => ({}),
-      subscribe: (_topic: string, onEvent: (event: unknown) => void) => {
-        onEvent({ type: "snapshot", workspaces: [workspace] });
-        return () => {};
-      },
-    } as unknown as ApiClient;
-    container = document.body.appendChild(document.createElement("div"));
-    root = createRoot(container);
-    await act(async () => {
-      root?.render(
-        <ApiContext value={api}>
-          <TooltipProvider>
-            <Page params={{ workspaceId: "a" }} />
-          </TooltipProvider>
-        </ApiContext>,
-      );
-    });
-    const button = container.querySelector('button[aria-label="Workspaces"]');
+    const element = await mountPage(Page, { workspaceId: "a" }, [workspace]);
+    const button = element.querySelector('button[aria-label="Workspaces"]');
     expect(button?.parentElement?.hasAttribute("data-hide-while-typing")).toBe(true);
     expect(button?.parentElement?.querySelector("h1")?.textContent).toBe(workspace.name);
   });

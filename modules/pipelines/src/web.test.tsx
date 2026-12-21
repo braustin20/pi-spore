@@ -95,7 +95,11 @@ afterEach(() => {
 /** The tab and the chat panel the module adds in `setup`. */
 function setUp() {
   let tab:
-    | ComponentType<{ workspace: Workspace; target?: WorkspaceTarget | undefined }>
+    | ComponentType<{
+        workspace: Workspace;
+        target?: WorkspaceTarget | undefined;
+        chatId?: string | undefined;
+      }>
     | undefined;
   let chatPanel: ComponentType<{ chatId: string }> | undefined;
   const view = {
@@ -115,6 +119,7 @@ async function mount(
   startable: unknown[] = [],
   target?: WorkspaceTarget,
   selectedWorkspace = workspace,
+  selectedChatId = "chat",
 ) {
   const { Tab } = setUp();
   let listener: ((raw: unknown) => void) | undefined;
@@ -137,7 +142,11 @@ async function mount(
     act(async () =>
       reactRoot?.render(
         <ApiContext value={api}>
-          <Tab workspace={selectedWorkspace} {...(nextTarget ? { target: nextTarget } : {})} />
+          <Tab
+            workspace={selectedWorkspace}
+            chatId={selectedChatId}
+            {...(nextTarget ? { target: nextTarget } : {})}
+          />
         </ApiContext>,
       ),
     );

@@ -66,8 +66,8 @@ import {
   type ReactNode,
   type SubmitEvent,
   useEffect,
-  useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import Type from "typebox";
 import { ago, groupByProject, type ProjectGroup, reduceWorkspaceList } from "./list.js";
@@ -120,6 +120,15 @@ const ISOLATION_CHIP: Record<Isolation, string> = {
 };
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+function subscribeHash(onChange: () => void): () => void {
+  window.addEventListener("hashchange", onChange);
+  return () => window.removeEventListener("hashchange", onChange);
+}
+
+function useLocationHash(): string {
+  return useSyncExternalStore(subscribeHash, () => window.location.hash);
+}
 
 /** The notes to show after a create: warnings, copied files, and step results. */
 const createdNotes = (result: CreateWorkspaceResponse): Note[] => [
@@ -872,6 +881,7 @@ function RightColumn({
   onNotes,
   onCollapse,
   target,
+  chatId,
 }: {
   workspace: Workspace;
   project: Project | undefined;
@@ -884,6 +894,7 @@ function RightColumn({
   onNotes: (notes: Note[]) => void;
   onCollapse: () => void;
   target?: WorkspaceTarget | undefined;
+  chatId?: string | undefined;
 }) {
   const sortedTabs = [...tabs].sort((a, b) => a.order - b.order);
   // The panels mount while Details is open, and again for each workspace. Each mount is a new round with no panel
@@ -985,7 +996,12 @@ function RightColumn({
         </TabsContent>
         {sortedTabs.map((extra) => (
           <TabsContent key={extra.id} value={extra.id} className="flex flex-col">
-            <extra.component key={workspace.id} workspace={workspace} target={target} />
+            <extra.component
+              key={workspace.id}
+              workspace={workspace}
+              target={target}
+              chatId={chatId}
+            />
           </TabsContent>
         ))}
       </Tabs>
@@ -1050,10 +1066,10 @@ function WorkspacesView({
     defaults.right,
   );
   const [tab, setTab] = useState("details");
-  const previousRouteTab = useRef<string | undefined>(undefined);
   const phone = usePhone();
   const pane = usePane();
-  const routeTarget = readWorkspaceTarget(window.location.hash);
+  const hash = useLocationHash();
+  const routeTarget = readWorkspaceTarget(hash);
 
   useEffect(() => {
     api
@@ -1080,19 +1096,10 @@ function WorkspacesView({
   const details = workspace !== undefined && !workspace.planner;
   const paneTabs = details ? orderedTabs() : [];
   const requestedTab = paneTabs.find((candidate) => candidate.id === routeTarget.tab)?.id;
-  // Removing a linked destination must not reopen the latest run as a normal tab choice.
   useEffect(() => {
-    if (phone) {
-      previousRouteTab.current = undefined;
-      return;
+    if (!phone && details && routeTarget.tab !== undefined) {
+      setTab(requestedTab ?? "details");
     }
-    if (routeTarget.tab !== undefined) {
-      if (details) setTab(requestedTab ?? "details");
-      previousRouteTab.current = routeTarget.tab;
-      return;
-    }
-    if (previousRouteTab.current !== undefined) setTab("details");
-    previousRouteTab.current = undefined;
   }, [phone, details, routeTarget.tab, requestedTab]);
   useEffect(() => {
     if (!phone && details && routeTarget.tab !== undefined) setRightOpen(true);
@@ -1282,6 +1289,7 @@ function WorkspacesView({
           onTab={switchPane}
           size={layout.right}
           target={target}
+          chatId={params.chatId}
           phone
           onResize={setRightWidth}
           onResetWidth={() => setRightWidth(defaults.right)}
@@ -1300,6 +1308,7 @@ function WorkspacesView({
             onTab={selectTab}
             size={layout.right}
             target={target}
+            chatId={params.chatId}
             phone={false}
             onResize={setRightWidth}
             onResetWidth={() => setRightWidth(defaults.right)}

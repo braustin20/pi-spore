@@ -177,9 +177,7 @@ function resolveTarget(run: PipelineRun, target: WorkspaceTarget): TargetResolut
     if (target.gate !== undefined || target.round !== undefined) {
       return { unavailable: "The requested pipeline detail is not available.", containing };
     }
-    const turn = run.turns.find(
-      (candidate) => candidate.id === target.turnId && candidate.runId === run.id,
-    );
+    const turn = run.turns.find((candidate) => candidate.id === target.turnId);
     if (!turn) {
       return {
         unavailable: "The requested pipeline turn is not available in this run.",
@@ -189,7 +187,7 @@ function resolveTarget(run: PipelineRun, target: WorkspaceTarget): TargetResolut
     const turnTarget = { runId: run.id, turnId: turn.id };
     if (target.finding !== undefined) {
       const count = turn.report?.findings?.length ?? 0;
-      if (!Number.isSafeInteger(target.finding) || target.finding < 1 || target.finding > count) {
+      if (target.finding > count) {
         return {
           unavailable: "The requested finding is not available in this turn.",
           containing: turnTarget,
@@ -420,12 +418,14 @@ export function Timeline({
   now,
   visible = true,
   target,
+  chatId,
 }: {
   run: PipelineRun;
   workspaceId: string;
   now: number;
   visible?: boolean;
   target?: WorkspaceTarget | undefined;
+  chatId?: string | undefined;
 }) {
   // The user's choices only. A row with no choice follows the default, so new data cannot close a row.
   const [chosen, setChosen] = useState<Record<string, boolean>>({});
@@ -441,7 +441,7 @@ export function Timeline({
     const destination = workspaceDestinationHref({
       workspaceId,
       tab: "pipeline",
-      chatId: run.askingAgentId,
+      chatId,
       ...resolution.containing,
     });
     return (
