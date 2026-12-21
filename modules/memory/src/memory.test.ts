@@ -107,6 +107,7 @@ it("preserves scope and provenance across restart and correction, signaling only
     conditions: edit.conditions,
     body: edit.body,
     createdAt: note.createdAt,
+    correctedAt: expect.any(Number),
   });
   expect(readFileSync(file(id), "utf8")).not.toContain(fields.body);
   expect((await server.request("DELETE", url, { version: receipt.version })).status).toBe(200);

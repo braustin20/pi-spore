@@ -24,10 +24,12 @@ permission to publish. The workbench does not scan or rewrite private details.
   a line `---`, one line of JSON, another line `---`, then the Markdown body. `MemoryMetadata` defines the JSON:
   `format: 1`, generated `id`, `owner` (`{ scope: "project", projectId }` or `{ scope: "global" }`), `title`,
   `source` (`kind`, `reference`, optional `evidence`), `conditions`, `status`, `revision` starting at 1,
-  `createdAt` and `updatedAt` in Unix milliseconds. ID and owner must match the filename and directory.
+  `createdAt`, `updatedAt` and optional `correctedAt` in Unix milliseconds. ID and owner must match the filename
+  and directory.
 - Only the authenticated workbench has an API. No bridge tool or prompt injection. Files may record `reported`,
   `verified` or `user-confirmed`. File labels are not proof. Human creation and correction set `user-confirmed`,
-  never `verified`. A correction keeps the original source and its evidence, not as evidence for the new claim.
+  never `verified`. `correctedAt` marks the last human correction. When present, `source.evidence` belongs to
+  the original claim, not the correction.
 - Memory is independent of chat and workspace retention ([0121](0121-retention.md)). Removing a project does not
   purge notes. Forget removes the active file, not delivered messages or external backups. No body history.
 - The planned Project Agent editor sits beside Chat. Chat remains the default and keeps Current work

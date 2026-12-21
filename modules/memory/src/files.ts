@@ -8,7 +8,7 @@ import {
   MemoryId,
   type MemoryList,
   MemoryMetadata,
-  MemoryNote,
+  type MemoryNote,
   type MemoryOwner,
   type MemoryReceipt,
   parse,
@@ -121,11 +121,10 @@ export async function saveNote(
   mode: "create" | "correct",
 ): Promise<MemoryReceipt> {
   const { id, owner, revision } = metadata;
+  if (!body.isWellFormed()) throw new ApiError(400, "invalid_request", "Invalid Unicode in body");
   const bytes = Buffer.from(`---\n${JSON.stringify(metadata)}\n---\n${body}`);
   if (bytes.length > MEMORY_MAX_BYTES) throw tooLarge();
   const version = versionOf(bytes);
-  parse(MemoryNote, { ...metadata, body, version }, "memory note");
-  if (!body.isWellFormed()) throw new ApiError(400, "invalid_request", "Invalid Unicode in body");
   try {
     const folder = await directory(home, owner, mode === "create");
     const path = join(folder, `${id}.md`);

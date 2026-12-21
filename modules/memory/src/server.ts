@@ -90,6 +90,10 @@ export const memoryModule: ServerModule = {
       correct: (target, { version, title, body, conditions }) =>
         mutate("correct", async () => {
           const { body: _body, version: _version, ...metadata } = await current(target, version);
+          if (metadata.revision === Number.MAX_SAFE_INTEGER) {
+            throw new ApiError(409, "revision_limit", "Cannot increment this note's revision");
+          }
+          const now = host.now();
           return saveNote(
             home,
             {
@@ -98,7 +102,8 @@ export const memoryModule: ServerModule = {
               conditions,
               status: "user-confirmed",
               revision: metadata.revision + 1,
-              updatedAt: host.now(),
+              updatedAt: now,
+              correctedAt: now,
             },
             body,
             "correct",

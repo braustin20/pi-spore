@@ -45,6 +45,7 @@ export const MemoryMetadata = Type.Object(
     format: Type.Literal(1),
     ...summary,
     createdAt: date,
+    correctedAt: Type.Optional(date),
     source: Type.Object({ kind: text, reference: text, evidence: Type.Optional(text) }, strict),
     conditions: fields.conditions,
   },

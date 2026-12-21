@@ -3285,6 +3285,7 @@ The server caps requests before idempotency hashing and caps each file at 64 KiB
 `MemoryReceipt` (`id`, `owner`, `revision`, `version`), so replay records do not keep bodies. A stale version is
 409 `memory_changed`, including after a manual edit without a revision bump. The service refuses symlinks in
 memory paths and never overwrites an invalid file. Removing a project leaves the files under the old project ID.
+Registering the same folder again gives it a new ID, so its old notes remain on disk but not in the API.
 `MemoryKey` exposes these operations and a local `onChange` hook with action, ID, owner and revision only.
 
 ### Retention
