@@ -277,8 +277,8 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     never authorizes work, and an unresolved design is settled before run approval. A look-and-feel question
     becomes a mockup or screenshot spike. Each answer is recorded where it is used, as "User decision, <date>: ...".
     Every role's rules include one shared privacy block (`PRIVACY_RULES`, ADR 0031) after the role and lane rules,
-    and before the docs. Private repositories are potentially public, and only shared prompts cross projects. The
-    block requires minimized capture and retrieval; "the user", relative paths, placeholders, and synthetic fixtures
+    and before the docs. Private repositories are potentially public. The block is in the shared prompts for every
+    project. It requires minimized capture and retrieval; "the user", relative paths, placeholders, and synthetic fixtures
     instead of identity or private context; and checks of the actual diff and outgoing text and images before commits
     or sharing, including follow-up pushes. Writers stop and fix clear leaks in their own work before proceeding.
     Reviewers flag without repeating private identifiers, and unsafe images are withheld. Existing credits stay intact.

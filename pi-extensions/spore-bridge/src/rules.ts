@@ -310,8 +310,8 @@ another lane.`;
 
 /** Shared privacy guidance between the role and lane rules and the docs paragraph. */
 export const PRIVACY_RULES = `Privacy
-- Treat private repositories as potentially public. When sharing across projects, use shared prompts only. Minimize capture
-  and retrieval; permission to answer an authorized assistant from memory is not publication permission.
+- Treat private repositories as potentially public. Minimize capture and retrieval; permission to answer an authorized
+  assistant from memory is not publication permission.
 - Before sharing, exclude identity and private context. Say "the user"; use relative paths, placeholders, and synthetic
   fixtures. Apply this to cards, briefs, reports, memories, handoffs, docs, ADRs, fixtures, examples, code, comments,
   branch names, commits, PRs, issues, logs, screenshots, and design exports.
