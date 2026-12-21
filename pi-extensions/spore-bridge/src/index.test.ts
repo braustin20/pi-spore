@@ -16,6 +16,7 @@ import {
   DOCS_RULES,
   LANE_RULES,
   PLANNER_RULES,
+  PRIVACY_RULES,
   RULES,
   RULES_SECTION,
   SIDE_RULES,
@@ -79,6 +80,8 @@ afterEach(() => {
   server.closeAllConnections();
   server.close();
 });
+
+const assembledRules = (role: string) => `${role}\n\n${PRIVACY_RULES}\n\n${DOCS_RULES}`;
 
 const reply = (key: string, ...answers: Reply[]) => replies.set(key, answers);
 
@@ -574,7 +577,7 @@ describe("spore-bridge", () => {
     };
     await fakePi().handlers.get("before_agent_start")?.({ systemPromptOptions: options }, {});
     expect(options.contextFiles.map((file) => file.path)).toEqual(["/work/project/AGENTS.md"]);
-    expect(options.sections[RULES_SECTION]).toBe(`${RULES}\n\n${DOCS_RULES}`);
+    expect(options.sections[RULES_SECTION]).toBe(assembledRules(RULES));
   });
 
   it("gives the chat the orchestrator rules and keeps the pi-spore rules", async () => {
@@ -701,7 +704,7 @@ describe("spore-bridge", () => {
     vi.stubEnv("PI_SPORE_CHAT_KIND", "side");
     const options = { contextFiles: [], sections: {} as Record<string, string> };
     await fakePi().handlers.get("before_agent_start")?.({ systemPromptOptions: options }, {});
-    expect(options.sections[RULES_SECTION]).toBe(`${SIDE_RULES}\n\n${DOCS_RULES}`);
+    expect(options.sections[RULES_SECTION]).toBe(assembledRules(SIDE_RULES));
     expect(SIDE_RULES).toContain("next to the orchestrator");
     expect(SIDE_RULES).toContain("read-only");
   });
@@ -710,7 +713,7 @@ describe("spore-bridge", () => {
     vi.stubEnv("PI_SPORE_CHAT_KIND", "planner");
     const options = { contextFiles: [], sections: {} as Record<string, string> };
     await fakePi().handlers.get("before_agent_start")?.({ systemPromptOptions: options }, {});
-    expect(options.sections[RULES_SECTION]).toBe(`${PLANNER_RULES}\n\n${DOCS_RULES}`);
+    expect(options.sections[RULES_SECTION]).toBe(assembledRules(PLANNER_RULES));
     expect(PLANNER_RULES).toContain("You are the planner chat of one project");
     expect(PLANNER_RULES).toContain("Cards are your only output");
     expect(PLANNER_RULES).toContain("kanban_list_cards");
@@ -759,11 +762,11 @@ describe("spore-bridge", () => {
     vi.stubEnv("PI_SPORE_STAGE_ROLE", role);
     const options = { contextFiles: [], sections: {} as Record<string, string> };
     await fakePi().handlers.get("before_agent_start")?.({ systemPromptOptions: options }, {});
-    expect(options.sections[RULES_SECTION]).toBe(`${rules}\n\n${DOCS_RULES}`);
+    expect(options.sections[RULES_SECTION]).toBe(assembledRules(rules));
     expect(rules).toContain(phrase);
   });
 
-  // Every role gets the same docs paragraph, once, at the end of its rules.
+  // Every role gets the shared privacy and docs paragraphs once, in that order.
   const DOCS_RULE_CASES: [string, Record<string, string>][] = [
     ["worker", {}],
     ["side", { PI_SPORE_CHAT_KIND: "side" }],
@@ -771,6 +774,10 @@ describe("spore-bridge", () => {
     ["coordinator", { PI_SPORE_RUN_ROLE: "coordinator", PI_SPORE_RUN_ID: "U1" }],
     ["stage worker", { PI_SPORE_CHAT_KIND: "stage", PI_SPORE_STAGE_ROLE: "worker" }],
     ["stage reviewer", { PI_SPORE_CHAT_KIND: "stage", PI_SPORE_STAGE_ROLE: "reviewer" }],
+    [
+      "adversarial review",
+      { PI_SPORE_CHAT_KIND: "stage", PI_SPORE_STAGE_ROLE: "adversarial-reviewer" },
+    ],
     [
       "lane",
       {
@@ -783,12 +790,14 @@ describe("spore-bridge", () => {
   ];
 
   it.each(DOCS_RULE_CASES)(
-    "gives the %s rules the docs paragraph exactly once",
+    "gives the %s shared privacy guidance once and docs last",
     async (_role, env) => {
       for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
       const options = { contextFiles: [], sections: {} as Record<string, string> };
       await fakePi().handlers.get("before_agent_start")?.({ systemPromptOptions: options }, {});
       const rules = options.sections[RULES_SECTION] ?? "";
+      expect(rules.split(PRIVACY_RULES)).toHaveLength(2);
+      expect(rules.indexOf(PRIVACY_RULES)).toBeLessThan(rules.indexOf(DOCS_RULES));
       expect(rules.endsWith(`\n\n${DOCS_RULES}`)).toBe(true);
       expect(rules.split(DOCS_RULES)).toHaveLength(2);
     },
@@ -1122,7 +1131,7 @@ describe("spore-bridge run tools", () => {
     for (const name of RUN_TOOLS) expect(pi.tools.has(name)).toBe(true);
     expect(pi.tools.has("request_human_input")).toBe(true);
     expect(pi.tools.has("ask_coordinator")).toBe(false);
-    expect(await rulesOf(pi)).toBe(`${COORDINATOR_RULES}\n\n${DOCS_RULES}`);
+    expect(await rulesOf(pi)).toBe(assembledRules(COORDINATOR_RULES));
     expect(COORDINATOR_RULES).toContain("never edit files or run commands");
     expect(COORDINATOR_RULES).toContain("exceptionally large investigation");
     expect(COORDINATOR_RULES).not.toContain("before you read deeply");
@@ -1367,7 +1376,7 @@ describe("spore-bridge run tools", () => {
     ]);
     expect(result.terminate).toBe(true);
     expect(result.content[0]?.text).toContain("question q1");
-    expect(await rulesOf(pi)).toBe(`${STAGE_WORKER_RULES}\n\n${LANE_RULES}\n\n${DOCS_RULES}`);
+    expect(await rulesOf(pi)).toBe(assembledRules(`${STAGE_WORKER_RULES}\n\n${LANE_RULES}`));
     expect(LANE_RULES).toContain("never the user");
   });
 
@@ -1566,7 +1575,7 @@ describe("spore-bridge run tools", () => {
 
     expect(pi.tools.has("request_human_input")).toBe(true);
     for (const name of [...RUN_TOOLS, "ask_coordinator"]) expect(pi.tools.has(name)).toBe(false);
-    expect(await rulesOf(pi)).toBe(`${RULES}\n\n${DOCS_RULES}`);
+    expect(await rulesOf(pi)).toBe(assembledRules(RULES));
   });
 
   it.each(["coordinator", "lane"])(

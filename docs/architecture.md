@@ -276,6 +276,16 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     changes. Request changes starts no run; the agent revises the plan before another decision. A design choice alone
     never authorizes work, and an unresolved design is settled before run approval. A look-and-feel question
     becomes a mockup or screenshot spike. Each answer is recorded where it is used, as "User decision, <date>: ...".
+    Every role's rules include one shared privacy block (`PRIVACY_RULES`, ADR 0031) after the role and lane rules,
+    and before the docs. Private repositories are potentially public, and only shared prompts cross projects. The
+    block requires minimized capture and retrieval; "the user", relative paths, placeholders, and synthetic fixtures
+    instead of identity or private context; and checks of the actual diff and outgoing text and images before commits
+    or sharing, including follow-up pushes. Writers stop and fix clear leaks in their own work before proceeding.
+    Reviewers flag without repeating private identifiers, and unsafe images are withheld. Existing credits stay intact.
+    Ambiguous public credits go through the role's existing question route (the orchestrator or coordinator for stages).
+    If no route is available, the question stays unresolved and consent is not assumed; approval covers one attribution only.
+    This is prompt guidance, not a security boundary or runtime enforcement. Existing secret and copied-file
+    protections, licences, Git identity/history, peer policy, PR/merge approvals, and tool limits remain unchanged.
     Every role's rules end with one docs paragraph (`DOCS_RULES`, ADR 0193): start with `docs/index.md` when the
     project has one, update it in the same change as the docs, and use the project-wiki skill for the format, the
     setup, and the lint. It also holds the three ADR tests (ADR 0211): a new ADR only for a decision that is hard to
