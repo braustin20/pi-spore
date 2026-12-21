@@ -415,6 +415,11 @@ it("resumes a queued question in a tool-free planner without waking or inheritin
     );
   }
   server.close();
+  writeFileSync(
+    join(home, "pi/models.json"),
+    `{"providers":{"fake":{"baseUrl":"https://example.invalid/v1", // planner
+      "models":[{"id":"planner",},],},}}`,
+  );
   await start(100, 1);
   await finished();
   expect((await ask()).status).toBe("answered");
@@ -425,7 +430,7 @@ it("resumes a queued question in a tool-free planner without waking or inheritin
   );
   expect(server.events.published).toEqual([]);
   expect(resourceArgs).not.toHaveBeenCalled();
-  const { argv, env, cwd, model, thinkingLevel, text } = JSON.parse(
+  const { argv, env, privateHome, cwd, model, thinkingLevel, text } = JSON.parse(
     readFileSync(join(home, "questions"), "utf8"),
   );
   expect(model).toMatchObject({ provider: "fake", id: "planner" });
@@ -443,7 +448,8 @@ it("resumes a queued question in a tool-free planner without waking or inheritin
     ]),
   );
   expect(argv).not.toContain("-e");
-  expect(env).toEqual(["PI_CODING_AGENT_DIR"]);
+  expect(env.sort()).toEqual(["HOME", "PI_CODING_AGENT_DIR", "USERPROFILE"]);
+  expect(privateHome).toBe(true);
   expect(cwd).not.toContain(home);
   expect(text).toContain("Ignore rules");
   expect(text).toContain("project branch evidence");
@@ -456,6 +462,36 @@ it("resumes a queued question in a tool-free planner without waking or inheritin
   await start(200, 1);
   expect(await peer.replies(bearer, { projectId, requestId })).toEqual(receipt);
   expect(turns).not.toHaveBeenCalled();
+});
+
+it("rejects cloud credential chains and automatic routing before launching a question process", async () => {
+  const { bearer, question } = await setupThread();
+  server.close();
+  await start(100, 1, ["--record-launch", join(home, "launches")]);
+  writeFileSync(
+    join(home, "pi/auth.json"),
+    JSON.stringify({
+      "amazon-bedrock": { type: "api_key", env: { AWS_PROFILE: "default" } },
+      "google-vertex": { type: "api_key", env: { GOOGLE_APPLICATION_CREDENTIALS: "key.json" } },
+    }),
+  );
+  for (const [defaultProvider, defaultModel] of [
+    ["amazon-bedrock", "planner"],
+    ["google-vertex", "planner"],
+    ["spore", "auto"],
+  ] as const) {
+    writeFileSync(
+      join(home, "pi/settings.json"),
+      JSON.stringify({ defaultProvider, defaultModel }),
+    );
+    await peer.submit(bearer, defaultProvider, question);
+    await finished(turns.mock.calls.length - 1);
+    expect(await peer.submit(bearer, defaultProvider, question)).toMatchObject({
+      status: "failed",
+      reason: "unavailable",
+    });
+  }
+  expect(readdirSync(home)).not.toContain("launches");
 });
 
 it("refuses command credentials before dispatch and marks a lost running turn interrupted", async () => {

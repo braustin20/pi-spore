@@ -1,17 +1,11 @@
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadSettings, splitModel } from "@pi-spore/router";
 import { CATALOG_API, parse } from "@pi-spore/shared";
 import Type from "typebox";
 import { Check } from "typebox/value";
 import { type DispatchQuestion, QuestionInterrupted } from "./contract.js";
-import {
-  CATALOG_EXTENSION,
-  ROUTER_EXTENSION,
-  type RoleDefaults,
-  readPiSettings,
-} from "./launch.js";
+import { CATALOG_EXTENSION, type RoleDefaults, readPiSettings } from "./launch.js";
 import type { ModelCatalog } from "./model-catalog.js";
 import { type PiCommand, PiProcess } from "./rpc.js";
 
@@ -53,39 +47,36 @@ interface Options {
 
 const Providers = Type.Record(Type.String(), Type.Record(Type.String(), Type.Unknown()));
 
-async function snapshotModels(
-  options: Options,
-  cwd: string,
-  provider: string,
-  routed: boolean,
-  managed: boolean,
-) {
-  const providers = new Set([provider]);
-  if (routed) {
-    const { classifier, ladders, localTargets } = await loadSettings(options.home);
-    providers.add(splitModel(classifier).provider);
-    for (const { model } of [...localTargets, ...ladders.flatMap((ladder) => ladder.rungs)])
-      providers.add(splitModel(model).provider);
-  }
+// Pi permits line comments and trailing commas in models.json, not in auth.json.
+function modelJson(text: string) {
+  return text
+    .replace(/"(?:[^"\\]|\\.)*"|\/\/[^\n]*/g, (token) => (token.startsWith("/") ? "" : token))
+    .replace(/"(?:[^"\\]|\\.)*"|,(?=\s*[}\]])/g, (token) => (token === "," ? "" : token));
+}
+
+async function snapshotModels(agentDir: string, cwd: string, provider: string, managed: boolean) {
   for (const file of managed ? ["models.json"] : ["models.json", "auth.json"]) {
-    const text = await readFile(join(options.agentDir, file), "utf8").catch((error) => {
+    const text = await readFile(join(agentDir, file), "utf8").catch((error) => {
       if (error.code !== "ENOENT") throw error;
     });
     if (text === undefined) continue;
-    const input: unknown = JSON.parse(text.replace(/^\uFEFF/, ""));
+    const json = text.replace(/^\uFEFF/, "");
+    const input: unknown = JSON.parse(file === "models.json" ? modelJson(json) : json);
     const entries =
       file === "auth.json"
         ? parse(Providers, input, file)
         : (parse(Type.Object({ providers: Type.Optional(Providers) }), input, file).providers ??
           {});
-    const selected = Object.fromEntries(
-      Object.entries(entries).filter(([name]) => providers.has(name)),
-    );
+    const entry = Object.hasOwn(entries, provider) ? entries[provider] : undefined;
+    if (!entry) continue;
     if (file === "auth.json") {
+      // Scoped environments can select an SDK credential file or executable profile.
+      if (entry.env !== undefined || (entry.type === "api_key" && !entry.key))
+        throw new Error("Ambient planner credentials are unavailable");
       // An isolated turn must not rotate a human session's refresh token.
-      for (const credential of Object.values(selected))
-        if (credential.type === "oauth") credential.refresh = "";
+      if (entry.type === "oauth") entry.refresh = "";
     }
+    const selected = { [provider]: entry };
     // Pi executes command-valued keys and headers even when all tools are disabled.
     const snapshot = JSON.stringify(
       file === "auth.json" ? selected : { providers: selected },
@@ -107,14 +98,14 @@ export async function answerQuestion(options: Options, dispatch: DispatchQuestio
   const thinking = defaults.thinking ?? settings.defaultThinkingLevel;
   if (!provider || !modelId) throw new Error("Missing explicit planner provider/model");
   const ref = `${provider}/${modelId}`;
-  const routed = ref === "spore/auto";
+  if (ref === "spore/auto") throw new Error("Isolated questions require a fixed planner model");
   const server = catalog.selection(ref);
   const cwd = await mkdtemp(join(tmpdir(), "spore-question-"));
   let pi: PiProcess | undefined;
   let timer: NodeJS.Timeout | undefined;
   try {
     // Even with discovery disabled Pi resolves configured packages and looks for APPEND_SYSTEM.md.
-    await snapshotModels(options, cwd, provider, routed, !!server);
+    await snapshotModels(agentDir, cwd, provider, !!server);
     await writeFile(
       join(cwd, "settings.json"),
       JSON.stringify({
@@ -124,10 +115,9 @@ export async function answerQuestion(options: Options, dispatch: DispatchQuestio
         enableInstallTelemetry: false,
       }),
     );
-    const env: Record<string, string> = { PI_CODING_AGENT_DIR: cwd };
+    const env: Record<string, string> = { PI_CODING_AGENT_DIR: cwd, HOME: cwd, USERPROFILE: cwd };
     if (options.env.PATH) env.PATH = options.env.PATH;
-    if (server || routed) env.PI_SPORE_HOME = home;
-    if (routed && options.env.XDG_RUNTIME_DIR) env.XDG_RUNTIME_DIR = options.env.XDG_RUNTIME_DIR;
+    if (server) env.PI_SPORE_HOME = home;
     const settled = Promise.withResolvers<{ message: unknown } | undefined>();
     let final: unknown;
     pi = new PiProcess(options.pi, {
@@ -148,8 +138,7 @@ export async function answerQuestion(options: Options, dispatch: DispatchQuestio
         "--no-themes",
         "--system-prompt",
         rules,
-        ...(routed ? ["-e", ROUTER_EXTENSION] : []),
-        ...(server || routed ? ["-e", CATALOG_EXTENSION] : []),
+        ...(server ? ["-e", CATALOG_EXTENSION] : []),
       ],
       onEvent(event) {
         if (event.type === "message_end") final = event.message;
@@ -188,7 +177,7 @@ export async function answerQuestion(options: Options, dispatch: DispatchQuestio
     if (
       (thinking && thinking !== state.thinkingLevel) ||
       (state.model.api === CATALOG_API) !== !!server ||
-      routed !== (state.model.api === "pi-virtual")
+      state.model.api === "pi-virtual"
     )
       throw new Error("Planner model not confirmed");
     return await dispatch(async (evidence) => {

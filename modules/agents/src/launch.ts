@@ -10,14 +10,11 @@ const BUILTIN_EXTENSIONS = ["mcp", "llama.cpp", "codemode", "tool-search"];
  * pi-spore's own Pi extensions, loaded into every agent. The path works from `src/` and from `dist/`, which sit at the
  * same depth.
  */
-export const ROUTER_EXTENSION = fileURLToPath(
-  new URL("../../../pi-extensions/router", import.meta.url),
-);
 export const CATALOG_EXTENSION = fileURLToPath(
   new URL("../../../pi-extensions/catalog", import.meta.url),
 );
 export const SPORE_EXTENSIONS: readonly string[] = [
-  ROUTER_EXTENSION,
+  fileURLToPath(new URL("../../../pi-extensions/router", import.meta.url)),
   fileURLToPath(new URL("../../../pi-extensions/spore-bridge", import.meta.url)),
   CATALOG_EXTENSION,
 ];

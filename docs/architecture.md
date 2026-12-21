@@ -2784,11 +2784,12 @@ the same scope and attempt. Answering manually clears pending work. Ending a gra
 
 `modules/agents/src/question.ts` runs a fresh `pi --mode rpc` with no tools, session file, bridge token,
 launch hooks, MCP, skills, templates, context files or extension discovery. Its private temporary cwd is also
-its Pi directory. It takes read-only snapshots for the selected provider or configured router targets,
-without OAuth refresh tokens. It rejects command-valued settings before launching Pi. It disables automatic
-retry and compaction and loads only the model extensions needed for managed models or `spore/auto`.
-It confirms the planner role's model before sending any question. It neither reads nor updates an active chat, creates a workspace,
-records a transcript, nor publishes chat events, notifications or model errors.
+its Pi and home directory. It takes read-only snapshots for the selected provider without OAuth refresh tokens.
+It rejects command-valued settings, credential environments and keyless API credentials before launching Pi.
+It disables automatic retry and compaction. Managed models use the catalog extension. The turn rejects
+`spore/auto` rather than loading the router or choosing another model. It confirms the planner role's fixed
+model before sending any question. It neither reads nor updates an active chat, creates a workspace, records
+a transcript, nor publishes chat events, notifications or model errors.
 
 The server supplies untrusted JSON. `MemoryKey.projectEvidence` searches eligible local docs and project notes
 without global memory or source metadata. `WorkspacesKey.projectStatus` uses the bridge's local reader when

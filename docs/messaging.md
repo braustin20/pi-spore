@@ -146,10 +146,12 @@ most 64 KiB. Only the fields below are allowed. Ids are 1–128 ASCII letters, d
   requests another turn. No reply, notice or model signal wakes a chat.
 - The isolated process needs an explicit provider and model from the planner role, its normal orchestrator
   fallback or Pi's configured defaults. A model-only override uses Pi's configured default provider.
-  The turn uses private, read-only snapshots of relevant Pi model and authentication entries, not the user's
-  extensions or arbitrary environment variables. It refuses command-valued credentials and headers and does
-  not carry OAuth refresh tokens. Extension-only models, expired credentials and credentials that depend on
-  missing environment variables may be unavailable. There is no automatic switch to a different model.
+  Choose a fixed model. `spore/auto` is unavailable for questions. There is no automatic model switch.
+  The turn uses a temporary home and read-only snapshots of the selected provider's Pi settings and credentials.
+  It accepts line comments and trailing commas in `models.json`. It refuses command-valued credentials and
+  headers, credential environments, AWS profiles and Google credential files. It does not carry OAuth refresh
+  tokens. Extension-only models, expired credentials and keys that depend on environment variables may be
+  unavailable.
 - `model_change` takes only a desktop server alias: 1–63 lowercase ASCII letters, digits or hyphens,
   starting with a letter or digit. Secret-like names are rejected. Never send a URL, credential, settings
   or text. A notice never triggers discovery. The first submission waits for discovery; status and concurrent
