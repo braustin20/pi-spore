@@ -40,13 +40,15 @@ const summary = {
   updatedAt: date,
 };
 
+const attribution = { kind: text, reference: text };
 export const MemoryMetadata = Type.Object(
   {
     format: Type.Literal(1),
     ...summary,
     createdAt: date,
     correctedAt: Type.Optional(date),
-    source: Type.Object({ kind: text, reference: text, evidence: Type.Optional(text) }, strict),
+    correctedBy: Type.Optional(Type.Object(attribution, strict)),
+    source: Type.Object({ ...attribution, evidence: Type.Optional(text) }, strict),
     conditions: fields.conditions,
   },
   strict,

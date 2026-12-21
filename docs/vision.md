@@ -58,9 +58,10 @@ not built in v1.
   Only one orchestrator chat runs at a time (ADR 0030).
 - R3.9 Read-only side chats run next to the orchestrator, started empty or from the orchestrator's current context
   (ADR 0030).
-- R3.10 The Project Agent uses the planner role. It can read the project and plan with cards, not change files or
-  start work. A fresh chat can read project knowledge but inherits no conversation. Earlier open chats stay
-  readable. Only one is active, and continuing an earlier one requires making it active (ADR 0174, ADR 0218).
+- R3.10 The Project Agent uses the planner role. It can read the project, plan with cards and use private memory
+  (R14.6), not change project files or start work. A fresh chat can read project knowledge but inherits no
+  conversation. Earlier open chats stay readable. Only one is active, and continuing an earlier one requires
+  making it active (ADR 0174, ADR 0218).
 
 ## R4. Model routing and local models
 
@@ -218,6 +219,11 @@ not built in v1.
   Portable Markdown outside Git survives chat and workspace cleanup. A note belongs to one project unless written
   explicitly as a global development preference for every project. Keep the source and distinguish user corrections
   from verification. Shared project requirements, architecture and decisions belong in Git (ADR 0220).
+- R14.6 The Project Agent may inspect private memory and make one matching change per explicit user request or
+  approval. Ask on Home for unclear targets, inferred preferences, global rewrites and sharing project knowledge
+  globally. It may also save useful project lessons with their conditions: completed worker reports as reported
+  only, planner checks with a citation and explanation as verified. Memory never authorizes action or publication.
+  Replay must not repeat a change or restore a forgotten note (ADR 0221).
 
 ## R15. Attention
 

@@ -17,10 +17,11 @@ import type { ServerModule } from "@pi-spore/module-api";
 import { createTestServer, type TestServer } from "@pi-spore/server-core/testing";
 import { MemoryList, MemoryNote, MemoryReceipt, parse } from "@pi-spore/shared";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { type MemoryChange, MemoryKey, memoryModule } from "./server.js";
+import { type Memory, type MemoryChange, MemoryKey, memoryModule } from "./server.js";
 
 let scratch: string;
 let server: TestServer;
+let memory: Memory;
 let projectId: string;
 let other: string;
 let path: string;
@@ -30,7 +31,8 @@ const observer: ServerModule = {
   core: false,
   requires: ["memory"],
   setup(host) {
-    host.use(MemoryKey).onChange((change) => changes.push(change));
+    memory = host.use(MemoryKey);
+    memory.onChange((change) => changes.push(change));
   },
 };
 const start = (firstId = 0) =>
@@ -118,6 +120,105 @@ it("preserves scope and provenance across restart and correction, signaling only
     { action: "correct", id, owner, revision: 2 },
     { action: "forget", id, owner, revision: 2 },
   ]);
+});
+
+it("records a report once and replays its receipt even after restart and forget", async () => {
+  const source = { kind: "report", runId: "run-7", turnId: "turn-2" } as const;
+  const input = { scope: "project", ...fields } as const;
+  expect((await server.request("POST", path, { ...input, source })).status).toBe(400);
+  await expect(
+    memory.create(projectId, { ...input, scope: "global" }, { key: "global", source }),
+  ).rejects.toMatchObject({ code: "memory_scope" });
+  const save = () => memory.create(projectId, input, { key: "report", source });
+  const [first, second] = await Promise.all([save(), save()]);
+  expect(second).toEqual(first);
+  server.close();
+  server = await start(10);
+  const target = { projectId, scope: input.scope, id: first.id };
+  expect(await memory.read(target)).toMatchObject({
+    ...fields,
+    status: "reported",
+    source: { kind: "Worker report", reference: "Run run-7, turn turn-2" },
+  });
+  const forget = () =>
+    memory.forget(
+      target,
+      { version: first.version },
+      {
+        key: "forget",
+        source: { kind: "request", chatId: "chat", requestId: "request-1" },
+      },
+    );
+  expect(await forget()).toEqual(first);
+  expect(await save()).toEqual(first);
+  expect(await forget()).toEqual(first);
+  expect((await list()).notes).toEqual([]);
+  expect(changes.map((change) => change.action)).toEqual(["create", "forget"]);
+});
+
+it("keeps planner evidence separate from a versioned human correction", async () => {
+  const { id, version } = await memory.create(
+    projectId,
+    { scope: "project", ...fields },
+    {
+      key: "check",
+      source: {
+        kind: "planner",
+        chatId: "chat",
+        citation: "build.ts:8",
+        explanation: "Cache key omits tool version",
+      },
+    },
+  );
+  const target = { projectId, scope: "project", id } as const;
+  const source = {
+    kind: "Planner check",
+    reference: "Chat chat, build.ts:8",
+    evidence: "Cache key omits tool version",
+  };
+  expect(await memory.read(target)).toMatchObject({ ...fields, status: "verified", source });
+  const approval = (key: string) =>
+    ({ key, source: { kind: "approval", approvalId: key } }) as const;
+  const edit = { ...fields, body: "Clear on major upgrades", version };
+  const corrected = await memory.correct(target, edit, approval("decision"));
+  expect(await read(`${path}/project/${id}`)).toMatchObject({
+    source,
+    correctedBy: { kind: "user", reference: "Home approval decision" },
+    status: "user-confirmed",
+    revision: 2,
+    body: edit.body,
+  });
+  const manual = `${readFileSync(file(id), "utf8")} only`;
+  writeFileSync(file(id), manual);
+  expect(await memory.correct(target, edit, approval("decision"))).toEqual(corrected);
+  const stale = { version: corrected.version };
+  await expect(
+    memory.correct(target, { ...fields, ...stale }, approval("edit")),
+  ).rejects.toMatchObject({ code: "memory_changed" });
+  await expect(memory.forget(target, stale, approval("delete"))).rejects.toMatchObject({
+    code: "memory_changed",
+  });
+  expect(readFileSync(file(id), "utf8")).toBe(manual);
+});
+
+it("refuses to repeat a direct request interrupted after file publication", async () => {
+  server.store.run(`CREATE TEMP TRIGGER interrupt BEFORE UPDATE ON memory_operations
+    BEGIN SELECT RAISE(ABORT, 'interrupted'); END`);
+  const operation = {
+    key: "save",
+    source: { kind: "request", chatId: "chat", requestId: "r1" },
+  } as const;
+  const save = () => memory.create(projectId, { ...fields, scope: "global" }, operation);
+  await expect(save()).rejects.toThrow("interrupted");
+  server.close();
+  server = await start(10);
+  await expect(save()).rejects.toMatchObject({ code: "memory_uncertain" });
+  const { notes } = await list(other);
+  expect(notes).toHaveLength(1);
+  expect(await read(`${path}/global/${notes[0]?.id}`)).toMatchObject({
+    status: "user-confirmed",
+    source: { kind: "user", reference: "Chat chat, request r1" },
+  });
 });
 
 it("refuses stale writes and deletes, including body-only disk edits and simultaneous saves", async () => {

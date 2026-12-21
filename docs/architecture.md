@@ -3300,6 +3300,25 @@ memory paths and never overwrites an invalid file. Removing a project leaves the
 Registering the same folder again gives it a new ID, so its old notes remain on disk but not in the API.
 `MemoryKey` exposes these operations and a local `onChange` hook with action, ID, owner and revision only.
 
+Internally `create`, `correct` and `forget` take an optional third argument `{ key, source }`
+([ADR 0221](decisions/0221-project-agent-memory-writes.md)). The workbench routes never pass it. Memory trusts
+its module caller to validate inputs, establish consent and resolve sources. There is no bridge access yet.
+
+- `request` (chat and request IDs) or `approval` (Home approval ID) records a human direction. Creation and
+  correction set `user-confirmed`. Format 1 keeps the original `source` and evidence. Optional `correctedBy`
+  (`kind`, `reference`) identifies only the latest correction, including edits from the workbench.
+- Only project creation accepts `report` (completed worker run and turn IDs, `reported`) or `planner` (chat ID,
+  citation and explanation, `verified` by the planner). The caller supplies the applicable version or conditions
+  in `conditions`. No source lookup is needed to read a note.
+
+The caller must supply a stable, globally unique key for the operation, not a fresh ID on retry. Within the
+serialized writer, `memory_operations` reserves the key and a digest of the action, source, target and input
+before file work. Success adds just the `MemoryReceipt`. Exact retries return it without file access or another
+notification, even after forget. Different serialized inputs under the same key fail with `idempotency_mismatch`.
+A failure or interruption can leave a reservation without a receipt, even if the file changed. Retry stops with
+409 `memory_uncertain`: inspect Memory before requesting a fresh change. These records outlive chat cleanup and
+HTTP receipts. Back up SQLite as well as Markdown to preserve replay protection.
+
 ### Retention
 
 See [ADR 0121](decisions/0121-retention.md). The workspaces module sweeps once after startup and then once a day.
