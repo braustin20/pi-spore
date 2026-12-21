@@ -1278,7 +1278,6 @@ function useWorkspaceLists(refreshKey?: string) {
   const [projects, setProjects] = useState<Project[]>();
   const [workspaces, setWorkspaces] = useState<Workspace[]>();
   const [error, setError] = useState<string>();
-  // The rail uses the hash as a reload trigger so project registration does not go stale in the shell.
   // biome-ignore lint/correctness/useExhaustiveDependencies: refreshKey reloads the project list after navigation.
   useEffect(() => {
     let current = true;

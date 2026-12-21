@@ -104,7 +104,7 @@ export function ProjectAgents({
   const known = workspaces?.find((item) => item.planner && item.projectId === project?.id);
   const [created, setCreated] = useState<Workspace>();
   const [failure, setFailure] = useState<string>();
-  const planner = known ?? (created?.projectId === project?.id ? created : undefined);
+  const planner = known ?? created;
   const needsPlanner = workspaces !== undefined && !planner;
   useEffect(() => {
     if (!project || !needsPlanner) return;
