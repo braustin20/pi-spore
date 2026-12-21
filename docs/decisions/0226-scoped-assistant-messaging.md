@@ -1,4 +1,4 @@
-# 0224. One messaging grant per assistant and project
+# 0226. One messaging grant per assistant and project
 
 - Status: Accepted
 - Date: 2026-12-21

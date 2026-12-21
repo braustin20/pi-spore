@@ -1,8 +1,9 @@
 # 0220. Portable Markdown for private Project Agent memory
 
 - Status: Accepted; amends [0218](0218-project-agent.md) (chat-only view); amended by
-  [0221](0221-project-agent-memory-writes.md) (access and provenance) and
-  [0223](0223-planner-knowledge.md) (automatic access)
+  [0221](0221-project-agent-memory-writes.md) (access and provenance),
+  [0223](0223-planner-knowledge.md) (automatic access) and
+  [0225](0225-private-card-context.md) (persistent card handoffs and workspace receipts)
 - Date: 2026-12-21
 - Requirements: R1.6, R2.8, R14.5, R16.1
 

@@ -34,6 +34,9 @@
       "path": "../runs"
     },
     {
+      "path": "../memory"
+    },
+    {
       "path": "../actions"
     },
     {

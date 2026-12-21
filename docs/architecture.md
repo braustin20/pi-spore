@@ -617,7 +617,17 @@ See [ADR 0004](decisions/0004-state-in-sqlite.md).
   - The error of the agent's oldest pending delivery shows on the agent as `deliveryError`. The chat shows it in place
     of its empty state. Setting or clearing it publishes the agent and fires `onChange(agentId, "delivery")`, so a
     pipeline stage whose task Pi refused (such as a provider with no API key) blocks instead of waiting forever.
-  - Delivery is at least once: a crash between Pi's accept and the `done` write sends the message again.
+  - An ordinary card start opts in to `AgentsKey.setDeliveryContext` with a bounded query in the delivery's
+    `options`. The message and chat title use the plain brief. After process startup, each send attempt prepares
+    a fresh addition for Pi only. A refusal leaves the row pending and records no receipts. All deliveries
+    with private context use a generic `deliveryError` because Pi's error may quote the prompt.
+    On acceptance, even into Pi's follow-up queue, the step commits the workspace's note receipts
+    (section 12), clears `options` and marks the row `done` together. A cancelled job cannot commit receipts.
+  - Private context notices use the same queue, order and late preparation. Only one pending notice per chat,
+    scope and note ID. Read the latest passage after process startup. An already current receipt finishes the
+    job without a Pi prompt. Failure to read or send leaves the job waiting. Retry the job, send another
+    message, or restart to try again.
+  - Delivery is at least once: a crash between Pi's accept and the `done` write can repeat a prompt.
 - **Idempotency.** Mutating API requests carry an `Idempotency-Key`. The response is stored and replayed for a repeat
   of the same key. Server errors (5xx) are not stored, so a retry runs again. Retention deletes stored responses
   older than `retention.days` (section 14).
@@ -2704,7 +2714,7 @@ the apply and its route back.
 
 ## 11i. Assistant messaging
 
-`modules/messaging` owns setup and conversations ([ADR 0224](decisions/0224-scoped-assistant-messaging.md)).
+`modules/messaging` owns setup and conversations ([ADR 0226](decisions/0226-scoped-assistant-messaging.md)).
 Under `/api/messaging/assistants`, the main server requires the user token. Mutations require a fresh
 `Idempotency-Key` per operation. Retry the same request with the same key.
 
@@ -2851,13 +2861,14 @@ See [ADR 0011](decisions/0011-unity-support.md).
 See [ADR 0012](decisions/0012-kanban.md) and [ADR 0040](decisions/0040-card-moves-on-workspace-state.md). Requirements
 R11.
 
-- The `kanban` module (`modules/kanban/`, not core, requires `projects`, `workspaces`, `agents`, `attention`, and
-  `runs`)
-  owns three tables: `kanban_cards` (title, Markdown body, project, labels, due day, column, position, the workspace
-  started from it, the agent that created it and the one that changed it last, and an optional `model`, `provider/id`
-  checked with a TypeBox pattern, for the chat that work from the card starts, ADR 0120),
-  `kanban_links` ("blocked by": a card or a workspace), and `kanban_events` (each move between columns, with its
-  reason).
+- The `kanban` module (`modules/kanban/`, not core, requires `projects`, `workspaces`, `agents`, `attention`,
+  `runs` and `memory`) owns four tables: `kanban_cards` (title, Markdown body, project, labels, due day, column,
+  position, the workspace started from it, the agent that created it and the one that changed it last, and an
+  optional `model`, `provider/id` checked with a TypeBox pattern, for the chat that work from the card starts,
+  ADR 0120),
+  `kanban_links` ("blocked by": a card or a workspace), `kanban_events` (each move between columns, with its
+  reason) and `kanban_note_receipts` (last accepted revision per project, workspace, owner scope and note ID,
+  plus pending time, observed revision and last skipped revision for change notices).
 - Columns are fixed in v1: Backlog, Ready, In progress, Review, Done. `position` orders a column from 0; every move
   renumbers the columns it touches.
 - A blocker is open while its card is not in Done or its workspace is not archived. A card is blocked while any
@@ -2878,6 +2889,23 @@ R11.
   brief as a follow-up after its current run. A card with an open workspace answers 409 `card_has_workspace`. A
   blocked card answers 409 `card_blocked` unless the request carries `confirmBlocked: true`; the board asks the user
   first.
+- Ordinary new and existing workspaces also get private evidence ([ADR 0225](decisions/0225-private-card-context.md)).
+  Snapshot the title, labels and notes in that order as a search query, capped at 4,096 UTF-16 units. At send
+  time call `MemoryKey.search` for the receiving workspace's project with `baseline: true` (section 14). Send
+  the sourced passages and preferences with conditions, evidence status, revision, clipping, coverage and
+  omission signals, including whether the query was cut. If lookup fails, send the brief with an unavailable
+  marker, not the error. No change to cards, approvals, run or lane prompts, or memory tool access.
+  Treat the addition as untrusted evidence. Check it against Git. Pass workers and reviewers only the necessary
+  technical requirement, not private text or references. Stop for a decision if approved scope would change.
+- On Memory correction or forget, match actual recipients by scope and note ID, and by project for project
+  notes. Mark pending and enqueue in one transaction. A global preference can have recipients in many projects.
+  A correction replaces the previously accepted revision with a bounded passage, status, conditions and
+  sources. A withdrawal names only scope, opaque ID and the accepted revision. Disregard superseded guidance.
+- The recipient is the workspace. Only ordinary card starts create receipts. Route pending notices to its
+  active orchestrator, as follow-ups if busy. Without one, wait for a replacement. On handover drop only the
+  previous chat's pending notices and queue them for the current chat in pending order. Never start a chat.
+  Cancel notices on park or archive. Keep skipped correction revisions separate from accepted ones so there
+  is no catch-up on resume or restart, even after a file needs repair. A later edit while active still qualifies.
 - A card also starts a new run (R7): `POST /api/kanban/cards/:id/start` `{ run: true, base?, projectId?, model?,
   confirmBlocked? }` creates it through `RunsKey.create` (section 9), named after the card (cut to 120 characters).
   The card links to the run workspace and moves to In progress with reason `run-started`, and its brief goes to the
@@ -3425,7 +3453,7 @@ open flags are not touched. The archive button shows on touch screens. Diffs are
   hermes/                (0700) Hermes key and MCP listener token, read by the hermes module (ADR 0202)
     pi-spore.key         Hermes profile key (0600)
     mcp.token            MCP listener token (0600)
-  messaging/             (0700) assistant credentials for private transfer (ADR 0224)
+  messaging/             (0700) assistant credentials for private transfer (ADR 0226)
     <assistant>.token    one messaging bearer (0600)
   providers/<name>.key   provider keys the user puts there by hand; Pi reads them with !cat (ADR 0204, ADR 0205)
   providers/applies/<apply>/   (0700) models.json and settings.json bytes before and after each provider apply
@@ -3440,6 +3468,13 @@ The `memory` module owns the Markdown files above ([ADR 0220](decisions/0220-por
 There is no notes table. Only the workbench can use the project-specific routes. Even for global preferences
 the project in the route must be registered. The bridge exposes a separate planner-only API below, used by the
 planner's memory Pi tools.
+
+Unlike planner first-task orientation, private card context (section 12) is part of an ordinary Pi prompt.
+It can reach model providers and persist in chat history, forks and later requests. Correction and forget
+change future retrieval, not material already sent. Notices (sections 6 and 12) have the same exposure.
+The queue and receipts store no excerpts. Receipts outlive card deletion and chat cleanup. Pi acceptance
+advances the receipt for a correction and retires it for a withdrawal. Forget while inactive or leaving active
+with a pending withdrawal retires it without a prompt. Workspace retention deletes remaining receipts.
 
 The module registers its editor with `WorkspaceViewKey.setMemory`. `#/project-agents/<project>/memory` skips
 planner resolution and never mounts Chat. The project switcher stays in Memory. The view is keyed by project;
@@ -3464,6 +3499,13 @@ The server caps requests before idempotency hashing and caps each file at 64 KiB
 memory paths and never overwrites an invalid file. Removing a project leaves the files under the old project ID.
 Registering the same folder again gives it a new ID, so its old notes remain on disk but not in the API.
 `MemoryKey` exposes these operations and a local `onChange` hook with action, ID, owner and revision only.
+Kanban listens to both workbench and planner writes. Since file publication and notification cannot be atomic,
+on startup it checks receipts against `MemoryKey.passage` and restores pending deliveries. The read waits for
+serialized writes and returns the first bounded passage. Only a missing file in an accessible directory means
+withdrawal, even at the same revision. Invalid or unavailable sources need repair and retry. If a change races
+card or correction acceptance, the commit records the latest matching change and schedules another check.
+Several changes can collapse into one notice. A late card commit cannot replace a newer receipt or restore
+one retired during handover. No file watcher or transcript comparison.
 
 **Local knowledge lookup.** `MemoryKey.search(projectId, { query, baseline? })` builds a fresh `node:sqlite`
 `:memory:` FTS5 index and closes it on each lookup. The caller supplies the authenticated project ID, never
@@ -3566,8 +3608,8 @@ decision.
 See [ADR 0121](decisions/0121-retention.md). The workspaces module sweeps once after startup and then once a day.
 With `retention.days = N` (N > 0), it deletes data older than N days:
 
-- an archived workspace, counted from `archived_at`: its session folder, chats, deliveries, questions, approvals,
-  review comments, PR records, action runs and logs, and Unity lease, then its row. A `removed` event on
+- an archived workspace, counted from `archived_at`: its session folder, chats, deliveries, note receipts,
+  questions, approvals, review comments, PR records, action runs and logs, and Unity lease, then its row. A `removed` event on
   `workspaces:list` drops it from the list.
 - a closed chat, counted from `closed_at`: its session file, deliveries, questions, approvals, and row. The server
   forgets it too, so its id answers 404. A closed chat stays while an open fork of it has not started.

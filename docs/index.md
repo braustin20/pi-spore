@@ -179,7 +179,7 @@ section, update this map in the same change.
 - [0171](decisions/0171-built-in-themes-from-open-palettes.md): Built-in themes may use open palettes from other
   projects. Accepted.
 - [0172](decisions/0172-playwright-for-screenshots-only.md): Playwright is a dev tool for screenshots only.
-  Accepted.
+  Accepted; superseded in part by 0224.
 - [0173](decisions/0173-explore-visual-tasks.md): Explore also sends visual pipeline worker tasks local. Accepted.
 - [0174](decisions/0174-project-planner-chat.md): Each project has a planner chat that reads and adds cards.
   Accepted; superseded in part by 0175, 0194, 0218 and 0219; amended by 0221 and 0223.
@@ -238,7 +238,7 @@ section, update this map in the same change.
   then block; a usage limit blocks at once. Accepted.
 - [0202](decisions/0202-hermes-remote-teammate.md): The Hermes profile `pi-spore` is a remote teammate, reached
   through one connector and an MCP listener. Accepted; changed in part by 0203; superseded only for assistant
-  messaging by 0224.
+  messaging by 0226.
 - [0203](decisions/0203-hermes-mcp-port-locked-by-desktop-firewall.md): The desktop firewall, not a Tailscale grant,
   limits the Hermes MCP port to `hermes-docker`. Accepted.
 - [0204](decisions/0204-provider-manifest.md): A versioned, secret-free provider manifest hands a ready inference
@@ -277,14 +277,18 @@ section, update this map in the same change.
 - [0219](decisions/0219-project-status.md): Planners read live project status on demand through a read-only tool.
   Accepted; amends 0174 and 0218; amended by 0223.
 - [0220](decisions/0220-portable-project-memory.md): Private Project Agent notes and explicit global preferences
-  in portable Markdown. Accepted; amends 0218; amended by 0221 and 0223.
+  in portable Markdown. Accepted; amends 0218; amended by 0221, 0223 and 0225.
 - [0221](decisions/0221-project-agent-memory-writes.md): Scoped Project Agent memory writes with source attribution
   and one-use consent. Accepted; amends 0174 and 0220.
 - [0222](decisions/0222-trusted-model-servers.md): Trust one model server rather than approving each model.
   Accepted; supersedes 0204, 0205 and 0212 only for trusted servers.
 - [0223](decisions/0223-planner-knowledge.md): First-task orientation and scoped planner knowledge tools.
   Accepted; amends 0174, 0219 and 0220.
-- [0224](decisions/0224-scoped-assistant-messaging.md): One messaging grant per assistant and project.
+- [0224](decisions/0224-workspace-viewport-check.md): One standalone Chromium test for desktop workspace scrolling.
+  Accepted; supersedes only the screenshots-only rule in 0172.
+- [0225](decisions/0225-private-card-context.md): Private evidence in orchestrator card prompts and durable
+  correction and withdrawal notices for recipient workspaces. Accepted; amends 0220.
+- [0226](decisions/0226-scoped-assistant-messaging.md): One messaging grant per assistant and project.
   Accepted; supersedes 0202 only for assistant messaging.
 
 ## Hermes operator docs

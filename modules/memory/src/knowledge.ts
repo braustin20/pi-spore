@@ -63,7 +63,11 @@ function rank(sources: Source[], terms: string[]): Hit[] {
   }
 }
 
-function notePassage(note: MemoryNote, offset: number, end: number): KnowledgeNote {
+export function notePassage(
+  note: MemoryNote,
+  offset = 0,
+  end = passageEnd(note.body, offset),
+): KnowledgeNote {
   const { id, owner, revision, updatedAt, status, correctedAt, correctedBy, body } = note;
   let clipped = offset > 0 || end < body.length;
   const shorten = (value: string) => {
@@ -184,7 +188,7 @@ export async function search(
     }
   }
   for (const note of extras.slice(0, 3)) {
-    if (await current(note)) result.baseline.push(notePassage(note, 0, passageEnd(note.body, 0)));
+    if (await current(note)) result.baseline.push(notePassage(note));
   }
   return result;
 }
