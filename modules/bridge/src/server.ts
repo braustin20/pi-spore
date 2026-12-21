@@ -2,7 +2,7 @@ import { ActionsKey } from "@pi-spore/mod-actions/server";
 import { type ArtifactOwner, ArtifactsKey } from "@pi-spore/mod-artifacts/server";
 import { QuestionsKey } from "@pi-spore/mod-attention/server";
 import { CardsKey } from "@pi-spore/mod-kanban/server";
-import { PipelinesKey } from "@pi-spore/mod-pipelines/server";
+import { LatestPipelineKey, PipelinesKey } from "@pi-spore/mod-pipelines/server";
 import { ProjectsKey } from "@pi-spore/mod-projects/server";
 import { RunsKey } from "@pi-spore/mod-runs/server";
 import { WorkspacesKey } from "@pi-spore/mod-workspaces/server";
@@ -44,7 +44,14 @@ import {
   slugify,
 } from "@pi-spore/shared";
 
-import { type Bridge, BridgeKey, type HermesAsker, type ProviderProposer } from "./contract.js";
+import {
+  type Bridge,
+  BridgeKey,
+  type CachedPrReader,
+  type HermesAsker,
+  type ProviderProposer,
+} from "./contract.js";
+import { projectStatus } from "./project-status.js";
 
 export * from "./contract.js";
 
@@ -90,10 +97,26 @@ export const bridgeModule: ServerModule = {
     const pipelines = host.use(PipelinesKey);
     const runs = host.use(RunsKey);
     const projects = host.use(ProjectsKey);
+    const latestPipeline = host.use(LatestPipelineKey);
+    let cachedPr: CachedPrReader | undefined;
+    const readProjectStatus = (projectId: string) =>
+      projectStatus(projectId, {
+        projects,
+        workspaces,
+        questions,
+        cards,
+        latestPipeline,
+        cachedPr,
+      });
+    workspaces.setProjectStatusReader(readProjectStatus);
     let requestWorkspacePr: Parameters<Bridge["setPrRequester"]>[0] | undefined;
     let hermesAsker: HermesAsker | undefined;
     let providerProposer: ProviderProposer | undefined;
     host.provide(BridgeKey, {
+      setCachedPrReader(read) {
+        if (cachedPr) throw new Error("The bridge module already has a cached PR reader");
+        cachedPr = read;
+      },
       setPrRequester: (request) => {
         if (requestWorkspacePr) throw new Error("The bridge module already has a PR requester");
         requestWorkspacePr = request;

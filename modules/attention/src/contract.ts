@@ -2,8 +2,16 @@ import { type BridgeCaller, defineInterface } from "@pi-spore/module-api";
 import type { Approval, FileQuestionRequest, HomeNotice, Question } from "@pi-spore/shared";
 import type { Static, TSchema } from "typebox";
 
+export interface OpenDecision {
+  id: string;
+  workspaceId: string;
+  kind: "question" | "approval";
+  approvalKind: string | null;
+}
+
 /** Questions agents file for the user, for the bridge module. */
 export interface Questions {
+  openDecisions(workspaceIds: ReadonlySet<string>): OpenDecision[];
   /**
    * Files an open question from the calling agent. It shows on Home until the user answers it.
    * The caller checks that the request's `artifacts` exist; this only records their paths.

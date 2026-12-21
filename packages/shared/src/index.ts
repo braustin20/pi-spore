@@ -221,6 +221,13 @@ export {
   TestProof,
 } from "./pipelines.js";
 export {
+  LatestPipeline,
+  PREREQUISITE_LIMIT,
+  ProjectStatus,
+  STATUS_LABEL_LENGTH,
+  STATUS_LIMIT,
+} from "./project-status.js";
+export {
   AddProjectRequest,
   Project,
   ProjectConfigView,

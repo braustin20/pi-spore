@@ -1081,6 +1081,32 @@ describe("a stage agent's question to the asking chat", () => {
     expect((await getRun(server, run.id)).turns[0]?.question).toBeUndefined();
   });
 
+  it("distinguishes asking from blocked in project status without exposing the question or error", async () => {
+    const server = await start({ env: scriptEnv({ worker: [ASK, { error: LIMIT }] }) });
+    const { workspaceId, agentId } = await workspace(server, "waiting");
+    const {
+      workspace: { projectId },
+    } = await json<{ workspace: { projectId: string } }>(
+      await server.request("GET", `/api/workspaces/${workspaceId}`),
+    );
+    const status = async () =>
+      json(await server.request("GET", `/api/workspaces/projects/${projectId}/status`));
+    userPipeline(server.paths.root, "p", IMPLEMENT);
+    const { run } = await json<{ run: PipelineRun }>(await startRun(server, workspaceId), 201);
+    const question = await openQuestion(server, run.id);
+    const asking = await status();
+    expect(asking).toMatchObject({
+      decisions: [],
+      workspaces: [{ pipeline: { asking: true, blocked: false } }],
+    });
+    expect(JSON.stringify(asking)).not.toContain(ASK.ask);
+    await json(await answer(server, agentId, workspaceId, question.id));
+    await until(async () => (await getRun(server, run.id)).blocked !== undefined);
+    const blocked = await status();
+    expect(blocked).toMatchObject({ workspaces: [{ pipeline: { asking: false, blocked: true } }] });
+    expect(JSON.stringify(blocked)).not.toContain(LIMIT);
+  });
+
   it("refuses an answer from another chat, and a second answer", async () => {
     const server = await start({ env: scriptEnv({ worker: [ASK, DONE] }) });
     const { workspaceId, agentId } = await workspace(server, "refused");

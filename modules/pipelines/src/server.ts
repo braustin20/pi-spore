@@ -49,7 +49,12 @@ import {
   type TestProof,
 } from "@pi-spore/shared";
 import Type, { type Static } from "typebox";
-import { type Pipelines, PipelinesKey, type StartRunRequest } from "./contract.js";
+import {
+  LatestPipelineKey,
+  type Pipelines,
+  PipelinesKey,
+  type StartRunRequest,
+} from "./contract.js";
 import { type AddedLines, type DiffRender, NO_DIFF, renderDiff } from "./diff.js";
 import { cutPipeline, loadPipelines, ROUTE_MODEL } from "./files.js";
 
@@ -3024,6 +3029,27 @@ export const pipelinesModule: ServerModule = {
       },
     };
     host.provide(PipelinesKey, api);
+    host.provide(LatestPipelineKey, (workspaceId) => {
+      const run = host.store.get<RunRow>(
+        "SELECT * FROM pipelines_runs WHERE workspace_id = ? ORDER BY created_at DESC, id DESC LIMIT 1",
+        workspaceId,
+      );
+      if (!run) return undefined;
+      const running = run.state === "running";
+      return {
+        id: run.id,
+        pipelineId: run.pipeline_id,
+        state: run.state,
+        paused: running && run.paused_at !== null,
+        blocked: blockedOf(run) !== undefined,
+        asking:
+          running &&
+          turnRows(run.id).some(
+            (turn) =>
+              turn.report === null && turn.error === null && openQuestionOf(turn) !== undefined,
+          ),
+      };
+    });
 
     host.routes.get("/workspaces/:id", async (c) =>
       c.json({ pipelines: await entriesOf(c.req.param("id")) }),

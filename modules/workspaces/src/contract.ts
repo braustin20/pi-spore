@@ -3,6 +3,7 @@ import type {
   ArchiveWorkspaceResponse,
   CreateWorkspaceRequest,
   CreateWorkspaceResponse,
+  ProjectStatus,
   StepReport,
   Workspace,
   WorkspaceState,
@@ -71,6 +72,8 @@ export interface Workspaces {
    * call. Throws ApiError as `create` does.
    */
   planner(projectId: string): Promise<Workspace>;
+  /** The bridge supplies the read model, but only user routes may accept a project id. */
+  setProjectStatusReader(read: (projectId: string) => Promise<ProjectStatus>): void;
   /**
    * Archives a workspace as `POST /api/workspaces/:id/archive` does, with the same errors: 404, 409 for the planner,
    * 409 `bad_state` when it is archived already, and 409 `<step>_failed` when a step fails and `force` is false.
