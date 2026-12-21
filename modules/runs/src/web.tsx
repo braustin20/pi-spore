@@ -12,7 +12,6 @@ import {
   ProjectList,
   parse,
   Run,
-  RunEvent,
   RunPrSubject,
   type RunState,
   type Workspace,
@@ -39,6 +38,8 @@ import {
 import { Network } from "lucide-react";
 import { type SubmitEvent, useEffect, useState } from "react";
 import Type from "typebox";
+import { subscribeRuns } from "./run-data.js";
+import { RunPane } from "./run-pane.js";
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -67,10 +68,7 @@ const RunBody = Type.Object({ run: Run });
 function useRuns(): Run[] | undefined {
   const api = useApi();
   const [runs, setRuns] = useState<Run[] | undefined>();
-  useEffect(
-    () => api.subscribe("runs:list", (raw) => setRuns(parse(RunEvent, raw, "run event").runs)),
-    [api],
-  );
+  useEffect(() => subscribeRuns(api, setRuns), [api]);
   return runs;
 }
 
@@ -464,7 +462,9 @@ export const runsWeb: WebModule = {
     const attention = host.use(AttentionWebKey);
     DeclineNote = attention.DeclineNote;
     attention.addApprovalView("run-pr", RunPrView);
-    host.use(WorkspaceViewKey).addPanel({ id: "run", order: 7, component: RunPanel });
+    const view = host.use(WorkspaceViewKey);
+    view.addPanel({ id: "run", order: 7, component: RunPanel });
+    view.addTab({ id: "run", title: "Run", order: 7, component: RunPane });
     host.addPage({
       path: "/runs",
       title: "Runs",

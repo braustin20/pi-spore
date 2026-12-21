@@ -41,7 +41,6 @@ import {
   TabsTrigger,
   Tooltip,
   useConfirm,
-  usePane,
   usePhone,
   useStoredFlag,
   useStoredWidth,
@@ -61,17 +60,27 @@ import {
   Plus,
   X,
 } from "lucide-react";
-import { type ComponentType, type ReactNode, type SubmitEvent, useEffect, useState } from "react";
+import {
+  type ComponentType,
+  type ReactNode,
+  type SubmitEvent,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import Type from "typebox";
 import { ago, groupByProject, type ProjectGroup, reduceWorkspaceList } from "./list.js";
 import { defaultWidths, layoutPanels, type PanelSize, phonePane } from "./panel-layout.js";
 import {
   type CreateWorkspaceFormProps,
   type LandingButton,
+  readWorkspaceTarget,
   type UseWorkspaceStatus,
   type WorkspacePanel,
   type WorkspaceStatus,
   type WorkspaceTab,
+  type WorkspaceTarget,
   WorkspaceViewKey,
 } from "./web-contract.js";
 
@@ -111,6 +120,15 @@ const ISOLATION_CHIP: Record<Isolation, string> = {
 };
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+function subscribeHash(onChange: () => void): () => void {
+  window.addEventListener("hashchange", onChange);
+  return () => window.removeEventListener("hashchange", onChange);
+}
+
+function useLocationHash(): string {
+  return useSyncExternalStore(subscribeHash, () => window.location.hash);
+}
 
 /** The notes to show after a create: warnings, copied files, and step results. */
 const createdNotes = (result: CreateWorkspaceResponse): Note[] => [
@@ -862,6 +880,8 @@ function RightColumn({
   onResetWidth,
   onNotes,
   onCollapse,
+  target,
+  chatId,
 }: {
   workspace: Workspace;
   project: Project | undefined;
@@ -873,8 +893,16 @@ function RightColumn({
   onResetWidth: () => void;
   onNotes: (notes: Note[]) => void;
   onCollapse: () => void;
+  target?: WorkspaceTarget | undefined;
+  chatId?: string | undefined;
 }) {
   const sortedTabs = [...tabs].sort((a, b) => a.order - b.order);
+  const currentTab = useRef<HTMLButtonElement>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reveal the trigger only on open or tab change.
+  useEffect(() => {
+    currentTab.current?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }, [tab]);
+
   // The panels mount while Details is open, and again for each workspace. Each mount is a new round with no panel
   // loaded, so a late call from an earlier round finds a different number and changes nothing.
   const mounted = tab === "details" ? workspace.id : undefined;
@@ -929,12 +957,16 @@ function RightColumn({
               phone && "[scrollbar-width:none]",
             )}
           >
-            <TabsTrigger value="details">
+            <TabsTrigger value="details" ref={tab === "details" ? currentTab : undefined}>
               Details
               {loading && <Spinner className="ml-1.5" />}
             </TabsTrigger>
             {sortedTabs.map((extra) => (
-              <TabsTrigger key={extra.id} value={extra.id}>
+              <TabsTrigger
+                key={extra.id}
+                value={extra.id}
+                ref={tab === extra.id ? currentTab : undefined}
+              >
                 {extra.title}
               </TabsTrigger>
             ))}
@@ -974,7 +1006,12 @@ function RightColumn({
         </TabsContent>
         {sortedTabs.map((extra) => (
           <TabsContent key={extra.id} value={extra.id} className="flex flex-col">
-            <extra.component key={workspace.id} workspace={workspace} />
+            <extra.component
+              key={workspace.id}
+              workspace={workspace}
+              target={target}
+              chatId={chatId}
+            />
           </TabsContent>
         ))}
       </Tabs>
@@ -1040,7 +1077,8 @@ function WorkspacesView({
   );
   const [tab, setTab] = useState("details");
   const phone = usePhone();
-  const pane = usePane();
+  const hash = useLocationHash();
+  const routeTarget = readWorkspaceTarget(hash);
 
   useEffect(() => {
     api
@@ -1066,13 +1104,28 @@ function WorkspacesView({
   // A planner workspace is chat only: no details column and no tabs.
   const details = workspace !== undefined && !workspace.planner;
   const paneTabs = details ? orderedTabs() : [];
+  const requestedTab = paneTabs.find((candidate) => candidate.id === routeTarget.tab)?.id;
+  useEffect(() => {
+    if (!phone && details && routeTarget.tab !== undefined) {
+      setTab(requestedTab ?? "details");
+    }
+  }, [phone, details, routeTarget.tab, requestedTab]);
+  useEffect(() => {
+    if (!phone && details && routeTarget.tab !== undefined) setRightOpen(true);
+  }, [phone, details, routeTarget.tab, setRightOpen]);
   const shown = phone
     ? phonePane({
-        pane,
+        pane: routeTarget.tab,
         tabIds: paneTabs.map((candidate) => candidate.id),
         hasWorkspace: workspace !== undefined,
       })
     : "main";
+  const target =
+    requestedTab &&
+    ((phone && typeof shown === "object" && shown.tab === requestedTab) ||
+      (!phone && tab === requestedTab))
+      ? routeTarget.target
+      : undefined;
   const wide = tabs.find((candidate) => candidate.id === tab)?.wide === true;
   const layout = layoutPanels({
     window: windowWidth,
@@ -1133,6 +1186,11 @@ function WorkspacesView({
     middle = <Landing projectId={projectId} />;
     landingOpen = true;
   }
+
+  const selectTab = (next: string) => {
+    setTab(next);
+    if (routeTarget.tab !== undefined || routeTarget.target !== undefined) switchPane(next);
+  };
 
   const listColumn = (
     <WorkspaceListColumn
@@ -1239,6 +1297,8 @@ function WorkspacesView({
           tab={shown.tab}
           onTab={switchPane}
           size={layout.right}
+          target={target}
+          chatId={params.chatId}
           phone
           onResize={setRightWidth}
           onResetWidth={() => setRightWidth(defaults.right)}
@@ -1254,8 +1314,10 @@ function WorkspacesView({
             workspace={workspace}
             project={project}
             tab={tab}
-            onTab={setTab}
+            onTab={selectTab}
             size={layout.right}
+            target={target}
+            chatId={params.chatId}
             phone={false}
             onResize={setRightWidth}
             onResetWidth={() => setRightWidth(defaults.right)}

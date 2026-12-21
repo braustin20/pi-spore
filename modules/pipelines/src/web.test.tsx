@@ -1,4 +1,9 @@
 // @vitest-environment happy-dom
+import {
+  readWorkspaceTarget,
+  type WorkspaceTarget,
+  workspaceDestinationHref,
+} from "@pi-spore/mod-workspaces/web";
 import { type ApiClient, ApiContext, type WebHost } from "@pi-spore/module-api";
 import {
   type Agent,
@@ -89,7 +94,13 @@ afterEach(() => {
 
 /** The tab and the chat panel the module adds in `setup`. */
 function setUp() {
-  let tab: ComponentType<{ workspace: Workspace }> | undefined;
+  let tab:
+    | ComponentType<{
+        workspace: Workspace;
+        target?: WorkspaceTarget | undefined;
+        chatId?: string | undefined;
+      }>
+    | undefined;
   let chatPanel: ComponentType<{ chatId: string }> | undefined;
   const view = {
     addTab: (added: { component: typeof tab }) => (tab = added.component),
@@ -103,7 +114,13 @@ function setUp() {
   return { Tab: tab, ChatPanel: chatPanel };
 }
 
-async function mount(first: PipelineRun[], startable: unknown[] = []) {
+async function mount(
+  first: PipelineRun[],
+  startable: unknown[] = [],
+  target?: WorkspaceTarget,
+  selectedWorkspace = workspace,
+  selectedChatId = "chat",
+) {
   const { Tab } = setUp();
   let listener: ((raw: unknown) => void) | undefined;
   const sent: { method: string; path: string; body?: unknown }[] = [];
@@ -121,15 +138,21 @@ async function mount(first: PipelineRun[], startable: unknown[] = []) {
   container = document.body.appendChild(document.createElement("div"));
   const root = container;
   reactRoot = createRoot(root);
-  await act(async () =>
-    reactRoot?.render(
-      <ApiContext value={api}>
-        <Tab workspace={workspace} />
-      </ApiContext>,
-    ),
-  );
+  const render = (nextTarget: WorkspaceTarget | undefined) =>
+    act(async () =>
+      reactRoot?.render(
+        <ApiContext value={api}>
+          <Tab
+            workspace={selectedWorkspace}
+            chatId={selectedChatId}
+            {...(nextTarget ? { target: nextTarget } : {})}
+          />
+        </ApiContext>,
+      ),
+    );
+  await render(target);
   const send = (runs: PipelineRun[]) => act(async () => listener?.({ type: "runs", runs }));
-  return { root, send, sent };
+  return { root, send, sent, update: render };
 }
 
 const card = (root: HTMLElement, id: string) =>
@@ -233,6 +256,135 @@ describe("Pipeline tab", () => {
     await act(async () => toggle(card(root, "old")).click());
     // Two turns and the Gates row.
     expect(rows(card(root, "old"))).toHaveLength(3);
+  });
+
+  it("opens a specific earlier execution and finding in another workspace", async () => {
+    const olderTask = { ...TASK, id: "old-task", runId: "old-run" };
+    const olderReview = turn({
+      id: "old-review",
+      runId: "old-run",
+      stageIndex: 1,
+      stage: "review",
+      kind: "review",
+      role: "reviewer",
+      createdAt: 11 * MIN,
+      reportedAt: 12 * MIN,
+      report: {
+        turn: "old-review",
+        summary: "Needs a fix",
+        verdict: "revise",
+        findings: [
+          { severity: "blocking", title: "Handle the empty input" },
+          { severity: "minor", title: "Name the empty state" },
+        ],
+      },
+    });
+    const older = run({
+      id: "old-run",
+      workspaceId: "W2",
+      pipelineId: "old",
+      state: "passed",
+      stageIndex: 2,
+      turns: [olderTask, olderReview],
+      gateRuns: [{ stage: "verify", round: 1, state: "passed" }],
+    });
+    const latest = run({
+      id: "new-run",
+      workspaceId: "W2",
+      pipelineId: "new",
+      turns: [{ ...TASK, id: "new-task", runId: "new-run" }],
+    });
+    const href = workspaceDestinationHref({
+      workspaceId: "W2",
+      chatId: "chat",
+      tab: "pipeline",
+      runId: "old-run",
+      turnId: "old-review",
+      finding: 2,
+    });
+    expect(href).toBe(
+      "#/workspaces/W2/chats/chat?pane=pipeline&run=old-run&turn=old-review&finding=2",
+    );
+    const route = readWorkspaceTarget(href);
+    const { root, update } = await mount([latest, older], [], route.target, {
+      ...workspace,
+      id: "W2",
+    });
+
+    expect(rows(card(root, "old")).map((row) => row.getAttribute("aria-expanded"))).toEqual([
+      "false",
+      "true",
+      "false",
+    ]);
+    expect(root.textContent).toContain("Handle the empty input");
+    expect(root.textContent).toContain("Name the empty state");
+    const minor = [...root.querySelectorAll("button")].find(
+      (element) => element.textContent?.trim() === "1 minor",
+    );
+    expect(minor?.getAttribute("data-state")).toBe("open");
+    expect(rows(card(root, "new"))).toHaveLength(0);
+
+    await update({ runId: "old-run", gate: "verify" });
+    expect(rows(card(root, "old")).map((row) => row.getAttribute("aria-expanded"))).toEqual([
+      "false",
+      "false",
+      "true",
+    ]);
+    expect(root.textContent).toContain("The gates passed.");
+  });
+
+  it("does not show a later gate round for an earlier round target", async () => {
+    const gated = run({
+      state: "passed",
+      stageIndex: 2,
+      turns: [TASK],
+      gateRuns: [
+        { stage: "verify", round: 1, state: "failed" },
+        { stage: "verify", round: 2, state: "passed" },
+      ],
+    });
+    const { root, update } = await mount([gated], [], {
+      runId: "r1",
+      gate: "verify",
+      round: 1,
+    });
+
+    expect(root.textContent).toContain("requested gate output is not available");
+    expect(root.textContent).not.toContain("The gates passed.");
+    expect(rows(card(root, "default"))).toHaveLength(0);
+    expect(card(root, "default").querySelector("a")?.getAttribute("href")).toBe(
+      "#/workspaces/W1/chats/chat?pane=pipeline&run=r1",
+    );
+
+    await update({ runId: "r1", gate: "verify", round: 2 });
+    expect(rows(card(root, "default")).at(-1)?.getAttribute("aria-expanded")).toBe("true");
+    expect(root.textContent).toContain("The gates passed.");
+  });
+
+  it("does not open another run or turn for a stale destination", async () => {
+    const latest = run({ id: "new-run", pipelineId: "new", state: "passed", turns: [TASK] });
+    const older = run({ id: "old-run", pipelineId: "old", state: "passed", turns: [TASK] });
+    const { root, update } = await mount([latest, older], [], { runId: "missing" });
+
+    expect(root.textContent).toContain("not available in this workspace");
+    expect(rows(card(root, "new"))).toHaveLength(0);
+    expect(rows(card(root, "old"))).toHaveLength(0);
+
+    await update({ runId: "old-run", turnId: "missing-turn" });
+    expect(root.textContent).toContain("requested pipeline turn is not available");
+    expect(rows(card(root, "old"))).toHaveLength(0);
+    expect(rows(card(root, "new"))).toHaveLength(0);
+    expect(card(root, "old").querySelector('a[href*="run=old-run"]')?.getAttribute("href")).toBe(
+      "#/workspaces/W1/chats/chat?pane=pipeline&run=old-run",
+    );
+
+    const malformed = readWorkspaceTarget(
+      "#/workspaces/W1/chats/chat?pane=pipeline&run=old-run&finding=nope",
+    ).target;
+    await update(malformed);
+    expect(root.textContent).toContain("requested pipeline detail is not available");
+    expect(rows(card(root, "old"))).toHaveLength(0);
+    expect(rows(card(root, "new"))).toHaveLength(0);
   });
 
   it("shows the elapsed time of an active run in the header, from the first turn to now", async () => {

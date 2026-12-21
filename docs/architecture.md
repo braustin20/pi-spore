@@ -1055,6 +1055,15 @@ fail_first = "artifact"
   open findings. The current stage of a paused run shows a pause icon, not a spinner. A chat panel shows, at the end of a
   stage chat while its turn is open on a running run that is not paused: "The pipeline goes on after this
   turn. To stop it, use Pause on the Pipeline tab."
+- Destination links: `workspaceDestinationHref` in the workspaces web contract builds a link to an existing
+  tab on the current workspace or chat route. For example,
+  `#/workspaces/<workspace>/chats/<chat>?pane=pipeline&run=<execution>&turn=<turn>` opens that execution and
+  turn, including an earlier run in another workspace. Add `finding=<one-based position>` to select the finding's
+  containing turn (findings have no independent id), or `gate=<stage name>` with optional `round=<one-based
+  round>` to select its Gates row and available output. A round link is available only for the newest recorded
+  round of that stage; older rounds offer the containing run instead. `chatId` is optional; without it the
+  workspace's normal middle chat remains the destination. Unknown tabs, runs, turns, findings, and gates do not fall back to the
+  latest result. The containing run or Pipeline tab is offered as a link when the requested detail is unavailable.
 - CLI: `pi-spore pipeline list <workspace>`, `pipeline start <workspace> <pipeline> (--brief <text> | --brief-file
   <path>) [--name <text>]`, `pipeline runs <workspace>`, `pipeline show <run>` (both print the name when set),
   `pipeline cancel <run>`, `pipeline retry <run>`.
@@ -1230,6 +1239,20 @@ The `runs` module (not core, requires `projects`, `workspaces`, `agents`, `artif
   error, and Retry, which calls the pipeline's retry route. A running run's card has Cancel, with
   a confirm that names what stops. Home shows a `run-pr` approval with the head and base and an editable title and
   body. The body shows as rendered Markdown, with Preview and Edit buttons.
+- **Run tab.** This read-only workspace tab follows `runs:list` and `pipelines:<workspace>` for the open
+  workspace and the selected coordinator's lane workspaces. It defaults to the workspace's coordinator run,
+  otherwise the active or latest local pipeline. The selector also offers a lane's parent run and earlier
+  local executions. An explicit choice lasts while the tab stays mounted in this workspace.
+  - Activity orders run, lane, lane question and execution creation, turn reports (including verdicts and
+    fixes), and execution ends by their recorded times, breaking ties by event kind and source id. The tab
+    keeps observed questions and completed work across snapshots. Only a lane's observed `pipelineRunId` in
+    its workspace connects an attempt to that lane. Earlier attempts not seen here may be missing.
+  - The topics are snapshots, not a history. `runs:list` has only open questions. Stage question and answer
+    times are on the bridge responses, not on the pipeline topic. A question disappearing is not a dated
+    decision. Gate rounds, merge steps and the PR-opened state have no event times here either.
+  - Agents shows the current coordinator, lanes by wave, the current execution's latest turn per agent and
+    latest gate rounds. A blocking finding is a review result, not a blocked job. Links open existing chats,
+    Changes, Pipeline targets (section 8) or Home. Only a failed gate with a log offers an output link.
 - CLI: `pi-spore run start <project> <name> [--base <line>] [--gate <action>]...`, `run list [--project <id>]`,
   `run show <run>`, `run cancel <run>`.
 
@@ -3112,7 +3135,9 @@ fill it through the workspaces web interface `WorkspaceViewKey`:
 - `addTab` adds a tab after Details (Terminals). A `wide` tab widens the column while it is open. Its component
   mounts only while the tab is open.
 - `setMain` sets the middle pane. The agents module sets the chat. The route `#/workspaces/<id>/chats/<chat>`
-  passes `chatId`; without it the pane shows the active orchestrator chat.
+  passes `chatId`; without it the pane shows the active orchestrator chat. A linked tab can also use
+  `?pane=<tab id>` on the workspace or chat route; desktop opens that tab without changing the middle chat, and
+  ordinary workspace and chat links omit the query so an old destination is cleared.
 - `setLanding` sets the landing page: what `#/workspaces` and `#/workspaces/in/<project>` show with no workspace
   open (ADR 0176). It also takes the label and icon of the list header's link to that page, before the New workspace
   button. The link keeps the list's project and is lit while the landing page shows. Without a landing those routes
@@ -3142,7 +3167,8 @@ its own default (640 px, or half the window). A terminal fits once when a drag e
 On a phone the view shows one pane (`phonePane` in `modules/workspaces/src/panel-layout.ts`). The chat fills the
 screen under a bar with a menu button, the workspace name and a scrollable row of right tabs.
 `?pane=list` opens the list as a drawer;
-`?pane=<tab id>` opens that tab as a full-screen sheet with a Back button. No resize handles; the stored widths and
+`?pane=<tab id>` opens that tab as a full-screen sheet with a Back button. A destination link can keep a chat in
+the route, so Back returns to that chat. No resize handles; the stored widths and
 open flags are not touched. The archive button shows on touch screens. Diffs are always unified on a phone.
 
 ## 14. Data layout
