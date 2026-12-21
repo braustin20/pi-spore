@@ -122,7 +122,7 @@ execution via heredoc".
 - 17:24:29. pi-spore status `ready`, handoff still `running`; the Hermes run status `unknown`.
 - 17:24:53.895. Handoff `uncertain`. Home item `uncertain:01M8F0CEQPEY2RDVPF5V2ZX3JQ`, "A Hermes handoff needs your
   decision". Chat message: "Hermes restarted during the run; whether its last step finished is not known. ... Side
-  effects that already happened in Hermes are not undone." [p1-08-home.png](hermes-acceptance/p1-08-home.png),
+  effects that already happened in Hermes are not undone." [p1-08-home.png](hermes-acceptance/p1-08-home.png) (username redacted),
   [p1-08-uncertain.png](hermes-acceptance/p1-08-uncertain.png).
 - Reconcile view (`GET /api/hermes/handoffs/<id>/reconcile`): run status `unknown`, last tool started `terminal:
   sleep 55`, last tool finished `terminal`, and the stored messages (three finished `sleep 55`).
