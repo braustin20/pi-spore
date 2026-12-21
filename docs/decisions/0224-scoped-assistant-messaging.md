@@ -23,7 +23,7 @@ assistant's sessions, and would treat a question like a request to run work.
   Revoking an assistant permanently ends all its grants. Enroll again with a new identity and credential.
 - Store only a verifier in SQLite. Create the credential in a fresh private file under the app home. Return the
   location, never the bearer. The operator transfers it privately. No automatic pairing or secret export.
-- Setup, storage, desktop replies and the [peer API](../messaging.md) are built. The CLI is planned.
+- Setup, storage, desktop replies, the scoped CLI and the [peer API](../messaging.md) are built.
   The API uses two independent listeners, one on loopback and one on the desktop's Tailscale address,
   on separate ports, both off by default. Both accept only messaging credentials, with the same scope.
   No Serve or Funnel. The operator must separately restrict

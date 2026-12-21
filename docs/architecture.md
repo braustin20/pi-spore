@@ -445,7 +445,7 @@ packages/
   server/       the runnable server: startup and the plain-list module registry
   ui/           shared web components, stylesheet, and themes (Tailwind + Radix, ADR 0029)
   web/          React app shell (top bar, rail, theme menu) and web module registry
-  cli/          pi-spore CLI over the HTTP API, and the commands that run the server (ADR 0184)
+  cli/          pi-spore CLI over the HTTP APIs, scoped loopback messaging, and server commands (ADR 0184)
 modules/<id>/   one npm package per module, @pi-spore/mod-<id>
   src/server.ts server entry: exports the ServerModule and any interface keys and types
   src/web.tsx   web entry: exports the WebModule (pages)
@@ -2762,8 +2762,15 @@ service. Restart to bind, move or close a listener. Process exit closes both.
 
 Both take the same messaging bearer and expose only `POST /submit`, `/status` and `/replies`, outside
 the desktop app. See [messaging.md](messaging.md) for guards, wire format, errors and the operator's
-separate source firewall rule. No Serve or Funnel. No messaging CLI or UI yet. The API does not sandbox
-a local process or change desktop authentication.
+separate source firewall rule. No Serve or Funnel.
+
+The scoped CLI in `packages/cli/src/messaging.ts` reads one JSON object from stdin and POSTs directly to
+`http://127.0.0.1:<port>/{submit,status,replies}`. It requires `--credential-file`; submit also requires
+`--retry-key`, and `--port` defaults to 7431. It checks a private regular credential file, its parent
+directory modes, and the issued credential format. It does not read the desktop token or honor desktop
+URL, port, or token overrides. It does not follow redirects, use a proxy, or fall back to another address.
+Success prints only validated JSON; errors use safe stderr and a nonzero exit. There is no messaging UI
+or automatic responder. The CLI and API do not sandbox a local process or change desktop authentication.
 
 ## 11. Unity module
 
@@ -3635,8 +3642,11 @@ row and is tried again on the next sweep. Each kind of data deleted gets one log
 - CLI for jobs: `pi-spore jobs [--all]` (id, kind, state, step, error), `pi-spore jobs retry <id>`, `pi-spore jobs
   cancel <id>`.
 - `GET /api/health` returns status, version, uptime, and enabled modules. Store status is added with the store.
-- The CLI (`pi-spore`) reads `~/.pi-spore/token` and calls the API. Agents use spore-bridge instead. Its server
-  address is `PI_SPORE_URL`, else `http://127.0.0.1:$PI_SPORE_PORT`, else `http://127.0.0.1:7420`.
+- The desktop CLI (`pi-spore`) reads `~/.pi-spore/token` and calls the API. Agents use spore-bridge instead. Its
+  server address is `PI_SPORE_URL`, else `http://127.0.0.1:$PI_SPORE_PORT`, else `http://127.0.0.1:7420`.
+  The `messaging submit`, `messaging status`, and `messaging replies` subcommands are independent: they dispatch
+  before that URL or token resolution and use only the scoped peer API and explicit credential file described in
+  section 11i. See [messaging.md](messaging.md) for flags, stdin/stdout, retry, polling, and safe remote examples.
 - The CLI also runs the server (ADR 0184). These commands run local programs through `CliDeps.system.run`, with argv
   and no shell; tests fake it. `CliDeps.system.capture` is the same with stdout and stderr captured into one string,
   for the program whose output must not reach the terminal.

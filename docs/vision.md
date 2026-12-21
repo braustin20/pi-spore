@@ -242,7 +242,8 @@ not built in v1.
 
 ## R16. CLI and API
 
-- R16.1 An HTTP API with TypeBox schemas. The CLI uses only this API.
+- R16.1 An HTTP API with TypeBox schemas. The desktop CLI uses only this API; the scoped messaging CLI uses
+  only the messaging peer API.
 - R16.2 Mutating requests are idempotent through client-supplied keys.
 - R16.3 Mutating agent tools are replay-safe through operation receipts keyed by the job and tool call.
 
@@ -295,11 +296,11 @@ not built in v1.
   cannot resume earlier work or read earlier replies.
 - R19.10 The messaging service records notices, questions and replies without per-message acceptance.
   The user can read threads and reply through the desktop API. Assistants can poll only their own requests
-  and addressed replies through the service. No tasks, approvals, model configuration, raw memory, Hermes
-  sessions or terminal. No automated responder or UI yet.
+  and addressed replies through the service or scoped CLI. No tasks, approvals, model configuration, raw memory,
+  Hermes sessions or terminal. No automated responder or UI yet.
 - R19.11 Separate opt-in loopback and Tailscale listeners offer the same messaging API. The operator limits
   the Tailscale port by source in the desktop firewall. No Serve or Funnel for messaging. The scope applies
-  to the API and planned CLI, not to the assistant process.
+  to the API and CLI, not to the assistant process.
 
 ## Out of scope for v1
 

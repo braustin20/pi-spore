@@ -8,7 +8,8 @@ section, update this map in the same change.
 - [vision.md](vision.md): the requirements, numbered R1 to R19, and what is out of scope for v1.
 - [design.md](design.md): the visual design: feel, themes, type, shape, layout, components, and accessibility.
 - [open-questions.md](open-questions.md): unsettled points, each with where it is used.
-- [messaging.md](messaging.md): assistant messaging settings, private transfer, firewall, HTTP contract and rollback.
+- [messaging.md](messaging.md): assistant messaging settings, private transfer, scoped CLI, remote HTTP examples,
+  firewall, contract and rollback.
 
 ## Architecture
 
