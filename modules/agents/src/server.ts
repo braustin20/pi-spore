@@ -380,9 +380,9 @@ export function createAgentsModule(
       for (const row of host.store.all<Row>("SELECT * FROM agents_agents"))
         agents.track(toRecord(row));
 
-      let prepareContext: DeliveryContextHook = async () => ({
-        text: "Project context unavailable.",
-      });
+      let prepareContext: DeliveryContextHook = async () => {
+        throw new Error("No delivery context hook registered with setDeliveryContext");
+      };
       const queue = new Deliveries({
         store: host.store,
         jobs: host.jobs,

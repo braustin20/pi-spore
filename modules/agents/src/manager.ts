@@ -553,7 +553,10 @@ export class AgentManager {
       this.clearIdle(live);
       if (prepare) context = await prepare(this.options.workspace(live.record.workspaceId));
     } finally {
-      if (prepare) delete live.preparingContext;
+      if (prepare) {
+        delete live.preparingContext;
+        if (!context) this.armIdle(live);
+      }
     }
     this.setWaiting(live, null);
     if (live.record.title === null) this.setTitle(live, chatTitle(message));
