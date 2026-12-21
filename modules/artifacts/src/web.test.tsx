@@ -319,6 +319,7 @@ describe("a linked file on a question on Home", () => {
     attentionWeb.setup({
       api,
       use: () => ({
+        useProjectAgentData: () => ({ projects: [], workspaces: [] }),
         DialogCard,
         addChatPanel: () => {},
         setUserWaits: () => {},

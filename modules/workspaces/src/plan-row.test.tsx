@@ -19,9 +19,19 @@ const project: Project = {
   createdAt: 0,
 };
 
-const workspace = (id: string, planner = false): Workspace => ({
+const projectTwo: Project = {
+  ...project,
+  id: "p2",
+  name: "Tools",
+  slug: "tools",
+  path: "/tmp/tools",
+};
+
+const visitsKey = "pi-spore.project-agents.visits";
+
+const workspace = (id: string, planner = false, projectId = "p1"): Workspace => ({
   id,
-  projectId: "p1",
+  projectId,
   name: planner ? "Plan" : `Work ${id}`,
   slug: id,
   isolation: planner ? "in-place" : "new",
@@ -34,9 +44,11 @@ const workspace = (id: string, planner = false): Workspace => ({
 
 const pages: WebPage[] = [];
 const main = vi.fn();
+let view: WorkspaceView | undefined;
 workspacesWeb.setup({
-  provide: (_key: unknown, view: WorkspaceView) =>
-    view.setMain(({ workspace, chatId, projectAgent }) => {
+  provide: (_key: unknown, provided: WorkspaceView) => {
+    view = provided;
+    provided.setMain(({ workspace, chatId, projectAgent }) => {
       main(workspace.id, chatId);
       return (
         <p>
@@ -44,9 +56,29 @@ workspacesWeb.setup({
           {projectAgent?.name}
         </p>
       );
-    }),
+    });
+  },
   addPage: (page: WebPage) => pages.push(page),
 } as unknown as WebHost);
+
+function ProjectAgentProbe({
+  useHref,
+  useData,
+}: {
+  useHref: () => string | undefined;
+  useData: WorkspaceView["useProjectAgentData"];
+}) {
+  const href = useHref();
+  const data = useData();
+  return (
+    <div
+      data-testid="probe"
+      data-href={href}
+      data-projects={data.projects?.map((each) => each.id).join(",") ?? ""}
+      data-workspaces={data.workspaces?.map((each) => each.id).join(",") ?? ""}
+    />
+  );
+}
 
 let container: HTMLElement;
 let root: Root;
@@ -54,6 +86,7 @@ afterEach(() => {
   act(() => root.unmount());
   container.remove();
   window.location.hash = "";
+  localStorage.clear();
   main.mockClear();
   vi.restoreAllMocks();
 });
@@ -83,7 +116,20 @@ function setup(workspaces: Workspace[], projects = [project]) {
       );
     });
   };
-  return { show, send };
+  const showProbe = async () => {
+    const useHref = pages.find((each) => each.path === "/project-agents")?.rail?.useHref;
+    const useData = view?.useProjectAgentData;
+    if (!useHref || !useData) throw new Error("No Project Agent rail or data hook");
+    await act(async () => {
+      root.render(
+        <ApiContext value={api}>
+          <ProjectAgentProbe useHref={useHref} useData={useData} />
+        </ApiContext>,
+      );
+    });
+    return container.querySelector<HTMLElement>('[data-testid="probe"]');
+  };
+  return { show, showProbe, send };
 }
 
 it("lists every project without opening a chat and resolves only the chosen Project Agent", async () => {
@@ -93,13 +139,16 @@ it("lists every project without opening a chat and resolves only the chosen Proj
   expect(links.map((link) => link.textContent)).toEqual(["Game", "Tools"]);
   expect(send).not.toHaveBeenCalled();
   expect(main).not.toHaveBeenCalled();
+  expect(localStorage.getItem(visitsKey)).toBeNull();
   const href = links[0]?.getAttribute("href");
   expect(href).toBe("#/project-agents/p1");
   await show("/workspaces");
   expect(container.querySelector('[role="group"] a')?.getAttribute("href")).toBe(href);
   expect(send).not.toHaveBeenCalled();
+  expect(localStorage.getItem(visitsKey)).toBeNull();
   await show("/project-agents/:projectId", { projectId: "p1" });
   expect(send).toHaveBeenCalledExactlyOnceWith("POST", "workspaces/planner", { projectId: "p1" });
+  expect(localStorage.getItem(visitsKey)).toBe(JSON.stringify(["p1"]));
   expect(main).toHaveBeenCalledWith("plan", undefined);
   expect(container.querySelector('a[aria-current="page"]')?.textContent).toBe("Game");
   expect(container.textContent).not.toContain("Details");
@@ -120,6 +169,52 @@ it("reports a failed planner creation without opening a chat", async () => {
   await show("/project-agents/:projectId", { projectId: "p1" });
   expect(container.textContent).toContain("Project p1 not found");
   expect(main).not.toHaveBeenCalled();
+  expect(localStorage.getItem(visitsKey)).toBeNull();
+});
+
+it("resumes the last resolved project after remount, including an older chat", async () => {
+  const planners = [workspace("plan1", true), workspace("plan2", true, "p2")];
+  const first = setup(planners, [project, projectTwo]);
+  await first.show("/project-agents/:projectId", { projectId: "p1" });
+  await first.show("/project-agents/:projectId/chats/:chatId", {
+    projectId: "p2",
+    chatId: "old",
+  });
+  expect(main).toHaveBeenLastCalledWith("plan2", "old");
+  expect(localStorage.getItem(visitsKey)).toBe(JSON.stringify(["p2", "p1"]));
+
+  act(() => root.unmount());
+  container.remove();
+  const second = setup(planners, [project, projectTwo]);
+  const probe = await second.showProbe();
+  expect(probe?.getAttribute("data-href")).toBe("#/project-agents/p2");
+  expect(probe?.getAttribute("data-projects")).toBe("p2,p1");
+  expect(probe?.getAttribute("data-workspaces")).toBe("plan1,plan2");
+});
+
+it("keeps the directory for a removed newest visit and ignores ordinary workspaces", async () => {
+  localStorage.setItem(visitsKey, JSON.stringify(["gone", "p2", "p1"]));
+  const { show, showProbe, send } = setup(
+    [workspace("plan", true), workspace("w1")],
+    [project, projectTwo],
+  );
+  const probe = await showProbe();
+  expect(probe?.getAttribute("data-href")).toBe("#/project-agents");
+  expect(probe?.getAttribute("data-projects")).toBe("p2,p1");
+
+  await show("/project-agents");
+  expect([...container.querySelectorAll("a")].map((link) => link.textContent)).toEqual([
+    "Game",
+    "Tools",
+  ]);
+  await show("/workspaces/:workspaceId", { workspaceId: "w1" });
+  expect(
+    container.querySelector('aside[aria-label="Workspace details"], [aria-label="Show details"]'),
+  ).not.toBeNull();
+  await show("/project-agents/:projectId", { projectId: "gone" });
+  expect(container.textContent).toContain("No such project.");
+  expect(send).not.toHaveBeenCalled();
+  expect(localStorage.getItem(visitsKey)).toBe(JSON.stringify(["gone", "p2", "p1"]));
 });
 
 it("replaces legacy planner links with the same destination, keeping the chat and ordinary workspace details", async () => {

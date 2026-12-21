@@ -29,9 +29,9 @@ The Terminal install, not a new checkout.
 
 - The installer puts the Terminal in `~/.local/share/strata/terminal/<version>` and links `~/.local/bin/strata`.
   It checks the SHA-256 and the signed feed. It touches nothing outside those two places.
-- The old checkout `/home/brandon/LocalLLM/Strata/` (v0.2.11) is not changed. Its `git status` is the same as
+- The old checkout `~/LocalLLM/Strata/` (v0.2.11) is not changed. Its `git status` is the same as
   before.
-- The Terminal reads the data folder from `~/.config/strata/settings.json`: `/home/brandon/LocalLLM/Strata-data`.
+- The Terminal reads the data folder from `~/.config/strata/settings.json`: `~/LocalLLM/Strata-data`.
   New files go in new folders there. Every old file in that folder has the same size and time as before.
 
 Install, after reading `install.sh`:

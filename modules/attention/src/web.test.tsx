@@ -1,9 +1,9 @@
 // @vitest-environment happy-dom
 import { AgentsWebKey } from "@pi-spore/mod-agents/web";
-import { type ApiClient, ApiContext, type WebHost } from "@pi-spore/module-api";
-import type { Inbox, Question } from "@pi-spore/shared";
+import { WorkspaceViewKey } from "@pi-spore/mod-workspaces/web";
+import { type ApiClient, ApiContext, type WebHost, type WebPage } from "@pi-spore/module-api";
+import type { Inbox, Question, RunningItem } from "@pi-spore/shared";
 import { Toaster, TooltipProvider } from "@pi-spore/ui";
-import type { ComponentType } from "react";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -80,9 +80,27 @@ async function render(shown: Question) {
   return renderInbox(inboxWith(shown));
 }
 
-/** Home with `shownInbox` as the only inbox the fake server reports. */
-async function renderInbox(shownInbox: Inbox) {
-  let page: ComponentType | undefined;
+function Badge({ useBadge }: { useBadge: () => number }) {
+  return <output>{useBadge()}</output>;
+}
+
+const directory = {
+  projects: [
+    { id: "P2", name: "Orchard" },
+    { id: "P1", name: "Atlas" },
+    { id: "P3", name: "Northwind" },
+  ],
+  workspaces: [
+    { id: "W1", projectId: "P1", planner: false },
+    { id: "W2", projectId: "P1", planner: true },
+  ],
+};
+
+async function renderInbox(
+  shownInbox: Inbox,
+  data: typeof directory = { projects: [], workspaces: [] },
+) {
+  let page: WebPage | undefined;
   const send = vi.fn(async (_method: string, _path: string, _body?: unknown) => undefined);
   // A focused desktop page reports itself so the server sends no push. These tests ask
   // about answers and approvals, so the focus reports go to their own mock.
@@ -110,23 +128,27 @@ async function renderInbox(shownInbox: Inbox) {
     api,
     use: (key: unknown) => {
       if (key === AgentsWebKey) return agents;
+      if (key === WorkspaceViewKey) return { useProjectAgentData: () => data };
       throw new Error("unexpected module key");
     },
     provide: () => {},
-    addPage: (added: { path: string; component: ComponentType }) => {
-      if (added.path === "/") page = added.component;
+    addPage: (added: WebPage) => {
+      if (added.path === "/") page = added;
     },
   } as unknown as WebHost;
   attentionWeb.setup(host);
   if (!page) throw new Error("the attention module did not add its Home page");
-  const Home = page;
+  const Home = page.component;
+  const useBadge = page.rail?.useBadge;
+  if (!useBadge) throw new Error("missing Home badge");
   container = document.body.appendChild(document.createElement("div"));
   await act(async () => {
     root = createRoot(container as HTMLElement);
     root.render(
       <ApiContext value={api}>
         <TooltipProvider>
-          <Home />
+          <Badge useBadge={useBadge} />
+          <Home params={{}} />
           <Toaster />
         </TooltipProvider>
       </ApiContext>,
@@ -188,40 +210,77 @@ async function renderInbox(shownInbox: Inbox) {
 
 const checked = (element: HTMLElement) => element.getAttribute("aria-checked") === "true";
 
-/** Home with one busy row in its Running panel, and what that chat did last when the agents module has something. */
-const runningInbox = (activity?: string): Inbox => ({
-  items: [],
-  interrupted: [],
-  running: [
-    {
-      agentId: "A1",
-      workspace: { id: "W1", name: "work", projectName: "proj", state: "active" },
-      chat: { id: "C1", kind: "worker", active: true },
-      status: "busy",
-      since: 1,
-      ...(activity === undefined ? {} : { activity }),
-    },
-  ],
-});
+describe("Project Agents on Home", () => {
+  const work: RunningItem = {
+    agentId: "A1",
+    workspace: { id: "W1", name: "Map labels", projectName: "Old name", state: "active" },
+    chat: { id: "C1", title: "Label spacing", kind: "worker", active: true },
+    status: "busy",
+    since: 1,
+  };
+  const planner: RunningItem = {
+    ...work,
+    agentId: "A2",
+    workspace: { ...work.workspace, id: "W2", name: "Plan" },
+    chat: { ...work.chat, id: "C2" },
+  };
 
-describe("the Running panel", () => {
-  it("shows what the chat did last, with the whole line as its title", async () => {
-    const { container } = await renderInbox(runningInbox("Ran bash: npm test"));
-    const row = container.querySelector("li") as HTMLElement;
-    const line = row.querySelector("[title]");
-    expect(line?.getAttribute("title")).toBe("Ran bash: npm test");
-    expect(line?.textContent).toBe("Ran bash: npm test");
-    // The line goes under the chat name, not in its place.
-    expect(row.querySelector("a[href='#/workspaces/W1/chats/C1']")?.textContent).toBeTruthy();
+  it("links idle and unvisited projects in visit order and removes finished work without changing the badge", async () => {
+    const idle = inboxWith(question({}));
+    const { container, click, choice, later } = await renderInbox(idle, directory);
+    const panel = container.querySelector("[aria-label='Project Agents']") as HTMLElement;
+    const links = () =>
+      [...panel.querySelectorAll("a")].map((link) => [link.textContent, link.hash]);
+    const ordered = [
+      ["All agents →", "#/project-agents"],
+      ["Orchard", "#/project-agents/P2"],
+      ["Atlas", "#/project-agents/P1"],
+      ["Northwind", "#/project-agents/P3"],
+    ];
+    expect(links()).toEqual(ordered);
+    expect(panel.textContent?.match(/Agent idle/g)).toHaveLength(3);
+    expect(panel.querySelector("button")).toBeNull();
+    await later({ ...idle, running: [work] });
+    expect(links()).toEqual(ordered);
+    expect(container.querySelector("output")?.textContent).toBe("1");
+    await click(choice("1 running workspace"));
+    expect(panel.querySelector("[title]")).toBeNull();
+    await later(idle);
+    expect(links()).toEqual(ordered);
+    expect(panel.textContent?.match(/No running work/g)).toHaveLength(3);
+    expect(panel.querySelector("button")).toBeNull();
+    expect(container.querySelector("output")?.textContent).toBe("1");
   });
 
-  it("shows no activity line for a chat that has done nothing yet", async () => {
-    const { container } = await renderInbox(runningInbox());
-    const row = container.querySelector("li") as HTMLElement;
-    expect(row.querySelector("[title]")).toBeNull();
-    const chat = row.querySelector("a[href='#/workspaces/W1/chats/C1']") as HTMLElement;
-    // The chat name keeps its own line: an empty activity element beside it would waste one.
-    expect(chat.parentElement?.childElementCount).toBe(1);
+  it("shows a busy agent separately and expands one workspace with extra chats and activity in place", async () => {
+    window.location.hash = "#/";
+    const activity = "Ran bash: npm test";
+    const { click, choice } = await renderInbox(
+      {
+        items: [],
+        interrupted: [],
+        running: [planner, { ...work, others: 2, activity }],
+      },
+      directory,
+    );
+    const button = choice("1 running workspace");
+    const row = button.closest("li") as HTMLElement;
+    expect(button.getAttribute("aria-label")).toBe("1 running workspace for Atlas");
+    expect(button.getAttribute("aria-expanded")).toBe("false");
+    expect(row.textContent).toContain("Agent working");
+    expect(row.textContent).not.toContain("Map labels");
+    await click(button);
+    expect(window.location.hash).toBe("#/");
+    expect(button.getAttribute("aria-expanded")).toBe("true");
+    expect(row.textContent).not.toContain("Plan");
+    expect(row.querySelector("a[href='#/workspaces/W1']")?.textContent).toBe("Map labels");
+    expect(row.querySelector("a[href='#/workspaces/W1/chats/C1']")?.textContent).toBe(
+      "Label spacing",
+    );
+    expect(row.textContent).toContain("+2 more");
+    expect(row.querySelector(`[title='${activity}']`)?.textContent).toBe(activity);
+    await click(button);
+    expect(row.textContent).not.toContain("Map labels");
   });
 });
 

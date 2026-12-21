@@ -16,6 +16,7 @@ import {
 import { Bot, ChevronRight, PanelLeft } from "lucide-react";
 import { type ComponentType, useEffect, useState } from "react";
 import Type from "typebox";
+import { recordProjectAgentVisit } from "./project-agent-visits.js";
 import { projectAgentHref, type WorkspaceMainProps } from "./web-contract.js";
 
 const PlannerWorkspaceResponse = Type.Object({ workspace: Workspace });
@@ -116,6 +117,13 @@ export function ProjectAgents({
         setFailure(caught instanceof Error ? caught.message : String(caught)),
       );
   }, [api, project, needsPlanner]);
+
+  const projectId = project?.id;
+  const plannerId = planner?.id;
+  useEffect(() => {
+    if (error || !projectId || !plannerId || !Main) return;
+    recordProjectAgentVisit(projectId);
+  }, [error, projectId, plannerId, Main]);
 
   if (error) return <Notice tone="fail">{error}</Notice>;
   if (!projects) return <p className="p-4 text-sm text-muted">Loading...</p>;
