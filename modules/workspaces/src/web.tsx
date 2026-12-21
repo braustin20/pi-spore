@@ -751,7 +751,9 @@ function Details({
         <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
           <dt className="text-muted">Project</dt>
           <dd className="m-0 truncate">
-            <a href={`#/projects/${workspace.projectId}`}>{project?.name ?? workspace.projectId}</a>
+            <a href={`#/settings/projects/${workspace.projectId}`}>
+              {project?.name ?? workspace.projectId}
+            </a>
           </dd>
           <dt className="text-muted">Folder</dt>
           <dd className="m-0 font-mono [overflow-wrap:anywhere]">{workspace.path}</dd>
@@ -1101,7 +1103,7 @@ function WorkspacesView({
         title="No projects yet"
         action={
           <Button variant="primary" asChild>
-            <a href="#/projects">Add a project</a>
+            <a href="#/settings/projects">Add a project</a>
           </Button>
         }
       >

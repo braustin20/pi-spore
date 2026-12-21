@@ -139,6 +139,7 @@ async function render(
   get: (path: string) => unknown,
   send: (method: string, path: string, body: unknown) => Promise<unknown>,
 ) {
+  container?.remove();
   const Page = pageAt(path);
   const api = {
     get: (asked: string) => Promise.resolve(get(asked)),
@@ -940,28 +941,48 @@ describe("the tiers setting", () => {
 });
 
 describe("the project settings panel", () => {
+  const project = {
+    id: "P1",
+    name: "Game",
+    slug: "game",
+    path: "/p",
+    vcs: "git",
+    traits: [],
+    createdAt: 0,
+  };
+
+  it("links to projects from Settings without loading the list until opened", async () => {
+    const responses: Record<string, unknown> = {
+      "projects/settings": { settings: [] },
+      "agents/models": MODELS,
+      "workspaces?state=active": { workspaces: [] },
+      projects: { projects: [project] },
+      "projects/P1": { project },
+      "projects/P1/config": { warnings: [], settings: [] },
+    };
+    const get = vi.fn((path: string) => responses[path]);
+    const settings = await render("/settings", {}, get, vi.fn());
+    expect(settings.querySelector('a[href="#/settings/projects"]')?.textContent).toBe("Projects");
+    expect(get).not.toHaveBeenCalledWith("projects");
+
+    const list = await render("/settings/projects", {}, get, vi.fn());
+    expect(list.querySelector('a[href="#/settings"]')?.textContent).toBe("Settings");
+    expect(list.querySelector('a[href="#/settings/projects/P1"]')?.textContent).toBe("Game");
+
+    const detail = await render("/settings/projects/:id", { id: "P1" }, get, vi.fn());
+    expect(detail.querySelector("h1")?.textContent).toBe("Game");
+    expect(detail.querySelector('a[href="#/settings"]')?.textContent).toBe("Settings");
+    expect(detail.querySelector('a[href="#/settings/projects"]')?.textContent).toBe("Projects");
+  });
+
   it("saves to the project's local file and needs no restart", async () => {
     const prefixSchema = { type: "string", title: "Branch prefix" };
     let settings = [
       entry("worktree.copy", ["Library"], "detected", { type: "array", title: "Files to copy" }),
       entry("worktree.branch_prefix", "spore", "default", prefixSchema),
     ];
-    const get = (path: string) => {
-      if (path === "projects/P1") {
-        return {
-          project: {
-            id: "P1",
-            name: "Game",
-            slug: "game",
-            path: "/p",
-            vcs: "git",
-            traits: [],
-            createdAt: 0,
-          },
-        };
-      }
-      return { warnings: [], settings };
-    };
+    const get = (path: string) =>
+      path === "projects/P1" ? { project } : { warnings: [], settings };
     const send = vi.fn(async () => {
       settings = [
         settings[0] as SettingEntry,
@@ -969,7 +990,7 @@ describe("the project settings panel", () => {
       ];
       return {};
     });
-    const root = await render("/projects/:id", { id: "P1" }, get, send);
+    const root = await render("/settings/projects/:id", { id: "P1" }, get, send);
     await click(rowOf(root, "Branch prefix"), "Edit");
     await type(rowOf(root, "Branch prefix"), "me");
     await click(rowOf(root, "Branch prefix"), "Save");
