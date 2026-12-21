@@ -9,6 +9,7 @@ import { type Artifacts, ArtifactsKey, artifactsModule } from "@pi-spore/mod-art
 import { attentionModule } from "@pi-spore/mod-attention/server";
 import { bridgeModule } from "@pi-spore/mod-bridge/server";
 import { kanbanModule } from "@pi-spore/mod-kanban/server";
+import { memoryModule } from "@pi-spore/mod-memory/server";
 import { pipelinesModule } from "@pi-spore/mod-pipelines/server";
 import { projectsModule } from "@pi-spore/mod-projects/server";
 import { type Runs, RunsKey, runsModule } from "@pi-spore/mod-runs/server";
@@ -176,6 +177,7 @@ async function start(
       kanbanModule,
       pipelinesModule,
       runsModule,
+      memoryModule,
       bridgeModule,
       agentGraphModule,
       probe,

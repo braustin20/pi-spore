@@ -30,6 +30,7 @@ import {
   type LaunchContext,
   type LaunchHook,
   type ModelCall,
+  type UserPromptHook,
 } from "./contract.js";
 import {
   DELIVERIES_JOB_MIGRATION,
@@ -216,6 +217,7 @@ export function createAgentsModule(
       const workspaceWorkingListeners: ((workspaceId: string) => void)[] = [];
       const launchHooks: LaunchHook[] = [];
       const promptHooks: ((agent: Agent) => string | undefined)[] = [];
+      const userPromptHooks: UserPromptHook[] = [];
       /** What each workspace works for, such as a running pipeline run. In memory only, like a chat's. */
       const workspaceWorking = new Map<string, string>();
       /**
@@ -591,6 +593,9 @@ export function createAgentsModule(
         addPromptHook: (hook) => {
           promptHooks.push(hook);
         },
+        addUserPromptHook: (hook) => {
+          userPromptHooks.push(hook);
+        },
       };
       host.provide(AgentsKey, api);
 
@@ -846,13 +851,28 @@ export function createAgentsModule(
         if (request.message.trim() === "" && images.length === 0)
           throw new ApiError(400, "empty_prompt", "A message needs text or an image");
         const agent = agents.view(c.req.param("id"));
+        // Start hooks immediately to revoke stale consent, but don't overtake a planner's file read.
+        const preparing = Promise.allSettled(
+          userPromptHooks.map((hook) => hook(agent, request.message)),
+        );
+        const results =
+          agent.role === "planner"
+            ? await inOrder(agent.workspaceId, () => preparing)
+            : await preparing;
+        const prepared = results.map((result) => {
+          if (result.status === "rejected") throw result.reason;
+          return result.value;
+        });
         // The hooks mark what they add as taken, so it commits with the delivery row (see `addPromptHook`). A prompt
         // also waits in the queue behind rows already there, so it cannot overtake them.
         const delivered = host.store.transaction(() => {
           // Pi runs a slash command without a model turn, so comments added to it would be lost.
           const extras = request.message.trim().startsWith("/")
             ? []
-            : promptHooks.flatMap((hook) => hook(agent) ?? []);
+            : [
+                ...prepared.flatMap((commit) => commit?.() ?? []),
+                ...promptHooks.flatMap((hook) => hook(agent) ?? []),
+              ];
           if (extras.length === 0 && !queue.hasPending(agent.id)) return false;
           queue.add(agent.id, [request.message.trim(), ...extras].filter(Boolean).join("\n\n"), {
             whileBusy: request.whileBusy ?? "steer",

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { ProjectsKey } from "@pi-spore/mod-projects/server";
 import { ApiError, type ServerModule } from "@pi-spore/module-api";
 import {
@@ -6,23 +7,74 @@ import {
   ForgetMemoryRequest,
   MemoryId,
   type MemoryList,
+  type MemoryMetadata,
   type MemoryOwner,
-  type MemoryReceipt,
+  MemoryReceipt,
   MemoryScope,
   parse,
   parseJsonBody,
 } from "@pi-spore/shared";
 import type { Context, Env } from "hono";
-import { type Memory, type MemoryChange, MemoryKey, type MemoryTarget } from "./contract.js";
+import {
+  type Memory,
+  type MemoryChange,
+  type MemoryDirection,
+  MemoryKey,
+  type MemoryLesson,
+  type MemoryTarget,
+} from "./contract.js";
 import { listNotes, loadNote, removeNote, saveNote } from "./files.js";
 
 export * from "./contract.js";
+
+function human(source?: MemoryDirection["source"]) {
+  if (!source) return { kind: "user", reference: "Workbench" };
+  const reference =
+    source.kind === "request"
+      ? `Chat ${source.chatId}, request ${source.requestId}`
+      : `Home approval ${source.approvalId}`;
+  return { kind: "user", reference };
+}
+
+function attribution(
+  scope: MemoryScope,
+  source?: MemoryDirection["source"] | MemoryLesson["source"],
+): Pick<MemoryMetadata, "source" | "status"> {
+  if (!source || source.kind === "request" || source.kind === "approval") {
+    return { status: "user-confirmed", source: human(source) };
+  }
+  if (scope !== "project") {
+    throw new ApiError(400, "memory_scope", "Lessons belong to one project");
+  }
+  if (source.kind === "report") {
+    return {
+      status: "reported",
+      source: { kind: "Worker report", reference: `Run ${source.runId}, turn ${source.turnId}` },
+    };
+  }
+  return {
+    status: "verified",
+    source: {
+      kind: "Planner check",
+      reference: `Chat ${source.chatId}, ${source.citation}`,
+      evidence: source.explanation,
+    },
+  };
+}
 
 export const memoryModule: ServerModule = {
   id: "memory",
   requires: ["projects"],
   core: true,
   setup(host) {
+    const { store } = host;
+    store.migrate("memory", [
+      `CREATE TABLE memory_operations (
+        key TEXT PRIMARY KEY,
+        request_hash TEXT NOT NULL,
+        receipt TEXT
+      )`,
+    ]);
     const projects = host.use(ProjectsKey);
     const home = host.home.root;
     const ownerOf = async (projectId: string, scope: MemoryScope): Promise<MemoryOwner> => {
@@ -31,10 +83,46 @@ export const memoryModule: ServerModule = {
     };
     const listeners: ((change: MemoryChange) => void)[] = [];
     let pending: Promise<unknown> = Promise.resolve();
-    const mutate = (action: MemoryChange["action"], run: () => Promise<MemoryReceipt>) => {
-      const result = pending.then(run);
-      pending = result.catch(() => undefined);
-      return result.then((receipt) => {
+    const mutate = (
+      action: MemoryChange["action"],
+      operation: MemoryDirection | MemoryLesson | undefined,
+      request: unknown,
+      run: () => Promise<MemoryReceipt>,
+    ) => {
+      const result = pending.then(async () => {
+        if (operation) {
+          const { key, source } = operation;
+          const hash = createHash("sha256")
+            .update(JSON.stringify([action, source, request]))
+            .digest("hex");
+          const prior = store.get<{ request_hash: string; receipt: string | null }>(
+            "SELECT request_hash, receipt FROM memory_operations WHERE key = ?",
+            key,
+          );
+          if (prior) {
+            if (prior.request_hash !== hash) {
+              throw new ApiError(422, "idempotency_mismatch", "Memory operation key already used");
+            }
+            if (prior.receipt === null) {
+              throw new ApiError(
+                409,
+                "memory_uncertain",
+                "Check Memory before requesting a new change",
+              );
+            }
+            return parseJsonBody(MemoryReceipt, prior.receipt, "memory receipt");
+          }
+          // Publication can succeed even if the server stops before it records the receipt.
+          store.run("INSERT INTO memory_operations (key, request_hash) VALUES (?, ?)", key, hash);
+        }
+        const receipt = await run();
+        if (operation) {
+          store.run(
+            "UPDATE memory_operations SET receipt = ? WHERE key = ?",
+            JSON.stringify(receipt),
+            operation.key,
+          );
+        }
         const { owner, id, revision } = receipt;
         for (const listener of listeners) {
           try {
@@ -45,6 +133,8 @@ export const memoryModule: ServerModule = {
         }
         return receipt;
       });
+      pending = result.catch(() => undefined);
+      return result;
     };
 
     const current = async (target: MemoryTarget, version: string) => {
@@ -65,8 +155,9 @@ export const memoryModule: ServerModule = {
       async read({ projectId, scope, id }) {
         return loadNote(home, await ownerOf(projectId, scope), id);
       },
-      create: (projectId, { scope, title, body, conditions }) =>
-        mutate("create", async () => {
+      create: (projectId, input, operation) =>
+        mutate("create", operation, [projectId, input], async () => {
+          const { scope, title, body, conditions } = input;
           const owner = await ownerOf(projectId, scope);
           const now = host.now();
           return saveNote(
@@ -77,8 +168,7 @@ export const memoryModule: ServerModule = {
               id: host.newId(),
               title,
               conditions,
-              source: { kind: "user", reference: "Workbench" },
-              status: "user-confirmed",
+              ...attribution(scope, operation?.source),
               revision: 1,
               createdAt: now,
               updatedAt: now,
@@ -87,12 +177,15 @@ export const memoryModule: ServerModule = {
             "create",
           );
         }),
-      correct: (target, { version, title, body, conditions }) =>
-        mutate("correct", async () => {
+      correct: (target, input, operation) =>
+        mutate("correct", operation, [target, input], async () => {
+          const { version, title, body, conditions } = input;
           const { body: _body, version: _version, ...metadata } = await current(target, version);
           if (metadata.revision === Number.MAX_SAFE_INTEGER) {
             throw new ApiError(409, "revision_limit", "Cannot increment this note's revision");
           }
+          if (operation) metadata.correctedBy = human(operation.source);
+          else delete metadata.correctedBy;
           const now = host.now();
           return saveNote(
             home,
@@ -109,8 +202,9 @@ export const memoryModule: ServerModule = {
             "correct",
           );
         }),
-      forget: (target, { version }) =>
-        mutate("forget", async () => {
+      forget: (target, input, operation) =>
+        mutate("forget", operation, [target, input], async () => {
+          const { version } = input;
           const note = await current(target, version);
           await removeNote(home, note);
           return { owner: note.owner, id: note.id, revision: note.revision, version };

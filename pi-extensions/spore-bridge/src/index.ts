@@ -18,6 +18,7 @@ import {
 import { registerServerGuard } from "./guard.js";
 import { registerHelperTool } from "./helpers.js";
 import { registerHermesTools } from "./hermes.js";
+import { registerMemoryTools } from "./memory.js";
 import { registerPipelineTools } from "./pipeline.js";
 import { registerProviderTools } from "./providers.js";
 import { registerReportTool } from "./report.js";
@@ -270,6 +271,7 @@ export default function sporeBridge(pi: ExtensionAPI) {
   // so the card tools and artifacts_write stay off there.
   registerCardTools(pi, client, env);
   registerProjectStatusTool(pi, client, env);
+  registerMemoryTools(pi, client, env);
   registerArtifactTools(pi, client);
   registerReportTool(pi, client, env);
   registerRunTools(pi, client, env);

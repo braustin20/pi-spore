@@ -1,6 +1,7 @@
 # 0220. Portable Markdown for private Project Agent memory
 
-- Status: Accepted; amends [0218](0218-project-agent.md) (chat-only view)
+- Status: Accepted; amends [0218](0218-project-agent.md) (chat-only view); amended by
+  [0221](0221-project-agent-memory-writes.md) (access and provenance)
 - Date: 2026-12-21
 - Requirements: R1.6, R2.8, R14.5, R16.1
 

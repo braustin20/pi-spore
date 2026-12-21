@@ -49,6 +49,9 @@
       "path": "../kanban"
     },
     {
+      "path": "../memory"
+    },
+    {
       "path": "../pipelines"
     },
     {

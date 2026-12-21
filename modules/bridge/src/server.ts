@@ -51,6 +51,7 @@ import {
   type HermesAsker,
   type ProviderProposer,
 } from "./contract.js";
+import { registerMemory } from "./memory.js";
 import { projectStatus } from "./project-status.js";
 
 export * from "./contract.js";
@@ -79,6 +80,8 @@ export const bridgeModule: ServerModule = {
   id: "bridge",
   requires: [
     "workspaces",
+    "agents",
+    "memory",
     "attention",
     "actions",
     "kanban",
@@ -89,6 +92,7 @@ export const bridgeModule: ServerModule = {
   ],
   core: false,
   setup(host) {
+    registerMemory(host);
     const workspaces = host.use(WorkspacesKey);
     const questions = host.use(QuestionsKey);
     const actions = host.use(ActionsKey);
