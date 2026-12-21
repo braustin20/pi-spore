@@ -214,6 +214,7 @@ it("keeps replay stable across restart and polls current replies without desktop
   expect(Object.keys(headers ?? {}).sort()).toEqual([
     "authorization",
     "content-type",
+    "host",
     "idempotency-key",
   ]);
 
@@ -318,6 +319,16 @@ it("does not follow redirects or disclose input and server bodies", async () => 
   expect(failed.out).toEqual([]);
   expect(failed.err.join("\n")).not.toContain("private");
   expect(failed.err.join("\n")).not.toContain("Bearer");
+});
+
+it("keeps the explicit Host header on port 80", async () => {
+  const { file } = makeCredential();
+  const result = cli(statusInput, {
+    fetch: async () => Response.json({ requestId: "request", status: "answered", reason: null }),
+  });
+  expect(await run(argsFor("status", 80, file), result.deps)).toBe(0);
+  const headers = result.sent[0]?.init?.headers as Record<string, string> | undefined;
+  expect(headers?.host).toBe("127.0.0.1:80");
 });
 
 it("documents usage, defaults, and rejects invalid local input before fetching", async () => {

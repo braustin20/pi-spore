@@ -196,6 +196,7 @@ async function send<S extends TSchema>(
   const dispatcher = new Agent();
   try {
     const headers: Record<string, string> = {
+      host: `127.0.0.1:${port}`,
       authorization: `Bearer ${bearer}`,
       "content-type": "application/json",
       ...(retryKey === undefined ? {} : { "idempotency-key": retryKey }),
