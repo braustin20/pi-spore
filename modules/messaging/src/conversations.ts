@@ -1,4 +1,4 @@
-import { AgentsKey } from "@pi-spore/mod-agents/server";
+import { AgentsKey, QuestionInterrupted } from "@pi-spore/mod-agents/server";
 import { MemoryKey } from "@pi-spore/mod-memory/server";
 import type { Projects } from "@pi-spore/mod-projects/server";
 import { WorkspacesKey } from "@pi-spore/mod-workspaces/server";
@@ -292,8 +292,8 @@ export function setupConversations(host: ServerHost, projects: Projects): Messag
             : result.status === "declined"
               ? { status: "failed", reason: "declined" }
               : result;
-      } catch {
-        remaining = "unresolved";
+      } catch (error) {
+        remaining = error instanceof QuestionInterrupted ? "interrupted" : "unresolved";
       }
     }
     await withGrant(target, () => {

@@ -2784,9 +2784,10 @@ the same scope and attempt. Answering manually clears pending work. Ending a gra
 
 `modules/agents/src/question.ts` runs a fresh `pi --mode rpc` with no tools, session file, bridge token,
 launch hooks, MCP, skills, templates, context files or extension discovery. Its private temporary cwd is also
-its Pi directory. It uses model and credential files by link, disables automatic retry and compaction, and
-loads only the workbench model extensions needed for managed models or `spore/auto`. It confirms the planner
-role's model before sending any question. It neither reads nor updates an active chat, creates a workspace,
+its Pi directory. It takes read-only snapshots for the selected provider or configured router targets,
+without OAuth refresh tokens. It rejects command-valued settings before launching Pi. It disables automatic
+retry and compaction and loads only the model extensions needed for managed models or `spore/auto`.
+It confirms the planner role's model before sending any question. It neither reads nor updates an active chat, creates a workspace,
 records a transcript, nor publishes chat events, notifications or model errors.
 
 The server supplies untrusted JSON. `MemoryKey.projectEvidence` searches eligible local docs and project notes
@@ -2798,8 +2799,9 @@ a short follow-up. No tools to fetch more. Guidance to summarize and omit privat
 
 Only a completed, validated answer becomes a `recipient` reply. A decline ends as `failed` / `declined`.
 A missing user decision stays `waiting` internally and `delivered` to the peer. Invalid output and processing
-failures stay `unresolved`. Startup resumes `queued` work but marks `running` attempts `interrupted`; both
-failure states show only `failed` / `unavailable`. Replays return status without another attempt.
+failures stay `unresolved`. Loss of confirmation during dispatch, exit or timeout before settlement, and
+`running` attempts found at startup are `interrupted`. Startup resumes `queued` work only. Both failure
+states show only `failed` / `unavailable`. Replays return status without another attempt.
 
 `src/listener.ts` starts independent `node:http` servers from global settings in `onStarted`.
 `messaging.loopback.enabled` and `messaging.tailscale.enabled` default to false. Their `.port` settings

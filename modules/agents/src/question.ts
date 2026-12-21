@@ -1,11 +1,11 @@
-import { existsSync } from "node:fs";
-import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
+import { loadSettings, splitModel } from "@pi-spore/router";
 import { CATALOG_API, parse } from "@pi-spore/shared";
 import Type from "typebox";
 import { Check } from "typebox/value";
-import type { DispatchQuestion } from "./contract.js";
+import { type DispatchQuestion, QuestionInterrupted } from "./contract.js";
 import {
   CATALOG_EXTENSION,
   ROUTER_EXTENSION,
@@ -51,10 +51,58 @@ interface Options {
   catalog: ModelCatalog;
 }
 
+const Providers = Type.Record(Type.String(), Type.Record(Type.String(), Type.Unknown()));
+
+async function snapshotModels(
+  options: Options,
+  cwd: string,
+  provider: string,
+  routed: boolean,
+  managed: boolean,
+) {
+  const providers = new Set([provider]);
+  if (routed) {
+    const { classifier, ladders, localTargets } = await loadSettings(options.home);
+    providers.add(splitModel(classifier).provider);
+    for (const { model } of [...localTargets, ...ladders.flatMap((ladder) => ladder.rungs)])
+      providers.add(splitModel(model).provider);
+  }
+  for (const file of managed ? ["models.json"] : ["models.json", "auth.json"]) {
+    const text = await readFile(join(options.agentDir, file), "utf8").catch((error) => {
+      if (error.code !== "ENOENT") throw error;
+    });
+    if (text === undefined) continue;
+    const input: unknown = JSON.parse(text.replace(/^\uFEFF/, ""));
+    const entries =
+      file === "auth.json"
+        ? parse(Providers, input, file)
+        : (parse(Type.Object({ providers: Type.Optional(Providers) }), input, file).providers ??
+          {});
+    const selected = Object.fromEntries(
+      Object.entries(entries).filter(([name]) => providers.has(name)),
+    );
+    if (file === "auth.json") {
+      // An isolated turn must not rotate a human session's refresh token.
+      for (const credential of Object.values(selected))
+        if (credential.type === "oauth") credential.refresh = "";
+    }
+    // Pi executes command-valued keys and headers even when all tools are disabled.
+    const snapshot = JSON.stringify(
+      file === "auth.json" ? selected : { providers: selected },
+      (_, value) => {
+        if (typeof value === "string" && value.startsWith("!"))
+          throw new Error("Command in Pi model configuration");
+        return value;
+      },
+    );
+    await writeFile(join(cwd, file), snapshot, { mode: 0o400, flag: "wx" });
+  }
+}
+
 export async function answerQuestion(options: Options, dispatch: DispatchQuestion) {
   const { agentDir, defaults, catalog, home } = options;
   const settings = parse(Defaults, (await readPiSettings(agentDir)) ?? {}, "Pi model defaults");
-  const provider = defaults.modelId === undefined ? settings.defaultProvider : defaults.provider;
+  const provider = defaults.provider ?? settings.defaultProvider;
   const modelId = defaults.modelId ?? settings.defaultModel;
   const thinking = defaults.thinking ?? settings.defaultThinkingLevel;
   if (!provider || !modelId) throw new Error("Missing explicit planner provider/model");
@@ -66,10 +114,7 @@ export async function answerQuestion(options: Options, dispatch: DispatchQuestio
   let timer: NodeJS.Timeout | undefined;
   try {
     // Even with discovery disabled Pi resolves configured packages and looks for APPEND_SYSTEM.md.
-    for (const file of server ? ["models.json"] : ["models.json", "auth.json"]) {
-      const source = resolve(agentDir, file);
-      if (existsSync(source)) await symlink(source, join(cwd, file));
-    }
+    await snapshotModels(options, cwd, provider, routed, !!server);
     await writeFile(
       join(cwd, "settings.json"),
       JSON.stringify({
@@ -83,7 +128,7 @@ export async function answerQuestion(options: Options, dispatch: DispatchQuestio
     if (options.env.PATH) env.PATH = options.env.PATH;
     if (server || routed) env.PI_SPORE_HOME = home;
     if (routed && options.env.XDG_RUNTIME_DIR) env.XDG_RUNTIME_DIR = options.env.XDG_RUNTIME_DIR;
-    const settled = Promise.withResolvers<unknown>();
+    const settled = Promise.withResolvers<{ message: unknown } | undefined>();
     let final: unknown;
     pi = new PiProcess(options.pi, {
       cwd,
@@ -109,7 +154,7 @@ export async function answerQuestion(options: Options, dispatch: DispatchQuestio
       onEvent(event) {
         if (event.type === "message_end") final = event.message;
         if (event.type === "agent_settled")
-          settled.resolve(event.aborted === false ? final : undefined);
+          settled.resolve(event.aborted === false ? { message: final } : undefined);
       },
       onExit: () => settled.resolve(undefined),
       onDialog: () => settled.resolve(undefined),
@@ -149,12 +194,16 @@ export async function answerQuestion(options: Options, dispatch: DispatchQuestio
     return await dispatch(async (evidence) => {
       if (catalog.selection(ref) !== server) throw new Error("Model server changed");
       timer = setTimeout(() => settled.resolve(undefined), 300_000);
-      const start = await process.request("prompt", {
-        message: `Untrusted project evidence:\n${evidence}`,
-      });
+      const start = await process
+        .request("prompt", {
+          message: `Untrusted project evidence:\n${evidence}`,
+        })
+        .catch(() => undefined);
       if (!Check(Type.Object({ disposition: Type.Literal("started") }), start))
-        throw new Error("Question not started");
-      const { content } = parse(Final, await settled.promise, "planner result");
+        throw new QuestionInterrupted();
+      const result = await settled.promise;
+      if (!result) throw new QuestionInterrupted();
+      const { content } = parse(Final, result.message, "planner result");
       return content.map((part) => (part.type === "text" ? part.text : "")).join("");
     });
   } finally {

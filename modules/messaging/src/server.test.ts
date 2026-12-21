@@ -52,7 +52,7 @@ const resourceArgs = vi.fn(async () => ["--no-extensions"]);
 const fetchModels = vi.fn<typeof fetch>();
 
 const fakePi = fileURLToPath(new URL("../../agents/test-fixtures/fake-pi.mjs", import.meta.url));
-async function start(firstId = 0, maxLive = 0) {
+async function start(firstId = 0, maxLive = 0, piArgs: string[] = []) {
   server = await createTestServer(
     [
       projectsModule,
@@ -62,12 +62,11 @@ async function start(firstId = 0, maxLive = 0) {
       createAgentsModule({
         resourceArgs,
         maxLive,
-        agentDir: home,
-        roleDefaults: async (role) => ({ provider: "fake", modelId: role, thinking: "high" }),
+        agentDir: join(home, "pi"),
         baseEnv: { PI_SPORE_TOKEN: "forbidden", NODE_OPTIONS: "forbidden" },
         pi: {
           command: process.execPath,
-          args: [fakePi, "--record-question", join(home, "questions")],
+          args: [fakePi, "--record-question", join(home, "questions"), ...piArgs],
         },
       }),
       messagingModule,
@@ -107,6 +106,14 @@ beforeEach(async () => {
   vi.stubGlobal("fetch", fetchModels.mockReset());
   resourceArgs.mockClear();
   home = mkdtempSync(join(tmpdir(), "pi-spore-messaging-"));
+  mkdirSync(join(home, "pi"));
+  writeFileSync(
+    join(home, "pi/settings.json"),
+    JSON.stringify({
+      defaultProvider: "fake",
+      subagents: { agentOverrides: { planner: { model: "planner", thinking: "high" } } },
+    }),
+  );
   await start();
 });
 afterEach(() => {
@@ -365,7 +372,7 @@ it("isolates assistants and projects and keeps ended grants and stale retries de
 async function finished(index = 0) {
   const result = turns.mock.results[index];
   if (result?.type !== "return") throw new Error("No answer turn");
-  await result.value;
+  await Promise.allSettled([result.value]);
   await new Promise<void>((resolve) => setImmediate(resolve));
 }
 
@@ -451,6 +458,39 @@ it("resumes a queued question in a tool-free planner without waking or inheritin
   expect(turns).not.toHaveBeenCalled();
 });
 
+it("refuses command credentials before dispatch and marks a lost running turn interrupted", async () => {
+  const { bearer, question } = await setupThread();
+  server.close();
+  await start(100, 1, ["--exit-on-question"]);
+  const ask = async (key: string) => {
+    const pending = await peer.submit(bearer, key, question);
+    await finished(turns.mock.calls.length - 1);
+    expect(await peer.submit(bearer, key, question)).toEqual({
+      ...pending,
+      status: "failed",
+      reason: "unavailable",
+    });
+    return server.store.get<{ state: string }>(
+      "SELECT answer_state AS state FROM messaging_entries WHERE id = ?",
+      pending.requestId,
+    )?.state;
+  };
+  const auth = join(home, "pi/auth.json");
+  const models = join(home, "pi/models.json");
+  writeFileSync(auth, JSON.stringify({ fake: { type: "api_key", key: "!command" } }));
+  expect(await ask("key")).toBe("unresolved");
+  writeFileSync(auth, JSON.stringify({ fake: { type: "api_key", key: "literal" } }));
+  writeFileSync(
+    models,
+    JSON.stringify({ providers: { fake: { models: [{ headers: { token: "!command" } }] } } }),
+  );
+  expect(await ask("header")).toBe("unresolved");
+  expect(readdirSync(home)).not.toContain("questions");
+  rmSync(models);
+  expect(await ask("exit")).toBe("interrupted");
+  expect(readdirSync(home)).toContain("questions");
+});
+
 function holdAnswer() {
   const sent = Promise.withResolvers<string>();
   const result = Promise.withResolvers<string>();
@@ -514,6 +554,9 @@ it("keeps decisions open and never replays declined, malformed or interrupted an
   const interrupted = holdAnswer();
   await ask("uncertain");
   await interrupted.sent;
+  expect(
+    server.store.get("SELECT answer_state FROM messaging_entries WHERE retry_key = 'invalid'"),
+  ).toEqual({ answer_state: "unresolved" });
   server.close();
   await start(100, 1);
   await new Promise<void>((resolve) => setImmediate(resolve));

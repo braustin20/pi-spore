@@ -146,6 +146,8 @@ export type DeliveryContextHook = (
   query: DeliveryQuery | DeliveryNotice,
 ) => Promise<DeliveryContext>;
 
+export class QuestionInterrupted extends Error {}
+
 /** Called when the isolated process is ready. Recheck access and claim before sending. */
 export type DispatchQuestion = (send: (evidence: string) => Promise<string>) => Promise<string>;
 

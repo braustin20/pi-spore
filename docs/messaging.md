@@ -145,9 +145,11 @@ most 64 KiB. Only the fields below are allowed. Ids are 1–128 ASCII letters, d
   invalid result or interrupted attempt is `failed` / `unavailable`. Retrying the submission key never
   requests another turn. No reply, notice or model signal wakes a chat.
 - The isolated process needs an explicit provider and model from the planner role, its normal orchestrator
-  fallback or Pi's configured defaults. It uses Pi's model and authentication files, not the user's extensions
-  or arbitrary environment variables. Extension-only models and credentials that depend on missing environment
-  variables may be unavailable. There is no automatic switch to a different model.
+  fallback or Pi's configured defaults. A model-only override uses Pi's configured default provider.
+  The turn uses private, read-only snapshots of relevant Pi model and authentication entries, not the user's
+  extensions or arbitrary environment variables. It refuses command-valued credentials and headers and does
+  not carry OAuth refresh tokens. Extension-only models, expired credentials and credentials that depend on
+  missing environment variables may be unavailable. There is no automatic switch to a different model.
 - `model_change` takes only a desktop server alias: 1–63 lowercase ASCII letters, digits or hyphens,
   starting with a letter or digit. Secret-like names are rejected. Never send a URL, credential, settings
   or text. A notice never triggers discovery. The first submission waits for discovery; status and concurrent

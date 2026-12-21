@@ -633,6 +633,7 @@ async function run(text, images = []) {
       question,
       `${JSON.stringify({ argv, env: Object.keys(process.env), cwd: process.cwd(), model, thinkingLevel, text })}\n`,
     );
+    if (argv.includes("--exit-on-question")) process.exit(3);
     reply = JSON.stringify({ status: "answered", text: "Use the release branch." });
   }
   if (text === "screenshot") {
