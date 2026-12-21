@@ -1,5 +1,13 @@
 import { type BridgeCaller, defineInterface } from "@pi-spore/module-api";
-import type { Approval, FileQuestionRequest, HomeNotice, Question } from "@pi-spore/shared";
+import type {
+  AnswerProjectQuestionRequest,
+  Approval,
+  AskProjectAgentRequest,
+  FileQuestionRequest,
+  HomeNotice,
+  ProjectQuestionReceipt,
+  Question,
+} from "@pi-spore/shared";
 import type { Static, TSchema } from "typebox";
 
 export interface OpenDecision {
@@ -20,6 +28,31 @@ export interface Questions {
 }
 
 export const QuestionsKey = defineInterface<Questions>("attention", "questions");
+
+export interface ProjectCall {
+  key: string;
+  hash: string;
+}
+
+export interface ProjectQuestions {
+  replayAsk(call: ProjectCall): ProjectQuestionReceipt | undefined;
+  ask(
+    caller: BridgeCaller,
+    plannerId: string,
+    request: AskProjectAgentRequest,
+    call: ProjectCall,
+  ): ProjectQuestionReceipt;
+  answer(
+    caller: BridgeCaller,
+    request: AnswerProjectQuestionRequest,
+    call: ProjectCall,
+  ): ProjectQuestionReceipt;
+}
+
+export const ProjectQuestionsKey = defineInterface<ProjectQuestions>(
+  "attention",
+  "project-questions",
+);
 
 /** One kind of approval, registered by the module that owns the gate. */
 export interface ApprovalKind<S extends TSchema = TSchema> {

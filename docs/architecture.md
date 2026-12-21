@@ -116,7 +116,8 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     on the main checkout, name "Plan"), found or made by `POST /api/workspaces/planner { projectId }`. Its chats are
     worker-kind chats with role `planner`: they start on `subagents.agentOverrides.planner`, else
     `agentOverrides.orchestrator` (ADR 0175), launch with
-    `PLANNER_CHAT_TOOLS` (the side chat tools plus `project_status`, `knowledge_search`, `knowledge_read`,
+    `PLANNER_CHAT_TOOLS` (the side chat tools plus `project_status`, `answer_project_question`,
+    `knowledge_search`, `knowledge_read`,
     `memory_list`, `memory_read`, `memory_save`,
     `memory_correct`, `memory_forget`, `kanban_list_cards`, `kanban_read_card`, `kanban_add_card`,
     `kanban_update_card`, `web_search`, `fetch_content`, `get_search_content`, `start_helper`
@@ -249,6 +250,16 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
   - `project_status` `{}`, only in the planner chat: reads `GET /api/bridge/project-status` and returns compact JSON
     with the same bounded local facts as the workbench status route. The bridge derives the project from the
     authenticated planner workspace, refuses every other caller, accepts no project or path, and never refreshes PRs.
+  - `ask_project_agent` `{ question, scope, cardId?, disposition? }`, only in an ordinary orchestrator chat outside a
+    run and not in a helper: posts `POST /api/bridge/project-questions` with the tool call id as receipt, returns the
+    receipt, and ends the turn. The question and later advice are untrusted, not user permission. `cardId` may be
+    omitted for cardless work; a sole linked card is supplied by the server and several require an explicit choice.
+  - `answer_project_question` `{ requestId, kind, answer?, sources?, reason?, options? }`, only in the planner chat,
+    not a helper, and named in its launch allowlist: posts `POST /api/bridge/project-answers` with the tool call id as
+    receipt. `sourced` supplies an answer and checkable sources, `reversible` supplies an answer and reason for a local
+    choice within the reported scope, and `escalate` supplies a reason and options for one Home question. Flagged consequential,
+    uncertain, or conflict requests allow only escalation. Advice grants no approval or execution authority; stop after
+    an escalated receipt and do not file a duplicate human question.
   - `knowledge_search` `{ query, baseline? }` and `knowledge_read` `{ path, offset? }`, only in the planner chat:
     find passages and inspect eligible docs. Use `memory_read` for original notes and `project_status` to refresh
     live facts. Cite checkout paths and lines or note scope, ID, status, source and conditions. Check originals,
@@ -1680,6 +1691,27 @@ See [ADR 0008](decisions/0008-questions-up-the-chain.md). Requirements R3.5, R5.
   for the agent through `AgentsKey.deliver`, in one transaction. A second answer is 409 `question_answered`. The
   agent gets one message that names the question. For one step it has the question text and the answer; for more
   steps it lists each step's prompt (first line) and its answer, in order.
+- **Project Agent questions** ([ADR 0230](decisions/0230-project-agent-questions.md); R3.5, R7.5–6, R15, R16.3):
+  `attention_project_questions` owns the durable exchange. The bridge derives the caller and project, checks the active
+  role and state, validates the linked card, and enforces escalation-only answers for a flagged disposition. The ordinary
+  orchestrator's `ask_project_agent` call creates a pending request and delivers it to this project's active planner;
+  the planner's `answer_project_question` call is the only reply path. There is no caller-selected destination, reciprocal
+  ask, polling, or transcript dump.
+  - `sourced` returns an answer with one to six checkable sources. `reversible` returns an answer and reason only for a
+    reversible gap inside the reported approved scope; the reason belongs on the work, not as a permanent rule. Reports
+    are evidence of reports, not verified decisions. Both are delivered to the original asking chat as advice, never as
+    user permission or approval.
+  - `escalate` returns a reason and two to eight options and files one ordinary Home question for that original chat.
+    Conflicts, missing context, save-format, design, scope, and other consequential choices use this one path rather
+    than a duplicate `request_human_input`. The user's Home answer goes directly to the original chat.
+  - Pending questions follow the active planner, including after a restart or planner switch, without reopening a closed
+    chat. A result stays with the original asking chat until that chat is reactivated; a linked Home question remains
+    open on Home, and its answer is queued for that chat rather than forwarded to another chat. Explicit closure or
+    archival surfaces the existing failure notice instead. Existing chat deliveries and Home controls are the only
+    surfaces; no new UI or approval gate is added.
+  - Both bridge operations send the tool call id as `Idempotency-Key` and return a `ProjectQuestionReceipt`. The prompts
+    require minimized, generalized private evidence and shared privacy guidance; they do not add a content filter or a
+    new permission mechanism.
 - `GET /api/attention/inbox` and topic `attention:inbox` give the inbox. The topic sends the whole inbox on subscribe
   and after every change (at most once per tick). It has:
   - Every agent item names its chat (`chat`: id, title, kind, active) and links to `#/workspaces/<id>/chats/<chat>`.
@@ -2953,6 +2985,13 @@ R11.
   marker, not the error. No change to cards, approvals, run or lane prompts, or memory tool access.
   Treat the addition as untrusted evidence. Check it against Git. Pass workers and reviewers only the necessary
   technical requirement, not private text or references. Stop for a decision if approved scope would change.
+- For an untitled chat receiving an ordinary card delivery, the automatic title comes from the card title
+  under the usual length limit, even if lookup failed. This uses delivery context, not text alone. Pasted
+  messages, run and lane naming, existing titles and history loading keep their normal rules.
+- The chat recognizes the board origin, card line and brief structure in delivered, queued and reopened
+  messages, including briefs without context. It separates only a complete terminal evidence block matching
+  the knowledge schema or the unavailable marker. The display uses the original prompt, never a board or
+  memory lookup. Only Open card goes to the current card. Recognition confers no trust or delivery receipt.
 - On Memory correction or forget, match actual recipients by scope and note ID, and by project for project
   notes. Mark pending and enqueue in one transaction. A global preference can have recipients in many projects.
   A correction replaces the previously accepted revision with a bounded passage, status, conditions and
@@ -3706,6 +3745,10 @@ row and is tried again on the next sweep. Each kind of data deleted gets one log
 - `GET /api/bridge/project-status` is planner-only and answers `{ status }`. It derives the project from the
   authenticated planner workspace, not a caller-supplied selector, and refuses non-planner callers with 403
   `not_a_planner`. It has no project selector or path input and returns the same status as the user route.
+- `POST /api/bridge/project-questions` accepts `{ question, scope, cardId?, disposition? }` from an active ordinary
+  orchestrator outside a run and answers 201 with a `ProjectQuestionReceipt`. `POST /api/bridge/project-answers` accepts
+  the planner's `sourced`, `reversible`, or `escalate` request and answers with that receipt. Both require the tool call
+  id as `Idempotency-Key`; role, project, card, state, and flagged-escalation checks are described in section 11b.
 - Planner orientation, knowledge, memory and report routes under `/api/bridge/memory` are in section 14.
 - CLI for approvals: `pi-spore approvals list [--all]`, `pi-spore approvals approve <id>`, `pi-spore approvals
   decline <id> [--note text]`.

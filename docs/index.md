@@ -34,7 +34,7 @@ section, update this map in the same change.
   calibration.
 - [11a. Usage module](architecture.md#11a-usage-module): plan usage windows for Claude and Codex.
 - [11b. Home and questions (attention module)](architecture.md#11b-home-and-questions-attention-module): Home,
-  questions, approvals, and notifications.
+  questions, Project Agent exchanges, approvals, and notifications.
 - [11c. Terminals](architecture.md#11c-terminals): PTY terminals in workspace folders.
 - [11d. Changes](architecture.md#11d-changes): the Changes tab and how it reads a workspace's changes.
 - [11e. Pull requests](architecture.md#11e-pull-requests): the `github-pr` module, the PR tab, the PR watch, and
@@ -66,7 +66,8 @@ section, update this map in the same change.
 - [0005](decisions/0005-vcs-providers.md): VCS behind a provider interface. Accepted.
 - [0006](decisions/0006-declared-pipelines.md): Declared review pipelines in TOML, user and project. Accepted.
 - [0007](decisions/0007-coordinator-runs.md): Coordinator runs over lanes in waves. Accepted.
-- [0008](decisions/0008-questions-up-the-chain.md): Questions go up the chain as durable deliveries. Accepted.
+- [0008](decisions/0008-questions-up-the-chain.md): Questions go up the chain as durable deliveries. Accepted;
+  amended by 0230 for ordinary orchestrator Project Agent questions.
 - [0009](decisions/0009-model-routing.md): A router virtual model sends bounded tasks to local models. Accepted;
   superseded in part by 0141.
 - [0010](decisions/0010-local-model-queue.md): Local models run one job at a time; others wait. Accepted.
@@ -183,7 +184,7 @@ section, update this map in the same change.
   Accepted; superseded in part by 0224.
 - [0173](decisions/0173-explore-visual-tasks.md): Explore also sends visual pipeline worker tasks local. Accepted.
 - [0174](decisions/0174-project-planner-chat.md): Each project has a planner chat that reads and adds cards.
-  Accepted; superseded in part by 0175, 0194, 0218 and 0219; amended by 0221 and 0223.
+  Accepted; superseded in part by 0175, 0194, 0218 and 0219; amended by 0221, 0223 and 0230.
 - [0175](decisions/0175-planner-model-and-early-picks.md): The planner falls back to the orchestrator model, and a
   pick before the first message is kept. Accepted.
 - [0176](decisions/0176-live-agent-graph.md): The workspaces landing page is a live graph of all agents. Accepted;
@@ -297,6 +298,8 @@ section, update this map in the same change.
   server. Accepted; extends 0226.
 - [0229](decisions/0229-isolated-project-answers.md): Automatic, isolated Project Agent answers to new assistant
   questions. Accepted; amends 0226 and 0220.
+- [0230](decisions/0230-project-agent-questions.md): Durable Project Agent questions return advice or one Home
+  escalation without granting authority. Accepted; amends 0008 and 0174; preserves 0179 and 0202 as amended.
 
 ## Hermes operator docs
 

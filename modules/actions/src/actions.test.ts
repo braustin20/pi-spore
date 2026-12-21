@@ -267,7 +267,7 @@ describe("action runs", () => {
     // Following the log until "started" shows the run is up.
     let from = 0;
     let text = "";
-    while (!text.includes("started")) {
+    while (!text.includes("\nstarted\n")) {
       const log = parse(
         ActionLog,
         await json(

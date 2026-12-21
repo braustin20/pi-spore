@@ -556,24 +556,11 @@ function ChatView({
             messages={chat.messages}
             running={chat.running}
             pending={chat.pending}
+            queue={chat.queue}
             busy={busy}
             {...(chat.streaming ? { streaming: chat.streaming } : {})}
             {...(footer ? { footer } : {})}
           />
-          {(chat.queue.steering.length > 0 || chat.queue.followUp.length > 0) && (
-            <div className="flex flex-col gap-1 text-sm text-muted">
-              {chat.queue.steering.map((queued) => (
-                <p key={`s-${queued}`} className="m-0">
-                  Queued (steer): {queued}
-                </p>
-              ))}
-              {chat.queue.followUp.map((queued) => (
-                <p key={`f-${queued}`} className="m-0">
-                  Queued (follow-up): {queued}
-                </p>
-              ))}
-            </div>
-          )}
           <Helpers agentId={agentId} runs={children} />
           {state.notices.map((notice) => (
             <Notice key={notice.id} tone={notice.level === "error" ? "fail" : "info"}>

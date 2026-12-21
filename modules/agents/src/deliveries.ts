@@ -73,22 +73,21 @@ export class Deliveries {
   }
 
   /** Inserts the row and its job together, so the job runs only if the caller's transaction commits. */
-  add(agentId: string, message: string, options?: DeliveryOptions): void {
-    this.options.store.transaction(() => {
+  add(agentId: string, message: string, options?: DeliveryOptions): string {
+    return this.options.store.transaction(() => {
       const context = options?.context;
-      if (
-        context &&
-        "id" in context &&
-        this.options.store.get(
-          `SELECT 1 FROM agents_deliveries WHERE agent_id = ? AND state = 'pending'
+      if (context && "id" in context) {
+        const existing = this.options.store.get<{ id: string }>(
+          `SELECT id FROM agents_deliveries WHERE agent_id = ? AND state = 'pending'
          AND json_extract(options, '$.context.id') = ? AND json_extract(options, '$.context.scope') = ?`,
           agentId,
           context.id,
           context.scope,
-        )
-      ) {
-        this.options.jobs.wake(DELIVERY_JOB, agentId);
-        return;
+        );
+        if (existing) {
+          this.options.jobs.wake(DELIVERY_JOB, agentId);
+          return existing.id;
+        }
       }
       const id = this.options.newId();
       this.options.store.run(
@@ -104,6 +103,28 @@ export class Deliveries {
       this.startJob(id, agentId);
       // An older row that waits after a failed send blocks this one, so a new message tries it again.
       this.options.jobs.wake(DELIVERY_JOB, agentId);
+      return id;
+    });
+  }
+
+  pending(id: string): boolean {
+    return !!this.options.store.get(
+      "SELECT 1 FROM agents_deliveries WHERE id = ? AND state = 'pending'",
+      id,
+    );
+  }
+
+  cancel(id: string): boolean {
+    const { store, jobs, changed } = this.options;
+    return store.transaction(() => {
+      const row = store.get<{ agent_id: string; job_id: string; error: string | null }>(
+        "DELETE FROM agents_deliveries WHERE id = ? AND state = 'pending' RETURNING agent_id, job_id, error",
+        id,
+      );
+      if (!row) return false;
+      jobs.cancel(row.job_id);
+      if (row.error !== null) changed(row.agent_id);
+      return true;
     });
   }
 

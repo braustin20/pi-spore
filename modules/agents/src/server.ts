@@ -545,8 +545,14 @@ export function createAgentsModule(
       const api: Agents = {
         deliver: (agentId, message, context) => {
           agents.view(agentId);
-          queue.add(agentId, message, context && { context, whileBusy: "followUp", images: [] });
+          return queue.add(
+            agentId,
+            message,
+            context && { context, whileBusy: "followUp", images: [] },
+          );
         },
+        deliveryPending: (id) => queue.pending(id),
+        cancelDelivery: (id) => queue.cancel(id),
         dropNotices: (agentId) => queue.drop(agentId, true),
         setDeliveryContext: (prepare) => {
           prepareContext = prepare;

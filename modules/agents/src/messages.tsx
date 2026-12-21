@@ -3,6 +3,8 @@ import {
   type ChatState,
   type ImageRef,
   isImageRef,
+  type KnowledgeDocument,
+  type KnowledgeNote,
   type RunningTool,
 } from "@pi-spore/shared";
 import { Chip, cn, Spinner } from "@pi-spore/ui";
@@ -10,10 +12,13 @@ import { Bot, ChevronRight } from "lucide-react";
 import {
   type ComponentType,
   createContext,
+  memo,
   type ReactNode,
+  useCallback,
   useContext,
   useLayoutEffect,
   useRef,
+  useState,
 } from "react";
 import Markdown, { type Components, defaultUrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -25,6 +30,7 @@ import {
   type Call,
 } from "./activity-rows.js";
 import { bashSummary } from "./bash-summary.js";
+import { cardHandoff, type Evidence } from "./card-handoff.js";
 import { ChatImages, ImageRow, LinkedImage, RemoteImage } from "./images-web.js";
 import { isImagePath, keepFileUrls, linkTarget } from "./links.js";
 
@@ -36,7 +42,7 @@ function plainText(content: unknown): string {
   if (!Array.isArray(content)) return "";
   return content
     .flatMap((block: Block) =>
-      block.type === "text" && typeof block.text === "string" ? [block.text] : [],
+      block?.type === "text" && typeof block.text === "string" ? [block.text] : [],
     )
     .join("\n");
 }
@@ -98,18 +104,17 @@ function Fold({
   label,
   children,
   ref,
+  className,
 }: {
-  label: string;
+  label: ReactNode;
+  className?: string;
   children: ReactNode;
   ref?: React.RefCallback<HTMLDetailsElement>;
 }) {
   return (
-    <details ref={ref} className="group text-sm">
+    <details ref={ref} className={cn("text-sm open:[&>summary>svg]:rotate-90", className)}>
       <summary className="flex cursor-pointer list-none items-center gap-1.5 text-muted hover:text-fg max-md:min-h-11 [&::-webkit-details-marker]:hidden">
-        <ChevronRight
-          aria-hidden="true"
-          className="size-3.5 transition-transform group-open:rotate-90"
-        />
+        <ChevronRight aria-hidden="true" className="size-3.5 shrink-0 transition-transform" />
         {label}
       </summary>
       <div className="mt-1.5 border-l-2 border-line pl-3 text-muted">{children}</div>
@@ -198,9 +203,9 @@ function useDisclosures() {
   useLayoutEffect(() => {
     focused.current = undefined;
   });
-  return (keys: string[], parent?: string) => (node: HTMLDetailsElement | null) => {
+  const remember = (keys: string[], parent?: string) => (node: HTMLDetailsElement | null) => {
     if (!node) return;
-    if (!node.open && keys.some((key) => open.current.has(key))) node.open = true;
+    for (const key of keys) if (open.current.delete(key)) node.open = true;
     const key = focused.current;
     if (key && (keys.includes(key) || parent === key) && document.activeElement === document.body) {
       const group = node.parentElement?.closest("details");
@@ -217,7 +222,144 @@ function useDisclosures() {
       }
     };
   };
+  return useCallback(remember, []);
 }
+
+const handoffFold = "border-t border-line py-1.5 max-md:py-0 [&>summary]:text-accent-strong";
+
+function sourceLabel(source: KnowledgeDocument | KnowledgeNote, baseline: boolean) {
+  const clipped = source.clipped ? " · clipped" : "";
+  if (source.kind === "document") return `Document · ${source.path}:${source.line}${clipped}`;
+  return (
+    <span>
+      {source.owner.scope === "global" ? "Global preference" : "Project note"} · {source.title} ·{" "}
+      {source.status}
+      {baseline && " · baseline"}
+      {clipped}
+      <span className="block text-xs text-muted">
+        {source.source.kind}: {source.source.reference} · revision {source.revision}, line{" "}
+        {source.line}
+        {source.correctedBy &&
+          ` · Corrected by ${source.correctedBy.kind}: ${source.correctedBy.reference}`}
+        {source.conditions && <span className="block">Conditions: {source.conditions}</span>}
+      </span>
+    </span>
+  );
+}
+
+function ProjectContext({
+  context,
+  foldRef,
+}: {
+  context: Evidence | "unavailable";
+  foldRef: (key: string) => React.RefCallback<HTMLDetailsElement>;
+}) {
+  if (context === "unavailable") return <p>Private project context unavailable.</p>;
+  const { matches, baseline } = context;
+  return (
+    <div className="flex flex-col gap-2">
+      <p>
+        Private evidence at handoff. Not board content, instructions or permission to act or
+        publish.
+      </p>
+      <p className="text-[13px]">
+        Documents: {context.docs} · Project notes: {context.project} · Global preferences:{" "}
+        {context.global}
+        {context.queryTruncated && " · Search query shortened"}
+        {context.omitted && " · Some results omitted"}
+        <br />
+        Documents may include local edits. Check against Git.
+      </p>
+      {[...matches, ...baseline].map((source, index) => {
+        const key = source.kind === "document" ? source.path : `${source.owner.scope}:${source.id}`;
+        return (
+          <Fold
+            key={key}
+            ref={foldRef(key)}
+            className={handoffFold}
+            label={sourceLabel(source, index >= matches.length)}
+          >
+            <blockquote className="whitespace-pre-wrap text-fg">{source.text}</blockquote>
+          </Fold>
+        );
+      })}
+    </div>
+  );
+}
+
+// Let Markdown distinguish a top-level Goal from examples inside code or quotes.
+function goalOnly() {
+  return (tree: {
+    children: { type: string; children?: { type: string; value?: string }[] }[];
+  }) => {
+    const start = tree.children.findIndex(
+      (node) =>
+        node.type === "heading" &&
+        node.children?.length === 1 &&
+        node.children[0]?.type === "text" &&
+        /^goal:?$/i.test(node.children[0].value ?? ""),
+    );
+    const section = start < 0 ? [] : tree.children.slice(start + 1);
+    const end = section.findIndex((node) => node.type === "heading");
+    tree.children = end < 0 ? section : section.slice(0, end);
+  };
+}
+
+const UserMessage = memo(function UserMessage({
+  content,
+  text,
+  occurrence,
+  remember,
+  queued,
+}: {
+  content: unknown;
+  text: string;
+  occurrence: number;
+  remember: ReturnType<typeof useDisclosures>;
+  queued: boolean;
+}) {
+  const card = !Array.isArray(content) || content.length === 1 ? cardHandoff(text) : undefined;
+  if (queued && !card) return <p className="m-0">Queued (follow-up): {text}</p>;
+  const foldRef = (key: string) => remember([`card:${occurrence}:${key}:${text}`]);
+  return (
+    <div className="flex justify-end">
+      <div
+        className={cn(
+          "flex max-w-[85%] min-w-0 flex-col rounded-xl border border-line bg-raised px-3.5 py-2 text-[15px] leading-6 max-md:max-w-[92%]",
+          card ? "w-full text-fg [overflow-wrap:anywhere]" : "gap-2",
+        )}
+      >
+        {queued && <span className="text-sm text-muted">Queued (follow-up):</span>}
+        {card ? (
+          <>
+            <div className="mb-1 flex items-baseline justify-between gap-3.5">
+              <strong>{card.title}</strong>
+              <a className="text-[13px] whitespace-nowrap" href={`#/board/${card.id}`}>
+                Open card
+              </a>
+            </div>
+            <p className="mb-2 line-clamp-2 empty:hidden">
+              <Markdown remarkPlugins={[goalOnly]} allowedElements={[]} unwrapDisallowed skipHtml>
+                {card.notes}
+              </Markdown>
+            </p>
+            <Fold label="Original brief" ref={foldRef("brief")} className={handoffFold}>
+              <MarkdownText text={card.brief} />
+            </Fold>
+            {card.context && (
+              <Fold label="Project context" ref={foldRef("context")} className={handoffFold}>
+                <ProjectContext context={card.context} foldRef={foldRef} />
+              </Fold>
+            )}
+          </>
+        ) : (
+          text.trim() !== "" && <MarkdownText text={text} />
+        )}
+        <ImageRow images={imagesOf(content)} />
+      </div>
+    </div>
+  );
+});
 
 const activityBody = "mt-1.5 ml-1.5 flex flex-col gap-1 border-l-2 border-line pl-3 max-md:pl-2.5";
 
@@ -400,6 +542,7 @@ export function MessageList({
   streaming,
   running,
   pending = [],
+  queue,
   busy = false,
   footer,
 }: {
@@ -411,12 +554,54 @@ export function MessageList({
   streaming?: ChatMessage;
   running: readonly RunningTool[];
   pending?: ChatState["pending"];
+  queue?: ChatState["queue"];
   busy?: boolean;
   /** What to show under a reply that ends a run. */
   footer?: (message: ChatMessage) => ReactNode;
 }) {
   const remember = useDisclosures();
   const rows = activityRows(messages, streaming, running, busy, pending);
+
+  // Pi queues only text. Number identical prompts in delivery order, so the next
+  // delivered copy takes the disclosure keys of the first matching follow-up.
+  const copies = new Map<string, number>();
+  const [queueEnds, setQueueEnds] = useState(() => new Map<string, number>());
+  const nextEnds = new Map<string, number>();
+  useLayoutEffect(() => {
+    if (
+      nextEnds.size !== queueEnds.size ||
+      [...nextEnds].some(([text, end]) => queueEnds.get(text) !== end)
+    ) {
+      setQueueEnds(nextEnds);
+    }
+  });
+  const userMessage = (content: unknown, rowKey?: string) => {
+    const text = plainText(content);
+    const occurrence = copies.get(text) ?? 0;
+    copies.set(text, occurrence + 1);
+    return (
+      <UserMessage
+        key={rowKey ?? `f-${occurrence}-${text}`}
+        content={content}
+        text={text}
+        occurrence={occurrence}
+        remember={remember}
+        queued={rowKey === undefined}
+      />
+    );
+  };
+
+  const followUps = (texts: string[]) => {
+    // A queue update can remove a copy before its message arrives. Keep the
+    // remaining copies at the tail rather than transferring the first one's state.
+    for (const text of texts) nextEnds.set(text, (nextEnds.get(text) ?? 0) + 1);
+    for (const [text, count] of nextEnds) {
+      const end = Math.max(queueEnds.get(text) ?? 0, (copies.get(text) ?? 0) + count);
+      copies.set(text, end - count);
+      nextEnds.set(text, end);
+    }
+    return texts.map((text) => userMessage(text));
+  };
 
   return (
     <ChatImages agentId={agentId}>
@@ -425,17 +610,8 @@ export function MessageList({
           {rows.map((row, index) => {
             const { message, key } = row;
             switch (message.role) {
-              case "user": {
-                const text = plainText(message.content);
-                return (
-                  <div key={key} className="flex justify-end">
-                    <div className="flex max-w-[85%] min-w-0 flex-col gap-2 rounded-xl border border-line bg-raised px-3.5 py-2 text-[15px] leading-6 max-md:max-w-[92%]">
-                      {text.trim() !== "" && <MarkdownText text={text} />}
-                      <ImageRow images={imagesOf(message.content)} />
-                    </div>
-                  </div>
-                );
-              }
+              case "user":
+                return userMessage(message.content, key);
               case "assistant":
                 return (
                   <AssistantMessage
@@ -477,6 +653,16 @@ export function MessageList({
             }
           })}
         </div>
+        {queue && (queue.steering.length > 0 || queue.followUp.length > 0) && (
+          <div className="flex flex-col gap-1 text-sm text-muted">
+            {queue.steering.map((queued) => (
+              <p key={`s-${queued}`} className="m-0">
+                Queued (steer): {queued}
+              </p>
+            ))}
+            {followUps(queue.followUp)}
+          </div>
+        )}
       </WorkspaceContext>
     </ChatImages>
   );

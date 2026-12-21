@@ -1,6 +1,6 @@
 # 0008. Questions go up the chain as durable deliveries
 
-- Status: Accepted
+- Status: Accepted; amended by [0230](0230-project-agent-questions.md) (ordinary orchestrator Project Agent questions)
 - Date: 2026-11-06
 - Requirements: R3.5, R7.5, R7.6
 
