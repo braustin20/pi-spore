@@ -100,7 +100,10 @@ function listener(
     if (!/^application\/json(?:;\s*charset=utf-8)?$/i.test(req.headers["content-type"] ?? ""))
       return refuse(res, 415, "bad_content_type");
     const body = await readBody(req);
-    if (body === undefined) return refuse(res, 413, "body_too_large");
+    if (body === undefined) {
+      res.once("finish", () => req.destroy());
+      return refuse(res, 413, "body_too_large");
+    }
     if (req.rawTrailers.length) return refuse(res, 400, "ambiguous_headers");
     if (!(await enabled())) return refuse(res, 503, "listener_off");
     switch (path) {
@@ -128,7 +131,7 @@ function listener(
     }
   }
 
-  const server = createServer({ requireHostHeader: false }, (req, res) => {
+  return createServer({ requireHostHeader: false }, (req, res) => {
     handle(req, res).catch((error: unknown) => {
       if (error instanceof ValidationError) return refuse(res, 400, "bad_request");
       if (error instanceof ApiError) {
@@ -139,9 +142,6 @@ function listener(
       refuse(res, 500, "internal");
     });
   });
-  // Keep the byte cap, but never silently drop a late Origin or duplicate header.
-  server.maxHeadersCount = 0;
-  return server;
 }
 
 export function setupListeners(host: ServerHost, peer: MessagingPeer, test?: ListenerTestOptions) {

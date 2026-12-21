@@ -1,9 +1,9 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { type RequestOptions, request, type Server } from "node:http";
-import type { AddressInfo } from "node:net";
+import { type AddressInfo, connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { json } from "node:stream/consumers";
+import { json, text } from "node:stream/consumers";
 import { projectsModule } from "@pi-spore/mod-projects/server";
 import { vcsFolderModule } from "@pi-spore/mod-vcs-folder/server";
 import { createTestServer, TEST_TOKEN } from "@pi-spore/server-core/testing";
@@ -166,6 +166,28 @@ it("rejects desktop access, ambiguous headers, wrong peers and unsafe bodies wit
   expect(await call({}, { ...input, assistantId: "private" })).toEqual(denied(400, "bad_request"));
   expect(await call({}, "x".repeat(65_537))).toEqual(denied(413, "body_too_large"));
   expect(await post(port, "/submit", input, { authorization })).toEqual(denied(400, "missing_key"));
+});
+
+it("closes an oversized chunked upload after sending 413 without waiting for the last chunk", async () => {
+  const { ports } = await start({ loopback: both.loopback });
+  const socket = connect(Number(ports.loopback), "127.0.0.1");
+  const chunk = "x".repeat(65_537);
+  socket.write(
+    [
+      "POST /status HTTP/1.1",
+      `Host: 127.0.0.1:${ports.loopback}`,
+      "Authorization: Bearer fake",
+      "Content-Type: application/json",
+      "Transfer-Encoding: chunked",
+      "",
+      chunk.length.toString(16),
+      chunk,
+      "",
+    ].join("\r\n"),
+  );
+  const response = await text(socket);
+  expect(response).toMatch(/^HTTP\/1\.1 413 /);
+  expect(response).toContain("body_too_large");
 });
 
 it("limits unauthenticated traffic independently on each port", async () => {
