@@ -207,6 +207,9 @@ export {
   MemorySummary,
 } from "./memory.js";
 export {
+  CATALOG_API,
+  CatalogReply,
+  catalogModels,
   type ModelServerFailure,
   ModelServerIds,
   ModelServerList,

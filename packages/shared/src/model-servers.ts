@@ -67,6 +67,7 @@ export const ModelServerSnapshot = Type.Object(
   {
     version: Type.Literal(1),
     generation,
+    removed: Type.Optional(Type.Array(TrustedModelServer.properties.name, { uniqueItems: true })),
     servers: Type.Refine(
       Type.Array(ModelServerState),
       (servers) => new Set(servers.map(({ config }) => config.name)).size === servers.length,
@@ -86,6 +87,28 @@ export const ModelServerList = Type.Object(
   closed,
 );
 export type ModelServerList = Static<typeof ModelServerList>;
+
+export const CATALOG_API = "spore-catalog";
+export const CatalogReply = Type.Object({
+  request: Type.String(),
+  generation,
+  status: Type.Enum(["ok", "conflict", "busy", "reload"] as const),
+});
+export type CatalogReply = Static<typeof CatalogReply>;
+
+export function catalogModels({ config, selectableIds }: ModelServerView) {
+  const { contextWindow, maxOutput, cost } = config.profile;
+  return selectableIds.map((id) => ({
+    provider: config.name,
+    id,
+    name: id,
+    reasoning: false,
+    input: ["text" as const],
+    contextWindow,
+    maxTokens: maxOutput,
+    cost: cost === "free" ? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } : cost,
+  }));
+}
 
 export function modelServerView(server: ModelServerState, now: number): ModelServerView {
   return {
