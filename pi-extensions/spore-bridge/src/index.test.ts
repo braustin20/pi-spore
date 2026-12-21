@@ -680,6 +680,48 @@ describe("spore-bridge", () => {
     }
   });
 
+  it("keeps unconfirmed writes and later actions behind explicit authorization", () => {
+    const workspace = RULES.replace(/\s+/g, " ");
+    const planner = PLANNER_RULES.replace(/\s+/g, " ");
+    const coordinator = COORDINATOR_RULES.replace(/\s+/g, " ");
+
+    for (const phrase of [
+      "Before the covered yes, make no feature edits",
+      "After the confirmed yes, the workspace pipeline writes",
+      "A run that fails or stops is a fix only within the confirmed plan",
+      "New work that a run reports is not automatically authorized",
+    ]) {
+      expect(workspace).toContain(phrase);
+    }
+    expect(workspace).not.toContain("New work that a run reports is yours to decide");
+    expect(workspace).not.toContain("A run that fails or stops is a fix: a new pipeline run");
+
+    expect(planner).toContain(
+      "Do not call kanban_add_card or kanban_update_card for proposed work before that confirmation",
+    );
+    expect(planner).toContain(
+      "After the final confirmation, when a fact needs a command, a test run, or a spike, add a card for it",
+    );
+    expect(planner).not.toContain(
+      "- When a fact needs a command, a test run, or a spike, add a card for it.",
+    );
+
+    for (const phrase of [
+      "The spec confirmation does not authorize later lane work",
+      "When separately authorized, split the work into lanes",
+      "When separately authorized, write each lane's brief",
+      "When separately authorized, send leftover cuts with cut_lane and call merge_lane",
+      "If open_run_pr is separately authorized",
+      "When the run PR is separately authorized",
+    ]) {
+      expect(coordinator).toContain(phrase);
+    }
+    expect(coordinator).not.toContain("- Split the work into lanes.");
+    expect(coordinator).not.toContain("- Write each lane's brief as an artifact:");
+    expect(coordinator).not.toContain("Then call merge_lane");
+    expect(coordinator).not.toContain("When every lane is merged or declined, call open_run_pr");
+  });
+
   it.each([
     [
       "orchestrator rules",

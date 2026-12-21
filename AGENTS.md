@@ -37,7 +37,8 @@ agents across Git projects, with first-class Unity support. Read these before ch
 ## Delegation (ADR 0120, ADR 0162)
 
 - The chat plans and checks. The workspace pipeline writes the feature code: one slice is one `start_pipeline` run,
-  its worker on `spore/auto`. The chat may write failing tests first, edit docs, and make tiny corrections.
+  its worker on `spore/auto`. After the covered yes, the chat may write failing tests first, edit docs, and make tiny
+  corrections within the confirmed plan.
 - `scout` and `researcher` remain read-only helpers; a `reviewer` is not a routine plan prerequisite and runs when
   explicitly requested. After drafting the full plan with `artifacts_write`, ask once on Home with one final bulleted
   shared-understanding confirm. Yes covers only the named implementation and all its described runs, even small
