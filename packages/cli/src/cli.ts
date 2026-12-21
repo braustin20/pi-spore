@@ -54,6 +54,7 @@ import {
   Workspace as WorkspaceSchema,
 } from "@pi-spore/shared";
 import Type, { type Static, type TSchema } from "typebox";
+import { messagingCommand } from "./messaging.js";
 
 export interface CliDeps {
   fetch: typeof fetch;
@@ -64,6 +65,8 @@ export interface CliDeps {
   err: (line: string) => void;
   /** The API token from `PI_SPORE_TOKEN` or the server's token file; undefined if neither exists. */
   readToken: () => string | undefined;
+  /** Reads the complete stdin request for the messaging command. */
+  readStdin?: () => Promise<string>;
   /** Resolves a path argument against the shell's working folder. */
   resolvePath: (path: string) => string;
   newKey: () => string;
@@ -112,6 +115,10 @@ Server:
 Commands:
   health                                   Show whether the pi-spore server is running
   remote                                   Tell how to reach pi-spore from a phone through tailscale serve
+  messaging submit --credential-file <path> --retry-key <key> [--port <port>]
+  messaging status --credential-file <path> [--port <port>]
+  messaging replies --credential-file <path> [--port <port>]
+                                           Read one JSON object from stdin; print one JSON response
   project list                             List registered projects
   project add <path> [--name <name>]       Register a Git checkout or a folder
   project rm <project>                     Unregister a project (files stay)
@@ -1869,6 +1876,7 @@ export async function run(argv: readonly string[], deps: CliDeps): Promise<numbe
   const args = argv.filter((arg) => arg !== "--json");
   const json = args.length !== argv.length;
   const [command, ...rest] = args;
+  if (command === "messaging") return messagingCommand(rest, deps);
   const port = deps.env.PI_SPORE_PORT;
   const base = deps.env.PI_SPORE_URL ?? (port ? `http://127.0.0.1:${port}` : DEFAULT_URL);
 

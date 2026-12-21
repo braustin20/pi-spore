@@ -13,8 +13,9 @@ not built in v1.
 - R1.1 A local server, a browser UI, and a thin CLI (`pi-spore`). One user. No accounts, no hosting.
 - R1.2 The server binds to `127.0.0.1` only and requires a token that the CLI and the UI read from
   `~/.pi-spore/`. A phone may reach it through `tailscale serve` on this machine, only on hosts and for Tailscale
-  logins the user lists (ADR 0143). Never through Funnel. The one exception is the Hermes MCP listener (R19.4): off by
-  default, its own port and token, bound to this machine's Tailscale address only (ADR 0202).
+  logins the user lists (ADR 0143). Never through Funnel. The separate Hermes MCP listener (R19.4) is off by
+  default, with its own port and token, bound to this machine's Tailscale address only (ADR 0202). The
+  messaging listeners are also separate and off by default (R19.11).
 - R1.3 pi-spore replaces Orca for agent and Unity work: worktrees, setup, terminals, Unity launch, agent status.
 - R1.4 Every workbench agent is a Pi agent that loads the same auth, models, settings, skills, extensions, prompt
   templates, AGENTS.md files, and MCP config as the `pi` CLI. Extensions that work in `pi` today (Strata
@@ -194,6 +195,10 @@ not built in v1.
 - R11.4 A card can start a workspace or a run. The card then moves by itself when the work changes state.
 - R11.5 Agents add and update cards through a tool and the CLI, but only when asked.
 - R11.6 Kanban replaces the separate todo list.
+- R11.7 A card started in a new or existing ordinary workspace gives its orchestrator bounded, sourced project
+  evidence and confirmed global preferences without adding them to the card. Missing knowledge must not block
+  work. Keep Git authoritative. Relay only the necessary technical requirement to workers and reviewers. Stop
+  for a decision if approved scope would change (ADR 0225).
 
 ## R12. Actions
 
@@ -229,6 +234,11 @@ not built in v1.
   `docs/` in the main checkout. Include local edits, never ignored, untracked or linked files. Folder projects
   have no docs lookup. Keep the index local and disposable. Tell the model what is incomplete. Send this data
   only in first-task model requests, not stored messages or deliveries. Later reads are explicit (ADR 0223).
+- R14.8 Refresh private card context on each send attempt. It can reach the provider and persist in the
+  orchestrator session. Correction and forget affect future retrieval, not delivered text. Notify only active
+  ordinary workspaces that received the note, through their current orchestrator. Send a sourced replacement
+  or a withdrawal without forgotten text. Keep receipts without excerpts until withdrawal or workspace cleanup.
+  Recover pending notices after restart. A crash before recording acceptance can repeat a notice (ADR 0225).
 
 ## R15. Attention
 
@@ -241,7 +251,8 @@ not built in v1.
 
 ## R16. CLI and API
 
-- R16.1 An HTTP API with TypeBox schemas. The CLI uses only this API.
+- R16.1 An HTTP API with TypeBox schemas. The desktop CLI uses only this API; the scoped messaging CLI uses
+  only the messaging peer API.
 - R16.2 Mutating requests are idempotent through client-supplied keys.
 - R16.3 Mutating agent tools are replay-safe through operation receipts keyed by the job and tool call.
 
@@ -288,6 +299,17 @@ not built in v1.
 - R19.8 The peer's key and the listener's token live in files under `~/.pi-spore/hermes/` (folder `0700`, files
   `0600`). Neither goes into settings, argv, logs, prompts, the browser, or a repo. The user token never leaves this
   machine.
+- R19.9 Separate from Hermes task handoffs, the desktop user can enroll a usual assistant and grant it access
+  once per project (ADR 0226). Setup issues a private credential per identity, not per display name. Revocation
+  is permanent. Removing and restoring access starts a new grant. Desktop history stays private: a new grant
+  cannot resume earlier work or read earlier replies.
+- R19.10 The messaging service records notices, questions and replies without per-message acceptance.
+  The user can read threads and reply through the desktop API. Assistants can poll only their own requests
+  and addressed replies through the service or scoped CLI. No tasks, approvals, model configuration, raw memory,
+  Hermes sessions or terminal. No automated responder or UI yet.
+- R19.11 Separate opt-in loopback and Tailscale listeners offer the same messaging API. The operator limits
+  the Tailscale port by source in the desktop firewall. No Serve or Funnel for messaging. The scope applies
+  to the API and CLI, not to the assistant process.
 
 ## Out of scope for v1
 

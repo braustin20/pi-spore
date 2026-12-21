@@ -295,7 +295,7 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     make it ask the user, with the folder and the list. The orchestrator and coordinator rules name the tests to add
     in each brief and check them when the work comes back (ADR 0199).
     The orchestrator, planner, and coordinator rules share one interview block (`interviewRules` in
-    `pi-extensions/spore-bridge/src/rules.ts`; [ADR 0225](decisions/0225-confirm-the-named-action.md)). They investigate
+    `pi-extensions/spore-bridge/src/rules.ts`; [ADR 0227](decisions/0227-confirm-the-named-action.md)). They investigate
     directly with available tools and ask only for decisions. Clarification may take rounds, each one
     `request_human_input` with independent open decisions and recommendations; more than about 4 rounds means split
     first. Every plan ends with one final `request_human_input` on Home containing one confirm step, as the last tool
@@ -444,7 +444,7 @@ packages/
   server/       the runnable server: startup and the plain-list module registry
   ui/           shared web components, stylesheet, and themes (Tailwind + Radix, ADR 0029)
   web/          React app shell (top bar, rail, theme menu) and web module registry
-  cli/          pi-spore CLI over the HTTP API, and the commands that run the server (ADR 0184)
+  cli/          pi-spore CLI over the HTTP APIs, scoped loopback messaging, and server commands (ADR 0184)
 modules/<id>/   one npm package per module, @pi-spore/mod-<id>
   src/server.ts server entry: exports the ServerModule and any interface keys and types
   src/web.tsx   web entry: exports the WebModule (pages)
@@ -616,7 +616,17 @@ See [ADR 0004](decisions/0004-state-in-sqlite.md).
   - The error of the agent's oldest pending delivery shows on the agent as `deliveryError`. The chat shows it in place
     of its empty state. Setting or clearing it publishes the agent and fires `onChange(agentId, "delivery")`, so a
     pipeline stage whose task Pi refused (such as a provider with no API key) blocks instead of waiting forever.
-  - Delivery is at least once: a crash between Pi's accept and the `done` write sends the message again.
+  - An ordinary card start opts in to `AgentsKey.setDeliveryContext` with a bounded query in the delivery's
+    `options`. The message and chat title use the plain brief. After process startup, each send attempt prepares
+    a fresh addition for Pi only. A refusal leaves the row pending and records no receipts. All deliveries
+    with private context use a generic `deliveryError` because Pi's error may quote the prompt.
+    On acceptance, even into Pi's follow-up queue, the step commits the workspace's note receipts
+    (section 12), clears `options` and marks the row `done` together. A cancelled job cannot commit receipts.
+  - Private context notices use the same queue, order and late preparation. Only one pending notice per chat,
+    scope and note ID. Read the latest passage after process startup. An already current receipt finishes the
+    job without a Pi prompt. Failure to read or send leaves the job waiting. Retry the job, send another
+    message, or restart to try again.
+  - Delivery is at least once: a crash between Pi's accept and the `done` write can repeat a prompt.
 - **Idempotency.** Mutating API requests carry an `Idempotency-Key`. The response is stored and replayed for a repeat
   of the same key. Server errors (5xx) are not stored, so a retry runs again. Retention deletes stored responses
   older than `retention.days` (section 14).
@@ -2245,8 +2255,8 @@ to the listener.
 
 The main server keeps its guards unchanged. The listener does not use `guardRequest`, because its peer is not
 loopback. It has its own checks: the MCP token, a known Host, no `Origin`, and caps on body size and request rate.
-The Tailscale grant that lets Unraid reach the listener port is applied by the operator with the user's yes (card
-Hermes 1.4).
+The operator restricts the MCP port by source in the desktop firewall (ADR 0203). Assistant messaging is a
+separate channel (section 11i); its grants do not apply to MCP requests.
 
 ### Connector
 
@@ -2701,6 +2711,76 @@ the apply and its route back.
   `src/apply.test.ts`, and `src/route.test.ts` cover the probe, the first yes, and the second yes and the rollback.
   Neither fake is live proof; card Hermes 3.4 is.
 
+## 11i. Assistant messaging
+
+`modules/messaging` owns setup and conversations ([ADR 0226](decisions/0226-scoped-assistant-messaging.md)).
+Under `/api/messaging/assistants`, the main server requires the user token. Mutations require a fresh
+`Idempotency-Key` per operation. Retry the same request with the same key.
+
+| Method and suffix | Result |
+|---|---|
+| `POST` `{ label, projectIds }` | Enroll an assistant and issue its credential (201). |
+| `GET` | `{ assistants }`, including revoked identities. |
+| `PUT /:id/grants` `{ projectIds }` | Replace the whole set. An empty list ends all grants. |
+| `DELETE /:id` | Revoke the assistant permanently and end all grants. |
+
+Setup mutations return the assistant's id, label, creation and revocation times, credential file location and current
+project grants. Only the server chooses ids and file names. It creates the private file exclusively before
+committing access. The operator transfers the credential privately. SQLite holds only its SHA-256 verifier in
+`messaging_assistants`. Revocation invalidates the bearer regardless of any remaining file copies.
+
+`messaging_grants` retains ended rows. Unchanged projects keep their grant ids; regrants get new ones.
+`messaging_setup` records successful changes and their nonsecret results in the same transaction. Even before
+core caches a response, or after it expires, a retry cannot issue another credential or restore removed access.
+A replayed response describes the original change. Use `GET` to see current state.
+
+Under `/:assistantId/projects/:projectId` on the same desktop routes:
+
+- `GET /thread` returns `{ entries }` in insertion order, including ended grants. Each has an id, grant id,
+  author, text and creation time. Assistant entries include kind, status and reason. Replies name the request id.
+- `POST /replies` `{ grantId, requestId, text }` addresses the assistant on that grant. It returns the user
+  reply (201). The first reply answers an open question. Follow-ups do not change terminal outcomes.
+
+`MessagingLookupKey` resolves a bearer and project id to assistant, project and grant ids or no access.
+The service checks project registration through `ProjectsKey` and verifies the exact live grant after the
+project read, in the same transaction as each operation. `messaging_entries` stores requests and replies
+in one sequence. Peer submissions and user replies store their retry keys with the entries.
+A peer retry for the same assistant and project returns the same request id and current status.
+Changed input or a key from an ended grant gets 422, never a new request. Peer calls bypass the desktop
+response cache.
+
+`MessagingPeerKey` exposes three calls, not routes on the main server. All take a bearer first:
+
+- `submit` takes an `Idempotency-Key` and `{ projectId, kind, text }`. A `notice` is `delivered` when recorded,
+  not necessarily read. A `question` starts `accepted`.
+- `status` takes `{ projectId, requestId }`. Both calls return `{ requestId, status, reason }`. The reason is
+  null unless the question failed (`unavailable` or `declined`).
+- `replies` takes `{ projectId, requestId, after?, limit? }` and returns `{ replies }`, each with `id`,
+  `author` (`user` or `recipient`), `text` and `createdAt`. Pass the last reply id as `after` to poll for
+  more. The default limit is 50, maximum 100. No push.
+
+Only a trusted consumer can use `MessagingRecipientKey` to mark a question delivered, answer it with external
+reply text or mark it failed. It must supply the original assistant, project, grant and request ids. No
+consumer is wired yet. Peer text is data, never authorization.
+
+`src/listener.ts` starts independent `node:http` servers from global settings in `onStarted`.
+`messaging.loopback.enabled` and `messaging.tailscale.enabled` default to false. Their `.port` settings
+(defaults 7431 and 7432) must be distinct when both are on. The first binds `127.0.0.1`, the second a
+local Tailscale IPv4 address. No fallback or polling. Each rechecks its switch before calling the peer
+service. Restart to bind, move or close a listener. Process exit closes both.
+
+Both take the same messaging bearer and expose only `POST /submit`, `/status` and `/replies`, outside
+the desktop app. See [messaging.md](messaging.md) for guards, wire format, errors and the operator's
+separate source firewall rule. No Serve or Funnel.
+
+The scoped CLI in `packages/cli/src/messaging.ts` reads one JSON object from stdin and POSTs directly to
+`http://127.0.0.1:<port>/{submit,status,replies}`. It requires `--credential-file`; submit also requires
+`--retry-key`, and `--port` defaults to 7431. It checks a private regular credential file, its parent
+directory modes, and the issued credential format. It does not read the desktop token or honor desktop
+URL, port, or token overrides. It does not follow redirects, use a proxy, or fall back to another address.
+Success prints only validated JSON; errors use safe stderr and a nonzero exit. There is no messaging UI
+or automatic responder. The CLI and API do not sandbox a local process or change desktop authentication.
+
 ## 11. Unity module
 
 See [ADR 0011](decisions/0011-unity-support.md).
@@ -2780,13 +2860,14 @@ See [ADR 0011](decisions/0011-unity-support.md).
 See [ADR 0012](decisions/0012-kanban.md) and [ADR 0040](decisions/0040-card-moves-on-workspace-state.md). Requirements
 R11.
 
-- The `kanban` module (`modules/kanban/`, not core, requires `projects`, `workspaces`, `agents`, `attention`, and
-  `runs`)
-  owns three tables: `kanban_cards` (title, Markdown body, project, labels, due day, column, position, the workspace
-  started from it, the agent that created it and the one that changed it last, and an optional `model`, `provider/id`
-  checked with a TypeBox pattern, for the chat that work from the card starts, ADR 0120),
-  `kanban_links` ("blocked by": a card or a workspace), and `kanban_events` (each move between columns, with its
-  reason).
+- The `kanban` module (`modules/kanban/`, not core, requires `projects`, `workspaces`, `agents`, `attention`,
+  `runs` and `memory`) owns four tables: `kanban_cards` (title, Markdown body, project, labels, due day, column,
+  position, the workspace started from it, the agent that created it and the one that changed it last, and an
+  optional `model`, `provider/id` checked with a TypeBox pattern, for the chat that work from the card starts,
+  ADR 0120),
+  `kanban_links` ("blocked by": a card or a workspace), `kanban_events` (each move between columns, with its
+  reason) and `kanban_note_receipts` (last accepted revision per project, workspace, owner scope and note ID,
+  plus pending time, observed revision and last skipped revision for change notices).
 - Columns are fixed in v1: Backlog, Ready, In progress, Review, Done. `position` orders a column from 0; every move
   renumbers the columns it touches.
 - A blocker is open while its card is not in Done or its workspace is not archived. A card is blocked while any
@@ -2807,6 +2888,23 @@ R11.
   brief as a follow-up after its current run. A card with an open workspace answers 409 `card_has_workspace`. A
   blocked card answers 409 `card_blocked` unless the request carries `confirmBlocked: true`; the board asks the user
   first.
+- Ordinary new and existing workspaces also get private evidence ([ADR 0225](decisions/0225-private-card-context.md)).
+  Snapshot the title, labels and notes in that order as a search query, capped at 4,096 UTF-16 units. At send
+  time call `MemoryKey.search` for the receiving workspace's project with `baseline: true` (section 14). Send
+  the sourced passages and preferences with conditions, evidence status, revision, clipping, coverage and
+  omission signals, including whether the query was cut. If lookup fails, send the brief with an unavailable
+  marker, not the error. No change to cards, approvals, run or lane prompts, or memory tool access.
+  Treat the addition as untrusted evidence. Check it against Git. Pass workers and reviewers only the necessary
+  technical requirement, not private text or references. Stop for a decision if approved scope would change.
+- On Memory correction or forget, match actual recipients by scope and note ID, and by project for project
+  notes. Mark pending and enqueue in one transaction. A global preference can have recipients in many projects.
+  A correction replaces the previously accepted revision with a bounded passage, status, conditions and
+  sources. A withdrawal names only scope, opaque ID and the accepted revision. Disregard superseded guidance.
+- The recipient is the workspace. Only ordinary card starts create receipts. Route pending notices to its
+  active orchestrator, as follow-ups if busy. Without one, wait for a replacement. On handover drop only the
+  previous chat's pending notices and queue them for the current chat in pending order. Never start a chat.
+  Cancel notices on park or archive. Keep skipped correction revisions separate from accepted ones so there
+  is no catch-up on resume or restart, even after a file needs repair. A later edit while active still qualifies.
 - A card also starts a new run (R7): `POST /api/kanban/cards/:id/start` `{ run: true, base?, projectId?, model?,
   confirmBlocked? }` creates it through `RunsKey.create` (section 9), named after the card (cut to 120 characters).
   The card links to the run workspace and moves to In progress with reason `run-started`, and its brief goes to the
@@ -3136,8 +3234,8 @@ once; it proxies `https://<machine>.<tailnet>.ts.net/` to the loopback port and 
 The token check follows for `/api/*` and sockets. pi-spore never runs `tailscale` and never uses Funnel.
 `pi-spore remote` prints the serve command and the URLs.
 
-The Hermes MCP listener is the one listener outside these rules. It binds the desktop's Tailscale address, on its
-own port and token, and is off by default (section 11h, ADR 0202).
+The Hermes MCP listener binds the desktop's Tailscale address, on its own port and token, and is off by default
+(section 11h, ADR 0202). The messaging listeners also sit outside these rules (section 11i).
 
 `config.toml` sketch:
 
@@ -3354,6 +3452,8 @@ open flags are not touched. The archive button shows on touch screens. Diffs are
   hermes/                (0700) Hermes key and MCP listener token, read by the hermes module (ADR 0202)
     pi-spore.key         Hermes profile key (0600)
     mcp.token            MCP listener token (0600)
+  messaging/             (0700) assistant credentials for private transfer (ADR 0226)
+    <assistant>.token    one messaging bearer (0600)
   providers/<name>.key   provider keys the user puts there by hand; Pi reads them with !cat (ADR 0204, ADR 0205)
   providers/applies/<apply>/   (0700) models.json and settings.json bytes before and after each provider apply
                          and its route (0600)
@@ -3367,6 +3467,13 @@ The `memory` module owns the Markdown files above ([ADR 0220](decisions/0220-por
 There is no notes table. Only the workbench can use the project-specific routes. Even for global preferences
 the project in the route must be registered. The bridge exposes a separate planner-only API below, used by the
 planner's memory Pi tools.
+
+Unlike planner first-task orientation, private card context (section 12) is part of an ordinary Pi prompt.
+It can reach model providers and persist in chat history, forks and later requests. Correction and forget
+change future retrieval, not material already sent. Notices (sections 6 and 12) have the same exposure.
+The queue and receipts store no excerpts. Receipts outlive card deletion and chat cleanup. Pi acceptance
+advances the receipt for a correction and retires it for a withdrawal. Forget while inactive or leaving active
+with a pending withdrawal retires it without a prompt. Workspace retention deletes remaining receipts.
 
 The module registers its editor with `WorkspaceViewKey.setMemory`. `#/project-agents/<project>/memory` skips
 planner resolution and never mounts Chat. The project switcher stays in Memory. The view is keyed by project;
@@ -3391,6 +3498,13 @@ The server caps requests before idempotency hashing and caps each file at 64 KiB
 memory paths and never overwrites an invalid file. Removing a project leaves the files under the old project ID.
 Registering the same folder again gives it a new ID, so its old notes remain on disk but not in the API.
 `MemoryKey` exposes these operations and a local `onChange` hook with action, ID, owner and revision only.
+Kanban listens to both workbench and planner writes. Since file publication and notification cannot be atomic,
+on startup it checks receipts against `MemoryKey.passage` and restores pending deliveries. The read waits for
+serialized writes and returns the first bounded passage. Only a missing file in an accessible directory means
+withdrawal, even at the same revision. Invalid or unavailable sources need repair and retry. If a change races
+card or correction acceptance, the commit records the latest matching change and schedules another check.
+Several changes can collapse into one notice. A late card commit cannot replace a newer receipt or restore
+one retired during handover. No file watcher or transcript comparison.
 
 **Local knowledge lookup.** `MemoryKey.search(projectId, { query, baseline? })` builds a fresh `node:sqlite`
 `:memory:` FTS5 index and closes it on each lookup. The caller supplies the authenticated project ID, never
@@ -3493,8 +3607,8 @@ decision.
 See [ADR 0121](decisions/0121-retention.md). The workspaces module sweeps once after startup and then once a day.
 With `retention.days = N` (N > 0), it deletes data older than N days:
 
-- an archived workspace, counted from `archived_at`: its session folder, chats, deliveries, questions, approvals,
-  review comments, PR records, action runs and logs, and Unity lease, then its row. A `removed` event on
+- an archived workspace, counted from `archived_at`: its session folder, chats, deliveries, note receipts,
+  questions, approvals, review comments, PR records, action runs and logs, and Unity lease, then its row. A `removed` event on
   `workspaces:list` drops it from the list.
 - a closed chat, counted from `closed_at`: its session file, deliveries, questions, approvals, and row. The server
   forgets it too, so its id answers 404. A closed chat stays while an open fork of it has not started.
@@ -3529,6 +3643,8 @@ row and is tried again on the next sweep. Each kind of data deleted gets one log
   with its body; a read-only token may read), `POST /api/bridge/cards`, `POST /api/bridge/cards/:id` (change), and
   `POST /api/bridge/cards/:id/start` (files an approval). The mutating
   ones refuse a read-only side chat with 403 `read_only_chat`.
+- Section 11i covers user-only setup, thread reads and replies under `/api/messaging/assistants` and the
+  separate [messaging API](messaging.md) for assistants. The latter serves no desktop routes or WebSockets.
 - `GET /api/bridge/project-status` is planner-only and answers `{ status }`. It derives the project from the
   authenticated planner workspace, not a caller-supplied selector, and refuses non-planner callers with 403
   `not_a_planner`. It has no project selector or path input and returns the same status as the user route.
@@ -3567,8 +3683,11 @@ row and is tried again on the next sweep. Each kind of data deleted gets one log
 - CLI for jobs: `pi-spore jobs [--all]` (id, kind, state, step, error), `pi-spore jobs retry <id>`, `pi-spore jobs
   cancel <id>`.
 - `GET /api/health` returns status, version, uptime, and enabled modules. Store status is added with the store.
-- The CLI (`pi-spore`) reads `~/.pi-spore/token` and calls the API. Agents use spore-bridge instead. Its server
-  address is `PI_SPORE_URL`, else `http://127.0.0.1:$PI_SPORE_PORT`, else `http://127.0.0.1:7420`.
+- The desktop CLI (`pi-spore`) reads `~/.pi-spore/token` and calls the API. Agents use spore-bridge instead. Its
+  server address is `PI_SPORE_URL`, else `http://127.0.0.1:$PI_SPORE_PORT`, else `http://127.0.0.1:7420`.
+  The `messaging submit`, `messaging status`, and `messaging replies` subcommands are independent: they dispatch
+  before that URL or token resolution and use only the scoped peer API and explicit credential file described in
+  section 11i. See [messaging.md](messaging.md) for flags, stdin/stdout, retry, polling, and safe remote examples.
 - The CLI also runs the server (ADR 0184). These commands run local programs through `CliDeps.system.run`, with argv
   and no shell; tests fake it. `CliDeps.system.capture` is the same with stdout and stderr captured into one string,
   for the program whose output must not reach the terminal.

@@ -1,4 +1,4 @@
-# 0225. Confirm only the named action
+# 0227. Confirm only the named action
 
 - Status: Accepted; amends [0120](0120-orchestrator-chat-and-card-models.md) (the routine plan-review offer only)
 - Date: 2026-12-21

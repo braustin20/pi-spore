@@ -29,6 +29,7 @@ import {
   type AgentChange,
   type Agents,
   AgentsKey,
+  type DeliveryContextHook,
   type LaunchContext,
   type LaunchHook,
   type ModelCall,
@@ -379,6 +380,9 @@ export function createAgentsModule(
       for (const row of host.store.all<Row>("SELECT * FROM agents_agents"))
         agents.track(toRecord(row));
 
+      let prepareContext: DeliveryContextHook = async () => {
+        throw new Error("No delivery context hook registered with setDeliveryContext");
+      };
       const queue = new Deliveries({
         store: host.store,
         jobs: host.jobs,
@@ -388,7 +392,15 @@ export function createAgentsModule(
         workspaceOf: (agentId) => workspaces.get(agents.view(agentId).workspaceId),
         canRun: (agentId) => agents.view(agentId).active,
         send: async (agentId, message, options) => {
-          await agents.prompt(agentId, message, options?.whileBusy ?? "followUp", options?.images);
+          const context = options?.context;
+          const { commit } = await agents.prompt(
+            agentId,
+            message,
+            options?.whileBusy ?? "followUp",
+            options?.images,
+            context && ((workspace) => prepareContext(workspace, context)),
+          );
+          return commit;
         },
         changed: (agentId) => agents.deliveryChanged(agentId),
         queued: (agentId) => agents.seen(agentId),
@@ -529,9 +541,13 @@ export function createAgentsModule(
       };
 
       const api: Agents = {
-        deliver: (agentId, message) => {
+        deliver: (agentId, message, context) => {
           agents.view(agentId);
-          queue.add(agentId, message);
+          queue.add(agentId, message, context && { context, whileBusy: "followUp", images: [] });
+        },
+        dropNotices: (agentId) => queue.drop(agentId, true),
+        setDeliveryContext: (prepare) => {
+          prepareContext = prepare;
         },
         createStage: (workspaceId, stage) => {
           const workspace = workspaces.get(workspaceId);
@@ -928,7 +944,7 @@ export function createAgentsModule(
           return true;
         });
         if (delivered) return c.json({ disposition: "queued" });
-        const disposition = await agents.prompt(
+        const { disposition } = await agents.prompt(
           c.req.param("id"),
           request.message,
           request.whileBusy,

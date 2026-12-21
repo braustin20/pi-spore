@@ -1481,7 +1481,9 @@ describe("starting a card by an agent", () => {
       card,
       "The user approved starting it here, as an agent asked. The agent's reason: Phase 1 is next",
     );
-    await until(() => said(server, related.agentId).includes(`user: ${brief}`));
+    await until(() =>
+      said(server, related.agentId).some((text) => text.startsWith(`user: ${brief}`)),
+    );
     const outcome = [
       `The user approved your request (approval ${approval.id}).`,
       "",

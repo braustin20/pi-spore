@@ -8,6 +8,8 @@ section, update this map in the same change.
 - [vision.md](vision.md): the requirements, numbered R1 to R19, and what is out of scope for v1.
 - [design.md](design.md): the visual design: feel, themes, type, shape, layout, components, and accessibility.
 - [open-questions.md](open-questions.md): unsettled points, each with where it is used.
+- [messaging.md](messaging.md): assistant messaging settings, private transfer, scoped CLI, remote HTTP examples,
+  firewall, contract and rollback.
 
 ## Architecture
 
@@ -42,6 +44,8 @@ section, update this map in the same change.
 - [11h. Remote peers (Hermes)](architecture.md#11h-remote-peers-hermes): the Hermes profile `pi-spore` as a remote
   teammate, the connector, `ask_hermes` handoffs, the chat page, the MCP listener and requests from Hermes
   (`reply_hermes`), the trust boundary with its ports, the provider manifest, and the provider probe.
+- [11i. Assistant messaging](architecture.md#11i-assistant-messaging): desktop setup, credentials, project grants,
+  durable threads and separate loopback and Tailscale listeners.
 - [11. Unity module](architecture.md#11-unity-module): Unity detection, the Library copy, the editor lease, and
   test gates.
 - [12. Kanban](architecture.md#12-kanban): the board, cards, and how cards move with workspaces and runs.
@@ -123,7 +127,7 @@ section, update this map in the same change.
 - [0120](decisions/0120-orchestrator-chat-and-card-models.md): The workspace chat is an orchestrator; cards choose
   its model; workers are subagents on `spore/auto`. Accepted; superseded in part by 0141, 0162, and 0175; investigation
   guidance superseded by [0216](decisions/0216-direct-investigation-by-default.md); routine plan-review offer amended by
-  [0225](decisions/0225-confirm-the-named-action.md); extended by 0189.
+  [0227](decisions/0227-confirm-the-named-action.md); extended by 0189.
 - [0121](decisions/0121-retention.md): Delete the data of finished work after a retention time. Accepted.
 - [0130](decisions/0130-merge-on-the-users-word.md): An agent merges a PR only on the user's word. Accepted.
 - [0140](decisions/0140-pipeline-stage-agents.md): Pipeline stages run on stage agents; Jev answers inside the
@@ -234,7 +238,8 @@ section, update this map in the same change.
 - [0201](decisions/0201-nudge-once-on-a-model-server-error.md): Nudge a stage agent once on a model server error,
   then block; a usage limit blocks at once. Accepted.
 - [0202](decisions/0202-hermes-remote-teammate.md): The Hermes profile `pi-spore` is a remote teammate, reached
-  through one connector and an MCP listener. Accepted; changed in part by 0203.
+  through one connector and an MCP listener. Accepted; changed in part by 0203; superseded only for assistant
+  messaging by 0226.
 - [0203](decisions/0203-hermes-mcp-port-locked-by-desktop-firewall.md): The desktop firewall, not a Tailscale grant,
   limits the Hermes MCP port to `hermes-docker`. Accepted.
 - [0204](decisions/0204-provider-manifest.md): A versioned, secret-free provider manifest hands a ready inference
@@ -273,7 +278,7 @@ section, update this map in the same change.
 - [0219](decisions/0219-project-status.md): Planners read live project status on demand through a read-only tool.
   Accepted; amends 0174 and 0218; amended by 0223.
 - [0220](decisions/0220-portable-project-memory.md): Private Project Agent notes and explicit global preferences
-  in portable Markdown. Accepted; amends 0218; amended by 0221 and 0223.
+  in portable Markdown. Accepted; amends 0218; amended by 0221, 0223 and 0225.
 - [0221](decisions/0221-project-agent-memory-writes.md): Scoped Project Agent memory writes with source attribution
   and one-use consent. Accepted; amends 0174 and 0220.
 - [0222](decisions/0222-trusted-model-servers.md): Trust one model server rather than approving each model.
@@ -282,7 +287,11 @@ section, update this map in the same change.
   Accepted; amends 0174, 0219 and 0220.
 - [0224](decisions/0224-workspace-viewport-check.md): One standalone Chromium test for desktop workspace scrolling.
   Accepted; supersedes only the screenshots-only rule in 0172.
-- [0225](decisions/0225-confirm-the-named-action.md): One final shared-understanding confirm for the named action.
+- [0225](decisions/0225-private-card-context.md): Private evidence in orchestrator card prompts and durable
+  correction and withdrawal notices for recipient workspaces. Accepted; amends 0220.
+- [0226](decisions/0226-scoped-assistant-messaging.md): One messaging grant per assistant and project.
+  Accepted; supersedes 0202 only for assistant messaging.
+- [0227](decisions/0227-confirm-the-named-action.md): One final shared-understanding confirm for the named action.
   Accepted; amends only the routine plan-review offer in 0120.
 
 ## Hermes operator docs

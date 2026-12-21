@@ -117,13 +117,25 @@ export async function listNotes(home: string, owner: MemoryOwner, result: Memory
   }
 }
 
-export async function loadNote(home: string, owner: MemoryOwner, id: string) {
+export async function recipientNote(home: string, owner: MemoryOwner, id: string) {
   parse(MemoryId, id, "memory ID");
+  const folder = await directory(home, owner);
   try {
-    return await readNote(await directory(home, owner), owner, id);
+    return await readNote(folder, owner, id);
+  } catch (error) {
+    if (errno(error) === "ENOENT") return undefined;
+    throw error;
+  }
+}
+
+export async function loadNote(home: string, owner: MemoryOwner, id: string) {
+  try {
+    const note = await recipientNote(home, owner, id);
+    if (!note) throw missing();
+    return note;
   } catch (error) {
     if (errno(error) === "ENOENT") throw missing();
-    if (error instanceof ApiError) throw error;
+    if (error instanceof ApiError || error instanceof ValidationError) throw error;
     throw invalid(problem(error));
   }
 }

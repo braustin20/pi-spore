@@ -5,6 +5,7 @@ import type {
   ForgetMemoryRequest,
   KnowledgeDocument,
   KnowledgeDocumentRequest,
+  KnowledgeNote,
   KnowledgeQuery,
   KnowledgeResult,
   MemoryList,
@@ -42,6 +43,8 @@ export interface Memory {
   inspectDocument(projectId: string, input: KnowledgeDocumentRequest): Promise<KnowledgeDocument>;
   list(projectId: string): Promise<MemoryList>;
   read(target: MemoryTarget): Promise<MemoryNote>;
+  /** A replacement passage for a prior recipient. Only a missing file means withdrawal. */
+  passage(target: MemoryTarget): Promise<KnowledgeNote | undefined>;
   create(
     projectId: string,
     input: CreateMemoryRequest,
