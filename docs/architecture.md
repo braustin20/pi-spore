@@ -619,8 +619,8 @@ See [ADR 0004](decisions/0004-state-in-sqlite.md).
     pipeline stage whose task Pi refused (such as a provider with no API key) blocks instead of waiting forever.
   - An ordinary card start opts in to `AgentsKey.setDeliveryContext` with a bounded query in the delivery's
     `options`. The message and chat title use the plain brief. After process startup, each send attempt prepares
-    a fresh addition for Pi only. A refusal leaves the row pending with a generic error so it cannot echo the
-    addition. On acceptance, even into Pi's follow-up queue, the step commits the workspace's note receipts
+    a fresh addition for Pi only. A refusal leaves the row pending with Pi's error and records no receipts.
+    On acceptance, even into Pi's follow-up queue, the step commits the workspace's note receipts
     (section 12), clears `options` and marks the row `done` together. A cancelled job cannot commit receipts.
   - Delivery is at least once: a crash between Pi's accept and the `done` write sends the message again.
 - **Idempotency.** Mutating API requests carry an `Idempotency-Key`. The response is stored and replayed for a repeat

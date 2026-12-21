@@ -510,6 +510,7 @@ describe("starting work from a card", () => {
       "start",
     );
     await until(() => !!agents.manager().view(chatId).deliveryError);
+    expect(agents.manager().view(chatId).deliveryError).toBe("Prompt refused");
     expect(receipts()).toEqual([]);
     await memory.forget({ projectId, scope: "project", id: note.id }, { version: note.version });
     rmSync(refuse);

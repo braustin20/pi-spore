@@ -577,11 +577,7 @@ export class AgentManager {
       result = await process.request<{ disposition?: string }>("prompt", fields);
     } catch (error) {
       live.unstarted.delete(token);
-      // A refusal can echo the prompt into the durable error and logs.
-      if (context) {
-        this.armIdle(live);
-        throw new Error("Pi did not accept the prompt with private context.");
-      }
+      this.armIdle(live);
       throw error;
     }
     const disposition = result?.disposition ?? "started";
