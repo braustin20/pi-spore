@@ -221,7 +221,7 @@ export function createSettings(
 
         read({ file: { path, data }, source: isGlobal ? "global" : "local override", code });
         try {
-          await check?.(data, path);
+          await check?.(data, path, current?.data ?? {});
         } catch (error) {
           if (error instanceof ApiError) throw error;
           return fail((error as Error).message);

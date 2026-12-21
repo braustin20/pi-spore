@@ -33,7 +33,7 @@ const testVcs: ServerModule = {
     };
     // The actions module reserves this section in the real server; it is not loaded here.
     host.settings.reserve("project", "actions");
-    host.use(ProjectsKey).registerModels(listModels);
+    host.use(ProjectsKey).registerModels(listModels, vi.fn());
     host.use(ProjectsKey).registerVcs({
       kind: "test",
       priority: 0,
@@ -635,6 +635,13 @@ describe("saving settings", () => {
       value: 7,
       source: "global",
     });
+  });
+
+  it("replaces invalid tiers on disk while checking new model selections", async () => {
+    writeSettings('{"tiers":"invalid"}');
+    const value = { ...DEFAULT_TIERS, "manual/new": "medium" };
+    expect((await put("/settings", { key: "tiers", value })).status).toBe(200);
+    expect((await entry("tiers")).value).toEqual(value);
   });
 
   it("unsets a router value that is invalid on disk", async () => {

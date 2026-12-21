@@ -4,7 +4,6 @@ import { ApiError, type ServerModule } from "@pi-spore/module-api";
 import {
   DEFAULT_SETTINGS,
   DEFAULT_TIERS,
-  loadSettings,
   type RouterSettings,
   resolveSettings,
   routerSettingEntries,
@@ -325,6 +324,27 @@ export const projectsModule: ServerModule = {
       return { setting };
     };
 
+    const modelRefs = (key: string, data: Readonly<Record<string, unknown>>): string[] => {
+      if (key === "tiers") {
+        if (!isObject(data.tiers)) return [];
+        return Object.entries(data.tiers).flatMap(([ref, tier]) =>
+          typeof tier === "string" ? [ref] : [],
+        );
+      }
+      if (!isObject(data.router)) return [];
+      const { localTargets, ladders } = data.router;
+      const rows =
+        key === "router.ladders"
+          ? (Array.isArray(ladders) ? ladders : []).flatMap((entry) =>
+              isObject(entry) && Array.isArray(entry.rungs) ? entry.rungs : [],
+            )
+          : localTargets;
+      if (!Array.isArray(rows)) return [];
+      return rows.flatMap((entry) =>
+        isObject(entry) && typeof entry.model === "string" ? [entry.model] : [],
+      );
+    };
+
     host.routes.put("/settings", async (c) => {
       const body = parseJsonBody(SaveSettingRequest, await c.req.text(), "save setting request");
       const { key } = body;
@@ -336,19 +356,19 @@ export const projectsModule: ServerModule = {
         models = await listModels();
       }
       // The router reads this file too, so its parser checks every save, not only router keys.
-      await host.settings.write({ file: "global" }, key, changeFor(body), async (data, path) => {
-        const settings = resolveSettings(data, path);
-        if (models) checkThinking(key, settings, models);
-        if (checkSelection && (models || key === "tiers")) {
-          const refs = (value: RouterSettings) => {
-            if (key === "tiers") return Object.keys(value.tiers);
-            if (key === "router.localTargets") return value.localTargets.map((t) => t.model);
-            return value.ladders.flatMap(({ rungs }) => rungs.map((r) => r.model));
-          };
-          const previous = new Set(refs(await loadSettings(host.home.root)));
-          for (const ref of refs(settings)) if (!previous.has(ref)) checkSelection(ref);
-        }
-      });
+      await host.settings.write(
+        { file: "global" },
+        key,
+        changeFor(body),
+        (data, path, previous) => {
+          const settings = resolveSettings(data, path);
+          if (models) checkThinking(key, settings, models);
+          if (checkSelection && (models || key === "tiers")) {
+            const existing = new Set(modelRefs(key, previous));
+            for (const ref of modelRefs(key, data)) if (!existing.has(ref)) checkSelection(ref);
+          }
+        },
+      );
       return c.json(savedEntry(await globalEntries(), key));
     });
 

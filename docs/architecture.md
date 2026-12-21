@@ -2958,7 +2958,9 @@ The resolver is `createSettings` in `packages/server-core`; modules reach it as 
   unsets it. Unset removes the key and any table it leaves empty, so the next layer applies. `target` is
   `{ file: "global" }` (`settings.json`) or `{ file: "local", projectPath }` (`config.local.toml`). Nothing writes
   `config.toml`, and workspace overrides stay read-only. The key must be declared, or sit in a reserved section
-  whose owner passes `check`. The whole new file is checked like a resolve, then `check` runs. A failure answers
+  whose owner passes `check`. The whole new file is checked like a resolve, then `check(data, path, previous)`
+  runs. `previous` is the parsed file before the change. The model guard compares references in just the edited
+  key without requiring the old value to be valid, so a save can repair it. A failure answers
   422 `bad_settings` or `bad_project_config`, names the key, and leaves the file as it was. Writes go to
   `<file>.tmp`, then a rename, one at a time. TOML is rewritten with smol-toml, so comments in
   `config.local.toml` are lost.
