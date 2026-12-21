@@ -17,6 +17,7 @@ import {
   LANE_RULES,
   PLANNER_RULES,
   PRIVACY_RULES,
+  PROJECT_AGENT_ASK_RULES,
   RULES,
   RULES_SECTION,
   SIDE_RULES,
@@ -577,7 +578,9 @@ describe("spore-bridge", () => {
     };
     await fakePi().handlers.get("before_agent_start")?.({ systemPromptOptions: options }, {});
     expect(options.contextFiles.map((file) => file.path)).toEqual(["/work/project/AGENTS.md"]);
-    expect(options.sections[RULES_SECTION]).toBe(assembledRules(RULES));
+    expect(options.sections[RULES_SECTION]).toBe(
+      assembledRules(`${RULES}\n\n${PROJECT_AGENT_ASK_RULES}`),
+    );
   });
 
   it("gives the chat the orchestrator rules and keeps the pi-spore rules", async () => {
@@ -1285,6 +1288,32 @@ describe("project agent tools", () => {
       expect(pi.tools.has("ask_project_agent"), JSON.stringify(test.env)).toBe(test.ask);
       expect(pi.tools.has("answer_project_question"), JSON.stringify(test.env)).toBe(test.answer);
       if (test.human !== undefined) expect(pi.tools.has("request_human_input")).toBe(test.human);
+    }
+  });
+
+  it("adds ask rules only to an ordinary orchestrator, not a worker-kind lane or helper", async () => {
+    const rulesFor = async (env: Record<string, string>) => {
+      for (const key of envKeys) vi.stubEnv(key, undefined);
+      for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
+      const pi = fakePi();
+      const options = { contextFiles: [], sections: {} as Record<string, string> };
+      await pi.handlers.get("before_agent_start")?.({ systemPromptOptions: options }, {});
+      return options.sections[RULES_SECTION] ?? "";
+    };
+
+    expect(await rulesFor({})).toContain("Project Agent questions");
+    for (const env of [
+      {
+        PI_SPORE_CHAT_KIND: "worker",
+        PI_SPORE_RUN_ROLE: "lane",
+        PI_SPORE_RUN_ID: "U1",
+      },
+      { PI_SUBAGENT_CHILD: "1" },
+      { PI_SUBAGENT_EXTENSION_BINDINGS: "e30=" },
+    ]) {
+      const rules = await rulesFor(env);
+      expect(rules).not.toContain("Project Agent questions");
+      expect(rules).not.toContain("ask_project_agent");
     }
   });
 
@@ -2153,7 +2182,7 @@ describe("spore-bridge run tools", () => {
 
     expect(pi.tools.has("request_human_input")).toBe(true);
     for (const name of [...RUN_TOOLS, "ask_coordinator"]) expect(pi.tools.has(name)).toBe(false);
-    expect(await rulesOf(pi)).toBe(assembledRules(RULES));
+    expect(await rulesOf(pi)).toBe(assembledRules(`${RULES}\n\n${PROJECT_AGENT_ASK_RULES}`));
   });
 
   it.each(["coordinator", "lane"])(
