@@ -555,6 +555,25 @@ describe("agents", () => {
     );
   });
 
+  it("reserves a woken chat's slot before another question can take it", async () => {
+    await setup({ maxLive: 1 });
+    const { agentId } = await makeAgent();
+    const manager = agentsModule.manager();
+    const hold = Promise.withResolvers<string>();
+    const first = manager.withQuestionSlot(() => hold.promise);
+    const chat = manager.prompt(agentId, "hello");
+    expect(status(agentId)).toBe("waiting");
+    hold.resolve("done");
+    await first;
+    const run = vi.fn(async () => "next");
+    const next = manager.withQuestionSlot(run);
+    await chat;
+    expect(run).not.toHaveBeenCalled();
+    await manager.stop(agentId);
+    expect(await next).toBe("next");
+    expect(manager.liveCount()).toBe(0);
+  });
+
   describe("limits come from settings.json", () => {
     const home = () => join(scratch, "home");
     const writeSettings = (text: string) => {

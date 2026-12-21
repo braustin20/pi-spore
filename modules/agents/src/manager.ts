@@ -352,7 +352,7 @@ export class AgentManager {
   private readonly images: ChatImages;
   private inspectCount = 1;
   private readonly waitingQuestions: (() => void)[] = [];
-  private transientProcesses = 0;
+  private occupiedSlots = 0;
   private modelCache: { at: number; models: AgentModel[] } | undefined;
   private modelsInFlight: Promise<AgentModel[]> | undefined;
 
@@ -843,7 +843,7 @@ export class AgentManager {
   }
 
   liveCount(): number {
-    return this.othersLive(undefined) + this.transientProcesses;
+    return this.occupiedSlots;
   }
 
   /**
@@ -895,7 +895,6 @@ export class AgentManager {
     try {
       return await run();
     } finally {
-      this.transientProcesses--;
       this.releaseSlot();
     }
   }
@@ -923,7 +922,6 @@ export class AgentManager {
         await process.stop(1_000);
       }
     } finally {
-      this.transientProcesses--;
       this.releaseSlot();
     }
   }
@@ -983,16 +981,6 @@ export class AgentManager {
       clearTimeout(timer);
       live.inspects.delete(requestId);
     }
-  }
-
-  /** Agents with a running or starting process, other than `self`. */
-  private othersLive(self: Live | undefined): number {
-    let count = 0;
-    for (const live of this.agents.values()) {
-      if (live !== self && (live.process?.alive || (live.starting && live.status !== "waiting")))
-        count++;
-    }
-    return count;
   }
 
   private get(id: string): Live {
@@ -1100,6 +1088,7 @@ export class AgentManager {
     }
     live.starting = this.start(live, replacement).finally(() => {
       delete live.starting;
+      if (!live.process) this.releaseSlot();
     });
     return live.starting;
   }
@@ -1131,22 +1120,24 @@ export class AgentManager {
     }
   }
 
-  /** Background questions never evict a chat. Reserve non-chat slots before yielding. */
+  /** Background questions never evict a chat. Reserve every slot before yielding. */
   private async acquireSlot(live?: Live, quiet = false): Promise<void> {
-    while (
-      this.othersLive(live) + this.transientProcesses + this.runningChildren() >=
-      this.options.maxLive
-    ) {
+    while (this.occupiedSlots + this.runningChildren() >= this.options.maxLive) {
       if (live && live.status !== "waiting") this.setStatus(live, "waiting");
       const queue = quiet ? this.waitingQuestions : this.waiting;
       const turn = new Promise<void>((resolve) => queue.push(resolve));
       if (!quiet) this.evictIdle();
       await turn;
     }
-    if (!live) this.transientProcesses++;
+    this.occupiedSlots++;
   }
 
   private releaseSlot(): void {
+    this.occupiedSlots--;
+    this.wakeNext();
+  }
+
+  private wakeNext(): void {
     (this.waiting.shift() ?? this.waitingQuestions.shift())?.();
   }
 
@@ -1154,15 +1145,9 @@ export class AgentManager {
     await this.acquireSlot(live);
     const { record } = live;
     const workspace = this.options.workspace(record.workspaceId);
-    try {
-      // The chat may have been switched off while it waited for a slot.
-      this.assertCanRun(live);
-    } catch (error) {
-      this.releaseSlot();
-      throw error;
-    }
+    // The chat may have been switched off while it waited for a slot.
+    this.assertCanRun(live);
     if (workspace.state !== "active") {
-      this.releaseSlot();
       throw new ApiError(
         409,
         "workspace_not_active",
@@ -1195,7 +1180,6 @@ export class AgentManager {
         ...toolArgs(record, context.tools),
       ];
     } catch (error) {
-      this.releaseSlot();
       this.setStatus(live, "failed", (error as Error).message);
       throw error;
     }
@@ -1451,7 +1435,7 @@ export class AgentManager {
     this.options.onChange(live.record.id, "children");
     if (runningCount(children) !== before) this.options.onChange(live.record.id, "helpers");
     this.publish(live, { type: "children", children });
-    if (runningCount(children) < before) this.releaseSlot();
+    if (runningCount(children) < before) this.wakeNext();
     // An agent kept alive by a helper may be idle now.
     if (live.status === "idle") this.armIdle(live);
   }
@@ -1522,7 +1506,8 @@ export class AgentManager {
     }
     if (interrupted) this.publish(live, this.snapshotEvent(live));
     live.stopping = false;
-    this.releaseSlot();
+    // An exit during startup is released by ensureRunning's finally instead.
+    if (!live.starting) this.releaseSlot();
   }
 
   private async refreshStats(live: Live): Promise<void> {
