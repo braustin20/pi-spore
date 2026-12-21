@@ -151,6 +151,18 @@ it("accepts only the planner's own current instruction and exact global text", a
     body: text,
     conditions: "",
   });
+
+  const index = chat.messages().length;
+  const pair = [`Forget global note ${receipt.id}`, "Keep the preference instead."];
+  await Promise.all(
+    pair.map(async (message) =>
+      json(await server.request("POST", `/api/agents/${chat.agentId}/prompt`, { message })),
+    ),
+  );
+  await until(() => chat.messages().length === index + 2);
+  expect(chat.messages().slice(index)).toEqual(
+    pair.map((message) => `user: ${message}\n\n${direct}`),
+  );
 });
 
 it("separates checked lessons from completed same-project worker reports and survives restart", async () => {

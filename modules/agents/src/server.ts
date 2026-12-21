@@ -851,9 +851,18 @@ export function createAgentsModule(
         if (request.message.trim() === "" && images.length === 0)
           throw new ApiError(400, "empty_prompt", "A message needs text or an image");
         const agent = agents.view(c.req.param("id"));
-        const prepared = await Promise.all(
+        // Start hooks immediately to revoke stale consent, but don't overtake a planner's file read.
+        const preparing = Promise.allSettled(
           userPromptHooks.map((hook) => hook(agent, request.message)),
         );
+        const results =
+          agent.role === "planner"
+            ? await inOrder(agent.workspaceId, () => preparing)
+            : await preparing;
+        const prepared = results.map((result) => {
+          if (result.status === "rejected") throw result.reason;
+          return result.value;
+        });
         // The hooks mark what they add as taken, so it commits with the delivery row (see `addPromptHook`). A prompt
         // also waits in the queue behind rows already there, so it cannot overtake them.
         const delivered = host.store.transaction(() => {
