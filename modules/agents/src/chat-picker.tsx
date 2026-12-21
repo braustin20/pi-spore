@@ -158,6 +158,7 @@ export function ChatPicker({
   const hide = () => {
     setOpen(false);
     setAll(false);
+    setFailure(undefined);
   };
   const body = open && (
     <>

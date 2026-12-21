@@ -102,7 +102,10 @@ export function Effort({
             aria-valuetext={effortName(levels[preview] ?? "")}
             aria-disabled={disabled}
             className="absolute inset-0 h-full w-full touch-none cursor-pointer opacity-0"
-            onChange={(event) => pick(event.currentTarget.valueAsNumber)}
+            onChange={(event) => {
+              // Touch browsers can fire native input events during a pointer drag.
+              if (drag === undefined) pick(event.currentTarget.valueAsNumber);
+            }}
             onPointerDown={(event) => {
               event.preventDefault();
               if (disabled || event.button !== 0 || !event.isPrimary) return;

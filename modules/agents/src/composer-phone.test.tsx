@@ -208,6 +208,26 @@ describe("the chat picker", () => {
     expect(trigger()?.title).toBe("Auto (spore/auto) · Low");
   });
 
+  it("commits only the released stop when touch input fires during a drag", async () => {
+    const { send } = await render({ phone: true, agent: idle });
+    await act(async () => trigger()?.click());
+    const range = slider();
+    if (!range) throw new Error("No effort slider");
+    vi.spyOn(range, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 300, 44));
+    const touch = (type: string, clientX: number) =>
+      act(async () => {
+        range.dispatchEvent(
+          new PointerEvent(type, { bubbles: true, pointerType: "touch", isPrimary: true, clientX }),
+        );
+      });
+    await touch("pointerdown", 250);
+    await touch("pointermove", 140);
+    await input(0);
+    expect(send).not.toHaveBeenCalled();
+    await touch("pointerup", 140);
+    expect(send.mock.calls).toEqual([["POST", "agents/a1/thinking", { level: "low" }]]);
+  });
+
   it("keeps a confirmed switch across a failed refresh and an independent effort failure", async () => {
     const { models, send, publish } = await render({ phone: false, agent: idle });
     await act(async () => trigger()?.click());
@@ -240,6 +260,9 @@ describe("the chat picker", () => {
     expect(document.body.textContent).toContain("Refused effort");
     expect(slider()?.getAttribute("aria-valuetext")).toBe("Medium");
     expect(trigger()?.title).toContain("Astra");
+    await act(async () => button("Close")?.click());
+    await act(async () => trigger()?.click());
+    expect(document.body.textContent).not.toContain("Refused effort");
   });
 
   it("ignores another model’s late levels and requires an explicit supported pick", async () => {
