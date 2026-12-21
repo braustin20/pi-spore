@@ -1060,8 +1060,9 @@ fail_first = "artifact"
   `#/workspaces/<workspace>/chats/<chat>?pane=pipeline&run=<execution>&turn=<turn>` opens that execution and
   turn, including an earlier run in another workspace. Add `finding=<one-based position>` to select the finding's
   containing turn (findings have no independent id), or `gate=<stage name>` with optional `round=<one-based
-  round>` to select its Gates row and available output. `chatId` is optional; without it the workspace's normal
-  middle chat remains the destination. Unknown tabs, runs, turns, findings, and gates do not fall back to the
+  round>` to select its Gates row and available output. A round link is available only for the newest recorded
+  round of that stage; older rounds offer the containing run instead. `chatId` is optional; without it the
+  workspace's normal middle chat remains the destination. Unknown tabs, runs, turns, findings, and gates do not fall back to the
   latest result. The containing run or Pipeline tab is offered as a link when the requested detail is unavailable.
 - CLI: `pi-spore pipeline list <workspace>`, `pipeline start <workspace> <pipeline> (--brief <text> | --brief-file
   <path>) [--name <text>]`, `pipeline runs <workspace>`, `pipeline show <run>` (both print the name when set),

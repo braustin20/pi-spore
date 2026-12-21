@@ -333,6 +333,34 @@ describe("Pipeline tab", () => {
     expect(root.textContent).toContain("The gates passed.");
   });
 
+  it("does not show a later gate round for an earlier round target", async () => {
+    const gated = run({
+      state: "passed",
+      stageIndex: 2,
+      turns: [TASK],
+      gateRuns: [
+        { stage: "verify", round: 1, state: "failed" },
+        { stage: "verify", round: 2, state: "passed" },
+      ],
+    });
+    const { root, update } = await mount([gated], [], {
+      runId: "r1",
+      gate: "verify",
+      round: 1,
+    });
+
+    expect(root.textContent).toContain("requested gate output is not available");
+    expect(root.textContent).not.toContain("The gates passed.");
+    expect(rows(card(root, "default"))).toHaveLength(0);
+    expect(card(root, "default").querySelector("a")?.getAttribute("href")).toBe(
+      "#/workspaces/W1/chats/chat?pane=pipeline&run=r1",
+    );
+
+    await update({ runId: "r1", gate: "verify", round: 2 });
+    expect(rows(card(root, "default")).at(-1)?.getAttribute("aria-expanded")).toBe("true");
+    expect(root.textContent).toContain("The gates passed.");
+  });
+
   it("does not open another run or turn for a stale destination", async () => {
     const latest = run({ id: "new-run", pipelineId: "new", state: "passed", turns: [TASK] });
     const older = run({ id: "old-run", pipelineId: "old", state: "passed", turns: [TASK] });

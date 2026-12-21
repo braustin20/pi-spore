@@ -392,9 +392,7 @@ function PipelineTab({
   }
   const lead = active ?? runs[0];
   const earlier = runs.filter((run) => run !== lead);
-  const targetRun = target?.runId
-    ? runs.find((run) => run.id === target.runId && run.workspaceId === workspace.id)
-    : undefined;
+  const targetRun = target?.runId ? runs.find((run) => run.id === target.runId) : undefined;
   const card = (run: PipelineRun) => {
     const targeted = targetRun?.id === run.id;
     return (

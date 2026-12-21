@@ -198,7 +198,7 @@ function resolveTarget(run: PipelineRun, target: WorkspaceTarget): TargetResolut
     }
     return { key: turn.id };
   }
-  if (target.finding !== undefined || target.round !== undefined) {
+  if (target.finding !== undefined || (target.round !== undefined && target.gate === undefined)) {
     return { unavailable: "The requested pipeline detail is not available.", containing };
   }
   if (target.gate !== undefined) {
@@ -208,9 +208,8 @@ function resolveTarget(run: PipelineRun, target: WorkspaceTarget): TargetResolut
     const started = entriesOf(run).some(
       (entry) => !("turn" in entry) && entry.stageIndex === stageIndex,
     );
-    const round =
-      target.round === undefined ||
-      run.gateRuns.some((gate) => gate.stage === target.gate && gate.round === target.round);
+    const latestRound = run.gateRuns.findLast((gate) => gate.stage === target.gate)?.round;
+    const round = target.round === undefined || target.round === latestRound;
     if (stageIndex < 0 || !started || !round) {
       return { unavailable: "The requested gate output is not available in this run.", containing };
     }
