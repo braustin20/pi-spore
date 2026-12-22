@@ -36,7 +36,6 @@ const decisionTools = new Set([
   "kanban_start_card",
   "open_pr",
   "open_run_pr",
-  "propose_provider",
 ]);
 
 function isDecision(name: string, args: Block | undefined, details: Block | undefined) {

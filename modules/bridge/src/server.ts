@@ -36,7 +36,6 @@ import {
   MergeLaneRequest,
   OpenRunPrRequest,
   OpenWorkspacePrRequest,
-  ProposeProviderRequest,
   ProposeSupervisionRequest,
   PushLineRequest,
   parseJsonBody,
@@ -48,7 +47,7 @@ import {
   slugify,
 } from "@pi-spore/shared";
 
-import { type Bridge, BridgeKey, type CachedPrReader, type ProviderProposer } from "./contract.js";
+import { type Bridge, BridgeKey, type CachedPrReader } from "./contract.js";
 import { registerMemory } from "./memory.js";
 import { digest } from "./memory-consent.js";
 import { projectStatus } from "./project-status.js";
@@ -117,7 +116,6 @@ export const bridgeModule: ServerModule = {
     workspaces.setProjectStatusReader(readProjectStatus);
     registerMemory(host, readProjectStatus);
     let requestWorkspacePr: Parameters<Bridge["setPrRequester"]>[0] | undefined;
-    let providerProposer: ProviderProposer | undefined;
     host.provide(BridgeKey, {
       setCachedPrReader(read) {
         if (cachedPr) throw new Error("The bridge module already has a cached PR reader");
@@ -126,10 +124,6 @@ export const bridgeModule: ServerModule = {
       setPrRequester: (request) => {
         if (requestWorkspacePr) throw new Error("The bridge module already has a PR requester");
         requestWorkspacePr = request;
-      },
-      setProviderProposer: (proposer) => {
-        if (providerProposer) throw new Error("The bridge module already has a provider proposer");
-        providerProposer = proposer;
       },
     });
 
@@ -378,32 +372,6 @@ export const bridgeModule: ServerModule = {
           );
       }
       return c.json({ question: questions.file(caller, request) }, 201);
-    });
-
-    // Workspace chats and the planner chat may propose a provider; a read-only side chat and a
-    // lane chat may not. The approve on Home is the user's alone.
-    host.routes.post("/providers/proposals", async (c) => {
-      const caller = bridgeCaller(c);
-      if (caller.readOnly && !workspaces.get(caller.workspaceId).planner)
-        refuseReadOnly(caller, "propose a provider");
-      if (runs.laneOf(caller.workspaceId))
-        throw new ApiError(
-          403,
-          "provider_refused",
-          "A lane chat cannot propose a provider; ask your coordinator with ask_coordinator",
-        );
-      if (!providerProposer)
-        throw new ApiError(
-          422,
-          "not_supported",
-          "No module applies providers: enable the providers module",
-        );
-      const request = parseJsonBody(
-        ProposeProviderRequest,
-        await c.req.text(),
-        "provider proposal",
-      );
-      return c.json(await providerProposer.propose(caller, request), 201);
     });
 
     host.routes.post("/lanes", async (c) => {

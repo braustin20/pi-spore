@@ -153,6 +153,40 @@ saved prompts and local handoff results. For full replies, open the original pro
 session by title, date or the id under **How to recover them**. If needed, ask the profile operator for the
 transcript. pi-spore cannot retrieve it. Messaging grants do not include the archive.
 
+## Provider recovery
+
+The Providers panel, manifest handoff, probes, apply and route approvals, and rollback are retired.
+A settled install needs no action. Existing Pi providers and routes still work independently of
+**Settings → Model servers**. Use that page only for a new, unused provider name when you trust the
+server for every current and future model id. Discovery lists ids, not proof that a model works.
+It does not import a manifest, extend a Pi registration or select a model.
+
+If startup reports unresolved Providers work, stop. Use the last version with those handlers and the
+same private home to review the named work. Check the files before deciding anything: a write may have
+finished even if its check did not. Settle outstanding approvals and deliveries there before retrying.
+Do not replay a proposal, delete rows, disable modules or start two versions against the same home.
+If the outcome is unclear, leave it blocked and seek operator help.
+
+For a private review, keep the server stopped. Work locally as the owner, read-only. Paths below are
+relative to `PI_SPORE_HOME` (default `~/.pi-spore`). Do not print, upload or paste files, diffs or database
+contents into chats, logs, artifacts or Git. Backups can contain literal credentials for other providers.
+
+- In `data/pi-spore.sqlite`, use the apply id, state and timestamps in `providers_applies` to locate
+  the recorded files and correlate the probe and approval ids with `providers_probes` and
+  `attention_approvals`. Keep all records. The probe's manifest path is relative to
+  `artifacts/projects/<project>/`, usually `providers/<id>.json`. Treat that artifact as mutable history,
+  not authority for a write or a request.
+- In `providers/applies/<apply>/` (directory 0700, files 0600), `before.json` and `after.json` refer to
+  Pi's `models.json`; `settings-before.json` and `settings-after.json` refer to routing in the home
+  `settings.json`. A `.absent` marker instead of a before file means there was no original. Compare
+  locally by byte equality only. Later edits, missing files or an incomplete restore require individual
+  review. Never overwrite or delete active files from these snapshots. There is no automatic rollback.
+- Keep Pi's agent directory (`PI_CODING_AGENT_DIR`, default `~/.pi/agent`), registrations, settings and
+  credentials in place. Check reference paths and owner access without running key commands or reading
+  key values. Installed Pi entries may use absolute `!cat` paths under the original pi-spore home.
+  Trusted servers resolve `file:~/.pi-spore/providers/<name>.key` under the configured home. Do not
+  move, remove or copy a key, even if its name differs from the server's. Keep the `providers/` directory.
+
 ## HTTP contract
 
 Use direct HTTP to the exact numeric bind address and port. Send the same `<IPv4>:<port>` as `Host`.

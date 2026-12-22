@@ -1,6 +1,6 @@
 # 0222. Trust one model server rather than approving each model
 
-- Status: Accepted
+- Status: Accepted; clarified by [0235](0235-retire-providers.md)
 - Date: 2026-12-21
 - Requirements: R17.4, R19.5
 - Supersedes [0204](0204-provider-manifest.md), [0205](0205-provider-apply-and-rollback.md) and
@@ -30,6 +30,6 @@ selection. A valid empty list means the server now offers no models.
 
 A newly listed id needs neither a manifest nor another approval. The user trusts the operator to keep the shared
 profile true. A misconfigured or compromised server can advertise an unsuitable model; discovery does not test
-health, generation or tools. Use the manifest flow for per-model proof or to extend an existing Pi provider.
+health, generation or tools. The separate manifest flow for per-model proof or extending a Pi provider is retired.
 Neither discovery nor trust changes manual providers, role choices, defaults, chats or routing. A peer cannot
 grant trust.

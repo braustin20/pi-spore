@@ -288,6 +288,10 @@ not built in v1.
 - R17.4 The user can trust one OpenAI-compatible model server globally for all current and future model ids.
   One confirmed streaming text and tools profile sets safe limits and prices. Discovery alone never changes a
   model choice. A failed refresh leaves the last list visible but unavailable for new selections (ADR 0222).
+- R17.5 Retire the dedicated Providers workflow, including manifest handoff, probes, approvals, config writes
+  and rollback (ADR 0235). Keep installed Pi providers, key references, roles and routing intact. Preserve
+  private history, manifests and backups for manual recovery. Unresolved work blocks startup before module
+  setup and job recovery, even when disabled. Never replay, decide or discard it on upgrade.
 
 ## R18. Subscription usage
 

@@ -1,18 +1,18 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { type MessagingPeer, MessagingPeerKey } from "@pi-spore/mod-messaging/server";
-import { providersModule } from "@pi-spore/mod-providers/server";
 import type { ServerModule } from "@pi-spore/module-api";
 import { setupModules } from "@pi-spore/server-core";
 import { createTestServer, type TestServer } from "@pi-spore/server-core/testing";
 import { MessagingAssistant, parse, SettingsView } from "@pi-spore/shared";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { serverModules } from "./modules.js";
-import { providersRetirementBlocker } from "./retirement.js";
 
 const hermes = serverModules.find((module) => module.id === "hermes");
 if (!hermes) throw new Error("Missing Hermes registry entry");
-const providers = { ...providersModule, retirementBlocker: providersRetirementBlocker };
+const providers = serverModules.find((module) => module.id === "providers");
+if (!providers) throw new Error("Missing Providers registry entry");
+const offlineModules = serverModules.filter((module) => module.id !== "usage");
 let server: TestServer;
 beforeEach(async () => {
   server = await createTestServer([]);
@@ -36,15 +36,17 @@ async function blocked(module: ServerModule, category: string) {
   const resume = vi.spyOn(server.services.jobs, "resume");
   const changes = () => server.store.get("SELECT total_changes()");
   const before = changes();
-  await expect(
-    setupModules(
-      [{ id: "first", requires: [], core: true, setup }, module],
-      [module.id],
-      server.services,
-    ),
-  ).rejects.toThrow(
-    `Unresolved ${module.id} ${category}. Resolve it with the previous version of pi-spore and retry.`,
-  );
+  for (const disabled of [[], [module.id]]) {
+    await expect(
+      setupModules(
+        [{ id: "first", requires: [], core: true, setup }, module],
+        disabled,
+        server.services,
+      ),
+    ).rejects.toThrow(
+      `Unresolved ${module.id} ${category}. Resolve it with the previous version of pi-spore and retry.`,
+    );
+  }
   expect(setup).not.toHaveBeenCalled();
   expect(resume).not.toHaveBeenCalled();
   expect(changes()).toEqual(before);
@@ -138,7 +140,7 @@ it("preserves private read-only history across restart without reactivating Herm
   let peer: MessagingPeer | undefined;
   const current = await createTestServer(
     [
-      ...serverModules.filter((module) => module.id !== "usage"),
+      ...offlineModules,
       {
         id: "probe",
         requires: ["messaging"],
@@ -235,4 +237,109 @@ it("stops on incomplete provider changes, open approvals and undelivered decisio
   await blocked(providers, "approval delivery");
   store.run("DELETE FROM attention_approvals");
   await blocked(providers, "unidentified approval delivery");
+});
+
+it("keeps installed providers and private records across restart and refreshes only the trusted server", async () => {
+  const home = server.paths.root;
+  const pi = join(home, "pi");
+  vi.stubEnv("HOME", home);
+  vi.stubEnv("PI_CODING_AGENT_DIR", pi);
+  const discover = vi.fn<typeof fetch>();
+  vi.stubGlobal("fetch", discover);
+  const old = await createTestServer(offlineModules, { home });
+  old.store.run(`INSERT INTO providers_probes VALUES
+    ('probe','p','providers/manual.json','manual','one',1,2,1,'[]')`);
+  old.store.run(`INSERT INTO providers_applies VALUES
+    ('apply','a','p','probe','manual','one','applied',3,'[]','Done',4,NULL)`);
+  old.store.run(`INSERT INTO attention_approvals VALUES
+    ('a','provider-apply','agent','w','Add model','test','{}','approved','Done',2,3)`);
+  old.close();
+
+  const key = join(home, "providers/manual.key");
+  const endpoint = "https://lab.example/v1";
+  const manual = {
+    baseUrl: endpoint,
+    api: "openai-completions",
+    apiKey: `!cat '${key}'`,
+    models: [{ id: "one", name: "One" }],
+  };
+  const target = {
+    model: "manual/one",
+    thinking: "off",
+    contextWindow: 8192,
+    budget: 0.5,
+    concurrency: 1,
+    healthUrl: "https://lab.example/health",
+  };
+  const files = new Map([
+    [key, "synthetic-key\n"],
+    [join(pi, "models.json"), JSON.stringify({ providers: { manual } })],
+    [join(pi, "settings.json"), '{ "defaultProvider": "manual", "defaultModel": "one" }\n'],
+    [
+      join(home, "settings.json"),
+      JSON.stringify({ router: { localTargets: [target] }, tiers: { "manual/one": "local" } }),
+    ],
+    [join(home, "providers/applies/apply/before.json"), "{}\n"],
+    [join(home, "artifacts/projects/p/providers/manual.json"), '{"manifestVersion":1}'],
+  ]);
+  for (const [path, bytes] of files) {
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, bytes);
+  }
+  const config = {
+    name: "lab",
+    endpoint,
+    secretRef: "file:~/.pi-spore/providers/manual.key",
+    profile: {
+      streamingText: true,
+      tools: true,
+      contextWindow: 8192,
+      maxOutput: 1024,
+      cost: "free",
+    },
+  };
+  writeFileSync(
+    join(home, "model-servers.json"),
+    JSON.stringify({ version: 1, generation: 1, servers: [{ config }] }),
+  );
+  const current = await createTestServer(offlineModules, { home });
+  try {
+    const { request, store } = current;
+    const agent = current.agentTokens.issue({ agentId: "agent", workspaceId: "w" });
+    const auth = { authorization: `Bearer ${agent}` };
+    expect((await request("POST", "/api/bridge/providers/proposals", {}, auth)).status).toBe(404);
+    for (const path of ["probes", "applies/apply/rollback"]) {
+      expect((await request("POST", `/api/providers/${path}`, {})).status).toBe(404);
+    }
+    for (const path of ["probes/probe", "applies", "applies/apply"]) {
+      expect((await request("GET", `/api/providers/${path}`)).status).toBe(404);
+    }
+    expect(await (await request("GET", "/api/attention/inbox")).json()).toMatchObject({
+      items: [],
+    });
+    expect(store.all("SELECT id, state FROM attention_approvals")).toEqual([
+      { id: "a", state: "approved" },
+    ]);
+    expect(store.all("SELECT id, state, routed_at FROM providers_applies")).toEqual([
+      { id: "apply", state: "applied", routed_at: 4 },
+    ]);
+    expect(store.all("SELECT id FROM providers_probes")).toEqual([{ id: "probe" }]);
+    expect(discover).not.toHaveBeenCalled();
+    discover.mockResolvedValueOnce(Response.json({ object: "list", data: [{ id: "two" }] }));
+    const refreshed = await request("POST", "/api/agents/model-servers/lab/refresh", {
+      force: true,
+    });
+    expect(await refreshed.json()).toMatchObject({ config, selectableIds: ["two"] });
+    expect(discover).toHaveBeenCalledTimes(1);
+    expect(discover).toHaveBeenCalledWith(
+      "https://lab.example/v1/models",
+      expect.objectContaining({
+        method: "GET",
+        headers: { authorization: "Bearer synthetic-key" },
+      }),
+    );
+    for (const [path, bytes] of files) expect(readFileSync(path, "utf8")).toBe(bytes);
+  } finally {
+    current.close();
+  }
 });

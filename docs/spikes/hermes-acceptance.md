@@ -1,6 +1,8 @@
 # Hermes live acceptance
 
-> Historical evidence. The dedicated connector is [retired](../decisions/0234-retire-hermes.md).
+> Historical evidence and screenshots, not current instructions. Both the dedicated
+> [connector](../decisions/0234-retire-hermes.md) and [Providers workflow](../decisions/0235-retire-providers.md)
+> are retired.
 
 Live checks of the Hermes integration (ADR 0202) against the real Unraid Hermes profile `pi-spore`. Fakes do not
 count. Phase 1 is handoffs in both directions (card Hermes 1.5). Phase 2 is the Hermes chat page (card Hermes 2.3).

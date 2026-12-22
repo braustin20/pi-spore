@@ -46,13 +46,13 @@ export const SIDE_CHAT_TOOLS: readonly string[] = [
  * The tools of a planner chat: the side chat's tools, plus live status, project knowledge and memory,
  * the kanban tools to write the plan as cards, `answer_project_question` for durable Project Agent replies,
  * and inert supervision proposal and review tools, the web tools to research it, `start_helper` for read-only
- * scouts and researchers, and `propose_provider`, which only files an approval on Home.
+ * scouts and researchers.
  * Built like `SIDE_CHAT_TOOLS`, so nothing that edits
  * project files or runs commands loads. Not `subagent`: that could start a worker.
  */
 export const PLANNER_CHAT_TOOLS: readonly string[] = [
   "--tools",
-  "read,grep,find,ls,request_human_input,artifacts_list,artifacts_read,project_status,answer_project_question,propose_supervision,review_supervision,knowledge_search,knowledge_read,memory_list,memory_read,memory_save,memory_correct,memory_forget,kanban_list_cards,kanban_read_card,kanban_add_card,kanban_update_card,web_search,fetch_content,get_search_content,start_helper,propose_provider",
+  "read,grep,find,ls,request_human_input,artifacts_list,artifacts_read,project_status,answer_project_question,propose_supervision,review_supervision,knowledge_search,knowledge_read,memory_list,memory_read,memory_save,memory_correct,memory_forget,kanban_list_cards,kanban_read_card,kanban_add_card,kanban_update_card,web_search,fetch_content,get_search_content,start_helper",
   "--exclude-tools",
   "mcp__*",
 ];

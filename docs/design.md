@@ -110,7 +110,8 @@ What exists now:
 - **Rail:** Home, Board, Runs, Workspaces, Agents, Usage and Settings. The phone header has the same links.
   A module adds an entry with `rail: { order, icon }` on its page.
 - **Settings:** full-width Projects and External agents links with icons and trailing chevrons sit above Global
-  settings. Settings stays lit on their pages. The Model servers panel comes before Role models.
+  settings. Settings stays lit on their pages. Model servers comes directly before Role models.
+  There are no Providers or Hermes panels or reserved spaces for them.
   Add server opens an inline form. Choosing Common rates reveals four prices. Each row shows the name, API base URL, model
   count, freshness and actions. On phones the fields and rows stack, with Refresh or Retry beside Remove.
   A failed refresh marks the last count and time as last known, not as a successful empty list.

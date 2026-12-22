@@ -1,22 +1,5 @@
 import { type BridgeCaller, defineInterface } from "@pi-spore/module-api";
-import type {
-  Approval,
-  OpenWorkspacePrRequest,
-  ProposeProviderRequest,
-  ProviderProbe,
-  PrState,
-} from "@pi-spore/shared";
-
-/**
- * Files a `provider-apply` approval for a manifest after its probe passed. It changes no
- * file: the user's approve on Home does. The bridge refuses read-only side chats and lane chats first.
- */
-export interface ProviderProposer {
-  propose(
-    caller: BridgeCaller,
-    request: ProposeProviderRequest,
-  ): Promise<{ approval: Approval; probe: ProviderProbe }>;
-}
+import type { Approval, OpenWorkspacePrRequest, PrState } from "@pi-spore/shared";
 
 export interface CachedPr {
   number: number;
@@ -37,11 +20,6 @@ export interface Bridge {
   setPrRequester(
     request: (caller: BridgeCaller, request: OpenWorkspacePrRequest) => Promise<Approval>,
   ): void;
-  /**
-   * Sets who answers `POST /api/bridge/providers/proposals`. The providers module sets it, so the bridge does not
-   * depend on it, and without that module the route answers 422 `not_supported`. At most one proposer.
-   */
-  setProviderProposer(proposer: ProviderProposer): void;
 }
 
 export const BridgeKey = defineInterface<Bridge>("bridge", "bridge");

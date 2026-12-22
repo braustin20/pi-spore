@@ -1,6 +1,27 @@
 import Type, { type Static } from "typebox";
 import { IsUrl } from "typebox/format";
-import { looksLikeSecret, ProviderManifest } from "./provider-manifest.js";
+
+const secretPatterns = [
+  /(?:sk-|ghp_|gho_|github_pat_|hf_|xox[abprs]-|glpat-|AIza)[A-Za-z0-9_-]{16,}/,
+  /AKIA[0-9A-Z]{16}/,
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
+  /Bearer\s+\S{8,}/i,
+  /(?:api[_-]?key|token|secret|password)\s*[:=]\s*\S{8,}/i,
+];
+
+// Split on dots to avoid rescanning a long run from every `eyJ` in it.
+const looksLikeJwt = (text: string) =>
+  text.split(/[^A-Za-z0-9_.-]+/).some((run) => {
+    const parts = run.split(".");
+    return parts.some(
+      (part, index) => /eyJ[A-Za-z0-9_-]/.test(part) && parts[index + 1] && parts[index + 2],
+    );
+  });
+
+const looksLikeSecret = (text: string) =>
+  secretPatterns.some((pattern) => pattern.test(text)) ||
+  looksLikeJwt(text) ||
+  (text.match(/[A-Za-z0-9+/=_]{32,}/g) ?? []).some((run) => /[A-Za-z]/.test(run) && /\d/.test(run));
 
 const closed = { additionalProperties: false };
 const tokens = Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER });
@@ -26,13 +47,21 @@ const profile = Type.Refine(
 
 export const TrustedModelServer = Type.Object(
   {
-    name: Type.Refine(ProviderManifest.properties.id, (name) => !looksLikeSecret(name)),
+    name: Type.Refine(
+      Type.String({ pattern: "^[a-z0-9][a-z0-9-]{0,62}$" }),
+      (name) => !looksLikeSecret(name),
+    ),
     endpoint: Type.Refine(
-      ProviderManifest.properties.endpoint,
+      Type.String({ pattern: "^https?://[^/@?#\\s]+(/[^?#\\s]*)?$" }),
       (url) => url.length <= 2048 && IsUrl(url) && !url.includes("\\") && !looksLikeSecret(url),
       () => "Expected an HTTP(S) API root without credentials, query or fragment",
     ),
-    secretRef: Type.Optional(ProviderManifest.properties.secretRef),
+    secretRef: Type.Optional(
+      Type.Union([
+        Type.Literal("none"),
+        Type.String({ pattern: "^file:~/\\.pi-spore/providers/[a-z0-9][a-z0-9-]{0,62}\\.key$" }),
+      ]),
+    ),
     profile,
   },
   closed,

@@ -9,8 +9,8 @@ section, update this map in the same change.
 - [design.md](design.md): the visual design: feel, themes, type, shape, layout, components, and accessibility.
 - [open-questions.md](open-questions.md): unsettled points, each with where it is used.
 - [messaging.md](messaging.md): assistant messaging settings, private transfer, scoped CLI, remote HTTP examples,
-  firewall, contract, automatic Project Agent answers, trusted server refresh receipts, Home actions, rollback
-  and [local Hermes history and recovery](messaging.md#local-hermes-history).
+  firewall, contract, automatic Project Agent answers, trusted server refresh receipts, Home actions, rollback,
+  [local Hermes history](messaging.md#local-hermes-history) and [private provider recovery](messaging.md#provider-recovery).
 
 ## Architecture
 
@@ -43,7 +43,7 @@ section, update this map in the same change.
 - [11f. Artifacts](architecture.md#11f-artifacts): files per workspace and per project, outside Git.
 - [11g. Agent graph](architecture.md#11g-agent-graph): the live graph of every working agent.
 - [11h. Local Hermes history and providers](architecture.md#11h-local-hermes-history-and-providers): archive
-  access, retirement checks, the provider manifest and the provider probe.
+  access and startup checks for both retired workflows.
 - [11i. Assistant messaging](architecture.md#11i-assistant-messaging): desktop setup, credentials, project grants,
   durable threads, isolated answers, model discovery, Home actions and separate loopback and Tailscale listeners.
 - [11. Unity module](architecture.md#11-unity-module): Unity detection, the Library copy, the editor lease, and
@@ -243,9 +243,9 @@ section, update this map in the same change.
 - [0203](decisions/0203-hermes-mcp-port-locked-by-desktop-firewall.md): The desktop firewall, not a Tailscale grant,
   limits the Hermes MCP port to `hermes-docker`. Superseded by 0234.
 - [0204](decisions/0204-provider-manifest.md): A versioned, secret-free provider manifest hands a ready inference
-  service to the desktop. Accepted; superseded for trusted servers by 0222.
+  service to the desktop. Superseded by 0222 and 0235.
 - [0205](decisions/0205-provider-apply-and-rollback.md): pi-spore probes a manifest's provider, applies it to Pi
-  after one yes, routes to it after a second. Accepted; changed by 0212; superseded for trusted servers by 0222.
+  after one yes, routes to it after a second. Changed by 0212; superseded by 0222 and 0235.
 - [0206](decisions/0206-fail-first-proof-only-for-bug-fixes.md): A fail-first proof is needed only for the
   regression test of a bug fix. Accepted.
 - [0207](decisions/0207-lean-tests-and-lean-comments.md): Few, targeted tests and brief comments with no document
@@ -259,8 +259,7 @@ section, update this map in the same change.
 - [0211](decisions/0211-new-adr-only-when-three-tests-pass.md): A new ADR only when a decision is hard to reverse,
   surprising, and a real trade-off, in every project. Accepted.
 - [0212](decisions/0212-provider-flow-adds-a-model-to-an-existing-provider.md): The provider flow adds a model to a
-  Pi provider that already exists, when its endpoint and api match. Accepted; changes 0205; superseded for trusted
-  servers by 0222.
+  Pi provider that already exists, when its endpoint and api match. Changed 0205; superseded by 0222 and 0235.
 - [0213](decisions/0213-router-reads-measured-local-speed.md): The router reads a measured snapshot of local prefill
   speed and passes the local target over when the first token would come too late; calibration splits outcomes by
   model. Accepted; changes 0141 and 0144.
@@ -282,7 +281,7 @@ section, update this map in the same change.
 - [0221](decisions/0221-project-agent-memory-writes.md): Scoped Project Agent memory writes with source attribution
   and one-use consent. Accepted; amends 0174 and 0220.
 - [0222](decisions/0222-trusted-model-servers.md): Trust one model server rather than approving each model.
-  Accepted; supersedes 0204, 0205 and 0212 only for trusted servers.
+  Accepted; supersedes 0204, 0205 and 0212 for trusted servers; clarified by 0235.
 - [0223](decisions/0223-planner-knowledge.md): First-task orientation and scoped planner knowledge tools.
   Accepted; amends 0174, 0219 and 0220.
 - [0224](decisions/0224-workspace-viewport-check.md): One standalone Chromium test for desktop workspace scrolling.
@@ -308,11 +307,13 @@ section, update this map in the same change.
   Accepted.
 - [0234](decisions/0234-retire-hermes.md): Retire the dedicated Hermes connector and keep local history.
   Accepted; supersedes the remaining dedicated decisions in 0202 and 0203, clarifies 0226.
+- [0235](decisions/0235-retire-providers.md): Retire the dedicated Providers workflow.
+  Accepted; supersedes the rest of 0204, 0205 and 0212, clarifies 0222.
 
 ## Hermes operator docs
 
-The dedicated profile instructions below are historical, not setup steps. For current guidance see
-[recovery](messaging.md#local-hermes-history). The separate provider manifest runbook still applies.
+The profile and manifest instructions below are historical, not setup steps. See current guidance for
+[local Hermes history](messaging.md#local-hermes-history) and [provider recovery](messaging.md#provider-recovery).
 
 - [runbook.md](hermes/pi-spore-profile/runbook.md): the ordered steps S1 to S6 for the Hermes profile `pi-spore`,
   each with the user's yes and its evidence, plus rollback. Applied 2026-11-26, S3 skipped. (cards Hermes 1.4 and
@@ -327,9 +328,7 @@ The dedicated profile instructions below are historical, not setup steps. For cu
 - [network-rule.md](hermes/pi-spore-profile/network-rule.md): the desktop firewall rule that lets only
   `hermes-docker` reach the MCP port (ADR 0203), the Tailscale grant that is not applied, its deny tests, and no Funnel
   and no Serve.
-- [provider-manifest.md](hermes/provider-manifest.md): the runbook and the prompt for Homelab Maintainer to check a
-  running inference service read-only and write a provider manifest, which the user relays to pi-spore by hand. With a
-  sample manifest the shared tests check. (card Hermes 3.3, ADR 0204, ADR 0205)
+- [provider-manifest.md](hermes/provider-manifest.md): the retired manifest runbook, prompt and example (ADR 0235).
 
 ## Spikes
 
@@ -342,7 +341,7 @@ The dedicated profile instructions below are historical, not setup steps. For cu
 - [hermes-pi-spore-profile.md](spikes/hermes-pi-spore-profile.md): amendment 2026-11-26, the dedicated profile
   `pi-spore`: operator-reported setup facts, what is not yet verified, and the correction of the spike's approval
   finding. (ADR 0202)
-- [hermes-acceptance.md](spikes/hermes-acceptance.md): live acceptance against the real profile `pi-spore`,
+- [hermes-acceptance.md](spikes/hermes-acceptance.md): historical acceptance against the real profile `pi-spore`,
   with screenshots in `spikes/hermes-acceptance/`. Phase 1 is handoffs in both directions (card Hermes 1.5). Phase 2
   is the Hermes chat page (card Hermes 2.3). Phase 3 is the provider flow on Strata, a dry run (card Hermes 3.4).
 - [lean-cleanup-audit.md](spikes/lean-cleanup-audit.md): tests and comments measured per module (lines, run time,

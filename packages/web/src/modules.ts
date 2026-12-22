@@ -11,7 +11,6 @@ import { memoryWeb } from "@pi-spore/mod-memory/web";
 import { messagingWeb } from "@pi-spore/mod-messaging/web";
 import { pipelinesWeb } from "@pi-spore/mod-pipelines/web";
 import { projectsWeb } from "@pi-spore/mod-projects/web";
-import { providersWeb } from "@pi-spore/mod-providers/web";
 import { runsWeb } from "@pi-spore/mod-runs/web";
 import { supervisionWeb } from "@pi-spore/mod-supervision/web";
 import { supervisionEvidenceWeb } from "@pi-spore/mod-supervision-evidence/web";
@@ -43,5 +42,4 @@ export const webModules: readonly WebModule[] = [
   agentGraphWeb,
   hermesWeb,
   messagingWeb,
-  providersWeb,
 ];

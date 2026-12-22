@@ -279,23 +279,6 @@ export {
   SettingSource,
   SettingsView,
 } from "./projects.js";
-export { ProviderManifest, parseProviderManifest } from "./provider-manifest.js";
-export {
-  PiProviderEntry,
-  ProposeProviderRequest,
-  ProviderApply,
-  ProviderApplyFile,
-  ProviderApplyList,
-  ProviderApplyState,
-  ProviderApplySubject,
-  ProviderCheck,
-  ProviderCheckName,
-  ProviderProbe,
-  ProviderProbeRequest,
-  ProviderProbeResponse,
-  ProviderRouteSubject,
-  ProviderRouteTarget,
-} from "./providers.js";
 export {
   MergeRequest,
   OpenWorkspacePrRequest,
