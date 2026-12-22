@@ -9,7 +9,7 @@ import { type Agents, AgentsKey, createAgentsModule } from "@pi-spore/mod-agents
 import { type Artifacts, ArtifactsKey, artifactsModule } from "@pi-spore/mod-artifacts/server";
 import { attentionModule } from "@pi-spore/mod-attention/server";
 import { bridgeModule } from "@pi-spore/mod-bridge/server";
-import { githubPrModule } from "@pi-spore/mod-github-pr/server";
+import { githubPrModule, type PullRequests, PullRequestsKey } from "@pi-spore/mod-github-pr/server";
 import { type Cards, CardsKey, kanbanModule } from "@pi-spore/mod-kanban/server";
 import { memoryModule } from "@pi-spore/mod-memory/server";
 import { type Pipelines, PipelinesKey, pipelinesModule } from "@pi-spore/mod-pipelines/server";
@@ -35,10 +35,12 @@ import {
   Project,
   type ProposeSupervisionRequest,
   parse,
+  Question,
   StartCardResponse,
 } from "@pi-spore/shared";
 import Type from "typebox";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { FAKE_PNG } from "../../agents/test-fixtures/png.mjs";
 import {
   type SupervisionDispatch,
   SupervisionDispatchKey,
@@ -51,6 +53,8 @@ let scratch: string;
 let agents: ReturnType<typeof createAgentsModule>;
 let chats: Agents;
 let pipelines: Pipelines;
+let prs: PullRequests;
+const resources = vi.fn(async () => ["--no-extensions", "--provider", "spore", "--model", "auto"]);
 let workspaces: Workspaces;
 let cards: Cards;
 let artifacts: Artifacts;
@@ -73,7 +77,7 @@ async function boot(firstId = 0, script?: string, home = join(scratch, "home")) 
   const fake = fileURLToPath(new URL("../../agents/test-fixtures/fake-pi.mjs", import.meta.url));
   agents = createAgentsModule({
     pi: { command: process.execPath, args: [fake] },
-    resourceArgs: async () => ["--no-extensions"],
+    resourceArgs: resources,
     roleDefaults: async () => ({}),
     baseEnv: { PATH: process.env.PATH, FAKE_PI_SCRIPT: script },
   });
@@ -101,6 +105,7 @@ async function boot(firstId = 0, script?: string, home = join(scratch, "home")) 
         requires: [
           "agents",
           "artifacts",
+          "github-pr",
           "kanban",
           "pipelines",
           "projects",
@@ -112,6 +117,7 @@ async function boot(firstId = 0, script?: string, home = join(scratch, "home")) 
         setup(host) {
           chats = host.use(AgentsKey);
           pipelines = host.use(PipelinesKey);
+          prs = host.use(PullRequestsKey);
           artifacts = host.use(ArtifactsKey);
           projects = host.use(ProjectsKey);
           evidence = host.use(SupervisionEvidenceKey);
@@ -122,7 +128,7 @@ async function boot(firstId = 0, script?: string, home = join(scratch, "home")) 
         },
       },
     ],
-    { home, firstId, listen: !!script },
+    { home, firstId, startAt: 1_700_000_000_000 + firstId, listen: !!script },
   );
 }
 
@@ -334,6 +340,133 @@ it("reuses capacity in return order without reviving old authority or repeating 
   expect((await caller.coverage()).status).toBe(200);
   expect(await starts.dispatch("other1")).toEqual(second);
   expect(workspaces.list()).toHaveLength(2);
+});
+
+function nextJob(key: string, state: string, kind = "agents.delivery") {
+  return new Promise<string>((resolve) =>
+    server.services.jobs.onChange((job) => {
+      if (job.kind === kind && job.key === key && job.state === state) resolve(job.id);
+    }),
+  );
+}
+
+it("keeps answers and prompt options in order through duplicate wakes and restart without a slot", async () => {
+  const { workspaceId, chatId } = await delivered();
+  const token = server.agentTokens.issue({ workspaceId, agentId: chatId });
+  const request = await server.request(
+    "POST",
+    "/api/bridge/questions",
+    { question: "Which color?" },
+    { authorization: `Bearer ${token}` },
+  );
+  const { question } = parse(Type.Object({ question: Question }), await request.json(), "question");
+  expect(release("fixture")).toBe(true);
+  const waiting = nextJob(chatId, "waiting");
+  await post(`/api/attention/questions/${question.id}/answer`, { answer: "Blue" });
+  const job = await waiting;
+  const ticket = starts.slot("fixture");
+  expect(ticket?.state).toBe("queued");
+  const retry = nextJob(chatId, "waiting");
+  server.services.jobs.retry(job);
+  starts.wake("fixture");
+  starts.wake("fixture");
+  await retry;
+  expect(starts.work("fixture")?.pending).toBe(true);
+  await stop();
+  await boot(1000);
+  const send = vi.spyOn(agents.manager(), "prompt");
+  const blocked = nextJob(chatId, "waiting");
+  const images = [{ mimeType: "image/png", data: FAKE_PNG }];
+  expect(
+    await post(`/api/agents/${chatId}/prompt`, { message: "Example", whileBusy: "steer", images }),
+  ).toEqual({ disposition: "queued" });
+  await blocked;
+  expect(send).not.toHaveBeenCalled();
+  expect(starts.slot("fixture")).toEqual(ticket);
+  expect(await starts.reacquire("fixture")).toMatchObject({ status: "started" });
+  const first = nextJob(chatId, "done");
+  starts.wake("fixture");
+  starts.wake("fixture");
+  await first;
+  await nextJob(chatId, "done");
+  expect(send.mock.calls.map((c) => c.slice(1, 4))).toEqual([
+    [expect.stringContaining("Answer: Blue"), "followUp", undefined],
+    ["Example", "steer", [{ ...images[0], type: "image" }]],
+  ]);
+});
+
+it("rechecks startup and releases only the user's snapshot after End without restoring coverage", async () => {
+  resources.mockImplementationOnce(async () => {
+    await control("pause", 1);
+    return [];
+  });
+  const result = await dispatch();
+  if (result.status !== "started") throw new Error(result.reason);
+  const { chatId, workspaceId, deliveryId } = result;
+  await nextJob(chatId, "waiting");
+  expect(chats.deliveryPending(deliveryId)).toBe(true);
+  const path = "/api/supervision-dispatch/plans/continue";
+  expect((await server.request("POST", path, { workspaceId })).status).toBe(409);
+  expect((await control("end", 2)).status).toBe(200);
+  const token = server.agentTokens.issue({ workspaceId, agentId: chatId });
+  expect(
+    (
+      await server.request(
+        "POST",
+        path,
+        { workspaceId },
+        { "x-pi-spore-token": "", authorization: `Bearer ${token}` },
+      )
+    ).status,
+  ).toBe(401);
+  const stillHeld = nextJob(chatId, "waiting");
+  starts.wake("fixture");
+  await stillHeld;
+  const sent = nextJob(chatId, "done");
+  expect((await server.request("POST", path, { workspaceId })).status).toBe(200);
+  await sent;
+  expect(chats.deliveryPending(deliveryId)).toBe(false);
+  expect(await (await bridge(workspaceId, chatId).coverage()).json()).toBeNull();
+  await expect(starts.authority(workspaceId, chatId)).rejects.toMatchObject({
+    code: "supervision_denied",
+  });
+  const later = nextJob(chatId, "waiting");
+  expect(await post(`/api/agents/${chatId}/prompt`, { message: "Another prompt" })).toEqual({
+    disposition: "queued",
+  });
+  await later;
+  expect(starts.work("fixture")?.pending).toBe(true);
+});
+
+it("allows Review returns only for a matching open workspace PR", async () => {
+  const { workspaceId, chatId } = await delivered();
+  const caller = bridge(workspaceId, chatId);
+  cards.workChanged(workspaceId, "review", "manual");
+  expect((await caller.coverage()).status).toBe(403);
+  const pr = {
+    number: 1,
+    url: "https://example.invalid/1",
+    title: "Contrast",
+    state: "open",
+    base: "main",
+    line: "wrong",
+    draft: false,
+    headId: "head",
+    review: "none",
+    mergeable: "unknown",
+  } as const;
+  const read = vi.spyOn(prs, "storedOpen").mockReturnValue({ ...pr, checks: [] });
+  const held = nextJob(chatId, "waiting");
+  const id = chats.deliver(chatId, "Check failed");
+  await held;
+  expect((await caller.start()).status).toBe(403);
+  expect(read).toHaveBeenCalledWith(workspaceId);
+  read.mockReturnValue({ ...pr, checks: [], line: onlyCopy().line as string });
+  const sent = nextJob(chatId, "done");
+  starts.wake("fixture");
+  await sent;
+  expect(chats.deliveryPending(id)).toBe(false);
+  expect((await caller.coverage()).status).toBe(200);
 });
 
 it("keeps paused returns through restart and only accepts current user controls until End", async () => {
@@ -709,11 +842,11 @@ const userRun = (workspaceId: string) =>
     brief: "User work",
   });
 
-it("allows cuts only on supervised runs, not user runs reporting to the same chat", async () => {
+const done = { summary: "Done", tests: [{ name: "contrast" }] };
+async function workerRun(worker: unknown[]) {
   await stop();
   const script = join(scratch, "script.json");
-  const done = { summary: "Done", tests: [{ name: "contrast" }] };
-  writeFileSync(script, JSON.stringify({ worker: [done, done] }));
+  writeFileSync(script, JSON.stringify({ worker }));
   await boot(1000, script);
   const { workspaceId, chatId } = await delivered();
   const dir = join(server.paths.root, "pipelines");
@@ -722,6 +855,55 @@ it("allows cuts only on supervised runs, not user runs reporting to the same cha
     join(dir, "default.toml"),
     'id = "default"\n[[stage]]\nname = "implement"\nrole = "worker"\ntier = "route"\n',
   );
+  return { workspaceId, chatId, script };
+}
+
+it.each(["resume", "end"])(
+  "lets running stages finish during Pause and admits one retained retry after %s",
+  async (action) => {
+    const { workspaceId, chatId, script } = await workerRun([{ error: "usage limit" }, done]);
+    const blocked = nextJob(workspaceId, "waiting", "pipelines.stage");
+    expect((await bridge(workspaceId, chatId).start()).status).toBe(201);
+    await control("pause", 1);
+    const job = await blocked;
+    const [run] = pipelines.runsOf(workspaceId);
+    if (!run) throw new Error("Missing run");
+    if (!run.blocked)
+      await new Promise<void>((resolve) =>
+        pipelines.onChange(() => {
+          if (pipelines.get(run.id).blocked) resolve();
+        }),
+      );
+    expect(pipelines.get(run.id).blocked).toContain("usage limit");
+    expect(release("fixture")).toBe(true);
+    const paused = nextJob(workspaceId, "waiting", "pipelines.stage");
+    expect((await server.request("POST", `/api/pipelines/runs/${run.id}/retry`)).status).toBe(200);
+    await paused;
+    const held = nextJob(workspaceId, "waiting", "pipelines.stage");
+    server.services.jobs.retry(job);
+    await held;
+    expect(pipelines.get(run.id).turns[0]?.attempts).toBeUndefined();
+    await stop();
+    await boot(2000, script);
+    if (server.services.jobs.get(job)?.state !== "waiting")
+      await nextJob(workspaceId, "waiting", "pipelines.stage");
+    expect(pipelines.get(run.id).turns[0]?.attempts).toBeUndefined();
+    await control(action, 2);
+    const ended = new Promise<PipelineRun>((resolve) => pipelines.afterRunEnded(resolve));
+    if (action === "end") {
+      expect(
+        (await server.request("POST", "/api/supervision-dispatch/plans/continue", { workspaceId }))
+          .status,
+      ).toBe(200);
+    } else expect(await starts.reacquire("fixture")).toMatchObject({ status: "started" });
+    starts.wake("fixture");
+    starts.wake("fixture");
+    expect(await ended).toMatchObject({ state: "passed", turns: [{ attempts: 2 }] });
+  },
+);
+
+it("allows cuts only on supervised runs, not user runs reporting to the same chat", async () => {
+  const { workspaceId, chatId } = await workerRun([done, done]);
   const ended = () => new Promise<PipelineRun>((resolve) => pipelines.afterRunEnded(resolve));
   const user = ended();
   expect((await userRun(workspaceId)).status).toBe(201);

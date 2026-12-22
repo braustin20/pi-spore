@@ -64,6 +64,11 @@ export const MIGRATIONS = [
   INSERT INTO supervision_dispatch_slots (reference, state)
     SELECT reference, 'active' FROM supervision_dispatch_claims;
   `,
+  `CREATE TABLE supervision_dispatch_manual (
+    reference TEXT PRIMARY KEY REFERENCES supervision_dispatch_claims,
+    deliveries TEXT NOT NULL,
+    intent TEXT
+  )`,
 ];
 
 export const Control = Type.Object(

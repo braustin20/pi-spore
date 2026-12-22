@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { AgentsKey } from "@pi-spore/mod-agents/server";
+import { AgentsKey, DeliveryAdmissionKey } from "@pi-spore/mod-agents/server";
 import { QuestionsKey } from "@pi-spore/mod-attention/server";
 import { BridgeKey } from "@pi-spore/mod-bridge/server";
+import { PullRequestsKey } from "@pi-spore/mod-github-pr/server";
 import { CardsKey, IsolatedStartKey } from "@pi-spore/mod-kanban/server";
-import { PipelineAdmissionKey } from "@pi-spore/mod-pipelines/server";
+import { PipelineAdmissionKey, PipelineReturnsKey } from "@pi-spore/mod-pipelines/server";
 import { ProjectsKey } from "@pi-spore/mod-projects/server";
 import { SupervisionKey } from "@pi-spore/mod-supervision/server";
 import { SupervisionEvidenceKey } from "@pi-spore/mod-supervision-evidence/server";
@@ -72,6 +73,7 @@ export const supervisionDispatchModule: ServerModule = {
     "agents",
     "attention",
     "bridge",
+    "github-pr",
     "kanban",
     "pipelines",
     "projects",
@@ -84,6 +86,7 @@ export const supervisionDispatchModule: ServerModule = {
     store.migrate("supervision-dispatch", MIGRATIONS);
     const agents = host.use(AgentsKey);
     const cards = host.use(CardsKey);
+    const prs = host.use(PullRequestsKey);
     const startIsolated = host.use(IsolatedStartKey);
     const questions = host.use(QuestionsKey);
     const projects = host.use(ProjectsKey);
@@ -172,12 +175,17 @@ export const supervisionDispatchModule: ServerModule = {
       if (!plan || !live?.facts || live.changes.some((c) => c !== "availability" || !workspaceId))
         throw denied(`Review the changed card: ${live?.changes.join(", ") || "missing member"}`);
       const { facts } = live;
+      const pr =
+        workspaceId && facts.column === "review" && plan.result.kind === "pr"
+          ? prs.storedOpen(workspaceId)
+          : undefined;
       if (
         facts.archived ||
         facts.blocked ||
         facts.workspaceId !== workspaceId ||
         (workspaceId
-          ? facts.column !== "in-progress"
+          ? facts.column !== "in-progress" &&
+            !(pr && pr.base === base && pr.line === workspaces.get(workspaceId).line)
           : !["backlog", "ready"].includes(facts.column))
       )
         throw denied("The card is not available for this work");
@@ -310,13 +318,159 @@ export const supervisionDispatchModule: ServerModule = {
       };
     }
 
+    const reservedFor = (workspaceId: string) =>
+      store.get<Claim>(
+        "SELECT * FROM supervision_dispatch_claims WHERE workspaceId = ?",
+        workspaceId,
+      );
+    const manual = (reference: string) =>
+      store.get<{ deliveries: string; intent: string | null }>(
+        "SELECT deliveries, intent FROM supervision_dispatch_manual WHERE reference = ?",
+        reference,
+      );
+    const takenOver = (workspaceId: string, agentId?: string) => {
+      const row = reservedFor(workspaceId);
+      return row && row.chatId === agentId && manual(row.reference);
+    };
+    const queued = (workspaceId: string) => {
+      const row = reservedFor(workspaceId);
+      if (row && !slots.slot(row.reference)) slots.queueReturn(row.reference, true);
+    };
+    const supervised = (runId: string) =>
+      store.get<{ grantHash: string }>(
+        "SELECT grantHash FROM supervision_dispatch_runs WHERE runId = ?",
+        runId,
+      );
+    async function prepareReturn(
+      workspaceId: string,
+      chatId: string,
+      runId?: string,
+      intent?: string,
+      deliveryId?: string,
+    ) {
+      const row = reservedFor(workspaceId);
+      if (
+        !row ||
+        row.chatId !== chatId ||
+        (runId && supervised(runId)?.grantHash !== row.grantHash)
+      )
+        return false;
+      const { reference } = row;
+      if (slots.plan(row.versionId)?.state === "ended") {
+        const manualCheck = () => {
+          const released = manual(reference);
+          return (
+            !!released &&
+            agents.get(chatId).active &&
+            workspaces.get(workspaceId).state === "active" &&
+            ((!!intent && intent === released.intent) ||
+              (!!deliveryId && JSON.parse(released.deliveries).includes(deliveryId)))
+          );
+        };
+        return manualCheck;
+      }
+      queued(workspaceId);
+      try {
+        const coverage = await prepareCoverage(workspaceId, chatId);
+        if (!coverage) return false;
+        return () => {
+          try {
+            coverage.recheck();
+            return true;
+          } catch {
+            return false;
+          }
+        };
+      } catch {
+        return false;
+      }
+    }
+    const pipelines = host.use(PipelineReturnsKey)({
+      governed: (id) => !!supervised(id),
+      pendingDelivery: (id): boolean => deliveries.state(id).pending.length > 0,
+      queued,
+      prepare: prepareReturn,
+    });
+    const deliveries = host.use(DeliveryAdmissionKey)({
+      durable: (agent) =>
+        agent.kind === "worker"
+          ? !!reservedFor(agent.workspaceId)
+          : agent.kind === "stage" &&
+            !!reservedFor(agent.workspaceId) &&
+            !!pipelines.stage(agent.id),
+      queued(agent) {
+        if (agent.kind === "worker") queued(agent.workspaceId);
+      },
+      prepare(agent, deliveryId) {
+        const { workspaceId } = agent;
+        if (!reservedFor(workspaceId)) return;
+        if (agent.kind === "worker")
+          return prepareReturn(workspaceId, agent.id, undefined, undefined, deliveryId);
+        if (agent.kind === "stage") {
+          const stage = pipelines.stage(agent.id, deliveryId);
+          if (stage && !stage.local)
+            return prepareReturn(workspaceId, stage.chatId, stage.runId, stage.intent, deliveryId);
+        }
+      },
+    });
+    function work(row: Claim) {
+      if (!row.chatId || !row.deliveryId) return;
+      const pipeline = pipelines.pending(row.workspaceId);
+      const ids = [row.chatId, ...(pipeline?.stages ?? [])];
+      const states = ids.map(deliveries.state);
+      return {
+        ids,
+        busy: !!pipeline?.running || states.some((s) => s.busy),
+        pending: states.flatMap((s) => s.pending),
+        intent: pipeline?.intent,
+      };
+    }
+    function wake(reference: string) {
+      const row = claim(reference);
+      const current = row && work(row);
+      if (!current || !row) return;
+      for (const id of current.ids) deliveries.wake(id);
+      if (current.intent) pipelines.wake(row.workspaceId);
+    }
+    host.routes.post("/plans/continue", async (c) => {
+      const { workspaceId } = parseJsonBody(
+        Type.Object({ workspaceId: id }, strict),
+        await c.req.text(),
+        "manual continuation",
+      );
+      return c.json(
+        store.transaction(() => {
+          const row = reservedFor(workspaceId);
+          if (!row?.chatId || !row.deliveryId || slots.plan(row.versionId)?.state !== "ended")
+            throw new ApiError(
+              409,
+              "not_ended",
+              "Only a completed workspace of an ended plan can continue manually",
+            );
+          const current = work(row);
+          if (!current || (!current.intent && !current.pending.length))
+            throw new ApiError(409, "nothing_pending", "No pending work to continue");
+          store.run(
+            "INSERT OR REPLACE INTO supervision_dispatch_manual VALUES (?, ?, ?)",
+            row.reference,
+            JSON.stringify(current.pending),
+            current.intent ?? null,
+          );
+          wake(row.reference);
+          return { workspaceId };
+        }),
+      );
+    });
+
     host.use(BridgeKey).setCoverageReader(async ({ workspaceId, agentId }) => {
+      if (takenOver(workspaceId, agentId)) return null;
       const coverage = await prepareCoverage(workspaceId, agentId);
       coverage?.recheck();
       return coverage?.plan ?? null;
     });
 
     host.use(PipelineAdmissionKey)(async (workspaceId, request, cutOf) => {
+      if (takenOver(workspaceId, request.askingAgentId)) return;
       const coverage = await prepareCoverage(workspaceId, request.askingAgentId);
       if (!coverage) return;
       const { plan, grantHash, model } = coverage;
@@ -332,14 +486,7 @@ export const supervisionDispatchModule: ServerModule = {
       return (runId, workerModel) => {
         coverage.recheck();
         if (workerModel !== model) throw denied("The pipeline worker needs the approved model");
-        if (
-          cutOf &&
-          !store.get(
-            "SELECT 1 FROM supervision_dispatch_runs WHERE runId = ? AND grantHash = ?",
-            cutOf,
-            grantHash,
-          )
-        )
+        if (cutOf && supervised(cutOf)?.grantHash !== grantHash)
           throw denied("The passed run was not admitted under this plan");
         store.run("INSERT INTO supervision_dispatch_runs VALUES (?, ?)", runId, grantHash);
       };
@@ -505,6 +652,13 @@ export const supervisionDispatchModule: ServerModule = {
       release: slots.release,
       queueReturn: slots.queueReturn,
       reacquire: attempt(reacquire),
+      work(reference) {
+        const row = claim(reference);
+        const current = row && work(row);
+        if (current)
+          return { busy: current.busy, pending: !!current.intent || current.pending.length > 0 };
+      },
+      wake,
       async authority(workspaceId, chatId) {
         const coverage = await prepareCoverage(workspaceId, chatId);
         if (!coverage) return;

@@ -20,6 +20,8 @@ export const DELIVERIES_OPTIONS_MIGRATION = "ALTER TABLE agents_deliveries ADD C
 
 export const DELIVERY_JOB = "agents.delivery";
 
+export class DeliveryHeld extends Error {}
+
 export function pendingDeliveryHeaders({ store, hasTable }: StartupReads): string[] {
   if (!hasTable("agents_deliveries")) return [];
   // User prompts and private context carry options; older queues only held plain follow-ups.
@@ -61,6 +63,7 @@ export interface DeliveriesOptions {
   canRun(agentId: string): boolean;
   /** Sends the message to the agent, starting it first if needed. Resolves when Pi accepts it. */
   send(
+    deliveryId: string,
     agentId: string,
     message: string,
     options?: DeliveryOptions,
@@ -200,7 +203,7 @@ export class Deliveries {
     });
   }
 
-  private pendingRows(agentId: string, noticesOnly = false) {
+  pendingRows(agentId: string, noticesOnly = false) {
     return this.options.store.all<{ id: string; job_id: string; error: string | null }>(
       `SELECT id, job_id, error FROM agents_deliveries WHERE agent_id = ? AND state = 'pending' AND job_id IS NOT NULL
        ${noticesOnly ? "AND json_extract(options, '$.context.id') IS NOT NULL" : ""} ORDER BY created_at, id`,
@@ -240,8 +243,9 @@ export class Deliveries {
     try {
       const workspace = this.options.workspaceOf(row.agent_id);
       if (workspace.state !== "active" || !this.options.canRun(row.agent_id)) return { wait: true };
-      accepted = await this.options.send(row.agent_id, row.message, options);
+      accepted = await this.options.send(row.id, row.agent_id, row.message, options);
     } catch (error) {
+      if (error instanceof DeliveryHeld) return { wait: true };
       const message = options?.context
         ? "Private context delivery failed. Check Memory and the agent, then retry."
         : error instanceof Error

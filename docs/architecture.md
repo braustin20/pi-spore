@@ -646,6 +646,10 @@ See [ADR 0004](decisions/0004-state-in-sqlite.md).
     scope and note ID. Read the latest passage after process startup. An already current receipt finishes the
     job without a Pi prompt. Failure to read or send leaves the job waiting. Retry the job, send another
     message, or restart to try again.
+  - `DeliveryAdmissionKey` lets supervision require durable prompts even with no older delivery. This includes
+    images, slash commands and the steer choice. The same job checks authority before startup and rechecks
+    after waits and before sending. Denial leaves the row pending without a failed send or an attempt. Job
+    retries, restarts and reactivations go through that check too.
   - Delivery is at least once: a crash between Pi's accept and the `done` write can repeat a prompt.
 - **Idempotency.** Mutating API requests carry an `Idempotency-Key`. The response is stored and replayed for a repeat
   of the same key. Server errors (5xx) are not stored, so a retry runs again. Retention deletes stored responses
@@ -669,7 +673,8 @@ See [ADR 0004](decisions/0004-state-in-sqlite.md).
   reserves one workspace ID per reference and card, with grant digest, setup proof and final chat and delivery
   IDs. `supervision_dispatch_runs` binds each run and cut to its grant digest. `supervision_dispatch_slots`
   holds active leases and ordered returns separately. Migration keeps old claims and counts them as occupied
-  without issuing plan authority. No scheduler, release or recovery job runs.
+  without issuing plan authority. `supervision_dispatch_manual` records only the delivery IDs and pipeline
+  return ID released by the user after End. No scheduler, release or recovery job runs.
 - This is weaker than Pi Durable in one place: a model turn cut off by a crash is not replayed token by token. Pi's
   session file keeps everything up to the last completed message, and the job decides how to continue.
 
@@ -894,6 +899,14 @@ fail_first = "artifact"
   or test import on a new slice. Only the normal cut path can continue a passed run admitted under the same
   grant. The authenticated user start route stays separate; its runs cannot seed supervised cuts even when
   they report to the same chat.
+- **Supervised returns** (ADR 0238). `PipelineReturnsKey` checks the admitted run's grant and lease when
+  a waiting step resumes. Retry and Fresh agent keep the existing turn marks. The run keeps a return ID,
+  the blocking error while the job waits and any approved round choice. The stage job checks before work
+  and again at commit. Raw job wakes and restart reminders also go through admission. An approved last fix
+  waits for this check instead of starting in the approval transaction. `pipelines_stage_deliveries` binds
+  stage prompts to the run, boot and return ID. A running pipeline can keep working through Pause or End;
+  its local stage prompts need no new slot. A return prompt, a stage answer or a restored prompt must pass
+  the delivery check. Only the original orchestrator receives delegated plan coverage.
 - **End message** (ADR 0162). When a run that is not a lane ends (`passed`, `failed`, or `stopped`), its asking chat
   gets one message in the transaction that ends it: the run, its workspace, the state, the failure or stop text, and
   under `Reviews:` each reviewer stage's last review (stage, round, verdict) with its findings. A finding a polish
@@ -2738,8 +2751,10 @@ There is no production issuer, dispatch route, agent dispatch tool or automatic 
   IDs even after revocation; that receipt is not current authority. `held` gives a reason. Enqueue is once;
   the existing delivery transport is still at least once.
 - Live coverage requires a completed reservation, the same active grant and digest, slot, project, version,
-  member, active orchestrator and model. The card must now be In progress and the only card linked to that
-  active copy. Recheck scope, dependencies, blockers, decisions, prerequisite evidence and target. The branch
+  member, active orchestrator and model. The card must be the only card linked to that active copy and be
+  In progress, or in Review for a PR member with a stored open workspace PR on the reserved branch and
+  approved base. `PullRequestsKey.storedOpen` is a local read, not publication permission or merge proof.
+  Recheck scope, dependencies, blockers, decisions, prerequisite evidence and target. The branch
   may advance but must contain the reserved head. Git and external evidence checks are point-in-time reads.
   The service checks structured limits; comparing plan and brief prose to the approved work is the chat's job.
 - `POST /api/supervision-dispatch/plans/control` takes the user token and `{ versionId, generation, action }`.
@@ -2751,8 +2766,14 @@ There is no production issuer, dispatch route, agent dispatch tool or automatic 
   that lease of a completed start. `queueReturn(reference, eligible)` preserves ticket order through Pause and
   changes in eligibility. `reacquire` requires fresh live checks, room in the plan and first place among eligible
   returns. They take priority over new reservations. `authority(workspaceId, chatId)` checks live coverage and
-  supplies a transaction-time recheck, not publication permission. No automatic caller classifies waits,
-  schedules starts or gates existing deliveries and retries.
+  supplies a transaction-time recheck, not publication permission. A pending return without a slot queues
+  a ticket. `work(reference)` reads busy and pending flags without message bodies. `wake(reference)` wakes
+  the owner's existing jobs, which still check admission. No automatic caller classifies waits, releases
+  capacity, reacquires it or schedules starts.
+- `POST /api/supervision-dispatch/plans/continue` takes the user token and `{ workspaceId }` for a completed
+  start after End. It releases only the pending deliveries and pipeline return intent in that workspace at
+  that instant. Later input stays held. The bound chat gets ordinary plan confirmation and run rules, not
+  coverage. This neither reopens the plan nor grants permission to publish.
 
 API under `/api/kanban`:
 

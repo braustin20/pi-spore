@@ -34,6 +34,8 @@ export interface SupervisionDispatch {
   /** Keep FIFO position even when a return is temporarily ineligible. */
   queueReturn(reference: string, eligible: boolean): void;
   reacquire(reference: string): Promise<DispatchResult>;
+  work(reference: string): { busy: boolean; pending: boolean } | undefined;
+  wake(reference: string): void;
   /** Undefined for ordinary work. Recheck in the caller's transaction after any further awaits. */
   authority(workspaceId: string, chatId: string): Promise<DispatchAuthority | undefined>;
 }

@@ -321,3 +321,17 @@ export interface Agents {
 }
 
 export const AgentsKey = defineInterface<Agents>("agents", "agents");
+
+export interface DeliveryAdmission {
+  durable(agent: Agent): boolean;
+  queued(agent: Agent): void;
+  /** False holds the row. A check runs again after startup, immediately before sending. */
+  prepare(agent: Agent, deliveryId: string): Promise<false | (() => boolean)> | undefined;
+}
+
+export const DeliveryAdmissionKey = defineInterface<
+  (admission: DeliveryAdmission) => {
+    state(agentId: string): { busy: boolean; pending: string[] };
+    wake(agentId: string): void;
+  }
+>("agents", "delivery-admission");

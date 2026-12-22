@@ -934,7 +934,16 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
         }
       };
 
-      host.provide(PullRequestsKey, { open: openPullRequest, verifyMerge });
+      host.provide(PullRequestsKey, {
+        open: openPullRequest,
+        verifyMerge,
+        storedOpen(workspaceId) {
+          const row = load(workspaceId);
+          if (!row) return;
+          const pr = viewOf(row);
+          if (pr.state === "open" && pr.number === row.number && pr.url === row.url) return pr;
+        },
+      });
       host.use(RunsKey).setPrOpener(openPullRequest);
 
       /** Files a `workspace-pr` approval for the caller's workspace. Nothing is pushed or created until approve. */

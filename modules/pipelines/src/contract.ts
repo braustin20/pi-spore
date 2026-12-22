@@ -46,6 +46,31 @@ export const PipelineAdmissionKey = defineInterface<(prepare: PipelineAdmission)
   "admission",
 );
 
+export interface PipelineReturns {
+  governed(runId: string): boolean;
+  queued(workspaceId: string): void;
+  pendingDelivery(agentId: string): boolean;
+  prepare(
+    workspaceId: string,
+    chatId: string,
+    runId: string,
+    intent: string,
+  ): Promise<false | (() => boolean)>;
+}
+
+export const PipelineReturnsKey = defineInterface<
+  (gate: PipelineReturns) => {
+    pending(
+      workspaceId: string,
+    ): { intent: string | null; stages: string[]; running: boolean } | undefined;
+    stage(
+      agentId: string,
+      deliveryId?: string,
+    ): { runId: string; chatId: string; local: boolean; intent?: string } | undefined;
+    wake(workspaceId: string): void;
+  }
+>("pipelines", "returns");
+
 export interface Pipelines {
   /**
    * Starts a run as `POST /api/pipelines/workspaces/:id/runs` does, with the same errors: 409 `workspace_not_active`,

@@ -227,7 +227,9 @@ not built in v1.
 - R11.13 Limit active cards per authorized plan (two by default, adjustable at approval). A wait can free
   capacity without losing the start receipt. Eligible returns take priority in queue order. Only the user
   can pause, resume or permanently end a plan. Preserve waiting returns across Pause, revalidate before
-  proceeding and never revive ended authority. Do not cancel running local work (ADR 0238).
+  proceeding and never revive ended authority. Do not cancel running local work (ADR 0238). Gate chat
+  deliveries and waiting pipeline continuations at execution. After End, only the user can release pending
+  work for a workspace under ordinary approvals. This does not release later messages.
 
 ## R12. Actions
 

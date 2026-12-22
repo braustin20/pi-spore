@@ -6,6 +6,8 @@ export type MergeProof =
   | { ok: false; reason: string };
 
 export interface PullRequests {
+  /** The workspace's last observed open PR, not proof of a merge. */
+  storedOpen(workspaceId: string): PullRequest | undefined;
   /**
    * Pushes the workspace's line and opens a PR from it to `base`, as `POST /api/github-pr/workspaces/:id/publish`
    * does, with the same errors (409 workspace_not_active, 422 not_supported, 409 pr_exists, 422 gh_failed). It never
