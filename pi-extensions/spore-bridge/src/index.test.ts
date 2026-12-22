@@ -629,7 +629,7 @@ describe("spore-bridge", () => {
       "write the agreed spec artifact",
       "A spec Yes alone grants no lane authority",
     ],
-  ])("gives the %s one final named-action confirmation", async (_role, env, action, boundary) => {
+  ])("gives the %s one final named-action confirmation", async (role, env, action, boundary) => {
     for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
     const options = { contextFiles: [], sections: {} as Record<string, string> };
     await fakePi().handlers.get("before_agent_start")?.({ systemPromptOptions: options }, {});
@@ -638,6 +638,7 @@ describe("spore-bridge", () => {
 
     expect(oneLine).toContain("**Is this the shared understanding?**");
     expect(oneLine).toContain("**Outcome** - ");
+    expect(oneLine.includes("- End with one final request_human_input")).toBe(role !== "workspace");
     for (const phrase of [
       "**Decisions**",
       "**Assumptions**",
@@ -669,7 +670,9 @@ describe("spore-bridge", () => {
     expect(planAt).toBeGreaterThanOrEqual(0);
     expect(confirmAt).toBeGreaterThan(planAt);
     for (const phrase of [
-      "Write the full plan with `artifacts_write` before the final confirmation",
+      "Write the full plan with `artifacts_write` before work",
+      "Only when `plan_coverage` returns no coverage, end with one final request_human_input",
+      "For supervised work, verify live coverage instead.",
       "Attach the plan, each relevant existing brief, and approved visuals",
       "optional reading",
       "self-contained Markdown",
@@ -2117,7 +2120,7 @@ describe("spore-bridge run tools", () => {
   it("tells the orchestrator and coordinator to call a brief tool in the next step of the same turn", () => {
     const oneLine = (rules: string) => rules.replace(/\s+/g, " ");
     expect(oneLine(RULES)).toContain(
-      "wait for its result. Then call start_pipeline with its path in your next step, after that result, in the same turn. Do not end your turn between them. The plan's yes covers it.",
+      "wait for its result. Then call start_pipeline with its path in your next step, after that result, in the same turn. Do not end your turn between them.",
     );
     expect(oneLine(COORDINATOR_RULES)).toContain(
       "wait for its result. Then call start_lane or revise_lane in your next step, after that result, in the same turn. Do not end your turn between them.",

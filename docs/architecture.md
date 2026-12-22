@@ -3456,8 +3456,9 @@ row and is tried again on the next sweep. Each kind of data deleted gets one log
 - `plan_coverage` uses `GET /api/bridge/supervision/coverage` without parameters or a receipt. Only an active
   orchestrator outside a run can read it. It returns `null` for ordinary work or the bound version and card IDs,
   outcome, scope, checks, slices, member pipeline IDs and result. Stale or incomplete reservations fail rather
-  than returning `null`. Helpers do not get this tool or the pipeline tools; they share the parent's token, so
-  this distinction is in the extension, not a separate server identity.
+  than returning `null`. The extension does not register `plan_coverage`, `start_pipeline` or `cut_run` for
+  helpers. This restricts tool availability, not HTTP access: direct requests with the inherited bridge token
+  authenticate as the parent chat.
 - Planner orientation, knowledge, memory and report routes under `/api/bridge/memory` are in section 14.
 - CLI for approvals: `pi-spore approvals list [--all]`, `pi-spore approvals approve <id>`, `pi-spore approvals
   decline <id> [--note text]`.

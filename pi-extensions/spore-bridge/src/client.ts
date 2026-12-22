@@ -27,8 +27,8 @@ export interface BridgeEnv {
   runId?: string;
   /**
    * Set in a helper that pi-subagents started from this chat. Its background runner sets `PI_SUBAGENT_CHILD=1`; a
-   * foreground child gets `PI_SUBAGENT_EXTENSION_BINDINGS` while it loads. A helper keeps the chat's token, so the
-   * server cannot tell it apart.
+   * foreground child gets `PI_SUBAGENT_EXTENSION_BINDINGS` while it loads. This flag limits tool registration
+   * only. Direct bridge requests with the inherited token authenticate as the parent chat.
    */
   helper?: true;
 }

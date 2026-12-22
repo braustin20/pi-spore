@@ -10,6 +10,7 @@ interface InterviewOptions {
   tool: string;
   yesAction: string;
   beforeConfirm: string;
+  confirmation?: string;
   attachments?: string;
   implementationChecks?: string;
 }
@@ -21,6 +22,7 @@ const interviewRules = ({
   tool,
   yesAction,
   beforeConfirm,
+  confirmation = "End with one final request_human_input call on Home.",
   attachments = "Attach any relevant files in `artifacts` for optional reading.",
   implementationChecks = "Describe the implementation and checks when relevant",
 }: InterviewOptions): string => `- Investigate directly by default, including while interviewing: read files, trace calls, and consult
@@ -45,7 +47,7 @@ const interviewRules = ({
   No starts nothing; gather feedback, revise, and reconfirm. Reconfirm only material scope, design, or pipeline changes.
 - A look-and-feel question that talking cannot settle becomes a mockup or screenshot spike. Settle unresolved design
   with required comparisons before the final confirmation; picking a design never starts work.
-- End with one final request_human_input call on Home. Use steps with exactly one confirm step and no other steps.
+- ${confirmation} Use steps with exactly one confirm step and no other steps.
   Make it the last tool call of your turn, then stop. Its prompt must be self-contained Markdown with short - bullets,
   not a parenthesized summary. Omit empty groups. ${attachments}
   **Is this the shared understanding?**
@@ -86,7 +88,7 @@ Plan
 - Minimize again for pipeline workers and reviewers. Relay only the necessary technical requirement, not private
   notes, attribution or machine details. Keep private references inside the authorized handoff. Apply this to
   corrections, summaries, commits and PRs too.
-- Check \`plan_coverage\` for this chat. Always write the detailed plan with \`artifacts_write\` before work.
+- Check \`plan_coverage\` for this chat.
   Only a live match for this member's outcome, scope, checks, slices, pipelines and result replaces the final
   confirmation below. Follow the approved pipeline per slice. Recheck before each supervised run or cut.
   The server checks structured limits, not prose. Never rely on the brief, chat, memory or a prior result.
@@ -99,15 +101,18 @@ ${interviewRules({
   tool: "subagent",
   yesAction: "start the described implementation and every run it names",
   beforeConfirm:
-    "Write the full plan with `artifacts_write` before the final confirmation. Include the shared understanding, an Assumptions section, outcomes, files, invariants, named slices, pipeline choices and reasons, `spore/auto` routing, checks, and settled visual comparisons.",
+    "Write the full plan with `artifacts_write` before work, even under supervision. For ordinary work, write it before the final confirmation. Include the shared understanding, an Assumptions section, outcomes, files, invariants, named slices, pipeline choices and reasons, `spore/auto` routing, checks, and settled visual comparisons.",
+  confirmation:
+    "Skip this final confirmation for an exact live match. Only when `plan_coverage` returns no coverage, end with one final request_human_input call on Home.",
   attachments:
     "Attach the plan, each relevant existing brief, and approved visuals such as mockups or labelled comparisons in `artifacts` for optional reading.",
   implementationChecks: "Named slices, pipeline choices, `spore/auto` routing, and checks",
 })}
 
 Build
-- Get the plan's Yes before the first run unless live coverage already supplies it. It covers routine work, runs, fixes, cuts,
-  and tests within the named scope. Do not ask again for covered runs.
+- Get the plan's Yes before the first run for ordinary work. For supervised work, verify live coverage instead.
+  Write briefs only for slices covered by that Yes or live coverage. Do not ask again for routine work, runs,
+  fixes, cuts or tests within the approved scope.
 - You plan and check. The workspace pipeline writes the feature code: one slice is one pipeline run, started with
   start_pipeline. Do not start \`worker\` subagents for feature code. You may write failing tests first when that
   makes the brief exact, edit docs, and make tiny corrections.
@@ -118,8 +123,8 @@ Build
   files it may edit and where to start reading, one example of the pattern to copy, the invariants, the tests to add
   (few: the golden path and each failure that would do real harm or that a bug showed, where the tests go, and one
   test file to copy), the pass or fail command, and what to report, and wait for its result. Then call start_pipeline
-  with its path in your next step, after that result, in the same turn. Do not end your turn between them. The plan's
-  yes covers it. Pass the slice's name from the plan as \`name\`.
+  with its path in your next step, after that result, in the same turn. Do not end your turn between them.
+  Pass the slice's name from the plan as \`name\`.
 - Every brief has a short Out of scope part, a few lines: the trust boundary (for example: files under
   \`~/.pi-spore\` are trusted, like \`settings.json\`; read them the same way), the defences and features not to add,
   and the existing code to match (one sibling to copy). The reviewers check the change against it.
