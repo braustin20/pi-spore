@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { type ApiClient, ApiContext, type WebHost } from "@pi-spore/module-api";
 import { type Agent, type ChatMessage, emptyChat, type Workspace } from "@pi-spore/shared";
-import { TooltipProvider } from "@pi-spore/ui";
+import { PHONE_QUERY, TooltipProvider } from "@pi-spore/ui";
 import type { ComponentType } from "react";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -35,6 +35,14 @@ const agent: Agent = {
   createdAt: 0,
 };
 
+function screen(phone: boolean) {
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: query === PHONE_QUERY && phone,
+    addEventListener() {},
+    removeEventListener() {},
+  }));
+}
+
 function setup() {
   let main: ComponentType<{ workspace: Workspace; chatId?: string }> | undefined;
   let web: AgentsWeb | undefined;
@@ -61,7 +69,8 @@ afterEach(() => {
 });
 
 describe("chat panels", () => {
-  async function renderChat(messages: ChatMessage[]) {
+  async function renderChat(messages: ChatMessage[], phone = false) {
+    screen(phone);
     const { Pane, web } = setup();
     web.addChatPanel("test", () => <p data-testid="panel">Panel</p>);
     let emit!: (event: unknown) => void;
@@ -98,9 +107,48 @@ describe("chat panels", () => {
       );
     });
 
+    const update = (messages: ChatMessage[]) =>
+      act(() => {
+        emit({
+          type: "snapshot",
+          agent,
+          chat: { ...emptyChat(), messages },
+        });
+      });
     const section = container.querySelector("section") as HTMLElement;
     const scroller = section.querySelector(".overflow-y-auto") as HTMLElement;
-    return { section, scroller, emit };
+    return { section, scroller, emit, update };
+  }
+
+  function scrollGeometry(scroller: HTMLElement, height: () => number) {
+    const clientHeight = 400;
+    let top = 0;
+    let writes = 0;
+    Object.defineProperties(scroller, {
+      clientHeight: { value: clientHeight },
+      scrollHeight: { get: height },
+      scrollTop: {
+        get: () => top,
+        set: (value: number) => {
+          writes += 1;
+          top = Math.max(0, Math.min(value, height() - clientHeight));
+        },
+      },
+    });
+    return {
+      get top() {
+        return top;
+      },
+      get writes() {
+        return writes;
+      },
+      move(value: number) {
+        top = Math.max(0, Math.min(value, height() - clientHeight));
+      },
+      resetWrites() {
+        writes = 0;
+      },
+    };
   }
 
   it("render at the end of the chat's scrolling list, not in the footer", async () => {
@@ -317,7 +365,96 @@ describe("chat panels", () => {
     expect(box.value).toBe("Draft");
   });
 
-  it("keeps the reader in place when expanding a group at the bottom", async () => {
+  it("keeps a phone reader's small move through live updates and resumes at the bottom", async () => {
+    let resize!: () => void;
+    vi.stubGlobal(
+      "ResizeObserver",
+      class extends ResizeObserver {
+        constructor(callback: ResizeObserverCallback) {
+          super(callback);
+          resize = () => callback([], this);
+        }
+      },
+    );
+    const actions = (path: string): ChatMessage[] => [
+      {
+        role: "assistant",
+        content: [
+          { type: "toolCall", id: "1", name: "read", arguments: { path } },
+          { type: "toolCall", id: "2", name: "read", arguments: { path } },
+        ],
+      },
+      { role: "toolResult", toolCallId: "1", content: "ok" },
+      { role: "toolResult", toolCallId: "2", content: "ok" },
+    ];
+    const { scroller, update } = await renderChat(actions("one"), true);
+    expect(scroller.querySelector("details")).not.toBeNull();
+    let height = 1200;
+    const geometry = scrollGeometry(scroller, () => height);
+    geometry.move(height);
+    scroller.dispatchEvent(new Event("scroll"));
+    geometry.move(height - 410);
+    geometry.resetWrites();
+
+    update(actions("two"));
+    expect(geometry.top).toBe(790);
+    update(actions("three"));
+    expect(geometry.top).toBe(790);
+    expect(geometry.writes).toBe(0);
+
+    height = 1400;
+    update([...actions("four"), { role: "assistant", content: "Growing reply" }]);
+    resize();
+    expect(geometry.top).toBe(790);
+
+    geometry.move(height);
+    scroller.dispatchEvent(new Event("scroll"));
+    height = 1600;
+    update(actions("five"));
+    expect(geometry.top).toBe(1200);
+    height = 1800;
+    scroller.dispatchEvent(new Event("scroll"));
+    resize();
+    expect(geometry.top).toBe(1400);
+
+    geometry.resetWrites();
+    update(actions("six"));
+    expect(geometry.top).toBe(1400);
+    expect(geometry.writes).toBe(0);
+  });
+
+  it("resumes a phone return when growth precedes the scroll event", async () => {
+    const { scroller, update } = await renderChat([], true);
+    let height = 1400;
+    const geometry = scrollGeometry(scroller, () => height);
+
+    geometry.move(790);
+    scroller.dispatchEvent(new Event("scroll"));
+    geometry.move(1000);
+    height = 1600;
+    update([{ role: "user", content: "Growing reply" }]);
+    scroller.dispatchEvent(new Event("scroll"));
+    update([{ role: "user", content: "After the return" }]);
+
+    expect(geometry.top).toBe(1200);
+  });
+
+  it("keeps the desktop near-bottom policy", async () => {
+    const { scroller, update } = await renderChat([{ role: "user", content: "Hello" }]);
+    const height = 1200;
+    const geometry = scrollGeometry(scroller, () => height);
+
+    geometry.move(0);
+    scroller.dispatchEvent(new Event("scroll"));
+    update([{ role: "user", content: "Far away" }]);
+    expect(geometry.top).toBe(0);
+    geometry.move(730);
+    scroller.dispatchEvent(new Event("scroll"));
+    update([{ role: "user", content: "Near the bottom" }]);
+    expect(geometry.top).toBe(800);
+  });
+
+  it.each([false, true])("keeps expansion in place (phone: %s)", async (phone) => {
     let resize!: () => void;
     vi.stubGlobal(
       "ResizeObserver",
@@ -333,10 +470,13 @@ describe("chat panels", () => {
       id: String(i),
       name: "read",
     }));
-    const { scroller, emit } = await renderChat([
-      { role: "assistant", content: calls },
-      ...calls.map(({ id }) => ({ role: "toolResult", toolCallId: id, content: "ok" })),
-    ]);
+    const { scroller, emit } = await renderChat(
+      [
+        { role: "assistant", content: calls },
+        ...calls.map(({ id }) => ({ role: "toolResult", toolCallId: id, content: "ok" })),
+      ],
+      phone,
+    );
     const group = scroller.querySelector("details") as HTMLDetailsElement;
     Object.defineProperties(scroller, {
       clientHeight: { value: 400 },

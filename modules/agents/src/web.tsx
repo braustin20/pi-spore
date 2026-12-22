@@ -308,7 +308,7 @@ function ChatView({
   const [state, dispatch] = useReducer(reducePage, undefined, emptyPage);
   const [renaming, setRenaming] = useState(false);
   const [error, setError] = useState<string | undefined>();
-  const follow = useFollowBottom();
+  const follow = useFollowBottom(phone);
   const { width, chooseWidth } = useChatWidth();
   // Measure against the chat pane, not the narrower viewport of a non-overlay scrollbar.
   const column =
@@ -485,7 +485,7 @@ function ChatView({
           // Toggle and measure together: streaming can render before the next frame.
           event.preventDefault();
           details.open = !details.open;
-          follow.onScroll();
+          follow.onDetailsToggle();
         }}
         className={cn(
           "relative min-h-0 overflow-y-auto [scrollbar-gutter:stable_both-edges] [scrollbar-width:thin]",
