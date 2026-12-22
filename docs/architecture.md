@@ -117,12 +117,13 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     worker-kind chats with role `planner`: they start on `subagents.agentOverrides.planner`, else
     `agentOverrides.orchestrator` (ADR 0175), launch with
     `PLANNER_CHAT_TOOLS` (the side chat tools plus `project_status`, `answer_project_question`,
-    `knowledge_search`, `knowledge_read`,
+    `propose_supervision`, `review_supervision`, `knowledge_search`, `knowledge_read`,
     `memory_list`, `memory_read`, `memory_save`,
     `memory_correct`, `memory_forget`, `kanban_list_cards`, `kanban_read_card`, `kanban_add_card`,
     `kanban_update_card`, `web_search`, `fetch_content`, `get_search_content`, `start_helper`
     (ADR 0194), `ask_hermes` and `cancel_hermes_ask` (ADR 0202, section 11h), `propose_provider` (ADR 0205); no
-    `subagent`; `--exclude-tools 'mcp__*'`), a read-only token, and `PI_SPORE_CHAT_KIND=planner`. A launch hook that
+    `subagent`; `--exclude-tools 'mcp__*'`), a read-only token with the scoped card, memory, and inert
+    supervision-draft exceptions below, and `PI_SPORE_CHAT_KIND=planner`. A launch hook that
     gives one tools fails the launch. Side chats in it answer 409 `planner_no_side_chats`. The bridge lets a planner
     token add and edit cards, move them only between `backlog` and `ready`, and make scoped memory changes only
     through the consent rules below. Rename, park, resume, and archive of
@@ -260,6 +261,12 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     choice within the reported scope, and `escalate` supplies a reason and options for one Home question. Flagged consequential,
     uncertain, or conflict requests allow only escalation. Advice grants no approval or execution authority; stop after
     an escalated receipt and do not file a duplicate human question.
+  - `propose_supervision` and `review_supervision`, only in the active planner chat and not in helpers or isolated
+    answer contexts: post the shared strict request to `/api/bridge/supervision/propose` or
+    `/api/bridge/supervision/review`. The proposal sends the tool call id as its receipt and saves an immutable,
+    inert version; review reads the latest or an exact `versionId` and returns current material changes. Use full
+    Kanban records for exact selection, never re-expand a saved label, and do not edit the board or start work.
+    Saving or reviewing is not consent or execution authority.
   - `knowledge_search` `{ query, baseline? }` and `knowledge_read` `{ path, offset? }`, only in the planner chat:
     find passages and inspect eligible docs. Use `memory_read` for original notes and `project_status` to refresh
     live facts. Cite checkout paths and lines or note scope, ID, status, source and conditions. Check originals,
@@ -319,8 +326,8 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     changes. Planner Yes writes proposed cards only; coordinator Yes names only the actual next action and grants no
     lane authority. No starts nothing; gather feedback, revise, and reconfirm. Unresolved design needs required
     comparisons first; picking a design never starts work. Record dated decisions and assumptions in the outputs.
-    Ordinary card text is not a grant. A future explicit supervision grant would cover only its named work, without
-    another prompt for covered runs.
+    Ordinary card text and inert supervision versions are not grants. Any future explicit supervision grant must
+    name the exact version and covered work; saving or reviewing a draft grants nothing.
     Every role's rules include one shared privacy block (`PRIVACY_RULES`, ADR 0031) after the role and lane rules,
     and before the docs. Private repositories are potentially public. The block is in the shared prompts for every
     project. It requires minimized capture and retrieval; "the user", relative paths, placeholders, and synthetic fixtures
@@ -648,6 +655,8 @@ See [ADR 0004](decisions/0004-state-in-sqlite.md).
   call key and body hash are its receipt. A retry returns that version before any board lookup. A different body
   or project under the same key fails. The module keeps the receipt and comparison hashes private. Reads use the
   registered project and either an exact version ID or the latest insert, independent of the originating chat.
+  The bridge exposes these operations only to the authenticated active planner; proposal writes use its scoped
+  tool-call receipt and reviews accept only the latest or an exact project-local version.
 - This is weaker than Pi Durable in one place: a model turn cut off by a crash is not replayed token by token. Pi's
   session file keeps everything up to the last completed message, and the job decides how to continue.
 
@@ -3041,9 +3050,10 @@ R11.
   prerequisites; omitted counts and `partial` report truncation. The planner-only bridge route uses the same reader
   and cached facts, with no network PR refresh or saved snapshot.
 
-The `supervision` module provides `SupervisionKey` to other modules, not an agent tool or an approval.
-`propose` takes the registered project and call identity separately from the proposal. It resolves explicit IDs
-or a project label through `CardsKey` once. Each selected card needs exactly one plan. A revision names a prior
+The `supervision` module provides `SupervisionKey` to other modules. The active planner exposes it through
+`POST /api/bridge/supervision/propose` and `POST /api/bridge/supervision/review`; these are inert drafts, not
+approvals. `propose` takes the registered project and call identity separately from the proposal. It resolves
+explicit IDs or a project label through `CardsKey` once. Each selected card needs exactly one plan. A revision names a prior
 version and plans for those same IDs. A different selection starts a new proposal.
 
 - Each member has an outcome, scope, checks, open decisions, slices with pipeline choices and reasons, and a
@@ -3058,6 +3068,13 @@ version and plans for those same IDs. A different selection starts a new proposa
   column, archive mark and linked workspace. A moved or deleted member reads as missing. Blocker progress is
   visible separately from changed links. Labels do not affect review. Neither operation changes the board,
   schedules work or grants permission.
+
+The bridge derives the registered project and agent-scoped call identity from the authenticated active planner,
+parses the shared strict schemas, and requires an `Idempotency-Key` only for proposal writes. A replay returns the
+original version before label lookup; a fresh active planner chat can read the latest or an exact project-local
+version. Saving and reviewing never change the board, file an approval, or start work. Any future consent or
+dispatch must revalidate the exact version against current facts and obtain separate permission; no such authority
+is granted by these tools.
 
 API under `/api/kanban`:
 
@@ -3771,6 +3788,11 @@ row and is tried again on the next sweep. Each kind of data deleted gets one log
   orchestrator outside a run and answers 201 with a `ProjectQuestionReceipt`. `POST /api/bridge/project-answers` accepts
   the planner's `sourced`, `reversible`, or `escalate` request and answers with that receipt. Both require the tool call
   id as `Idempotency-Key`; role, project, card, state, and flagged-escalation checks are described in section 11b.
+- `POST /api/bridge/supervision/propose` accepts the strict proposal request from an active planner and answers
+  201 with the saved `SupervisionDraft`; it requires the tool call id as `Idempotency-Key`. `POST
+  /api/bridge/supervision/review` accepts `{ versionId? }` from the same caller and answers the saved draft with
+  current changes, latest when the id is omitted. Both derive the project from the authenticated planner workspace
+  and refuse other or inactive chats. Neither route changes the board or grants consent.
 - Planner orientation, knowledge, memory and report routes under `/api/bridge/memory` are in section 14.
 - CLI for approvals: `pi-spore approvals list [--all]`, `pi-spore approvals approve <id>`, `pi-spore approvals
   decline <id> [--note text]`.

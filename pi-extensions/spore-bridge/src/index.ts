@@ -27,6 +27,7 @@ import { registerReportTool } from "./report.js";
 import { applyRules } from "./rules.js";
 import { registerRunTools } from "./runs.js";
 import { registerProjectStatusTool } from "./status.js";
+import { registerSupervisionTools } from "./supervision.js";
 
 /** How long one wait for a run may hold a request; the server caps it at 30 s. */
 const WAIT_MS = 25_000;
@@ -276,6 +277,7 @@ export default function sporeBridge(pi: ExtensionAPI) {
   registerCardTools(pi, client, env);
   registerProjectStatusTool(pi, client, env);
   registerProjectQuestionTools(pi, client, env);
+  registerSupervisionTools(pi, client, env);
   registerKnowledge(pi, client, env);
   registerMemoryTools(pi, client, env);
   registerArtifactTools(pi, client);

@@ -58,6 +58,9 @@
       "path": "../runs"
     },
     {
+      "path": "../supervision"
+    },
+    {
       "path": "../../pi-extensions/router"
     },
     {

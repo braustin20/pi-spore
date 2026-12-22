@@ -6,6 +6,11 @@ import { join } from "node:path";
 import type { Tool as PiTool, ToolCall } from "@earendil-works/pi-ai";
 import { validateToolArguments } from "@earendil-works/pi-ai/utils/validation";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type {
+  ProposeSupervisionRequest,
+  SupervisionDraft,
+  SupervisionReview,
+} from "@pi-spore/shared";
 import { resolveCurrentSubagentCapabilityCeiling } from "pi-subagents/capability-ceiling";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { bridgeEnv } from "./client.js";
@@ -24,6 +29,7 @@ import {
   SIDE_RULES,
   STAGE_REVIEWER_RULES,
   STAGE_WORKER_RULES,
+  SUPERVISION_RULES,
 } from "./rules.js";
 
 interface Seen {
@@ -757,7 +763,7 @@ describe("spore-bridge", () => {
     const options = { contextFiles: [], sections: {} as Record<string, string> };
     await fakePi().handlers.get("before_agent_start")?.({ systemPromptOptions: options }, {});
     expect(options.sections[RULES_SECTION]).toBe(
-      assembledRules(`${PLANNER_RULES}\n\n${PROJECT_AGENT_ANSWER_RULES}`),
+      assembledRules(`${PLANNER_RULES}\n\n${PROJECT_AGENT_ANSWER_RULES}\n\n${SUPERVISION_RULES}`),
     );
     expect(PLANNER_RULES).toContain("You are the planner chat of one project");
     expect(PLANNER_RULES).toContain("write it down as kanban cards");
@@ -1460,6 +1466,118 @@ describe("project agent tools", () => {
       call({ requestId: "req-1", kind: "sourced", answer: "Keep", sources: ["docs/a"] }),
     ).not.toThrow();
     expect(() => call({ requestId: "req-1", kind: "other" })).toThrow();
+  });
+});
+
+describe("supervision tools", () => {
+  const envKeys = [
+    "PI_SPORE_CHAT_KIND",
+    "PI_SPORE_RUN_ROLE",
+    "PI_SPORE_RUN_ID",
+    "PI_SUBAGENT_CHILD",
+    "PI_SUBAGENT_EXTENSION_BINDINGS",
+  ] as const;
+
+  it("registers proposal and review only for planner chats, not helpers or other contexts", () => {
+    const cases = [
+      [{}, false],
+      [{ PI_SPORE_CHAT_KIND: "planner" }, true],
+      [{ PI_SPORE_CHAT_KIND: "side" }, false],
+      [{ PI_SPORE_CHAT_KIND: "planner", PI_SUBAGENT_CHILD: "1" }, false],
+      [{ PI_SPORE_CHAT_KIND: "planner", PI_SUBAGENT_EXTENSION_BINDINGS: "e30=" }, false],
+      [
+        {
+          PI_SPORE_CHAT_KIND: "planner",
+          PI_SPORE_RUN_ROLE: "coordinator",
+          PI_SPORE_RUN_ID: "U1",
+        },
+        false,
+      ],
+    ] as const;
+    for (const [env, expected] of cases) {
+      for (const key of envKeys) vi.stubEnv(key, undefined);
+      for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
+      const pi = fakePi();
+      const where = JSON.stringify(env);
+      expect(pi.tools.has("propose_supervision"), where).toBe(expected);
+      expect(pi.tools.has("review_supervision"), where).toBe(expected);
+    }
+  });
+
+  it("round-trips an inert proposal and an exact review with the write receipt", async () => {
+    vi.stubEnv("PI_SPORE_CHAT_KIND", "planner");
+    const plan: ProposeSupervisionRequest["plans"][number] = {
+      cardId: "card-1",
+      outcome: "A readable plan",
+      scope: "Layout only",
+      slices: [{ scope: "Layout", pipeline: "default", reason: "Visual work" }],
+      checks: ["Check the layout"],
+      openDecisions: [],
+      result: { kind: "pr", base: "main", summary: "One isolated pull request" },
+      after: [],
+    };
+    const input: ProposeSupervisionRequest = {
+      selection: { cardIds: ["card-1"] },
+      plans: [plan],
+    };
+    const draft: SupervisionDraft = {
+      versionId: "version-1",
+      createdAt: 1,
+      projectId: "project-1",
+      vcs: "git",
+      isolation: "new",
+      selection: input.selection,
+      activeLimit: 2,
+      allowedPipelines: ["default"],
+      members: [
+        {
+          ...plan,
+          facts: {
+            column: "backlog",
+            archived: false,
+            blocked: false,
+            blockers: [],
+            unresolvedTarget: false,
+          },
+          independentOf: [],
+        },
+      ],
+    };
+    const review: SupervisionReview = {
+      draft,
+      current: [{ cardId: "card-1", changes: ["scope"] }],
+    };
+    reply("POST /api/bridge/supervision/propose", { status: 201, body: draft });
+    reply("POST /api/bridge/supervision/review", { body: review });
+    const pi = fakePi();
+
+    const proposed = await pi.tool("propose_supervision").execute("toolu_supervision", input);
+    const reviewed = await pi
+      .tool("review_supervision")
+      .execute("toolu_supervision_review", { versionId: "version-1" });
+
+    expect(seen).toEqual([
+      {
+        method: "POST",
+        path: "/api/bridge/supervision/propose",
+        auth: "Bearer agent-token",
+        receipt: "toolu_supervision",
+        body: input,
+      },
+      {
+        method: "POST",
+        path: "/api/bridge/supervision/review",
+        auth: "Bearer agent-token",
+        receipt: undefined,
+        body: { versionId: "version-1" },
+      },
+    ]);
+    expect(proposed.details).toEqual(draft);
+    expect(reviewed.details).toEqual(review);
+    expect(proposed.content[0]?.text).toContain("not consent");
+    expect(reviewed.content[0]?.text).toContain("scope");
+    expect(proposed.terminate).toBeUndefined();
+    expect(reviewed.terminate).toBeUndefined();
   });
 });
 

@@ -184,7 +184,7 @@ section, update this map in the same change.
   Accepted; superseded in part by 0224.
 - [0173](decisions/0173-explore-visual-tasks.md): Explore also sends visual pipeline worker tasks local. Accepted.
 - [0174](decisions/0174-project-planner-chat.md): Each project has a planner chat that reads and adds cards.
-  Accepted; superseded in part by 0175, 0194, 0218 and 0219; amended by 0221, 0223 and 0230.
+  Accepted; superseded in part by 0175, 0194, 0218 and 0219; amended by 0221, 0223, 0230 and 0231.
 - [0175](decisions/0175-planner-model-and-early-picks.md): The planner falls back to the orchestrator model, and a
   pick before the first message is kept. Accepted.
 - [0176](decisions/0176-live-agent-graph.md): The workspaces landing page is a live graph of all agents. Accepted;
@@ -300,6 +300,8 @@ section, update this map in the same change.
   questions. Accepted; amends 0226 and 0220.
 - [0230](decisions/0230-project-agent-questions.md): Durable Project Agent questions return advice or one Home
   escalation without granting authority. Accepted; amends 0008 and 0174; preserves 0179 and 0202 as amended.
+- [0231](decisions/0231-planner-supervision-drafts.md): Planners can save and review inert supervision versions
+  without gaining authority. Accepted; amends 0174.
 
 ## Hermes operator docs
 

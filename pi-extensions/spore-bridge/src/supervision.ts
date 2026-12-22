@@ -1,0 +1,73 @@
+/** Inert, durable supervision proposals and reviews, available only to the active planner chat. */
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import {
+  type SupervisionDraft as Draft,
+  ProposeSupervisionRequest,
+  type SupervisionReview as Review,
+  ReviewSupervisionRequest,
+  SupervisionDraft,
+  SupervisionReview,
+} from "@pi-spore/shared";
+import type { BridgeClient, BridgeEnv } from "./client.js";
+
+const text = (value: string) => [{ type: "text" as const, text: value }];
+
+export function registerSupervisionTools(
+  pi: ExtensionAPI,
+  client: BridgeClient,
+  env: BridgeEnv,
+): void {
+  if (env.chatKind !== "planner" || env.runRole || env.helper) return;
+
+  pi.registerTool<typeof ProposeSupervisionRequest, Draft>({
+    name: "propose_supervision",
+    label: "Propose supervision draft",
+    description:
+      "Save an immutable, inert supervision proposal for this project when the user explicitly asks. Select exact card ids or one label, with one plan per member. The draft fixes the members and records scope, checks, open decisions, pipeline choices and reasons, separate prerequisite and overlap order, independent and outside work, results, and active limit. Use full kanban records, not the current-work summary. Saving does not edit the board, request approval, start work, or grant consent; never re-expand a saved label or silently add prerequisites.",
+    promptSnippet: "Save an inert supervision proposal for exact user-selected cards",
+    promptGuidelines: [
+      "Use only for an explicit user proposal request. Keep private notes, personal identifiers, machine details, local paths, and transcripts out of the proposal.",
+      "Preserve existing card model choices. Plan separate isolated workspaces and pull requests without starting them, and flag unresolved targets rather than claiming they are ready.",
+      "Use review_supervision to inspect the exact saved version and current changes before any future decision. An inert save is not consent.",
+    ],
+    parameters: ProposeSupervisionRequest,
+    async execute(toolCallId, params: ProposeSupervisionRequest, signal) {
+      const draft = await client.call(SupervisionDraft, "supervision/propose", {
+        body: params,
+        receipt: toolCallId,
+        ...(signal ? { signal } : {}),
+      });
+      return {
+        content: text(
+          `Saved inert supervision version ${draft.versionId}. No board edit, approval, or start was made; this is not consent.\n${JSON.stringify(draft)}`,
+        ),
+        details: draft,
+      };
+    },
+  });
+
+  pi.registerTool<typeof ReviewSupervisionRequest, Review>({
+    name: "review_supervision",
+    label: "Review supervision draft",
+    description:
+      "Read this project's latest inert supervision version, or one exact versionId. Returns the immutable saved draft beside current material changes for its fixed member ids, without re-expanding a saved label. Use it to review scope, targets, dependencies, availability, and outside progress. This read changes nothing and grants no consent or execution authority.",
+    promptSnippet: "Review the latest or an exact inert supervision version",
+    promptGuidelines: [
+      "Show the saved version and fixed members, current changes separately from blocker progress, and any unresolved decisions or targets.",
+      "Do not treat a saved version or a clean review as approval. Future consent or dispatch would require fresh revalidation and separate permission.",
+    ],
+    parameters: ReviewSupervisionRequest,
+    async execute(_toolCallId, params: ReviewSupervisionRequest, signal) {
+      const review = await client.call(SupervisionReview, "supervision/review", {
+        body: params,
+        ...(signal ? { signal } : {}),
+      });
+      return {
+        content: text(
+          `Supervision review of version ${review.draft.versionId}; current changes are shown separately and nothing was changed. This is not consent.\n${JSON.stringify(review)}`,
+        ),
+        details: review,
+      };
+    },
+  });
+}

@@ -1899,6 +1899,8 @@ describe("chats", () => {
     const argv = launch?.argv ?? [];
     const plannerTools = argv[argv.indexOf("--tools") + 1]?.split(",") ?? [];
     expect(plannerTools).toContain("project_status");
+    expect(plannerTools).toContain("propose_supervision");
+    expect(plannerTools).toContain("review_supervision");
     expect(plannerTools).toContain("start_helper");
     expect(plannerTools).not.toContain("subagent");
     // The planner chat may hand work to Hermes.
@@ -1916,7 +1918,7 @@ describe("chats", () => {
       "--model",
       "plan-1",
       "--tools",
-      "read,grep,find,ls,request_human_input,artifacts_list,artifacts_read,project_status,answer_project_question,knowledge_search,knowledge_read,memory_list,memory_read,memory_save,memory_correct,memory_forget,kanban_list_cards,kanban_read_card,kanban_add_card,kanban_update_card,web_search,fetch_content,get_search_content,start_helper,ask_hermes,cancel_hermes_ask,propose_provider",
+      "read,grep,find,ls,request_human_input,artifacts_list,artifacts_read,project_status,answer_project_question,propose_supervision,review_supervision,knowledge_search,knowledge_read,memory_list,memory_read,memory_save,memory_correct,memory_forget,kanban_list_cards,kanban_read_card,kanban_add_card,kanban_update_card,web_search,fetch_content,get_search_content,start_helper,ask_hermes,cancel_hermes_ask,propose_provider",
       "--exclude-tools",
       "mcp__*",
     ]);
