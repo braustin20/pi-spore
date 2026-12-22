@@ -77,7 +77,7 @@ describe("chat panels", () => {
     const api = {
       get: async () => ({ agents: [agent] }),
       getBlob: async () => new Blob(),
-      send: async () => ({}),
+      send: vi.fn(async () => ({})),
       subscribe: (topic: string, onEvent: (event: unknown) => void) => {
         if (topic === `agent:${agent.id}`) {
           emit = onEvent;
@@ -117,15 +117,15 @@ describe("chat panels", () => {
       });
     const section = container.querySelector("section") as HTMLElement;
     const scroller = section.querySelector(".overflow-y-auto") as HTMLElement;
-    return { section, scroller, emit, update };
+    return { section, scroller, emit, update, send: api.send };
   }
 
   function scrollGeometry(scroller: HTMLElement, height: () => number) {
-    const clientHeight = 400;
+    let clientHeight = 400;
     let top = 0;
     let writes = 0;
     Object.defineProperties(scroller, {
-      clientHeight: { value: clientHeight },
+      clientHeight: { get: () => clientHeight },
       scrollHeight: { get: height },
       scrollTop: {
         get: () => top,
@@ -144,6 +144,17 @@ describe("chat panels", () => {
       },
       move(value: number) {
         top = Math.max(0, Math.min(value, height() - clientHeight));
+      },
+      resize(value: number) {
+        clientHeight = value;
+      },
+      scroll(value: number) {
+        act(() => {
+          scroller.dispatchEvent(new Event("touchmove", { bubbles: true }));
+          this.move(value);
+          scroller.dispatchEvent(new Event("scroll"));
+          scroller.dispatchEvent(new Event("scrollend"));
+        });
       },
       resetWrites() {
         writes = 0;
@@ -346,7 +357,9 @@ describe("chat panels", () => {
       scrollHeight: { value: 1200 },
     });
     scroller.scrollTop = 300;
-    scroller.dispatchEvent(new Event("scroll"));
+    act(() => {
+      scroller.dispatchEvent(new Event("scroll"));
+    });
     act(() =>
       emit({
         type: "snapshot",
@@ -391,8 +404,7 @@ describe("chat panels", () => {
     expect(scroller.querySelector("details")).not.toBeNull();
     let height = 1200;
     const geometry = scrollGeometry(scroller, () => height);
-    geometry.move(height);
-    scroller.dispatchEvent(new Event("scroll"));
+    geometry.scroll(height);
     geometry.move(height - 410);
     geometry.resetWrites();
 
@@ -404,17 +416,18 @@ describe("chat panels", () => {
 
     height = 1400;
     update([...actions("four"), { role: "assistant", content: "Growing reply" }]);
-    resize();
+    act(resize);
     expect(geometry.top).toBe(790);
 
-    geometry.move(height);
-    scroller.dispatchEvent(new Event("scroll"));
+    geometry.scroll(height);
     height = 1600;
     update(actions("five"));
     expect(geometry.top).toBe(1200);
     height = 1800;
-    scroller.dispatchEvent(new Event("scroll"));
-    resize();
+    act(() => {
+      scroller.dispatchEvent(new Event("scroll"));
+    });
+    act(resize);
     expect(geometry.top).toBe(1400);
 
     geometry.resetWrites();
@@ -428,28 +441,172 @@ describe("chat panels", () => {
     let height = 1400;
     const geometry = scrollGeometry(scroller, () => height);
 
-    geometry.move(790);
-    scroller.dispatchEvent(new Event("scroll"));
+    geometry.scroll(790);
     geometry.move(1000);
     height = 1600;
     update([{ role: "user", content: "Growing reply" }]);
-    scroller.dispatchEvent(new Event("scroll"));
+    act(() => {
+      scroller.dispatchEvent(new Event("scroll"));
+    });
     update([{ role: "user", content: "After the return" }]);
 
     expect(geometry.top).toBe(1200);
   });
 
+  async function attachImage(section: HTMLElement) {
+    const picker = section.querySelector('input[type="file"]') as HTMLInputElement;
+    Object.defineProperty(picker, "files", {
+      value: [new File(["data"], "draft.png", { type: "image/png" })],
+    });
+    await act(async () => {
+      picker.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await vi.waitFor(() => expect(section.querySelector('img[alt="draft.png"]')).not.toBeNull());
+  }
+
+  it("keeps a small phone reading gap when removing an image and closing the keyboard", async () => {
+    const observers = new Map<Element, () => void>();
+    vi.stubGlobal(
+      "ResizeObserver",
+      class extends ResizeObserver {
+        constructor(callback: ResizeObserverCallback) {
+          super(callback);
+          this.observe = (target) => observers.set(target, () => callback([], this));
+        }
+      },
+    );
+    const { section, scroller } = await renderChat([], true);
+    const footer = section.lastElementChild as HTMLElement;
+    const content = scroller.firstElementChild as HTMLElement;
+    const remove = () =>
+      footer.querySelector<HTMLButtonElement>('[aria-label="Remove image draft.png"]');
+    Object.defineProperty(footer, "offsetHeight", { get: () => (remove() ? 200 : 148) });
+    const geometry = scrollGeometry(scroller, () => {
+      const clearance = Number.parseFloat(scroller.style.getPropertyValue("--chat-clearance"));
+      const range = Number(content.style.minHeight.match(/(\d+)px/)?.[1] ?? 0);
+      return Math.max(1200 + clearance, scroller.clientHeight + range);
+    });
+    const reflow = () =>
+      act(() => {
+        observers.get(footer)?.();
+        // Layout clamps the scroll position before notifying observers.
+        geometry.move(geometry.top);
+        observers.get(scroller)?.();
+      });
+    await attachImage(section);
+    reflow();
+    geometry.scroll(980);
+    geometry.resetWrites();
+    act(() => remove()?.click());
+    reflow();
+    expect(remove()).toBeNull();
+    expect(geometry.top).toBe(980);
+    geometry.resize(700);
+    reflow();
+    expect(geometry.top).toBe(980);
+    expect(scroller.scrollHeight - scroller.clientHeight - geometry.top).toBe(20);
+    expect(geometry.writes).toBe(0);
+    act(() => section.querySelector<HTMLButtonElement>('[aria-label="Jump to bottom"]')?.click());
+    reflow();
+    expect(geometry.top).toBe(648);
+  });
+
+  it("hides a phone draft on sustained travel and restores it without following or focusing", async () => {
+    const { section, scroller, emit, send, update } = await renderChat([], true);
+    let height = 1400;
+    const geometry = scrollGeometry(scroller, () => height);
+    const stream = (text: string) =>
+      act(() =>
+        emit({
+          type: "snapshot",
+          agent: { ...agent, status: "busy" },
+          chat: {
+            ...emptyChat(),
+            busy: true,
+            streaming: { role: "assistant", content: [{ type: "text", text }] },
+          },
+        }),
+      );
+    stream("First");
+    const box = section.querySelector("textarea") as HTMLTextAreaElement;
+    await act(async () => {
+      box.focus();
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(
+        box,
+        "Draft",
+      );
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await attachImage(section);
+
+    geometry.resetWrites();
+    geometry.scroll(980);
+    update([{ role: "assistant", content: "First" }]);
+    const jump = section.querySelector('[aria-label="Jump to bottom"]');
+    expect(jump).not.toBeNull();
+    expect(geometry.top).toBe(980);
+    height += 300;
+    stream("Growing");
+    expect(geometry.top).toBe(980);
+    expect(document.activeElement).toBe(box);
+    geometry.scroll(790);
+    expect(document.activeElement).not.toBe(box);
+    expect(box.closest("[inert]")).not.toBeNull();
+    expect(section.querySelector('[role="status"]')?.textContent).toBe("Writing");
+    const abort = section.querySelector<HTMLButtonElement>('[title="Abort the current turn"]');
+    expect(abort?.closest("[inert]")).toBeNull();
+    await act(async () => abort?.click());
+    expect(send).toHaveBeenCalledWith("POST", "agents/a1/abort", undefined);
+
+    geometry.resize(520);
+    geometry.move(840);
+    stream("Still growing");
+    geometry.scroll(843);
+    expect(box.closest("[inert]")).not.toBeNull();
+    geometry.scroll(880);
+    height += 200;
+    stream("More");
+    expect(geometry.top).toBe(880);
+    expect(geometry.writes).toBe(0);
+    expect(section.querySelector("textarea")).toBe(box);
+    expect(box.closest("[inert]")).toBeNull();
+    expect(box.value).toBe("Draft");
+    expect(section.querySelector('img[alt="draft.png"]')).not.toBeNull();
+    expect(document.activeElement).not.toBe(box);
+  });
+
+  it("jumps from idle phone reading to the latest message and follows subsequent output", async () => {
+    const { section, scroller, update } = await renderChat([], true);
+    let height = 1400;
+    const geometry = scrollGeometry(scroller, () => height);
+    update([]);
+    const box = section.querySelector("textarea") as HTMLTextAreaElement;
+    const jump = () => section.querySelector<HTMLButtonElement>('[aria-label="Jump to bottom"]');
+    expect(jump()).toBeNull();
+    geometry.scroll(600);
+    expect(box.closest("[inert]")).not.toBeNull();
+    act(() => jump()?.click());
+    expect(geometry.top).toBe(1000);
+    expect(jump()).toBeNull();
+    expect(box.closest("[inert]")).toBeNull();
+    expect(document.activeElement).not.toBe(box);
+    height += 300;
+    update([{ role: "assistant", content: "Next reply" }]);
+    expect(geometry.top).toBe(1300);
+  });
+
   it("keeps the desktop near-bottom policy", async () => {
-    const { scroller, update } = await renderChat([{ role: "user", content: "Hello" }]);
+    const { section, scroller, update } = await renderChat([{ role: "user", content: "Hello" }]);
     const height = 1200;
     const geometry = scrollGeometry(scroller, () => height);
 
-    geometry.move(0);
-    scroller.dispatchEvent(new Event("scroll"));
+    geometry.scroll(0);
     update([{ role: "user", content: "Far away" }]);
     expect(geometry.top).toBe(0);
-    geometry.move(730);
-    scroller.dispatchEvent(new Event("scroll"));
+    geometry.scroll(800);
+    geometry.scroll(730);
+    expect(geometry.top).toBe(730);
+    expect(section.querySelector('[aria-label="Jump to bottom"]')).not.toBeNull();
     update([{ role: "user", content: "Near the bottom" }]);
     expect(geometry.top).toBe(800);
   });
@@ -482,14 +639,16 @@ describe("chat panels", () => {
       clientHeight: { value: 400 },
       scrollHeight: { get: () => (group.open ? 1193 : 400) },
     });
-    scroller.dispatchEvent(new Event("scroll"));
-    group.querySelector<HTMLElement>("summary span")?.click();
+    act(() => {
+      scroller.dispatchEvent(new Event("scroll"));
+      group.querySelector<HTMLElement>("summary span")?.click();
+    });
     expect(group.open).toBe(true);
     act(() => {
       emit({ type: "pi", event: { type: "message_start", message: { role: "assistant" } } });
     });
     expect(scroller.scrollTop).toBe(0);
-    resize();
+    act(resize);
     expect(scroller.scrollTop).toBe(0);
   });
 });

@@ -55,6 +55,19 @@ function loadDraft(chatId: string): string {
   }
 }
 
+export function AbortButton({ onAbort }: { onAbort: () => void }) {
+  return (
+    <Button
+      onClick={onAbort}
+      title="Abort the current turn"
+      className="pointer-events-auto ml-auto max-md:min-w-11 max-md:px-0 @max-lg:w-8 @max-lg:px-0"
+    >
+      <Square />
+      <span className="max-md:sr-only @max-lg:sr-only">Abort</span>
+    </Button>
+  );
+}
+
 /**
  * The message box. Enter sends, Shift+Enter adds a line. Images come in by paste, drag and drop, or the image button
  * (PNG, JPEG, WebP, GIF); the server checks their size. While the agent works, a message goes in as a steer
@@ -66,6 +79,7 @@ function loadDraft(chatId: string): string {
 export function Composer({
   chatId,
   busy,
+  hidden = false,
   disabled,
   loadCommands,
   controls,
@@ -76,6 +90,7 @@ export function Composer({
   /** Keys the saved draft: the unsent text stays in the browser, per chat. Images are not kept. */
   chatId: string;
   busy: boolean;
+  hidden?: boolean;
   disabled: boolean;
   loadCommands: () => Promise<SlashCommand[]>;
   controls?: ReactNode;
@@ -203,7 +218,7 @@ export function Composer({
   };
 
   return (
-    <div className="relative">
+    <div inert={hidden} className={cn("relative", hidden ? "invisible" : "pointer-events-auto")}>
       {matches.length > 0 && (
         <ul className="absolute inset-x-0 bottom-full z-10 m-0 mb-1.5 list-none overflow-hidden rounded-xl border border-line bg-panel p-1">
           {matches.map((command) => (
@@ -237,7 +252,7 @@ export function Composer({
         onDragLeave={() => setDragging(false)}
         onDrop={onDrop}
         className={cn(
-          "rounded-xl border border-line bg-panel has-[textarea:focus-visible]:outline-2 has-[textarea:focus-visible]:outline-accent-strong",
+          "rounded-2xl border border-line bg-panel/90 shadow-lg backdrop-blur-md has-[textarea:focus-visible]:outline-2 has-[textarea:focus-visible]:outline-accent-strong",
           dragging && "border-accent",
         )}
       >
@@ -306,16 +321,7 @@ export function Composer({
           {(!busy || !phone) && controls && (
             <div className="min-w-0 flex-1 md:min-w-36">{controls}</div>
           )}
-          {busy && (
-            <Button
-              onClick={onAbort}
-              title="Abort the current turn"
-              className="ml-auto max-md:min-w-11 max-md:px-0 @max-lg:w-8 @max-lg:px-0"
-            >
-              <Square />
-              <span className="max-md:sr-only @max-lg:sr-only">Abort</span>
-            </Button>
-          )}
+          {busy && !hidden && <AbortButton onAbort={onAbort} />}
           {busy ? (
             // Two buttons that read as one: the main part sends, the arrow picks when it goes in.
             <div className="flex shrink-0 md:@max-xs:ml-auto">

@@ -165,7 +165,13 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
   - The chat view is keyed by chat id. Live snapshots and width changes keep the same composer, chat panels
     and scroll box. The scroll box's content and the composer or older-chat banner share one centered width,
     Wide (1500 px) by default. Planner and workspace chats share the choice in `localStorage` under
-    `pi-spore.chat-width`, independent of panel sizes.
+    `pi-spore.chat-width`, independent of panel sizes. The floating controls are a sibling of the scroll box.
+    A `ResizeObserver` reserves their height, including bottom safe area, at the end of the list. On phones,
+    `useFollowBottom` counts travel during local scroll gestures separately from output and viewport changes.
+    While reading above the bottom, the list keeps its scroll range with a minimum height relative to the
+    viewport. Removing an attachment or closing the keyboard cannot push the reader to the bottom.
+    Hiding makes the composer inert but keeps its space, draft and attachments. Desktop follows output within
+    80 px of the bottom. The jump button uses the actual gap at both widths, allowing for rounding.
 - **Stage agents** (R6, [ADR 0140](decisions/0140-pipeline-stage-agents.md)). A pipeline runs each stage on its own
   agent: kind `stage`, with a role (`worker`, `reviewer`, or `adversarial-reviewer`), a title (`implement`,
   `Review 1`, ...; `<slice name> - implement` when the run has a name), and a fixed model. They show as chat tabs
