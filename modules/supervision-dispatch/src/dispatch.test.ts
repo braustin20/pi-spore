@@ -880,14 +880,19 @@ it("passes a blocked older return after Pause and admits a failed send only on r
   await post(`/api/attention/questions/${question}/answer`, { answer: "Yes" });
   const id = await waiting;
   const ticket = starts.slot("fixture")?.ticket;
-  expect(ticket).toBeLessThan(starts.slot("second")?.ticket as number);
+  const retryTicket = starts.slot("second")?.ticket;
+  expect(ticket).toBeLessThan(retryTicket as number);
   const send = vi.spyOn(agents.manager(), "prompt").mockRejectedValueOnce(new Error("Failed send"));
   await control("resume", 2);
-  await reconciled(() => !!chats.get(b.chatId).deliveryError && !starts.slot("second"));
+  await reconciled(
+    () => !!chats.get(b.chatId).deliveryError && starts.slot("second")?.state === "waiting",
+  );
+  expect(starts.slot("second")?.ticket).toBe(retryTicket);
   expect(send).toHaveBeenCalledTimes(1);
   server.services.jobs.retry(id);
   await reconciled(() => settled("second"));
   expect(send).toHaveBeenCalledTimes(2);
+  expect(starts.slot("second")).toEqual({ state: "active", ticket: retryTicket });
   expect(chats.deliveryPending(first)).toBe(true);
   expect(starts.slot("fixture")).toEqual({ state: "waiting", ticket });
   await control("end", 3);
@@ -1196,6 +1201,52 @@ it.each(["resume", "end"])(
   },
 );
 
+it.each(["stops", "blocks again"])(
+  "holds a retry prompt when its source run %s before delivery",
+  async (event) => {
+    const { workspaceId, chatId } = await workerRun([{ error: "usage limit" }, done]);
+    const blocked = new Promise<PipelineRun>((resolve) =>
+      pipelines.onChange(() => {
+        const [run] = pipelines.runsOf(workspaceId);
+        if (run?.blocked) resolve(run);
+      }),
+    );
+    expect((await bridge(workspaceId, chatId).start()).status).toBe(201);
+    const run = await blocked;
+    const worker = run.workerAgentId;
+    if (!worker) throw new Error("Missing worker");
+    const manager = agents.manager();
+    const prompt = manager.prompt.bind(manager);
+    const sends = vi.spyOn(manager, "prompt").mockImplementation(async (...args) => {
+      if (args[0] === worker) {
+        if (event === "blocks again") throw new Error("Send refused");
+        pipelines.stop(run.id, "Stopped during admission");
+      }
+      return prompt(...args);
+    });
+    const held = nextJob(worker, "waiting");
+    const failed = new Promise<void>((resolve) =>
+      server.services.jobs.onChange((job) => {
+        if (
+          job.kind === "pipelines.stage" &&
+          job.key === workspaceId &&
+          job.state === "waiting" &&
+          job.error
+        )
+          resolve();
+      }),
+    );
+    expect((await server.request("POST", `/api/pipelines/runs/${run.id}/retry`)).status).toBe(200);
+    const job = await held;
+    if (event === "blocks again") await failed;
+    const retry = nextJob(worker, "waiting");
+    server.services.jobs.retry(job);
+    await retry;
+    expect(sends.mock.calls.filter(([id]) => id === worker)).toHaveLength(1);
+    expect(starts.work("fixture")?.pending).toBe(true);
+  },
+);
+
 async function reusableWorker() {
   const { workspaceId, chatId, script } = await workerRun([done, "hang"]);
   const passed = new Promise<PipelineRun>((resolve) => pipelines.afterRunEnded(resolve));
@@ -1262,7 +1313,11 @@ it("holds legacy stage input across ordinary reuse, restart and raw retry until 
 });
 
 it("allows cuts only on supervised runs, not user runs reporting to the same chat", async () => {
+  const setup = vi.spyOn(pipelinesModule, "setup");
   const { workspaceId, chatId } = await workerRun([done, done]);
+  const host = setup.mock.calls[0]?.[0];
+  setup.mockRestore();
+  if (!host) throw new Error("Missing pipeline host");
   const ended = () => new Promise<PipelineRun>((resolve) => pipelines.afterRunEnded(resolve));
   const user = ended();
   expect((await userRun(workspaceId)).status).toBe(201);
@@ -1283,7 +1338,12 @@ it("allows cuts only on supervised runs, not user runs reporting to the same cha
   });
   starts.queueReturn("fixture", true);
   expect(await starts.reacquire("fixture")).toMatchObject({ status: "started" });
-  expect(await pipelines.cut(passed.id, cuts, chatId)).toMatchObject({ pipelineId: "cut", cuts });
+  // IDs need not sort in start order within the same millisecond.
+  vi.spyOn(host, "now").mockReturnValue(passed.createdAt);
+  vi.spyOn(host, "newId").mockReturnValueOnce("01FIRST0000000000000000000");
+  const cut = await pipelines.cut(passed.id, cuts, chatId);
+  expect(cut).toMatchObject({ pipelineId: "cut", cuts, createdAt: passed.createdAt });
+  expect((await starts.currentWork(versionId))?.members[0]?.runId).toBe(cut.id);
 });
 
 it("refuses a competing board start and holds a material edit during setup", async () => {

@@ -431,6 +431,7 @@ export const supervisionDispatchModule: ServerModule = {
       runId?: string,
       intent?: string,
       deliveryId?: string,
+      stageId?: string,
     ) {
       const row = reservedFor(workspaceId);
       if (
@@ -453,6 +454,21 @@ export const supervisionDispatchModule: ServerModule = {
         };
         return manualCheck;
       }
+      const currentSource = (): boolean => {
+        if (!runId) return true;
+        const source = stageId
+          ? pipelines.stage(stageId, deliveryId)
+          : pipelines.pending(workspaceId);
+        return (
+          !!source &&
+          source !== "unresolved" &&
+          source.runId === runId &&
+          source.chatId === chatId &&
+          source.intent === intent &&
+          supervised(runId)?.grantHash === row.grantHash
+        );
+      };
+      if (!currentSource()) return false;
       queued(workspaceId);
       try {
         const coverage = await prepareCoverage(workspaceId, chatId);
@@ -460,7 +476,7 @@ export const supervisionDispatchModule: ServerModule = {
         return () => {
           try {
             coverage.recheck();
-            return true;
+            return currentSource();
           } catch {
             return false;
           }
@@ -504,8 +520,20 @@ export const supervisionDispatchModule: ServerModule = {
               return Promise.resolve(false);
             return prepareReturn(workspaceId, row.chatId, undefined, undefined, deliveryId);
           }
-          if (stage && !stage.local)
-            return prepareReturn(workspaceId, stage.chatId, stage.runId, stage.intent, deliveryId);
+          if (stage?.local)
+            return Promise.resolve(() => {
+              const live = pipelines.stage(agent.id, deliveryId);
+              return !!live && live !== "unresolved" && live.local && live.runId === stage.runId;
+            });
+          if (stage)
+            return prepareReturn(
+              workspaceId,
+              stage.chatId,
+              stage.runId,
+              stage.intent,
+              deliveryId,
+              agent.id,
+            );
         }
       },
     });

@@ -172,6 +172,8 @@ const MIGRATIONS = [
    CREATE TABLE pipelines_stage_deliveries (
      delivery_id TEXT PRIMARY KEY, run_id TEXT NOT NULL, boot TEXT NOT NULL, return_id TEXT
    );`,
+  `ALTER TABLE pipelines_runs ADD COLUMN committed_return_id TEXT;
+   ALTER TABLE pipelines_stage_deliveries ADD COLUMN turn_id TEXT;`,
 ];
 
 /** The approval kind filed when a review stage uses its last round on a REVISE. */
@@ -221,6 +223,7 @@ interface RunRow {
   gate_runs: string;
   paused_at: number | null;
   return_id: string | null;
+  committed_return_id: string | null;
   return_error: string | null;
   round_action: RoundLimitSubject["action"] | null;
   bug_fix: number;
@@ -796,7 +799,7 @@ export const pipelinesModule: ServerModule = {
       if (!returns?.governed(run.id)) return;
       if (newRequest || !run.return_id) {
         host.store.run(
-          "UPDATE pipelines_runs SET return_id = ?, return_error = ? WHERE id = ?",
+          "UPDATE pipelines_runs SET return_id = ?, return_error = ?, committed_return_id = NULL WHERE id = ?",
           host.newId(),
           blockedOf(run) ?? null,
           run.id,
@@ -818,8 +821,8 @@ export const pipelinesModule: ServerModule = {
       }
     };
     const latestStageRun = (agentId: string) =>
-      host.store.get<RunRow>(
-        `SELECT r.* FROM pipelines_runs r JOIN pipelines_turns t ON t.run_id = r.id
+      host.store.get<RunRow & { turn_id: string }>(
+        `SELECT r.*, t.id AS turn_id FROM pipelines_runs r JOIN pipelines_turns t ON t.run_id = r.id
          WHERE t.agent_id = ? ORDER BY t.rowid DESC LIMIT 1`,
         agentId,
       );
@@ -838,26 +841,35 @@ export const pipelinesModule: ServerModule = {
             .map((t) => t.agent_id);
           const running =
             run.state === "running" && !run.return_id && run.paused_at === null && !blockedOf(run);
-          return { intent: run.return_id, stages, running };
+          return {
+            runId: run.id,
+            chatId: run.asking_agent_id,
+            intent: run.return_id,
+            stages,
+            running,
+          };
         },
         bindStage(agentId, deliveryId) {
           const run = latestStageRun(agentId);
           if (!run) return;
           host.store.run(
-            "INSERT INTO pipelines_stage_deliveries VALUES (?, ?, ?, NULL)",
+            "INSERT INTO pipelines_stage_deliveries (delivery_id, run_id, boot, turn_id) VALUES (?, ?, ?, ?)",
             deliveryId,
             run.id,
             gate.governed(run.id) ? "external" : "ordinary",
+            run.turn_id,
           );
         },
         stage(agentId, deliveryId) {
           const row =
             deliveryId === undefined
               ? undefined
-              : host.store.get<{ run_id: string; boot: string; return_id: string | null }>(
-                  "SELECT * FROM pipelines_stage_deliveries WHERE delivery_id = ?",
-                  deliveryId,
-                );
+              : host.store.get<{
+                  run_id: string;
+                  boot: string;
+                  return_id: string | null;
+                  turn_id: string | null;
+                }>("SELECT * FROM pipelines_stage_deliveries WHERE delivery_id = ?", deliveryId);
           let run: RunRow | undefined;
           if (row) {
             if (row.boot === "ordinary") return;
@@ -876,6 +888,22 @@ export const pipelinesModule: ServerModule = {
           } else {
             run = latestStageRun(agentId);
             if (!run || !gate.governed(run.id)) return;
+          }
+          if (deliveryId) {
+            const turns = turnRows(run.id).filter(
+              (turn) => turn.agent_id === agentId && (!row?.turn_id || turn.id === row.turn_id),
+            );
+            const [turn] = turns;
+            // A committed continuation clears the request before its delivery job starts.
+            if (
+              run.state !== "running" ||
+              !turn ||
+              turns.length !== 1 ||
+              turn.report !== null ||
+              turn.error !== null ||
+              (row?.return_id && row.return_id !== (run.return_id ?? run.committed_return_id))
+            )
+              return "unresolved";
           }
           return {
             runId: run.id,
@@ -1047,7 +1075,7 @@ export const pipelinesModule: ServerModule = {
       // A new failure cannot reuse permission to resume the previous wait.
       if (job.state === "waiting" && job.error && returns?.governed(runId))
         host.store.run(
-          "UPDATE pipelines_runs SET return_id = NULL, return_error = NULL WHERE id = ?",
+          "UPDATE pipelines_runs SET return_id = NULL, return_error = NULL, committed_return_id = NULL WHERE id = ?",
           runId,
         );
       publish(job.key);
@@ -2635,7 +2663,7 @@ export const pipelinesModule: ServerModule = {
             outcome.commit?.();
             if (outcome.next !== "advance")
               host.store.run(
-                "UPDATE pipelines_runs SET return_id = NULL, return_error = NULL, round_action = NULL WHERE id = ?",
+                "UPDATE pipelines_runs SET committed_return_id = return_id, return_id = NULL, return_error = NULL, round_action = NULL WHERE id = ?",
                 run.id,
               );
           },
@@ -3244,7 +3272,7 @@ export const pipelinesModule: ServerModule = {
     host.provide(PipelinesKey, api);
     host.provide(LatestPipelineKey, (workspaceId) => {
       const run = host.store.get<RunRow>(
-        "SELECT * FROM pipelines_runs WHERE workspace_id = ? ORDER BY created_at DESC, id DESC LIMIT 1",
+        "SELECT * FROM pipelines_runs WHERE workspace_id = ? ORDER BY rowid DESC LIMIT 1",
         workspaceId,
       );
       if (!run) return undefined;

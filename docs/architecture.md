@@ -909,9 +909,12 @@ fail_first = "artifact"
   the blocking error while the job waits and any approved round choice. The stage job checks before work
   and again at commit. Raw job wakes and restart reminders also go through admission. An approved last fix
   waits for this check instead of starting in the approval transaction. `pipelines_stage_deliveries` binds
-  stage prompts to the run, boot and return ID. A running pipeline can keep working through Pause or End;
-  its local stage prompts need no new slot. A return prompt, a stage answer or a restored prompt must pass
-  the delivery check. A pending delivery stays bound to its original run even when another run reuses
+  stage prompts to the run, turn, boot and return ID. The run retains the committed return ID after the
+  step consumes its request. A new request or failure clears that proof. Recheck the running source,
+  open turn and any return ID at send time. Stale input waits for explicit manual release after End.
+  A running pipeline can keep working through Pause or End. Its local stage prompts need no new slot.
+  A return prompt, a stage answer or a restored prompt must pass the delivery check.
+  A pending delivery stays bound to its original run even when another run reuses
   the stage agent. For a delivery without a saved binding, check the agent's run history. If it could
   belong to more than one run including a supervised one, hold it for explicit manual release after End.
   Only the original orchestrator receives delegated plan coverage. Replacement worker chats use ordinary
@@ -2754,8 +2757,9 @@ dispatch tool.
   Open blockers and member decisions hold the affected path. Use the single card linked to the asking
   workspace to scope questions and workspace approvals to that card and its dependents. Planner, shared,
   unowned or unknown decisions hold the plan. Never infer scope from text. Check outside dependencies and
-  ordered overlaps too. Failed or unfinished prerequisite runs, changed bindings and unverified results
-  hold their path, not unrelated work. The provider must support branch, head and checkout verification.
+  ordered overlaps too. Read the latest run by insertion order, not timestamp or ID. Failed or unfinished
+  prerequisite runs, changed bindings and unverified results hold their path, not unrelated work.
+  The provider must support branch, head and checkout verification.
 - Kanban serializes conflicting starts across ordinary, approval and internal callers. `IsolatedStartKey` uses
   the same start path without a blocked override. After preflight the dispatcher reserves the ID and active
   lease atomically before copy creation. A failed step or interruption before recorded success leaves both
@@ -2790,8 +2794,8 @@ dispatch tool.
 - Reconciliation keeps uncertain reservations for inspection and retries proven setup through isolated
   dispatch. Do not release a busy chat, stage, send or running pipeline. Idle alone is not a wait. Once
   quiet, release for an open PR, decision, failed or blocked work or verified result. Keep ineligible
-  returns out of the way without losing queue order. Admit eligible returns first, then fill vacancies
-  in agreed member order. No waves, planner session, polling or extra retry loop.
+  returns, including failed sends, in ticket order while they wait. Admit eligible returns first,
+  then fill vacancies in agreed member order. No waves, planner session, polling or extra retry loop.
 - `SupervisionDispatchKey.currentWork(versionId)` reads the plan, active limit, occupied count, card states,
   reasons, related IDs and next eligible card order from the owners. It returns no message, plan text,
   file contents or raw errors. Only verified merges and accepted current results count as complete.

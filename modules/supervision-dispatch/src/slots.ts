@@ -133,9 +133,12 @@ export function planSlots(store: Store) {
       store.run("UPDATE supervision_dispatch_slots SET state = 'active' WHERE ticket = ?", ticket);
   }
 
-  function release(reference: string, ticket: number) {
+  function release(reference: string, ticket: number, keepTicket = false) {
+    const action = keepTicket
+      ? "UPDATE supervision_dispatch_slots SET state = 'waiting'"
+      : "DELETE FROM supervision_dispatch_slots";
     return !!store.run(
-      `DELETE FROM supervision_dispatch_slots WHERE reference = ? AND ticket = ? AND state = 'active'
+      `${action} WHERE reference = ? AND ticket = ? AND state = 'active'
        AND EXISTS (SELECT 1 FROM supervision_dispatch_claims WHERE reference = ? AND deliveryId IS NOT NULL)`,
       reference,
       ticket,
