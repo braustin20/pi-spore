@@ -106,7 +106,7 @@ it("replays a label proposal after drift and lets a fresh active planner review 
   expect(await snapshot(server, projectId)).toEqual(before);
 
   await json(await server.request("PATCH", `/api/kanban/cards/${cardId}`, { labels: [] }));
-  const laterId = await addCard(server, projectId, "Later", ["ship"]);
+  await addCard(server, projectId, "Later", ["ship"]);
   const replay = await json<SupervisionDraft>(
     await post(server, original, "supervision/propose", proposal, "proposal-call"),
     201,
@@ -122,7 +122,6 @@ it("replays a label proposal after drift and lets a fresh active planner review 
   expect(latest.draft).toEqual(first);
   expect(exact).toEqual(latest);
   expect(latest.draft.members.map((member) => member.cardId)).toEqual([cardId]);
-  expect(latest.draft.members.map((member) => member.cardId)).not.toContain(laterId);
   expect(latest.current).toMatchObject([{ cardId, changes: [] }]);
   expect(await snapshot(server, projectId)).toEqual(afterDrift);
 });

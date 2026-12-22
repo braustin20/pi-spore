@@ -1,9 +1,6 @@
-/** Inert, durable supervision proposals and reviews, available only to the active planner chat. */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import {
-  type SupervisionDraft as Draft,
   ProposeSupervisionRequest,
-  type SupervisionReview as Review,
   ReviewSupervisionRequest,
   SupervisionDraft,
   SupervisionReview,
@@ -19,7 +16,7 @@ export function registerSupervisionTools(
 ): void {
   if (env.chatKind !== "planner" || env.runRole || env.helper) return;
 
-  pi.registerTool<typeof ProposeSupervisionRequest, Draft>({
+  pi.registerTool<typeof ProposeSupervisionRequest, SupervisionDraft>({
     name: "propose_supervision",
     label: "Propose supervision draft",
     description:
@@ -46,7 +43,7 @@ export function registerSupervisionTools(
     },
   });
 
-  pi.registerTool<typeof ReviewSupervisionRequest, Review>({
+  pi.registerTool<typeof ReviewSupervisionRequest, SupervisionReview>({
     name: "review_supervision",
     label: "Review supervision draft",
     description:

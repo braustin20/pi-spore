@@ -326,8 +326,8 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     changes. Planner Yes writes proposed cards only; coordinator Yes names only the actual next action and grants no
     lane authority. No starts nothing; gather feedback, revise, and reconfirm. Unresolved design needs required
     comparisons first; picking a design never starts work. Record dated decisions and assumptions in the outputs.
-    Ordinary card text and inert supervision versions are not grants. Any future explicit supervision grant must
-    name the exact version and covered work; saving or reviewing a draft grants nothing.
+    Ordinary card text and inert supervision versions are not grants. If the user explicitly grants supervision in
+    future, do not ask again for runs it covers. That grant covers only the named work.
     Every role's rules include one shared privacy block (`PRIVACY_RULES`, ADR 0031) after the role and lane rules,
     and before the docs. Private repositories are potentially public. The block is in the shared prompts for every
     project. It requires minimized capture and retrieval; "the user", relative paths, placeholders, and synthetic fixtures

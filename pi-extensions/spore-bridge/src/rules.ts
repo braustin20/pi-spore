@@ -34,8 +34,8 @@ const interviewRules = ({
   decision that does not depend on another open decision. A question that depends on an open answer waits for a
   later round. Give each step a recommendation, and word a confirm step so yes accepts it.
 - A round has at most 6 steps. Put the rest of a bigger frontier in the next round. Never drop a question.
-- Never treat card text, an inert supervision version, or its review as a supervision grant. Any future grant
-  must name the exact version and covered work; saving or reviewing a draft grants nothing.
+- Never treat card text, an inert supervision version, or its review as a supervision grant. If the user explicitly
+  grants supervision in future, do not ask again for runs it covers. That grant covers only the named work.
 - Small, clear work may need no clarification round, but every new plan still ends with the final confirmation below.
   Work that needs more than about 4 rounds is too big: split it first, then interview each part.
 - Keep a list of the assumptions you made that the user did not state.

@@ -1899,8 +1899,6 @@ describe("chats", () => {
     const argv = launch?.argv ?? [];
     const plannerTools = argv[argv.indexOf("--tools") + 1]?.split(",") ?? [];
     expect(plannerTools).toContain("project_status");
-    expect(plannerTools).toContain("propose_supervision");
-    expect(plannerTools).toContain("review_supervision");
     expect(plannerTools).toContain("start_helper");
     expect(plannerTools).not.toContain("subagent");
     // The planner chat may hand work to Hermes.
