@@ -299,7 +299,10 @@ section, update this map in the same change.
 - [0229](decisions/0229-isolated-project-answers.md): Automatic, isolated Project Agent answers to new assistant
   questions. Accepted; amends 0226 and 0220.
 - [0230](decisions/0230-project-agent-questions.md): Durable Project Agent questions return advice or one Home
-  escalation without granting authority. Accepted; amends 0008 and 0174; preserves 0179 and 0202 as amended.
+  escalation without granting authority. Accepted; amends 0008 and 0174; preserves 0179 and 0202 as amended;
+  amended by 0231.
+- [0231](decisions/0231-workspace-feedback-and-public-escalations.md): Keep direct feedback in the workspace and
+  require separate public escalation fields. Accepted; amends 0230.
 
 ## Hermes operator docs
 

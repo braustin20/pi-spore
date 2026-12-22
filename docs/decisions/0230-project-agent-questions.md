@@ -1,7 +1,8 @@
 # 0230. Project Agent questions are durable advice, not authority
 
 - Status: Accepted; amends [0008](0008-questions-up-the-chain.md) (ordinary orchestrator questions) and
-  [0174](0174-project-planner-chat.md) (the planner answer tool)
+  [0174](0174-project-planner-chat.md) (the planner answer tool); amended by
+  [0231](0231-workspace-feedback-and-public-escalations.md) (routing and public escalation fields)
 - Date: 2026-12-21
 - Requirements: R3.5, R3.10, R7.5, R7.6, R15.1, R16.3
 - Preserves: [0179](0179-stage-agents-ask-the-asking-chat.md) (stage questions) and

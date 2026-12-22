@@ -16,7 +16,13 @@ const choice = {
   answer: "Keep recent keys",
   reason: "We can evict them later",
 };
-const escalate = { kind: "escalate", reason: "Changes the save format", options: ["All", "None"] };
+const escalate = {
+  kind: "escalate",
+  question: "Should deleting a save require confirmation?",
+  reason: "A second click prevents mistakes but slows cleanup.",
+  options: ["Ask before deleting", "Delete immediately"],
+  recommended: 0,
+};
 const inbox = (server: TestServer) =>
   server.request("GET", "/api/attention/inbox").then((r) => json<Inbox>(r));
 
@@ -149,17 +155,29 @@ it("recovers a cardless question, follows planner switches and replays both rece
   ).toHaveLength(1);
 });
 
-it("requires one Home choice for consequential work and queues the human answer only for the original chat", async () => {
+it("files only the public choice and queues the human answer only for the original chat", async () => {
   const server = await start();
   const origin = await workspace(server, "saves");
   const { requestId } = await json<ProjectQuestionReceipt>(
-    await post(server, origin, { ...ask, disposition: "consequential" }, "ask"),
+    await post(
+      server,
+      origin,
+      {
+        question: "Compare internal notes A and B. Resolve conflicting deletion rules for task 42.",
+        scope: "Internal save controls handoff",
+        disposition: "consequential",
+      },
+      "ask",
+    ),
     201,
   );
   const target = await planner(server, origin.projectId);
   await deliveredWith(server, target.agentId, requestId);
   const answer = (body: unknown, key: string) => post(server, target, body, key, "project-answers");
   await json(await answer({ requestId, ...choice }, "guess"), 409);
+  await json(await answer({ requestId, ...escalate, recommended: 2 }, "invalid"), 400);
+  const { kind, reason, options } = escalate;
+  expect((await answer({ requestId, kind, reason, options }, "legacy")).status).toBe(400);
   const file = (key: string) => answer({ requestId, ...escalate }, key);
   const receipt = await json<{ homeQuestionId: string }>(await file("file"));
   expect(await json(await file("file"))).toEqual(receipt);
@@ -173,26 +191,32 @@ it("requires one Home choice for consequential work and queues the human answer 
   const other = await newWorkerChat(server, origin.workspaceId);
   await stopped(server, target.agentId);
   await newWorkerChat(server, target.workspaceId);
-  const open = (await inbox(server)).items.filter((i) => i.kind === "question");
+  const open = (await inbox(server)).items.filter(
+    (i) => i.kind === "question" || i.kind === "approval",
+  );
+  const source = `[Project Agent](#/workspaces/${target.workspaceId}/chats/${target.agentId})`;
   expect(open).toMatchObject([
     {
       agentId: origin.agentId,
       question: {
         id: receipt.homeQuestionId,
-        question: expect.stringContaining(ask.question),
-        choices: escalate.options,
+        question: `${escalate.question}\n\n${reason}\n\n${source} · Your answer doesn’t approve work or publication.`,
+        choices: options,
+        steps: [{ type: "select", recommended: 0, allowOther: true }],
       },
     },
   ]);
   const respond = () =>
     server.request("POST", `/api/attention/questions/${receipt.homeQuestionId}/answer`, {
-      answers: [{ type: "select", label: "All" }],
+      answers: [{ type: "select", other: "Only for bulk deletion" }],
     });
   await json(await respond());
   await json(await respond(), 409);
   expect(await chat(server, other)).toEqual([]);
   await json(await server.request("POST", `/api/agents/${origin.agentId}/activate`));
-  expect(await deliveredWith(server, origin.agentId, requestId)).toContain("Answer: All");
+  expect(await deliveredWith(server, origin.agentId, receipt.homeQuestionId)).toContain(
+    "Answer: Other: Only for bulk deletion",
+  );
 });
 
 it("rejects wrong roles, destinations and foreign replies and surfaces a closed asking chat", async () => {

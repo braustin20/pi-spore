@@ -117,6 +117,8 @@ export const AnswerProjectQuestionRequest = Type.Union([
     {
       requestId,
       kind: Type.Literal("escalate"),
+      question: requiredText(1_500),
+      recommended: Type.Integer({ minimum: 0 }),
       reason: requiredText(800),
       options: Type.Array(requiredText(200), { minItems: 2, maxItems: 8, uniqueItems: true }),
     },
