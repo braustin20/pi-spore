@@ -28,7 +28,7 @@ import {
   StartCardResponse,
 } from "@pi-spore/shared";
 import Type from "typebox";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   type ResultBinding,
   type SupervisionEvidence,
@@ -211,6 +211,34 @@ it("never revives an earlier decision or request on resubmission, retry or retur
   });
   expect(await submit("three")).toEqual(third);
   expect(await verify()).toMatchObject({ ok: false, reason: "Result returned" });
+});
+
+it("holds accepted evidence when the project is removed during the artifact read", async () => {
+  const { approvalId } = await submit("one");
+  expect((await accept(approvalId)).status).toBe(200);
+  const archive = await server.request(
+    "POST",
+    `/api/workspaces/${binding.workspaceId}/archive`,
+    {},
+  );
+  expect(archive.status).toBe(200);
+  expect(await verify()).toMatchObject({ ok: true });
+
+  const reading = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  const readText = artifacts.readWorkspaceText;
+  vi.spyOn(artifacts, "readWorkspaceText").mockImplementationOnce(async (...args) => {
+    const file = await readText(...args);
+    reading.resolve();
+    await resume.promise;
+    return file;
+  });
+  const pending = verify();
+  await reading.promise;
+  const removed = await server.request("DELETE", `/api/projects/${binding.projectId}`);
+  resume.resolve();
+  expect(removed.status).toBe(200);
+  expect(await pending).toMatchObject({ ok: false });
 });
 
 it("refuses changed bytes before acceptance and a missing file after acceptance", async () => {

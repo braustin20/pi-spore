@@ -66,23 +66,38 @@ export const supervisionEvidenceModule: ServerModule = {
         cardId,
       );
 
+    // Projects.get can return a row removed during trait detection or the subsequent file read.
+    let removals = 0;
+    projects.addRemovalGuard(() => {
+      removals++;
+    });
+
     async function resolve(binding: ResultBinding, path: string) {
       const { projectId, versionId, cardId, workspaceId } = binding;
-      const project = await projects.get(projectId);
-      const file = await artifacts.readWorkspaceText(workspaceId, path);
-      const { draft, current } = supervision.review(project, { versionId });
-      const member = draft.members.find((m) => m.cardId === cardId);
-      if (member?.result.kind !== "non-code")
-        throw new ApiError(422, "not_non_code", "This version has no non-code result for the card");
-      const live = current.find((m) => m.cardId === cardId);
-      if (
-        live?.facts?.workspaceId !== workspaceId ||
-        live.changes.includes("scope") ||
-        live.changes.includes("target") ||
-        workspaces.get(workspaceId).projectId !== projectId
-      )
-        throw stale();
-      return file;
+      for (;;) {
+        const before = removals;
+        const project = await projects.get(projectId);
+        const file = await artifacts.readWorkspaceText(workspaceId, path);
+        if (before !== removals) continue;
+
+        const { draft, current } = supervision.review(project, { versionId });
+        const member = draft.members.find((m) => m.cardId === cardId);
+        if (member?.result.kind !== "non-code")
+          throw new ApiError(
+            422,
+            "not_non_code",
+            "This version has no non-code result for the card",
+          );
+        const live = current.find((m) => m.cardId === cardId);
+        if (
+          live?.facts?.workspaceId !== workspaceId ||
+          live.changes.includes("scope") ||
+          live.changes.includes("target") ||
+          workspaces.get(workspaceId).projectId !== projectId
+        )
+          throw stale();
+        return file;
+      }
     }
 
     function currentResult(id: string) {
