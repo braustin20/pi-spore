@@ -192,7 +192,13 @@ it("refuses conflicts and never forwards or exposes a provider key on discovery 
   for (const name of ["taken", "hidden"]) {
     expect((await server.request("POST", path, { ...config, name })).status).toBe(409);
   }
-  expect((await server.request("POST", path, { ...config, secretRef: key })).status).toBe(400);
+  for (const invalid of [
+    { secretRef: key },
+    { secretRef: "file:~/.pi-spore/providers/../lab.key" },
+    { endpoint: "https://lab.example/sk-synthetic-example-value" },
+  ]) {
+    expect((await server.request("POST", path, { ...config, ...invalid })).status).toBe(400);
+  }
   fetchModels.mockResolvedValueOnce(
     new Response(key, { status: 302, headers: { location: "https://elsewhere.example" } }),
   );

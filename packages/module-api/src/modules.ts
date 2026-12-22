@@ -198,7 +198,14 @@ export interface ServerHost extends ModuleInterfaces {
   pruneResponses(before: number): number;
 }
 
+export interface StartupReads {
+  store: Pick<Store, "get" | "all">;
+  hasTable(name: string): boolean;
+}
+
 export interface ServerModule extends ModuleManifest {
+  /** For retired handlers only. Return the unresolved category before setup, even when disabled. */
+  retirementBlocker?(reads: StartupReads): string | undefined;
   setup(host: ServerHost): void | Promise<void>;
 }
 

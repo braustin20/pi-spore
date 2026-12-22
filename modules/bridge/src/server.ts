@@ -15,7 +15,6 @@ import {
   AnswerProjectQuestionRequest,
   AnswerStageRequest,
   AskCoordinatorRequest,
-  AskHermesRequest,
   AskProjectAgentRequest,
   AskStageRequest,
   BridgeAddCardRequest,
@@ -37,11 +36,9 @@ import {
   MergeLaneRequest,
   OpenRunPrRequest,
   OpenWorkspacePrRequest,
-  ProposeProviderRequest,
   ProposeSupervisionRequest,
   PushLineRequest,
   parseJsonBody,
-  ReplyHermesRequest,
   ReviewSupervisionRequest,
   ReviseLaneRequest,
   StageReport,
@@ -50,13 +47,7 @@ import {
   slugify,
 } from "@pi-spore/shared";
 
-import {
-  type Bridge,
-  BridgeKey,
-  type CachedPrReader,
-  type HermesAsker,
-  type ProviderProposer,
-} from "./contract.js";
+import { type Bridge, BridgeKey, type CachedPrReader } from "./contract.js";
 import { registerMemory } from "./memory.js";
 import { digest } from "./memory-consent.js";
 import { projectStatus } from "./project-status.js";
@@ -125,8 +116,6 @@ export const bridgeModule: ServerModule = {
     workspaces.setProjectStatusReader(readProjectStatus);
     registerMemory(host, readProjectStatus);
     let requestWorkspacePr: Parameters<Bridge["setPrRequester"]>[0] | undefined;
-    let hermesAsker: HermesAsker | undefined;
-    let providerProposer: ProviderProposer | undefined;
     host.provide(BridgeKey, {
       setCachedPrReader(read) {
         if (cachedPr) throw new Error("The bridge module already has a cached PR reader");
@@ -135,14 +124,6 @@ export const bridgeModule: ServerModule = {
       setPrRequester: (request) => {
         if (requestWorkspacePr) throw new Error("The bridge module already has a PR requester");
         requestWorkspacePr = request;
-      },
-      setHermesAsker: (asker) => {
-        if (hermesAsker) throw new Error("The bridge module already has a Hermes asker");
-        hermesAsker = asker;
-      },
-      setProviderProposer: (proposer) => {
-        if (providerProposer) throw new Error("The bridge module already has a provider proposer");
-        providerProposer = proposer;
       },
     });
 
@@ -391,80 +372,6 @@ export const bridgeModule: ServerModule = {
           );
       }
       return c.json({ question: questions.file(caller, request) }, 201);
-    });
-
-    /**
-     * Workspace chats and the planner chat may hand work to Hermes. A read-only side chat and a
-     * lane chat may not, so Hermes is no side channel between lanes. The hermes module refuses the rest.
-     */
-    const refuseHermes = (caller: BridgeCaller): HermesAsker => {
-      if (caller.readOnly && !workspaces.get(caller.workspaceId).planner)
-        refuseReadOnly(caller, "ask Hermes");
-      if (runs.laneOf(caller.workspaceId))
-        throw new ApiError(
-          403,
-          "hermes_refused",
-          "A lane chat cannot ask Hermes; ask your coordinator with ask_coordinator",
-        );
-      if (!hermesAsker)
-        throw new ApiError(
-          422,
-          "not_supported",
-          "No module hands work to Hermes: enable the hermes module",
-        );
-      return hermesAsker;
-    };
-
-    host.routes.post("/hermes/asks", async (c) => {
-      const caller = bridgeCaller(c);
-      const asker = refuseHermes(caller);
-      const request = parseJsonBody(AskHermesRequest, await c.req.text(), "Hermes ask");
-      const receipt = c.req.header("idempotency-key");
-      if (!receipt)
-        throw new ApiError(
-          400,
-          "receipt_missing",
-          "An ask needs the tool call id as Idempotency-Key",
-        );
-      return c.json({ handoff: await asker.ask(caller, request, receipt) }, 201);
-    });
-
-    host.routes.post("/hermes/asks/:id/cancel", async (c) => {
-      const caller = bridgeCaller(c);
-      return c.json({ handoff: await refuseHermes(caller).cancel(caller, c.req.param("id")) });
-    });
-
-    host.routes.post("/hermes/replies", async (c) => {
-      const caller = bridgeCaller(c);
-      const asker = refuseHermes(caller);
-      const request = parseJsonBody(ReplyHermesRequest, await c.req.text(), "Hermes reply");
-      return c.json({ request: await asker.reply(caller, request) });
-    });
-
-    // Like Hermes, workspace chats and the planner chat may propose a provider; a read-only side chat and a
-    // lane chat may not. The approve on Home is the user's alone.
-    host.routes.post("/providers/proposals", async (c) => {
-      const caller = bridgeCaller(c);
-      if (caller.readOnly && !workspaces.get(caller.workspaceId).planner)
-        refuseReadOnly(caller, "propose a provider");
-      if (runs.laneOf(caller.workspaceId))
-        throw new ApiError(
-          403,
-          "provider_refused",
-          "A lane chat cannot propose a provider; ask your coordinator with ask_coordinator",
-        );
-      if (!providerProposer)
-        throw new ApiError(
-          422,
-          "not_supported",
-          "No module applies providers: enable the providers module",
-        );
-      const request = parseJsonBody(
-        ProposeProviderRequest,
-        await c.req.text(),
-        "provider proposal",
-      );
-      return c.json(await providerProposer.propose(caller, request), 201);
     });
 
     host.routes.post("/lanes", async (c) => {

@@ -430,9 +430,7 @@ function SettingsPage() {
         </Panel>
         {[...sections]
           .sort((a, b) => a.order - b.order)
-          .map(({ id, component: Section }) => (
-            <Section key={id} />
-          ))}
+          .map(({ id, component: Section }) => Section && <Section key={id} />)}
       </SettingsModelsContext>
       <WorkspaceSettingsPanel />
     </Page>

@@ -35,6 +35,7 @@ export type {
   SocketOpener,
   SocketRoutes,
   SqlValue,
+  StartupReads,
   StepOutcome,
   Store,
   WebHost,

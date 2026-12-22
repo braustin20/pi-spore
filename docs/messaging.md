@@ -28,7 +28,7 @@ reaching the desktop UI and user token.
    grants of that identity. No pairing or automatic transfer.
 3. For Tailscale, first restrict the dedicated TCP port in the desktop firewall to the approved source
    Tailscale IPv4 address on the Tailscale interface. Deny other sources. Verify the restriction and revisit
-   it if the address or port changes. This is a separate rule from the Hermes MCP rule. The tailnet address
+   it if the address or port changes. The tailnet address
    range alone does not identify an approved source. Never use Serve, Funnel, a proxy or port forwarding.
    pi-spore makes no firewall or tailnet changes.
 
@@ -41,11 +41,11 @@ Use nested keys in the global `~/.pi-spore/settings.json` only, never project se
 | `messaging.loopback.enabled` | `messaging.loopback.port` (7431) | `127.0.0.1` only |
 | `messaging.tailscale.enabled` | `messaging.tailscale.port` (7432) | Local IPv4 in `100.64.0.0/10` on `tailscale<n>` or `utun<n>`; peer in that range |
 
-Choose distinct, unused ports separate from the desktop and Hermes MCP ports. Restart pi-spore to open,
+Choose distinct, unused ports separate from the desktop and any old firewall rules. Restart pi-spore to open,
 move or close sockets. Equal ports with both switches on prevent both starts. A desktop port collision,
 missing Tailscale address or bind failure leaves the affected listener down with a server log diagnostic.
 There is no fallback address, polling or automatic retry. Correct the cause and restart. Neither listener
-requires Hermes or the other listener. An open listener checks its switch before each operation; turning it
+requires the other listener. An open listener checks its switch before each operation; turning it
 off blocks calls even before restart. Turning it back on while still bound can restore access.
 
 ## Scoped CLI
@@ -107,7 +107,7 @@ project is allowed. **Enrolled** means no current project access. **Edit access*
 selection, including an empty one. **Manage servers** changes the global trusted list, not per-assistant
 permissions. **Revoke** asks you to confirm the name and id before permanently invalidating the credential.
 If a save is uncertain, check the updated list before making another change. **Retry** on a load error reads
-again; it does not repeat enrollment. The separate Hermes handoffs and chat history link appears when enabled.
+again; it does not repeat enrollment.
 
 In **Agents → External**, choose the assistant and project. Only messages from the current grant appear.
 Reading them starts no model turn or chat. Use **Reply** on a notice or question to send just your text to
@@ -138,6 +138,60 @@ leaves the failed receipt in place without another call. Replying through the de
 Only a new decision or failure can trigger a notification. Notifications use generic text and follow
 Home's usual desktop and phone preferences. Notices, refusals, successful results, unknown server aliases
 and status checks stay quiet.
+
+## Local Hermes history
+
+The dedicated connector and MCP listener are retired. No setup or cleanup is required for a settled install.
+Old global settings have no effect. Retirement does not change credentials, remote profiles, firewall rules
+or stored records. Do not use the old setup instructions to enable messaging.
+
+If startup reports unresolved Hermes work, stop. Use the previous version to review and settle that work
+before retrying the upgrade. Do not delete rows or resubmit uncertain tasks to get past the check.
+
+With local records, open **Settings → External agents → Hermes history** as the user. The archive shows
+saved prompts and local handoff results. For full replies, open the original profile in Hermes and find the
+session by title, date or the id under **How to recover them**. If needed, ask the profile operator for the
+transcript. pi-spore cannot retrieve it. Messaging grants do not include the archive.
+
+## Provider recovery
+
+The Providers panel, manifest handoff, probes, apply and route approvals, and rollback are retired.
+A settled install needs no action. Existing Pi providers and routes still work independently of
+**Settings → Model servers**. Use that page only for a new, unused provider name when you trust the
+server for every current and future model id. Discovery lists ids, not proof that a model works.
+It does not import a manifest, extend a Pi registration or select a model.
+
+If startup reports unresolved Providers work, stop. Use the last version with those handlers and the
+same private home to review the named work. Check the files before deciding anything: a write may have
+finished even if its check did not. Settle outstanding approvals and deliveries there before retrying.
+Do not replay a proposal, delete rows, disable modules or start two versions against the same home.
+If the outcome is unclear, leave it blocked and seek operator help.
+
+A **partial rollback** warning means one file matches its original state while another still matches the
+apply. Rollback restored routing first and could stop before restoring Pi. A manual edit can look the same.
+Review both files and the recorded backups privately. Only finish an intended rollback with the previous
+version after confirming what remains. Missing backups or later edits can obscure a partial restore;
+successful startup does not verify every historical change.
+
+For a private review, keep the server stopped. Work locally as the owner, read-only. Paths below are
+relative to `PI_SPORE_HOME` (default `~/.pi-spore`). Do not print, upload or paste files, diffs or database
+contents into chats, logs, artifacts or Git. Backups can contain literal credentials for other providers.
+
+- In `data/pi-spore.sqlite`, use the apply id, state and timestamps in `providers_applies` to locate
+  the recorded files and correlate the probe and approval ids with `providers_probes` and
+  `attention_approvals`. Keep all records. The probe's manifest path is relative to
+  `artifacts/projects/<project>/`, usually `providers/<id>.json`. Treat that artifact as mutable history,
+  not authority for a write or a request.
+- In `providers/applies/<apply>/` (directory 0700, files 0600), `before.json` and `after.json` refer to
+  Pi's `models.json`; `settings-before.json` and `settings-after.json` refer to routing in the home
+  `settings.json`. A `.absent` marker instead of a before file means there was no original. Compare
+  locally by byte equality only. Later edits, missing files or an incomplete restore require individual
+  review. Never overwrite or delete active files from these snapshots. There is no automatic rollback.
+- Keep Pi's agent directory (`PI_CODING_AGENT_DIR`, default `~/.pi/agent`), registrations, settings and
+  credentials in place. Check reference paths and owner access without running key commands or reading
+  key values. Installed Pi entries may use absolute `!cat` paths under the original pi-spore home.
+  Trusted servers resolve `file:~/.pi-spore/providers/<name>.key` under the configured home. Do not
+  move, remove or copy a key, even if its name differs from the server's. Keep the `providers/` directory.
 
 ## HTTP contract
 

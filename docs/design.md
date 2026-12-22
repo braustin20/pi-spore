@@ -110,14 +110,18 @@ What exists now:
 - **Rail:** Home, Board, Runs, Workspaces, Agents, Usage and Settings. The phone header has the same links.
   A module adds an entry with `rail: { order, icon }` on its page.
 - **Settings:** full-width Projects and External agents links with icons and trailing chevrons sit above Global
-  settings. Settings stays lit on their pages. The Model servers panel comes before Role models.
+  settings. Settings stays lit on their pages. Model servers comes directly before Role models.
+  There are no Providers or Hermes panels or reserved spaces for them.
   Add server opens an inline form. Choosing Common rates reveals four prices. Each row shows the name, API base URL, model
   count, freshness and actions. On phones the fields and rows stack, with Refresh or Retry beside Remove.
   A failed refresh marks the last count and time as last known, not as a successful empty list.
 - **External agents:** each row shows the assistant's name, id, access and projects. Actions move below on
   phones. Add assistant and Edit access share a project checklist, disclosures and trusted server aliases.
   Manage servers opens the same global controls inline. Private file instructions expand after enrollment.
-  When enabled, Hermes has one link below for both handoffs and chat history.
+  Only when local records exist, a **Hermes history** link marked **Read only** appears below the assistants.
+  Desktop shows Handoffs and Sessions on the left and the selected record on the right. Phones start on the
+  list; a row opens its detail with a back link. Requests, results and saved prompts are plain text. A disclosure
+  explains where to find full replies. A missing record shows recovery guidance, never another record.
 - **Home:** the Project Agents panel links to the directory with **All agents →**. Each project name opens its
   agent. The status sits beside the name on desktop and below it on phones. The running workspace count opens
   an indented list with workspace and chat links, extra chat count, activity, status and time. On phones the

@@ -1,5 +1,8 @@
 # Runbook: check a provider on the server and write its manifest
 
+> Historical instructions only. Do not run these steps or copy keys. The workflow is
+> [retired](../decisions/0235-retire-providers.md). See [private recovery](../messaging.md#provider-recovery).
+
 Card Hermes 3.3. [ADR 0204](../decisions/0204-provider-manifest.md) (the manifest) and
 [ADR 0205](../decisions/0205-provider-apply-and-rollback.md) (the desktop probe and apply).
 

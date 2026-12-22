@@ -31,13 +31,11 @@ const decisionTools = new Set([
   "ask_user",
   "ask_orchestrator",
   "ask_coordinator",
-  "ask_hermes",
   "answer_stage",
   "answer_lane",
   "kanban_start_card",
   "open_pr",
   "open_run_pr",
-  "propose_provider",
 ]);
 
 function isDecision(name: string, args: Block | undefined, details: Block | undefined) {

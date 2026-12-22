@@ -1,5 +1,7 @@
 # Spike Hermes 0.1: Hermes API server on Unraid, reachable from the desktop over Tailscale only
 
+> Historical evidence, not current setup instructions. See [ADR 0234](../decisions/0234-retire-hermes.md).
+
 > Amended 2026-11-26: see [hermes-pi-spore-profile.md](hermes-pi-spore-profile.md).
 
 - Date: 2026-11-25

@@ -1,6 +1,6 @@
 # 0203. The desktop firewall, not a Tailscale grant, limits the Hermes MCP port to `hermes-docker`
 
-- Status: Accepted
+- Status: Superseded by [0234](0234-retire-hermes.md). Existing firewall rules are not changed.
 - Date: 2026-11-26
 - Requirements: R1.2, R19.4
 - Changes: [ADR 0202](0202-hermes-remote-teammate.md) §10 in part ("The network rule for the listener (a Tailscale

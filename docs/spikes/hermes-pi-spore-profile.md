@@ -1,5 +1,7 @@
 # Amendment 2026-11-26: the dedicated Hermes profile `pi-spore`
 
+> Historical evidence, not current setup instructions. See [ADR 0234](../decisions/0234-retire-hermes.md).
+
 - Date: 2026-11-26
 - Amends: [hermes-setup.md](hermes-setup.md) (card Hermes 0.1) and [hermes-protocol.md](hermes-protocol.md)
   (card Hermes 0.2). Those two docs stay as the record of what was planned and probed then. This doc adds newer

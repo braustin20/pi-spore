@@ -13,9 +13,8 @@ not built in v1.
 - R1.1 A local server, a browser UI, and a thin CLI (`pi-spore`). One user. No accounts, no hosting.
 - R1.2 The server binds to `127.0.0.1` only and requires a token that the CLI and the UI read from
   `~/.pi-spore/`. A phone may reach it through `tailscale serve` on this machine, only on hosts and for Tailscale
-  logins the user lists (ADR 0143). Never through Funnel. The separate Hermes MCP listener (R19.4) is off by
-  default, with its own port and token, bound to this machine's Tailscale address only (ADR 0202). The
-  messaging listeners are also separate and off by default (R19.11).
+  logins the user lists (ADR 0143). Never through Funnel. The messaging listeners are separate and off by
+  default (R19.11).
 - R1.3 pi-spore replaces Orca for agent and Unity work: worktrees, setup, terminals, Unity launch, agent status.
 - R1.4 Every workbench agent is a Pi agent that loads the same auth, models, settings, skills, extensions, prompt
   templates, AGENTS.md files, and MCP config as the `pi` CLI. Extensions that work in `pi` today (Strata
@@ -289,6 +288,10 @@ not built in v1.
 - R17.4 The user can trust one OpenAI-compatible model server globally for all current and future model ids.
   One confirmed streaming text and tools profile sets safe limits and prices. Discovery alone never changes a
   model choice. A failed refresh leaves the last list visible but unavailable for new selections (ADR 0222).
+- R17.5 Retire the dedicated Providers workflow, including manifest handoff, probes, approvals, config writes
+  and rollback (ADR 0235). Keep installed Pi providers, key references, roles and routing intact. Preserve
+  private history, manifests and backups for manual recovery. Unresolved work blocks startup before module
+  setup and job recovery, even when disabled. Never replay, decide or discard it on upgrade.
 
 ## R18. Subscription usage
 
@@ -303,27 +306,22 @@ not built in v1.
 
 ## R19. Remote peers
 
-- R19.1 A remote peer is an agent outside pi-spore that works with it over the tailnet. Today there is one: the
-  Hermes profile `pi-spore` on the user's home server (ADR 0202). It is a teammate, not a workbench agent. It never
-  runs in a worktree, never takes a pipeline, run, lane, or stage role, and never uses a live agent slot (R3.6).
-- R19.2 Hermes is off by default. With `hermes.enabled` off, pi-spore opens no connection, listener or tool.
-  When enabled, Settings → External agents links to handoffs and chat history. No Hermes rail entry.
-  Home decisions, workspace panels and direct links still reach the Hermes page.
-- R19.3 Order of work: explicit task handoffs both ways first, then a Hermes chat page on the same connector, then a
-  provider setup handoff as a separate later capability.
-- R19.4 A Pi workspace or planner chat hands a question or task to the peer, and the result comes back to that chat
-  as a durable delivery (R1.6). The peer asks a Pi workspace through a desktop MCP listener; a request reaches a Pi
-  chat only after the user's yes on Home.
-- R19.5 A peer message is task input, never the user's authorization. Every approval and clarify question the peer
-  raises goes to the user. pi-spore never answers one by itself.
-- R19.6 Outcomes are not exactly-once. pi-spore admits each run once, shows what is known after a cut-off, and never
-  resends or resolves a run on its own.
+- R19.1 An external assistant is not a workbench agent. It takes no pipeline, run, lane or stage role and
+  uses no live agent slot (R3.6).
+- R19.2 The dedicated Hermes connector is retired (ADR 0234). No listener, profile access, task handoffs,
+  tools, settings controls, notifications or old routes remain.
+- R19.3 Only the authenticated user can read local Hermes history. Settings → External agents links to it
+  only when records exist. Show saved prompts, session details, handoff requests, status and stored results
+  as plain text, with instructions to recover full replies from the original profile.
+- R19.4 No agent or peer token can read the archive. It has no actions or remote access.
+- R19.5 A peer message is input, never the user's authorization.
+- R19.6 Unresolved Hermes work stops startup before module setup and job recovery, even when disabled.
+  Never replay, resolve or discard it automatically.
 - R19.7 The peer owns its model routing. pi-spore sends no provider or model override and never edits the peer's
   config.
-- R19.8 The peer's key and the listener's token live in files under `~/.pi-spore/hermes/` (folder `0700`, files
-  `0600`). Neither goes into settings, argv, logs, prompts, the browser, or a repo. The user token never leaves this
-  machine.
-- R19.9 Separate from Hermes task handoffs, the user enrolls an assistant and grants access once per project
+- R19.8 Retirement leaves stored data, old settings, credentials, remote profiles and network rules alone.
+  Old settings are inactive. Never expose credentials in logs, prompts, the browser or a repo.
+- R19.9 The user enrolls an assistant and grants access once per project
   in Settings → External agents (ADR 0226). Explain possible charges, project disclosure and global refresh access
   before granting. Setup issues a private credential per identity, not per display name. Show the file location,
   never its contents. Access edits replace the full project selection. Confirm permanent revocation by name.

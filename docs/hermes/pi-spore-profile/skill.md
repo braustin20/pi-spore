@@ -1,5 +1,7 @@
 # The `pi-spore` profile skill: how to work with pi-spore
 
+> Historical only. Do not apply these steps. The connector is [retired](../../decisions/0234-retire-hermes.md).
+
 Part of [runbook.md](runbook.md), step S5. Card Hermes 1.4, [ADR 0202](../../decisions/0202-hermes-remote-teammate.md).
 
 This is the text of one Hermes skill for the profile `pi-spore`. It gives that profile the rules the ADR sets: a

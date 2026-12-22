@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { type AgentAttention, AgentsKey } from "@pi-spore/mod-agents/server";
 import { ProjectsKey } from "@pi-spore/mod-projects/server";
 import { WorkspacesKey } from "@pi-spore/mod-workspaces/server";
-import { ApiError, type ServerModule } from "@pi-spore/module-api";
+import { ApiError, type ServerModule, type StartupReads } from "@pi-spore/module-api";
 import {
   type Agent,
   AnswerQuestionRequest,
@@ -145,6 +145,42 @@ function toApproval(row: ApprovalRow): Approval {
     createdAt: row.created_at,
     ...(row.decided_at === null ? {} : { decidedAt: row.decided_at }),
   };
+}
+
+export function providerApprovalBlocker(
+  { store, hasTable }: StartupReads,
+  pendingHeaders: readonly string[],
+): string | undefined {
+  const installed = hasTable("attention_approvals");
+  if (
+    installed &&
+    store.get(`SELECT 1 FROM attention_approvals WHERE kind IN ('provider-apply', 'provider-route')
+      AND state NOT IN ('approved', 'declined')`)
+  )
+    return "approval";
+  for (const header of pendingHeaders) {
+    const decision = /^The user (?:approved|declined) your request \(approval ([^)]+)\)\./.exec(
+      header,
+    );
+    if (!decision) continue;
+    // A delivery can move to another chat. Use the approval id, not the recipient.
+    const approval =
+      installed &&
+      store.get<{ kind: string }>(
+        "SELECT kind FROM attention_approvals WHERE id = ?",
+        decision[1] as string,
+      );
+    if (!approval) {
+      // Retention can remove the original approval while a moved delivery still has its title.
+      const title = /^\n\nRequest: (.+)/.exec(header.slice(decision[0].length))?.[1];
+      if (!title) return "unidentified approval delivery";
+      if (/^(Add provider |Add model |Route spore\/auto to )/.test(title))
+        return "approval delivery";
+    } else if (approval.kind === "provider-apply" || approval.kind === "provider-route") {
+      return "approval delivery";
+    }
+  }
+  return undefined;
 }
 
 /** The message that tells the asking agent what the user decided. It names the request, so the agent can go on. */

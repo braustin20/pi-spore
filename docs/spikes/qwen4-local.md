@@ -1,5 +1,8 @@
 # Spike: Qwen4-35B-A3B on the local RTX 4090 (card Qwen 4 bench 1)
 
+> Historical evidence, not setup instructions. The [Providers workflow](../decisions/0235-retire-providers.md)
+> is retired. See [private recovery](../messaging.md#provider-recovery).
+
 Date: 2026-12-04. Card: "Qwen 4 bench 1" (plan `qwen4-bench`).
 
 Question: does Qwen4-35B-A3B run on this desktop through an up-to-date Strata, and does it work with Pi?

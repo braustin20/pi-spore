@@ -140,34 +140,7 @@ export {
   toolActivity,
 } from "./chat.js";
 export { HealthResponse } from "./health.js";
-export {
-  AnswerHermesControlRequest,
-  AskHermesRequest,
-  CreateHermesChatSessionRequest,
-  DeclineHermesRequest,
-  HermesAskKind,
-  HermesChatEvent,
-  HermesChatMessage,
-  HermesChatMessages,
-  HermesChatRun,
-  HermesChatRunState,
-  HermesChatSession,
-  HermesChatSessionList,
-  HermesChatTool,
-  HermesControl,
-  HermesHandoff,
-  HermesHandoffState,
-  HermesReconcile,
-  HermesRequestId,
-  HermesResolution,
-  HermesRunFacts,
-  HermesStatus,
-  ReplyHermesRequest,
-  ResolveHermesChatRunRequest,
-  ResolveHermesHandoffRequest,
-  RetryHermesChatRunRequest,
-  SendHermesChatRequest,
-} from "./hermes.js";
+export { HermesHistory, HermesHistoryDetail } from "./hermes.js";
 export { type ImageType, imageHeaders, imageTypeOfPath, sniffImage } from "./images.js";
 export { Job, JobList, JobState } from "./jobs.js";
 export {
@@ -306,23 +279,6 @@ export {
   SettingSource,
   SettingsView,
 } from "./projects.js";
-export { ProviderManifest, parseProviderManifest } from "./provider-manifest.js";
-export {
-  PiProviderEntry,
-  ProposeProviderRequest,
-  ProviderApply,
-  ProviderApplyFile,
-  ProviderApplyList,
-  ProviderApplyState,
-  ProviderApplySubject,
-  ProviderCheck,
-  ProviderCheckName,
-  ProviderProbe,
-  ProviderProbeRequest,
-  ProviderProbeResponse,
-  ProviderRouteSubject,
-  ProviderRouteTarget,
-} from "./providers.js";
 export {
   MergeRequest,
   OpenWorkspacePrRequest,

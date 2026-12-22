@@ -1,5 +1,7 @@
 # The network rule: only `hermes-docker` may reach the MCP port
 
+> Historical only. Do not apply these steps. The connector is [retired](../../decisions/0234-retire-hermes.md).
+
 Part of [runbook.md](runbook.md), step S3. Card Hermes 1.4,
 [ADR 0202](../../decisions/0202-hermes-remote-teammate.md) §10. **This step has its own yes**: it changes the
 tailnet's policy, which affects every device. Nothing is applied here.

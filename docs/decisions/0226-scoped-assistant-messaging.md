@@ -1,6 +1,7 @@
 # 0226. One messaging grant per assistant and project
 
-- Status: Accepted; amended by [0229](0229-isolated-project-answers.md) (automatic project answers)
+- Status: Accepted; amended by [0229](0229-isolated-project-answers.md) (automatic project answers).
+  [0234](0234-retire-hermes.md) retires the separate connector without changing messaging grants or listeners.
 - Date: 2026-12-21
 - Requirements: R1.2, R1.6, R3.10, R16.1, R16.2, R19.9–11
 - Supersedes [0202](0202-hermes-remote-teammate.md) in part, only for the new messaging channel.

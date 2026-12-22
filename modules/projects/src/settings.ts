@@ -9,6 +9,8 @@ export function declareSettings(settings: Settings) {
   // The router extension reads these sections of settings.json itself.
   settings.reserve("global", "router");
   settings.reserve("global", "tiers");
+  // Leave obsolete settings on disk even when the history module is disabled.
+  settings.reserve("global", "hermes");
   return {
     retentionDays: settings.declare({
       key: "retention.days",
