@@ -48,7 +48,7 @@ const matches = (row: Result, binding: ResultBinding) =>
   row.cardId === binding.cardId &&
   row.versionId === binding.versionId &&
   row.workspaceId === binding.workspaceId;
-const receipt = ({ approvalId, version }: Result): ResultReceipt => ({ approvalId, version });
+const receipt = ({ approvalId, version }: ResultReceipt) => ({ approvalId, version });
 const stale = () =>
   new ApiError(409, "result_changed", "This result changed. Review the new version.");
 
@@ -134,7 +134,24 @@ export const supervisionEvidenceModule: ServerModule = {
       });
       if (file.fingerprint !== row.fingerprint || latest(row)?.approvalId !== row.approvalId)
         throw stale();
-      return file.bytes;
+      return file;
+    }
+
+    async function checkAcceptance(binding: ResultBinding) {
+      const row = latest(binding);
+      if (!row || !matches(row, binding))
+        return { ok: false as const, reason: "No matching submission" };
+      if (row.decision !== "accepted")
+        return {
+          ok: false as const,
+          reason: row.decision ? "Result returned" : "Awaiting Home acceptance",
+        };
+      try {
+        const { isCurrent } = await read(row);
+        return { ok: true as const, ...receipt(row), isCurrent };
+      } catch {
+        return { ok: false as const, reason: "The accepted result changed or is unavailable" };
+      }
     }
 
     approvals.register({
@@ -190,25 +207,29 @@ export const supervisionEvidenceModule: ServerModule = {
             if (!proof.ok) return held(proof.reason);
           }
         }
-        const accepted = new Map<ResultBinding, string>();
+        const accepted = new Map<ResultBinding, { approvalId: string; isCurrent(): boolean }>();
         for (const binding of acceptances) {
-          const proof = await evidence.verifyAcceptance(binding);
+          const proof = await checkAcceptance(binding);
           if (!proof.ok) return held(`Card ${binding.cardId}: ${proof.reason}`);
-          accepted.set(binding, proof.approvalId);
+          accepted.set(binding, proof);
         }
         if (before !== removals) return checkPath(path, created);
         if (!merges.size && !acceptances.length) return { status: "empty" };
         function assertBindings() {
           if (before !== removals) throw new Error("Project registration changed");
           resolve();
-          for (const [binding, approvalId] of accepted) {
+          for (const [binding, proof] of accepted) {
             const row = latest(binding);
-            if (row?.approvalId !== approvalId || row.decision !== "accepted")
+            if (
+              row?.approvalId !== proof.approvalId ||
+              row.decision !== "accepted" ||
+              !proof.isCurrent()
+            )
               throw new Error(`Submission changed for card ${binding.cardId}`);
           }
         }
         async function assertCurrent() {
-          for (const [binding, approvalId] of accepted) {
+          for (const [binding, { approvalId }] of accepted) {
             const proof = await evidence.verifyAcceptance(binding);
             if (!proof.ok || proof.approvalId !== approvalId)
               throw new Error(`Submission changed for card ${binding.cardId}`);
@@ -280,25 +301,14 @@ export const supervisionEvidenceModule: ServerModule = {
         });
       },
       async verifyAcceptance(binding) {
-        const row = latest(binding);
-        if (!row || !matches(row, binding)) return { ok: false, reason: "No matching submission" };
-        if (row.decision !== "accepted")
-          return {
-            ok: false,
-            reason: row.decision ? "Result returned" : "Awaiting Home acceptance",
-          };
-        try {
-          await read(row);
-          return { ok: true, ...receipt(row) };
-        } catch {
-          return { ok: false, reason: "The accepted result changed or is unavailable" };
-        }
+        const proof = await checkAcceptance(binding);
+        return proof.ok ? { ok: true, ...receipt(proof) } : proof;
       },
     };
     host.provide(SupervisionEvidenceKey, evidence);
 
     host.routes.get("/results/:id", async (c) => {
-      const bytes = await read(currentResult(c.req.param("id")));
+      const { bytes } = await read(currentResult(c.req.param("id")));
       return c.body(new Uint8Array(bytes), 200, {
         "content-type": "text/plain; charset=utf-8",
         "cache-control": "no-store",

@@ -37,7 +37,7 @@ export interface SupervisionEvidence {
         status: "verified";
         /** Re-read accepted artifacts after other asynchronous work. */
         assertCurrent(): Promise<void>;
-        /** Recheck local links and decisions inside the delivery transaction. */
+        /** Recheck local links, decisions and file change stamps inside the delivery transaction. */
         assertBindings(): void;
       }
   >;

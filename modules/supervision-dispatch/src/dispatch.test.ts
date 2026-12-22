@@ -281,63 +281,91 @@ it.each(["failed", "unacknowledged"])(
   },
 );
 
-it("holds delivery when an accepted prerequisite is replaced during the final checkout check", async () => {
-  const [project] = await projects.list();
-  if (!project) throw new Error("Missing project");
-  const projectId = project.id;
-  const source = parse(
-    Type.Object({ card: Card }),
-    await post("/api/kanban/cards", { title: "Audit", projectId }),
-    "card",
-  ).card.id;
-  const { versionId } = drafts.propose(
-    project,
-    { key: "audit", hash: "audit" },
-    {
-      selection: { cardIds: [source, cardId] },
-      activeLimit: 1,
-      plans: [
-        { ...plan(source), result: { kind: "non-code", summary: "Audit" } },
-        {
-          ...plan(cardId),
-          after: [{ cardId: source, kind: "prerequisite", reason: "Needs audit" }],
-        },
-      ],
-    },
-  );
-  const sent = delivery();
-  const { workspace } = parse(
-    StartCardResponse,
-    await post(`/api/kanban/cards/${source}/start`, { isolation: "in-place" }),
-    "start",
-  );
-  await sent;
-  const binding = { projectId, cardId: source, versionId, workspaceId: workspace.id };
-  const write = (text: string) =>
-    artifacts.write({ scope: "workspace", id: workspace.id }, "audit.md", text);
-  await write("Original");
-  const { approvalId } = await evidence.submit(binding, "audit.md", "audit");
-  const decision = delivery();
-  await post(`/api/attention/approvals/${approvalId}/approve`, {});
-  await decision;
-  server.store.run(
-    `UPDATE supervision_dispatch_grants SET authorization = json_set(authorization,
+it.each(["the final checkout check", "the second prerequisite's final read"])(
+  "holds delivery when an accepted prerequisite is replaced during %s",
+  async (during) => {
+    const [project] = await projects.list();
+    if (!project) throw new Error("Missing project");
+    const projectId = project.id;
+    const sources: string[] = [];
+    for (const title of ["Contrast audit", "Focus audit"]) {
+      const { card } = parse(
+        Type.Object({ card: Card }),
+        await post("/api/kanban/cards", { title, projectId }),
+        "card",
+      );
+      sources.push(card.id);
+    }
+    const { versionId } = drafts.propose(
+      project,
+      { key: "audit", hash: "audit" },
+      {
+        selection: { cardIds: [...sources, cardId] },
+        activeLimit: 1,
+        plans: [
+          ...sources.map((id) => ({
+            ...plan(id),
+            result: { kind: "non-code" as const, summary: "Audit" },
+          })),
+          {
+            ...plan(cardId),
+            after: sources.map((id) => ({
+              cardId: id,
+              kind: "prerequisite",
+              reason: "Needs audit",
+            })),
+          },
+        ],
+      },
+    );
+    const bindings = [];
+    const write = (id: string, text: string) =>
+      artifacts.write({ scope: "workspace", id }, "audit.md", text);
+    for (const source of sources) {
+      const sent = delivery();
+      const { workspace } = parse(
+        StartCardResponse,
+        await post(`/api/kanban/cards/${source}/start`, { isolation: "new" }),
+        "start",
+      );
+      await sent;
+      const binding = { projectId, cardId: source, versionId, workspaceId: workspace.id };
+      bindings.push(binding);
+      await write(workspace.id, "Original");
+      const { approvalId } = await evidence.submit(binding, "audit.md", source);
+      const decision = delivery();
+      await post(`/api/attention/approvals/${approvalId}/approve`, {});
+      await decision;
+    }
+    const [first, second] = bindings;
+    if (!first || !second) throw new Error("Missing audit workspaces");
+    server.store.run(
+      `UPDATE supervision_dispatch_grants SET authorization = json_set(authorization,
     '$.versionId', ?, '$.bindings', json(?)) WHERE reference = 'fixture'`,
-    versionId,
-    JSON.stringify([binding]),
-  );
-  vi.spyOn(projects.vcsFor(project), "verifyCheckout").mockImplementationOnce(async () => {
-    await write("Replacement");
-    return { ok: true };
-  });
-  const enqueue = vi.spyOn(chats, "deliver");
-  expect(await dispatch()).toMatchObject({
-    status: "held",
-    reason: `Submission changed for card ${source}`,
-  });
-  expect(cards.get(cardId).workspaceId).toBeUndefined();
-  expect(enqueue).not.toHaveBeenCalled();
-});
+      versionId,
+      JSON.stringify(bindings),
+    );
+    vi.spyOn(projects.vcsFor(project), "verifyCheckout").mockImplementationOnce(async () => {
+      if (during === "the final checkout check") await write(first.workspaceId, "Replacement");
+      else {
+        const read = artifacts.readWorkspaceText;
+        vi.spyOn(artifacts, "readWorkspaceText").mockImplementation(async (id, path) => {
+          const file = await read(id, path);
+          if (id === second.workspaceId) await write(first.workspaceId, "Replacement");
+          return file;
+        });
+      }
+      return { ok: true };
+    });
+    const enqueue = vi.spyOn(chats, "deliver");
+    expect(await dispatch()).toMatchObject({
+      status: "held",
+      reason: `Submission changed for card ${first.cardId}`,
+    });
+    expect(cards.get(cardId).workspaceId).toBeUndefined();
+    expect(enqueue).not.toHaveBeenCalled();
+  },
+);
 
 it("refuses a competing board start and holds a material edit during setup", async () => {
   let status: number | undefined;

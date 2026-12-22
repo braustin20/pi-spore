@@ -13,7 +13,7 @@ export interface Artifacts {
   readWorkspaceText(
     workspaceId: string,
     path: string,
-  ): Promise<{ bytes: Buffer; fingerprint: string }>;
+  ): Promise<{ bytes: Buffer; fingerprint: string; isCurrent(): boolean }>;
   /** Creates or replaces the file. `agentId` names the agent writer; omit it for the user. */
   write(
     owner: ArtifactOwner,
