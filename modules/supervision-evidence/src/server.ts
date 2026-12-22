@@ -177,13 +177,14 @@ export const supervisionEvidenceModule: ServerModule = {
     async function checkPath(
       path: PrerequisitePath,
       created?: CreatedCheckout,
+      linkedRoot?: string,
     ): ReturnType<SupervisionEvidence["verifyCreated"]> {
       const held = (reason: string) => ({ status: "held" as const, reason });
       try {
         const before = removals;
         const project = await projects.get(path.projectId);
         const resolve = () =>
-          resolvePath({ cards, supervision, workspaces }, project, path, created);
+          resolvePath({ cards, supervision, workspaces }, project, path, created, linkedRoot);
         const { merges, acceptances } = resolve();
         if (merges.size) {
           const provider = projects.vcsFor(project);
@@ -213,7 +214,7 @@ export const supervisionEvidenceModule: ServerModule = {
           if (!proof.ok) return held(`Card ${binding.cardId}: ${proof.reason}`);
           accepted.set(binding, proof);
         }
-        if (before !== removals) return checkPath(path, created);
+        if (before !== removals) return checkPath(path, created, linkedRoot);
         if (!merges.size && !acceptances.length) return { status: "empty" };
         function assertBindings() {
           if (before !== removals) throw new Error("Project registration changed");
@@ -244,8 +245,8 @@ export const supervisionEvidenceModule: ServerModule = {
     }
 
     const evidence: SupervisionEvidence = {
-      async preflight(path) {
-        const result = await checkPath(path);
+      async preflight(path, linkedRoot) {
+        const result = await checkPath(path, undefined, linkedRoot);
         return result.status === "verified" ? { status: "ready" } : result;
       },
       verifyCreated: checkPath,
@@ -299,6 +300,10 @@ export const supervisionEvidenceModule: ServerModule = {
           );
           return { approvalId: approval.id, version };
         });
+      },
+      submission(binding) {
+        const row = latest(binding);
+        if (row && matches(row, binding)) return receipt(row);
       },
       async verifyAcceptance(binding) {
         const proof = await checkAcceptance(binding);

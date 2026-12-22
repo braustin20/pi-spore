@@ -619,11 +619,19 @@ export const createAttentionModule = ({
       if (changes > 0)
         host.log.info("Closed the questions of an inactive chat", { agent: agentId });
     };
+    const decisionListeners: (() => void)[] = [];
+    function decisionsChanged() {
+      for (const listener of decisionListeners) listener();
+      changed();
+    }
     host.jobs.onChange(changed);
     agents.onChange((agentId, change) => {
       // Home shows only the running count (`helpers`), not each helper step or tool.
       if (change === "children") return;
-      if (change === "chat" && !agents.get(agentId).active) closeQuestions(agentId);
+      if (change === "chat" && !agents.get(agentId).active) {
+        closeQuestions(agentId);
+        return decisionsChanged();
+      }
       changed();
     });
     // A run starting or ending can change Home's running workspace counts.
@@ -633,7 +641,7 @@ export const createAttentionModule = ({
       host.store.run(`DELETE FROM attention_questions WHERE ${column} = ?`, id);
       host.store.run(`DELETE FROM attention_approvals WHERE ${column} = ?`, id);
       host.store.run(`DELETE FROM attention_project_questions WHERE ${column} = ?`, id);
-      changed();
+      decisionsChanged();
     };
     agents.beforeDeleteChat((agentId) => deleteWhere("agent_id", agentId));
     workspaces.beforeDeleteWorkspace(async (workspace) =>
@@ -645,6 +653,7 @@ export const createAttentionModule = ({
     );
 
     const questions: Questions = {
+      onDecisionChange: (listener) => decisionListeners.push(listener),
       openDecisions(workspaceIds) {
         // Approval titles can embed the names of blockers from other projects.
         const rows = host.store.all<OpenDecision & { agentId: string }>(
@@ -728,12 +737,12 @@ export const createAttentionModule = ({
           row.artifacts,
           row.created_at,
         );
-        changed();
+        decisionsChanged();
         return toQuestion(row);
       },
     };
     host.provide(QuestionsKey, questions);
-    const projectQuestions = registerProjectQuestions(host, questions, changed);
+    const projectQuestions = registerProjectQuestions(host, questions, decisionsChanged);
     sources.set("project-questions", projectQuestions.failures);
 
     const kinds = new Map<string, ApprovalKind>();
@@ -789,7 +798,7 @@ export const createAttentionModule = ({
           row.subject,
           row.created_at,
         );
-        changed();
+        decisionsChanged();
         return toApproval(row);
       },
     };
@@ -838,6 +847,7 @@ export const createAttentionModule = ({
         });
         kinds.get(row.kind)?.decided?.(decided.subject, decided, approved);
         agents.deliver(row.agent_id, decisionMessage(decided, approved, outcome));
+        for (const listener of decisionListeners) listener();
         return decided;
       });
 
@@ -998,7 +1008,7 @@ export const createAttentionModule = ({
           agents.deliver(row.agent_id, answerMessage(answered, answer));
         return answered;
       });
-      changed();
+      decisionsChanged();
       return c.json({ question });
     });
   },

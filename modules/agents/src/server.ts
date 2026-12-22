@@ -29,6 +29,8 @@ import {
   type AgentChange,
   type Agents,
   AgentsKey,
+  type DeliveryAdmission,
+  DeliveryAdmissionKey,
   type DeliveryContextHook,
   type LaunchContext,
   type LaunchHook,
@@ -41,6 +43,7 @@ import {
   DELIVERIES_OPTIONS_MIGRATION,
   DELIVERY_JOB,
   Deliveries,
+  DeliveryHeld,
 } from "./deliveries.js";
 import { checkPromptImages, readLinkedImage, servableType } from "./images.js";
 import {
@@ -386,6 +389,8 @@ export function createAgentsModule(
       let prepareContext: DeliveryContextHook = async () => {
         throw new Error("No delivery context hook registered with setDeliveryContext");
       };
+      let admission: DeliveryAdmission | undefined;
+      const sending = new Set<string>();
       const queue = new Deliveries({
         store: host.store,
         jobs: host.jobs,
@@ -394,19 +399,60 @@ export function createAgentsModule(
         newId: host.newId,
         workspaceOf: (agentId) => workspaces.get(agents.view(agentId).workspaceId),
         canRun: (agentId) => agents.view(agentId).active,
-        send: async (agentId, message, options) => {
-          const context = options?.context;
-          const { commit } = await agents.prompt(
-            agentId,
-            message,
-            options?.whileBusy ?? "followUp",
-            options?.images,
-            context && ((workspace) => prepareContext(workspace, context)),
-          );
-          return commit;
+        send: async (deliveryId, agentId, message, options) => {
+          sending.add(agentId);
+          try {
+            const preparing = admission?.prepare(agents.view(agentId), deliveryId);
+            const check = preparing && (await preparing);
+            if (check === false) throw new DeliveryHeld();
+            const recheck =
+              check &&
+              (() => {
+                if (!check() || queue.pendingAgent(deliveryId) !== agentId)
+                  throw new DeliveryHeld();
+              });
+            recheck?.();
+            const context = options?.context;
+            const { commit } = await agents.prompt(
+              agentId,
+              message,
+              options?.whileBusy ?? "followUp",
+              options?.images,
+              context && ((workspace) => prepareContext(workspace, context)),
+              recheck,
+            );
+            return commit;
+          } finally {
+            sending.delete(agentId);
+          }
         },
         changed: (agentId) => agents.deliveryChanged(agentId),
-        queued: (agentId) => agents.seen(agentId),
+        queued: (agentId, deliveryId) => {
+          agents.seen(agentId);
+          admission?.queued(agents.view(agentId), deliveryId);
+        },
+      });
+      host.provide(DeliveryAdmissionKey, (gate) => {
+        if (admission) throw new Error("Delivery admission already registered");
+        admission = gate;
+        return {
+          onSettled: (listener) =>
+            host.jobs.onChange(({ kind, state }) => {
+              if (kind === DELIVERY_JOB && state !== "running") listener();
+            }),
+          state: (id) => ({
+            busy: sending.has(id) || agents.busy(id),
+            pending: queue.pendingRows(id).map((row) => row.id),
+          }),
+          pendingStages: (workspaceId) =>
+            host.store.all<{ agentId: string; deliveryId: string }>(
+              `SELECT a.id AS agentId, d.id AS deliveryId FROM agents_agents a
+               JOIN agents_deliveries d ON d.agent_id = a.id
+               WHERE a.workspace_id = ? AND a.kind = 'stage' AND d.state = 'pending'`,
+              workspaceId,
+            ),
+          wake: (id) => host.jobs.wake(DELIVERY_JOB, id),
+        };
       });
       workspaces.afterResume((workspace) => {
         const rows = host.store.all<Row>(
@@ -556,7 +602,7 @@ export function createAgentsModule(
             context && { context, whileBusy: "followUp", images: [] },
           );
         },
-        deliveryPending: (id) => queue.pending(id),
+        deliveryPending: (id) => !!queue.pendingAgent(id),
         cancelDelivery: (id) => queue.cancel(id),
         dropNotices: (agentId) => queue.drop(agentId, true),
         setDeliveryContext: (prepare) => {
@@ -969,7 +1015,8 @@ export function createAgentsModule(
                 ...prepared.flatMap((commit) => commit?.() ?? []),
                 ...promptHooks.flatMap((hook) => hook(agent) ?? []),
               ];
-          if (extras.length === 0 && !queue.hasPending(agent.id)) return false;
+          if (extras.length === 0 && !queue.hasPending(agent.id) && !admission?.durable(agent))
+            return false;
           queue.add(agent.id, [request.message.trim(), ...extras].filter(Boolean).join("\n\n"), {
             whileBusy: request.whileBusy ?? "steer",
             images,
@@ -1036,7 +1083,9 @@ export function createAgentsModule(
 
       host.routes.post("/:id/model", async (c) => {
         const request = parseJsonBody(SetModelRequest, await c.req.text(), "model request");
-        const model = await agents.setModel(c.req.param("id"), request.provider, request.modelId);
+        const id = c.req.param("id");
+        const model = await agents.setModel(id, request.provider, request.modelId);
+        for (const listener of listeners) listener(id, "model");
         return c.json({ model });
       });
 

@@ -62,6 +62,7 @@ export interface WorkspaceReservation {
 }
 
 export interface Workspaces {
+  onChange(listener: (workspace: Workspace) => void): void;
   /** Throws ApiError 404 if there is no such workspace. */
   get(id: string): Workspace;
   list(filter?: { projectId?: string; state?: WorkspaceState }): Workspace[];

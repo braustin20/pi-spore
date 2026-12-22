@@ -57,4 +57,9 @@ export const IsolatedStartKey = defineInterface<
   (cardId: string, start: IsolatedStart) => Promise<void>
 >("kanban", "start-isolated");
 
+export const BoardChangesKey = defineInterface<(listener: () => void) => void>(
+  "kanban",
+  "board-changes",
+);
+
 export const CardsKey = defineInterface<Cards>("kanban", "cards");

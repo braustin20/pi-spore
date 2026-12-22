@@ -19,6 +19,7 @@ export interface OpenDecision {
 
 /** Questions agents file for the user, for the bridge module. */
 export interface Questions {
+  onDecisionChange(listener: () => void): void;
   openDecisions(workspaceIds: ReadonlySet<string>): OpenDecision[];
   /**
    * Files an open question from the calling agent. It shows on Home until the user answers it.

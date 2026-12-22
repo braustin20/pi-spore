@@ -403,6 +403,20 @@ export class AgentManager {
     };
   }
 
+  busy(id: string): boolean {
+    const live = this.get(id);
+    return !!(
+      live.starting ||
+      live.unstarted.size ||
+      live.status === "busy" ||
+      live.chat.busy ||
+      live.dialogs.size ||
+      runningCount(live.children) ||
+      live.chat.queue.steering.length ||
+      live.chat.queue.followUp.length
+    );
+  }
+
   liveState(id: string): AgentLiveState {
     const live = this.get(id);
     const model = chatModel(live);
@@ -543,6 +557,7 @@ export class AgentManager {
     whileBusy: "steer" | "followUp" = "steer",
     images: readonly { type: "image"; data: string; mimeType: string }[] = [],
     prepare?: (workspace: Workspace) => Promise<DeliveryContext>,
+    recheck?: () => void,
   ) {
     const live = this.get(id);
     let process: PiProcess;
@@ -550,11 +565,15 @@ export class AgentManager {
     // A waiting agent must not evict this process while the delivery reads its sources.
     if (prepare) live.preparingContext = true;
     try {
-      process = await this.ensureRunning(live);
+      process = await this.ensureRunning(live, undefined, recheck);
+      recheck?.();
       this.clearIdle(live);
       if (prepare) {
         context = await prepare(this.options.workspace(live.record.workspaceId));
-        if (context.text === undefined) return { disposition: "skipped", commit: context.commit };
+        if (context.text === undefined) {
+          recheck?.();
+          return { disposition: "skipped", commit: context.commit };
+        }
         this.assertCanRun(live);
         if (this.options.workspace(live.record.workspaceId).state !== "active") {
           throw new Error("Workspace no longer active");
@@ -588,6 +607,7 @@ export class AgentManager {
     live.unstarted.add(token);
     let result: { disposition?: string } | undefined;
     try {
+      recheck?.();
       result = await process.request<{ disposition?: string }>("prompt", fields);
     } catch (error) {
       live.unstarted.delete(token);
@@ -1082,7 +1102,11 @@ export class AgentManager {
     live.loaded = true;
   }
 
-  private ensureRunning(live: Live, replacement?: ModelPick): Promise<PiProcess> {
+  private ensureRunning(
+    live: Live,
+    replacement?: ModelPick,
+    recheck?: () => void,
+  ): Promise<PiProcess> {
     if (live.starting) return live.starting;
     if (live.process?.alive) return Promise.resolve(live.process);
     try {
@@ -1090,7 +1114,7 @@ export class AgentManager {
     } catch (error) {
       return Promise.reject(error);
     }
-    live.starting = this.start(live, replacement).finally(() => {
+    live.starting = this.start(live, replacement, recheck).finally(() => {
       delete live.starting;
       if (!live.process) this.releaseSlot();
     });
@@ -1145,7 +1169,11 @@ export class AgentManager {
     (this.waiting.shift() ?? this.waitingQuestions.shift())?.();
   }
 
-  private async start(live: Live, replacement?: ModelPick): Promise<PiProcess> {
+  private async start(
+    live: Live,
+    replacement?: ModelPick,
+    recheck?: () => void,
+  ): Promise<PiProcess> {
     await this.acquireSlot(live);
     const { record } = live;
     const workspace = this.options.workspace(record.workspaceId);
@@ -1188,13 +1216,20 @@ export class AgentManager {
       throw error;
     }
     const args = [...(await this.options.resourceArgs(workspace.path)), ...sessionArgs];
+    const environment = await this.options.env(record, workspace);
+    try {
+      recheck?.();
+    } catch (error) {
+      this.setStatus(live, "stopped");
+      throw error;
+    }
     const token = this.options.tokens.issue({
       agentId: record.id,
       workspaceId: workspace.id,
       ...(isReadOnly(record) ? { readOnly: true } : {}),
     });
     const env = {
-      ...(await this.options.env(record, workspace)),
+      ...environment,
       ...context.env,
       PI_SPORE_URL: this.options.url,
       PI_SPORE_SERVER_PID: String(pid),

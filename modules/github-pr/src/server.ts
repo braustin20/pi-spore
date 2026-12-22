@@ -195,6 +195,7 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
         }
       };
 
+      const listeners: ((workspaceId: string) => void)[] = [];
       /** Writes the changed fields over the stored row. One fixed statement keeps column names out of the SQL text. */
       const update = (workspaceId: string, fields: Partial<Omit<PrRow, "workspace_id">>) => {
         const row = load(workspaceId);
@@ -220,6 +221,12 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
           next.merge_oid,
           workspaceId,
         );
+        if (
+          row.view !== next.view ||
+          row.watch_state !== next.watch_state ||
+          row.merge_oid !== next.merge_oid
+        )
+          for (const listener of listeners) listener(workspaceId);
         homeItems.changed();
       };
 
@@ -755,6 +762,7 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
           publication?.base ?? null,
           mergeOid,
         );
+        for (const listener of listeners) listener(workspace.id);
         stateChanged(workspace.id, undefined, pr);
         if (publication && pr.state === "open") startWatch(workspace.id, minInterval);
       };
@@ -934,7 +942,21 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
         }
       };
 
-      host.provide(PullRequestsKey, { open: openPullRequest, verifyMerge });
+      host.provide(PullRequestsKey, {
+        open: openPullRequest,
+        onChange: (listener) => listeners.push(listener),
+        storedState(workspaceId) {
+          const row = load(workspaceId);
+          return row && viewOf(row).state;
+        },
+        verifyMerge,
+        storedOpen(workspaceId) {
+          const row = load(workspaceId);
+          if (!row) return;
+          const pr = viewOf(row);
+          if (pr.state === "open" && pr.number === row.number && pr.url === row.url) return pr;
+        },
+      });
       host.use(RunsKey).setPrOpener(openPullRequest);
 
       /** Files a `workspace-pr` approval for the caller's workspace. Nothing is pushed or created until approve. */

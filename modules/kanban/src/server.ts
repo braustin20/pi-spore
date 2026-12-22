@@ -29,7 +29,13 @@ import {
 } from "@pi-spore/shared";
 import { dueState, localDay } from "./board.js";
 import { cardContext, cardQuery } from "./context.js";
-import { type Cards, CardsKey, type IsolatedStart, IsolatedStartKey } from "./contract.js";
+import {
+  BoardChangesKey,
+  type Cards,
+  CardsKey,
+  type IsolatedStart,
+  IsolatedStartKey,
+} from "./contract.js";
 
 export * from "./contract.js";
 
@@ -280,7 +286,9 @@ export const kanbanModule: ServerModule = {
     };
 
     // The board is small and has one user, so every change sends the whole board.
+    const listeners: (() => void)[] = [];
     const publish = () => {
+      for (const listener of listeners) listener();
       const event: BoardEvent = { type: "board", cards: listCards({}) };
       host.events.publish(BOARD_TOPIC, event);
       homeItems.changed();
@@ -553,6 +561,7 @@ export const kanbanModule: ServerModule = {
         return await performStart(...args);
       } finally {
         starting.delete(id);
+        if (!isolated) for (const listener of listeners) listener();
       }
     };
 
@@ -709,6 +718,7 @@ export const kanbanModule: ServerModule = {
     host.provide(IsolatedStartKey, async (id, start) => {
       await startCard(id, { kind: "new", isolation: "new", base: start.base }, start);
     });
+    host.provide(BoardChangesKey, (listener) => listeners.push(listener));
     host.provide(CardsKey, {
       forWorkspace: (workspaceId) => listCards({ workspaceId }),
       workChanged,

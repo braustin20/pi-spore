@@ -652,6 +652,10 @@ See [ADR 0004](decisions/0004-state-in-sqlite.md).
     scope and note ID. Read the latest passage after process startup. An already current receipt finishes the
     job without a Pi prompt. Failure to read or send leaves the job waiting. Retry the job, send another
     message, or restart to try again.
+  - `DeliveryAdmissionKey` lets supervision require durable prompts even with no older delivery. This includes
+    images, slash commands and the steer choice. The same job checks authority before startup and rechecks
+    after waits and before sending. Denial leaves the row pending without a failed send or an attempt. Job
+    retries, restarts and reactivations go through that check too.
   - Delivery is at least once: a crash between Pi's accept and the `done` write can repeat a prompt.
 - **Idempotency.** Mutating API requests carry an `Idempotency-Key`. The response is stored and replayed for a repeat
   of the same key. Server errors (5xx) are not stored, so a retry runs again. Retention deletes stored responses
@@ -669,11 +673,19 @@ See [ADR 0004](decisions/0004-state-in-sqlite.md).
   card, workspace, relative artifact path, fingerprint, per-card version number and Home approval ID. Only the
   decision changes. The evidence owner records it in the same transaction as the approval. It does not store
   file bodies or return notes.
-- **Supervised starts.** `supervision_dispatch_grants` holds active authorization separately from drafts.
-  Only tests populate it. `supervision_dispatch_claims` reserves one workspace ID per reference and card, and
-  one slot per version and slot number. It binds the grant digest, successful setup evidence and final chat
-  and delivery IDs. `supervision_dispatch_runs` binds each admitted run and cut to its grant digest.
-  No scheduler, release or recovery job runs.
+- **Supervised starts** (ADR 0238). Only tests seed `supervision_dispatch_plans` (project, version, agreed
+  limit, state and generation), `supervision_dispatch_members` (ordered cards, references and grant digests)
+  and `supervision_dispatch_grants` (individual authorizations). `supervision_dispatch_claims` permanently
+  reserves one workspace ID per reference and card, with grant digest, setup proof and final chat and delivery
+  IDs. `supervision_dispatch_runs` binds each run and cut to its grant digest. `supervision_dispatch_slots`
+  holds active leases and ordered returns separately. Migration keeps old claims and counts them as occupied
+  without issuing plan authority. `supervision_dispatch_manual` records only the delivery IDs and pipeline
+  return ID released by the user after End.
+- **Plan reconciliation.** One durable `supervision-dispatch.reconcile` job per authorized version. Startup,
+  controls and changes to cards, decisions (including result approvals), workspaces, PRs, pipelines, chats
+  and deliveries wake it. The job waits between events. The runner serializes by version and latches wakes
+  during a pass. A restart scans the grants again. Drafts, legacy claims and plans without active grants
+  cannot schedule work. End cancels the plan job, not the workspace jobs.
 - This is weaker than Pi Durable in one place: a model turn cut off by a crash is not replayed token by token. Pi's
   session file keeps everything up to the last completed message, and the job decides how to continue.
 
@@ -893,10 +905,32 @@ fail_first = "artifact"
   The tool call id is its Idempotency-Key, so a replayed call starts no second run.
 - **Supervised admission** (ADR 0237). `supervision-dispatch` registers through `PipelineAdmissionKey` for
   service starts and cuts. In a reserved workspace it checks live coverage (section 12) and rechecks local
-  bindings in the insert transaction. Only the bound chat can start a pipeline named by that member's slices.
-  The worker must use `spore/auto`. No model override, worker reuse or test import on a new slice. Only the
-  normal cut path can continue a passed run admitted under the same grant. The authenticated user start route
-  stays separate; its runs cannot seed supervised cuts even when they report to the same chat.
+  bindings, plan generation and active lease in the insert transaction. Only the bound chat can start a
+  pipeline named by that member's slices. The worker must use `spore/auto`. No model override, worker reuse
+  or test import on a new slice. Only the normal cut path can continue a passed run admitted under the same
+  grant. The authenticated user start route stays separate; its runs cannot seed supervised cuts even when
+  they report to the same chat.
+- **Supervised returns** (ADR 0238). `PipelineReturnsKey` checks the admitted run's grant and lease when
+  a waiting step resumes. Retry and Fresh agent keep the existing turn marks. The run keeps a return ID,
+  the blocking error while the job waits and any approved round choice. The stage job checks before work
+  and again at commit. Raw job wakes and restart reminders also go through admission. An approved last fix
+  waits for this check instead of starting in the approval transaction. `pipelines_stage_deliveries` binds
+  stage prompts to the run, turn, boot and return ID. The run retains the committed return ID after the
+  step consumes its request. A new request or failure clears that proof. Recheck the running source,
+  open turn and any return ID at send time. Stale input waits for explicit manual release after End.
+  A running pipeline can keep working through Pause or End. Its local stage prompts need no new slot.
+  A return prompt, a stage answer or a restored prompt must pass the delivery check.
+  A pending delivery stays bound to its original run even when another run reuses
+  the stage agent. For a delivery without a saved binding, check the agent's run history. If it could
+  belong to more than one run including a supervised one, hold it for explicit manual release after End.
+  Only the original orchestrator receives delegated plan coverage. Replacement worker chats use ordinary
+  prompt delivery.
+- The scheduler reads `PipelineReturnsKey.pending` and the delivery owner's pending IDs and busy flags.
+  A running supervised pipeline keeps its lease even when its chat is idle or a PR opens. After a run
+  stops, its stage agents can still be busy. A stopped run or a blocked step without a continuation
+  request can release capacity only once local work is quiet. Retry intent, answers and PR
+  feedback need admission, not a second prompt. A failed send waits for the normal delivery retry. If
+  that retry needs capacity it waits for admission instead of failing again.
 - **End message** (ADR 0162). When a run that is not a lane ends (`passed`, `failed`, or `stopped`), its asking chat
   gets one message in the transaction that ends it: the run, its workspace, the state, the failure or stop text, and
   under `Reviews:` each reviewer stage's last review (stage, round, verdict) with its findings. A finding a polish
@@ -2718,18 +2752,26 @@ that. The caller must check permission separately.
   as permission.
 
 `supervision-dispatch` exposes `SupervisionDispatchKey.dispatch(reference)` to server modules (ADR 0237).
-There is no production issuer, dispatch route, agent dispatch tool or automatic caller.
+The scheduler consumes fixture authorizations only. There is no production issuer, dispatch route or agent
+dispatch tool.
 
 - The active authorization names one project, version, member, new isolated target and explicit base,
-  `spore/auto`, start and plan permission, slot, active limit and exact prerequisite bindings. The member must
+  `spore/auto`, start and plan permission, agreed active limit and exact prerequisite bindings. The limit
+  can differ from the draft without editing it. A predecessor in the authorized set needs its exact reference;
+  only its completed claim supplies the workspace ID. Other bindings name fixed workspaces. The member must
   name only pipelines from the version's `allowedPipelines`, have no conflicting model and still be unchanged,
   unlinked and in Backlog or Ready.
-  Open blockers, member decisions or open project questions and approvals hold the start. The provider must
-  support branch, head and checkout verification.
+  Open blockers and member decisions hold the affected path. Use the single card linked to the asking
+  workspace to scope questions and workspace approvals to that card and its dependents. Planner, shared,
+  unowned or unknown decisions hold the plan. Never infer scope from text. Check outside dependencies and
+  ordered overlaps too. Read the latest run by insertion order, not timestamp or ID. Failed or unfinished
+  prerequisite runs, changed bindings and unverified results hold their path, not unrelated work.
+  The provider must support branch, head and checkout verification.
 - Kanban serializes conflicting starts across ordinary, approval and internal callers. `IsolatedStartKey` uses
-  the same start path without a blocked override. After preflight the dispatcher reserves the ID before copy
-  creation. A failed step or interruption before recorded success leaves a claim for inspection, not another
-  attempt at creation. A retry needs the same authorization and matching active copy, branch, head and warnings.
+  the same start path without a blocked override. After preflight the dispatcher reserves the ID and active
+  lease atomically before copy creation. A failed step or interruption before recorded success leaves both
+  for inspection. Successful local setup is recorded even if authority to continue changed. A retry needs
+  the same authorization and matching active copy, branch, head and warnings.
 - The dispatcher calls `verifyCreated` and checks the actual checkout even for an empty path. It re-reads
   accepted artifacts after checkout checks. In the delivery transaction it rechecks every file's identity
   and change time through the artifacts owner, along with submission IDs, decisions and live eligibility.
@@ -2738,10 +2780,38 @@ There is no production issuer, dispatch route, agent dispatch tool or automatic 
   IDs even after revocation; that receipt is not current authority. `held` gives a reason. Enqueue is once;
   the existing delivery transport is still at least once.
 - Live coverage requires a completed reservation, the same active grant and digest, slot, project, version,
-  member, active orchestrator and model. The card must now be In progress and the only card linked to that
-  active copy. Recheck scope, dependencies, blockers, decisions, prerequisite evidence and target. The branch
+  member, active orchestrator and model. The card must be the only card linked to that active copy and be
+  In progress, or in Review for a PR member with a stored open workspace PR on the reserved branch and
+  approved base. `PullRequestsKey.storedOpen` is a local read, not publication permission or merge proof.
+  Recheck scope, dependencies, blockers, decisions, prerequisite evidence and target. The branch
   may advance but must contain the reserved head. Git and external evidence checks are point-in-time reads.
   The service checks structured limits; comparing plan and brief prose to the approved work is the chat's job.
+- `POST /api/supervision-dispatch/plans/control` takes the user token and `{ versionId, generation, action }`.
+  `pause` and `resume` alternate; `end` is terminal from either state. Each returns the updated plan with a
+  new generation. A stale or invalid transition is 409. The dispatcher rechecks the generation at reservation,
+  setup completion, brief commit and live admission, so even Pause followed by Resume invalidates prior checks.
+  Pause and End neither cancel local work nor delete input. Resume schedules fresh checks.
+- `SupervisionDispatchKey.plan` and `slot` read state, not permission. `release(reference, ticket)` frees only
+  that lease of a completed start. `queueReturn(reference, eligible)` preserves ticket order through Pause and
+  changes in eligibility. `reacquire` requires fresh live checks, room in the plan and first place among eligible
+  returns. They take priority over new reservations. `authority(workspaceId, chatId)` checks live coverage and
+  supplies a transaction-time recheck, not publication permission. A pending return without a slot queues
+  a ticket. `work(reference)` reads busy and pending flags without message bodies. `wake(reference)` wakes
+  the owner's existing jobs, which still check admission.
+- Reconciliation keeps uncertain reservations for inspection and retries proven setup through isolated
+  dispatch. Do not release a busy chat, stage, send or running pipeline. Idle alone is not a wait. Once
+  quiet, release for an open PR, decision, failed or blocked work or verified result. Keep the same
+  ticket while input is pending, even across Pause, failed sends and other holds. Admit eligible returns first,
+  then fill vacancies in agreed member order. No waves, planner session, polling or extra retry loop.
+- `SupervisionDispatchKey.currentWork(versionId)` reads the plan, active limit, occupied count, card states,
+  reasons, related IDs and next eligible card order from the owners. It returns no message, plan text,
+  file contents or raw errors. Only verified merges and accepted current results count as complete.
+  This is a point-in-time read, not cached permission.
+- `POST /api/supervision-dispatch/plans/continue` takes the user token and `{ workspaceId }` for a completed
+  start after End. It releases only the pending deliveries and pipeline return intent in that workspace at
+  that instant. Later input stays held. The bound chat gets no coverage and cannot start new runs or
+  cuts. The user can still start a run directly. This neither reopens the plan nor grants permission to
+  publish.
 
 API under `/api/kanban`:
 

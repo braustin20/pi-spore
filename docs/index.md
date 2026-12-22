@@ -312,7 +312,9 @@ section, update this map in the same change.
 - [0236](decisions/0236-shared-local-messaging.md): Share one credential-free loopback conversation per project.
   Accepted; amends 0226 and clarifies 0228 and 0229.
 - [0237](decisions/0237-supervised-card-start.md): One authorization for an isolated start and plan, with live
-  coverage for delegated runs and no production issuer. Accepted; amends 0100, 0162 and 0227.
+  coverage for delegated runs and no production issuer. Accepted; amends 0100, 0162 and 0227; amended by 0238.
+- [0238](decisions/0238-supervision-claims-and-leases.md): Separate permanent dispatch claims from reusable
+  active leases and revocable plan authority. Accepted; amends 0237.
 
 ## Hermes operator docs
 

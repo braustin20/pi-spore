@@ -1,14 +1,20 @@
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { actionsModule } from "@pi-spore/mod-actions/server";
-import { type Agents, AgentsKey, createAgentsModule } from "@pi-spore/mod-agents/server";
+import {
+  type Agents,
+  AgentsKey,
+  createAgentsModule,
+  DeliveryAdmissionKey,
+} from "@pi-spore/mod-agents/server";
 import { type Artifacts, ArtifactsKey, artifactsModule } from "@pi-spore/mod-artifacts/server";
 import { attentionModule } from "@pi-spore/mod-attention/server";
 import { bridgeModule } from "@pi-spore/mod-bridge/server";
-import { githubPrModule } from "@pi-spore/mod-github-pr/server";
+import { githubPrModule, type PullRequests, PullRequestsKey } from "@pi-spore/mod-github-pr/server";
 import { type Cards, CardsKey, kanbanModule } from "@pi-spore/mod-kanban/server";
 import { memoryModule } from "@pi-spore/mod-memory/server";
 import { type Pipelines, PipelinesKey, pipelinesModule } from "@pi-spore/mod-pipelines/server";
@@ -34,21 +40,26 @@ import {
   Project,
   type ProposeSupervisionRequest,
   parse,
+  Question,
   StartCardResponse,
 } from "@pi-spore/shared";
 import Type from "typebox";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { FAKE_PNG } from "../../agents/test-fixtures/png.mjs";
 import {
   type SupervisionDispatch,
   SupervisionDispatchKey,
   supervisionDispatchModule,
 } from "./server.js";
+import { MIGRATIONS } from "./slots.js";
 
 let server: TestServer;
 let scratch: string;
 let agents: ReturnType<typeof createAgentsModule>;
 let chats: Agents;
 let pipelines: Pipelines;
+let prs: PullRequests;
+const resources = vi.fn(async () => ["--no-extensions", "--provider", "spore", "--model", "auto"]);
 let workspaces: Workspaces;
 let cards: Cards;
 let artifacts: Artifacts;
@@ -67,11 +78,28 @@ const activate = (active: boolean) =>
     Number(active),
   );
 
-async function boot(firstId = 0, script?: string) {
+// Lease and gate tests drive the individual steps themselves.
+const manualDispatch: typeof supervisionDispatchModule = {
+  ...supervisionDispatchModule,
+  setup(host) {
+    return supervisionDispatchModule.setup({
+      ...host,
+      jobs: { ...host.jobs, start: () => "not-scheduled" },
+    });
+  },
+};
+
+async function boot(
+  firstId = 0,
+  script?: string,
+  home = join(scratch, "home"),
+  holdUnbound = false,
+  scheduling = false,
+) {
   const fake = fileURLToPath(new URL("../../agents/test-fixtures/fake-pi.mjs", import.meta.url));
   agents = createAgentsModule({
     pi: { command: process.execPath, args: [fake] },
-    resourceArgs: async () => ["--no-extensions"],
+    resourceArgs: resources,
     roleDefaults: async () => ({}),
     baseEnv: { PATH: process.env.PATH, FAKE_PI_SCRIPT: script },
   });
@@ -92,35 +120,44 @@ async function boot(firstId = 0, script?: string) {
       bridgeModule,
       githubPrModule,
       supervisionEvidenceModule,
-      supervisionDispatchModule,
+      ...(holdUnbound ? [] : [scheduling ? supervisionDispatchModule : manualDispatch]),
       {
         id: "probe",
         core: false,
         requires: [
           "agents",
           "artifacts",
+          "github-pr",
           "kanban",
           "pipelines",
           "projects",
           "workspaces",
           "supervision",
-          "supervision-dispatch",
+          ...(holdUnbound ? [] : ["supervision-dispatch"]),
           "supervision-evidence",
         ],
         setup(host) {
           chats = host.use(AgentsKey);
           pipelines = host.use(PipelinesKey);
+          prs = host.use(PullRequestsKey);
           artifacts = host.use(ArtifactsKey);
           projects = host.use(ProjectsKey);
           evidence = host.use(SupervisionEvidenceKey);
           cards = host.use(CardsKey);
           workspaces = host.use(WorkspacesKey);
           drafts = host.use(SupervisionKey);
-          starts = host.use(SupervisionDispatchKey);
+          if (holdUnbound) {
+            // Leave the old queue pending without writing any delivery-to-run bindings.
+            host.use(DeliveryAdmissionKey)({
+              durable: () => true,
+              queued() {},
+              prepare: async () => false as const,
+            });
+          } else starts = host.use(SupervisionDispatchKey);
         },
       },
     ],
-    { home: join(scratch, "home"), firstId, listen: !!script },
+    { home, firstId, startAt: 1_700_000_000_000 + firstId, listen: !!script },
   );
 }
 
@@ -130,6 +167,9 @@ async function stop() {
 }
 
 const post = async (url: string, body: unknown) => (await server.request("POST", url, body)).json();
+const addCard = async (projectId: string, title: string) =>
+  parse(Type.Object({ card: Card }), await post("/api/kanban/cards", { title, projectId }), "card")
+    .card.id;
 const plan = (cardId: string): ProposeSupervisionRequest["plans"][number] => ({
   cardId,
   outcome: "Accessible screen",
@@ -181,22 +221,52 @@ beforeEach(async () => {
       plans: [plan(cardId)],
     },
   ).versionId;
+  authorize(versionId, [{ cardId }]);
+});
+
+const terms = {
+  permission: "start-and-plan",
+  base: "main",
+  isolation: "new",
+  model: "spore/auto",
+};
+
+function authorize(
+  versionId: string,
+  members: { cardId: string; reference?: string; bindings?: unknown[] }[],
+  activeLimit = 1,
+) {
+  const projectId = cards.get(cardId).projectId as string;
   server.store.run(
-    "INSERT INTO supervision_dispatch_grants VALUES ('fixture', 1, ?)",
-    JSON.stringify({
+    "INSERT INTO supervision_dispatch_plans (versionId, projectId, activeLimit) VALUES (?, ?, ?)",
+    versionId,
+    projectId,
+    activeLimit,
+  );
+  members.forEach(({ cardId, reference = "fixture", bindings = [] }, position) => {
+    const grant = JSON.stringify({
       projectId,
       cardId,
       versionId,
-      permission: "start-and-plan",
-      base: "main",
-      isolation: "new",
-      model: "spore/auto",
-      slot: 1,
-      activeLimit: 1,
-      bindings: [],
-    }),
-  );
-});
+      ...terms,
+      activeLimit,
+      bindings,
+    });
+    server.store.run(
+      "INSERT OR REPLACE INTO supervision_dispatch_grants VALUES (?, 1, ?)",
+      reference,
+      grant,
+    );
+    server.store.run(
+      "INSERT OR REPLACE INTO supervision_dispatch_members VALUES (?, ?, ?, ?, ?)",
+      reference,
+      versionId,
+      cardId,
+      createHash("sha256").update(grant).digest("hex"),
+      position,
+    );
+  });
+}
 
 afterEach(async () => {
   await stop();
@@ -211,12 +281,14 @@ function bridge(workspaceId: string, agentId: string) {
       server.request("GET", `/api/bridge/supervision/coverage${query}`, undefined, headers),
     start: (fields = {}) =>
       server.request("POST", "/api/bridge/pipelines", { brief: "work.md", ...fields }, headers),
+    cut: (id: string) =>
+      server.request("POST", `/api/bridge/pipelines/${id}/cut`, { cuts: ["Trim"] }, headers),
   };
 }
 
-async function delivered() {
+async function delivered(reference = "fixture") {
   const sent = delivery();
-  const result = await dispatch();
+  const result = await starts.dispatch(reference);
   if (result.status !== "started") throw new Error(result.reason);
   await sent;
   await artifacts.write(
@@ -244,6 +316,325 @@ function delivery() {
     });
   });
 }
+
+function release(reference: string) {
+  const slot = starts.slot(reference);
+  if (!slot) throw new Error("Missing slot");
+  return starts.release(reference, slot.ticket);
+}
+
+const control = (action: string, generation: number, headers = {}) =>
+  server.request(
+    "POST",
+    "/api/supervision-dispatch/plans/control",
+    { versionId, action, generation },
+    headers,
+  );
+
+it("reuses capacity in return order without reviving old authority or repeating a start", async () => {
+  const project = await projects.get(cards.get(cardId).projectId as string);
+  const ids = [cardId, await addCard(project.id, "Focus"), await addCard(project.id, "Labels")];
+  versionId = drafts.propose(
+    project,
+    { key: "group", hash: "group" },
+    {
+      selection: { cardIds: ids },
+      plans: ids.map(plan),
+    },
+  ).versionId;
+  authorize(
+    versionId,
+    ids.map((cardId, i) => ({ cardId, reference: i ? `other${i}` : "fixture" })),
+    1,
+  );
+  const first = await delivered();
+  const caller = bridge(first.workspaceId, first.chatId);
+  const held = { status: "held" };
+  const old = await starts.authority(first.workspaceId, first.chatId);
+  if (!old) throw new Error("Missing authority");
+  expect(await starts.dispatch("other1")).toMatchObject(held);
+  expect(starts.release("fixture", old.ticket)).toBe(true);
+  expect(await dispatch()).toEqual(first);
+  expect((await caller.coverage()).status).toBe(403);
+  expect((await caller.start()).status).toBe(403);
+  const second = await delivered("other1");
+  starts.queueReturn("fixture", true);
+  expect(await starts.reacquire("fixture")).toMatchObject(held);
+  expect(release("other1")).toBe(true);
+  starts.queueReturn("other1", true);
+  starts.queueReturn("fixture", true);
+  expect(await starts.dispatch("other2")).toMatchObject(held);
+  expect(await starts.reacquire("other1")).toMatchObject(held);
+  expect(await starts.reacquire("fixture")).toEqual(first);
+  expect(starts.release("fixture", old.ticket)).toBe(false);
+  expect(old.recheck).toThrow();
+  expect((await caller.coverage()).status).toBe(200);
+  expect(await starts.dispatch("other1")).toEqual(second);
+  expect(workspaces.list()).toHaveLength(2);
+});
+
+function nextJob(key: string, state: string, kind = "agents.delivery") {
+  return new Promise<string>((resolve) =>
+    server.services.jobs.onChange((job) => {
+      if (job.kind === kind && job.key === key && job.state === state) resolve(job.id);
+    }),
+  );
+}
+
+it("keeps answers and prompt options in order through duplicate wakes and restart without a slot", async () => {
+  const { workspaceId, chatId } = await delivered();
+  const token = server.agentTokens.issue({ workspaceId, agentId: chatId });
+  const request = await server.request(
+    "POST",
+    "/api/bridge/questions",
+    { question: "Which color?" },
+    { authorization: `Bearer ${token}` },
+  );
+  const { question } = parse(Type.Object({ question: Question }), await request.json(), "question");
+  expect(release("fixture")).toBe(true);
+  const waiting = nextJob(chatId, "waiting");
+  await post(`/api/attention/questions/${question.id}/answer`, { answer: "Blue" });
+  const job = await waiting;
+  const ticket = starts.slot("fixture");
+  expect(ticket?.state).toBe("queued");
+  const retry = nextJob(chatId, "waiting");
+  server.services.jobs.retry(job);
+  starts.wake("fixture");
+  starts.wake("fixture");
+  await retry;
+  expect(starts.work("fixture")?.pending).toBe(true);
+  await stop();
+  await boot(1000);
+  const send = vi.spyOn(agents.manager(), "prompt");
+  const blocked = nextJob(chatId, "waiting");
+  const images = [{ mimeType: "image/png", data: FAKE_PNG }];
+  expect(
+    await post(`/api/agents/${chatId}/prompt`, { message: "Example", whileBusy: "steer", images }),
+  ).toEqual({ disposition: "queued" });
+  await blocked;
+  expect(send).not.toHaveBeenCalled();
+  expect(starts.slot("fixture")).toEqual(ticket);
+  expect(await starts.reacquire("fixture")).toMatchObject({ status: "started" });
+  const first = nextJob(chatId, "done");
+  starts.wake("fixture");
+  starts.wake("fixture");
+  await first;
+  await nextJob(chatId, "done");
+  expect(send.mock.calls.map((c) => c.slice(1, 4))).toEqual([
+    [expect.stringContaining("Answer: Blue"), "followUp", undefined],
+    ["Example", "steer", [{ ...images[0], type: "image" }]],
+  ]);
+});
+
+it("rechecks startup and releases only the user's snapshot after End without restoring coverage", async () => {
+  resources.mockImplementationOnce(async () => {
+    await control("pause", 1);
+    return [];
+  });
+  const result = await dispatch();
+  if (result.status !== "started") throw new Error(result.reason);
+  const { chatId, workspaceId, deliveryId } = result;
+  await nextJob(chatId, "waiting");
+  expect(chats.deliveryPending(deliveryId)).toBe(true);
+  const path = "/api/supervision-dispatch/plans/continue";
+  expect((await server.request("POST", path, { workspaceId })).status).toBe(409);
+  expect((await control("end", 2)).status).toBe(200);
+  const token = server.agentTokens.issue({ workspaceId, agentId: chatId });
+  expect(
+    (
+      await server.request(
+        "POST",
+        path,
+        { workspaceId },
+        { "x-pi-spore-token": "", authorization: `Bearer ${token}` },
+      )
+    ).status,
+  ).toBe(401);
+  const stillHeld = nextJob(chatId, "waiting");
+  starts.wake("fixture");
+  await stillHeld;
+  const sent = nextJob(chatId, "done");
+  expect((await server.request("POST", path, { workspaceId })).status).toBe(200);
+  await sent;
+  expect(chats.deliveryPending(deliveryId)).toBe(false);
+  expect(await (await bridge(workspaceId, chatId).coverage()).json()).toBeNull();
+  await expect(starts.authority(workspaceId, chatId)).rejects.toMatchObject({
+    code: "supervision_denied",
+  });
+  const later = nextJob(chatId, "waiting");
+  expect(await post(`/api/agents/${chatId}/prompt`, { message: "Another prompt" })).toEqual({
+    disposition: "queued",
+  });
+  await later;
+  expect(starts.work("fixture")?.pending).toBe(true);
+});
+
+it("sends ordinary prompts to a replacement worker without reserving a return", async () => {
+  const { workspaceId, chatId } = await delivered();
+  await chats.stop(chatId);
+  expect(release("fixture")).toBe(true);
+  expect(
+    (await server.request("POST", "/api/agents/chats", { workspaceId, kind: "worker" })).status,
+  ).toBe(201);
+  const replacement = await chats.activeWorker(workspaceId);
+  expect(await post(`/api/agents/${replacement.id}/prompt`, { message: "Manual work" })).toEqual({
+    disposition: "started",
+  });
+  const sent = nextJob(replacement.id, "done");
+  chats.deliver(replacement.id, "Follow up");
+  await sent;
+  expect(starts.slot("fixture")).toBeUndefined();
+});
+
+it("allows Review returns only for a matching open workspace PR", async () => {
+  const { workspaceId, chatId } = await delivered();
+  const caller = bridge(workspaceId, chatId);
+  cards.workChanged(workspaceId, "review", "manual");
+  expect((await caller.coverage()).status).toBe(403);
+  const pr = {
+    number: 1,
+    url: "https://example.invalid/1",
+    title: "Contrast",
+    state: "open",
+    base: "main",
+    line: "wrong",
+    draft: false,
+    headId: "head",
+    review: "none",
+    mergeable: "unknown",
+  } as const;
+  const read = vi.spyOn(prs, "storedOpen").mockReturnValue({ ...pr, checks: [] });
+  const held = nextJob(chatId, "waiting");
+  const id = chats.deliver(chatId, "Check failed");
+  await held;
+  expect((await caller.start()).status).toBe(403);
+  expect(read).toHaveBeenCalledWith(workspaceId);
+  read.mockReturnValue({ ...pr, checks: [], line: onlyCopy().line as string });
+  const sent = nextJob(chatId, "done");
+  starts.wake("fixture");
+  await sent;
+  expect(chats.deliveryPending(id)).toBe(false);
+  expect((await caller.coverage()).status).toBe(200);
+});
+
+it("keeps paused returns through restart and only accepts current user controls until End", async () => {
+  const first = await delivered();
+  const token = server.agentTokens.issue({ workspaceId: first.workspaceId, agentId: first.chatId });
+  expect(
+    (await control("pause", 1, { "x-pi-spore-token": "", authorization: `Bearer ${token}` }))
+      .status,
+  ).toBe(401);
+  expect((await control("enable", 1)).status).toBe(400);
+  expect((await control("pause", 1)).status).toBe(200);
+  expect((await control("resume", 1)).status).toBe(409);
+  expect(release("fixture")).toBe(true);
+  starts.queueReturn("fixture", true);
+  await stop();
+  await boot(1000);
+  expect(starts.plan(versionId)).toMatchObject({ state: "paused", generation: 2 });
+  expect(await starts.reacquire("fixture")).toMatchObject({ status: "held" });
+  expect((await control("resume", 2)).status).toBe(200);
+  expect(starts.slot("fixture")?.state).toBe("queued");
+  await server.request("PATCH", `/api/kanban/cards/${cardId}`, { body: "New scope" });
+  expect(await starts.reacquire("fixture")).toMatchObject({
+    status: "held",
+    reason: expect.stringContaining("scope"),
+  });
+  await server.request("PATCH", `/api/kanban/cards/${cardId}`, { body: "" });
+  expect((await control("end", 3)).status).toBe(200);
+  expect((await control("resume", 4)).status).toBe(409);
+  expect(starts.plan(versionId)?.state).toBe("ended");
+  expect(await dispatch()).toEqual(first);
+  expect(await starts.reacquire("fixture")).toMatchObject({
+    status: "held",
+    reason: expect.stringContaining("authorization"),
+  });
+  expect(starts.slot("fixture")?.state).toBe("queued");
+});
+
+it("rejects work spanning pause and resume during preflight, setup and pipeline admission", async () => {
+  let generation = 1;
+  async function interrupt() {
+    expect((await control("pause", generation++)).status).toBe(200);
+    expect((await control("resume", generation++)).status).toBe(200);
+  }
+  vi.spyOn(evidence, "preflight").mockImplementationOnce(async () => {
+    await interrupt();
+    return { status: "empty" };
+  });
+  expect(await dispatch()).toMatchObject({ status: "held" });
+  expect(starts.slot("fixture")).toBeUndefined();
+  workspaces.afterCopyCreated(async () => {
+    await interrupt();
+    return undefined;
+  });
+  expect(await dispatch()).toMatchObject({ status: "held" });
+  const copy = onlyCopy();
+  expect(chats.inWorkspace(copy.id)).toEqual([]);
+  const first = await delivered();
+  expect(first.workspaceId).toBe(copy.id);
+  const project = await projects.get(copy.projectId);
+  vi.spyOn(projects.vcsFor(project), "verifyCheckout").mockImplementationOnce(async () => {
+    await interrupt();
+    return { ok: true };
+  });
+  const caller = bridge(copy.id, first.chatId);
+  expect((await caller.start()).status).toBe(403);
+  expect(pipelines.runsOf(copy.id)).toEqual([]);
+  expect((await caller.coverage()).status).toBe(200);
+});
+
+it("preserves legacy start and run receipts and holds interrupted copies on upgrade", async () => {
+  const home = join(scratch, "legacy");
+  const legacy = await createTestServer([], { home });
+  const { store } = legacy;
+  store.migrate("supervision-dispatch", MIGRATIONS.slice(0, 3));
+  function grant(reference: string, cardId: string, slot: number) {
+    const raw = JSON.stringify({
+      ...terms,
+      projectId: "project",
+      versionId: "version",
+      cardId,
+      activeLimit: 2,
+      slot,
+      bindings: [],
+    });
+    store.run("INSERT INTO supervision_dispatch_grants VALUES (?, 1, ?)", reference, raw);
+    return createHash("sha256").update(raw).digest("hex");
+  }
+  const grantHash = grant("complete", "a", 1);
+  store.run(
+    `INSERT INTO supervision_dispatch_claims VALUES
+     ('complete', ?, 'a', 'version', 1, 'copy-a', ?, 'chat-a', 'brief-a'),
+     ('interrupted', ?, 'b', 'version', 2, 'copy-b', NULL, NULL, NULL)`,
+    grantHash,
+    JSON.stringify({ updatedAt: 1, head: "head", line: "branch", warnings: [] }),
+    grant("interrupted", "b", 2),
+  );
+  store.run("INSERT INTO supervision_dispatch_runs VALUES ('run-a', ?)", grantHash);
+  legacy.close();
+  await stop();
+  await boot(1000, undefined, home);
+  const create = vi.spyOn(workspaces, "create");
+  expect(await starts.dispatch("complete")).toEqual({
+    status: "started",
+    workspaceId: "copy-a",
+    chatId: "chat-a",
+    deliveryId: "brief-a",
+  });
+  expect(
+    server.store.get("SELECT grantHash FROM supervision_dispatch_runs WHERE runId = 'run-a'"),
+  ).toEqual({ grantHash });
+  expect(starts.plan("version")).toBeUndefined();
+  expect(starts.slot("complete")?.state).toBe("active");
+  expect(starts.slot("interrupted")?.state).toBe("active");
+  await expect(starts.authority("copy-b", "chat-b")).rejects.toMatchObject({
+    code: "supervision_denied",
+  });
+  expect(await starts.dispatch("interrupted")).toMatchObject({ status: "held" });
+  expect(release("interrupted")).toBe(false);
+  expect(create).not.toHaveBeenCalled();
+});
 
 it("reconciles proven setup after restart and commits one isolated brief and receipt", async () => {
   expect(await starts.dispatch(versionId)).toMatchObject({ status: "held" });
@@ -305,51 +696,389 @@ it.each(["failed", "unacknowledged"])(
       status: "held",
       reason: expect.stringContaining("interrupted"),
     });
+    expect(release("fixture")).toBe(false);
     expect(chats.inWorkspace(onlyCopy().id)).toEqual([]);
     expect(cards.get(cardId)).toMatchObject({ column: "ready" });
   },
 );
 
+async function audits(independent: string[] = []) {
+  const [project] = await projects.list();
+  if (!project) throw new Error("Missing project");
+  const projectId = project.id;
+  const sources = [
+    await addCard(projectId, "Contrast audit"),
+    await addCard(projectId, "Focus audit"),
+  ];
+  const { versionId } = drafts.propose(
+    project,
+    { key: "audit", hash: "audit" },
+    {
+      selection: { cardIds: [...sources, cardId, ...independent] },
+      activeLimit: 1,
+      plans: [
+        ...[...independent, ...sources].map((id) => ({
+          ...plan(id),
+          result: { kind: "non-code" as const, summary: "Audit" },
+        })),
+        {
+          ...plan(cardId),
+          after: sources.map((id) => ({
+            cardId: id,
+            kind: "prerequisite",
+            reason: "Needs audit",
+          })),
+        },
+      ],
+    },
+  );
+  const write = (id: string, text: string) =>
+    artifacts.write({ scope: "workspace", id }, "audit.md", text);
+  async function accept(cardId: string, workspaceId: string, key = cardId) {
+    const binding = { projectId, cardId, versionId, workspaceId };
+    await write(workspaceId, "Original");
+    const { approvalId } = await evidence.submit(binding, "audit.md", key);
+    const decision = nextJob((await chats.activeWorker(workspaceId)).id, "done");
+    await post(`/api/attention/approvals/${approvalId}/approve`, {});
+    await decision;
+    return binding;
+  }
+  return { project, versionId, sources, accept, write };
+}
+
+const reconcile = "supervision-dispatch.reconcile";
+async function schedule(firstId = 1000, script?: string) {
+  await stop();
+  await boot(firstId, script, undefined, false, true);
+}
+
+function reconciled(condition: () => boolean) {
+  return new Promise<void>((resolve, reject) => {
+    const jobs = server.services.jobs;
+    const check = () => {
+      const [job] = jobs.list({ kind: reconcile, key: versionId });
+      if (job?.error) reject(new Error(job.error));
+      if (job?.state === "waiting" && condition()) resolve();
+    };
+    jobs.onChange(check);
+    check();
+  });
+}
+
+async function ask(workspaceId: string, agentId: string) {
+  const token = server.agentTokens.issue({ workspaceId, agentId });
+  const response = await server.request(
+    "POST",
+    "/api/bridge/questions",
+    { question: "Private question" },
+    { authorization: `Bearer ${token}` },
+  );
+  return parse(Type.Object({ question: Question }), await response.json(), "question").question.id;
+}
+
+const settled = (reference: string) => {
+  const work = starts.work(reference);
+  return !!work && !work.busy && !work.pending;
+};
+
+it("fills two slots, retains running work and admits queued PR feedback before fresh work", async () => {
+  const project = await projects.get(cards.get(cardId).projectId as string);
+  const ids = [cardId];
+  for (const title of ["B", "C", "D"]) ids.push(await addCard(project.id, title));
+  const refs = ["fixture", "b", "c", "d"];
+  versionId = drafts.propose(
+    project,
+    { key: "four", hash: "four" },
+    {
+      selection: { cardIds: ids },
+      plans: ids.map(plan),
+    },
+  ).versionId;
+  authorize(
+    versionId,
+    ids.map((cardId, i) => ({ cardId, reference: refs[i] as string })),
+    2,
+  );
+  const script = join(scratch, "hang.json");
+  writeFileSync(script, JSON.stringify({ worker: ["hang"] }));
+  await schedule(1000, script);
+  await reconciled(() => settled("fixture") && settled("b"));
+  const [a, b] = (await starts.currentWork(versionId))?.members ?? [];
+  if (!a?.workspaceId || !a.chatId || !b?.workspaceId || !b.chatId)
+    throw new Error("Missing workers");
+  expect(workspaces.list()).toHaveLength(2);
+  const run = await pipelines.start(b.workspaceId, {
+    pipeline: "default",
+    brief: "Test",
+    askingAgentId: b.chatId,
+  });
+  await ask(b.workspaceId, b.chatId);
+  vi.spyOn(prs, "storedOpen").mockImplementation((id) =>
+    id === a.workspaceId
+      ? {
+          number: 1,
+          url: "https://example.invalid/1",
+          title: "Contrast",
+          state: "open",
+          base: "main",
+          line: workspaces.get(id).line as string,
+          draft: false,
+          headId: "head",
+          review: "none",
+          mergeable: "unknown",
+          checks: [],
+        }
+      : undefined,
+  );
+  cards.workChanged(a.workspaceId, "review", "opened");
+  await reconciled(() => settled("c"));
+  expect(starts.slot("b")?.state).toBe("active");
+  expect(starts.work("b")?.busy).toBe(true);
+  const send = vi.spyOn(agents.manager(), "prompt");
+  const create = vi.spyOn(workspaces, "create");
+  const held = nextJob(a.chatId, "waiting");
+  const feedback = chats.deliver(a.chatId, "Private feedback");
+  await held;
+  const view = await starts.currentWork(versionId);
+  expect(view).toMatchObject({ activeLimit: 2, working: 2, next: [cardId, ids[3]] });
+  expect(view?.members[1]?.runId).toBe(run.id);
+  expect(JSON.stringify(view)).not.toContain("Private");
+  const c = view?.members[2];
+  if (!c?.workspaceId || !c.chatId) throw new Error("Missing C");
+  await ask(c.workspaceId, c.chatId);
+  await reconciled(() => settled("d") && !chats.deliveryPending(feedback));
+  expect(send.mock.calls.map(([id]) => id)).toEqual([a.chatId, expect.any(String)]);
+  expect(send).toHaveBeenCalledBefore(create);
+  expect(workspaces.list()).toHaveLength(4);
+  expect(server.services.jobs.list({ kind: reconcile })).toHaveLength(1);
+  await control("end", 1);
+});
+
+async function pair() {
+  const project = await projects.get(cards.get(cardId).projectId as string);
+  const other = await addCard(project.id, "Second");
+  versionId = drafts.propose(
+    project,
+    { key: "returns", hash: "returns" },
+    {
+      selection: { cardIds: [cardId, other] },
+      plans: [plan(cardId), plan(other)],
+    },
+  ).versionId;
+  authorize(versionId, [{ cardId }, { cardId: other, reference: "second" }]);
+}
+
+it("keeps an active return ahead of younger input when a decision holds it through Pause", async () => {
+  await pair();
+  const a = await delivered();
+  release("fixture");
+  const b = await delivered("second");
+  release("second");
+  const held = nextJob(b.chatId, "waiting");
+  chats.deliver(b.chatId, "Older input");
+  await held;
+  expect(await starts.reacquire("second")).toEqual(b);
+  const ticket = starts.slot("second")?.ticket;
+  await control("pause", 1);
+  const question = await ask(b.workspaceId, b.chatId);
+  const waiting = nextJob(a.chatId, "waiting");
+  const younger = chats.deliver(a.chatId, "Younger input");
+  await waiting;
+  await schedule();
+  await reconciled(() => starts.slot("second")?.state === "waiting");
+  expect(starts.slot("second")?.ticket).toBe(ticket);
+  await post(`/api/attention/questions/${question}/answer`, { answer: "Yes" });
+  await control("resume", 2);
+  await reconciled(() => settled("second") || settled("fixture"));
+  expect(starts.slot("second")).toEqual({ state: "active", ticket });
+  expect(settled("second")).toBe(true);
+  expect(chats.deliveryPending(younger)).toBe(true);
+  await control("end", 3);
+});
+
+it("keeps capacity after a run stops until its busy stage settles", async () => {
+  await pair();
+  const { workspaceId, chatId, script } = await workerRun(["hang"]);
+  await schedule(2000, script);
+  const run = await pipelines.start(workspaceId, {
+    pipeline: "default",
+    brief: "Test",
+    askingAgentId: chatId,
+  });
+  await reconciled(() => {
+    const id = pipelines.get(run.id).workerAgentId;
+    return !!id && chats.get(id).status === "busy" && !starts.work("fixture")?.pending;
+  });
+  const worker = pipelines.get(run.id).workerAgentId;
+  if (!worker) throw new Error("Missing stage");
+  await ask(workspaceId, chatId);
+  const held = nextJob(chatId, "waiting");
+  pipelines.stop(run.id, "Stop during worker turn");
+  await held;
+  await reconciled(() => true);
+  expect(starts.work("fixture")?.busy).toBe(true);
+  expect(starts.slot("fixture")?.state).toBe("active");
+  expect(workspaces.list()).toHaveLength(1);
+  await agents.manager().abort(worker);
+  await reconciled(() => settled("second"));
+  expect(starts.slot("fixture")?.state).toBe("waiting");
+  expect(workspaces.list()).toHaveLength(2);
+  await control("end", 1);
+});
+
+it("passes a blocked older return after Pause and admits a failed send only on retry", async () => {
+  await pair();
+  const a = await delivered();
+  await ask(a.workspaceId, a.chatId);
+  await schedule();
+  await reconciled(() => settled("second"));
+  const b = await starts.dispatch("second");
+  if (b.status !== "started") throw new Error(b.reason);
+  await control("pause", 1);
+  const question = await ask(b.workspaceId, b.chatId);
+  await reconciled(() => !starts.slot("second"));
+  const first = chats.deliver(a.chatId, "Still blocked");
+  const waiting = nextJob(b.chatId, "waiting");
+  await post(`/api/attention/questions/${question}/answer`, { answer: "Yes" });
+  const id = await waiting;
+  const ticket = starts.slot("fixture")?.ticket;
+  const retryTicket = starts.slot("second")?.ticket;
+  expect(ticket).toBeLessThan(retryTicket as number);
+  const send = vi.spyOn(agents.manager(), "prompt").mockRejectedValueOnce(new Error("Failed send"));
+  await control("resume", 2);
+  await reconciled(
+    () => !!chats.get(b.chatId).deliveryError && starts.slot("second")?.state === "waiting",
+  );
+  expect(starts.slot("second")?.ticket).toBe(retryTicket);
+  expect(send).toHaveBeenCalledTimes(1);
+  server.services.jobs.retry(id);
+  await reconciled(() => settled("second"));
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(starts.slot("second")).toEqual({ state: "active", ticket: retryTicket });
+  expect(chats.deliveryPending(first)).toBe(true);
+  expect(starts.slot("fixture")).toEqual({ state: "waiting", ticket });
+  await control("end", 3);
+});
+
+it("holds unknown decisions globally, scopes owned questions and verifies outside results again", async () => {
+  const other = await addCard(cards.get(cardId).projectId as string, "Independent");
+  const audit = await audits([other]);
+  versionId = audit.versionId;
+  const bindings = [];
+  for (const source of audit.sources) {
+    const sent = delivery();
+    const { workspace } = parse(
+      StartCardResponse,
+      await post(`/api/kanban/cards/${source}/start`, { isolation: "new" }),
+      "start",
+    );
+    await sent;
+    bindings.push(await audit.accept(source, workspace.id));
+  }
+  const [first] = bindings;
+  if (!first) throw new Error("Missing audit");
+  const scoped = await ask(first.workspaceId, (await chats.activeWorker(first.workspaceId)).id);
+  const planner = await workspaces.planner(audit.project.id);
+  const shared = await ask(planner.id, (await chats.activeWorker(planner.id)).id);
+  authorize(
+    versionId,
+    [
+      { cardId, bindings },
+      { cardId: other, reference: "other" },
+    ],
+    2,
+  );
+  await schedule();
+  await reconciled(() => true);
+  expect((await starts.currentWork(versionId))?.next).toEqual([]);
+  expect(cards.get(other).workspaceId).toBeUndefined();
+  const answer = (id: string) => post(`/api/attention/questions/${id}/answer`, { answer: "Yes" });
+  await answer(shared);
+  await reconciled(() => settled("other"));
+  expect((await starts.currentWork(versionId))?.members[0]?.decisionId).toBe(scoped);
+  await audit.write(first.workspaceId, "Changed");
+  await answer(scoped);
+  await reconciled(() => true);
+  expect((await starts.currentWork(versionId))?.members[0]?.state).toBe("blocked");
+  expect(cards.get(cardId).workspaceId).toBeUndefined();
+  await audit.accept(first.cardId, first.workspaceId, "replacement");
+  await reconciled(() => settled("fixture"));
+  expect(cards.get(cardId).workspaceId).toBeDefined();
+  const copy = cards.get(other).workspaceId;
+  if (!copy) throw new Error("Missing independent audit");
+  await audit.accept(other, copy);
+  await reconciled(() => settled("other") && !starts.slot("other"));
+  expect((await starts.currentWork(versionId))?.members[1]?.state).toBe("complete");
+  await audit.write(copy, "Replaced");
+  expect((await starts.currentWork(versionId))?.members[1]?.state).toBe("blocked");
+  await control("end", 1);
+});
+
+it("resumes only proven setup after an interrupted pass and never enrolls drafts or revoked grants", async () => {
+  const project = await projects.get(cards.get(cardId).projectId as string);
+  const other = await addCard(project.id, "Draft only");
+  const draft = drafts.propose(
+    project,
+    { key: "draft", hash: "draft" },
+    { selection: { cardIds: [other] }, plans: [plan(other)] },
+  );
+  activate(false);
+  await schedule();
+  expect(server.services.jobs.list({ kind: reconcile })).toHaveLength(0);
+  expect(await starts.currentWork(draft.versionId)).toBeUndefined();
+  activate(true);
+  let race: number | undefined;
+  workspaces.afterCopyCreated(async () => {
+    race = (await manual()).status;
+    await control("pause", 1);
+    await control("resume", 2);
+    await control("pause", 3);
+    return undefined;
+  });
+  await server.request("PATCH", `/api/kanban/cards/${cardId}`, { labels: ["start"] });
+  await reconciled(() => starts.plan(versionId)?.generation === 4);
+  expect(race).toBe(409);
+  const copy = onlyCopy();
+  expect(chats.inWorkspace(copy.id)).toEqual([]);
+  await schedule(2000);
+  const enqueue = vi.spyOn(chats, "deliver");
+  await control("resume", 4);
+  await reconciled(() => settled("fixture"));
+  expect(onlyCopy().id).toBe(copy.id);
+  expect(enqueue).toHaveBeenCalledTimes(1);
+  await control("end", 5);
+  await schedule(3000);
+  expect(
+    server.services.jobs.list({ kind: reconcile, states: ["running", "waiting"] }),
+  ).toHaveLength(0);
+  expect(cards.get(other).workspaceId).toBeUndefined();
+});
+
+it("resolves new prerequisite workspaces from completed dispatch receipts after release", async () => {
+  const { project, versionId, sources, accept } = await audits();
+  const predecessors = sources.map((cardId) => ({ cardId, reference: cardId }));
+  authorize(versionId, [
+    ...predecessors,
+    { cardId, bindings: predecessors.map((p) => ({ ...p, projectId: project.id, versionId })) },
+  ]);
+  expect(await dispatch()).toMatchObject({
+    status: "held",
+    reason: expect.stringContaining("receipt"),
+  });
+  for (const source of sources) {
+    const { workspaceId } = await delivered(source);
+    await accept(source, workspaceId);
+    expect(release(source)).toBe(true);
+  }
+  const { workspaceId } = await delivered();
+  expect(cards.get(cardId).workspaceId).toBe(workspaceId);
+});
+
 it.each(["the final checkout check", "the second prerequisite's final read"])(
   "holds delivery when an accepted prerequisite is replaced during %s",
   async (during) => {
-    const [project] = await projects.list();
-    if (!project) throw new Error("Missing project");
-    const projectId = project.id;
-    const sources: string[] = [];
-    for (const title of ["Contrast audit", "Focus audit"]) {
-      const { card } = parse(
-        Type.Object({ card: Card }),
-        await post("/api/kanban/cards", { title, projectId }),
-        "card",
-      );
-      sources.push(card.id);
-    }
-    const { versionId } = drafts.propose(
-      project,
-      { key: "audit", hash: "audit" },
-      {
-        selection: { cardIds: [...sources, cardId] },
-        activeLimit: 1,
-        plans: [
-          ...sources.map((id) => ({
-            ...plan(id),
-            result: { kind: "non-code" as const, summary: "Audit" },
-          })),
-          {
-            ...plan(cardId),
-            after: sources.map((id) => ({
-              cardId: id,
-              kind: "prerequisite",
-              reason: "Needs audit",
-            })),
-          },
-        ],
-      },
-    );
+    const { project, versionId, sources, accept, write } = await audits();
     const bindings = [];
-    const write = (id: string, text: string) =>
-      artifacts.write({ scope: "workspace", id }, "audit.md", text);
     for (const source of sources) {
       const sent = delivery();
       const { workspace } = parse(
@@ -358,22 +1087,11 @@ it.each(["the final checkout check", "the second prerequisite's final read"])(
         "start",
       );
       await sent;
-      const binding = { projectId, cardId: source, versionId, workspaceId: workspace.id };
-      bindings.push(binding);
-      await write(workspace.id, "Original");
-      const { approvalId } = await evidence.submit(binding, "audit.md", source);
-      const decision = delivery();
-      await post(`/api/attention/approvals/${approvalId}/approve`, {});
-      await decision;
+      bindings.push(await accept(source, workspace.id));
     }
+    authorize(versionId, [{ cardId, bindings }]);
     const [first, second] = bindings;
     if (!first || !second) throw new Error("Missing audit workspaces");
-    server.store.run(
-      `UPDATE supervision_dispatch_grants SET authorization = json_set(authorization,
-    '$.versionId', ?, '$.bindings', json(?)) WHERE reference = 'fixture'`,
-      versionId,
-      JSON.stringify(bindings),
-    );
     vi.spyOn(projects.vcsFor(project), "verifyCheckout").mockImplementationOnce(async () => {
       if (during === "the final checkout check") await write(first.workspaceId, "Replacement");
       else {
@@ -416,10 +1134,7 @@ it("shows only the dispatched member and admits its pipeline, not a sibling's de
       plans: [member, plan(card.id)],
     },
   );
-  server.store.run(
-    "UPDATE supervision_dispatch_grants SET authorization = json_set(authorization, '$.versionId', ?)",
-    versionId,
-  );
+  authorize(versionId, [{ cardId }]);
   const { workspaceId, chatId } = await delivered();
   const caller = bridge(workspaceId, chatId);
   expect((await caller.coverage("?versionId=other")).status).toBe(400);
@@ -483,11 +1198,11 @@ const userRun = (workspaceId: string) =>
     brief: "User work",
   });
 
-it("allows cuts only on supervised runs, not user runs reporting to the same chat", async () => {
+const done = { summary: "Done", tests: [{ name: "contrast" }] };
+async function workerRun(worker: unknown[]) {
   await stop();
   const script = join(scratch, "script.json");
-  const done = { summary: "Done", tests: [{ name: "contrast" }] };
-  writeFileSync(script, JSON.stringify({ worker: [done, done] }));
+  writeFileSync(script, JSON.stringify({ worker }));
   await boot(1000, script);
   const { workspaceId, chatId } = await delivered();
   const dir = join(server.paths.root, "pipelines");
@@ -496,6 +1211,175 @@ it("allows cuts only on supervised runs, not user runs reporting to the same cha
     join(dir, "default.toml"),
     'id = "default"\n[[stage]]\nname = "implement"\nrole = "worker"\ntier = "route"\n',
   );
+  return { workspaceId, chatId, script };
+}
+
+it.each(["resume", "end"])(
+  "lets running stages finish during Pause and admits one retained retry after %s",
+  async (action) => {
+    const { workspaceId, chatId, script } = await workerRun([{ error: "usage limit" }, done]);
+    const blocked = nextJob(workspaceId, "waiting", "pipelines.stage");
+    expect((await bridge(workspaceId, chatId).start()).status).toBe(201);
+    await control("pause", 1);
+    const job = await blocked;
+    const [run] = pipelines.runsOf(workspaceId);
+    if (!run) throw new Error("Missing run");
+    if (!run.blocked)
+      await new Promise<void>((resolve) =>
+        pipelines.onChange(() => {
+          if (pipelines.get(run.id).blocked) resolve();
+        }),
+      );
+    expect(pipelines.get(run.id).blocked).toContain("usage limit");
+    expect(release("fixture")).toBe(true);
+    const paused = nextJob(workspaceId, "waiting", "pipelines.stage");
+    expect((await server.request("POST", `/api/pipelines/runs/${run.id}/retry`)).status).toBe(200);
+    await paused;
+    const held = nextJob(workspaceId, "waiting", "pipelines.stage");
+    server.services.jobs.retry(job);
+    await held;
+    expect(pipelines.get(run.id).turns[0]?.attempts).toBeUndefined();
+    await stop();
+    await boot(2000, script);
+    if (server.services.jobs.get(job)?.state !== "waiting")
+      await nextJob(workspaceId, "waiting", "pipelines.stage");
+    expect(pipelines.get(run.id).turns[0]?.attempts).toBeUndefined();
+    await control(action, 2);
+    const ended = new Promise<PipelineRun>((resolve) => pipelines.afterRunEnded(resolve));
+    if (action === "end") {
+      expect(
+        (await server.request("POST", "/api/supervision-dispatch/plans/continue", { workspaceId }))
+          .status,
+      ).toBe(200);
+    } else expect(await starts.reacquire("fixture")).toMatchObject({ status: "started" });
+    starts.wake("fixture");
+    starts.wake("fixture");
+    expect(await ended).toMatchObject({ state: "passed", turns: [{ attempts: 2 }] });
+    if (action === "end") {
+      const caller = bridge(workspaceId, chatId);
+      expect((await caller.start()).status).toBe(403);
+      expect((await caller.cut(run.id)).status).toBe(403);
+    }
+  },
+);
+
+it.each(["stops", "blocks again"])(
+  "holds a retry prompt when its source run %s before delivery",
+  async (event) => {
+    const { workspaceId, chatId } = await workerRun([{ error: "usage limit" }, done]);
+    const blocked = new Promise<PipelineRun>((resolve) =>
+      pipelines.onChange(() => {
+        const [run] = pipelines.runsOf(workspaceId);
+        if (run?.blocked) resolve(run);
+      }),
+    );
+    expect((await bridge(workspaceId, chatId).start()).status).toBe(201);
+    const run = await blocked;
+    const worker = run.workerAgentId;
+    if (!worker) throw new Error("Missing worker");
+    const manager = agents.manager();
+    const prompt = manager.prompt.bind(manager);
+    const sends = vi.spyOn(manager, "prompt").mockImplementation(async (...args) => {
+      if (args[0] === worker) {
+        if (event === "blocks again") throw new Error("Send refused");
+        pipelines.stop(run.id, "Stopped during admission");
+      }
+      return prompt(...args);
+    });
+    const held = nextJob(worker, "waiting");
+    const failed = new Promise<void>((resolve) =>
+      server.services.jobs.onChange((job) => {
+        if (
+          job.kind === "pipelines.stage" &&
+          job.key === workspaceId &&
+          job.state === "waiting" &&
+          job.error
+        )
+          resolve();
+      }),
+    );
+    expect((await server.request("POST", `/api/pipelines/runs/${run.id}/retry`)).status).toBe(200);
+    const job = await held;
+    if (event === "blocks again") await failed;
+    const retry = nextJob(worker, "waiting");
+    server.services.jobs.retry(job);
+    await retry;
+    expect(sends.mock.calls.filter(([id]) => id === worker)).toHaveLength(1);
+    expect(starts.work("fixture")?.pending).toBe(true);
+  },
+);
+
+async function reusableWorker() {
+  const { workspaceId, chatId, script } = await workerRun([done, "hang"]);
+  const passed = new Promise<PipelineRun>((resolve) => pipelines.afterRunEnded(resolve));
+  expect((await bridge(workspaceId, chatId).start()).status).toBe(201);
+  const run = await passed;
+  const worker = run.workerAgentId;
+  if (!worker) throw new Error("Missing worker");
+  return { workspaceId, chatId, script, run, worker };
+}
+
+it("keeps an older stage delivery held when an ordinary run reuses its worker", async () => {
+  const { chatId, run, worker } = await reusableWorker();
+  expect(release("fixture")).toBe(true);
+  const held = nextJob(worker, "waiting");
+  const id = chats.deliver(worker, "Pending stage input");
+  const job = await held;
+  expect(await starts.reacquire("fixture")).toMatchObject({ status: "started" });
+  const woken = nextJob(worker, "waiting");
+  const reuse = await pipelines.cut(run.id, ["Trim"], chatId);
+  // Model a pre-existing ordinary reuse: its run has no supervision receipt.
+  server.store.run("DELETE FROM supervision_dispatch_runs WHERE runId = ?", reuse.id);
+  await control("end", 1);
+  await woken;
+  expect(pipelines.get(reuse.id).workerAgentId).toBe(worker);
+  const retried = nextJob(worker, "waiting");
+  server.services.jobs.retry(job);
+  await retried;
+  expect(chats.deliveryPending(id)).toBe(true);
+});
+
+it("holds legacy stage input across ordinary reuse, restart and raw retry until manual release", async () => {
+  const { workspaceId, chatId, script, run, worker } = await reusableWorker();
+  await control("end", 1);
+  await stop();
+  await boot(2000, script, undefined, true);
+  const held = nextJob(worker, "waiting");
+  const id = chats.deliver(worker, "Older input");
+  const job = await held;
+  const woken = nextJob(worker, "waiting");
+  const reuse = await pipelines.cut(run.id, ["Trim"], chatId);
+  await woken;
+  expect(pipelines.get(reuse.id).workerAgentId).toBe(worker);
+  await stop();
+  await boot(3000, script);
+  const settled = async () => {
+    if (server.services.jobs.get(job)?.state === "running")
+      await new Promise<void>((resolve) =>
+        server.services.jobs.onChange((j) => {
+          if (j.id === job && j.state !== "running") resolve();
+        }),
+      );
+    expect(chats.deliveryPending(id)).toBe(true);
+  };
+  await settled();
+  server.services.jobs.retry(job);
+  await settled();
+  const sent = nextJob(worker, "done");
+  expect(
+    (await server.request("POST", "/api/supervision-dispatch/plans/continue", { workspaceId }))
+      .status,
+  ).toBe(200);
+  await sent;
+  expect(chats.deliveryPending(id)).toBe(false);
+});
+
+it("allows cuts only on supervised runs, not user runs reporting to the same chat", async () => {
+  const setup = vi.spyOn(pipelinesModule, "setup");
+  const { workspaceId, chatId } = await workerRun([done, done]);
+  const host = setup.mock.calls[0]?.[0];
+  setup.mockRestore();
+  if (!host) throw new Error("Missing pipeline host");
   const ended = () => new Promise<PipelineRun>((resolve) => pipelines.afterRunEnded(resolve));
   const user = ended();
   expect((await userRun(workspaceId)).status).toBe(201);
@@ -510,7 +1394,18 @@ it("allows cuts only on supervised runs, not user runs reporting to the same cha
   const passed = await supervised;
   expect(passed.state).toBe("passed");
   server.services.jobs.stop();
-  expect(await pipelines.cut(passed.id, cuts, chatId)).toMatchObject({ pipelineId: "cut", cuts });
+  expect(release("fixture")).toBe(true);
+  await expect(pipelines.cut(passed.id, cuts, chatId)).rejects.toMatchObject({
+    code: "supervision_denied",
+  });
+  starts.queueReturn("fixture", true);
+  expect(await starts.reacquire("fixture")).toMatchObject({ status: "started" });
+  // IDs need not sort in start order within the same millisecond.
+  vi.spyOn(host, "now").mockReturnValue(passed.createdAt);
+  vi.spyOn(host, "newId").mockReturnValueOnce("01FIRST0000000000000000000");
+  const cut = await pipelines.cut(passed.id, cuts, chatId);
+  expect(cut).toMatchObject({ pipelineId: "cut", cuts, createdAt: passed.createdAt });
+  expect((await starts.currentWork(versionId))?.members[0]?.runId).toBe(cut.id);
 });
 
 it("refuses a competing board start and holds a material edit during setup", async () => {
