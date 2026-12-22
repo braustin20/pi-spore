@@ -611,8 +611,7 @@ function ChatView({
       >
         <div
           className={cn(
-            "relative flex items-center gap-2",
-            label && "h-11",
+            "relative flex h-11 items-center gap-2",
             jump && "pr-13",
             hidden && "order-last",
           )}

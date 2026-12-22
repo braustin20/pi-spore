@@ -454,7 +454,7 @@ describe("chat panels", () => {
   });
 
   it("hides a phone draft on sustained travel and restores it without following or focusing", async () => {
-    const { section, scroller, emit, send } = await renderChat([], true);
+    const { section, scroller, emit, send, update } = await renderChat([], true);
     let height = 1400;
     const geometry = scrollGeometry(scroller, () => height);
     const stream = (text: string) =>
@@ -489,6 +489,10 @@ describe("chat panels", () => {
 
     geometry.resetWrites();
     geometry.scroll(980);
+    update([{ role: "assistant", content: "First" }]);
+    const jump = section.querySelector('[aria-label="Jump to bottom"]');
+    expect(jump?.parentElement?.classList).toContain("h-11");
+    expect(geometry.top).toBe(980);
     height += 300;
     stream("Growing");
     expect(geometry.top).toBe(980);
