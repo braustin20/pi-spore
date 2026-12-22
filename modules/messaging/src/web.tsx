@@ -1,8 +1,10 @@
 import { AttentionWebKey } from "@pi-spore/mod-attention/web";
+import { WorkspaceViewKey } from "@pi-spore/mod-workspaces/web";
 import { useApi, type WebModule } from "@pi-spore/module-api";
 import type { HomeNotice, MessagingAction } from "@pi-spore/shared";
 import { Button, Textarea } from "@pi-spore/ui";
 import { useState } from "react";
+import { externalAgents } from "./agent-thread.js";
 
 function MessageActions({ item }: { item: HomeNotice }) {
   const api = useApi();
@@ -86,6 +88,7 @@ export const messagingWeb: WebModule = {
   requires: ["projects", "agents", "memory", "workspaces", "attention"],
   core: false,
   setup(host) {
+    host.use(WorkspaceViewKey).setExternalAgents(externalAgents);
     host.use(AttentionWebKey).addNoticeView("messaging", MessageActions);
   },
 };
