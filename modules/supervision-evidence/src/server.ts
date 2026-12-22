@@ -160,7 +160,7 @@ export const supervisionEvidenceModule: ServerModule = {
     async function checkPath(
       path: PrerequisitePath,
       created?: CreatedCheckout,
-    ): ReturnType<SupervisionEvidence["preflight"]> {
+    ): ReturnType<SupervisionEvidence["verifyCreated"]> {
       const held = (reason: string) => ({ status: "held" as const, reason });
       try {
         const before = removals;
@@ -198,23 +198,27 @@ export const supervisionEvidenceModule: ServerModule = {
         }
         if (before !== removals) return checkPath(path, created);
         if (!merges.size && !acceptances.length) return { status: "empty" };
-        resolve();
-        for (const [binding, approvalId] of accepted) {
-          if (latest(binding)?.approvalId !== approvalId)
-            return held(`Submission changed for card ${binding.cardId}`);
+        function assertCurrent() {
+          if (before !== removals) throw new Error("Project registration changed");
+          resolve();
+          for (const [binding, approvalId] of accepted) {
+            if (latest(binding)?.approvalId !== approvalId)
+              throw new Error(`Submission changed for card ${binding.cardId}`);
+          }
         }
-        return { status: "ready" };
+        assertCurrent();
+        return { status: "verified", assertCurrent };
       } catch (error) {
         return held((error as Error).message);
       }
     }
 
     const evidence: SupervisionEvidence = {
-      preflight: (path) => checkPath(path),
-      async verifyCreated(path, created) {
-        const result = await checkPath(path, created);
-        return result.status === "ready" ? { status: "verified" } : result;
+      async preflight(path) {
+        const result = await checkPath(path);
+        return result.status === "verified" ? { status: "ready" } : result;
       },
+      verifyCreated: checkPath,
       async submit(binding, path, key) {
         const replay = () => {
           const prior = store.get<Result>(

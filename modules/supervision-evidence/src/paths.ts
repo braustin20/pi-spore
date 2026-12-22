@@ -116,6 +116,11 @@ export function resolvePath(
   }
 
   visit(path.cardId, path.versionId);
+  if (
+    path.exact &&
+    (checked.size !== path.bindings.length + 1 || [...published].some((id) => !merges.has(id)))
+  )
+    throw new Error("Prerequisite bindings do not match this path");
   if (created) {
     const copy = workspace(created.workspace.id, path.cardId);
     if (

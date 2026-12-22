@@ -166,7 +166,7 @@ export const workspacesModule: ServerModule = {
 
     const create = async (
       request: CreateWorkspaceRequest,
-      options: { overrideSource?: "run"; planner?: boolean } = {},
+      options: Parameters<Workspaces["create"]>[1] & { planner?: boolean } = {},
     ): Promise<CreateWorkspaceResponse> => {
       const project = await projects.get(request.projectId);
       const provider = projects.vcsFor(project);
@@ -185,7 +185,7 @@ export const workspacesModule: ServerModule = {
         );
       }
 
-      const id = host.newId();
+      const id = options.reservation?.workspaceId ?? host.newId();
       const slug = slugify(request.name);
       const short = id.slice(-6).toLowerCase();
       const source = options.overrideSource ?? "workspace";
@@ -207,6 +207,7 @@ export const workspacesModule: ServerModule = {
             : (request.line as string);
         // Providers create only the copy itself, not the per-project folder around it.
         await mkdir(dirname(path), { recursive: true });
+        options.reservation?.check();
         const location = await provider.createCopy(project, {
           isolation: request.isolation,
           path,
@@ -221,6 +222,8 @@ export const workspacesModule: ServerModule = {
           // A trait's fix-up on the new copy only, never on the main checkout.
           await config.afterCopy(path);
         } catch (error) {
+          // A reserved copy belongs to a durable claim. Leave uncertain work for inspection.
+          if (options.reservation) throw error;
           // Leave nothing half-made behind: the copy is new and holds no work yet.
           await provider
             .removeCopy(project, location, { force: true })
@@ -277,7 +280,9 @@ export const workspacesModule: ServerModule = {
       publish(workspace);
       const steps: StepReport[] = [];
       if (request.isolation !== "in-place") {
+        if (options.reservation) await options.reservation.beforeSetup(workspace);
         for (const listener of createdListeners) {
+          options.reservation?.check();
           // The workspace exists now; a step that breaks is reported, not allowed to hide it.
           const report = await listener(workspace).catch(
             (error: unknown): StepReport => ({

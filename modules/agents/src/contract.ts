@@ -176,6 +176,8 @@ export interface Agents {
    * call; an existing chat keeps its own.
    */
   activeWorker(workspaceId: string, options?: { model?: string }): Promise<Agent>;
+  /** In the caller's delivery transaction, only for a new workspace without any chats. */
+  createFirstWorker(workspaceId: string, model: string): Agent;
   /**
    * Creates a pipeline stage agent: kind `stage`, active, with the given role, title, and model (`provider/id`).
    * It starts no process. A caller runs it in `store.transaction` together with `deliver`, so the agent starts only

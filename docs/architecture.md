@@ -661,6 +661,10 @@ See [ADR 0004](decisions/0004-state-in-sqlite.md).
   card, workspace, relative artifact path, fingerprint, per-card version number and Home approval ID. Only the
   decision changes. The evidence owner records it in the same transaction as the approval. It does not store
   file bodies or return notes.
+- **Supervised starts.** `supervision_dispatch_grants` holds active authorization separately from drafts.
+  Only tests populate it. `supervision_dispatch_claims` reserves one workspace ID per reference and card, and
+  one slot per version and slot number. It binds the grant digest, successful setup evidence and final chat
+  and delivery IDs. No scheduler, release or recovery job runs.
 - This is weaker than Pi Durable in one place: a model turn cut off by a crash is not replayed token by token. Pi's
   session file keeps everything up to the last completed message, and the job decides how to continue.
 
@@ -2676,8 +2680,8 @@ production submitter, bridge tool or submission route. A trusted server caller m
   otherwise `{ ok: false, reason }`. Call it again at use time. It does not check the dependency graph, grant
   authority, verify code, or start work. Outside work without trusted evidence must wait.
 
-The same internal service checks one prerequisite path. There is no dispatcher. A future trusted caller must
-supply the project, exact agreed version and dependent card, plus the agreed result binding for each predecessor.
+The same internal service checks one prerequisite path. A trusted caller must supply the project, exact agreed
+version and dependent card, plus the agreed result binding for each predecessor.
 It must know which work each workspace was created for. A draft, a board link or a branch name cannot establish
 that. The caller must check permission separately.
 
@@ -2697,6 +2701,25 @@ that. The caller must check permission separately.
   copy. Only this call can return `verified`. Both checks revalidate local bindings after asynchronous reads.
   These are point-in-time reads, not a lock across GitHub, checkout and files. Recheck at use; never cache success
   as permission.
+
+`supervision-dispatch` exposes only `SupervisionDispatchKey.dispatch(reference)` to server modules (ADR 0237).
+There is no production issuer, route, agent tool or automatic caller. The planner remains read-only apart from
+its existing tools. This service neither admits pipelines nor changes the orchestrator's rules.
+
+- The active authorization names one project, version, member, new isolated target and explicit base,
+  `spore/auto`, start and plan permission, slot, active limit and exact prerequisite bindings. The member must
+  use `default` slices, have no conflicting model and still be unchanged, unlinked and in Backlog or Ready.
+  Open blockers, member decisions or open project questions and approvals hold the start. The provider must
+  support branch, head and checkout verification.
+- Kanban serializes conflicting starts across ordinary, approval and internal callers. `IsolatedStartKey` uses
+  the same start path without a blocked override. After preflight the dispatcher reserves the ID before copy
+  creation. A failed step or interruption before recorded success leaves a claim for inspection, not another
+  attempt at creation. A retry needs the same authorization and matching active copy, branch, head and warnings.
+- The dispatcher checks the actual checkout even for an empty path, calls `verifyCreated`, and rechecks live
+  eligibility in the commit. The first worker, link, move, ordinary card brief with a plan version reference,
+  bounded memory query and receipt commit together. `started` replays the original workspace, chat and delivery
+  IDs even after revocation; that receipt is not current authority. `held` gives a reason. Enqueue is once;
+  the existing delivery transport is still at least once.
 
 API under `/api/kanban`:
 

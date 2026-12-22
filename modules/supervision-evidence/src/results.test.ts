@@ -229,7 +229,7 @@ it("checks archived PR results against the created checkout, not the feature tip
     reason: expect.stringContaining(squash),
   });
   const current = await create("Current", squash);
-  expect(await evidence.verifyCreated(request, current)).toEqual({ status: "verified" });
+  expect(await evidence.verifyCreated(request, current)).toMatchObject({ status: "verified" });
   expect(
     await evidence.verifyCreated(request, { ...current, warnings: ["Could not fetch origin"] }),
   ).toMatchObject({ status: "held" });
@@ -273,12 +273,15 @@ it("checks transitive outside acceptance and open blockers only on the ordered p
   await post(`/api/kanban/cards/${binding.cardId}/move`, { column: "done" });
   expect(await evidence.preflight(request)).toEqual({ status: "ready" });
   const created = await workspaces.create({ projectId, name: "Follow-up", isolation: "new" });
-  expect(await evidence.verifyCreated(request, created)).toEqual({ status: "verified" });
+  const verified = await evidence.verifyCreated(request, created);
+  if (verified.status !== "verified") throw new Error("Expected verified result");
   await write("Replaced");
   expect(await evidence.verifyCreated(request, created)).toMatchObject({
     status: "held",
     reason: expect.stringContaining(binding.cardId),
   });
+  await submit("replacement");
+  expect(() => verified.assertCurrent()).toThrow("Submission changed");
   expect(await evidence.preflight({ ...request, cardId: other })).toEqual({ status: "empty" });
 });
 

@@ -25,6 +25,7 @@
     "@pi-spore/mod-providers": "0.0.0",
     "@pi-spore/mod-runs": "0.0.0",
     "@pi-spore/mod-supervision": "0.0.0",
+    "@pi-spore/mod-supervision-dispatch": "0.0.0",
     "@pi-spore/mod-supervision-evidence": "0.0.0",
     "@pi-spore/mod-terminals": "0.0.0",
     "@pi-spore/mod-unity": "0.0.0",
