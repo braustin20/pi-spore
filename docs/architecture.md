@@ -906,7 +906,9 @@ fail_first = "artifact"
   waits for this check instead of starting in the approval transaction. `pipelines_stage_deliveries` binds
   stage prompts to the run, boot and return ID. A running pipeline can keep working through Pause or End;
   its local stage prompts need no new slot. A return prompt, a stage answer or a restored prompt must pass
-  the delivery check. Only the original orchestrator receives delegated plan coverage.
+  the delivery check. A pending delivery stays bound to its original run even when another run reuses
+  the stage agent. Only the original orchestrator receives delegated plan coverage. Replacement worker
+  chats use ordinary prompt delivery.
 - **End message** (ADR 0162). When a run that is not a lane ends (`passed`, `failed`, or `stopped`), its asking chat
   gets one message in the transaction that ends it: the run, its workspace, the state, the failure or stop text, and
   under `Reviews:` each reviewer stage's last review (stage, round, verdict) with its findings. A finding a polish
@@ -2772,8 +2774,9 @@ There is no production issuer, dispatch route, agent dispatch tool or automatic 
   capacity, reacquires it or schedules starts.
 - `POST /api/supervision-dispatch/plans/continue` takes the user token and `{ workspaceId }` for a completed
   start after End. It releases only the pending deliveries and pipeline return intent in that workspace at
-  that instant. Later input stays held. The bound chat gets ordinary plan confirmation and run rules, not
-  coverage. This neither reopens the plan nor grants permission to publish.
+  that instant. Later input stays held. The bound chat gets no coverage and cannot start new runs or
+  cuts. The user can still start a run directly. This neither reopens the plan nor grants permission to
+  publish.
 
 API under `/api/kanban`:
 

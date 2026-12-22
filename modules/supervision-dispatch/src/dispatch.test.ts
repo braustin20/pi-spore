@@ -252,6 +252,8 @@ function bridge(workspaceId: string, agentId: string) {
       server.request("GET", `/api/bridge/supervision/coverage${query}`, undefined, headers),
     start: (fields = {}) =>
       server.request("POST", "/api/bridge/pipelines", { brief: "work.md", ...fields }, headers),
+    cut: (id: string) =>
+      server.request("POST", `/api/bridge/pipelines/${id}/cut`, { cuts: ["Trim"] }, headers),
   };
 }
 
@@ -436,6 +438,23 @@ it("rechecks startup and releases only the user's snapshot after End without res
   });
   await later;
   expect(starts.work("fixture")?.pending).toBe(true);
+});
+
+it("sends ordinary prompts to a replacement worker without reserving a return", async () => {
+  const { workspaceId, chatId } = await delivered();
+  await chats.stop(chatId);
+  expect(release("fixture")).toBe(true);
+  expect(
+    (await server.request("POST", "/api/agents/chats", { workspaceId, kind: "worker" })).status,
+  ).toBe(201);
+  const replacement = await chats.activeWorker(workspaceId);
+  expect(await post(`/api/agents/${replacement.id}/prompt`, { message: "Manual work" })).toEqual({
+    disposition: "started",
+  });
+  const sent = nextJob(replacement.id, "done");
+  chats.deliver(replacement.id, "Follow up");
+  await sent;
+  expect(starts.slot("fixture")).toBeUndefined();
 });
 
 it("allows Review returns only for a matching open workspace PR", async () => {
@@ -899,8 +918,38 @@ it.each(["resume", "end"])(
     starts.wake("fixture");
     starts.wake("fixture");
     expect(await ended).toMatchObject({ state: "passed", turns: [{ attempts: 2 }] });
+    if (action === "end") {
+      const caller = bridge(workspaceId, chatId);
+      expect((await caller.start()).status).toBe(403);
+      expect((await caller.cut(run.id)).status).toBe(403);
+    }
   },
 );
+
+it("keeps an older stage delivery held when an ordinary run reuses its worker", async () => {
+  const { workspaceId, chatId } = await workerRun([done]);
+  const passed = new Promise<PipelineRun>((resolve) => pipelines.afterRunEnded(resolve));
+  expect((await bridge(workspaceId, chatId).start()).status).toBe(201);
+  const run = await passed;
+  const worker = run.workerAgentId;
+  if (!worker) throw new Error("Missing worker");
+  expect(release("fixture")).toBe(true);
+  const held = nextJob(worker, "waiting");
+  const id = chats.deliver(worker, "Pending stage input");
+  const job = await held;
+  expect(await starts.reacquire("fixture")).toMatchObject({ status: "started" });
+  const woken = nextJob(worker, "waiting");
+  const reuse = await pipelines.cut(run.id, ["Trim"], chatId);
+  // Model a pre-existing ordinary reuse: its run has no supervision receipt.
+  server.store.run("DELETE FROM supervision_dispatch_runs WHERE runId = ?", reuse.id);
+  await control("end", 1);
+  await woken;
+  expect(pipelines.get(reuse.id).workerAgentId).toBe(worker);
+  const retried = nextJob(worker, "waiting");
+  server.services.jobs.retry(job);
+  await retried;
+  expect(chats.deliveryPending(id)).toBe(true);
+});
 
 it("allows cuts only on supervised runs, not user runs reporting to the same chat", async () => {
   const { workspaceId, chatId } = await workerRun([done, done]);

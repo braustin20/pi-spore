@@ -71,7 +71,7 @@ export interface DeliveriesOptions {
   /** The error of an agent's pending delivery was set or cleared. Called inside the step's commit. */
   changed(agentId: string): void;
   /** A message for the agent was stored. Called inside `add`'s transaction. */
-  queued(agentId: string): void;
+  queued(agentId: string, deliveryId: string): void;
 }
 
 /**
@@ -116,7 +116,7 @@ export class Deliveries {
         this.options.now(),
       );
       // A queued message is work for the agent, so it stops waiting for the user (architecture 11b).
-      this.options.queued(agentId);
+      this.options.queued(agentId, id);
       this.startJob(id, agentId);
       // An older row that waits after a failed send blocks this one, so a new message tries it again.
       this.options.jobs.wake(DELIVERY_JOB, agentId);
@@ -124,11 +124,11 @@ export class Deliveries {
     });
   }
 
-  pending(id: string): boolean {
-    return !!this.options.store.get(
-      "SELECT 1 FROM agents_deliveries WHERE id = ? AND state = 'pending'",
+  pendingAgent(id: string): string | undefined {
+    return this.options.store.get<{ agent_id: string }>(
+      "SELECT agent_id FROM agents_deliveries WHERE id = ? AND state = 'pending'",
       id,
-    );
+    )?.agent_id;
   }
 
   cancel(id: string): boolean {

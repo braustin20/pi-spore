@@ -809,14 +809,20 @@ export const pipelinesModule: ServerModule = {
       const id = agents.deliver(agentId, message);
       if (returns?.governed(run.id)) {
         host.store.run(
-          "INSERT INTO pipelines_stage_deliveries VALUES (?, ?, ?, ?)",
-          id,
-          run.id,
+          "UPDATE pipelines_stage_deliveries SET boot = ?, return_id = ? WHERE delivery_id = ? AND run_id = ?",
           bootId,
           run.return_id,
+          id,
+          run.id,
         );
       }
     };
+    const latestStageRun = (agentId: string) =>
+      host.store.get<RunRow>(
+        `SELECT r.* FROM pipelines_runs r JOIN pipelines_turns t ON t.run_id = r.id
+         WHERE t.agent_id = ? ORDER BY t.rowid DESC LIMIT 1`,
+        agentId,
+      );
     host.provide(PipelineReturnsKey, (gate) => {
       if (returns) throw new Error("Pipeline returns already registered");
       returns = gate;
@@ -826,31 +832,51 @@ export const pipelinesModule: ServerModule = {
             `SELECT * FROM pipelines_runs WHERE workspace_id = ? AND ${ACTIVE_RUN}`,
             workspaceId,
           );
-          if (!run || !gate.governed(run.id)) return;
-          const stages = turnRows(run.id)
-            .filter((t) => !t.report && !t.error)
-            .map((t) => t.agent_id);
+          const stages = new Set<string>();
+          const bindings = host.store.all<{ delivery_id: string }>(
+            `SELECT delivery_id FROM pipelines_stage_deliveries d JOIN pipelines_runs r ON r.id = d.run_id
+             WHERE r.workspace_id = ?`,
+            workspaceId,
+          );
+          for (const row of bindings) {
+            const agent = agents.pendingAgent(row.delivery_id);
+            if (agent) stages.add(agent);
+          }
+          if (!run || !gate.governed(run.id))
+            return { intent: null, stages: [...stages], running: false };
+          for (const t of turnRows(run.id)) {
+            if (!t.report && !t.error) stages.add(t.agent_id);
+          }
           const running =
             run.state === "running" && !run.return_id && run.paused_at === null && !blockedOf(run);
-          return { intent: run.return_id, stages, running };
+          return { intent: run.return_id, stages: [...stages], running };
         },
-        stage(agentId, deliveryId) {
-          const run = host.store.get<RunRow>(
-            `SELECT r.* FROM pipelines_runs r JOIN pipelines_turns t ON t.run_id = r.id
-             WHERE t.agent_id = ? ORDER BY t.rowid DESC LIMIT 1`,
-            agentId,
-          );
+        bindStage(agentId, deliveryId) {
+          const run = latestStageRun(agentId);
           if (!run || !gate.governed(run.id)) return;
-          const row = host.store.get<{ boot: string; return_id: string | null }>(
-            "SELECT boot, return_id FROM pipelines_stage_deliveries WHERE delivery_id = ? AND run_id = ?",
-            deliveryId ?? null,
+          host.store.run(
+            "INSERT INTO pipelines_stage_deliveries VALUES (?, ?, 'external', NULL)",
+            deliveryId,
             run.id,
           );
+        },
+        stage(agentId, deliveryId) {
+          const row =
+            deliveryId === undefined
+              ? undefined
+              : host.store.get<{ run_id: string; boot: string; return_id: string | null }>(
+                  "SELECT * FROM pipelines_stage_deliveries WHERE delivery_id = ?",
+                  deliveryId,
+                );
+          const run = row ? requireRun(row.run_id) : latestStageRun(agentId);
+          if (!run || (!row && !gate.governed(run.id))) return;
           return {
             runId: run.id,
             chatId: run.asking_agent_id,
             local:
               row?.boot === bootId &&
+              run.state === "running" &&
+              gate.governed(run.id) &&
               !row.return_id &&
               !run.return_id &&
               !agents.get(agentId).deliveryError,
@@ -1061,8 +1087,19 @@ export const pipelinesModule: ServerModule = {
         host.now(),
         runId,
       );
-      if (returns?.governed(runId))
-        host.store.run("DELETE FROM pipelines_stage_deliveries WHERE run_id = ?", runId);
+      if (returns?.governed(runId)) {
+        const rows = host.store.all<{ delivery_id: string }>(
+          "SELECT delivery_id FROM pipelines_stage_deliveries WHERE run_id = ?",
+          runId,
+        );
+        for (const { delivery_id } of rows) {
+          if (!agents.deliveryPending(delivery_id))
+            host.store.run(
+              "DELETE FROM pipelines_stage_deliveries WHERE delivery_id = ?",
+              delivery_id,
+            );
+        }
+      }
       const row = requireRun(runId);
       const ended = viewOf(row);
       for (const listener of endListeners) listener(ended);

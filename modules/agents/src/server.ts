@@ -408,7 +408,8 @@ export function createAgentsModule(
             const recheck =
               check &&
               (() => {
-                if (!check() || !queue.pending(deliveryId)) throw new DeliveryHeld();
+                if (!check() || queue.pendingAgent(deliveryId) !== agentId)
+                  throw new DeliveryHeld();
               });
             recheck?.();
             const context = options?.context;
@@ -426,9 +427,9 @@ export function createAgentsModule(
           }
         },
         changed: (agentId) => agents.deliveryChanged(agentId),
-        queued: (agentId) => {
+        queued: (agentId, deliveryId) => {
           agents.seen(agentId);
-          admission?.queued(agents.view(agentId));
+          admission?.queued(agents.view(agentId), deliveryId);
         },
       });
       host.provide(DeliveryAdmissionKey, (gate) => {
@@ -590,7 +591,8 @@ export function createAgentsModule(
             context && { context, whileBusy: "followUp", images: [] },
           );
         },
-        deliveryPending: (id) => queue.pending(id),
+        deliveryPending: (id) => !!queue.pendingAgent(id),
+        pendingAgent: (id) => queue.pendingAgent(id),
         cancelDelivery: (id) => queue.cancel(id),
         dropNotices: (agentId) => queue.drop(agentId, true),
         setDeliveryContext: (prepare) => {

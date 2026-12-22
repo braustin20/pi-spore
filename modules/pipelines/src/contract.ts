@@ -63,6 +63,7 @@ export const PipelineReturnsKey = defineInterface<
     pending(
       workspaceId: string,
     ): { intent: string | null; stages: string[]; running: boolean } | undefined;
+    bindStage(agentId: string, deliveryId: string): void;
     stage(
       agentId: string,
       deliveryId?: string,

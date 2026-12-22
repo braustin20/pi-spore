@@ -164,6 +164,7 @@ export interface Agents {
    */
   deliver(agentId: string, message: string, context?: DeliveryQuery | DeliveryNotice): string;
   deliveryPending(deliveryId: string): boolean;
+  pendingAgent(deliveryId: string): string | undefined;
   /** Cancels just this delivery. Returns false if it is no longer pending. */
   cancelDelivery(deliveryId: string): boolean;
   /** Cancel only pending private context notices, leaving all other messages in place. */
@@ -324,7 +325,7 @@ export const AgentsKey = defineInterface<Agents>("agents", "agents");
 
 export interface DeliveryAdmission {
   durable(agent: Agent): boolean;
-  queued(agent: Agent): void;
+  queued(agent: Agent, deliveryId: string): void;
   /** False holds the row. A check runs again after startup, immediately before sending. */
   prepare(agent: Agent, deliveryId: string): Promise<false | (() => boolean)> | undefined;
 }

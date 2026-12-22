@@ -394,17 +394,21 @@ export const supervisionDispatchModule: ServerModule = {
     const deliveries = host.use(DeliveryAdmissionKey)({
       durable: (agent) =>
         agent.kind === "worker"
-          ? !!reservedFor(agent.workspaceId)
+          ? reservedFor(agent.workspaceId)?.chatId === agent.id
           : agent.kind === "stage" &&
             !!reservedFor(agent.workspaceId) &&
             !!pipelines.stage(agent.id),
-      queued(agent) {
-        if (agent.kind === "worker") queued(agent.workspaceId);
+      queued(agent, deliveryId) {
+        const row = reservedFor(agent.workspaceId);
+        if (!row) return;
+        if (agent.kind === "worker" && row.chatId === agent.id) queued(agent.workspaceId);
+        if (agent.kind === "stage") pipelines.bindStage(agent.id, deliveryId);
       },
       prepare(agent, deliveryId) {
         const { workspaceId } = agent;
-        if (!reservedFor(workspaceId)) return;
-        if (agent.kind === "worker")
+        const row = reservedFor(workspaceId);
+        if (!row) return;
+        if (agent.kind === "worker" && row.chatId === agent.id)
           return prepareReturn(workspaceId, agent.id, undefined, undefined, deliveryId);
         if (agent.kind === "stage") {
           const stage = pipelines.stage(agent.id, deliveryId);
@@ -470,7 +474,6 @@ export const supervisionDispatchModule: ServerModule = {
     });
 
     host.use(PipelineAdmissionKey)(async (workspaceId, request, cutOf) => {
-      if (takenOver(workspaceId, request.askingAgentId)) return;
       const coverage = await prepareCoverage(workspaceId, request.askingAgentId);
       if (!coverage) return;
       const { plan, grantHash, model } = coverage;
