@@ -70,12 +70,14 @@ import {
   useSyncExternalStore,
 } from "react";
 import Type from "typebox";
+import { useAgentRead } from "./agent-read.js";
 import { ago, groupByProject, type ProjectGroup, reduceWorkspaceList } from "./list.js";
 import { defaultWidths, layoutPanels, type PanelSize, phonePane } from "./panel-layout.js";
-import { useProjectAgentVisits } from "./project-agent-visits.js";
-import { ProjectAgents } from "./project-agents.js";
+import { useExternalVisit, useProjectAgentVisits } from "./project-agent-visits.js";
+import { externalHref, ProjectAgents } from "./project-agents.js";
 import {
   type CreateWorkspaceFormProps,
+  type ExternalAgents,
   type LandingButton,
   type ProjectAgentData,
   projectAgentHref,
@@ -89,6 +91,7 @@ import {
   WorkspaceViewKey,
 } from "./web-contract.js";
 
+export * from "./agent-read.js";
 export * from "./web-contract.js";
 
 interface Note {
@@ -105,6 +108,7 @@ const stepNote = (step: StepReport): Note => ({
 const panels: WorkspacePanel[] = [];
 const tabs: WorkspaceTab[] = [];
 let Main: ComponentType<WorkspaceMainProps> | undefined;
+let external: ExternalAgents | undefined;
 let Memory: ComponentType<{ project: Project }> | undefined;
 let landing:
   | (LandingButton & { component: ComponentType<{ projectId?: string | undefined }> })
@@ -1276,40 +1280,20 @@ function WorkspacesView({
   );
 }
 
-function useProjects(api: ApiClient, refreshKey?: string) {
-  const [projects, setProjects] = useState<Project[]>();
-  const [error, setError] = useState<string>();
-  // biome-ignore lint/correctness/useExhaustiveDependencies: refreshKey reloads the project list after navigation.
-  useEffect(() => {
-    let current = true;
-    api
-      .get("projects")
-      .then((body) => {
-        if (!current) return;
-        setProjects(parse(ProjectList, body, "project list").projects);
-        setError(undefined);
-      })
-      .catch((caught: unknown) => {
-        if (current) setError(message(caught));
-      });
-    return () => {
-      current = false;
-    };
-  }, [api, refreshKey]);
-  return { projects, error };
+async function loadProjects(api: ApiClient) {
+  return parse(ProjectList, await api.get("projects"), "project list").projects;
 }
 
-function useWorkspaceLists() {
+function useWorkspaceLists(externalView = false) {
   const api = useApi();
-  const { projects, error } = useProjects(api);
+  const { data: projects, error } = useAgentRead(loadProjects, externalView);
   const [workspaces, setWorkspaces] = useState<Workspace[]>();
-  useEffect(
-    () =>
-      api.subscribe("workspaces:list", (event) => {
-        setWorkspaces((current) => reduceWorkspaceList(current ?? [], event));
-      }),
-    [api],
-  );
+  useEffect(() => {
+    if (externalView) return;
+    return api.subscribe("workspaces:list", (event) => {
+      setWorkspaces((current) => reduceWorkspaceList(current ?? [], event));
+    });
+  }, [api, externalView]);
   return { projects, workspaces, error };
 }
 
@@ -1336,10 +1320,21 @@ function useProjectAgentData(): ProjectAgentData {
 }
 
 function useProjectAgentResumeHref(): string {
-  const api = useApi();
   const hash = useLocationHash();
-  const { projects, error } = useProjects(api, hash);
+  const { data: projects, error } = useAgentRead(loadProjects, false, hash);
   const visits = useProjectAgentVisits();
+  const resume = useExternalVisit();
+  const agents = useAgentRead(
+    resume && resume !== "#/project-agents" ? external?.list : undefined,
+    false,
+    `${hash}:${resume}`,
+  );
+  if (resume !== undefined) {
+    const match = agents.data?.find((agent) => externalHref(agent) === resume);
+    return !error && !agents.error && match && projects?.some((p) => p.id === match.projectId)
+      ? externalHref(match)
+      : "#/project-agents";
+  }
   const last = visits[0];
   if (error || !last || !projects?.some((project) => project.id === last))
     return "#/project-agents";
@@ -1353,11 +1348,12 @@ function ProjectAgentsPage({
   params: Readonly<Record<string, string>>;
   memory?: boolean;
 }) {
-  const lists = useWorkspaceLists();
+  const lists = useWorkspaceLists(!!params.assistantId);
   return (
     <ProjectAgents
       key={params.projectId}
       {...lists}
+      external={external}
       params={params}
       Main={Main}
       Memory={Memory}
@@ -1407,6 +1403,10 @@ export const workspacesWeb: WebModule = {
         if (Memory) throw new Error("The Project Agent memory pane is set twice");
         Memory = component;
       },
+      setExternalAgents: (view) => {
+        if (external) throw new Error("The external agent view is set twice");
+        external = view;
+      },
       setLanding: (component, button) => {
         if (landing) throw new Error("The workspaces landing page is set twice");
         landing = { component, ...button };
@@ -1420,9 +1420,14 @@ export const workspacesWeb: WebModule = {
     });
     host.addPage({
       path: "/project-agents",
-      title: "Project Agents",
+      title: "Agents",
       rail: { order: 15, icon: Bot, useHref: useProjectAgentResumeHref },
       component: ProjectAgentsPage,
+    });
+    host.addPage({
+      path: "/project-agents/external/:assistantId/:projectId/:grantId",
+      title: "Agents",
+      component: ({ params }) => <ProjectAgentsPage key={JSON.stringify(params)} params={params} />,
     });
     host.addPage({
       path: "/project-agents/:projectId",

@@ -19,6 +19,7 @@ export type UseReplyFooter = (agentId: string) => ((message: ChatMessage) => Rea
 
 /** What the agents web module shares with other pages, so Home shows the same dialog cards as the chat. */
 export interface AgentsWeb {
+  ModelServersSection: ComponentType;
   /**
    * Adds (or replaces, by `id`) a component the chat page shows at the end of an active chat's scrolling list. It gets the chat's id. The attention
    * module uses it for the chat's open questions and approvals.

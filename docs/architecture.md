@@ -2581,9 +2581,10 @@ Tests use the fake Hermes; they are not live proof (card Hermes 2.3).
   pair, `POST .../:id/resolve` `{ action: "interrupt" }`). No "Send again" (it would only wait) and no "Drop" (it would
   leave the session stuck). If the resolve fails and Hermes no longer calls the run unknown, its own end is stored, so
   the session is free. pi-spore never picks.
-- **Page.** `#/hermes` and `#/hermes/:sessionId` (`src/chat-page.tsx`). A rail entry shows only while the status is
-  not `disabled` (`RailItem.useVisible`); the page and the rail read `GET /api/hermes/status` every 5 s, which the
-  server answers from its cache. Left: the profile, the status chip, the version or the failure detail (it names
+- **Page.** `#/hermes` and `#/hermes/:sessionId` (`src/chat-page.tsx`). No Hermes rail entry. Settings and
+  Settings → External agents link to handoffs and chat history when the status is not `disabled`. The External
+  agents link and the Hermes page read `GET /api/hermes/status` every 5 s while mounted. The server answers
+  from its cache. Left: the profile, the status chip, the version or the failure detail (it names
   the flag or the version), New session (it says the session is not Homelab Maintainer and does not share its
   memory), and the sessions with why each read-only one is read-only. Right: the open session (transcript, runs,
   composer; read-only sessions get no composer and say why), or the handoffs. When the status turns `ready` again
@@ -2766,6 +2767,13 @@ Under `/api/messaging/assistants`, the main server requires the user token. Muta
 | `PUT /:id/grants` `{ projectIds }` | Replace the whole set. An empty list ends all grants. |
 | `DELETE /:id` | Revoke the assistant permanently and end all grants. |
 
+Settings → External agents (`#/settings/external-agents`) loads the list and registered projects. It shows
+assistant ids beside labels and distinguishes same-name projects by slug. Active means at least one grant on
+a registered project, not a connection. Before enrollment or access edits, the page explains paid calls,
+project disclosure and refresh access to all trusted aliases. Manage servers opens the existing Model servers
+panel through `AgentsWebKey`. The panel and alias list share one result. Revoke asks for confirmation by name and id.
+After a change, even if the response is lost, the page rereads access. Retry repeats a read, never a mutation.
+
 Setup mutations return the assistant's id, label, creation and revocation times, credential file location and current
 project grants. Only the server chooses ids and file names. It creates the private file exclusively before
 committing access. The operator transfers the credential privately. SQLite holds only its SHA-256 verifier in
@@ -2782,6 +2790,13 @@ Under `/:assistantId/projects/:projectId` on the same desktop routes:
   author, text and creation time. Assistant entries include kind, status and reason. Replies name the request id.
 - `POST /replies` `{ grantId, requestId, text }` addresses the assistant on that grant. It returns the user
   reply (201). The first reply answers an open question. Follow-ups do not change terminal outcomes.
+
+Messaging contributes the external list and thread through `WorkspaceViewKey.setExternalAgents`. Agents
+lists a row per current grant on a registered project. `#/project-agents/external/:assistantId/:projectId/:grantId`
+filters the desktop thread to that grant. The view is keyed by destination. Reply on a notice or question
+names the assistant, project and request and sends only the user's text with the target ids. A new selection
+drops the draft. The page refreshes visible threads every 10 seconds and on return to the tab. Reads create
+no workspace, chat, model turn or attention item. Missing or ended access returns to the directory.
 
 `MessagingLookupKey` resolves a bearer and project id to assistant, project and grant ids or no access.
 The service checks project registration through `ProjectsKey` and verifies the exact live grant after the
@@ -3226,10 +3241,12 @@ The resolver is `createSettings` in `packages/server-core`; modules reach it as 
   read-only value is hidden, because the editor shows the same items. A string whose whitespace would not show (empty,
   leading or trailing, doubled, a tab or newline) shows quoted, so a stray space in an allowed login is visible. The schema helpers are in
   `modules/projects/src/schema.ts`.
-- Settings (`#/settings`) links to Projects (`#/settings/projects`) above Global settings. The project list
+- Settings (`#/settings`) links to Projects (`#/settings/projects`) and External agents above Global settings.
+  Messaging adds its page through `SettingsPageKey.addExternalAgentsPage`. The Hermes settings section
+  contributes its own link there without a dependency between Hermes and messaging. The project list
   loads when opened and links to each project's page (`#/settings/projects/:id`). Both pages link back to their
   parents and keep Settings active in the rail and phone header. Old `#/projects` and `#/projects/:id` bookmarks
-  replace the current hash without adding a history entry. Project Agents keeps its own navigation entry.
+  replace the current hash without adding a history entry. Agents keeps its own navigation entry.
 - The Settings page gives each global row Edit and Reset; the project page does the same for
   `worktree.copy` and `worktree.branch_prefix`, the `settings` of its config route. Edit opens a control in the row that fits the schema
   (`modules/projects/src/setting-editors.tsx`): an On/Off select for a boolean, a number field with the schema's
@@ -3443,14 +3460,15 @@ global setting `workspaces.archiveOnMerge` (default `true`, ADR 0197). `PATCH /a
 `archiveOnMerge` (`true`, `false`, or `null` to follow the setting), or both; an empty body is 400 and an archived
 workspace is 409 `bad_state`.
 
-`#/project-agents` lists registered projects, without opening any planner workspace or mounting a chat. Choosing a
-project or the Project Agent shortcut under Workspaces opens `#/project-agents/<project>`. The page finds the
+`#/project-agents` lists registered projects and current external conversations (section 11i), without
+opening any planner workspace or mounting a chat. Choosing a project or the Project Agent shortcut under
+Workspaces opens `#/project-agents/<project>`. The page finds the
 planner in `workspaces:list` or calls the planner resolver for that project. It passes the workspace, project name
 and header to the same `setMain` chat pane, without Details. The header holds the project switcher and links to
 Chat and Memory. `#/project-agents/<project>/chats/<chat>` selects an open chat of that workspace. A missing or
 mismatched chat id shows that workspace's active chat. The pane is keyed by workspace id so a previous project's
 messages and pending loads cannot cross the switch. Legacy planner workspace and chat links replace the current
-history entry with the corresponding Project Agents route.
+history entry with the corresponding Agents route.
 
 The Project Agent chat shows **Current work** between the chat controls and transcript (ADR 0219). It starts
 collapsed with priority counts. Expand it for a scrollable list of decisions, cards, prerequisites, workspaces,
@@ -3458,13 +3476,14 @@ pipelines and last-known PRs with links to their sources. The view reads project
 on Refresh. It batches changes from `kanban:board`, `workspaces:list`, `attention:inbox` and the returned
 workspaces' `pipelines:<id>` and `github-pr:<id>` topics into fresh reads. Event payloads never supply the rows.
 
-The Project Agents rail entry and phone header resume the last successfully viewed project in this browser. The
-browser stores only project ids, newest first, and validates them against the current project list. Resume links omit
-the chat id so the active conversation opens; an explicit older-chat route keeps its history. The directory,
-ordinary workspaces, failed planner creation, and background updates do not record a visit. If the newest id is
-missing, invalid, or removed, the rail uses `#/project-agents` rather than trying an older id. Invalid or unavailable
-storage leaves the directory in place. `WorkspaceViewKey.useProjectAgentData` exposes read-only visit-ordered projects
-and the live registered workspaces for Home, without fetching or activating chats.
+The Agents rail entry and phone header resume the last successful view in this browser. A successful external
+thread read records its exact route separately from project recency. A project visit clears that override and
+moves the project id to the front. Project resume opens the active chat; an explicit older-chat route keeps its
+history. The directory, ordinary workspaces, failed loads and background refreshes do not record visits. Resume
+checks the current projects and, for an external route, the exact current grant. Invalid or unavailable storage
+or a missing destination leads to `#/project-agents`, not an older visit. `WorkspaceViewKey.useProjectAgentData`
+exposes only visit-ordered projects and live workspaces for Home's shortcuts and counts, without fetching or
+activating chats.
 
 The workspace view has three panes: the workspace list (grouped by project, sorted by name, then active, parked,
 and archived behind a toggle, newest activity first), the selected workspace's middle pane, and a right column with workspace details and module

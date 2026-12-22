@@ -94,7 +94,7 @@ later):
 └────┴──────────────────┴──────────────────────────────┴─────────────────────┘
 ```
 
-- **Rail:** icons for Home, Board (kanban), Project Agents, Usage, Settings. Badges for counts that need you.
+- **Rail:** icons for Home, Board (kanban), Agents, Usage, Settings. Badges for counts that need you.
 - **Workspace list:** grouped by project, then by state, newest first. Each row has name, time, one live status line
   ("Thinking...", "review 1/2", "waiting for Strata", "gates failed"), and chips (`PR #42`, `lane 2/5`, routed
   model).
@@ -107,22 +107,28 @@ later):
 
 What exists now:
 
-- **Rail:** Home, Board, Runs, Workspaces, Project Agents, Usage, Settings and, when enabled, Hermes.
-  The phone header has the same links. A module adds an entry with `rail: { order, icon }` on its page.
-- **Settings:** a full-width Projects link with a folder icon and a trailing chevron sits above Global settings.
-  Settings stays lit on the project list and project details. The Model servers panel comes before Role models.
+- **Rail:** Home, Board, Runs, Workspaces, Agents, Usage and Settings. The phone header has the same links.
+  A module adds an entry with `rail: { order, icon }` on its page.
+- **Settings:** full-width Projects and External agents links with icons and trailing chevrons sit above Global
+  settings. Settings stays lit on their pages. The Model servers panel comes before Role models.
   Add server opens an inline form. Choosing Common rates reveals four prices. Each row shows the name, API base URL, model
   count, freshness and actions. On phones the fields and rows stack, with Refresh or Retry beside Remove.
   A failed refresh marks the last count and time as last known, not as a successful empty list.
+- **External agents:** each row shows the assistant's name, id, access and projects. Actions move below on
+  phones. Add assistant and Edit access share a project checklist, disclosures and trusted server aliases.
+  Manage servers opens the same global controls inline. Private file instructions expand after enrollment.
+  When enabled, Hermes has one link below for both handoffs and chat history.
 - **Home:** the Project Agents panel links to the directory with **All agents →**. Each project name opens its
   agent. The status sits beside the name on desktop and below it on phones. The running workspace count opens
   an indented list with workspace and chat links, extra chat count, activity, status and time. On phones the
   44 px button says “2 workspaces” with the full accessible label. “No running work” is plain text.
-- **Project Agents:** the explicit directory shows a centered list of projects. Choose one here or use Project Agent
-  under Workspaces. The bot stays lit. The rail and phone header resume the last project viewed in this browser using its
-  active chat; the explicit directory remains available, and a missing or removed saved project opens the directory
-  instead. The project list sits beside the chat, with no workspace rows or Details. On a phone the list opens from
-  the header as a bottom sheet and closes on selection. The header names the project and Project Agent. Status belongs
+- **Agents:** the centered directory and the switcher group Projects and External. Each external row shows
+  the assistant above the project. The list sits beside the conversation, without workspace rows or Details.
+  On phones it opens from the header as a bottom sheet and closes on selection. The bot stays lit. The rail
+  and phone header resume the last successful view or open the directory if it is no longer available.
+  An external header names both assistant and project. Plain messages distinguish the assistant, the project's
+  agent and you. Reply opens a composer for that message with the destination and original text.
+- **Project Agent:** open from Agents or Workspaces. The header names the project and Project Agent. Status belongs
   to the chat. The tabs (phone: chat picker) mark the current selection and label the active conversation separately.
   New chat is visible at both widths. An older conversation shows Make active in place of the composer.
 - **Memory:** beside Chat, which opens first. The privacy notice explains what outside Git means and who may

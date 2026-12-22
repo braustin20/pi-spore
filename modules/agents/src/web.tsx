@@ -673,6 +673,7 @@ export const agentsWeb: WebModule = {
   core: true,
   setup(host) {
     const web: AgentsWeb = {
+      ModelServersSection,
       addChatPanel: (id, panel) => {
         chatPanels.set(id, panel);
       },

@@ -3,7 +3,6 @@ import { WorkspaceViewKey } from "@pi-spore/mod-workspaces/web";
 import { useApi, type WebModule } from "@pi-spore/module-api";
 import { HermesStatus, parse } from "@pi-spore/shared";
 import { Button, Chip, Notice, Panel, PanelHeader, type Tone } from "@pi-spore/ui";
-import { MessagesSquare } from "lucide-react";
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { createStatusStore, HermesPage } from "./chat-page.js";
 import { HermesPanel } from "./handoffs-page.js";
@@ -15,6 +14,14 @@ const TONE: Record<HermesStatus["state"], Tone> = {
   incompatible: "fail",
   ready: "ok",
 };
+
+function HermesLink() {
+  return (
+    <a className="text-sm text-accent" href="#/hermes">
+      Open handoffs and chat history →
+    </a>
+  );
+}
 
 /** One row on the Settings page with the connector's status. The key never reaches the browser. */
 export function HermesSection() {
@@ -51,6 +58,7 @@ export function HermesSection() {
             </Button>
           </div>
         )}
+        {status && status.state !== "disabled" && <HermesLink />}
       </div>
     </Panel>
   );
@@ -61,25 +69,26 @@ export const hermesWeb: WebModule = {
   requires: ["projects", "workspaces"],
   core: false,
   setup(host) {
-    host.use(SettingsPageKey).addSection({ id: "hermes", order: 20, component: HermesSection });
     const store = createStatusStore(host.api);
+    host.use(SettingsPageKey).addSection({
+      id: "hermes",
+      order: 20,
+      component: HermesSection,
+      externalAgentLink: () => {
+        const status = useSyncExternalStore(store.subscribe, store.get);
+        if (!status || status.state === "disabled") return null;
+        return (
+          <Panel className="flex flex-wrap items-center justify-between gap-2">
+            <strong>Hermes</strong>
+            <HermesLink />
+          </Panel>
+        );
+      },
+    });
     const component = ({ params }: { params: Readonly<Record<string, string>> }) => (
       <HermesPage store={store} params={params} />
     );
-    // The rail entry shows only while Hermes is on; Home items link to the page either way.
-    host.addPage({
-      path: "/hermes",
-      title: "Hermes",
-      component,
-      rail: {
-        order: 60,
-        icon: MessagesSquare,
-        useVisible: () => {
-          const status = useSyncExternalStore(store.subscribe, store.get);
-          return status !== undefined && status.state !== "disabled";
-        },
-      },
-    });
+    host.addPage({ path: "/hermes", title: "Hermes", component });
     host.addPage({ path: "/hermes/:sessionId", title: "Hermes", component });
     host.use(WorkspaceViewKey).addPanel({ id: "hermes", order: 8, component: HermesPanel });
   },

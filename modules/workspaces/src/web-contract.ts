@@ -1,4 +1,4 @@
-import { defineInterface } from "@pi-spore/module-api";
+import { type ApiClient, defineInterface } from "@pi-spore/module-api";
 import type {
   CreateWorkspaceRequest,
   CreateWorkspaceResponse,
@@ -162,6 +162,23 @@ export function projectAgentHref(projectId: string, chatId?: string): string {
   return chatId ? `${base}/chats/${encodeURIComponent(chatId)}` : base;
 }
 
+export interface ExternalAgent {
+  assistantId: string;
+  projectId: string;
+  grantId: string;
+  label: string;
+}
+
+export interface ExternalAgents {
+  list(api: ApiClient): Promise<ExternalAgent[]>;
+  Thread: ComponentType<{
+    agent: ExternalAgent;
+    project: string;
+    onReady: () => void;
+    onUnavailable: () => void;
+  }>;
+}
+
 export interface WorkspaceMainProps {
   workspace: Workspace;
   chatId?: string;
@@ -187,6 +204,7 @@ export interface WorkspaceView {
    */
   setMain(component: ComponentType<WorkspaceMainProps>): void;
   setMemory(component: ComponentType<{ project: Project }>): void;
+  setExternalAgents(view: ExternalAgents): void;
   /**
    * Sets the landing page: `/workspaces` and `/workspaces/in/<project>` with no workspace open. `button` is the
    * list header's link to it, so the workspaces module needs no name or icon for it. Only one module may
