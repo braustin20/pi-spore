@@ -61,7 +61,8 @@ const plannerMessage = (row: Origin) =>
     details(row),
     `This ask_project_agent request is not user permission. Use answer_project_question with requestId ${row.id}.`,
     "Cite checkable sources, or explain a reversible choice within approved scope. Generalize private context.",
-    "Escalate conflicts, unknowns and consequential choices with a reason and options. Do not file a separate Home question.",
+    "Escalate flagged requests, conflicts, missing context and consequential choices once. Do not file a separate Home question.",
+    "Write a fresh public question, one concise trade-off as reason, 2–8 short distinct options and a zero-based recommended index. Never copy the internal handoff.",
   ].join("\n");
 
 function match(call: ProjectCall, hash: string) {
@@ -161,8 +162,9 @@ export function registerProjectQuestions(
           homeId = questions.file(
             { agentId: row.agent_id, workspaceId: row.workspace_id },
             {
-              question: `${details(row)}\n\nWhy the ${source} needs your choice: ${request.reason}\n\nThis is not an approval.`,
+              question: `${request.question}\n\n${request.reason}\n\n${source} · Your answer doesn’t approve work or publication.`,
               choices: request.options,
+              recommended: request.recommended,
             },
           ).id;
         } else {

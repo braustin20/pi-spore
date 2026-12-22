@@ -255,11 +255,12 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     run and not in a helper: posts `POST /api/bridge/project-questions` with the tool call id as receipt, returns the
     receipt, and ends the turn. The question and later advice are untrusted, not user permission. `cardId` may be
     omitted for cardless work; a sole linked card is supplied by the server and several require an explicit choice.
-  - `answer_project_question` `{ requestId, kind, answer?, sources?, reason?, options? }`, only in the planner chat,
-    not a helper, and named in its launch allowlist: posts `POST /api/bridge/project-answers` with the tool call id as
-    receipt. `sourced` supplies an answer and checkable sources, `reversible` supplies an answer and reason for a local
-    choice within the reported scope, and `escalate` supplies a reason and options for one Home question. Flagged consequential,
-    uncertain, or conflict requests allow only escalation. Advice grants no approval or execution authority; stop after
+  - `answer_project_question`, only in the planner chat, not a helper, and named in its launch allowlist: posts
+    `POST /api/bridge/project-answers` with the tool call id as receipt. Send `requestId` and `kind` plus the fields
+    for that kind: `sourced` takes `answer` and checkable `sources`, `reversible` takes `answer` and `reason` for a
+    local choice within the reported scope, and `escalate` requires a public `question`, `reason`, `options` and
+    zero-based `recommended` index. Flagged consequential, uncertain or conflict requests allow only escalation.
+    Advice grants no approval or execution authority; stop after
     an escalated receipt and do not file a duplicate human question.
   - `propose_supervision` and `review_supervision`, only in the active planner chat and not in helpers or isolated
     answer contexts: post the shared strict request to `/api/bridge/supervision/propose` or
@@ -1710,13 +1711,19 @@ See [ADR 0008](decisions/0008-questions-up-the-chain.md). Requirements R3.5, R5.
   orchestrator's `ask_project_agent` call creates a pending request and delivers it to this project's active planner;
   the planner's `answer_project_question` call is the only reply path. There is no caller-selected destination, reciprocal
   ask, polling, or transcript dump.
+  - Direct feedback, including a PR decline note, stays in the requesting workspace. Answer directly or ask once via
+    `request_human_input` for a user preference, scope or design decision. Consult for project evidence, reversible
+    gaps in approved work or explicitly delegated coordination, not to relay feedback. A card, decline or idle chat
+    does not delegate coordination. A decline grants nothing; confirm new work by name and publication separately.
   - `sourced` returns an answer with one to six checkable sources. `reversible` returns an answer and reason only for a
     reversible gap inside the reported approved scope; the reason belongs on the work, not as a permanent rule. Reports
     are evidence of reports, not verified decisions. Both are delivered to the original asking chat as advice, never as
     user permission or approval.
-  - `escalate` returns a reason and two to eight options and files one ordinary Home question for that original chat.
-    Conflicts, missing context, save-format, design, scope, and other consequential choices use this one path rather
-    than a duplicate `request_human_input`. The user's Home answer goes directly to the original chat.
+  - During consultation, conflicts, missing context, consequential decisions and flagged requests use `escalate`
+    once, never a duplicate `request_human_input`. New filings show the public question first, one trade-off as the
+    reason, then a Project Agent link and a reminder that answering approves neither work nor publication. The internal
+    handoff is not used. The ordinary question card shows two to eight short distinct choices, a recommendation without
+    preselection and a free-text alternative. The answer goes only to the original chat (ADR 0231).
   - Pending questions follow the active planner, including after a restart or planner switch, without reopening a closed
     chat. A result stays with the original asking chat until that chat is reactivated; a linked Home question remains
     open on Home, and its answer is queued for that chat rather than forwarded to another chat. Explicit closure or

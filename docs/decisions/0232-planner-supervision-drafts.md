@@ -1,4 +1,4 @@
-# 0231. Planner supervision drafts are durable but inert
+# 0232. Planner supervision drafts are durable but inert
 
 - Status: Accepted; amends [0174](0174-project-planner-chat.md) (planner output and authority)
 - Date: 2026-12-21

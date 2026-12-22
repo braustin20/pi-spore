@@ -38,6 +38,7 @@ import {
 } from "@pi-spore/shared";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { IMPLEMENT, startRun, userPipeline } from "./pipelines-testing.js";
+import { deliveredWith } from "./runs-testing.js";
 import { bridgeModule } from "./server.js";
 import { json } from "./testing.js";
 
@@ -225,7 +226,10 @@ describe("a chat asks to open its workspace's PR", () => {
     const { call, origin, line } = await branchWorkspace(server, "decline");
     const { approval } = await json<{ approval: Approval }>(await ask(call), 201);
 
-    await json(await decide(server, approval.id, "decline", { note: "Reword it" }));
+    const note = "Should the delete control ask first or offer Undo?";
+    await json(await decide(server, approval.id, "decline", { note }));
+    await deliveredWith(server, approval.agentId, note);
+    expect(await openApprovals(server)).toEqual([]);
 
     expect(prCreates()).toEqual([]);
     expect(remoteHas(origin, line)).toBe(false);

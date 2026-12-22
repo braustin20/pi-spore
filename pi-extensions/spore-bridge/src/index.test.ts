@@ -95,6 +95,8 @@ const reply = (key: string, ...answers: Reply[]) => replies.set(key, answers);
 
 interface Tool {
   name: string;
+  description: string;
+  promptSnippet?: string;
   parameters?: { properties?: Record<string, unknown> };
   promptGuidelines?: string[];
   executionMode?: "sequential" | "parallel";
@@ -1333,6 +1335,21 @@ describe("project agent tools", () => {
     }
   });
 
+  it("keeps PR decline design preferences in the workspace instead of relaying them", async () => {
+    const { pi, rules } = await roleFor({});
+    const feedback = rules.split("Project Agent questions").at(-1)?.replace(/\s+/g, " ");
+    expect(feedback?.includes("PR decline note")).toBe(true);
+    expect(feedback).toContain(
+      "preference, scope or design trade-off, ask once with request_human_input",
+    );
+    expect(feedback).toContain("A decline stays declined");
+    const ask = pi.tool("ask_project_agent");
+    expect(ask.description).toContain("not a relay for user feedback");
+    expect(ask.promptSnippet).toContain("project evidence");
+    expect(ask.promptGuidelines?.join(" ")).toContain("request_human_input");
+    expect(pi.tool("request_human_input").promptGuidelines?.join(" ")).toContain("PR decline");
+  });
+
   it("posts ask_project_agent with the receipt and stops for the durable answer", async () => {
     reply("POST /api/bridge/project-questions", {
       status: 201,
@@ -1404,10 +1421,17 @@ describe("project agent tools", () => {
     const input = {
       requestId: "req-3",
       kind: "escalate" as const,
-      reason: "The save format changes",
+      question: "Should we migrate existing saves?",
+      recommended: 1,
+      reason: "Migration saves space but breaks older readers.",
       options: ["Keep all", "Migrate"],
     };
-    const result = await fakePi().tool("answer_project_question").execute("toolu_escalate", input);
+    const tool = fakePi().tool("answer_project_question");
+    expect(tool.parameters?.properties).toMatchObject({
+      question: { type: "string", pattern: "\\S" },
+      recommended: { type: "integer", minimum: 0 },
+    });
+    const result = await tool.execute("toolu_escalate", input);
 
     expect(seen).toEqual([
       {
