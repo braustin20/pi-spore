@@ -537,6 +537,12 @@ export const supervisionDispatchModule: ServerModule = {
         }
       },
     });
+    // Stopping a run ends its jobs, not an agent turn already in progress.
+    const stageBusy = (workspaceId: string) =>
+      agents
+        .inWorkspace(workspaceId)
+        .some((agent) => agent.kind === "stage" && deliveries.state(agent.id).busy);
+
     function work(row: Claim) {
       if (!row.chatId || !row.deliveryId) return;
       const pipeline = pipelines.pending(row.workspaceId);
@@ -560,7 +566,7 @@ export const supervisionDispatchModule: ServerModule = {
         ids,
         unresolved,
         failed: ids.some((id) => !!agents.get(id).deliveryError),
-        busy: busy || !!pipeline?.running || [...stages].some((id) => deliveries.state(id).busy),
+        busy: busy || !!pipeline?.running || stageBusy(row.workspaceId),
         pending,
         intent: pipeline?.intent,
       };
@@ -802,7 +808,7 @@ export const supervisionDispatchModule: ServerModule = {
       } catch (error) {
         if (!(error instanceof ApiError && error.code === "agent_not_found")) throw error;
         return {
-          busy: !!pipelines.pending(row.workspaceId)?.running,
+          busy: !!pipelines.pending(row.workspaceId)?.running || stageBusy(row.workspaceId),
           pending: false,
           failed: true,
         };

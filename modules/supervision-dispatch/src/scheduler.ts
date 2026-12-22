@@ -75,8 +75,7 @@ export function scheduler({ store, jobs, onStarted }: ServerHost, api: Scheduler
       if (!isDeepStrictEqual(work, api.work(reference))) continue;
       if (slot?.state === "active" && (work.busy || row.state === "active")) continue;
       store.transaction(() => {
-        if (slot?.state === "active")
-          slots.release(reference, slot.ticket, work.pending && work.failed);
+        if (slot?.state === "active") slots.release(reference, slot.ticket, work.pending);
         if (!work.pending) slots.dropReturn(reference);
         else slots.queueReturn(reference, row.state === "queued");
       });

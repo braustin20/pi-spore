@@ -854,7 +854,7 @@ it("fills two slots, retains running work and admits queued PR feedback before f
   await control("end", 1);
 });
 
-it("passes a blocked older return after Pause and admits a failed send only on retry", async () => {
+async function pair() {
   const project = await projects.get(cards.get(cardId).projectId as string);
   const other = await addCard(project.id, "Second");
   versionId = drafts.propose(
@@ -866,6 +866,68 @@ it("passes a blocked older return after Pause and admits a failed send only on r
     },
   ).versionId;
   authorize(versionId, [{ cardId }, { cardId: other, reference: "second" }]);
+}
+
+it("keeps an active return ahead of younger input when a decision holds it through Pause", async () => {
+  await pair();
+  const a = await delivered();
+  release("fixture");
+  const b = await delivered("second");
+  release("second");
+  const held = nextJob(b.chatId, "waiting");
+  chats.deliver(b.chatId, "Older input");
+  await held;
+  expect(await starts.reacquire("second")).toEqual(b);
+  const ticket = starts.slot("second")?.ticket;
+  await control("pause", 1);
+  const question = await ask(b.workspaceId, b.chatId);
+  const waiting = nextJob(a.chatId, "waiting");
+  const younger = chats.deliver(a.chatId, "Younger input");
+  await waiting;
+  await schedule();
+  await reconciled(() => starts.slot("second")?.state === "waiting");
+  expect(starts.slot("second")?.ticket).toBe(ticket);
+  await post(`/api/attention/questions/${question}/answer`, { answer: "Yes" });
+  await control("resume", 2);
+  await reconciled(() => settled("second") || settled("fixture"));
+  expect(starts.slot("second")).toEqual({ state: "active", ticket });
+  expect(settled("second")).toBe(true);
+  expect(chats.deliveryPending(younger)).toBe(true);
+  await control("end", 3);
+});
+
+it("keeps capacity after a run stops until its busy stage settles", async () => {
+  await pair();
+  const { workspaceId, chatId, script } = await workerRun(["hang"]);
+  await schedule(2000, script);
+  const run = await pipelines.start(workspaceId, {
+    pipeline: "default",
+    brief: "Test",
+    askingAgentId: chatId,
+  });
+  await reconciled(() => {
+    const id = pipelines.get(run.id).workerAgentId;
+    return !!id && chats.get(id).status === "busy" && !starts.work("fixture")?.pending;
+  });
+  const worker = pipelines.get(run.id).workerAgentId;
+  if (!worker) throw new Error("Missing stage");
+  await ask(workspaceId, chatId);
+  const held = nextJob(chatId, "waiting");
+  pipelines.stop(run.id, "Stop during worker turn");
+  await held;
+  await reconciled(() => true);
+  expect(starts.work("fixture")?.busy).toBe(true);
+  expect(starts.slot("fixture")?.state).toBe("active");
+  expect(workspaces.list()).toHaveLength(1);
+  await agents.manager().abort(worker);
+  await reconciled(() => settled("second"));
+  expect(starts.slot("fixture")?.state).toBe("waiting");
+  expect(workspaces.list()).toHaveLength(2);
+  await control("end", 1);
+});
+
+it("passes a blocked older return after Pause and admits a failed send only on retry", async () => {
+  await pair();
   const a = await delivered();
   await ask(a.workspaceId, a.chatId);
   await schedule();

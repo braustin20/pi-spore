@@ -920,8 +920,9 @@ fail_first = "artifact"
   Only the original orchestrator receives delegated plan coverage. Replacement worker chats use ordinary
   prompt delivery.
 - The scheduler reads `PipelineReturnsKey.pending` and the delivery owner's pending IDs and busy flags.
-  A running supervised pipeline keeps its lease even when its chat is idle or a PR opens. A blocked step
-  without a continuation request can release it once local work is quiet. Retry intent, answers and PR
+  A running supervised pipeline keeps its lease even when its chat is idle or a PR opens. After a run
+  stops, its stage agents can still be busy. A stopped run or a blocked step without a continuation
+  request can release capacity only once local work is quiet. Retry intent, answers and PR
   feedback need admission, not a second prompt. A failed send waits for the normal delivery retry. If
   that retry needs capacity it waits for admission instead of failing again.
 - **End message** (ADR 0162). When a run that is not a lane ends (`passed`, `failed`, or `stopped`), its asking chat
@@ -2793,8 +2794,8 @@ dispatch tool.
   the owner's existing jobs, which still check admission.
 - Reconciliation keeps uncertain reservations for inspection and retries proven setup through isolated
   dispatch. Do not release a busy chat, stage, send or running pipeline. Idle alone is not a wait. Once
-  quiet, release for an open PR, decision, failed or blocked work or verified result. Keep ineligible
-  returns, including failed sends, in ticket order while they wait. Admit eligible returns first,
+  quiet, release for an open PR, decision, failed or blocked work or verified result. Keep the same
+  ticket while input is pending, even across Pause, failed sends and other holds. Admit eligible returns first,
   then fill vacancies in agreed member order. No waves, planner session, polling or extra retry loop.
 - `SupervisionDispatchKey.currentWork(versionId)` reads the plan, active limit, occupied count, card states,
   reasons, related IDs and next eligible card order from the owners. It returns no message, plan text,
