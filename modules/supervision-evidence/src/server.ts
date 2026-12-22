@@ -2,13 +2,22 @@ import { isDeepStrictEqual } from "node:util";
 import { AgentsKey } from "@pi-spore/mod-agents/server";
 import { ArtifactsKey } from "@pi-spore/mod-artifacts/server";
 import { ApprovalsKey } from "@pi-spore/mod-attention/server";
+import { PullRequestsKey } from "@pi-spore/mod-github-pr/server";
 import { CardsKey } from "@pi-spore/mod-kanban/server";
 import { ProjectsKey } from "@pi-spore/mod-projects/server";
 import { SupervisionKey } from "@pi-spore/mod-supervision/server";
 import { WorkspacesKey } from "@pi-spore/mod-workspaces/server";
 import { ApiError, type ServerModule } from "@pi-spore/module-api";
 import { NON_CODE_APPROVAL, NonCodeSubject } from "@pi-spore/shared";
-import { type ResultBinding, type ResultReceipt, SupervisionEvidenceKey } from "./contract.js";
+import {
+  type CreatedCheckout,
+  type PrerequisitePath,
+  type ResultBinding,
+  type ResultReceipt,
+  type SupervisionEvidence,
+  SupervisionEvidenceKey,
+} from "./contract.js";
+import { resolvePath } from "./paths.js";
 
 export * from "./contract.js";
 
@@ -46,13 +55,23 @@ const stale = () =>
 export const supervisionEvidenceModule: ServerModule = {
   id: "supervision-evidence",
   core: false,
-  requires: ["agents", "artifacts", "attention", "kanban", "projects", "supervision", "workspaces"],
+  requires: [
+    "agents",
+    "artifacts",
+    "attention",
+    "github-pr",
+    "kanban",
+    "projects",
+    "supervision",
+    "workspaces",
+  ],
   setup(host) {
     const { store } = host;
     store.migrate("supervision-evidence", MIGRATIONS);
     const agents = host.use(AgentsKey);
     const artifacts = host.use(ArtifactsKey);
     const approvals = host.use(ApprovalsKey);
+    const prs = host.use(PullRequestsKey);
     const cards = host.use(CardsKey);
     const projects = host.use(ProjectsKey);
     const supervision = host.use(SupervisionKey);
@@ -138,7 +157,64 @@ export const supervisionEvidenceModule: ServerModule = {
       },
     });
 
-    host.provide(SupervisionEvidenceKey, {
+    async function checkPath(
+      path: PrerequisitePath,
+      created?: CreatedCheckout,
+    ): ReturnType<SupervisionEvidence["preflight"]> {
+      const held = (reason: string) => ({ status: "held" as const, reason });
+      try {
+        const before = removals;
+        const project = await projects.get(path.projectId);
+        const resolve = () =>
+          resolvePath({ cards, supervision, workspaces }, project, path, created);
+        const { merges, acceptances } = resolve();
+        if (merges.size) {
+          const provider = projects.vcsFor(project);
+          if (!provider.verifyCheckout)
+            return {
+              status: "unsupported",
+              reason: `${project.vcs} cannot verify checkout history`,
+            };
+          const records: string[] = [];
+          for (const binding of merges.values()) {
+            const proof = await prs.verifyMerge(binding);
+            if (!proof.ok) return held(`Workspace ${binding.workspaceId}: ${proof.reason}`);
+            records.push(proof.mergeOid);
+          }
+          if (created) {
+            const proof = await provider.verifyCheckout(
+              created.workspace,
+              records,
+              created.warnings,
+            );
+            if (!proof.ok) return held(proof.reason);
+          }
+        }
+        const accepted = new Map<ResultBinding, string>();
+        for (const binding of acceptances) {
+          const proof = await evidence.verifyAcceptance(binding);
+          if (!proof.ok) return held(`Card ${binding.cardId}: ${proof.reason}`);
+          accepted.set(binding, proof.approvalId);
+        }
+        if (before !== removals) return checkPath(path, created);
+        if (!merges.size && !acceptances.length) return { status: "empty" };
+        resolve();
+        for (const [binding, approvalId] of accepted) {
+          if (latest(binding)?.approvalId !== approvalId)
+            return held(`Submission changed for card ${binding.cardId}`);
+        }
+        return { status: "ready" };
+      } catch (error) {
+        return held((error as Error).message);
+      }
+    }
+
+    const evidence: SupervisionEvidence = {
+      preflight: (path) => checkPath(path),
+      async verifyCreated(path, created) {
+        const result = await checkPath(path, created);
+        return result.status === "ready" ? { status: "verified" } : result;
+      },
       async submit(binding, path, key) {
         const replay = () => {
           const prior = store.get<Result>(
@@ -205,7 +281,8 @@ export const supervisionEvidenceModule: ServerModule = {
           return { ok: false, reason: "The accepted result changed or is unavailable" };
         }
       },
-    });
+    };
+    host.provide(SupervisionEvidenceKey, evidence);
 
     host.routes.get("/results/:id", async (c) => {
       const bytes = await read(currentResult(c.req.param("id")));

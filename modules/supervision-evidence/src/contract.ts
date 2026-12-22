@@ -1,4 +1,5 @@
 import { defineInterface } from "@pi-spore/module-api";
+import type { CreateWorkspaceResponse } from "@pi-spore/shared";
 
 export interface ResultBinding {
   projectId: string;
@@ -12,7 +13,23 @@ export interface ResultReceipt {
   version: number;
 }
 
+export interface PrerequisitePath extends Omit<ResultBinding, "workspaceId"> {
+  /** Exact agreed members, including those from outside versions. */
+  bindings: readonly ResultBinding[];
+  /** Uncarded workspace blockers explicitly bound to their published PRs. */
+  publishedWorkspaces?: readonly string[];
+}
+
+export type CreatedCheckout = Pick<CreateWorkspaceResponse, "workspace" | "warnings">;
+
+type PathResult = { status: "empty" } | { status: "held" | "unsupported"; reason: string };
+
 export interface SupervisionEvidence {
+  preflight(path: PrerequisitePath): Promise<PathResult | { status: "ready" }>;
+  verifyCreated(
+    path: PrerequisitePath,
+    created: CreatedCheckout,
+  ): Promise<PathResult | { status: "verified" }>;
   /** Only for trusted server-resolved bindings. Reuse the key for retries, never for a new result. */
   submit(binding: ResultBinding, path: string, key: string): Promise<ResultReceipt>;
   verifyAcceptance(

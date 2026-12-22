@@ -3138,6 +3138,28 @@ production submitter, bridge tool or submission route. A trusted server caller m
   otherwise `{ ok: false, reason }`. Call it again at use time. It does not check the dependency graph, grant
   authority, verify code, or start work. Outside work without trusted evidence must wait.
 
+The same internal service checks one prerequisite path. There is no dispatcher. A future trusted caller must
+supply the project, exact agreed version and dependent card, plus the agreed result binding for each predecessor.
+It must know which work each workspace was created for. A draft, a board link or a branch name cannot establish
+that. The caller must check permission separately.
+
+- `preflight(path)` follows both kinds of `after` edge and saved card and workspace blockers, transitively.
+  It checks the fixed versions against live owners, not the bounded status summary. Open blockers still block.
+  Changed dependency links, scope, target or model, missing or ambiguous bindings, and cycles hold that path.
+  Column changes and archive alone are not evidence. Independent paths do not need each other's results.
+- A card needs one matching workspace link and an exact member, including a separate version for an outside
+  card. A workspace blocker needs the same binding or, for an uncarded workspace, an explicit entry in
+  `publishedWorkspaces`. Cross-project or shared workspaces must wait. Only declared non-code work uses
+  `verifyAcceptance`. Code needs a fresh `verifyMerge` (section 11e) against its own published target, narrowed
+  by the member's base when present. The dependent's base never supplies a missing target.
+- `empty` means there are no prerequisites. `held` and `unsupported` (no checkout verification capability for
+  required code) give a reason. `ready` means preflight passed, not that a checkout contains the results.
+  Before delivery, pass `verifyCreated(path, created)` the actual new workspace and all warnings returned at
+  creation. It repeats the checks and calls `verifyCheckout` (section 7) with every merge result on that active
+  copy. Only this call can return `verified`. Both checks revalidate local bindings after asynchronous reads.
+  These are point-in-time reads, not a lock across GitHub, checkout and files. Recheck at use; never cache success
+  as permission.
+
 API under `/api/kanban`:
 
 | Route | Does |

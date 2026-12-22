@@ -13,6 +13,8 @@
     { "path": "../../packages/shared" },
     { "path": "../../packages/ui" },
     { "path": "../supervision" },
+    { "path": "../github-pr" },
+    { "path": "../bridge" },
     { "path": "../kanban" },
     { "path": "../projects" },
     { "path": "../workspaces" },
@@ -24,6 +26,7 @@
     { "path": "../artifacts" },
     { "path": "../pipelines" },
     { "path": "../vcs-folder" },
+    { "path": "../vcs-git" },
     { "path": "../../packages/server-core" }
   ]
 }

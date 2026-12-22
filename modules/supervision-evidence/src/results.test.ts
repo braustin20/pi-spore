@@ -1,14 +1,22 @@
-import { renameSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { actionsModule } from "@pi-spore/mod-actions/server";
 import { createAgentsModule } from "@pi-spore/mod-agents/server";
 import { type Artifacts, ArtifactsKey, artifactsModule } from "@pi-spore/mod-artifacts/server";
 import { attentionModule } from "@pi-spore/mod-attention/server";
+import { bridgeModule } from "@pi-spore/mod-bridge/server";
+import {
+  createGithubPrModule,
+  type PullRequests,
+  PullRequestsKey,
+} from "@pi-spore/mod-github-pr/server";
 import { kanbanModule } from "@pi-spore/mod-kanban/server";
 import { memoryModule } from "@pi-spore/mod-memory/server";
 import { pipelinesModule } from "@pi-spore/mod-pipelines/server";
-import { projectsModule } from "@pi-spore/mod-projects/server";
+import { type Projects, ProjectsKey, projectsModule } from "@pi-spore/mod-projects/server";
 import { runsModule } from "@pi-spore/mod-runs/server";
 import {
   type Supervision,
@@ -16,14 +24,17 @@ import {
   supervisionModule,
 } from "@pi-spore/mod-supervision/server";
 import { vcsFolderModule } from "@pi-spore/mod-vcs-folder/server";
-import { workspacesModule } from "@pi-spore/mod-workspaces/server";
+import { vcsGitModule } from "@pi-spore/mod-vcs-git/server";
+import { type Workspaces, WorkspacesKey, workspacesModule } from "@pi-spore/mod-workspaces/server";
 import { createTestServer, type TestServer } from "@pi-spore/server-core/testing";
 import {
   Card,
+  type CreateCardRequest,
   Inbox,
   itemHref,
   notification,
   Project,
+  type ProposeSupervisionRequest,
   parse,
   StartCardResponse,
 } from "@pi-spore/shared";
@@ -44,6 +55,47 @@ let artifacts: Artifacts;
 let evidence: SupervisionEvidence;
 let binding: ResultBinding;
 let prVersion: string;
+let scratch: string;
+let ghState: string;
+let projects: Projects;
+let workspaces: Workspaces;
+let prs: PullRequests;
+let project: Project;
+
+const post = async (url: string, body: unknown) => (await server.request("POST", url, body)).json();
+const register = async (path: string) =>
+  parse(Type.Object({ project: Project }), await post("/api/projects", { path }), "project")
+    .project;
+const card = async (
+  projectId: string,
+  title: string,
+  blockedBy: CreateCardRequest["blockedBy"] = [],
+) =>
+  parse(
+    Type.Object({ card: Card }),
+    await post("/api/kanban/cards", { title, projectId, blockedBy }),
+    "card",
+  ).card.id;
+type Plan = ProposeSupervisionRequest["plans"][number];
+const plan = (cardId: string, after: Plan["after"] = []): Plan => ({
+  cardId,
+  scope: "Home",
+  outcome: "Audit",
+  checks: ["Check contrast"],
+  slices: [{ scope: "Audit", pipeline: "default", reason: "Review" }],
+  openDecisions: [],
+  after,
+  result: { kind: "non-code", summary: "Report" },
+});
+const propose = (project: Project, key: string, ...plans: Plan[]) =>
+  drafts.propose(
+    project,
+    { key, hash: key },
+    { selection: { cardIds: plans.map((p) => p.cardId) }, plans },
+  ).versionId;
+const start = async (cardId: string, body: unknown) =>
+  parse(StartCardResponse, await post(`/api/kanban/cards/${cardId}/start`, body), "start").workspace
+    .id;
 
 const write = (text: string) =>
   artifacts.write({ scope: "workspace", id: binding.workspaceId }, path, text);
@@ -54,6 +106,10 @@ const accept = (id: string, body = {}) =>
   server.request("POST", `/api/attention/approvals/${id}/approve`, body);
 
 beforeEach(async () => {
+  scratch = mkdtempSync(join(tmpdir(), "evidence-"));
+  ghState = join(scratch, "gh.json");
+  writeFileSync(ghState, JSON.stringify({ prs: [] }));
+  const gh = fileURLToPath(new URL("../../github-pr/test-fixtures/fake-gh.mjs", import.meta.url));
   const fake = fileURLToPath(new URL("../../agents/test-fixtures/fake-pi.mjs", import.meta.url));
   agents = createAgentsModule({
     pi: { command: process.execPath, args: [fake] },
@@ -64,6 +120,7 @@ beforeEach(async () => {
   server = await createTestServer([
     projectsModule,
     vcsFolderModule,
+    vcsGitModule,
     workspacesModule,
     agents,
     actionsModule,
@@ -74,65 +131,173 @@ beforeEach(async () => {
     memoryModule,
     kanbanModule,
     supervisionModule,
+    bridgeModule,
+    createGithubPrModule({ gh: { command: process.execPath, args: [gh, ghState] } }),
     supervisionEvidenceModule,
     {
       id: "probe",
-      requires: ["supervision", "artifacts", "supervision-evidence"],
+      requires: [
+        "supervision",
+        "artifacts",
+        "supervision-evidence",
+        "github-pr",
+        "projects",
+        "workspaces",
+      ],
       core: false,
       setup(host) {
+        prs = host.use(PullRequestsKey);
+        projects = host.use(ProjectsKey);
+        workspaces = host.use(WorkspacesKey);
         drafts = host.use(SupervisionKey);
         artifacts = host.use(ArtifactsKey);
         evidence = host.use(SupervisionEvidenceKey);
       },
     },
   ]);
-  const post = async (url: string, body: unknown) =>
-    (await server.request("POST", url, body)).json();
-  const { project } = parse(
-    Type.Object({ project: Project }),
-    await post("/api/projects", { path: server.paths.root }),
-    "project",
-  );
-  const { card } = parse(
-    Type.Object({ card: Card }),
-    await post("/api/kanban/cards", { title: "Accessibility audit", projectId: project.id }),
-    "card",
-  );
-  const propose = (kind: "pr" | "non-code") =>
-    drafts.propose(
-      project,
-      { key: kind, hash: kind },
-      {
-        selection: { cardIds: [card.id] },
-        plans: [
-          {
-            cardId: card.id,
-            scope: "Home",
-            outcome: "Audit",
-            checks: ["Check contrast"],
-            slices: [{ scope: "Audit", pipeline: "default", reason: "Review" }],
-            openDecisions: [],
-            after: [],
-            result:
-              kind === "pr" ? { kind, summary: "Fix", base: "main" } : { kind, summary: "Report" },
-          },
-        ],
-      },
-    ).versionId;
-  prVersion = propose("pr");
-  const versionId = propose("non-code");
-  const { workspace } = parse(
-    StartCardResponse,
-    await post(`/api/kanban/cards/${card.id}/start`, { isolation: "in-place" }),
-    "start",
-  );
-  binding = { projectId: project.id, cardId: card.id, workspaceId: workspace.id, versionId };
+  project = await register(scratch);
+  const cardId = await card(project.id, "Accessibility audit");
+  prVersion = propose(project, "pr", {
+    ...plan(cardId),
+    result: { kind: "pr", summary: "Fix", base: "main" },
+  });
+  const versionId = propose(project, "non-code", plan(cardId));
+  const workspaceId = await start(cardId, { isolation: "in-place" });
+  binding = { projectId: project.id, cardId, workspaceId, versionId };
   await write("# Original");
 });
 
 afterEach(async () => {
   await agents.manager().stopAll();
   server.close();
+  rmSync(scratch, { recursive: true, force: true });
+});
+
+it("checks archived PR results against the created checkout, not the feature tip or preflight", async () => {
+  const git = (cwd: string, ...args: string[]) =>
+    execFileSync(
+      "git",
+      ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", ...args],
+      { cwd, encoding: "utf8" },
+    ).trim();
+  const repo = join(scratch, "repo");
+  const origin = join(scratch, "origin.git");
+  git(scratch, "init", "-q", "--bare", origin);
+  git(scratch, "init", "-q", "-b", "main", repo);
+  git(repo, "commit", "-q", "--allow-empty", "-m", "initial");
+  git(repo, "remote", "add", "origin", origin);
+  git(repo, "push", "-q", "origin", "main");
+  const registered = await register(repo);
+  const projectId = registered.id;
+  const create = (name: string, base: string) =>
+    workspaces.create({ projectId, name, base, isolation: "new" });
+  const { workspace } = await create("Fix", "main");
+  const workspaceId = workspace.id;
+  writeFileSync(join(workspace.path, "fix"), "fixed");
+  git(workspace.path, "add", "fix");
+  git(workspace.path, "commit", "-q", "-m", "feature");
+  const tip = git(workspace.path, "rev-parse", "HEAD");
+  const tree = git(workspace.path, "rev-parse", "HEAD^{tree}");
+  const squash = git(repo, "commit-tree", tree, "-p", "main", "-m", "squash");
+  await prs.open(workspaceId, { base: "main", title: "Fix", body: "Changes" });
+  const source = await card(projectId, "Fix");
+  const versionId = propose(registered, "fix", {
+    ...plan(source),
+    result: { kind: "pr", base: "main", summary: "Fix" },
+  });
+  await start(source, { workspaceId });
+  const cardId = await card(projectId, "Review", [{ kind: "workspace", id: workspaceId }]);
+  const request = {
+    projectId,
+    versionId: propose(registered, "review", plan(cardId)),
+    cardId,
+    bindings: [{ projectId, versionId, cardId: source, workspaceId }],
+  };
+  await workspaces.archive(workspaceId, { force: false });
+  expect(await evidence.preflight({ ...request, bindings: [] })).toMatchObject({ status: "held" });
+  expect(await evidence.preflight(request)).toMatchObject({
+    status: "held",
+    reason: expect.stringContaining("open"),
+  });
+  const state = JSON.parse(readFileSync(ghState, "utf8"));
+  Object.assign(state.prs[0], { state: "MERGED", mergeCommit: { oid: squash } });
+  writeFileSync(ghState, JSON.stringify(state));
+  expect(await evidence.preflight(request)).toEqual({ status: "ready" });
+  const stale = await create("Stale", tip);
+  expect(await evidence.verifyCreated(request, stale)).toMatchObject({
+    status: "held",
+    reason: expect.stringContaining(squash),
+  });
+  const current = await create("Current", squash);
+  expect(await evidence.verifyCreated(request, current)).toEqual({ status: "verified" });
+  expect(
+    await evidence.verifyCreated(request, { ...current, warnings: ["Could not fetch origin"] }),
+  ).toMatchObject({ status: "held" });
+
+  const provider = projects.vcsFor(registered);
+  vi.spyOn(provider, "verifyCheckout").mockImplementationOnce(async () => {
+    const changed = await server.request("PATCH", `/api/kanban/cards/${cardId}`, { blockedBy: [] });
+    expect(changed.status).toBe(200);
+    return { ok: true };
+  });
+  expect(await evidence.verifyCreated(request, current)).toMatchObject({
+    status: "held",
+    reason: expect.stringContaining("dependencies"),
+  });
+});
+
+it("checks transitive outside acceptance and open blockers only on the ordered path", async () => {
+  const projectId = project.id;
+  const review = await card(projectId, "Review", [{ kind: "card", id: binding.cardId }]);
+  const cardId = await card(projectId, "Follow-up");
+  const other = await card(projectId, "Independent");
+  const versionId = propose(
+    project,
+    "follow",
+    plan(review),
+    plan(cardId, [{ cardId: review, kind: "overlap", reason: "Same report" }]),
+    plan(other),
+  );
+  const workspaceId = await start(review, { isolation: "in-place", confirmBlocked: true });
+  const member = { projectId, versionId, cardId: review, workspaceId };
+  const request = { projectId, versionId, cardId, bindings: [binding, member] };
+  await artifacts.write({ scope: "workspace", id: workspaceId }, path, "Review");
+  const report = await evidence.submit(member, path, "review");
+  const audit = await submit("audit");
+  expect((await accept(report.approvalId)).status).toBe(200);
+  expect((await accept(audit.approvalId)).status).toBe(200);
+  expect(await evidence.preflight(request)).toMatchObject({
+    status: "held",
+    reason: expect.stringContaining("open"),
+  });
+  await post(`/api/kanban/cards/${binding.cardId}/move`, { column: "done" });
+  expect(await evidence.preflight(request)).toEqual({ status: "ready" });
+  const created = await workspaces.create({ projectId, name: "Follow-up", isolation: "new" });
+  expect(await evidence.verifyCreated(request, created)).toEqual({ status: "verified" });
+  await write("Replaced");
+  expect(await evidence.verifyCreated(request, created)).toMatchObject({
+    status: "held",
+    reason: expect.stringContaining(binding.cardId),
+  });
+  expect(await evidence.preflight({ ...request, cardId: other })).toEqual({ status: "empty" });
+});
+
+it("distinguishes unsupported checkout verification from no requirements", async () => {
+  const projectId = project.id;
+  const { workspace } = await workspaces.create({ projectId, name: "Outside", isolation: "new" });
+  await workspaces.archive(workspace.id, { force: true });
+  const cardId = await card(projectId, "Review", [{ kind: "workspace", id: workspace.id }]);
+  const other = await card(projectId, "Other");
+  const versionId = propose(project, "outside", plan(cardId), plan(other));
+  const request = {
+    projectId,
+    versionId,
+    cardId,
+    bindings: [],
+    publishedWorkspaces: [workspace.id],
+  };
+  expect(await evidence.preflight(request)).toMatchObject({ status: "unsupported" });
+  expect(await evidence.preflight({ ...request, cardId: other })).toEqual({ status: "empty" });
 });
 
 it("counts only the user's Home acceptance of a linked non-code member", async () => {
