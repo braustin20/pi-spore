@@ -78,6 +78,30 @@ describe("createCopy with isolation new", () => {
     expect(() => git(user, "config", "--get", "branch.spore/x.remote")).toThrow();
   });
 
+  it("checks every merge result against the copy's HEAD, including a squash without its feature head", async () => {
+    const vcs = provider();
+    const create = (line: string) =>
+      vcs.createCopy(project, { isolation: "new", path: join(scratch, line), line });
+    const stale = await create("stale");
+    const first = git(user, "rev-parse", "HEAD");
+    git(user, "switch", "-q", "-c", "feature");
+    commitFile(user, "feature.txt", "new\n");
+    const feature = git(user, "rev-parse", "HEAD");
+    git(user, "switch", "-q", "main");
+    git(user, "merge", "--squash", "feature");
+    git(user, "commit", "-q", "-m", "squash feature");
+    const squash = git(user, "rev-parse", "HEAD");
+    commitFile(user, "later.txt", "later\n");
+    const copy = await create("copy");
+    expect(await vcs.verifyCheckout?.(copy, [first, squash], [])).toEqual({ ok: true });
+    expect(await vcs.verifyCheckout?.(copy, [feature], [])).toMatchObject({ ok: false });
+    expect(await vcs.verifyCheckout?.(stale, [first, squash], [])).toMatchObject({ ok: false });
+    git(user, "commit-graph", "write", "--reachable");
+    rmSync(join(user, ".git", "objects", squash.slice(0, 2), squash.slice(2)));
+    expect(await vcs.verifyCheckout?.(copy, [squash], [])).toMatchObject({ ok: false });
+    expect(await vcs.verifyCheckout?.(copy, [first], [])).toMatchObject({ ok: false });
+  });
+
   it("starts from the local base when it has commits origin lacks", async () => {
     advanceOrigin();
     commitFile(user, "local.txt", "mine\n");
@@ -108,6 +132,11 @@ describe("createCopy with isolation new", () => {
     expect(git(path, "rev-parse", "HEAD")).toBe(local);
     expect(location.warnings).toHaveLength(1);
     expect(location.warnings?.[0]).toContain("origin");
+    const warnings = location.warnings ?? [];
+    expect(await provider().verifyCheckout?.(location, [local], warnings)).toMatchObject({
+      ok: false,
+    });
+    expect(await provider().verifyCheckout?.(location, [], warnings)).toEqual({ ok: true });
   });
 
   it("starts from a local upstream that is ahead of the base, and leaves the base alone", async () => {

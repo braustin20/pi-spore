@@ -16,6 +16,11 @@ export interface GhCommand {
   args: readonly string[];
 }
 
+export interface PrView {
+  pr: PullRequest;
+  mergeOid: string | null;
+}
+
 const PR_FIELDS = [
   "number",
   "url",
@@ -25,6 +30,7 @@ const PR_FIELDS = [
   "headRefName",
   "baseRefName",
   "headRefOid",
+  "mergeCommit",
   "reviewDecision",
   "mergeable",
   "statusCheckRollup",
@@ -60,6 +66,12 @@ const GhPullRequest = Type.Object({
   headRefName: Type.String(),
   baseRefName: Type.String(),
   headRefOid: Type.String(),
+  mergeCommit: Type.Optional(
+    Type.Union([
+      Type.Null(),
+      Type.Object({ oid: Type.String({ pattern: "^(?!0{40}$)[0-9a-f]{40}$" }) }),
+    ]),
+  ),
   reviewDecision: Type.String(),
   mergeable: Type.String(),
   statusCheckRollup: Type.Array(Type.Union([CheckRun, StatusContext])),
@@ -240,7 +252,7 @@ export class Gh {
   }
 
   /** The PR of a number, URL, or branch; undefined when the branch has none. */
-  async view(cwd: string, selector: string): Promise<PullRequest | undefined> {
+  async view(cwd: string, selector: string): Promise<PrView | undefined> {
     const result = await this.run(cwd, ["pr", "view", selector, "--json", PR_FIELDS]);
     if (result.code !== 0) {
       if (/no pull requests found/i.test(result.stderr)) return undefined;
@@ -249,17 +261,20 @@ export class Gh {
     }
     const pr = this.json(GhPullRequest, result.stdout, "gh pr view output");
     try {
-      return toPullRequest(pr);
+      return {
+        pr: toPullRequest(pr),
+        mergeOid: pr.state === "MERGED" ? (pr.mergeCommit?.oid ?? null) : null,
+      };
     } catch (error) {
       throw new ApiError(422, "gh_failed", (error as Error).message);
     }
   }
 
-  /** Opens a PR and returns its number. `--flag=value` keeps a title or body that starts with `-` a value. */
+  /** `--flag=value` keeps a title or body that starts with `-` a value. */
   async create(
     cwd: string,
     request: { line: string; base: string; title: string; body: string; draft: boolean },
-  ): Promise<number> {
+  ) {
     const output = await this.ok(cwd, [
       "pr",
       "create",
@@ -269,10 +284,11 @@ export class Gh {
       `--body=${request.body}`,
       ...(request.draft ? ["--draft"] : []),
     ]);
-    const number = /\/pull\/(\d+)\s*$/.exec(output.trim())?.[1];
-    if (!number)
+    const url = output.trim().split("\n").at(-1) ?? "";
+    const number = Number(/^https:\/\/[^/\s]+\/[^/\s]+\/[^/\s]+\/pull\/([1-9]\d*)$/.exec(url)?.[1]);
+    if (!Number.isSafeInteger(number))
       throw new ApiError(422, "gh_failed", `gh pr create did not print a PR URL: ${output.trim()}`);
-    return Number(number);
+    return { number, url };
   }
 
   /** Merges with a merge commit if the PR head is still `headId`; the branch stays. */

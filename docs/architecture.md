@@ -680,6 +680,7 @@ export interface VcsProvider {
   changes?: ChangeOps;                                   // scopes, files, diffs, records (git)
   publish?: PublishOps;                                  // push a line, never force (git)
   integrate?: IntegrateOps;                              // join lines in a run's copy (git)
+  verifyCheckout?(location, recordIds, warnings);         // check the copy's history without changing it
 }
 
 interface IntegrateOps {                                 // ADR 0150
@@ -710,6 +711,11 @@ interface ChangeOps {
   `remote.<name>.fetch` writes outside `refs/remotes/` is not fetched, so a fetch never moves a local branch), and if
   the local base is behind its upstream, local upstreams (`.`) included, the branch starts at the upstream commit.
   The local base branch never moves.
+- `verifyCheckout` takes the actual copy, required result IDs and the warnings from workspace creation. An
+  empty list needs no proof. For a nonempty list, an absent capability means unsupported, not success. Git
+  refuses a fetch warning, resolves the copy's HEAD once and runs `git merge-base --is-ancestor` for each full
+  result ID against that commit, without lazy fetches, replacement objects or the commit graph cache. Missing
+  objects, errors or a stale copy fail with a reason. The result of a squash counts, not the feature branch tip.
 - Git changes (`modules/vcs-git/src/changes.ts`):
   - Scopes map to two endpoints of `git diff`: `uncommitted` is HEAD against the working tree plus untracked files
     (`git ls-files --others --exclude-standard`, each diffed with `--no-index` against `/dev/null`); `staged` is
@@ -2031,6 +2037,15 @@ Requirements R9.
   with the same errors. The module also sets the same function as the runs module's PR opener with `RunsKey.setPrOpener`, so the runs
   module opens a run's PR when the user approves a `run-pr` approval (section 9) and does not depend on this module
   (kanban requires runs, and this module requires kanban).
+- `PullRequestsKey.verifyMerge({ projectId, workspaceId, base? })` is a read-only server check. Publication
+  records the base sent to `gh pr create` after matching the returned URL and number, workspace line and target
+  against the initial view. The first observed `mergeCommit.oid` of a merged PR stays with that row through
+  archive. Verification reads the exact number again from the registered project's folder, not the removed
+  worktree. Both views must match the published URL, number, line and base. A caller's expected base can only
+  narrow that match. The fresh view must be merged and supply the result commit, consistent with any recorded
+  merge. The check returns that ID and PR identity or a reason. Older rows and branch discovery lack publication
+  intent; neither Done nor the dependent's target can supply it. Neither this check nor `verifyCheckout` grants
+  permission or starts work.
 - Workspace PR by approval (ADR 0163). The module sets the bridge's requester with `BridgeKey.setPrRequester`, so
   the bridge does not depend on it. `open_pr` (bridge `POST /api/bridge/workspace/pr`, not for read-only callers)
   refuses, before it files anything, a workspace that cannot be published or has no base (422 `not_supported`), an
@@ -2063,7 +2078,8 @@ Requirements R9.
   (no GitHub remote, no login) is logged once per workspace, in one line, and the look goes on.
 - Tables: `github_pr_prs` (one per workspace: number, the last view as JSON, watch state, tries, the head whose
   failures were sent, the last clean head, message, poll times, the merge-when-ready choice, the head whose
-  conflicts were sent, why an archive after the merge did not happen), `github_pr_sent` (bot comments already sent), and
+  conflicts were sent, why an archive after the merge did not happen, publication base and merge commit),
+  `github_pr_sent` (bot comments already sent), and
   `github_pr_tries` (each automatic message, for the tab), and `github_pr_asks` (the open `workspace-pr` approval
   of a workspace).
 - Watch (R9.2), a `github-pr.watch` job per watched PR (section 6), keyed by the workspace, with one `poll` step.

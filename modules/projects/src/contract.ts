@@ -130,6 +130,12 @@ export interface VcsProvider {
   lines?: {
     list(project: Project): Promise<{ lines: string[]; current?: string }>;
   };
+  /** Verify every required record against the actual copy, with the warnings returned at creation. */
+  verifyCheckout?(
+    location: WorkspaceLocation,
+    recordIds: readonly string[],
+    warnings: readonly string[],
+  ): Promise<{ ok: true } | { ok: false; reason: string }>;
   changes?: ChangeOps;
   publish?: PublishOps;
   integrate?: IntegrateOps;

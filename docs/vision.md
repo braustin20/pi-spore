@@ -177,6 +177,8 @@ not built in v1.
   for that merge, or when it asks and the user says yes (ADR 0130). pi-spore merges a PR only when the user clicks
   Merge in the PR tab and confirms (ADR 0142), or when the user chose "Open and merge when checks pass" on that
   PR's approval and the PR is ready (ADR 0164). That choice covers one PR.
+- R9.4 Verify a merge with fresh GitHub evidence for the workspace's exact repository, PR, branch and intended
+  base. Identify the resulting commit even after archive. Missing or conflicting evidence is not proof.
 
 ## R10. Unity support
 
@@ -210,6 +212,9 @@ not built in v1.
   for a decision if approved scope would change (ADR 0225).
 - R11.8 The planner may save and review inert supervision proposals for exact card selections. These versions
   never edit the board, file approvals, or start work.
+- R11.9 A code dependency needs both a verified merge and the resulting commit in the dependent checkout's
+  history. Done is not proof. Outside blockers need their own evidence, not the dependent's target. These
+  checks grant no authority.
 
 ## R12. Actions
 
