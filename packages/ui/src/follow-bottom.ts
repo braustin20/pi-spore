@@ -31,7 +31,7 @@ export function useFollowBottom(phone = false): {
     lastGeometry.current = { height, top };
   };
   const onDetailsToggle = () => {
-    // A disclosure is a reader action, not output growth.
+    // A disclosure is a reader action, not output growth; clear the growth history first.
     lastGeometry.current = undefined;
     onScroll();
   };
@@ -41,15 +41,16 @@ export function useFollowBottom(phone = false): {
     const height = box.scrollHeight;
     const top = box.scrollTop;
     const atBottom = top + box.clientHeight >= height - tolerance;
+    const previous = lastGeometry.current;
     // A render can precede the scroll event, so check for a reader move before writing.
-    if (phone && lastGeometry.current && lastGeometry.current.top !== top) {
+    if (phone && previous && previous.top !== top) {
       stick.current = atBottom;
     }
     if (!stick.current || (phone && atBottom)) {
       lastGeometry.current = { height, top };
       return;
     }
-    if (stick.current) box.scrollTop = height;
+    box.scrollTop = height;
     lastGeometry.current = { height: box.scrollHeight, top: box.scrollTop };
   }, [phone, tolerance]);
   useLayoutEffect(follow);
