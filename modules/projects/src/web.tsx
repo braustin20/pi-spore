@@ -30,7 +30,7 @@ import {
   TableHead,
   useConfirm,
 } from "@pi-spore/ui";
-import { ChevronRight, FolderGit2, Settings } from "lucide-react";
+import { Bot, ChevronRight, FolderGit2, Settings } from "lucide-react";
 import { type SubmitEvent, useCallback, useEffect, useRef, useState } from "react";
 import Type from "typebox";
 import { errorText, SettingsTable, useSaveSetting } from "./setting-row.js";
@@ -39,6 +39,7 @@ import { SettingsPageKey, type SettingsSection } from "./web-contract.js";
 export * from "./web-contract.js";
 
 const sections: SettingsSection[] = [];
+const links = [{ path: "/settings/projects", title: "Projects", icon: FolderGit2 }];
 
 const ConfigBody = Type.Object({
   warnings: Type.Array(Type.String()),
@@ -388,14 +389,17 @@ function SettingsPage() {
   return (
     <Page>
       <PageHeader title="Settings" />
-      <a
-        href="#/settings/projects"
-        className="flex items-center gap-3 rounded-xl border border-line bg-panel px-4 py-3 font-medium text-fg hover:bg-raised"
-      >
-        <FolderGit2 aria-hidden="true" className="size-5 text-accent-strong" />
-        Projects
-        <ChevronRight aria-hidden="true" className="ml-auto size-4 text-muted" />
-      </a>
+      {links.map(({ path, title, icon: Icon }) => (
+        <a
+          key={path}
+          href={`#${path}`}
+          className="flex items-center gap-3 rounded-xl border border-line bg-panel px-4 py-3 font-medium text-fg hover:bg-raised"
+        >
+          <Icon aria-hidden="true" className="size-5 text-accent-strong" />
+          {title}
+          <ChevronRight aria-hidden="true" className="ml-auto size-4 text-muted" />
+        </a>
+      ))}
       {settings.dialog}
       <SettingsModelsContext value={models}>
         <Panel>
@@ -445,6 +449,18 @@ export const projectsWeb: WebModule = {
         if (sections.some((existing) => existing.id === section.id))
           throw new Error(`Settings section "${section.id}" is added twice`);
         sections.push(section);
+      },
+      addExternalAgentsPage: (ExternalAgents) => {
+        const page = { path: "/settings/external-agents", title: "External agents" };
+        links.push({ ...page, icon: Bot });
+        host.addPage({
+          ...page,
+          component: () => (
+            <ExternalAgents>
+              {sections.map(({ id, externalAgentLink: Link }) => Link && <Link key={id} />)}
+            </ExternalAgents>
+          ),
+        });
       },
     });
     host.addPage({ path: "/projects", title: "Projects", component: ProjectsRedirect });

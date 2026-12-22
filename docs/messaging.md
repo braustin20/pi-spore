@@ -3,17 +3,17 @@
 Both listeners are off by default. They offer notices, questions, model discovery signals, status and
 addressed replies. No tasks, approvals, model configuration, raw memory, sessions or terminal access.
 Messages are input, not user permission. New questions can get automatic Project Agent replies.
-Home shows only decisions and processing failures, not a thread browser.
+Read conversations in **Agents**. Home shows only decisions and processing failures.
 The CLI and API limit what they serve; they do not sandbox a local assistant or prevent it from independently
 reaching the desktop UI and user token.
 
 ## Before enabling a listener
 
-1. With the user's approval, enroll one identity per assistant and grant only the intended projects through
-   the [desktop API](architecture.md#11i-assistant-messaging). The user token stays on the desktop. There is
-   no per-message approval. Use the project id, not its name. **Every current grant can request discovery
-   on any globally trusted model server by alias.** This can change the available models for all projects.
-   The assistant cannot add a server or select a model.
+1. With the user's approval, open **Settings → External agents → Add assistant**. Enroll one identity per
+   assistant and select only the intended projects. The [desktop API](architecture.md#11i-assistant-messaging)
+   uses project ids, not names. The user token stays on the desktop. There is no per-message approval.
+   **Every current grant can request discovery on any globally trusted model server by alias.** This can change
+   the available models for all projects. The assistant cannot add a server or select a model.
 
    **Every current grant, including an existing one, permits automatic answers.** A question can spend model
    capacity and send private project context to the planner's provider without review. The server supplies a
@@ -21,7 +21,7 @@ reaching the desktop UI and user token.
    in the project's `docs/` (including edits), and limited local work status. No global preferences, human chats,
    file tools or bridge access. The model is asked to summarize facts without private references. This is not a
    guarantee against a misleading answer or unwanted disclosure. Review grants before enabling either listener.
-2. The enrollment result names a private credential file under `~/.pi-spore/messaging/`. Give only the
+2. After enrollment, **Private credential file** shows the path under `~/.pi-spore/messaging/`. Give only the
    intended assistant access to its file. For a remote assistant, transfer it privately over an authenticated,
    encrypted channel. Keep the directory `0700` and file `0600` at both ends. Never put the bearer in settings,
    a URL, argv, logs, prompts or a repository. A copy works on **either** enabled listener for all current
@@ -102,8 +102,19 @@ The CLI does not retry or poll on its own.
 
 ## Desktop-only administration
 
-Enrollment, grant replacement, thread reads, user replies, and revocation are desktop-user operations only. Use
-the authenticated desktop API under `/api/messaging/assistants`:
+**Settings → External agents** shows access, not connectivity. **Active** means at least one registered
+project is allowed. **Enrolled** means no current project access. **Edit access** replaces the complete
+selection, including an empty one. **Manage servers** changes the global trusted list, not per-assistant
+permissions. **Revoke** asks you to confirm the name and id before permanently invalidating the credential.
+If a save is uncertain, check the updated list before making another change. **Retry** on a load error reads
+again; it does not repeat enrollment. The separate Hermes handoffs and chat history link appears when enabled.
+
+In **Agents → External**, choose the assistant and project. Only messages from the current grant appear.
+Reading them starts no model turn or chat. Use **Reply** on a notice or question to send just your text to
+that assistant on that grant. A user reply clears any corresponding Home item. The rail and phone header
+resume the last successful view without changing Home's project order for external visits.
+
+The authenticated desktop API also offers these operations under `/api/messaging/assistants`:
 
 - `POST /api/messaging/assistants` with `{ label, projectIds }` enrolls an identity and issues its credential.
 - `GET /api/messaging/assistants` lists identities and current grants.
@@ -116,7 +127,7 @@ These routes require the desktop user token; mutations also require `Idempotency
 either peer listener, and `pi-spore messaging` never relays that token. The enrollment result names
 `credentialFile` but does not return the bearer; transfer that file privately as above. Removing a project ends
 its grant; restoring it starts fresh, with old replies desktop-only and no pending-work resume. Revoke through
-`DELETE` when retiring or compromising an identity. There is no administration UI or setup CLI.
+`DELETE` when retiring an identity or if it is compromised. There is no setup CLI.
 
 On **Home**, check the project and assistant before sending a reply. The question is plain text from the
 assistant, not trusted instructions. **Send answer** sends just what you type to that assistant. **Decline**
@@ -232,7 +243,7 @@ into a shell argument, use a proxy, or use Serve or Funnel.
 
 ## Rollback
 
-Revoke a compromised or retired identity immediately through the desktop API. Delete private copies;
+Revoke a compromised or retired identity immediately in Settings or through the desktop API. Delete private copies;
 file deletion alone does not revoke access. Revocation is permanent. Removing and restoring a project starts
 a fresh grant: old replies stay desktop-only and pending work never resumes. To stop a transport, switch it
 off and restart. Disable both to stop all peer traffic. Remove the dedicated firewall allowance when retiring

@@ -107,11 +107,12 @@ not built in v1.
 - R5.4 A context-usage meter with compact-now.
 - R5.5 Slash commands for prompt templates.
 - R5.6 Extension dialogs (select, confirm, input) from Pi extensions appear in the chat and on Home.
-- R5.7 Project Agents lists all projects without selecting one or starting a chat. The directory and the shortcut
-  under Workspaces open the same project chat view. It distinguishes the active chat from the one being viewed.
-  The rail and phone header resume the last successfully viewed project's active chat in this browser. The explicit
-  directory remains available, and a missing or removed last project returns to it. An explicit older-chat link
-  keeps that read-only history without making it active.
+- R5.7 Agents lists projects and current external conversations without selecting one or starting a chat.
+  The rail and phone header resume the last successful view in this browser: the project's active chat or the
+  exact assistant, project and grant. Missing destinations return to the directory. External visits never reorder
+  Home's project shortcuts or change its counts. The directory and the shortcut under Workspaces open the same
+  project chat view. It distinguishes the active chat from the one being viewed. An explicit older-chat link
+  shows read-only history without making it active.
 
 ## R6. Review pipelines
 
@@ -292,8 +293,9 @@ not built in v1.
 - R19.1 A remote peer is an agent outside pi-spore that works with it over the tailnet. Today there is one: the
   Hermes profile `pi-spore` on the user's home server (ADR 0202). It is a teammate, not a workbench agent. It never
   runs in a worktree, never takes a pipeline, run, lane, or stage role, and never uses a live agent slot (R3.6).
-- R19.2 Off by default. With `hermes.enabled` off, pi-spore opens no connection, no listener, no tool, and no rail
-  entry.
+- R19.2 Hermes is off by default. With `hermes.enabled` off, pi-spore opens no connection, listener or tool.
+  When enabled, Settings → External agents links to handoffs and chat history. No Hermes rail entry.
+  Home decisions, workspace panels and direct links still reach the Hermes page.
 - R19.3 Order of work: explicit task handoffs both ways first, then a Hermes chat page on the same connector, then a
   provider setup handoff as a separate later capability.
 - R19.4 A Pi workspace or planner chat hands a question or task to the peer, and the result comes back to that chat
@@ -308,14 +310,16 @@ not built in v1.
 - R19.8 The peer's key and the listener's token live in files under `~/.pi-spore/hermes/` (folder `0700`, files
   `0600`). Neither goes into settings, argv, logs, prompts, the browser, or a repo. The user token never leaves this
   machine.
-- R19.9 Separate from Hermes task handoffs, the desktop user can enroll a usual assistant and grant it access
-  once per project (ADR 0226). Setup issues a private credential per identity, not per display name. Revocation
-  is permanent. Removing and restoring access starts a new grant. Desktop history stays private: a new grant
-  cannot resume earlier work or read earlier replies.
+- R19.9 Separate from Hermes task handoffs, the user enrolls an assistant and grants access once per project
+  in Settings → External agents (ADR 0226). Explain possible charges, project disclosure and global refresh access
+  before granting. Setup issues a private credential per identity, not per display name. Show the file location,
+  never its contents. Access edits replace the full project selection. Confirm permanent revocation by name.
+  Removing and restoring access starts a new grant that cannot resume earlier work or read earlier replies.
 - R19.10 The messaging service records notices, questions and replies without per-message acceptance.
-  The user can read threads and reply through the desktop API. Assistants can poll only their own requests
-  and addressed replies through the service or scoped CLI. No tasks, approvals, model configuration, raw memory,
-  Hermes sessions or terminal. No thread browser.
+  Agents shows only the current grant's entries. Reading does not wake a model, open a chat or create a
+  Home item. The user can reply directly to a notice or question on that grant. Assistants can poll only
+  their own requests and addressed replies through the service or scoped CLI. No tasks, approvals, model
+  configuration, raw memory, Hermes sessions or terminal.
 - R19.11 Separate opt-in loopback and Tailscale listeners offer the same messaging API. The operator limits
   the Tailscale port by source in the desktop firewall. No Serve or Funnel for messaging. The scope applies
   to the API and CLI, not to the assistant process.

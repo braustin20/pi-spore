@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 // The Hermes chat page against a fake ApiClient. No Hermes is involved; the server side is in chat.test.ts.
+import type { SettingsSection } from "@pi-spore/mod-projects/web";
 import { type ApiClient, ApiContext, type WebPage } from "@pi-spore/module-api";
 import type {
   HermesChatEvent,
@@ -156,50 +157,42 @@ const chat = (messages: unknown[] = []) =>
     "hermes/handoffs": { enabled: true, handoffs: [] },
   });
 
-function Visible({ hook }: { hook: () => boolean }) {
-  return <span>{hook() ? "shown" : "hidden"}</span>;
-}
-
 describe("the Hermes page", () => {
-  it("says Hermes is off, links to Settings, asks nothing more, and hides the rail entry", async () => {
+  it("says Hermes is off, links to Settings and asks nothing more", async () => {
     const fake = fakeApi({ "hermes/status": { state: "disabled" } });
     const page = await render(fake);
     expect(page.textContent).toContain("Hermes is off");
     expect(page.querySelector('a[href="#/settings"]')).not.toBeNull();
     expect(fake.gets).toEqual(["hermes/status"]);
+  });
 
+  it("links to handoffs and chat history from External agents only while enabled, without a rail entry", async () => {
+    vi.useFakeTimers();
+    let status: HermesStatus = { state: "disabled" };
+    const fake = fakeApi({ "hermes/status": () => status });
     const pages: WebPage[] = [];
+    let section: SettingsSection | undefined;
     hermesWeb.setup({
       api: fake.api,
-      use: () => ({ addSection: () => undefined, addPanel: () => undefined }),
+      use: () => ({ addSection: (item: SettingsSection) => (section = item), addPanel() {} }),
       addPage: (added: WebPage) => pages.push(added),
     } as never);
     expect(pages.map((added) => added.path)).toEqual(["/hermes", "/hermes/:sessionId"]);
-    const hook = pages[0]?.rail?.useVisible as () => boolean;
+    expect(pages.some((page) => page.rail)).toBe(false);
+    const Link = section?.externalAgentLink;
+    if (!Link) throw new Error("No External agents link");
     const container = document.body.appendChild(document.createElement("div"));
     const root = createRoot(container);
     roots.push(root);
-    await act(async () => root.render(<Visible hook={hook} />));
-    await act(async () => undefined);
-    expect(container.textContent).toBe("hidden");
-  });
-
-  it("shows the rail entry while Hermes is on", async () => {
-    const fake = fakeApi({ "hermes/status": READY });
-    const pages: WebPage[] = [];
-    hermesWeb.setup({
-      api: fake.api,
-      use: () => ({ addSection: () => undefined, addPanel: () => undefined }),
-      addPage: (added: WebPage) => pages.push(added),
-    } as never);
-    const container = document.body.appendChild(document.createElement("div"));
-    const root = createRoot(container);
-    roots.push(root);
-    await act(async () =>
-      root.render(<Visible hook={pages[0]?.rail?.useVisible as () => boolean} />),
+    await act(async () => root.render(<Link />));
+    expect(container.querySelector("a")).toBeNull();
+    status = READY;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(STATUS_MS);
+    });
+    expect(container.querySelector('a[href="#/hermes"]')?.textContent).toMatch(
+      /handoffs.*chat history/i,
     );
-    await act(async () => undefined);
-    expect(container.textContent).toBe("shown");
   });
 
   it("shows the profile, the status, the version, and the sessions with why some are read-only", async () => {

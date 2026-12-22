@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { type AttentionWeb, attentionWeb } from "@pi-spore/mod-attention/web";
+import { projectsWeb, SettingsPageKey, type SettingsPageView } from "@pi-spore/mod-projects/web";
 import { type WorkspaceView, WorkspaceViewKey, workspacesWeb } from "@pi-spore/mod-workspaces/web";
 import {
   type ApiClient,
@@ -8,7 +9,7 @@ import {
   type WebHost,
   type WebPage,
 } from "@pi-spore/module-api";
-import type { MessagingThread } from "@pi-spore/shared";
+import { type MessagingAssistant, type MessagingThread, modelServerView } from "@pi-spore/shared";
 import { TooltipProvider } from "@pi-spore/ui";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
@@ -67,7 +68,10 @@ it("shows plain assistant text on Home and sends the answer only to its named de
     addPage: (added: WebPage) => (page = added),
   } as unknown as WebHost);
   messagingWeb.setup({
-    use: (key: unknown) => (key === WorkspaceViewKey ? { setExternalAgents() {} } : attention),
+    use: (key: unknown) => {
+      if (key === SettingsPageKey) return { addExternalAgentsPage() {} };
+      return key === WorkspaceViewKey ? { setExternalAgents() {} } : attention;
+    },
   } as unknown as WebHost);
   if (!page) throw new Error("Missing Home");
   const Home = page.component;
@@ -91,7 +95,7 @@ it("shows plain assistant text on Home and sends the answer only to its named de
       (b) => b.textContent === "Send answer",
     );
     expect(button?.disabled).toBe(true);
-    await typeReply(box, "Use main");
+    await typeText(box, "Use main");
     await act(async () => button?.click());
     expect(send).toHaveBeenCalledWith("POST", "messaging/assistants/A/projects/P/home", {
       grantId: "G",
@@ -105,10 +109,11 @@ it("shows plain assistant text on Home and sends the answer only to its named de
   }
 });
 
-async function typeReply(box: HTMLTextAreaElement | null, text: string) {
+async function typeText(box: HTMLTextAreaElement | HTMLInputElement | null, text: string) {
+  if (!box) throw new Error("No text field");
   await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(box, text);
-    box?.dispatchEvent(new Event("input", { bubbles: true }));
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(box), "value")?.set?.call(box, text);
+    box.dispatchEvent(new Event("input", { bubbles: true }));
   });
 }
 
@@ -122,8 +127,16 @@ workspacesWeb.setup({
   },
   addPage: (page: WebPage) => pages.push(page),
 } as unknown as WebHost);
+let settings: SettingsPageView;
+projectsWeb.setup({
+  provide: (_: unknown, value: SettingsPageView) => (settings = value),
+  addPage: (page: WebPage) => pages.push(page),
+} as unknown as WebHost);
 messagingWeb.setup({
-  use: (key: unknown) => (key === WorkspaceViewKey ? view : { addNoticeView() {} }),
+  use: (key: unknown) => {
+    if (key === SettingsPageKey) return settings;
+    return key === WorkspaceViewKey ? view : { addNoticeView() {} };
+  },
 } as unknown as WebHost);
 
 const route = "/project-agents/external/:assistantId/:projectId/:grantId";
@@ -145,26 +158,23 @@ function Rail() {
   return <a href={directory?.rail?.useHref?.()}>Agents</a>;
 }
 
-function setup() {
+const atlas = {
+  id: "P",
+  name: "Atlas",
+  slug: "atlas",
+  path: "/tmp/atlas",
+  vcs: "git",
+  traits: [],
+  createdAt: 0,
+};
+
+function setup(overrides: Partial<ApiClient> = {}) {
   const grants = [{ id: "G", projectId: "P" }];
   const entries: MessagingThread["entries"] = [question];
   const send = vi.fn(async () => ({ id: "R", author: "user", text: "Build 42", createdAt: 2 }));
   const readThread = vi.fn(async () => ({ entries }));
   const get = async (path: string) => {
-    if (path === "projects")
-      return {
-        projects: [
-          {
-            id: "P",
-            name: "Atlas",
-            slug: "atlas",
-            path: "/tmp/atlas",
-            vcs: "git",
-            traits: [],
-            createdAt: 0,
-          },
-        ],
-      };
+    if (path === "projects") return { projects: [atlas] };
     if (path === "messaging/assistants")
       return {
         assistants: [
@@ -207,6 +217,7 @@ function setup() {
       });
       return () => {};
     },
+    ...overrides,
   } as unknown as ApiClient;
   const container = document.createElement("div");
   const root = createRoot(container);
@@ -221,8 +232,8 @@ function setup() {
       ),
     );
   };
-  const click = async (label: string) => {
-    const button = [...container.querySelectorAll("button")].find(
+  const click = async (label: string, within: ParentNode = container) => {
+    const button = [...within.querySelectorAll("button")].find(
       (button) => button.textContent === label,
     );
     if (!button) throw new Error(`No ${label} button`);
@@ -248,6 +259,119 @@ function setup() {
 afterEach(() => {
   localStorage.clear();
   main.mockClear();
+});
+
+const accessPage = "/settings/external-agents";
+const assistantsPath = "messaging/assistants";
+const kite: MessagingAssistant = {
+  id: "K",
+  label: "Kite",
+  credentialFile: "messaging/K.token",
+  createdAt: 1,
+  revokedAt: null,
+  grants: [{ id: "G", projectId: "P" }],
+};
+
+it("enrolls with disclosed access, replaces all grants and confirms permanent revocation by identity", async () => {
+  const server = modelServerView(
+    {
+      config: {
+        name: "studio",
+        endpoint: "https://studio.example/v1",
+        profile: {
+          streamingText: true,
+          tools: true,
+          contextWindow: 8192,
+          maxOutput: 1024,
+          cost: "free",
+        },
+      },
+    },
+    0,
+  );
+  const assistants: MessagingAssistant[] = [];
+  const send = vi.fn<ApiClient["send"]>(async (method) => {
+    const next =
+      method === "POST" ? kite : { ...kite, grants: [], revokedAt: method === "DELETE" ? 2 : null };
+    assistants[0] = next;
+    return next;
+  });
+  const get = vi.fn(async (path: string) => {
+    if (path === assistantsPath) return { assistants: [...assistants] };
+    if (path === "projects") return { projects: [atlas, { ...atlas, id: "P2", slug: "atlas-2" }] };
+    if (path === "agents/model-servers") return { generation: 0, servers: [server] };
+    if (path === "agents/models") return { models: [] };
+    if (path === "projects/settings") return { settings: [] };
+    if (path === "workspaces?state=active") return { workspaces: [] };
+    throw new Error(path);
+  });
+  const { show, container, click, unmount } = setup({ get, send });
+  try {
+    await show("/settings");
+    expect(container.querySelector(`a[href="#${accessPage}"]`)).not.toBeNull();
+    expect(get).not.toHaveBeenCalledWith(assistantsPath);
+    await show(accessPage);
+    await click("+ Add assistant");
+    await typeText(container.querySelector("input"), "Kite");
+    const project = () => container.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    expect(container.textContent).toContain("Atlas · atlas-2");
+    await act(async () => project()?.click());
+    expect(container.textContent).toMatch(
+      /paid model calls.*project facts.*studio.*all trusted servers/s,
+    );
+    await click("Add assistant");
+    expect(send).toHaveBeenCalledWith("POST", assistantsPath, { label: "Kite", projectIds: ["P"] });
+    expect(container.querySelector("details[open]")?.textContent).toContain(kite.credentialFile);
+    expect(localStorage.length).toBe(0);
+    await click("Edit access");
+    expect(project()?.checked).toBe(true);
+    await act(async () => project()?.click());
+    await click("Save access");
+    expect(send).toHaveBeenCalledWith("PUT", `${assistantsPath}/K/grants`, { projectIds: [] });
+    expect(container.textContent).toContain("No allowed projects");
+    await click("Revoke");
+    expect(document.body.textContent).toContain("Kite (K)");
+    await click("Cancel", document);
+    expect(send).toHaveBeenCalledTimes(2);
+    await click("Revoke");
+    await click("Revoke permanently", document);
+    expect(send).toHaveBeenLastCalledWith("DELETE", `${assistantsPath}/K`, undefined);
+    expect(container.textContent).toContain("Revoked");
+    expect(container.textContent).not.toContain(kite.credentialFile);
+    expect(container.querySelector("section button")).toBeNull();
+  } finally {
+    await unmount();
+  }
+});
+
+it("rejects unexpected setup data and retries the read without repeating an uncertain enrollment", async () => {
+  const send = vi.fn<ApiClient["send"]>().mockRejectedValue(new Error("private diagnostic"));
+  const read = vi
+    .fn()
+    .mockResolvedValueOnce({ assistants: [] })
+    .mockResolvedValueOnce({ assistants: [{ ...kite, unexpected: "private field" }] })
+    .mockResolvedValue({ assistants: [kite] });
+  const { show, container, click, unmount } = setup({
+    send,
+    get: async (path) => {
+      if (path === assistantsPath) return read();
+      if (path === "projects") return { projects: [] };
+      if (path === "agents/model-servers") return { generation: 0, servers: [] };
+      return { models: [] };
+    },
+  });
+  try {
+    await show(accessPage);
+    await click("+ Add assistant");
+    await typeText(container.querySelector("input"), "Kite");
+    await click("Add assistant");
+    expect(container.textContent).not.toMatch(/private diagnostic|private field|Kite/);
+    await click("Retry");
+    expect(container.textContent).toContain("Kite");
+    expect(send).toHaveBeenCalledTimes(1);
+  } finally {
+    await unmount();
+  }
 });
 
 it("resumes only a successful grant view and refreshes without activating chat or changing visits", async () => {
@@ -313,14 +437,14 @@ it("keeps drafts with one request and sends only the named assistant's reply on 
     expect(container.textContent).toContain("Model refresh · studio");
     const box = () => container.querySelector("textarea");
     await click("Reply");
-    await typeReply(box(), "Not for Kite");
+    await typeText(box(), "Not for Kite");
     await show(route, { ...target, assistantId: "B", grantId: "H" });
     expect(box()).toBeNull();
     await click("Reply");
     expect(box()?.value).toBe("");
     await show(route, target);
     await click("Reply");
-    await typeReply(box(), "Build 42");
+    await typeText(box(), "Build 42");
     entries.push({
       id: "R",
       grantId: "G",
@@ -338,7 +462,7 @@ it("keeps drafts with one request and sends only the named assistant's reply on 
     );
     expect(box()).toBeNull();
     await click("Reply");
-    await typeReply(box(), "Follow-up");
+    await typeText(box(), "Follow-up");
     send.mockRejectedValueOnce(new ApiRequestError(404, "message_not_found", "Gone"));
     await click("Send to Beacon");
     expect(box()).toBeNull();

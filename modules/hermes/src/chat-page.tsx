@@ -74,7 +74,7 @@ const ENDED = new Set<HermesChatRun["state"]>([
 
 const message = (caught: unknown) => (caught instanceof Error ? caught.message : String(caught));
 
-/** The connector status, shared by the rail entry and the page. */
+/** The connector status, shared by the Settings link and the page. */
 export interface StatusStore {
   subscribe(listener: () => void): () => void;
   get(): HermesStatus | undefined;
@@ -85,16 +85,20 @@ export function createStatusStore(api: ApiClient): StatusStore {
   let status: HermesStatus | undefined;
   const listeners = new Set<() => void>();
   let timer: ReturnType<typeof setInterval> | undefined;
-  const read = () =>
-    api
+  let generation = 0;
+  const read = () => {
+    const current = generation;
+    return api
       .get("hermes/status")
       .then((body) => {
+        if (current !== generation) return;
         const next = parse(HermesStatus, body, "Hermes status");
         if (JSON.stringify(next) === JSON.stringify(status)) return;
         status = next;
         for (const listener of listeners) listener();
       })
       .catch(() => undefined);
+  };
   return {
     subscribe(listener) {
       listeners.add(listener);
@@ -104,7 +108,11 @@ export function createStatusStore(api: ApiClient): StatusStore {
       }
       return () => {
         listeners.delete(listener);
-        if (listeners.size === 0) clearInterval(timer);
+        if (listeners.size === 0) {
+          clearInterval(timer);
+          generation++;
+          status = undefined;
+        }
       };
     },
     get: () => status,
@@ -630,6 +638,7 @@ export function HermesPage({
         )}
       >
         <h1 className="m-0 text-lg font-semibold">Hermes</h1>
+        {selected && <a href="#/hermes">Handoffs</a>}
         <StatusLine status={status} />
         {ready && (
           <NewSession
