@@ -1,5 +1,18 @@
 import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef } from "react";
 
+type Geometry = { height: number; top: number };
+
+// Growth can arrive before the scroll event for a return to the old bottom.
+function returnedToPreviousBottom(
+  box: HTMLDivElement,
+  previous: Geometry | undefined,
+  phone: boolean,
+  tolerance: number,
+): boolean {
+  if (!phone || !previous || box.scrollTop === previous.top) return false;
+  return box.scrollTop + box.clientHeight >= previous.height - tolerance;
+}
+
 /**
  * Keeps a scrolling list at its bottom. Put `ref` and `onScroll` on the list's box.
  * Follow new output only while the reader is already at the bottom. Phones allow only rounding at the bottom;
@@ -15,7 +28,7 @@ export function useFollowBottom(phone = false): {
 } {
   const ref = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
-  const lastGeometry = useRef<{ height: number; top: number } | undefined>(undefined);
+  const lastGeometry = useRef<Geometry | undefined>(undefined);
   const tolerance = phone ? 1 : 80;
   const onScroll = () => {
     const box = ref.current;
@@ -26,7 +39,9 @@ export function useFollowBottom(phone = false): {
     const contentGrowth =
       phone && previous && height > previous.height && top === previous.top && stick.current;
     if (!contentGrowth) {
-      stick.current = top + box.clientHeight >= height - tolerance;
+      stick.current =
+        top + box.clientHeight >= height - tolerance ||
+        returnedToPreviousBottom(box, previous, phone, tolerance);
     }
     lastGeometry.current = { height, top };
   };
@@ -44,7 +59,7 @@ export function useFollowBottom(phone = false): {
     const previous = lastGeometry.current;
     // A render can precede the scroll event, so check for a reader move before writing.
     if (phone && previous && previous.top !== top) {
-      stick.current = atBottom;
+      stick.current = atBottom || returnedToPreviousBottom(box, previous, phone, tolerance);
     }
     if (!stick.current || (phone && atBottom)) {
       lastGeometry.current = { height, top };

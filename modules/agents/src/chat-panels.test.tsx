@@ -423,6 +423,22 @@ describe("chat panels", () => {
     expect(geometry.writes).toBe(0);
   });
 
+  it("resumes a phone return when growth precedes the scroll event", async () => {
+    const { scroller, update } = await renderChat([], true);
+    let height = 1400;
+    const geometry = scrollGeometry(scroller, () => height);
+
+    geometry.move(790);
+    scroller.dispatchEvent(new Event("scroll"));
+    geometry.move(1000);
+    height = 1600;
+    update([{ role: "user", content: "Growing reply" }]);
+    scroller.dispatchEvent(new Event("scroll"));
+    update([{ role: "user", content: "After the return" }]);
+
+    expect(geometry.top).toBe(1200);
+  });
+
   it("keeps the desktop near-bottom policy", async () => {
     const { scroller, update } = await renderChat([{ role: "user", content: "Hello" }]);
     const height = 1200;
