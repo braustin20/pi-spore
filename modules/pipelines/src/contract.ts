@@ -67,7 +67,10 @@ export const PipelineReturnsKey = defineInterface<
     stage(
       agentId: string,
       deliveryId?: string,
-    ): { runId: string; chatId: string; local: boolean; intent?: string } | undefined;
+    ):
+      | { runId: string; chatId: string; local: boolean; intent?: string }
+      | "unresolved"
+      | undefined;
     wake(workspaceId: string): void;
   }
 >("pipelines", "returns");

@@ -440,6 +440,13 @@ export function createAgentsModule(
             busy: sending.has(id) || agents.busy(id),
             pending: queue.pendingRows(id).map((row) => row.id),
           }),
+          pendingStages: (workspaceId) =>
+            host.store.all<{ agentId: string; deliveryId: string }>(
+              `SELECT a.id AS agentId, d.id AS deliveryId FROM agents_agents a
+               JOIN agents_deliveries d ON d.agent_id = a.id
+               WHERE a.workspace_id = ? AND a.kind = 'stage' AND d.state = 'pending'`,
+              workspaceId,
+            ),
           wake: (id) => host.jobs.wake(DELIVERY_JOB, id),
         };
       });
@@ -592,7 +599,6 @@ export function createAgentsModule(
           );
         },
         deliveryPending: (id) => !!queue.pendingAgent(id),
-        pendingAgent: (id) => queue.pendingAgent(id),
         cancelDelivery: (id) => queue.cancel(id),
         dropNotices: (agentId) => queue.drop(agentId, true),
         setDeliveryContext: (prepare) => {

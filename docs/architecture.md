@@ -907,8 +907,10 @@ fail_first = "artifact"
   stage prompts to the run, boot and return ID. A running pipeline can keep working through Pause or End;
   its local stage prompts need no new slot. A return prompt, a stage answer or a restored prompt must pass
   the delivery check. A pending delivery stays bound to its original run even when another run reuses
-  the stage agent. Only the original orchestrator receives delegated plan coverage. Replacement worker
-  chats use ordinary prompt delivery.
+  the stage agent. For a delivery without a saved binding, check the agent's run history. If it could
+  belong to more than one run including a supervised one, hold it for explicit manual release after End.
+  Only the original orchestrator receives delegated plan coverage. Replacement worker chats use ordinary
+  prompt delivery.
 - **End message** (ADR 0162). When a run that is not a lane ends (`passed`, `failed`, or `stopped`), its asking chat
   gets one message in the transaction that ends it: the run, its workspace, the state, the failure or stop text, and
   under `Reviews:` each reviewer stage's last review (stage, round, verdict) with its findings. A finding a polish

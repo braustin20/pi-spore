@@ -164,7 +164,6 @@ export interface Agents {
    */
   deliver(agentId: string, message: string, context?: DeliveryQuery | DeliveryNotice): string;
   deliveryPending(deliveryId: string): boolean;
-  pendingAgent(deliveryId: string): string | undefined;
   /** Cancels just this delivery. Returns false if it is no longer pending. */
   cancelDelivery(deliveryId: string): boolean;
   /** Cancel only pending private context notices, leaving all other messages in place. */
@@ -333,6 +332,7 @@ export interface DeliveryAdmission {
 export const DeliveryAdmissionKey = defineInterface<
   (admission: DeliveryAdmission) => {
     state(agentId: string): { busy: boolean; pending: string[] };
+    pendingStages(workspaceId: string): { agentId: string; deliveryId: string }[];
     wake(agentId: string): void;
   }
 >("agents", "delivery-admission");

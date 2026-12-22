@@ -412,6 +412,11 @@ export const supervisionDispatchModule: ServerModule = {
           return prepareReturn(workspaceId, agent.id, undefined, undefined, deliveryId);
         if (agent.kind === "stage") {
           const stage = pipelines.stage(agent.id, deliveryId);
+          if (stage === "unresolved") {
+            if (!row.chatId || slots.plan(row.versionId)?.state !== "ended")
+              return Promise.resolve(false);
+            return prepareReturn(workspaceId, row.chatId, undefined, undefined, deliveryId);
+          }
           if (stage && !stage.local)
             return prepareReturn(workspaceId, stage.chatId, stage.runId, stage.intent, deliveryId);
         }
@@ -420,12 +425,17 @@ export const supervisionDispatchModule: ServerModule = {
     function work(row: Claim) {
       if (!row.chatId || !row.deliveryId) return;
       const pipeline = pipelines.pending(row.workspaceId);
-      const ids = [row.chatId, ...(pipeline?.stages ?? [])];
-      const states = ids.map(deliveries.state);
+      const stages = new Set(pipeline?.stages);
+      const { busy, pending } = deliveries.state(row.chatId);
+      for (const { agentId, deliveryId } of deliveries.pendingStages(row.workspaceId)) {
+        if (!pipelines.stage(agentId, deliveryId)) continue;
+        stages.add(agentId);
+        pending.push(deliveryId);
+      }
       return {
-        ids,
-        busy: !!pipeline?.running || states.some((s) => s.busy),
-        pending: states.flatMap((s) => s.pending),
+        ids: [row.chatId, ...stages],
+        busy: busy || !!pipeline?.running || [...stages].some((id) => deliveries.state(id).busy),
+        pending,
         intent: pipeline?.intent,
       };
     }

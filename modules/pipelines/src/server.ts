@@ -832,32 +832,22 @@ export const pipelinesModule: ServerModule = {
             `SELECT * FROM pipelines_runs WHERE workspace_id = ? AND ${ACTIVE_RUN}`,
             workspaceId,
           );
-          const stages = new Set<string>();
-          const bindings = host.store.all<{ delivery_id: string }>(
-            `SELECT delivery_id FROM pipelines_stage_deliveries d JOIN pipelines_runs r ON r.id = d.run_id
-             WHERE r.workspace_id = ?`,
-            workspaceId,
-          );
-          for (const row of bindings) {
-            const agent = agents.pendingAgent(row.delivery_id);
-            if (agent) stages.add(agent);
-          }
-          if (!run || !gate.governed(run.id))
-            return { intent: null, stages: [...stages], running: false };
-          for (const t of turnRows(run.id)) {
-            if (!t.report && !t.error) stages.add(t.agent_id);
-          }
+          if (!run || !gate.governed(run.id)) return;
+          const stages = turnRows(run.id)
+            .filter((t) => !t.report && !t.error)
+            .map((t) => t.agent_id);
           const running =
             run.state === "running" && !run.return_id && run.paused_at === null && !blockedOf(run);
-          return { intent: run.return_id, stages: [...stages], running };
+          return { intent: run.return_id, stages, running };
         },
         bindStage(agentId, deliveryId) {
           const run = latestStageRun(agentId);
-          if (!run || !gate.governed(run.id)) return;
+          if (!run) return;
           host.store.run(
-            "INSERT INTO pipelines_stage_deliveries VALUES (?, ?, 'external', NULL)",
+            "INSERT INTO pipelines_stage_deliveries VALUES (?, ?, ?, NULL)",
             deliveryId,
             run.id,
+            gate.governed(run.id) ? "external" : "ordinary",
           );
         },
         stage(agentId, deliveryId) {
@@ -868,8 +858,25 @@ export const pipelinesModule: ServerModule = {
                   "SELECT * FROM pipelines_stage_deliveries WHERE delivery_id = ?",
                   deliveryId,
                 );
-          const run = row ? requireRun(row.run_id) : latestStageRun(agentId);
-          if (!run || (!row && !gate.governed(run.id))) return;
+          let run: RunRow | undefined;
+          if (row) {
+            if (row.boot === "ordinary") return;
+            run = requireRun(row.run_id);
+          } else if (deliveryId !== undefined) {
+            // A reused worker's latest turn cannot identify an older, unbound message.
+            const runs = host.store.all<{ run_id: string }>(
+              "SELECT DISTINCT run_id FROM pipelines_turns WHERE agent_id = ?",
+              agentId,
+            );
+            const [only] = runs;
+            if (!only) return "unresolved";
+            if (!runs.some((r) => gate.governed(r.run_id))) return;
+            if (runs.length > 1) return "unresolved";
+            run = requireRun(only.run_id);
+          } else {
+            run = latestStageRun(agentId);
+            if (!run || !gate.governed(run.id)) return;
+          }
           return {
             runId: run.id,
             chatId: run.asking_agent_id,
@@ -1087,7 +1094,7 @@ export const pipelinesModule: ServerModule = {
         host.now(),
         runId,
       );
-      if (returns?.governed(runId)) {
+      if (returns) {
         const rows = host.store.all<{ delivery_id: string }>(
           "SELECT delivery_id FROM pipelines_stage_deliveries WHERE run_id = ?",
           runId,

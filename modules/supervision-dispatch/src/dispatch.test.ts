@@ -5,7 +5,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { actionsModule } from "@pi-spore/mod-actions/server";
-import { type Agents, AgentsKey, createAgentsModule } from "@pi-spore/mod-agents/server";
+import {
+  type Agents,
+  AgentsKey,
+  createAgentsModule,
+  DeliveryAdmissionKey,
+} from "@pi-spore/mod-agents/server";
 import { type Artifacts, ArtifactsKey, artifactsModule } from "@pi-spore/mod-artifacts/server";
 import { attentionModule } from "@pi-spore/mod-attention/server";
 import { bridgeModule } from "@pi-spore/mod-bridge/server";
@@ -73,7 +78,12 @@ const activate = (active: boolean) =>
     Number(active),
   );
 
-async function boot(firstId = 0, script?: string, home = join(scratch, "home")) {
+async function boot(
+  firstId = 0,
+  script?: string,
+  home = join(scratch, "home"),
+  holdUnbound = false,
+) {
   const fake = fileURLToPath(new URL("../../agents/test-fixtures/fake-pi.mjs", import.meta.url));
   agents = createAgentsModule({
     pi: { command: process.execPath, args: [fake] },
@@ -98,7 +108,7 @@ async function boot(firstId = 0, script?: string, home = join(scratch, "home")) 
       bridgeModule,
       githubPrModule,
       supervisionEvidenceModule,
-      supervisionDispatchModule,
+      ...(holdUnbound ? [] : [supervisionDispatchModule]),
       {
         id: "probe",
         core: false,
@@ -111,7 +121,7 @@ async function boot(firstId = 0, script?: string, home = join(scratch, "home")) 
           "projects",
           "workspaces",
           "supervision",
-          "supervision-dispatch",
+          ...(holdUnbound ? [] : ["supervision-dispatch"]),
           "supervision-evidence",
         ],
         setup(host) {
@@ -124,7 +134,14 @@ async function boot(firstId = 0, script?: string, home = join(scratch, "home")) 
           cards = host.use(CardsKey);
           workspaces = host.use(WorkspacesKey);
           drafts = host.use(SupervisionKey);
-          starts = host.use(SupervisionDispatchKey);
+          if (holdUnbound) {
+            // Leave the old queue pending without writing any delivery-to-run bindings.
+            host.use(DeliveryAdmissionKey)({
+              durable: () => true,
+              queued() {},
+              prepare: async () => false as const,
+            });
+          } else starts = host.use(SupervisionDispatchKey);
         },
       },
     ],
@@ -926,13 +943,18 @@ it.each(["resume", "end"])(
   },
 );
 
-it("keeps an older stage delivery held when an ordinary run reuses its worker", async () => {
-  const { workspaceId, chatId } = await workerRun([done]);
+async function reusableWorker() {
+  const { workspaceId, chatId, script } = await workerRun([done, "hang"]);
   const passed = new Promise<PipelineRun>((resolve) => pipelines.afterRunEnded(resolve));
   expect((await bridge(workspaceId, chatId).start()).status).toBe(201);
   const run = await passed;
   const worker = run.workerAgentId;
   if (!worker) throw new Error("Missing worker");
+  return { workspaceId, chatId, script, run, worker };
+}
+
+it("keeps an older stage delivery held when an ordinary run reuses its worker", async () => {
+  const { chatId, run, worker } = await reusableWorker();
   expect(release("fixture")).toBe(true);
   const held = nextJob(worker, "waiting");
   const id = chats.deliver(worker, "Pending stage input");
@@ -949,6 +971,41 @@ it("keeps an older stage delivery held when an ordinary run reuses its worker", 
   server.services.jobs.retry(job);
   await retried;
   expect(chats.deliveryPending(id)).toBe(true);
+});
+
+it("holds legacy stage input across ordinary reuse, restart and raw retry until manual release", async () => {
+  const { workspaceId, chatId, script, run, worker } = await reusableWorker();
+  await control("end", 1);
+  await stop();
+  await boot(2000, script, undefined, true);
+  const held = nextJob(worker, "waiting");
+  const id = chats.deliver(worker, "Older input");
+  const job = await held;
+  const woken = nextJob(worker, "waiting");
+  const reuse = await pipelines.cut(run.id, ["Trim"], chatId);
+  await woken;
+  expect(pipelines.get(reuse.id).workerAgentId).toBe(worker);
+  await stop();
+  await boot(3000, script);
+  const settled = async () => {
+    if (server.services.jobs.get(job)?.state === "running")
+      await new Promise<void>((resolve) =>
+        server.services.jobs.onChange((j) => {
+          if (j.id === job && j.state !== "running") resolve();
+        }),
+      );
+    expect(chats.deliveryPending(id)).toBe(true);
+  };
+  await settled();
+  server.services.jobs.retry(job);
+  await settled();
+  const sent = nextJob(worker, "done");
+  expect(
+    (await server.request("POST", "/api/supervision-dispatch/plans/continue", { workspaceId }))
+      .status,
+  ).toBe(200);
+  await sent;
+  expect(chats.deliveryPending(id)).toBe(false);
 });
 
 it("allows cuts only on supervised runs, not user runs reporting to the same chat", async () => {
