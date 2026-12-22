@@ -2,7 +2,29 @@ import { ApiError, type Store } from "@pi-spore/module-api";
 import Type, { type Static } from "typebox";
 import type { DispatchPlan, DispatchSlot } from "./contract.js";
 
-export const SLOT_MIGRATION = `
+export const MIGRATIONS = [
+  `CREATE TABLE supervision_dispatch_grants (
+    reference TEXT PRIMARY KEY,
+    active INTEGER NOT NULL,
+    authorization TEXT NOT NULL
+  )`,
+  `CREATE TABLE supervision_dispatch_claims (
+    reference TEXT PRIMARY KEY,
+    grantHash TEXT NOT NULL,
+    cardId TEXT NOT NULL UNIQUE,
+    versionId TEXT NOT NULL,
+    slot INTEGER NOT NULL,
+    workspaceId TEXT NOT NULL UNIQUE,
+    setup TEXT,
+    chatId TEXT,
+    deliveryId TEXT,
+    UNIQUE (versionId, slot)
+  )`,
+  `CREATE TABLE supervision_dispatch_runs (
+    runId TEXT PRIMARY KEY,
+    grantHash TEXT NOT NULL
+  )`,
+  `
   CREATE TABLE supervision_dispatch_plans (
     versionId TEXT PRIMARY KEY,
     projectId TEXT NOT NULL,
@@ -41,7 +63,8 @@ export const SLOT_MIGRATION = `
   );
   INSERT INTO supervision_dispatch_slots (reference, state)
     SELECT reference, 'active' FROM supervision_dispatch_claims;
-`;
+  `,
+];
 
 export const Control = Type.Object(
   {

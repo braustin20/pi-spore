@@ -35,6 +35,7 @@ import {
   Project,
   type ProposeSupervisionRequest,
   parse,
+  StartCardResponse,
 } from "@pi-spore/shared";
 import Type from "typebox";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -43,6 +44,7 @@ import {
   SupervisionDispatchKey,
   supervisionDispatchModule,
 } from "./server.js";
+import { MIGRATIONS } from "./slots.js";
 
 let server: TestServer;
 let scratch: string;
@@ -67,7 +69,7 @@ const activate = (active: boolean) =>
     Number(active),
   );
 
-async function boot(firstId = 0, script?: string) {
+async function boot(firstId = 0, script?: string, home = join(scratch, "home")) {
   const fake = fileURLToPath(new URL("../../agents/test-fixtures/fake-pi.mjs", import.meta.url));
   agents = createAgentsModule({
     pi: { command: process.execPath, args: [fake] },
@@ -120,7 +122,7 @@ async function boot(firstId = 0, script?: string) {
         },
       },
     ],
-    { home: join(scratch, "home"), firstId, listen: !!script },
+    { home, firstId, listen: !!script },
   );
 }
 
@@ -187,6 +189,13 @@ beforeEach(async () => {
   authorize(versionId, [{ cardId }]);
 });
 
+const terms = {
+  permission: "start-and-plan",
+  base: "main",
+  isolation: "new",
+  model: "spore/auto",
+};
+
 function authorize(
   versionId: string,
   members: { cardId: string; reference?: string; bindings?: unknown[] }[],
@@ -204,10 +213,7 @@ function authorize(
       projectId,
       cardId,
       versionId,
-      permission: "start-and-plan",
-      base: "main",
-      isolation: "new",
-      model: "spore/auto",
+      ...terms,
       activeLimit,
       bindings,
     });
@@ -397,6 +403,58 @@ it("rejects work spanning pause and resume during preflight, setup and pipeline 
   expect((await caller.coverage()).status).toBe(200);
 });
 
+it("preserves legacy start and run receipts and holds interrupted copies on upgrade", async () => {
+  const home = join(scratch, "legacy");
+  const legacy = await createTestServer([], { home });
+  const { store } = legacy;
+  store.migrate("supervision-dispatch", MIGRATIONS.slice(0, 3));
+  function grant(reference: string, cardId: string, slot: number) {
+    const raw = JSON.stringify({
+      ...terms,
+      projectId: "project",
+      versionId: "version",
+      cardId,
+      activeLimit: 2,
+      slot,
+      bindings: [],
+    });
+    store.run("INSERT INTO supervision_dispatch_grants VALUES (?, 1, ?)", reference, raw);
+    return createHash("sha256").update(raw).digest("hex");
+  }
+  const grantHash = grant("complete", "a", 1);
+  store.run(
+    `INSERT INTO supervision_dispatch_claims VALUES
+     ('complete', ?, 'a', 'version', 1, 'copy-a', ?, 'chat-a', 'brief-a'),
+     ('interrupted', ?, 'b', 'version', 2, 'copy-b', NULL, NULL, NULL)`,
+    grantHash,
+    JSON.stringify({ updatedAt: 1, head: "head", line: "branch", warnings: [] }),
+    grant("interrupted", "b", 2),
+  );
+  store.run("INSERT INTO supervision_dispatch_runs VALUES ('run-a', ?)", grantHash);
+  legacy.close();
+  await stop();
+  await boot(1000, undefined, home);
+  const create = vi.spyOn(workspaces, "create");
+  expect(await starts.dispatch("complete")).toEqual({
+    status: "started",
+    workspaceId: "copy-a",
+    chatId: "chat-a",
+    deliveryId: "brief-a",
+  });
+  expect(
+    server.store.get("SELECT grantHash FROM supervision_dispatch_runs WHERE runId = 'run-a'"),
+  ).toEqual({ grantHash });
+  expect(starts.plan("version")).toBeUndefined();
+  expect(starts.slot("complete")?.state).toBe("active");
+  expect(starts.slot("interrupted")?.state).toBe("active");
+  await expect(starts.authority("copy-b", "chat-b")).rejects.toMatchObject({
+    code: "supervision_denied",
+  });
+  expect(await starts.dispatch("interrupted")).toMatchObject({ status: "held" });
+  expect(release("interrupted")).toBe(false);
+  expect(create).not.toHaveBeenCalled();
+});
+
 it("reconciles proven setup after restart and commits one isolated brief and receipt", async () => {
   expect(await starts.dispatch(versionId)).toMatchObject({ status: "held" });
   workspaces.afterCopyCreated(async () => {
@@ -463,61 +521,86 @@ it.each(["failed", "unacknowledged"])(
   },
 );
 
+async function audits() {
+  const [project] = await projects.list();
+  if (!project) throw new Error("Missing project");
+  const projectId = project.id;
+  const sources = [
+    await addCard(projectId, "Contrast audit"),
+    await addCard(projectId, "Focus audit"),
+  ];
+  const { versionId } = drafts.propose(
+    project,
+    { key: "audit", hash: "audit" },
+    {
+      selection: { cardIds: [...sources, cardId] },
+      activeLimit: 1,
+      plans: [
+        ...sources.map((id) => ({
+          ...plan(id),
+          result: { kind: "non-code" as const, summary: "Audit" },
+        })),
+        {
+          ...plan(cardId),
+          after: sources.map((id) => ({
+            cardId: id,
+            kind: "prerequisite",
+            reason: "Needs audit",
+          })),
+        },
+      ],
+    },
+  );
+  const write = (id: string, text: string) =>
+    artifacts.write({ scope: "workspace", id }, "audit.md", text);
+  async function accept(cardId: string, workspaceId: string) {
+    const binding = { projectId, cardId, versionId, workspaceId };
+    await write(workspaceId, "Original");
+    const { approvalId } = await evidence.submit(binding, "audit.md", cardId);
+    const decision = delivery();
+    await post(`/api/attention/approvals/${approvalId}/approve`, {});
+    await decision;
+    return binding;
+  }
+  return { project, versionId, sources, accept, write };
+}
+
+it("resolves new prerequisite workspaces from completed dispatch receipts after release", async () => {
+  const { project, versionId, sources, accept } = await audits();
+  const predecessors = sources.map((cardId) => ({ cardId, reference: cardId }));
+  authorize(versionId, [
+    ...predecessors,
+    { cardId, bindings: predecessors.map((p) => ({ ...p, projectId: project.id, versionId })) },
+  ]);
+  expect(await dispatch()).toMatchObject({
+    status: "held",
+    reason: expect.stringContaining("receipt"),
+  });
+  for (const source of sources) {
+    const { workspaceId } = await delivered(source);
+    await accept(source, workspaceId);
+    expect(release(source)).toBe(true);
+  }
+  const { workspaceId } = await delivered();
+  expect(cards.get(cardId).workspaceId).toBe(workspaceId);
+});
+
 it.each(["the final checkout check", "the second prerequisite's final read"])(
   "holds delivery when an accepted prerequisite is replaced during %s",
   async (during) => {
-    const [project] = await projects.list();
-    if (!project) throw new Error("Missing project");
-    const projectId = project.id;
-    const sources = [
-      await addCard(projectId, "Contrast audit"),
-      await addCard(projectId, "Focus audit"),
-    ];
-    const { versionId } = drafts.propose(
-      project,
-      { key: "audit", hash: "audit" },
-      {
-        selection: { cardIds: [...sources, cardId] },
-        activeLimit: 1,
-        plans: [
-          ...sources.map((id) => ({
-            ...plan(id),
-            result: { kind: "non-code" as const, summary: "Audit" },
-          })),
-          {
-            ...plan(cardId),
-            after: sources.map((id) => ({
-              cardId: id,
-              kind: "prerequisite",
-              reason: "Needs audit",
-            })),
-          },
-        ],
-      },
-    );
-    const predecessors = sources.map((cardId) => ({ cardId, reference: cardId }));
-    authorize(versionId, [
-      ...predecessors,
-      { cardId, bindings: predecessors.map((p) => ({ ...p, projectId, versionId })) },
-    ]);
-    expect(await dispatch()).toMatchObject({
-      status: "held",
-      reason: expect.stringContaining("receipt"),
-    });
+    const { project, versionId, sources, accept, write } = await audits();
     const bindings = [];
-    const write = (id: string, text: string) =>
-      artifacts.write({ scope: "workspace", id }, "audit.md", text);
     for (const source of sources) {
-      const { workspaceId } = await delivered(source);
-      const binding = { projectId, cardId: source, versionId, workspaceId };
-      bindings.push(binding);
-      await write(workspaceId, "Original");
-      const { approvalId } = await evidence.submit(binding, "audit.md", source);
-      const decision = delivery();
-      await post(`/api/attention/approvals/${approvalId}/approve`, {});
-      await decision;
-      expect(release(source)).toBe(true);
+      const sent = delivery();
+      const { workspace } = parse(
+        StartCardResponse,
+        await post(`/api/kanban/cards/${source}/start`, { isolation: "new" }),
+        "start",
+      );
+      await sent;
+      bindings.push(await accept(source, workspace.id));
     }
+    authorize(versionId, [{ cardId, bindings }]);
     const [first, second] = bindings;
     if (!first || !second) throw new Error("Missing audit workspaces");
     vi.spyOn(projects.vcsFor(project), "verifyCheckout").mockImplementationOnce(async () => {

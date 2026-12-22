@@ -13,34 +13,9 @@ import { ApiError, type ServerModule } from "@pi-spore/module-api";
 import { type Project, parse, parseJsonBody } from "@pi-spore/shared";
 import Type, { type Static } from "typebox";
 import { type DispatchResult, SupervisionDispatchKey } from "./contract.js";
-import { Control, planSlots, SLOT_MIGRATION } from "./slots.js";
+import { Control, MIGRATIONS, planSlots } from "./slots.js";
 
 export * from "./contract.js";
-
-const MIGRATIONS = [
-  `CREATE TABLE supervision_dispatch_grants (
-    reference TEXT PRIMARY KEY,
-    active INTEGER NOT NULL,
-    authorization TEXT NOT NULL
-  )`,
-  `CREATE TABLE supervision_dispatch_claims (
-    reference TEXT PRIMARY KEY,
-    grantHash TEXT NOT NULL,
-    cardId TEXT NOT NULL UNIQUE,
-    versionId TEXT NOT NULL,
-    slot INTEGER NOT NULL,
-    workspaceId TEXT NOT NULL UNIQUE,
-    setup TEXT,
-    chatId TEXT,
-    deliveryId TEXT,
-    UNIQUE (versionId, slot)
-  )`,
-  `CREATE TABLE supervision_dispatch_runs (
-    runId TEXT PRIMARY KEY,
-    grantHash TEXT NOT NULL
-  )`,
-  SLOT_MIGRATION,
-];
 
 const strict = { additionalProperties: false };
 const id = Type.String({ pattern: "^\\S+$" });
