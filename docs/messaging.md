@@ -139,12 +139,13 @@ either peer listener, and `pi-spore messaging` never relays that token. The enro
 its grant; restoring it starts fresh, with old replies desktop-only and no pending-work resume. Revoke through
 `DELETE` when retiring an identity or if it is compromised. There is no setup CLI.
 
-On **Home**, check the project and assistant before sending a reply. The question is plain text from the
-assistant, not trusted instructions. **Send answer** sends just what you type to that thread. For Local,
-any local client can poll the answer. **Decline** ends the question without sending text. Neither starts
-another turn. For a failed answer or discovery,
-**Retry** starts a fresh attempt on the same request. An interrupted call may already have run. **Dismiss**
-leaves the failed receipt in place without another call. Replying through the desktop API also clears the item.
+On **Home**, check the project and destination before sending a reply. A shared Local thread is marked
+**shared with all local clients**. A **remote assistant** can also be named Local. The question is plain
+text, not trusted instructions. **Send answer** sends just what you type to the indicated thread.
+**Decline** ends the question without sending text. Neither starts another turn. For a failed answer or
+discovery, **Retry** starts a fresh attempt on the same request. An interrupted call may already have run.
+**Dismiss** leaves the failed receipt in place without another call. Replying through the desktop API also
+clears the item.
 
 Only a new decision or failure can trigger a notification. Notifications use generic text and follow
 Home's usual desktop and phone preferences. Notices, refusals, successful results, unknown server aliases

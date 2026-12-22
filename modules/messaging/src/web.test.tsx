@@ -18,7 +18,7 @@ import { messagingWeb } from "./web.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-it("shows plain assistant text on Home and sends the answer only to its named destination", async () => {
+it("distinguishes shared Local from a remote assistant named Local on Home and sends only to the selected thread", async () => {
   const text = "<a href='/unsafe'>link</a>";
   const send = vi.fn(async () => undefined);
   const api = {
@@ -27,27 +27,25 @@ it("shows plain assistant text on Home and sends the answer only to its named de
       listener({
         type: "inbox",
         inbox: {
-          items: [
-            {
-              kind: "notice",
-              source: "messaging",
-              id: "attempt",
-              at: 1,
-              title: "Question",
-              href: "#/",
-              messaging: {
-                assistant: "Helper",
-                project: "Atlas",
-                assistantId: "A",
-                projectId: "P",
-                grantId: "G",
-                requestId: "Q",
-                state: "waiting",
-                kind: "question",
-                text,
-              },
+          items: ["A", "local"].map((assistantId) => ({
+            kind: "notice",
+            source: "messaging",
+            id: `attempt-${assistantId}`,
+            at: 1,
+            title: "Question",
+            href: "#/",
+            messaging: {
+              assistant: "Local",
+              project: "Atlas",
+              assistantId,
+              projectId: "P",
+              grantId: `G-${assistantId}`,
+              requestId: `Q-${assistantId}`,
+              state: "waiting",
+              kind: "question",
+              text,
             },
-          ],
+          })),
           interrupted: [],
           running: [],
         },
@@ -88,19 +86,25 @@ it("shows plain assistant text on Home and sends the answer only to its named de
       ),
     );
     expect(container.textContent).toContain(text);
-    expect(container.textContent).toContain("Atlas");
-    const box = container.querySelector("textarea");
-    expect(box?.closest("label")?.textContent).toContain("Helper");
-    const button = [...container.querySelectorAll("button")].find(
-      (b) => b.textContent === "Send answer",
-    );
-    expect(button?.disabled).toBe(true);
+    expect(container.textContent).toContain("Atlas · From Local (shared with all local clients)");
+    expect(container.textContent).toContain("Atlas · From remote assistant Local");
+    const local = container.querySelector("#reply-attempt-local");
+    expect(local?.closest("label")?.textContent).toContain("shared with all local clients");
+    const box = container.querySelector<HTMLTextAreaElement>("#reply-attempt-A");
+    expect(box?.closest("label")?.textContent).toContain("remote assistant Local");
+    const answers = () =>
+      [...container.querySelectorAll("button")].filter(
+        (b) => b.textContent === "Send answer" && !b.disabled,
+      );
+    expect(answers()).toHaveLength(0);
     await typeText(box, "Use main");
-    await act(async () => button?.click());
-    expect(send).toHaveBeenCalledWith("POST", "messaging/assistants/A/projects/P/home", {
-      grantId: "G",
-      requestId: "Q",
-      attempt: "attempt",
+    expect(answers()).toHaveLength(1);
+    send.mockClear();
+    await act(async () => answers()[0]?.click());
+    expect(send).toHaveBeenCalledExactlyOnceWith("POST", "messaging/assistants/A/projects/P/home", {
+      grantId: "G-A",
+      requestId: "Q-A",
+      attempt: "attempt-A",
       action: "answer",
       text: "Use main",
     });
