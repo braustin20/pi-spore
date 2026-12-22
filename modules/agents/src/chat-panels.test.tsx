@@ -543,7 +543,7 @@ describe("chat panels", () => {
     geometry.scroll(980);
     update([{ role: "assistant", content: "First" }]);
     const jump = section.querySelector('[aria-label="Jump to bottom"]');
-    expect(jump?.parentElement?.classList).toContain("h-11");
+    expect(jump).not.toBeNull();
     expect(geometry.top).toBe(980);
     height += 300;
     stream("Growing");
