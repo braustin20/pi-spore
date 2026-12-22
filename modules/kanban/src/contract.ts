@@ -1,3 +1,4 @@
+import type { WorkspaceReservation } from "@pi-spore/mod-workspaces/server";
 import { type BridgeCaller, defineInterface } from "@pi-spore/module-api";
 import type {
   Approval,
@@ -6,7 +7,9 @@ import type {
   CardAuthor,
   CardColumn,
   CreateCardRequest,
+  CreateWorkspaceResponse,
   UpdateCardRequest,
+  Workspace,
 } from "@pi-spore/shared";
 
 /**
@@ -39,5 +42,19 @@ export interface Cards {
    */
   requestStart(caller: BridgeCaller, cardId: string, request: BridgeStartCardRequest): Approval;
 }
+
+/** The caller owns the reservation and joins the card and delivery transaction. */
+export interface IsolatedStart extends WorkspaceReservation {
+  projectId: string;
+  base: string;
+  model: string;
+  origin: string;
+  prepare(create: () => Promise<CreateWorkspaceResponse>): Promise<Workspace>;
+  complete(chatId: string, deliveryId: string): void;
+}
+
+export const IsolatedStartKey = defineInterface<
+  (cardId: string, start: IsolatedStart) => Promise<void>
+>("kanban", "start-isolated");
 
 export const CardsKey = defineInterface<Cards>("kanban", "cards");

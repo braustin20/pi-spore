@@ -123,7 +123,7 @@ section, update this map in the same change.
 - [0090](decisions/0090-changes-and-pull-requests.md): Changes and pull requests: two modules on provider
   capabilities. Accepted.
 - [0100](decisions/0100-agent-cards-and-approvals.md): Agents make and start cards; starts by an agent need an
-  approval on Home. Accepted.
+  approval on Home. Accepted; amended by 0237 for user-authorized supervision.
 - [0110](decisions/0110-closing-chats.md): Closing a chat. Accepted.
 - [0120](decisions/0120-orchestrator-chat-and-card-models.md): The workspace chat is an orchestrator; cards choose
   its model; workers are subagents on `spore/auto`. Accepted; superseded in part by 0141, 0162, and 0175; investigation
@@ -161,7 +161,7 @@ section, update this map in the same change.
 - [0161](decisions/0161-dev-server-for-the-user.md): The dev server keeps its home and has a sample project.
   Accepted.
 - [0162](decisions/0162-orchestrator-starts-pipeline-runs.md): The orchestrator sends each slice through the
-  workspace's pipeline. Accepted.
+  workspace's pipeline. Accepted; amended by 0237 for supervised plan consent.
 - [0163](decisions/0163-card-work-ends-with-a-pr-by-approval.md): Card work ends with a PR, opened on the user's
   approval. Accepted.
 - [0164](decisions/0164-merge-when-checks-pass.md): "Open and merge when checks pass" on the workspace PR approval.
@@ -291,7 +291,7 @@ section, update this map in the same change.
 - [0226](decisions/0226-scoped-assistant-messaging.md): One messaging grant per assistant and project.
   Accepted; supersedes 0202 only for assistant messaging; amended by 0229 and 0236, clarified by 0234.
 - [0227](decisions/0227-confirm-the-named-action.md): One final shared-understanding confirm for the named action.
-  Accepted; amends only the routine plan-review offer in 0120.
+  Accepted; amends only the routine plan-review offer in 0120; amended by 0237 for supervised work.
 - [0228](decisions/0228-model-change-receipts.md): Any current project grant may signal a global trusted model
   server. Accepted; extends 0226; clarified by 0236.
 - [0229](decisions/0229-isolated-project-answers.md): Automatic, isolated Project Agent answers to new assistant
@@ -311,6 +311,8 @@ section, update this map in the same change.
   Accepted; supersedes the rest of 0204, 0205 and 0212, clarifies 0222.
 - [0236](decisions/0236-shared-local-messaging.md): Share one credential-free loopback conversation per project.
   Accepted; amends 0226 and clarifies 0228 and 0229.
+- [0237](decisions/0237-supervised-card-start.md): One authorization for an isolated start and plan, with live
+  coverage for delegated runs and no production issuer. Accepted; amends 0100, 0162 and 0227.
 
 ## Hermes operator docs
 

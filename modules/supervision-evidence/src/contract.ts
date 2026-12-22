@@ -18,6 +18,8 @@ export interface PrerequisitePath extends Omit<ResultBinding, "workspaceId"> {
   bindings: readonly ResultBinding[];
   /** Uncarded workspace blockers explicitly bound to their published PRs. */
   publishedWorkspaces?: readonly string[];
+  /** Reject unused bindings when the caller supplies only this member's path. */
+  exact?: boolean;
 }
 
 export type CreatedCheckout = Pick<CreateWorkspaceResponse, "workspace" | "warnings">;
@@ -29,7 +31,16 @@ export interface SupervisionEvidence {
   verifyCreated(
     path: PrerequisitePath,
     created: CreatedCheckout,
-  ): Promise<PathResult | { status: "verified" }>;
+  ): Promise<
+    | PathResult
+    | {
+        status: "verified";
+        /** Re-read accepted artifacts after other asynchronous work. */
+        assertCurrent(): Promise<void>;
+        /** Recheck local links, decisions and file change stamps inside the delivery transaction. */
+        assertBindings(): void;
+      }
+  >;
   /** Only for trusted server-resolved bindings. Reuse the key for retries, never for a new result. */
   submit(binding: ResultBinding, path: string, key: string): Promise<ResultReceipt>;
   verifyAcceptance(

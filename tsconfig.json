@@ -80,6 +80,9 @@
       "path": "modules/supervision"
     },
     {
+      "path": "modules/supervision-dispatch"
+    },
+    {
       "path": "modules/supervision-evidence"
     },
     {

@@ -55,6 +55,20 @@ const Plan = Type.Object(
   strict,
 );
 
+export const PlanCoverageRequest = Type.Object({}, strict);
+export const PlanCoverage = Type.Union([
+  Type.Null(),
+  Type.Object(
+    {
+      versionId: Id,
+      ...Type.Pick(Plan, ["cardId", "outcome", "scope", "slices", "checks", "result"]).properties,
+      allowedPipelines: Type.Array(Pipeline),
+    },
+    strict,
+  ),
+]);
+export type PlanCoverage = Static<typeof PlanCoverage>;
+
 export const ProposeSupervisionRequest = Type.Object(
   {
     selection: Selection,

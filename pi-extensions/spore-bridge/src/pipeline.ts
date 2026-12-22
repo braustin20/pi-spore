@@ -53,7 +53,7 @@ export function registerPipelineTools(pi: ExtensionAPI, client: BridgeClient, en
     });
     return;
   }
-  if (env.chatKind !== "worker" || env.runRole) return;
+  if (env.chatKind !== "worker" || env.runRole || env.helper) return;
 
   pi.registerTool({
     name: "start_pipeline",

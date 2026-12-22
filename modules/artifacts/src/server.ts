@@ -359,12 +359,19 @@ export function createArtifactsModule(options: ArtifactsModuleOptions = {}): Ser
           const { bytes } = await readFileInside(file, [root], maxBytes, (real) => {
             before = stamp(real);
           });
-          if (stamp(file) !== before)
+          const isCurrent = () => {
+            try {
+              return stamp(file) === before;
+            } catch {
+              return false;
+            }
+          };
+          if (!isCurrent())
             throw new ApiError(409, "artifact_changed", "The file changed during the read");
           if (!isUtf8(bytes) || bytes.includes(0))
             throw new ApiError(415, "not_text", "The result must be a UTF-8 text file");
           const fingerprint = createHash("sha256").update(`${before}:`).update(bytes).digest("hex");
-          return { bytes, fingerprint };
+          return { bytes, fingerprint, isCurrent };
         },
         write: (owner, path, content, agentId) => store(owner, path, content, agentId),
         async promote(workspaceId, path, agentId) {

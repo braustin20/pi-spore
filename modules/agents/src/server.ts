@@ -522,6 +522,15 @@ export function createAgentsModule(
         thinking: null,
       });
 
+      const insertWorker = (workspace: Workspace, model?: string) => {
+        requireNotArchived(workspace);
+        const agent = insert(
+          newRow(workspace.id, "worker", null, model ?? null, workerRole(workspace)),
+        );
+        workerChanged(agent);
+        return agent;
+      };
+
       /**
        * The workspace's active worker chat; the first call for a workspace creates it. `model` applies only to a
        * chat created here: an existing chat keeps its own.
@@ -534,12 +543,7 @@ export function createAgentsModule(
         return inOrder(workspace.id, async () => {
           const existing = activeWorker(workspace.id);
           if (existing) return { agent: agents.view(existing.id), created: false };
-          requireNotArchived(workspace);
-          const agent = insert(
-            newRow(workspace.id, "worker", null, model ?? null, workerRole(workspace)),
-          );
-          workerChanged(agent);
-          return { agent, created: true };
+          return { agent: insertWorker(workspace, model), created: true };
         });
       };
 
@@ -604,6 +608,11 @@ export function createAgentsModule(
         rename: (agentId, title) => agents.rename(agentId, title),
         activeWorker: async (workspaceId, options) =>
           (await ensureWorker(workspaceId, options?.model)).agent,
+        createFirstWorker(workspaceId, model) {
+          if (api.inWorkspace(workspaceId).length)
+            throw new ApiError(409, "workspace_in_use", "The workspace already has a chat");
+          return insertWorker(workspaces.get(workspaceId), model);
+        },
         get: (agentId) => agents.view(agentId),
         liveState: (agentId) => agents.liveState(agentId),
         setWorkingFor: (agentId, source, label) => agents.setWorkingFor(agentId, source, label),
