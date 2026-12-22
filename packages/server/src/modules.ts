@@ -14,6 +14,7 @@ import { pipelinesModule } from "@pi-spore/mod-pipelines/server";
 import { projectsModule } from "@pi-spore/mod-projects/server";
 import { providersModule } from "@pi-spore/mod-providers/server";
 import { runsModule } from "@pi-spore/mod-runs/server";
+import { supervisionModule } from "@pi-spore/mod-supervision/server";
 import { terminalsModule } from "@pi-spore/mod-terminals/server";
 import { unityModule } from "@pi-spore/mod-unity/server";
 import { usageModule } from "@pi-spore/mod-usage/server";
@@ -37,6 +38,7 @@ export const serverModules: readonly ServerModule[] = [
   bridgeModule,
   usageModule,
   kanbanModule,
+  supervisionModule,
   terminalsModule,
   changesModule,
   githubPrModule,

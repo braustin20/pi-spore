@@ -13,6 +13,7 @@ import { pipelinesWeb } from "@pi-spore/mod-pipelines/web";
 import { projectsWeb } from "@pi-spore/mod-projects/web";
 import { providersWeb } from "@pi-spore/mod-providers/web";
 import { runsWeb } from "@pi-spore/mod-runs/web";
+import { supervisionWeb } from "@pi-spore/mod-supervision/web";
 import { terminalsWeb } from "@pi-spore/mod-terminals/web";
 import { unityWeb } from "@pi-spore/mod-unity/web";
 import { usageWeb } from "@pi-spore/mod-usage/web";
@@ -29,6 +30,7 @@ export const webModules: readonly WebModule[] = [
   unityWeb,
   usageWeb,
   kanbanWeb,
+  supervisionWeb,
   terminalsWeb,
   changesWeb,
   artifactsWeb,

@@ -63,9 +63,11 @@ not built in v1.
   (ADR 0030).
 - R3.10 The Project Agent uses the planner role. It can read the project, plan with cards and use private memory
   (R14.6–7), not change project files or start work. It may answer workspace questions with cited advice, a reversible
-  local choice, or one Home escalation; those answers grant no authority. A fresh chat gets current project knowledge
-  but inherits no conversation. Earlier open chats stay readable. Only one is active, and continuing an earlier one
-  requires making it active (ADR 0174, ADR 0218).
+  local choice, or one Home escalation; those answers grant no authority. On an explicit proposal request it can
+  save an immutable, inert supervision version and re-read versions in chat; saving or reviewing one is not consent
+  or authority.
+  A fresh chat gets current project knowledge but inherits no conversation. Earlier open chats stay readable. Only
+  one is active, and continuing an earlier one requires making it active (ADR 0174, ADR 0218).
 
 ## R4. Model routing and local models
 
@@ -206,6 +208,8 @@ not built in v1.
   evidence and confirmed global preferences without adding them to the card. Missing knowledge must not block
   work. Keep Git authoritative. Relay only the necessary technical requirement to workers and reviewers. Stop
   for a decision if approved scope would change (ADR 0225).
+- R11.8 The planner may save and review inert supervision proposals for exact card selections. These versions
+  never edit the board, file approvals, or start work.
 
 ## R12. Actions
 
@@ -263,8 +267,9 @@ not built in v1.
 - R16.1 An HTTP API with TypeBox schemas. The desktop CLI uses only this API; the scoped messaging CLI uses
   only the messaging peer API.
 - R16.2 Mutating requests are idempotent through client-supplied keys.
-- R16.3 Mutating agent tools are replay-safe through operation receipts keyed by the job and tool call. Both Project
-  Agent tools send the tool call id as their `Idempotency-Key` and return the receipt.
+- R16.3 Mutating agent tools are replay-safe through operation receipts keyed by the job and tool call. Project
+  Agent question and answer tools and `propose_supervision` send the tool call id as their `Idempotency-Key`;
+  `review_supervision` is a read.
 
 ## R17. Settings
 

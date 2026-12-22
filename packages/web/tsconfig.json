@@ -67,6 +67,9 @@
       "path": "../../modules/runs"
     },
     {
+      "path": "../../modules/supervision"
+    },
+    {
       "path": "../../modules/agent-graph"
     },
     {

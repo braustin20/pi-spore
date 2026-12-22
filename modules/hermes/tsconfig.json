@@ -58,6 +58,9 @@
       "path": "../projects"
     },
     {
+      "path": "../supervision"
+    },
+    {
       "path": "../../packages/server-core"
     }
   ]

@@ -6,6 +6,7 @@ import { CardsKey } from "@pi-spore/mod-kanban/server";
 import { LatestPipelineKey, PipelinesKey } from "@pi-spore/mod-pipelines/server";
 import { ProjectsKey } from "@pi-spore/mod-projects/server";
 import { RunsKey } from "@pi-spore/mod-runs/server";
+import { SupervisionKey } from "@pi-spore/mod-supervision/server";
 import { WorkspacesKey } from "@pi-spore/mod-workspaces/server";
 import { ApiError, type BridgeCaller, bridgeCaller, type ServerModule } from "@pi-spore/module-api";
 import {
@@ -37,9 +38,11 @@ import {
   OpenRunPrRequest,
   OpenWorkspacePrRequest,
   ProposeProviderRequest,
+  ProposeSupervisionRequest,
   PushLineRequest,
   parseJsonBody,
   ReplyHermesRequest,
+  ReviewSupervisionRequest,
   ReviseLaneRequest,
   StageReport,
   StartBridgeRunRequest,
@@ -93,6 +96,7 @@ export const bridgeModule: ServerModule = {
     "pipelines",
     "runs",
     "projects",
+    "supervision",
   ],
   core: false,
   setup(host) {
@@ -106,6 +110,7 @@ export const bridgeModule: ServerModule = {
     const pipelines = host.use(PipelinesKey);
     const runs = host.use(RunsKey);
     const projects = host.use(ProjectsKey);
+    const supervision = host.use(SupervisionKey);
     const latestPipeline = host.use(LatestPipelineKey);
     let cachedPr: CachedPrReader | undefined;
     const readProjectStatus = (projectId: string) =>
@@ -660,6 +665,26 @@ export const bridgeModule: ServerModule = {
       const call = projectCall(caller, c.req.header("idempotency-key"), body);
       const request = parseJsonBody(AnswerProjectQuestionRequest, body, "project answer");
       return c.json(projectQuestions.answer(caller, request, call));
+    });
+    host.routes.post("/supervision/propose", async (c) => {
+      const caller = bridgeCaller(c);
+      const body = await c.req.text();
+      const workspace = requireWorker(caller, "planner");
+      const call = projectCall(caller, c.req.header("idempotency-key"), body);
+      const request = parseJsonBody(ProposeSupervisionRequest, body, "supervision proposal");
+      const project = await projects.get(workspace.projectId);
+      return c.json(supervision.propose(project, call, request), 201);
+    });
+    host.routes.post("/supervision/review", async (c) => {
+      const caller = bridgeCaller(c);
+      const workspace = requireWorker(caller, "planner");
+      const request = parseJsonBody(
+        ReviewSupervisionRequest,
+        await c.req.text(),
+        "supervision review",
+      );
+      const project = await projects.get(workspace.projectId);
+      return c.json(supervision.review(project, request));
     });
 
     // A stage agent asks its run's asking chat. Reviewers are read-only and may ask.
