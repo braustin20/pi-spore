@@ -210,6 +210,11 @@ export default function sporeBridge(pi: ExtensionAPI) {
       promptGuidelines: [
         "Use request_human_input when you need a decision or information only the user has. Call it alone, as the last tool call of your turn, then stop.",
         "If an ask_user tool is also available, use ask_user only for a quick choice while the user is watching the chat; it blocks and is lost if the process stops. Prefer request_human_input otherwise.",
+        ...(env.chatKind === "worker" && !env.runRole && !env.helper
+          ? [
+              "Answer feedback directly when possible. Ask here once for user preferences, scope or design decisions, including after a PR decline. Do not relay them through ask_project_agent or duplicate a pending escalation.",
+            ]
+          : []),
         "Ask several related decisions in one request_human_input call with steps; put each option's details in its description and a code example or text diagram in its preview.",
       ],
       parameters: Type.Object({
