@@ -674,7 +674,12 @@ See [ADR 0004](decisions/0004-state-in-sqlite.md).
   IDs. `supervision_dispatch_runs` binds each run and cut to its grant digest. `supervision_dispatch_slots`
   holds active leases and ordered returns separately. Migration keeps old claims and counts them as occupied
   without issuing plan authority. `supervision_dispatch_manual` records only the delivery IDs and pipeline
-  return ID released by the user after End. No scheduler, release or recovery job runs.
+  return ID released by the user after End.
+- **Plan reconciliation.** One durable `supervision-dispatch.reconcile` job per authorized version. Startup,
+  controls and changes to cards, decisions (including result approvals), workspaces, PRs, pipelines, chats
+  and deliveries wake it. The job waits between events. The runner serializes by version and latches wakes
+  during a pass. A restart scans the grants again. Drafts, legacy claims and plans without active grants
+  cannot schedule work. End cancels the plan job, not the workspace jobs.
 - This is weaker than Pi Durable in one place: a model turn cut off by a crash is not replayed token by token. Pi's
   session file keeps everything up to the last completed message, and the job decides how to continue.
 
@@ -911,6 +916,11 @@ fail_first = "artifact"
   belong to more than one run including a supervised one, hold it for explicit manual release after End.
   Only the original orchestrator receives delegated plan coverage. Replacement worker chats use ordinary
   prompt delivery.
+- The scheduler reads `PipelineReturnsKey.pending` and the delivery owner's pending IDs and busy flags.
+  A running supervised pipeline keeps its lease even when its chat is idle or a PR opens. A blocked step
+  without a continuation request can release it once local work is quiet. Retry intent, answers and PR
+  feedback need admission, not a second prompt. A failed send waits for the normal delivery retry. If
+  that retry needs capacity it waits for admission instead of failing again.
 - **End message** (ADR 0162). When a run that is not a lane ends (`passed`, `failed`, or `stopped`), its asking chat
   gets one message in the transaction that ends it: the run, its workspace, the state, the failure or stop text, and
   under `Reviews:` each reviewer stage's last review (stage, round, verdict) with its findings. A finding a polish
@@ -2732,7 +2742,8 @@ that. The caller must check permission separately.
   as permission.
 
 `supervision-dispatch` exposes `SupervisionDispatchKey.dispatch(reference)` to server modules (ADR 0237).
-There is no production issuer, dispatch route, agent dispatch tool or automatic caller.
+The scheduler consumes fixture authorizations only. There is no production issuer, dispatch route or agent
+dispatch tool.
 
 - The active authorization names one project, version, member, new isolated target and explicit base,
   `spore/auto`, start and plan permission, agreed active limit and exact prerequisite bindings. The limit
@@ -2740,8 +2751,11 @@ There is no production issuer, dispatch route, agent dispatch tool or automatic 
   only its completed claim supplies the workspace ID. Other bindings name fixed workspaces. The member must
   name only pipelines from the version's `allowedPipelines`, have no conflicting model and still be unchanged,
   unlinked and in Backlog or Ready.
-  Open blockers, member decisions or open project questions and approvals hold the start. The provider must
-  support branch, head and checkout verification.
+  Open blockers and member decisions hold the affected path. Use the single card linked to the asking
+  workspace to scope questions and workspace approvals to that card and its dependents. Planner, shared,
+  unowned or unknown decisions hold the plan. Never infer scope from text. Check outside dependencies and
+  ordered overlaps too. Failed or unfinished prerequisite runs, changed bindings and unverified results
+  hold their path, not unrelated work. The provider must support branch, head and checkout verification.
 - Kanban serializes conflicting starts across ordinary, approval and internal callers. `IsolatedStartKey` uses
   the same start path without a blocked override. After preflight the dispatcher reserves the ID and active
   lease atomically before copy creation. A failed step or interruption before recorded success leaves both
@@ -2765,15 +2779,23 @@ There is no production issuer, dispatch route, agent dispatch tool or automatic 
   `pause` and `resume` alternate; `end` is terminal from either state. Each returns the updated plan with a
   new generation. A stale or invalid transition is 409. The dispatcher rechecks the generation at reservation,
   setup completion, brief commit and live admission, so even Pause followed by Resume invalidates prior checks.
-  Controls neither cancel local work nor wake or delete queued input.
+  Pause and End neither cancel local work nor delete input. Resume schedules fresh checks.
 - `SupervisionDispatchKey.plan` and `slot` read state, not permission. `release(reference, ticket)` frees only
   that lease of a completed start. `queueReturn(reference, eligible)` preserves ticket order through Pause and
   changes in eligibility. `reacquire` requires fresh live checks, room in the plan and first place among eligible
   returns. They take priority over new reservations. `authority(workspaceId, chatId)` checks live coverage and
   supplies a transaction-time recheck, not publication permission. A pending return without a slot queues
   a ticket. `work(reference)` reads busy and pending flags without message bodies. `wake(reference)` wakes
-  the owner's existing jobs, which still check admission. No automatic caller classifies waits, releases
-  capacity, reacquires it or schedules starts.
+  the owner's existing jobs, which still check admission.
+- Reconciliation keeps uncertain reservations for inspection and retries proven setup through isolated
+  dispatch. Do not release a busy chat, stage, send or running pipeline. Idle alone is not a wait. Once
+  quiet, release for an open PR, decision, failed or blocked work or verified result. Keep ineligible
+  returns out of the way without losing queue order. Admit eligible returns first, then fill vacancies
+  in agreed member order. No waves, planner session, polling or extra retry loop.
+- `SupervisionDispatchKey.currentWork(versionId)` reads the plan, active limit, occupied count, card states,
+  reasons, related IDs and next eligible card order from the owners. It returns no message, plan text,
+  file contents or raw errors. Only verified merges and accepted current results count as complete.
+  This is a point-in-time read, not cached permission.
 - `POST /api/supervision-dispatch/plans/continue` takes the user token and `{ workspaceId }` for a completed
   start after End. It releases only the pending deliveries and pipeline return intent in that workspace at
   that instant. Later input stays held. The bound chat gets no coverage and cannot start new runs or

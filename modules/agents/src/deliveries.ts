@@ -245,7 +245,17 @@ export class Deliveries {
       if (workspace.state !== "active" || !this.options.canRun(row.agent_id)) return { wait: true };
       accepted = await this.options.send(row.id, row.agent_id, row.message, options);
     } catch (error) {
-      if (error instanceof DeliveryHeld) return { wait: true };
+      if (error instanceof DeliveryHeld) {
+        // A retry now waits for admission, not another retry of the failed send.
+        if (row.error === null) return { wait: true };
+        return {
+          wait: true,
+          commit: () => {
+            store.run("UPDATE agents_deliveries SET error = NULL WHERE id = ?", row.id);
+            this.options.changed(row.agent_id);
+          },
+        };
+      }
       const message = options?.context
         ? "Private context delivery failed. Check Memory and the agent, then retry."
         : error instanceof Error

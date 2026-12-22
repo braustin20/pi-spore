@@ -154,5 +154,19 @@ export function planSlots(store: Store) {
     );
   }
 
-  return { plan, control, slot, acquire, release, queueReturn };
+  function members(versionId: string) {
+    return store.all<{ reference: string; cardId: string }>(
+      "SELECT reference, cardId FROM supervision_dispatch_members WHERE versionId = ? ORDER BY position",
+      versionId,
+    );
+  }
+
+  function dropReturn(reference: string) {
+    store.run(
+      "DELETE FROM supervision_dispatch_slots WHERE reference = ? AND state != 'active'",
+      reference,
+    );
+  }
+
+  return { plan, control, slot, acquire, release, queueReturn, members, dropReturn };
 }

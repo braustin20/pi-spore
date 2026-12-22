@@ -143,8 +143,11 @@ export const workspacesModule: ServerModule = {
       return row;
     };
 
-    const publish = (workspace: Workspace) =>
+    const listeners: ((workspace: Workspace) => void)[] = [];
+    const publish = (workspace: Workspace) => {
       host.events.publish("workspaces:list", { type: "workspace", workspace });
+      for (const listener of listeners) listener(workspace);
+    };
 
     const listRows = (filter: { projectId?: string; state?: string }): Row[] => {
       const where: string[] = [];
@@ -338,6 +341,7 @@ export const workspacesModule: ServerModule = {
         readStatus = read;
       },
       archive: (id, options) => archive(id, options),
+      onChange: (listener) => listeners.push(listener),
       archiving: () => removingNow,
       archiveOnMerge: async (id) => {
         const row = load(id);
@@ -501,6 +505,7 @@ export const workspacesModule: ServerModule = {
         return { workspace: setState(row, "archived"), steps };
       } finally {
         removingNow.delete(id);
+        for (const listener of listeners) listener(toWorkspace(load(id)));
       }
     };
 

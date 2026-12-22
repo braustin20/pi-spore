@@ -24,6 +24,7 @@ export type AgentChange =
   | "dialog"
   | "waiting"
   | "chat"
+  | "model"
   | "helpers"
   | "children"
   | "working"
@@ -331,6 +332,7 @@ export interface DeliveryAdmission {
 
 export const DeliveryAdmissionKey = defineInterface<
   (admission: DeliveryAdmission) => {
+    onSettled(listener: () => void): void;
     state(agentId: string): { busy: boolean; pending: string[] };
     pendingStages(workspaceId: string): { agentId: string; deliveryId: string }[];
     wake(agentId: string): void;

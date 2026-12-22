@@ -6,6 +6,8 @@ export type MergeProof =
   | { ok: false; reason: string };
 
 export interface PullRequests {
+  onChange(listener: (workspaceId: string) => void): void;
+  storedState(workspaceId: string): PullRequest["state"] | undefined;
   /** The workspace's last observed open PR, not proof of a merge. */
   storedOpen(workspaceId: string): PullRequest | undefined;
   /**

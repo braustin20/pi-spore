@@ -436,6 +436,10 @@ export function createAgentsModule(
         if (admission) throw new Error("Delivery admission already registered");
         admission = gate;
         return {
+          onSettled: (listener) =>
+            host.jobs.onChange(({ kind, state }) => {
+              if (kind === DELIVERY_JOB && state !== "running") listener();
+            }),
           state: (id) => ({
             busy: sending.has(id) || agents.busy(id),
             pending: queue.pendingRows(id).map((row) => row.id),
@@ -1079,7 +1083,9 @@ export function createAgentsModule(
 
       host.routes.post("/:id/model", async (c) => {
         const request = parseJsonBody(SetModelRequest, await c.req.text(), "model request");
-        const model = await agents.setModel(c.req.param("id"), request.provider, request.modelId);
+        const id = c.req.param("id");
+        const model = await agents.setModel(id, request.provider, request.modelId);
+        for (const listener of listeners) listener(id, "model");
         return c.json({ model });
       });
 

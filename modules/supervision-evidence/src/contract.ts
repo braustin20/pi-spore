@@ -27,7 +27,7 @@ export type CreatedCheckout = Pick<CreateWorkspaceResponse, "workspace" | "warni
 type PathResult = { status: "empty" } | { status: "held" | "unsupported"; reason: string };
 
 export interface SupervisionEvidence {
-  preflight(path: PrerequisitePath): Promise<PathResult | { status: "ready" }>;
+  preflight(path: PrerequisitePath, linkedRoot?: string): Promise<PathResult | { status: "ready" }>;
   verifyCreated(
     path: PrerequisitePath,
     created: CreatedCheckout,
@@ -43,6 +43,7 @@ export interface SupervisionEvidence {
   >;
   /** Only for trusted server-resolved bindings. Reuse the key for retries, never for a new result. */
   submit(binding: ResultBinding, path: string, key: string): Promise<ResultReceipt>;
+  submission(binding: ResultBinding): ResultReceipt | undefined;
   verifyAcceptance(
     binding: ResultBinding,
   ): Promise<({ ok: true } & ResultReceipt) | { ok: false; reason: string }>;

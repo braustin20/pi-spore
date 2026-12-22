@@ -78,11 +78,23 @@ const activate = (active: boolean) =>
     Number(active),
   );
 
+// Lease and gate tests drive the individual steps themselves.
+const manualDispatch: typeof supervisionDispatchModule = {
+  ...supervisionDispatchModule,
+  setup(host) {
+    return supervisionDispatchModule.setup({
+      ...host,
+      jobs: { ...host.jobs, start: () => "not-scheduled" },
+    });
+  },
+};
+
 async function boot(
   firstId = 0,
   script?: string,
   home = join(scratch, "home"),
   holdUnbound = false,
+  scheduling = false,
 ) {
   const fake = fileURLToPath(new URL("../../agents/test-fixtures/fake-pi.mjs", import.meta.url));
   agents = createAgentsModule({
@@ -108,7 +120,7 @@ async function boot(
       bridgeModule,
       githubPrModule,
       supervisionEvidenceModule,
-      ...(holdUnbound ? [] : [supervisionDispatchModule]),
+      ...(holdUnbound ? [] : [scheduling ? supervisionDispatchModule : manualDispatch]),
       {
         id: "probe",
         core: false,
@@ -690,7 +702,7 @@ it.each(["failed", "unacknowledged"])(
   },
 );
 
-async function audits() {
+async function audits(independent: string[] = []) {
   const [project] = await projects.list();
   if (!project) throw new Error("Missing project");
   const projectId = project.id;
@@ -702,10 +714,10 @@ async function audits() {
     project,
     { key: "audit", hash: "audit" },
     {
-      selection: { cardIds: [...sources, cardId] },
+      selection: { cardIds: [...sources, cardId, ...independent] },
       activeLimit: 1,
       plans: [
-        ...sources.map((id) => ({
+        ...[...independent, ...sources].map((id) => ({
           ...plan(id),
           result: { kind: "non-code" as const, summary: "Audit" },
         })),
@@ -722,17 +734,258 @@ async function audits() {
   );
   const write = (id: string, text: string) =>
     artifacts.write({ scope: "workspace", id }, "audit.md", text);
-  async function accept(cardId: string, workspaceId: string) {
+  async function accept(cardId: string, workspaceId: string, key = cardId) {
     const binding = { projectId, cardId, versionId, workspaceId };
     await write(workspaceId, "Original");
-    const { approvalId } = await evidence.submit(binding, "audit.md", cardId);
-    const decision = delivery();
+    const { approvalId } = await evidence.submit(binding, "audit.md", key);
+    const decision = nextJob((await chats.activeWorker(workspaceId)).id, "done");
     await post(`/api/attention/approvals/${approvalId}/approve`, {});
     await decision;
     return binding;
   }
   return { project, versionId, sources, accept, write };
 }
+
+const reconcile = "supervision-dispatch.reconcile";
+async function schedule(firstId = 1000, script?: string) {
+  await stop();
+  await boot(firstId, script, undefined, false, true);
+}
+
+function reconciled(condition: () => boolean) {
+  return new Promise<void>((resolve, reject) => {
+    const jobs = server.services.jobs;
+    const check = () => {
+      const [job] = jobs.list({ kind: reconcile, key: versionId });
+      if (job?.error) reject(new Error(job.error));
+      if (job?.state === "waiting" && condition()) resolve();
+    };
+    jobs.onChange(check);
+    check();
+  });
+}
+
+async function ask(workspaceId: string, agentId: string) {
+  const token = server.agentTokens.issue({ workspaceId, agentId });
+  const response = await server.request(
+    "POST",
+    "/api/bridge/questions",
+    { question: "Private question" },
+    { authorization: `Bearer ${token}` },
+  );
+  return parse(Type.Object({ question: Question }), await response.json(), "question").question.id;
+}
+
+const settled = (reference: string) => {
+  const work = starts.work(reference);
+  return !!work && !work.busy && !work.pending;
+};
+
+it("fills two slots, retains running work and admits queued PR feedback before fresh work", async () => {
+  const project = await projects.get(cards.get(cardId).projectId as string);
+  const ids = [cardId];
+  for (const title of ["B", "C", "D"]) ids.push(await addCard(project.id, title));
+  const refs = ["fixture", "b", "c", "d"];
+  versionId = drafts.propose(
+    project,
+    { key: "four", hash: "four" },
+    {
+      selection: { cardIds: ids },
+      plans: ids.map(plan),
+    },
+  ).versionId;
+  authorize(
+    versionId,
+    ids.map((cardId, i) => ({ cardId, reference: refs[i] as string })),
+    2,
+  );
+  const script = join(scratch, "hang.json");
+  writeFileSync(script, JSON.stringify({ worker: ["hang"] }));
+  await schedule(1000, script);
+  await reconciled(() => settled("fixture") && settled("b"));
+  const [a, b] = (await starts.currentWork(versionId))?.members ?? [];
+  if (!a?.workspaceId || !a.chatId || !b?.workspaceId || !b.chatId)
+    throw new Error("Missing workers");
+  expect(workspaces.list()).toHaveLength(2);
+  const run = await pipelines.start(b.workspaceId, {
+    pipeline: "default",
+    brief: "Test",
+    askingAgentId: b.chatId,
+  });
+  await ask(b.workspaceId, b.chatId);
+  vi.spyOn(prs, "storedOpen").mockImplementation((id) =>
+    id === a.workspaceId
+      ? {
+          number: 1,
+          url: "https://example.invalid/1",
+          title: "Contrast",
+          state: "open",
+          base: "main",
+          line: workspaces.get(id).line as string,
+          draft: false,
+          headId: "head",
+          review: "none",
+          mergeable: "unknown",
+          checks: [],
+        }
+      : undefined,
+  );
+  cards.workChanged(a.workspaceId, "review", "opened");
+  await reconciled(() => settled("c"));
+  expect(starts.slot("b")?.state).toBe("active");
+  expect(starts.work("b")?.busy).toBe(true);
+  const send = vi.spyOn(agents.manager(), "prompt");
+  const create = vi.spyOn(workspaces, "create");
+  const held = nextJob(a.chatId, "waiting");
+  const feedback = chats.deliver(a.chatId, "Private feedback");
+  await held;
+  const view = await starts.currentWork(versionId);
+  expect(view).toMatchObject({ activeLimit: 2, working: 2, next: [cardId, ids[3]] });
+  expect(view?.members[1]?.runId).toBe(run.id);
+  expect(JSON.stringify(view)).not.toContain("Private");
+  const c = view?.members[2];
+  if (!c?.workspaceId || !c.chatId) throw new Error("Missing C");
+  await ask(c.workspaceId, c.chatId);
+  await reconciled(() => settled("d") && !chats.deliveryPending(feedback));
+  expect(send.mock.calls.map(([id]) => id)).toEqual([a.chatId, expect.any(String)]);
+  expect(send).toHaveBeenCalledBefore(create);
+  expect(workspaces.list()).toHaveLength(4);
+  expect(server.services.jobs.list({ kind: reconcile })).toHaveLength(1);
+  await control("end", 1);
+});
+
+it("passes a blocked older return after Pause and admits a failed send only on retry", async () => {
+  const project = await projects.get(cards.get(cardId).projectId as string);
+  const other = await addCard(project.id, "Second");
+  versionId = drafts.propose(
+    project,
+    { key: "returns", hash: "returns" },
+    {
+      selection: { cardIds: [cardId, other] },
+      plans: [plan(cardId), plan(other)],
+    },
+  ).versionId;
+  authorize(versionId, [{ cardId }, { cardId: other, reference: "second" }]);
+  const a = await delivered();
+  await ask(a.workspaceId, a.chatId);
+  await schedule();
+  await reconciled(() => settled("second"));
+  const b = await starts.dispatch("second");
+  if (b.status !== "started") throw new Error(b.reason);
+  await control("pause", 1);
+  const question = await ask(b.workspaceId, b.chatId);
+  await reconciled(() => !starts.slot("second"));
+  const first = chats.deliver(a.chatId, "Still blocked");
+  const waiting = nextJob(b.chatId, "waiting");
+  await post(`/api/attention/questions/${question}/answer`, { answer: "Yes" });
+  const id = await waiting;
+  const ticket = starts.slot("fixture")?.ticket;
+  expect(ticket).toBeLessThan(starts.slot("second")?.ticket as number);
+  const send = vi.spyOn(agents.manager(), "prompt").mockRejectedValueOnce(new Error("Failed send"));
+  await control("resume", 2);
+  await reconciled(() => !!chats.get(b.chatId).deliveryError && !starts.slot("second"));
+  expect(send).toHaveBeenCalledTimes(1);
+  server.services.jobs.retry(id);
+  await reconciled(() => settled("second"));
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(chats.deliveryPending(first)).toBe(true);
+  expect(starts.slot("fixture")).toEqual({ state: "waiting", ticket });
+  await control("end", 3);
+});
+
+it("holds unknown decisions globally, scopes owned questions and verifies outside results again", async () => {
+  const other = await addCard(cards.get(cardId).projectId as string, "Independent");
+  const audit = await audits([other]);
+  versionId = audit.versionId;
+  const bindings = [];
+  for (const source of audit.sources) {
+    const sent = delivery();
+    const { workspace } = parse(
+      StartCardResponse,
+      await post(`/api/kanban/cards/${source}/start`, { isolation: "new" }),
+      "start",
+    );
+    await sent;
+    bindings.push(await audit.accept(source, workspace.id));
+  }
+  const [first] = bindings;
+  if (!first) throw new Error("Missing audit");
+  const scoped = await ask(first.workspaceId, (await chats.activeWorker(first.workspaceId)).id);
+  const planner = await workspaces.planner(audit.project.id);
+  const shared = await ask(planner.id, (await chats.activeWorker(planner.id)).id);
+  authorize(
+    versionId,
+    [
+      { cardId, bindings },
+      { cardId: other, reference: "other" },
+    ],
+    2,
+  );
+  await schedule();
+  await reconciled(() => true);
+  expect((await starts.currentWork(versionId))?.next).toEqual([]);
+  expect(cards.get(other).workspaceId).toBeUndefined();
+  const answer = (id: string) => post(`/api/attention/questions/${id}/answer`, { answer: "Yes" });
+  await answer(shared);
+  await reconciled(() => settled("other"));
+  expect((await starts.currentWork(versionId))?.members[0]?.decisionId).toBe(scoped);
+  await audit.write(first.workspaceId, "Changed");
+  await answer(scoped);
+  await reconciled(() => true);
+  expect((await starts.currentWork(versionId))?.members[0]?.state).toBe("blocked");
+  expect(cards.get(cardId).workspaceId).toBeUndefined();
+  await audit.accept(first.cardId, first.workspaceId, "replacement");
+  await reconciled(() => settled("fixture"));
+  expect(cards.get(cardId).workspaceId).toBeDefined();
+  const copy = cards.get(other).workspaceId;
+  if (!copy) throw new Error("Missing independent audit");
+  await audit.accept(other, copy);
+  await reconciled(() => settled("other") && !starts.slot("other"));
+  expect((await starts.currentWork(versionId))?.members[1]?.state).toBe("complete");
+  await audit.write(copy, "Replaced");
+  expect((await starts.currentWork(versionId))?.members[1]?.state).toBe("blocked");
+  await control("end", 1);
+});
+
+it("resumes only proven setup after an interrupted pass and never enrolls drafts or revoked grants", async () => {
+  const project = await projects.get(cards.get(cardId).projectId as string);
+  const other = await addCard(project.id, "Draft only");
+  const draft = drafts.propose(
+    project,
+    { key: "draft", hash: "draft" },
+    { selection: { cardIds: [other] }, plans: [plan(other)] },
+  );
+  activate(false);
+  await schedule();
+  expect(server.services.jobs.list({ kind: reconcile })).toHaveLength(0);
+  expect(await starts.currentWork(draft.versionId)).toBeUndefined();
+  activate(true);
+  let race: number | undefined;
+  workspaces.afterCopyCreated(async () => {
+    race = (await manual()).status;
+    await control("pause", 1);
+    await control("resume", 2);
+    await control("pause", 3);
+    return undefined;
+  });
+  await server.request("PATCH", `/api/kanban/cards/${cardId}`, { labels: ["start"] });
+  await reconciled(() => starts.plan(versionId)?.generation === 4);
+  expect(race).toBe(409);
+  const copy = onlyCopy();
+  expect(chats.inWorkspace(copy.id)).toEqual([]);
+  await schedule(2000);
+  const enqueue = vi.spyOn(chats, "deliver");
+  await control("resume", 4);
+  await reconciled(() => settled("fixture"));
+  expect(onlyCopy().id).toBe(copy.id);
+  expect(enqueue).toHaveBeenCalledTimes(1);
+  await control("end", 5);
+  await schedule(3000);
+  expect(
+    server.services.jobs.list({ kind: reconcile, states: ["running", "waiting"] }),
+  ).toHaveLength(0);
+  expect(cards.get(other).workspaceId).toBeUndefined();
+});
 
 it("resolves new prerequisite workspaces from completed dispatch receipts after release", async () => {
   const { project, versionId, sources, accept } = await audits();

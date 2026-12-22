@@ -17,6 +17,7 @@ export function resolvePath(
   project: Project,
   path: PrerequisitePath,
   created?: CreatedCheckout,
+  linkedRoot?: string,
 ) {
   const reviews = new Map<string, SupervisionReview>();
   function review(versionId: string) {
@@ -57,6 +58,7 @@ export function resolvePath(
     const member = draft.members.find((m) => m.cardId === cardId);
     const live = current.find((m) => m.cardId === cardId);
     if (!member || !live?.facts) throw new Error(`Missing card ${cardId} in version ${versionId}`);
+    if (member.openDecisions.length) throw new Error(`Resolve open decisions for card ${cardId}`);
     const changed = live.changes.filter((change) => change !== "availability");
     if (changed.length) throw new Error(`Review changed ${changed.join(", ")} for card ${cardId}`);
     if (live.facts.unresolvedTarget) throw new Error(`Resolve the PR target for card ${cardId}`);
@@ -65,9 +67,10 @@ export function resolvePath(
 
     const saved = member.facts.workspaceId;
     const linked = live.facts.workspaceId;
+    const required = binding?.workspaceId ?? linkedRoot;
     if (
       (saved && saved !== binding?.workspaceId) ||
-      (binding ? linked !== binding.workspaceId : linked && linked !== created?.workspace.id)
+      (required ? linked !== required : linked && linked !== created?.workspace.id)
     )
       throw new Error(`Workspace link changed for card ${cardId}`);
 

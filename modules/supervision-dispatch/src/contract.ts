@@ -26,7 +26,27 @@ export interface DispatchAuthority {
   recheck(): void;
 }
 
+export interface MemberProgress {
+  cardId: string;
+  workspaceId?: string;
+  chatId?: string;
+  runId?: string;
+  decisionId?: string;
+  approvalId?: string;
+  prNumber?: number;
+  slot?: DispatchSlot;
+  state: "active" | "queued" | "returning" | "ready" | "waiting" | "blocked" | "complete";
+  reason: string;
+}
+
+export interface CurrentWork extends DispatchPlan {
+  working: number;
+  members: MemberProgress[];
+  next: string[];
+}
+
 export interface SupervisionDispatch {
+  currentWork(versionId: string): Promise<CurrentWork | undefined>;
   dispatch(reference: string): Promise<DispatchResult>;
   plan(versionId: string): DispatchPlan | undefined;
   slot(reference: string): DispatchSlot | undefined;
