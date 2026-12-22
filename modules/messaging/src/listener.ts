@@ -4,6 +4,7 @@ import { isIPv4 } from "node:net";
 import { networkInterfaces } from "node:os";
 import { ApiError, type ServerHost } from "@pi-spore/module-api";
 import {
+  LocalMessagingSubmit,
   MessagingReplies,
   MessagingStatus,
   MessagingSubmit,
@@ -11,7 +12,9 @@ import {
   ValidationError,
 } from "@pi-spore/shared";
 import Type from "typebox";
-import type { MessagingPeer } from "./conversations.js";
+import { LOOPBACK_SOURCE, type setupConversations } from "./conversations.js";
+
+type ListenerPeer = ReturnType<typeof setupConversations>;
 
 const LOOPBACK = "127.0.0.1";
 const MAX_BYTES = 64 * 1024;
@@ -64,7 +67,8 @@ function refuse(response: ServerResponse, status: number, code: string) {
 
 function listener(
   host: ServerHost,
-  peer: MessagingPeer,
+  peer: ListenerPeer,
+  transport: Transport,
   address: string,
   enabled: () => Promise<boolean>,
 ) {
@@ -92,10 +96,18 @@ function listener(
       res.setHeader("allow", "POST");
       return refuse(res, 405, "bad_method");
     }
-    const bearer = req.headers.authorization?.match(/^Bearer ([A-Za-z0-9_-]+)$/)?.[1];
-    if (!bearer) {
-      res.setHeader("www-authenticate", "Bearer");
-      return refuse(res, 401, "unauthorized");
+    let source: string | typeof LOOPBACK_SOURCE;
+    if (transport === "loopback") {
+      if (req.headers.authorization !== undefined)
+        return refuse(res, 400, "unexpected_authorization");
+      source = LOOPBACK_SOURCE;
+    } else {
+      const bearer = req.headers.authorization?.match(/^Bearer ([A-Za-z0-9_-]+)$/)?.[1];
+      if (!bearer) {
+        res.setHeader("www-authenticate", "Bearer");
+        return refuse(res, 401, "unauthorized");
+      }
+      source = bearer;
     }
     if (!/^application\/json(?:;\s*charset=utf-8)?$/i.test(req.headers["content-type"] ?? ""))
       return refuse(res, 415, "bad_content_type");
@@ -110,23 +122,24 @@ function listener(
       case "/submit": {
         const key = req.headersDistinct["idempotency-key"]?.[0];
         if (!key) return refuse(res, 400, "missing_key");
+        const schema = transport === "loopback" ? LocalMessagingSubmit : MessagingSubmit;
         return send(
           res,
           200,
-          await peer.submit(bearer, key, parseJsonBody(MessagingSubmit, body, "message")),
+          await peer.submit(source, key, parseJsonBody(schema, body, "message")),
         );
       }
       case "/status":
         return send(
           res,
           200,
-          await peer.status(bearer, parseJsonBody(MessagingStatus, body, "status")),
+          await peer.status(source, parseJsonBody(MessagingStatus, body, "status")),
         );
       case "/replies":
         return send(
           res,
           200,
-          await peer.replies(bearer, parseJsonBody(MessagingReplies, body, "replies")),
+          await peer.replies(source, parseJsonBody(MessagingReplies, body, "replies")),
         );
     }
   }
@@ -144,13 +157,19 @@ function listener(
   });
 }
 
-export function setupListeners(host: ServerHost, peer: MessagingPeer, test?: ListenerTestOptions) {
+export function setupListeners(host: ServerHost, peer: ListenerPeer, test?: ListenerTestOptions) {
   function declare(name: Transport, port: number) {
     return {
       name,
       enabled: host.settings.declare({
         key: `messaging.${name}.enabled`,
-        schema: Type.Boolean({ title: `Messaging over ${name}`, description: "Restart to apply." }),
+        schema: Type.Boolean({
+          title: `Messaging over ${name}`,
+          description:
+            name === "loopback"
+              ? "Any local client can ask paid questions, read shared replies for every project and refresh trusted model servers. Restart to apply."
+              : "Requires a messaging credential and project access. Restart to apply.",
+        }),
         default: false,
         scope: "global",
       }),
@@ -196,6 +215,7 @@ export function setupListeners(host: ServerHost, peer: MessagingPeer, test?: Lis
         const server = listener(
           host,
           peer,
+          name,
           address,
           async () => (await host.settings.resolve()).get(enabled).value,
         );

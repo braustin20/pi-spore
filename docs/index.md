@@ -8,7 +8,7 @@ section, update this map in the same change.
 - [vision.md](vision.md): the requirements, numbered R1 to R19, and what is out of scope for v1.
 - [design.md](design.md): the visual design: feel, themes, type, shape, layout, components, and accessibility.
 - [open-questions.md](open-questions.md): unsettled points, each with where it is used.
-- [messaging.md](messaging.md): assistant messaging settings, private transfer, scoped CLI, remote HTTP examples,
+- [messaging.md](messaging.md): shared loopback and CLI, remote setup, private transfer, HTTP examples,
   firewall, contract, automatic Project Agent answers, trusted server refresh receipts, Home actions, rollback,
   [local Hermes history](messaging.md#local-hermes-history) and [private provider recovery](messaging.md#provider-recovery).
 
@@ -289,13 +289,13 @@ section, update this map in the same change.
 - [0225](decisions/0225-private-card-context.md): Private evidence in orchestrator card prompts and durable
   correction and withdrawal notices for recipient workspaces. Accepted; amends 0220.
 - [0226](decisions/0226-scoped-assistant-messaging.md): One messaging grant per assistant and project.
-  Accepted; supersedes 0202 only for assistant messaging; amended by 0229, clarified by 0234.
+  Accepted; supersedes 0202 only for assistant messaging; amended by 0229 and 0236, clarified by 0234.
 - [0227](decisions/0227-confirm-the-named-action.md): One final shared-understanding confirm for the named action.
   Accepted; amends only the routine plan-review offer in 0120.
 - [0228](decisions/0228-model-change-receipts.md): Any current project grant may signal a global trusted model
-  server. Accepted; extends 0226.
+  server. Accepted; extends 0226; clarified by 0236.
 - [0229](decisions/0229-isolated-project-answers.md): Automatic, isolated Project Agent answers to new assistant
-  questions. Accepted; amends 0226 and 0220.
+  questions. Accepted; amends 0226 and 0220; clarified by 0236.
 - [0230](decisions/0230-project-agent-questions.md): Durable Project Agent questions return advice or one Home
   escalation without granting authority. Accepted; amends 0008 and 0174; preserves 0179 and 0202 as amended;
   amended by 0231.
@@ -309,6 +309,8 @@ section, update this map in the same change.
   Accepted; supersedes the remaining dedicated decisions in 0202 and 0203, clarifies 0226.
 - [0235](decisions/0235-retire-providers.md): Retire the dedicated Providers workflow.
   Accepted; supersedes the rest of 0204, 0205 and 0212, clarifies 0222.
+- [0236](decisions/0236-shared-local-messaging.md): Share one credential-free loopback conversation per project.
+  Accepted; amends 0226 and clarifies 0228 and 0229.
 
 ## Hermes operator docs
 

@@ -239,6 +239,11 @@ export function ExternalAgentsPage({
           </Button>
         )}
       </PageHeader>
+      <p className="text-sm text-muted">
+        Enrollment is for Tailscale only. With loopback enabled, all local clients share replies for
+        every project without setup. They can trigger paid answers, disclose private project context
+        and refresh trusted model servers.
+      </p>
       {uncertain && (
         <Notice tone="fail">
           Could not confirm the change. Check current access before trying again.

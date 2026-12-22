@@ -5,6 +5,8 @@ import type { Projects } from "@pi-spore/mod-projects/server";
 import { WorkspacesKey } from "@pi-spore/mod-workspaces/server";
 import { ApiError, defineInterface, type ServerHost } from "@pi-spore/module-api";
 import {
+  LOCAL_ASSISTANT_ID,
+  LocalMessagingSubmit,
   MessagingAction,
   type MessagingProblem,
   type MessagingReceipt,
@@ -23,6 +25,9 @@ import {
 } from "@pi-spore/shared";
 import Type from "typebox";
 import { verifier } from "./credential.js";
+
+export const LOOPBACK_SOURCE = Symbol("loopback");
+type Source = typeof LOOPBACK_SOURCE | string;
 
 const strict = { additionalProperties: false };
 const Answer = Type.Union([
@@ -69,11 +74,7 @@ function conflict(): never {
 
 type Problem = Omit<MessagingProblem, "project"> & { at: number; attempt: string };
 
-export function setupConversations(
-  host: ServerHost,
-  projects: Projects,
-  home: HomeItems,
-): MessagingPeer {
+export function setupConversations(host: ServerHost, projects: Projects, home: HomeItems) {
   const { store, routes, newId, now } = host;
   const agents = host.use(AgentsKey);
   const memory = host.use(MemoryKey);
@@ -107,8 +108,10 @@ export function setupConversations(
     return store.get<MessagingScope>(
       `SELECT a.id AS assistantId, g.project_id AS projectId, g.id AS grantId
        FROM messaging_assistants a JOIN messaging_grants g ON g.assistant_id = a.id
-       WHERE a.verifier = ? AND a.revoked_at IS NULL AND g.project_id = ? AND g.ended_at IS NULL`,
+       WHERE a.verifier = ? AND a.id <> ? AND a.revoked_at IS NULL
+         AND g.project_id = ? AND g.ended_at IS NULL`,
       verifier(bearer),
+      LOCAL_ASSISTANT_ID,
       projectId,
     );
   }
@@ -120,22 +123,21 @@ export function setupConversations(
     if (store.get("SELECT 1 FROM messaging_problems WHERE projectId = ?", id)) home.changed();
   });
   async function withProject<T>(
-    scope: MessagingScope | undefined,
-    run: (scope: MessagingScope) => T | Promise<T>,
+    { projectId }: { projectId: string },
+    run: () => T | Promise<T>,
     denied: () => T = notFound,
   ): Promise<T> {
-    if (!scope) return denied();
     let before: number;
     do {
       before = removals;
       try {
-        await projects.get(scope.projectId);
+        await projects.get(projectId);
       } catch (error) {
         if (error instanceof ApiError && error.code === "project_not_found") return denied();
         throw new ApiError(503, "project_unavailable", "Cannot check messaging access");
       }
     } while (before !== removals);
-    return run(scope);
+    return run();
   }
 
   function grantTransaction<T>(
@@ -156,12 +158,43 @@ export function setupConversations(
     });
   }
 
-  function withGrant<T>(
+  async function withGrant<T>(
     scope: MessagingScope | undefined,
     run: (scope: MessagingScope) => T,
     denied: () => T = notFound,
   ): Promise<T> {
-    return withProject(scope, (current) => grantTransaction(current, run, denied), denied);
+    if (!scope) return denied();
+    return withProject(scope, () => grantTransaction(scope, run, denied), denied);
+  }
+
+  function withPeer<T>(
+    source: Source,
+    projectId: string,
+    operation: "submit" | "read",
+    run: (scope: MessagingScope) => T,
+  ) {
+    if (source !== LOOPBACK_SOURCE) return withGrant(lookup(source, projectId), run);
+    return withProject({ projectId }, () =>
+      store.transaction(() => {
+        const assistantId = LOCAL_ASSISTANT_ID;
+        const grant = store.get<{ id: string }>(
+          "SELECT id FROM messaging_grants WHERE assistant_id = ? AND project_id = ? AND ended_at IS NULL",
+          assistantId,
+          projectId,
+        );
+        if (grant) return run({ assistantId, projectId, grantId: grant.id });
+        if (operation !== "submit") notFound();
+        const grantId = newId();
+        store.run(
+          "INSERT INTO messaging_grants (id, assistant_id, project_id, created_at) VALUES (?, ?, ?, ?)",
+          grantId,
+          assistantId,
+          projectId,
+          now(),
+        );
+        return run({ assistantId, projectId, grantId });
+      }),
+    );
   }
 
   host.provide(MessagingLookupKey, (bearer, projectId) =>
@@ -398,13 +431,16 @@ export function setupConversations(
     for (const target of pending) startRefresh(target);
   });
 
-  const peer: MessagingPeer = {
-    async submit(bearer, key, input) {
+  const peer = {
+    async submit(source: Source, key: string, input: LocalMessagingSubmit) {
       parse(MessagingRetryKey, key, "Idempotency-Key");
-      const message = parse(MessagingSubmit, input, "message");
+      const message =
+        source === LOOPBACK_SOURCE
+          ? parse(LocalMessagingSubmit, input, "message")
+          : parse(MessagingSubmit, input, "message");
       const { projectId, kind } = message;
       const text = kind === "model_change" ? message.server : message.text;
-      const admitted = await withGrant(lookup(bearer, projectId), (scope) => {
+      const admitted = await withPeer(source, projectId, "submit", (scope) => {
         const { assistantId, grantId } = scope;
         // Check ended grants too: an old retry must not start work under a new grant.
         const prior = store.get<{ id: string; grantId: string; kind: string; text: string }>(
@@ -423,8 +459,8 @@ export function setupConversations(
         const attempt = newId();
         store.run(
           `INSERT INTO messaging_entries (id, grant_id, author, kind, text, created_at, status, retry_key,
-                                           refresh_state, answer_state, attempt_id)
-           VALUES (?, ?, 'assistant', ?, ?, ?, ?, ?, ?, ?, ?)`,
+                                           refresh_state, answer_state, attempt_id, sender)
+           VALUES (?, ?, 'assistant', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           requestId,
           grantId,
           kind,
@@ -435,6 +471,7 @@ export function setupConversations(
           kind === "model_change" ? "queued" : null,
           kind === "question" ? "queued" : null,
           kind === "notice" ? null : attempt,
+          source === LOOPBACK_SOURCE ? (input.from ?? null) : null,
         );
         if (kind === "question") return { grantId, result: receipt(grantId, requestId) };
         if (kind === "model_change")
@@ -447,13 +484,13 @@ export function setupConversations(
       }
       return "state" in admitted ? refresh(admitted) : admitted;
     },
-    async status(bearer, input) {
+    async status(source: Source, input: MessagingStatus) {
       const { projectId, requestId } = parse(MessagingStatus, input, "message status");
-      return withGrant(lookup(bearer, projectId), ({ grantId }) => receipt(grantId, requestId));
+      return withPeer(source, projectId, "read", ({ grantId }) => receipt(grantId, requestId));
     },
-    async replies(bearer, input) {
+    async replies(source: Source, input: MessagingReplies) {
       const { projectId, requestId, after, limit = 50 } = parse(MessagingReplies, input, "replies");
-      return withGrant(lookup(bearer, projectId), ({ grantId }) => {
+      return withPeer(source, projectId, "read", ({ grantId }) => {
         receipt(grantId, requestId);
         const cursor =
           after &&
@@ -540,6 +577,16 @@ export function setupConversations(
     });
   });
 
+  routes.get("/local-threads", (c) =>
+    c.json(
+      store.all(
+        `SELECT project_id AS projectId, id AS grantId FROM messaging_grants
+         WHERE assistant_id = ? AND ended_at IS NULL ORDER BY created_at, id`,
+        LOCAL_ASSISTANT_ID,
+      ),
+    ),
+  );
+
   const thread = "/assistants/:assistantId/projects/:projectId";
   routes.post(`${thread}/home`, async (c) => {
     const target = parse(MessagingThreadTarget, c.req.param(), "thread");
@@ -590,16 +637,19 @@ export function setupConversations(
       createdAt: number;
       status: string | null;
       reason: string | null;
+      sender: string | null;
     }>(
-      `SELECT e.id, e.grant_id AS grantId, e.request_id AS requestId, e.author, e.kind,
+      `SELECT e.id, e.grant_id AS grantId, e.request_id AS requestId, e.author, e.kind, e.sender,
               e.text, e.created_at AS createdAt, e.status, e.reason
        FROM messaging_entries e JOIN messaging_grants g ON g.id = e.grant_id
        WHERE g.assistant_id = ? AND g.project_id = ? ORDER BY e.seq`,
       assistantId,
       projectId,
     );
-    const entries = rows.map(({ requestId, kind, status, reason, ...entry }) =>
-      requestId ? { ...entry, requestId } : { ...entry, kind, status, reason },
+    const entries = rows.map(({ requestId, kind, status, reason, sender, ...entry }) =>
+      requestId
+        ? { ...entry, requestId }
+        : { ...entry, kind, status, reason, from: sender ?? undefined },
     );
     return c.json({ entries });
   });

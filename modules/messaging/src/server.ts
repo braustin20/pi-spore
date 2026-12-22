@@ -4,6 +4,7 @@ import { ProjectsKey } from "@pi-spore/mod-projects/server";
 import { ApiError, type ServerHost, type ServerModule } from "@pi-spore/module-api";
 import {
   CreateMessagingAssistantRequest,
+  LOCAL_ASSISTANT_ID,
   type MessagingAssistant,
   parseJsonBody,
   ReplaceMessagingGrantsRequest,
@@ -82,6 +83,9 @@ const MIGRATIONS = [
        AND (e.answer_state IN ('waiting', 'unresolved', 'interrupted')
          OR e.refresh_state IN ('unresolved', 'interrupted'))
        AND NOT EXISTS (SELECT 1 FROM messaging_entries r WHERE r.request_id = e.id AND r.author = 'user')`,
+  `ALTER TABLE messaging_entries ADD COLUMN sender TEXT;
+   INSERT INTO messaging_assistants (id, label, verifier, created_at)
+   VALUES ('${LOCAL_ASSISTANT_ID}', 'Local', '', 0)`,
 ];
 
 type Change = CreateMessagingAssistantRequest | { id: string; projectIds: string[] | null };
@@ -99,8 +103,9 @@ export function createMessagingModule(test?: ListenerTestOptions): ServerModule 
     function metadata(id: string): MessagingAssistant {
       const row = store.get<Pick<MessagingAssistant, "id" | "label" | "createdAt" | "revokedAt">>(
         `SELECT id, label, created_at AS createdAt, revoked_at AS revokedAt
-         FROM messaging_assistants WHERE id = ?`,
+         FROM messaging_assistants WHERE id = ? AND id <> ?`,
         id,
+        LOCAL_ASSISTANT_ID,
       );
       if (!row) throw new ApiError(404, "assistant_not_found", "No such messaging assistant");
       const grants = store.all<MessagingAssistant["grants"][number]>(
@@ -189,7 +194,8 @@ export function createMessagingModule(test?: ListenerTestOptions): ServerModule 
 
     routes.get("/assistants", (c) => {
       const rows = store.all<{ id: string }>(
-        "SELECT id FROM messaging_assistants ORDER BY created_at, id",
+        "SELECT id FROM messaging_assistants WHERE id <> ? ORDER BY created_at, id",
+        LOCAL_ASSISTANT_ID,
       );
       return c.json({ assistants: rows.map(({ id }) => metadata(id)) });
     });

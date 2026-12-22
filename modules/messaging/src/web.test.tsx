@@ -189,6 +189,9 @@ function setup(overrides: Partial<ApiClient> = {}) {
           },
         ],
       };
+    if (path === "messaging/local-threads") return [{ projectId: "P", grantId: "L" }];
+    if (path === "messaging/assistants/local/projects/P/thread")
+      return { entries: [{ ...question, grantId: "L", from: "<b>Beacon</b>" }] };
     if (path === "messaging/assistants/A/projects/P/thread") return readThread();
     if (path === "messaging/assistants/B/projects/P/thread")
       return { entries: [{ ...question, grantId: "H", text: "When?" }] };
@@ -418,6 +421,28 @@ it("resumes only a successful grant view and refreshes without activating chat o
     expect(container.querySelector("article")).toBeNull();
     expect(main).not.toHaveBeenCalled();
     expect(send).not.toHaveBeenCalled();
+  } finally {
+    await unmount();
+  }
+});
+
+it("shows a shared Local thread and renders the self-reported sender as text only", async () => {
+  const { container, show, click, send, unmount } = setup();
+  try {
+    await show(route, { ...target, assistantId: "local", grantId: "L" });
+    expect(container.querySelector("a[aria-current=page]")?.textContent).toContain("Local");
+    expect(container.querySelector("article")?.textContent).toContain(
+      "Self-reported: <b>Beacon</b>",
+    );
+    await click("Reply");
+    expect(container.textContent).toContain("Any local client can read this reply");
+    await typeText(container.querySelector("textarea"), "Build 42");
+    await click("Send to Local");
+    expect(send).toHaveBeenCalledExactlyOnceWith(
+      "POST",
+      "messaging/assistants/local/projects/P/replies",
+      { grantId: "L", requestId: "Q", text: "Build 42" },
+    );
   } finally {
     await unmount();
   }

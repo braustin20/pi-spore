@@ -1,6 +1,6 @@
 # 0228. Any current project grant may signal a global trusted model server
 
-- Status: Accepted
+- Status: Accepted; [0236](0236-shared-local-messaging.md) clarifies discovery for shared local threads.
 - Date: 2026-12-21
 - Requirements: R17.4, R19.9–12
 - Extends [0226](0226-scoped-assistant-messaging.md).

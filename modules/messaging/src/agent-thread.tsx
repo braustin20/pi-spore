@@ -1,6 +1,8 @@
 import { agentUnavailable, type ExternalAgents, useAgentRead } from "@pi-spore/mod-workspaces/web";
 import { type ApiClient, useApi } from "@pi-spore/module-api";
 import {
+  LOCAL_ASSISTANT_ID,
+  LocalMessagingThreads,
   MessagingAssistantList,
   MessagingReply,
   MessagingThread,
@@ -11,14 +13,16 @@ import { Button, Notice, Textarea } from "@pi-spore/ui";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 async function list(api: ApiClient) {
-  const { assistants } = parse(
-    MessagingAssistantList,
-    await api.get("messaging/assistants"),
-    "messaging assistants",
-  );
+  const [setup, local] = await Promise.all([
+    api.get("messaging/assistants"),
+    api.get("messaging/local-threads"),
+  ]);
+  const { assistants } = parse(MessagingAssistantList, setup, "messaging assistants");
+  const threads = parse(LocalMessagingThreads, local, "local threads");
   const active = assistants.filter((a) => a.revokedAt === null && a.grants.length);
-  return active.flatMap(({ id, label, grants }) => {
-    const duplicate = active.some((other) => other.id !== id && other.label === label);
+  const remote = active.flatMap(({ id, label, grants }) => {
+    const duplicate =
+      label === "Local" || active.some((other) => other.id !== id && other.label === label);
     return grants.map(({ id: grantId, projectId }) => ({
       assistantId: id,
       projectId,
@@ -26,6 +30,10 @@ async function list(api: ApiClient) {
       label: duplicate ? `${label} · ${id}` : label,
     }));
   });
+  return [
+    ...threads.map((thread) => ({ ...thread, assistantId: LOCAL_ASSISTANT_ID, label: "Local" })),
+    ...remote,
+  ];
 }
 
 type Request = Extract<MessagingThread["entries"][number], { author: "assistant" }>;
@@ -128,6 +136,12 @@ const Thread: ExternalAgents["Thread"] = ({ agent, project, onReady, onUnavailab
                           <bdi>{label}</bdi>
                         </strong>{" "}
                         · {description(entry)}
+                        {entry.from && (
+                          <>
+                            {" "}
+                            · Self-reported: <bdi>{entry.from}</bdi>
+                          </>
+                        )}
                       </>
                     ) : (
                       <strong className="text-fg">
@@ -204,7 +218,13 @@ const Thread: ExternalAgents["Thread"] = ({ agent, project, onReady, onUnavailab
             )}
             <div className="flex flex-wrap items-center justify-between gap-2 max-md:flex-col max-md:items-stretch">
               <span className="text-xs text-muted">
-                Only this reply goes to <bdi>{label}</bdi>.
+                {assistantId === LOCAL_ASSISTANT_ID ? (
+                  "Any local client can read this reply."
+                ) : (
+                  <>
+                    Only this reply goes to <bdi>{label}</bdi>.
+                  </>
+                )}
               </span>
               <Button
                 variant="primary"

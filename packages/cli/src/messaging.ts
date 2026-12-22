@@ -1,11 +1,10 @@
-import { lstatSync, readFileSync } from "node:fs";
-import { dirname } from "node:path";
 import { TextDecoder } from "node:util";
 import {
   MessagingReceipt,
   MessagingReplies,
   MessagingReplyPage,
   MessagingRetryKey,
+  MessagingSender,
   MessagingStatus,
   MessagingSubmit,
   parse,
@@ -15,22 +14,21 @@ import type { Static, TSchema } from "typebox";
 import { Agent } from "undici";
 
 export const MESSAGING_USAGE = `Usage: pi-spore messaging <command> [options]
-  submit  --credential-file <path> --retry-key <key> [--port <port>]
-  status  --credential-file <path> [--port <port>]
-  replies --credential-file <path> [--port <port>]
+  submit  --retry-key <key> [--from <name>] [--port <port>]
+  status  [--port <port>]
+  replies [--port <port>]
 
 Read one JSON object from stdin and print one validated JSON response.
-The port defaults to 7431. Submit requires the same retry key and body when retried.`;
+Use the enabled loopback listener (default port 7431). All local clients share replies
+per project. --from is unverified display text only. Retry with the same key and body.`;
 
 const MAX_INPUT_BYTES = 64 * 1024;
 const DEFAULT_PORT = 7431;
-const ISSUED_CREDENTIAL = /^[A-Za-z0-9_-]{43}$/;
 
 export interface MessagingDeps {
   fetch: typeof fetch;
   out: (line: string) => void;
   err: (line: string) => void;
-  resolvePath: (path: string) => string;
   readStdin?: () => Promise<string>;
 }
 
@@ -61,7 +59,7 @@ type Command = "submit" | "status" | "replies";
 
 interface Options {
   command: Command;
-  credentialFile: string;
+  from?: string;
   port: number;
   retryKey?: string;
 }
@@ -93,7 +91,7 @@ function parseCommand(args: readonly string[]): Options | "help" {
   const command = commandOf(name);
   if (!command) throw usageError("Unknown messaging command");
 
-  let credentialFile: string | undefined;
+  let from: string | undefined;
   let port: string | undefined;
   let retryKey: string | undefined;
   for (let i = 0; i < rest.length; i++) {
@@ -103,15 +101,17 @@ function parseCommand(args: readonly string[]): Options | "help" {
       throw usageError(`messaging ${command} takes no positional arguments`);
     const option = arg.slice(2);
     const known =
-      option === "credential-file" ||
-      option === "port" ||
-      (command === "submit" && option === "retry-key");
+      option === "port" || (command === "submit" && (option === "retry-key" || option === "from"));
     if (!known) throw usageError("Unknown messaging option");
     const value = rest[++i];
     if (value === undefined) throw usageError(`--${option} needs a value`);
-    if (option === "credential-file") {
-      if (credentialFile !== undefined) throw usageError("--credential-file may be given once");
-      credentialFile = value;
+    if (option === "from") {
+      if (from !== undefined) throw usageError("--from may be given once");
+      try {
+        from = parse(MessagingSender, value, "sender");
+      } catch {
+        throw usageError("--from needs a nonblank name of at most 100 characters");
+      }
     } else if (option === "port") {
       if (port !== undefined) throw usageError("--port may be given once");
       port = value;
@@ -120,44 +120,14 @@ function parseCommand(args: readonly string[]): Options | "help" {
       retryKey = value;
     }
   }
-  if (!credentialFile) throw usageError(`${command} requires --credential-file <path>`);
   if (command === "submit" && retryKey === undefined)
     throw usageError("submit requires --retry-key <key>");
   return {
     command,
-    credentialFile,
+    ...(from !== undefined ? { from } : {}),
     port: parsePort(port),
     ...(command === "submit" ? { retryKey: parseRetryKey(retryKey) } : {}),
   };
-}
-
-function readCredential(path: string): string {
-  let file: ReturnType<typeof lstatSync>;
-  let folder: ReturnType<typeof lstatSync>;
-  try {
-    file = lstatSync(path);
-    folder = lstatSync(dirname(path));
-  } catch {
-    throw new MessagingError("Cannot read the messaging credential file", 1);
-  }
-  if (!file.isFile() || !folder.isDirectory())
-    throw new MessagingError(
-      "Messaging credential must be a regular file in a private directory",
-      1,
-    );
-  if ((folder.mode & 0o077) !== 0 || (file.mode & 0o177) !== 0)
-    throw new MessagingError("Messaging credential file or its directory is not private", 1);
-
-  let text: string;
-  try {
-    text = readFileSync(path, "utf8");
-  } catch {
-    throw new MessagingError("Cannot read the messaging credential file", 1);
-  }
-  const bearer = text.trim();
-  if (!ISSUED_CREDENTIAL.test(bearer))
-    throw new MessagingError("Messaging credential file does not contain an issued credential", 1);
-  return bearer;
 }
 
 async function input(deps: MessagingDeps): Promise<string> {
@@ -185,7 +155,6 @@ async function send<S extends TSchema>(
   deps: MessagingDeps,
   command: Command,
   port: number,
-  bearer: string,
   schema: S,
   body: unknown,
   retryKey?: string,
@@ -195,7 +164,6 @@ async function send<S extends TSchema>(
   try {
     const headers: Record<string, string> = {
       host: `127.0.0.1:${port}`,
-      authorization: `Bearer ${bearer}`,
       "content-type": "application/json",
       ...(retryKey === undefined ? {} : { "idempotency-key": retryKey }),
     };
@@ -238,13 +206,6 @@ async function send<S extends TSchema>(
 }
 
 async function execute(deps: MessagingDeps, options: Options): Promise<void> {
-  let credentialFile: string;
-  try {
-    credentialFile = deps.resolvePath(options.credentialFile);
-  } catch {
-    throw new MessagingError("Cannot resolve the messaging credential file path", 1);
-  }
-  const bearer = readCredential(credentialFile);
   const text = await input(deps);
   const { command, port } = options;
 
@@ -255,8 +216,8 @@ async function execute(deps: MessagingDeps, options: Options): Promise<void> {
         ? MessagingStatus
         : MessagingReplies;
   const outputSchema = command === "replies" ? MessagingReplyPage : MessagingReceipt;
-  const body = request(inputSchema, text);
-  const result = await send(deps, command, port, bearer, outputSchema, body, options.retryKey);
+  const body = { ...request(inputSchema, text), from: options.from };
+  const result = await send(deps, command, port, outputSchema, body, options.retryKey);
   deps.out(JSON.stringify(result));
 }
 
