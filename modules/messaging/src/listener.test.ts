@@ -4,7 +4,7 @@ import { type AddressInfo, connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { json, text } from "node:stream/consumers";
-import { createAgentsModule } from "@pi-spore/mod-agents/server";
+import { AgentsKey, createAgentsModule } from "@pi-spore/mod-agents/server";
 import { attentionModule } from "@pi-spore/mod-attention/server";
 import { memoryModule } from "@pi-spore/mod-memory/server";
 import { projectsModule } from "@pi-spore/mod-projects/server";
@@ -33,6 +33,12 @@ async function start(settings: object, lookup: () => "127.0.0.1" | undefined = (
       ports[name] = (listener.address() as AddressInfo).port;
     },
   });
+  const evidence: string[] = [];
+  let sent = Promise.withResolvers<void>();
+  const nextTurn = async () => {
+    await sent.promise;
+    sent = Promise.withResolvers<void>();
+  };
   const server = await createTestServer(
     [
       projectsModule,
@@ -42,6 +48,19 @@ async function start(settings: object, lookup: () => "127.0.0.1" | undefined = (
       createAgentsModule({ maxLive: 0 }),
       attentionModule,
       messaging,
+      {
+        id: "answer-probe",
+        core: false,
+        requires: ["agents"],
+        setup(host) {
+          host.use(AgentsKey).answerProjectQuestion = (_, dispatch) =>
+            dispatch(async (input) => {
+              evidence.push(input);
+              sent.resolve();
+              return JSON.stringify({ status: "needs_user" });
+            });
+        },
+      },
     ],
     { home },
   );
@@ -54,7 +73,13 @@ async function start(settings: object, lookup: () => "127.0.0.1" | undefined = (
     server.close();
     rmSync(home, { recursive: true, force: true });
   });
-  return { server, ports, configure };
+  const register = async (name: string) => {
+    const path = join(home, name);
+    mkdirSync(path);
+    const response = await server.request("POST", "/api/projects", { path });
+    return ((await response.json()) as { project: Project }).project.id;
+  };
+  return { server, ports, configure, register, evidence, nextTurn };
 }
 
 function post(
@@ -92,21 +117,49 @@ it("binds nothing by default and keeps loopback independent of a missing Tailsca
   expect(lookup).toHaveBeenCalledOnce();
   expect(Object.keys(ports)).toEqual(["loopback"]);
   configure({});
-  const disabled = await post(
-    Number(ports.loopback),
-    "/status",
-    {},
-    { authorization: "Bearer fake" },
-  );
+  const disabled = await post(Number(ports.loopback), "/status", {});
   expect(disabled.status).toBe(503);
 });
 
-it("shares one question, follow-ups and immediate revocation across both listeners", async () => {
-  const { server, ports } = await start(both);
-  const path = join(server.paths.root, "app");
-  mkdirSync(path);
-  const project = await server.request("POST", "/api/projects", { path });
-  const projectId = ((await project.json()) as { project: Project }).project.id;
+it("shares local threads only within a registered project and keeps them out of setup", async () => {
+  const { server, ports, register, configure } = await start(both);
+  const port = Number(ports.loopback);
+  const notice = { kind: "notice", text: "Ready" };
+  const submit = (projectId: string, extra = {}) =>
+    post(port, "/submit", { projectId, ...notice, ...extra }, key("send"));
+  const threads = async () => (await server.request("GET", "/api/messaging/local-threads")).json();
+  expect((await submit("missing")).status).toBe(404);
+  const projectId = await register("first");
+  for (const from of ["   ", "x".repeat(101), null])
+    expect((await submit(projectId, { from })).status).toBe(400);
+  expect((await submit(projectId, { assistantId: "local" })).status).toBe(400);
+  expect(await threads()).toEqual([]);
+  const first = await submit(projectId, { from: "Beacon" });
+  const { requestId } = parse(MessagingReceipt, first.data, "notice");
+  expect(await submit(projectId, { from: "Kite" })).toEqual(first);
+  expect((await submit(projectId, { text: "Changed" })).status).toBe(422);
+  const other = await register("second");
+  const second = await submit(other);
+  expect(parse(MessagingReceipt, second.data, "second notice").requestId).not.toBe(requestId);
+  for (const path of ["/status", "/replies"]) {
+    expect((await post(port, path, { projectId: other, requestId })).status).toBe(404);
+    expect((await post(port, path, { projectId, requestId, from: "Beacon" })).status).toBe(400);
+  }
+  expect(await (await server.request("GET", root)).json()).toEqual({ assistants: [] });
+  expect(
+    (await server.request("PUT", `${root}/local/grants`, { projectIds: [] }, key("edit"))).status,
+  ).toBe(404);
+  expect((await server.request("DELETE", `${root}/local`, undefined, key("delete"))).status).toBe(
+    404,
+  );
+  configure({});
+  expect((await submit(projectId)).status).toBe(503);
+  expect(await threads()).toHaveLength(2);
+});
+
+it("isolates local and remote questions, evidence, retries and replies even with known ids", async () => {
+  const { server, ports, register, evidence, nextTurn } = await start(both);
+  const projectId = await register("app");
   const enrolled = await server.request(
     "POST",
     root,
@@ -116,38 +169,69 @@ it("shares one question, follow-ups and immediate revocation across both listene
   const assistant = parse(MessagingAssistant, await enrolled.json(), "assistant");
   const auth = { authorization: `Bearer ${readFileSync(assistant.credentialFile, "utf8")}` };
   const question = { projectId, kind: "question", text: "When?" };
-  const submit = (port: number) => post(port, "/submit", question, { ...auth, ...key("ask") });
-  expect(Object.keys(ports)).toEqual(["loopback", "tailscale"]);
-  const first = await submit(Number(ports.loopback));
-  const receipt = parse(MessagingReceipt, first.data, "receipt");
-  expect(receipt.status).toBe("accepted");
-  const { requestId } = receipt;
+  const local = Number(ports.loopback);
+  const remote = Number(ports.tailscale);
+  const submit = (port: number, headers = {}, extra = {}) =>
+    post(port, "/submit", { ...question, ...extra }, { ...headers, ...key("ask") });
+  expect((await submit(local, auth)).status).toBe(400);
+  expect((await submit(remote)).status).toBe(401);
+  expect((await submit(remote, { authorization: "Bearer invalid" })).status).toBe(404);
+  for (const extra of [{ from: "Local" }, { assistantId: "local" }, { transport: "loopback" }])
+    expect((await submit(remote, auth, extra)).status).toBe(400);
+  for (const [port, headers, text] of [
+    [remote, auth, "Remote only"],
+    [local, {}, "Local only"],
+  ] as const) {
+    const body = { projectId, kind: "notice", text };
+    expect((await post(port, "/submit", body, { ...headers, ...key("notice") })).status).toBe(200);
+  }
+  const first = await submit(local, {}, { from: "Unverified" });
+  const localId = parse(MessagingReceipt, first.data, "local").requestId;
+  await nextTurn();
+  const second = await submit(remote, auth);
+  const requestId = parse(MessagingReceipt, second.data, "remote").requestId;
+  expect(requestId).not.toBe(localId);
+  await nextTurn();
   const target = { projectId, requestId };
+  const localTarget = { projectId, requestId: localId };
   const thread = `${root}/${assistant.id}/projects/${projectId}`;
-  for (const [i, text] of ["Today", "At noon"].entries()) {
-    const body = { grantId: assistant.grants[0]?.id, requestId, text };
-    const reply = await server.request("POST", `${thread}/replies`, body, key(`reply-${i}`));
-    expect(reply.status).toBe(201);
+  const reply = (id: string, text: string) =>
+    server.request(
+      "POST",
+      `${thread}/replies`,
+      { grantId: assistant.grants[0]?.id, requestId: id, text },
+      key(text.replaceAll(" ", "-")),
+    );
+  expect((await reply(localId, "Wrong thread")).status).toBe(404);
+  for (const text of ["Today", "At noon"]) expect((await reply(requestId, text)).status).toBe(201);
+  for (const path of ["/status", "/replies"]) {
+    expect((await post(remote, path, localTarget, auth)).status).toBe(404);
+    expect((await post(local, path, target)).status).toBe(404);
   }
-  for (const port of Object.values(ports)) {
-    const answered = { status: 200, data: { requestId, status: "answered", reason: null } };
-    expect(await submit(port)).toEqual(answered);
-    expect(await post(port, "/status", target, auth)).toEqual(answered);
-    expect(await post(port, "/replies", target, auth)).toMatchObject({
-      status: 200,
-      data: { replies: [{ text: "Today" }, { text: "At noon" }] },
-    });
-  }
+  const answered = { status: 200, data: { requestId, status: "answered", reason: null } };
+  expect(await submit(remote, auth)).toEqual(answered);
+  expect(await post(remote, "/status", target, auth)).toEqual(answered);
+  expect(await post(remote, "/replies", target, auth)).toMatchObject({
+    status: 200,
+    data: { replies: [{ text: "Today" }, { text: "At noon" }] },
+  });
   await server.request("DELETE", `${root}/${assistant.id}`, undefined, key("revoke"));
-  for (const port of Object.values(ports)) {
-    expect((await submit(port)).status).toBe(404);
-    expect((await post(port, "/replies", target, auth)).status).toBe(404);
-  }
+  expect((await submit(remote, auth)).status).toBe(404);
+  expect((await post(remote, "/replies", target, auth)).status).toBe(404);
+  expect(await submit(local, {}, { from: "Changed" })).toMatchObject({
+    status: 200,
+    data: { requestId: localId, status: "delivered" },
+  });
+  expect(evidence.map((input) => JSON.parse(input).previous)).toEqual([
+    [{ message: "Local only", reply: null }],
+    [{ message: "Remote only", reply: null }],
+  ]);
+  expect(evidence.join("")).not.toContain("Unverified");
 });
 
 it("rejects desktop access, ambiguous headers, wrong peers and unsafe bodies without reflecting input", async () => {
-  const { server, ports } = await start({ loopback: both.loopback });
-  const port = Number(ports.loopback);
+  const { server, ports } = await start(both);
+  const port = Number(ports.tailscale);
   const authorization = `Bearer ${TEST_TOKEN}`;
   const input = { projectId: "project", requestId: "private" };
   const call = (headers = {}, body: unknown = input, options?: RequestOptions) =>
@@ -191,7 +275,6 @@ it("closes an oversized chunked upload after sending 413 without waiting for the
     [
       "POST /status HTTP/1.1",
       `Host: 127.0.0.1:${ports.loopback}`,
-      "Authorization: Bearer fake",
       "Content-Type: application/json",
       "Transfer-Encoding: chunked",
       "",
@@ -207,11 +290,11 @@ it("closes an oversized chunked upload after sending 413 without waiting for the
 
 it("limits unauthenticated traffic independently on each port", async () => {
   const { ports, server } = await start(both);
-  const attempt = (port: number) => post(port, "/status", {});
+  const attempt = (port: number) => post(port, "/status", {}, { authorization: "" });
   const loopback = Number(ports.loopback);
-  for (let i = 0; i < 120; i++) expect((await attempt(loopback)).status).toBe(401);
+  for (let i = 0; i < 120; i++) expect((await attempt(loopback)).status).toBe(400);
   expect((await attempt(loopback)).status).toBe(429);
   expect((await attempt(Number(ports.tailscale))).status).toBe(401);
   server.advance(60_000);
-  expect((await attempt(loopback)).status).toBe(401);
+  expect((await attempt(loopback)).status).toBe(400);
 });

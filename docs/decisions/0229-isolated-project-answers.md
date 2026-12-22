@@ -1,6 +1,6 @@
 # 0229. Answer new assistant questions outside human chats
 
-- Status: Accepted
+- Status: Accepted; [0236](0236-shared-local-messaging.md) clarifies answers for shared local threads.
 - Date: 2026-12-21
 - Requirements: R2.8, R3.10, R14.5–7, R19.9–13
 - Amends [0226](0226-scoped-assistant-messaging.md) (grant scope) and

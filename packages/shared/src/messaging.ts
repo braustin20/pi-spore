@@ -44,14 +44,27 @@ const status = Type.Union([
 ]);
 
 export const MessagingRetryKey = Type.String({ pattern: "^[!-~]+$", maxLength: 128 });
+const message = { projectId: id, kind, text };
+const signal = { projectId: id, kind: modelChange, server: TrustedModelServer.properties.name };
 export const MessagingSubmit = Type.Union([
-  Type.Object({ projectId: id, kind, text }, strict),
-  Type.Object(
-    { projectId: id, kind: modelChange, server: TrustedModelServer.properties.name },
-    strict,
-  ),
+  Type.Object(message, strict),
+  Type.Object(signal, strict),
 ]);
 export type MessagingSubmit = Static<typeof MessagingSubmit>;
+export const LOCAL_ASSISTANT_ID = "local";
+export const LocalMessagingThreads = Type.Array(
+  Type.Object({ projectId: id, grantId: id }, strict),
+);
+export const MessagingSender = Type.String({
+  pattern: "^(?=\\s*\\S)[^\\x00-\\x1f\\x7f\\uD800-\\uDFFF]+$",
+  maxLength: 100,
+});
+const from = Type.Optional(MessagingSender);
+export const LocalMessagingSubmit = Type.Union([
+  Type.Object({ ...message, from }, strict),
+  Type.Object({ ...signal, from }, strict),
+]);
+export type LocalMessagingSubmit = Static<typeof LocalMessagingSubmit>;
 export const MessagingStatus = Type.Object(target, strict);
 export type MessagingStatus = Static<typeof MessagingStatus>;
 export const MessagingReplies = Type.Object(
@@ -126,6 +139,7 @@ export const MessagingThread = Type.Object(
             ...entry,
             grantId: id,
             author: Type.Literal("assistant"),
+            from,
             kind: Type.Union([kind, modelChange]),
             ...outcome,
           },

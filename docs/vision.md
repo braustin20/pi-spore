@@ -321,28 +321,30 @@ not built in v1.
   config.
 - R19.8 Retirement leaves stored data, old settings, credentials, remote profiles and network rules alone.
   Old settings are inactive. Never expose credentials in logs, prompts, the browser or a repo.
-- R19.9 The user enrolls an assistant and grants access once per project
+- R19.9 For Tailscale the user enrolls an assistant and grants access once per project
   in Settings → External agents (ADR 0226). Explain possible charges, project disclosure and global refresh access
   before granting. Setup issues a private credential per identity, not per display name. Show the file location,
   never its contents. Access edits replace the full project selection. Confirm permanent revocation by name.
   Removing and restoring access starts a new grant that cannot resume earlier work or read earlier replies.
 - R19.10 The messaging service records notices, questions and replies without per-message acceptance.
-  Agents shows only the current grant's entries. Reading does not wake a model, open a chat or create a
-  Home item. The user can reply directly to a notice or question on that grant. Assistants can poll only
-  their own requests and addressed replies through the service or scoped CLI. No tasks, approvals, model
-  configuration, raw memory, Hermes sessions or terminal.
-- R19.11 Separate opt-in loopback and Tailscale listeners offer the same messaging API. The operator limits
-  the Tailscale port by source in the desktop firewall. No Serve or Funnel for messaging. The scope applies
-  to the API and CLI, not to the assistant process.
-- R19.12 Any current assistant project grant can signal a model change by global trusted server alias
+  Agents shows a thread per current remote grant and one Local thread per project after first use. Reading
+  does not wake a model, open a chat or create a Home item. The user can reply to a notice or question.
+  Remote peers can poll only their own requests and replies. Local clients share requests and replies per
+  project. No tasks, approvals, model configuration, raw memory, Hermes sessions or terminal.
+- R19.11 Separate opt-in listeners set the scope (ADR 0236). Loopback and its CLI require no enrollment or
+  credential for any registered project, current or future. Reject Authorization on loopback. An optional
+  local sender is unverified display text only. Tailscale requires a bearer and current project grant. The
+  operator limits the Tailscale port by source in the desktop firewall. No Serve or Funnel for messaging.
+  The scope applies to the API and CLI, not to the assistant process.
+- R19.12 Any local client or current remote project grant can signal a model change by global trusted server alias
   (ADR 0228). Only the desktop discovers models. Unknown aliases trigger no fetch. The thread and scoped
   receipt record a coarse result, never model ids or settings. No inference or automatic repeat of an
   uncertain attempt.
 - R19.13 New assistant questions can wake a tool-free Project Agent, never a human chat. Answer quietly
-  in grant order with relevant project notes, docs, local work and recent conversation on that grant only.
+  in thread order with relevant project notes, docs, local work and recent conversation on that thread only.
   No global memory, user approvals or private source references. Keep missing user decisions open and
-  uncertain attempts unrepeated unless the user retries. Recheck the original grant before dispatch and
-  publication (ADR 0229).
+  uncertain attempts unrepeated unless the user retries. Recheck project registration and the original
+  thread's access before dispatch and publication (ADR 0229).
 - R19.14 Home shows one item per current assistant decision or processing failure. The user can reply
   directly or decline, or retry or dismiss a failed answer or discovery. Only new actionable items notify,
   with generic text and the usual desktop and phone preferences. Routine messaging stays quiet.

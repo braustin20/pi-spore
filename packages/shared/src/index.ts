@@ -197,6 +197,9 @@ export {
 } from "./memory.js";
 export {
   CreateMessagingAssistantRequest,
+  LOCAL_ASSISTANT_ID,
+  LocalMessagingSubmit,
+  LocalMessagingThreads,
   MessagingAction,
   MessagingAssistant,
   MessagingAssistantList,
@@ -206,6 +209,7 @@ export {
   MessagingReply,
   MessagingReplyPage,
   MessagingRetryKey,
+  MessagingSender,
   MessagingStatus,
   MessagingSubmit,
   MessagingThread,

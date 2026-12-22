@@ -3,7 +3,7 @@ import { AttentionWebKey } from "@pi-spore/mod-attention/web";
 import { SettingsPageKey } from "@pi-spore/mod-projects/web";
 import { WorkspaceViewKey } from "@pi-spore/mod-workspaces/web";
 import { useApi, type WebModule } from "@pi-spore/module-api";
-import type { HomeNotice, MessagingAction } from "@pi-spore/shared";
+import { type HomeNotice, LOCAL_ASSISTANT_ID, type MessagingAction } from "@pi-spore/shared";
 import { Button, Textarea } from "@pi-spore/ui";
 import { useState } from "react";
 import { externalAgents } from "./agent-thread.js";
@@ -17,6 +17,14 @@ function MessageActions({ item }: { item: HomeNotice }) {
   if (!item.messaging) return null;
   const { assistantId, projectId, grantId, requestId, assistant, project, state, kind } =
     item.messaging;
+  const destination =
+    assistantId === LOCAL_ASSISTANT_ID ? (
+      "Local (shared with all local clients)"
+    ) : (
+      <>
+        remote assistant <bdi>{assistant}</bdi>
+      </>
+    );
   const waiting = state === "waiting";
   const send = (action: MessagingAction["action"]) => {
     setBusy(true);
@@ -34,7 +42,7 @@ function MessageActions({ item }: { item: HomeNotice }) {
   return (
     <div className="flex flex-col gap-2.5 text-sm [overflow-wrap:anywhere]">
       <div>
-        <strong>{project}</strong> · From <bdi>{assistant}</bdi>
+        <strong>{project}</strong> · From {destination}
       </div>
       <p
         className="m-0 max-h-48 overflow-auto rounded-lg bg-raised p-2 whitespace-pre-wrap"
@@ -45,9 +53,7 @@ function MessageActions({ item }: { item: HomeNotice }) {
       </p>
       {waiting ? (
         <label htmlFor={`reply-${item.id}`} className="flex flex-col gap-1">
-          <span>
-            Reply directly to <bdi>{assistant}</bdi>
-          </span>
+          <span>Reply to {destination}</span>
           <Textarea
             id={`reply-${item.id}`}
             rows={2}

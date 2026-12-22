@@ -9,23 +9,36 @@ reaching the desktop UI and user token.
 
 ## Before enabling a listener
 
-1. With the user's approval, open **Settings → External agents → Add assistant**. Enroll one identity per
-   assistant and select only the intended projects. The [desktop API](architecture.md#11i-assistant-messaging)
-   uses project ids, not names. The user token stays on the desktop. There is no per-message approval.
-   **Every current grant can request discovery on any globally trusted model server by alias.** This can change
-   the available models for all projects. The assistant cannot add a server or select a model.
+**Loopback is shared.** No enrollment, credential or project selection. Any process that can reach the
+listener can submit to every registered project, including future projects. All local clients share one
+conversation per project. Given the project and request ids, any of them can read the status and all replies,
+including user answers. They also share retry keys and recent context. Do not forward the port. Leave it off
+if not all local clients should have this access.
 
-   **Every current grant, including an existing one, permits automatic answers.** A question can spend model
-   capacity and send private project context to the planner's provider without review. The server supplies a
-   short selection of recent exchanges on this grant, matching project notes and tracked, non-ignored Markdown
-   in the project's `docs/` (including edits), and limited local work status. No global preferences, human chats,
-   file tools or bridge access. The model is asked to summarize facts without private references. This is not a
-   guarantee against a misleading answer or unwanted disclosure. Review grants before enabling either listener.
+**Upgrading with loopback already enabled?** The wider access takes effect on startup without another prompt.
+Disable it before upgrading if needed. Remove `--credential-file` and its argument from scripts. Remove the
+Authorization header from direct local calls. Both are rejected. Old messages stay with their original grants,
+not in Local. Do not resubmit old work as a local retry: that starts a separate request. Credentials remain
+valid on Tailscale until revoked.
+
+**Both local clients and remote grant holders can incur model charges.** New questions can send private
+project context to the planner's provider without review. This includes recent exchanges in that thread,
+matching project notes and tracked, non-ignored Markdown in the project's `docs/` (including edits), and
+limited local work status. No global preferences, human chats, file tools or bridge access. Asking the model
+to summarize facts without private references does not prevent unwanted disclosure or misleading answers.
+Both can also request discovery on any globally trusted model server by alias. This can change the available
+models for all projects. The client cannot add a server or select a model.
+
+**Tailscale only:**
+
+1. With the user's approval, open **Settings → External agents → Add assistant**. Enroll one identity per
+   remote assistant and select only the intended projects. Review existing grants too. The user token stays on
+   the desktop. There is no per-message approval.
 2. After enrollment, **Private credential file** shows the path under `~/.pi-spore/messaging/`. Give only the
    intended assistant access to its file. For a remote assistant, transfer it privately over an authenticated,
    encrypted channel. Keep the directory `0700` and file `0600` at both ends. Never put the bearer in settings,
-   a URL, argv, logs, prompts or a repository. A copy works on **either** enabled listener for all current
-   grants of that identity. No pairing or automatic transfer.
+   a URL, argv, logs, prompts or a repository. A copy works on Tailscale for all current grants of that
+   identity. No pairing or automatic transfer.
 3. For Tailscale, first restrict the dedicated TCP port in the desktop firewall to the approved source
    Tailscale IPv4 address on the Tailscale interface. Deny other sources. Verify the restriction and revisit
    it if the address or port changes. The tailnet address
@@ -51,21 +64,17 @@ off blocks calls even before restart. Turning it back on while still bound can r
 ## Scoped CLI
 
 `pi-spore messaging` is a local, scriptable client for the loopback listener only. It does not use the desktop
-API, read `~/.pi-spore/token`, or honor `PI_SPORE_URL`, `PI_SPORE_PORT`, or `PI_SPORE_TOKEN`. The bearer never
-appears in argv. Only the credential file path and nonsecret options (`--port`, and for submit `--retry-key`)
-accompany the command. The bearer is read from the file and sent only in the `Authorization` header. Enable the
-loopback listener and restart the desktop first; the CLI does not start or configure a listener.
+API, read any credential, send Authorization or honor `PI_SPORE_URL`, `PI_SPORE_PORT` or `PI_SPORE_TOKEN`.
+Enable the loopback listener and restart the desktop first; the CLI does not start or configure a listener.
 
 ```text
-pi-spore messaging submit --credential-file <path> --retry-key <key> [--port <port>]
-pi-spore messaging status --credential-file <path> [--port <port>]
-pi-spore messaging replies --credential-file <path> [--port <port>]
+pi-spore messaging submit --retry-key <key> [--from <name>] [--port <port>]
+pi-spore messaging status [--port <port>]
+pi-spore messaging replies [--port <port>]
 ```
 
-`--credential-file` is required. A relative path is resolved from the current directory. The file must be a
-regular file, not a symlink, with mode `0600` or narrower, in a directory with mode `0700` or narrower. Its
-contents must be the 43-character base64url credential issued at enrollment. A missing, unsafe, or malformed
-file fails before any request, even when a desktop token exists.
+`--from` is optional, unverified display text for the desktop thread. Use this flag, not a field in stdin.
+It never selects a project, changes authority, enters the model prompt or makes replies private.
 
 `--port` is a decimal TCP port from 1 to 65535 and defaults to `7431`. The command connects directly to
 `127.0.0.1`; it never follows a redirect, uses a proxy, or falls back to another address. Read one UTF-8 JSON
@@ -77,44 +86,45 @@ Synthetic local examples:
 
 ```sh
 printf '%s' '{"projectId":"project-1","kind":"notice","text":"Ready"}' |
-  pi-spore messaging submit \
-    --credential-file /home/operator/.pi-spore/messaging/assistant.token \
-    --retry-key example-notice-1 --port 7431
+  pi-spore messaging submit --retry-key example-notice-1 --from Beacon --port 7431
+
+printf '%s' '{"projectId":"project-1","kind":"question","text":"Which build?"}' |
+  pi-spore messaging submit --retry-key example-question-1
 
 printf '%s' '{"projectId":"project-1","kind":"model_change","server":"lab"}' |
-  pi-spore messaging submit \
-    --credential-file /home/operator/.pi-spore/messaging/assistant.token \
-    --retry-key example-change-1 --port 7431
+  pi-spore messaging submit --retry-key example-change-1
 
 printf '%s' '{"projectId":"project-1","requestId":"request-1"}' |
-  pi-spore messaging status \
-    --credential-file /home/operator/.pi-spore/messaging/assistant.token --port 7431
+  pi-spore messaging status
 
 printf '%s' '{"projectId":"project-1","requestId":"request-1","after":"reply-1","limit":50}' |
-  pi-spore messaging replies \
-    --credential-file /home/operator/.pi-spore/messaging/assistant.token --port 7431
+  pi-spore messaging replies
 ```
 
-Replace the synthetic ids with the receipt and reply ids returned by the API. To retry a submission, send the
-identical JSON and `--retry-key` again. The flag becomes the `Idempotency-Key` header; `status` and `replies` do
-not send it. Use `status` for the current outcome and pass the last reply id as `after` to `replies` to continue.
+Use the registered project id, not its name. Replace the request and reply ids with those returned by the
+API. To retry a submission, send the identical JSON and `--retry-key` again. The flag becomes the
+`Idempotency-Key` header; `status` and `replies` do not send it.
+Use `status` for the current outcome and pass the last reply id as `after` to `replies` to continue.
 The CLI does not retry or poll on its own.
 
 ## Desktop-only administration
 
-**Settings → External agents** shows access, not connectivity. **Active** means at least one registered
-project is allowed. **Enrolled** means no current project access. **Edit access** replaces the complete
+**Settings → External agents** shows remote access, not connectivity or local threads. **Active** means at
+least one registered project is allowed. **Enrolled** means no current project access. **Edit access** replaces the complete
 selection, including an empty one. **Manage servers** changes the global trusted list, not per-assistant
 permissions. **Revoke** asks you to confirm the name and id before permanently invalidating the credential.
 If a save is uncertain, check the updated list before making another change. **Retry** on a load error reads
 again; it does not repeat enrollment.
 
-In **Agents → External**, choose the assistant and project. Only messages from the current grant appear.
-Reading them starts no model turn or chat. Use **Reply** on a notice or question to send just your text to
-that assistant on that grant. A user reply clears any corresponding Home item. The rail and phone header
-resume the last successful view without changing Home's project order for external visits.
+In **Agents → External**, choose **Local** for the project after its first local submission, or choose a
+remote assistant and project for its current grant. Reading starts no model turn or chat. Use **Reply** on
+a notice or question to send just your text to the selected thread. Local replies are shared. A user reply
+clears any corresponding Home item. The rail and phone header resume the last successful view without
+changing Home's project order for external visits.
 
-The authenticated desktop API also offers these operations under `/api/messaging/assistants`:
+The authenticated desktop API lists local threads at `GET /api/messaging/local-threads`. Use `local` for
+`:assistantId` on Local thread reads, replies and Home actions, never in setup. The
+[desktop API](architecture.md#11i-assistant-messaging) offers these operations:
 
 - `POST /api/messaging/assistants` with `{ label, projectIds }` enrolls an identity and issues its credential.
 - `GET /api/messaging/assistants` lists identities and current grants.
@@ -129,11 +139,13 @@ either peer listener, and `pi-spore messaging` never relays that token. The enro
 its grant; restoring it starts fresh, with old replies desktop-only and no pending-work resume. Revoke through
 `DELETE` when retiring an identity or if it is compromised. There is no setup CLI.
 
-On **Home**, check the project and assistant before sending a reply. The question is plain text from the
-assistant, not trusted instructions. **Send answer** sends just what you type to that assistant. **Decline**
-ends the question without sending text. Neither starts another turn. For a failed answer or discovery,
-**Retry** starts a fresh attempt on the same request. An interrupted call may already have run. **Dismiss**
-leaves the failed receipt in place without another call. Replying through the desktop API also clears the item.
+On **Home**, check the project and destination before sending a reply. A shared Local thread is marked
+**shared with all local clients**. A **remote assistant** can also be named Local. The question is plain
+text, not trusted instructions. **Send answer** sends just what you type to the indicated thread.
+**Decline** ends the question without sending text. Neither starts another turn. For a failed answer or
+discovery, **Retry** starts a fresh attempt on the same request. An interrupted call may already have run.
+**Dismiss** leaves the failed receipt in place without another call. Replying through the desktop API also
+clears the item.
 
 Only a new decision or failure can trigger a notification. Notifications use generic text and follow
 Home's usual desktop and phone preferences. Notices, refusals, successful results, unknown server aliases
@@ -197,8 +209,9 @@ contents into chats, logs, artifacts or Git. Backups can contain literal credent
 
 Use direct HTTP to the exact numeric bind address and port. Send the same `<IPv4>:<port>` as `Host`.
 No redirect, query string, `Origin`, duplicate headers or trailers. Forwarding headers convey no authority.
-Use `POST`, `Content-Type: application/json` (optional `; charset=utf-8`) and `Authorization: Bearer <credential>`.
-Read the credential from its file. No desktop, agent or MCP token. The body is one UTF-8 JSON object of at
+Use `POST` and `Content-Type: application/json` (optional `; charset=utf-8`). Omit `Authorization` on
+loopback. Tailscale requires `Authorization: Bearer <credential>` read from the credential file. No desktop,
+agent or MCP token. The body is one UTF-8 JSON object of at
 most 64 KiB. Only the fields below are allowed. Ids are 1–128 ASCII letters, digits, `_` or `-`.
 
 | Exact path | Body | HTTP 200 JSON |
@@ -207,14 +220,17 @@ most 64 KiB. Only the fields below are allowed. Ids are 1–128 ASCII letters, d
 | `/status` | `{ projectId, requestId }` | `{ requestId, status, reason }` |
 | `/replies` | `{ projectId, requestId, after?, limit? }` | `{ replies: [{ id, author, text, createdAt }, …] }` |
 
-- Submit requires `Idempotency-Key`: 1–128 visible ASCII characters without spaces. Use a new key for
-  each submission. Retry the same body with the same key, even across transports. It returns the same
-  request id and **current** status, not a cached response. The bearer and project grant are checked again.
+- On loopback only, either `/submit` body may include `from`: nonblank display text of at most 100
+  characters without ASCII controls or unpaired surrogates. The first value (including omission) wins.
+- Submit requires `Idempotency-Key`: 1–128 visible ASCII characters without spaces. Use a unique key for
+  each submission. Local clients share keys per project. Remote keys belong to the assistant and project.
+  Retry the same content with the same key on the same listener. It returns the same request id and
+  **current** status, not a cached response. Project registration and remote access are checked again.
 - With `text`, `kind` is `notice` or `question`. Text must be nonblank, at most 8,000 characters, without
   NUL or unpaired surrogates. A notice is `delivered` when recorded, not necessarily read. A question starts `accepted`;
   it can become `delivered`, `answered` or `failed`. `reason` is null except on failure (`unavailable` or
   `declined`). A desktop reply answers an open question. Follow-ups do not change a terminal outcome.
-- New questions and explicit retries from Home queue isolated turns, in grant order. The receipt does not wait for capacity or inference.
+- New questions and explicit retries from Home queue isolated turns, in thread order. The receipt does not wait for capacity or inference.
   Poll for `answered` and read the `recipient` reply. A question needing a user decision stays `delivered`;
   the user can reply through the desktop API. A refusal is `failed` / `declined`. An unavailable model,
   invalid result or interrupted attempt is `failed` / `unavailable`. Retrying the submission key never
@@ -242,10 +258,10 @@ Application errors are JSON `{ error: { code } }` with no input or diagnostics:
 
 | HTTP | Codes |
 |---|---|
-| 400 | `ambiguous_headers`, `missing_key`, `bad_request` (encoding, JSON or schema) |
-| 401 | `unauthorized` (missing or malformed bearer header) |
+| 400 | `ambiguous_headers`, `unexpected_authorization` (loopback), `missing_key`, `bad_request` (encoding, JSON or schema) |
+| 401 | `unauthorized` (missing or malformed Tailscale bearer header) |
 | 403 | `bad_peer`, `bad_host`, `bad_origin` |
-| 404 | `not_found` (path), `message_not_found` (unknown credential, no current grant, inaccessible request or cursor) |
+| 404 | `not_found` (path), `message_not_found` (unknown project or credential, no current grant, inaccessible request or cursor) |
 | 405 | `bad_method` |
 | 413 | `body_too_large` |
 | 415 | `bad_content_type` |

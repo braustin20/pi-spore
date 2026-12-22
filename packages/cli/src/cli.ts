@@ -115,9 +115,9 @@ Server:
 Commands:
   health                                   Show whether the pi-spore server is running
   remote                                   Tell how to reach pi-spore from a phone through tailscale serve
-  messaging submit --credential-file <path> --retry-key <key> [--port <port>]
-  messaging status --credential-file <path> [--port <port>]
-  messaging replies --credential-file <path> [--port <port>]
+  messaging submit --retry-key <key> [--from <name>] [--port <port>]
+  messaging status [--port <port>]
+  messaging replies [--port <port>]
                                            Read one JSON object from stdin; print one JSON response
   project list                             List registered projects
   project add <path> [--name <name>]       Register a Git checkout or a folder

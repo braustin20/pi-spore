@@ -2315,7 +2315,8 @@ Existing Pi registrations and key paths, local targets and tiers remain in use. 
 
 ## 11i. Assistant messaging
 
-`modules/messaging` owns setup and conversations ([ADR 0226](decisions/0226-scoped-assistant-messaging.md)).
+`modules/messaging` owns remote setup ([ADR 0226](decisions/0226-scoped-assistant-messaging.md)) and
+separate local and remote conversations ([ADR 0236](decisions/0236-shared-local-messaging.md)).
 Under `/api/messaging/assistants`, the main server requires the user token. Mutations require a fresh
 `Idempotency-Key` per operation. Retry the same request with the same key.
 
@@ -2350,22 +2351,32 @@ Under `/:assistantId/projects/:projectId` on the same desktop routes:
 - `POST /replies` `{ grantId, requestId, text }` addresses the assistant on that grant. It returns the user
   reply (201). The first reply answers an open question. Follow-ups do not change terminal outcomes.
 
+The desktop user also reads `GET /api/messaging/local-threads`, an array of `{ projectId, grantId }`.
+The first local submission on a registered project creates its internal grant and request in one transaction.
+The reserved `local` owner has an empty verifier, no credential and no entry in setup or bearer lookup.
+Its grant is a thread key, not permission. No existing grants or history move. Local desktop requests use
+`local` as `assistantId` on the same thread, reply and Home routes. `sender` appears only as optional
+`from` on desktop thread requests. It is self-reported, never part of access checks or model evidence.
+
 Messaging contributes the external list and thread through `WorkspaceViewKey.setExternalAgents`. Agents
-lists a row per current grant on a registered project. `#/project-agents/external/:assistantId/:projectId/:grantId`
-filters the desktop thread to that grant. The view is keyed by destination. Reply on a notice or question
-names the assistant, project and request and sends only the user's text with the target ids. A new selection
+lists one Local row after first use and a row per current remote grant on each registered project.
+`#/project-agents/external/:assistantId/:projectId/:grantId` filters the desktop thread to that grant.
+The view is keyed by destination. Reply on a notice or question names the assistant, project and request
+and sends only the user's text with the target ids. A new selection
 drops the draft. The page refreshes visible threads every 10 seconds and on return to the tab. Reads create
 no workspace, chat, model turn or attention item. Missing or ended access returns to the directory.
 
-`MessagingLookupKey` resolves a bearer and project id to assistant, project and grant ids or no access.
+For remote peers `MessagingLookupKey` resolves a bearer and project id to assistant, project and grant ids or no access.
 The service checks project registration through `ProjectsKey` and verifies the exact live grant after the
 project read, in the same transaction as each operation. `messaging_entries` stores requests and replies
 in one sequence. Peer submissions and user replies store their retry keys with the entries.
-A peer retry for the same assistant and project returns the same request id and current status.
-Changed input or a key from an ended grant gets 422, never a new request. Peer calls bypass the desktop
+A peer retry for the same assistant and project returns the same request id and current status. Local
+clients share retry keys within a project. The original sender label wins even if changed or omitted.
+Changed content or a key from an ended grant gets 422, never a new request. Peer calls bypass the desktop
 response cache.
 
-`MessagingPeerKey` exposes three calls, not routes on the main server. All take a bearer first:
+`MessagingPeerKey` exposes three bearer-first calls, not routes on the main server. The loopback listener
+passes a server-only symbol instead of a bearer to the same implementation:
 
 - `submit` takes an `Idempotency-Key` and `{ projectId, kind, text }`. A `notice` is `delivered` when recorded,
   not necessarily read. A `question` starts `accepted`. A `model_change` takes `server` instead of `text`.
@@ -2375,7 +2386,7 @@ response cache.
   `author` (`user` or `recipient`), `text` and `createdAt`. Pass the last reply id as `after` to poll for
   more. The default limit is 50, maximum 100. No push.
 
-Any current grant can signal a global trusted server alias ([ADR 0228](decisions/0228-model-change-receipts.md)).
+Local and current remote threads can signal a global trusted server alias ([ADR 0228](decisions/0228-model-change-receipts.md)).
 The `model_change` entry stores the alias as its text, so the retry comparison includes it. The same row
 is the durable operation: `refresh_state` starts `queued` with status `accepted`. The first submission waits
 for discovery. After checking the project and original grant again, messaging commits `running` and calls
@@ -2439,15 +2450,18 @@ replies and loss of access also remove the card. No action delivers to a chat.
 local Tailscale IPv4 address. No fallback or polling. Each rechecks its switch before calling the peer
 service. Restart to bind, move or close a listener. Process exit closes both.
 
-Both take the same messaging bearer and expose only `POST /submit`, `/status` and `/replies`, outside
-the desktop app. See [messaging.md](messaging.md) for guards, wire format, errors and the operator's
-separate source firewall rule. No Serve or Funnel.
+Both expose only `POST /submit`, `/status` and `/replies` outside the desktop app. The bound listener
+selects the policy, not a header, address or body field. Tailscale requires a messaging bearer. Loopback
+rejects Authorization and accepts all registered projects, including future ones. Any local client can read
+shared replies, trigger paid answers with private context and refresh trusted servers. Disabling blocks
+peer calls without cancelling accepted work or hiding history. See [messaging.md](messaging.md) for guards,
+wire format, errors and the operator's separate source firewall rule. No Serve or Funnel.
 
 The scoped CLI in `packages/cli/src/messaging.ts` reads one JSON object from stdin and POSTs directly to
-`http://127.0.0.1:<port>/{submit,status,replies}`. It requires `--credential-file`; submit also requires
-`--retry-key`, and `--port` defaults to 7431. It checks a private regular credential file, its parent
-directory modes, and the issued credential format. It does not read the desktop token or honor desktop
-URL, port, or token overrides. It does not follow redirects, use a proxy, or fall back to another address.
+`http://127.0.0.1:<port>/{submit,status,replies}`. Submit requires `--retry-key` and accepts optional
+`--from` display text. `--port` defaults to 7431. The CLI rejects `--credential-file`, sends no Authorization
+header and reads no credentials. It ignores desktop URL, port and token overrides. It does not follow
+redirects, use a proxy, or fall back to another address.
 Success prints only validated JSON; errors use safe stderr and a nonzero exit.
 The CLI and API do not sandbox a local process or change desktop authentication.
 
@@ -3432,7 +3446,7 @@ row and is tried again on the next sweep. Each kind of data deleted gets one log
 - The desktop CLI (`pi-spore`) reads `~/.pi-spore/token` and calls the API. Agents use spore-bridge instead. Its
   server address is `PI_SPORE_URL`, else `http://127.0.0.1:$PI_SPORE_PORT`, else `http://127.0.0.1:7420`.
   The `messaging submit`, `messaging status`, and `messaging replies` subcommands are independent: they dispatch
-  before that URL or token resolution and use only the scoped peer API and explicit credential file described in
+  before that URL or token resolution and use only the shared loopback API described in
   section 11i. See [messaging.md](messaging.md) for flags, stdin/stdout, retry, polling, and safe remote examples.
 - The CLI also runs the server (ADR 0184). These commands run local programs through `CliDeps.system.run`, with argv
   and no shell; tests fake it. `CliDeps.system.capture` is the same with stdout and stderr captured into one string,
