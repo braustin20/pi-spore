@@ -2299,11 +2299,16 @@ renders plain text. Full chat replies were never stored here; see [recovery](mes
 and its startup check ([ADR 0235](decisions/0235-retire-providers.md)). It has no dependencies on other
 modules, jobs, handlers, tools or web entry. Manifests are ordinary project artifacts, not instructions.
 
-Startup refuses an unfinished apply, an undecided `provider-apply` or `provider-route` approval, or a
-pending delivery of such a decision. Agents supplies pending headers; Attention checks approval ids even
-when a message moved to another chat. A missing approval blocks when the header cannot identify a PR.
-Probes were recorded only after completion. A route kept its approval open until the write finished.
-No startup action decides, retries or restores anything.
+Startup refuses an unfinished apply, a partial rollback, an undecided `provider-apply` or `provider-route`
+approval, or a pending delivery of such a decision. Agents supplies pending headers. Attention checks approval
+ids even when a message moved to another chat. If retention removed the approval, its original request title
+identifies provider decisions. A missing title also blocks startup.
+
+Probes were recorded only after completion. A route kept its approval open through the write. Rollback could
+restore routing and stop before restoring Pi, leaving the row `applied` or `failed`. For such multi-file rows,
+Providers compares the current files with recorded backups in memory. A mix of before and after states blocks
+startup. A missing file counts as before only if it did not originally exist. No file contents are logged.
+Startup does not decide, retry or restore anything.
 
 Existing Pi registrations and key paths, local targets and tiers remain in use. Trusted model servers
 (section 13) use a separate catalog and do not import old data. See [private recovery](messaging.md#provider-recovery).

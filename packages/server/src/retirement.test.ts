@@ -66,8 +66,8 @@ it("allows fresh and settled installs with unrelated Home and PR work", async ()
     INSERT INTO hermes_controls VALUES ('answered'), ('expired');
     INSERT INTO core_jobs(id, kind, subject, state, step, attempts, created_at, updated_at)
       VALUES ('j', 'hermes.ask', '{}', 'done', 'deliver', 0, 1, 1);
-    CREATE TABLE providers_applies(state, routed_at);
-    INSERT INTO providers_applies VALUES ('applied', 1), ('restored', NULL), ('failed', NULL), ('rolled_back', 1);
+    CREATE TABLE providers_applies(state, routed_at, files DEFAULT '[]');
+    INSERT INTO providers_applies(state, routed_at) VALUES ('applied', 1), ('restored', NULL), ('failed', NULL), ('rolled_back', 1);
     CREATE TABLE attention_approvals(id, kind, state);
     INSERT INTO attention_approvals VALUES ('p', 'provider-apply', 'approved'), ('r', 'provider-route', 'declined'),
       ('pr', 'workspace-pr', 'open'), ('done', 'run-pr', 'approved');
@@ -76,6 +76,7 @@ it("allows fresh and settled installs with unrelated Home and PR work", async ()
       ('pending', 'The user answered your question (request_human_input, question q).\n\nAnswer: Hermes answered your ask_hermes', NULL),
       ('pending', 'The user approved your request (approval done).', NULL),
       ('pending', 'The user declined your request (approval gone).\n\nRequest: Open the PR of run "example"', NULL),
+      ('pending', 'The user approved your request (approval moved).\n\nRequest: Start card "Add provider" in a new workspace', NULL),
       ('pending', 'Hermes answered your ask_hermes a', '{}'),
       ('done', 'Hermes answered your ask_hermes b', NULL);
   `,
@@ -219,8 +220,8 @@ it("stops on incomplete provider changes, open approvals and undelivered decisio
   const { store } = server;
   store.migrate("previous", [
     `
-    CREATE TABLE providers_applies(state, routed_at);
-    INSERT INTO providers_applies VALUES ('checking', NULL);
+    CREATE TABLE providers_applies(state, routed_at, files);
+    INSERT INTO providers_applies VALUES ('checking', NULL, '[]');
     CREATE TABLE attention_approvals(id, kind, state);
     CREATE TABLE agents_deliveries(state, message, options);
   `,
@@ -237,6 +238,54 @@ it("stops on incomplete provider changes, open approvals and undelivered decisio
   await blocked(providers, "approval delivery");
   store.run("DELETE FROM attention_approvals");
   await blocked(providers, "unidentified approval delivery");
+  store.run(
+    "UPDATE agents_deliveries SET message = message || ?",
+    "\n\nRequest: Route spore/auto to lab/one as a local target",
+  );
+  await blocked(providers, "approval delivery");
+});
+
+it("stops before recovery when a rollback restored routing but not the Pi registration", async () => {
+  const { store, paths } = server;
+  const backupDir = join(paths.root, "providers/applies/a");
+  mkdirSync(backupDir, { recursive: true });
+  const models = {
+    path: join(paths.root, "models.json"),
+    existed: true,
+    backupDir,
+    beforeName: "before.json",
+    afterName: "after.json",
+  };
+  const settings = {
+    path: join(paths.root, "settings.json"),
+    existed: false,
+    backupDir,
+    beforeName: "settings-before.absent",
+    afterName: "settings-after.json",
+  };
+  writeFileSync(join(backupDir, models.beforeName), "{}");
+  writeFileSync(join(backupDir, models.afterName), "registered");
+  writeFileSync(join(backupDir, settings.beforeName), "");
+  writeFileSync(join(backupDir, settings.afterName), "{}");
+  writeFileSync(models.path, "registered");
+  store.migrate("previous", ["CREATE TABLE providers_applies(state, files)"]);
+  store.run(
+    "INSERT INTO providers_applies VALUES ('applied', ?)",
+    JSON.stringify([models, settings]),
+  );
+  await blocked(providers, "partial rollback");
+  expect(readFileSync(models.path, "utf8")).toBe("registered");
+  settings.existed = true;
+  settings.beforeName = "settings-before.json";
+  writeFileSync(join(backupDir, settings.beforeName), "{}\n");
+  writeFileSync(settings.path, "{}\n");
+  store.run(
+    "UPDATE providers_applies SET state = 'failed', files = ?",
+    JSON.stringify([models, settings]),
+  );
+  await blocked(providers, "partial rollback");
+  writeFileSync(settings.path, "{}");
+  await start(providers);
 });
 
 it("keeps installed providers and private records across restart and refreshes only the trusted server", async () => {

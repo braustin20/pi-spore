@@ -171,8 +171,11 @@ export function providerApprovalBlocker(
         decision[1] as string,
       );
     if (!approval) {
-      if (!header.startsWith("\n\nRequest: Open the PR of ", decision[0].length))
-        return "unidentified approval delivery";
+      // Retention can remove the original approval while a moved delivery still has its title.
+      const title = /^\n\nRequest: (.+)/.exec(header.slice(decision[0].length))?.[1];
+      if (!title) return "unidentified approval delivery";
+      if (/^(Add provider |Add model |Route spore\/auto to )/.test(title))
+        return "approval delivery";
     } else if (approval.kind === "provider-apply" || approval.kind === "provider-route") {
       return "approval delivery";
     }

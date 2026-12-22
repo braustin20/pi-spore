@@ -1,13 +1,48 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { ServerModule, StartupReads } from "@pi-spore/module-api";
 
+interface ApplyFile {
+  path: string;
+  existed: boolean;
+  backupDir: string;
+  beforeName: string;
+  afterName: string;
+}
+
+function bytes(path: string) {
+  try {
+    return readFileSync(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
+}
+
+function fileState(file: ApplyFile) {
+  const current = bytes(file.path);
+  if (!current) return file.existed ? undefined : "before";
+  if (file.existed && bytes(join(file.backupDir, file.beforeName))?.equals(current))
+    return "before";
+  if (bytes(join(file.backupDir, file.afterName))?.equals(current)) return "after";
+  return undefined;
+}
+
 export function providerApplyBlocker({ store, hasTable }: StartupReads): string | undefined {
-  // Probes were stored only after completion. Routes kept their approval open through the file write.
+  if (!hasTable("providers_applies")) return undefined;
   if (
-    hasTable("providers_applies") &&
     store.get(`SELECT 1 FROM providers_applies
       WHERE state NOT IN ('applied', 'restored', 'failed', 'rolled_back')`)
   )
     return "apply";
+
+  // Rollback restored routing before Pi and marked the row only after both writes.
+  for (const row of store.all<{ files: string }>(
+    `SELECT files FROM providers_applies WHERE state IN ('applied', 'failed') AND json_array_length(files) > 1`,
+  )) {
+    const states = (JSON.parse(row.files) as ApplyFile[]).map(fileState);
+    if (states.includes("before") && states.includes("after")) return "partial rollback";
+  }
   return undefined;
 }
 

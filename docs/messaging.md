@@ -167,6 +167,12 @@ finished even if its check did not. Settle outstanding approvals and deliveries 
 Do not replay a proposal, delete rows, disable modules or start two versions against the same home.
 If the outcome is unclear, leave it blocked and seek operator help.
 
+A **partial rollback** warning means one file matches its original state while another still matches the
+apply. Rollback restored routing first and could stop before restoring Pi. A manual edit can look the same.
+Review both files and the recorded backups privately. Only finish an intended rollback with the previous
+version after confirming what remains. Missing backups or later edits can obscure a partial restore;
+successful startup does not verify every historical change.
+
 For a private review, keep the server stopped. Work locally as the owner, read-only. Paths below are
 relative to `PI_SPORE_HOME` (default `~/.pi-spore`). Do not print, upload or paste files, diffs or database
 contents into chats, logs, artifacts or Git. Backups can contain literal credentials for other providers.
