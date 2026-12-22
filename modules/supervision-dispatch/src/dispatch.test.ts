@@ -5,25 +5,35 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { actionsModule } from "@pi-spore/mod-actions/server";
 import { type Agents, AgentsKey, createAgentsModule } from "@pi-spore/mod-agents/server";
-import { artifactsModule } from "@pi-spore/mod-artifacts/server";
+import { type Artifacts, ArtifactsKey, artifactsModule } from "@pi-spore/mod-artifacts/server";
 import { attentionModule } from "@pi-spore/mod-attention/server";
 import { bridgeModule } from "@pi-spore/mod-bridge/server";
 import { githubPrModule } from "@pi-spore/mod-github-pr/server";
 import { type Cards, CardsKey, kanbanModule } from "@pi-spore/mod-kanban/server";
 import { memoryModule } from "@pi-spore/mod-memory/server";
 import { pipelinesModule } from "@pi-spore/mod-pipelines/server";
-import { projectsModule } from "@pi-spore/mod-projects/server";
+import { type Projects, ProjectsKey, projectsModule } from "@pi-spore/mod-projects/server";
 import { runsModule } from "@pi-spore/mod-runs/server";
 import {
   type Supervision,
   SupervisionKey,
   supervisionModule,
 } from "@pi-spore/mod-supervision/server";
-import { supervisionEvidenceModule } from "@pi-spore/mod-supervision-evidence/server";
+import {
+  type SupervisionEvidence,
+  SupervisionEvidenceKey,
+  supervisionEvidenceModule,
+} from "@pi-spore/mod-supervision-evidence/server";
 import { vcsGitModule } from "@pi-spore/mod-vcs-git/server";
 import { type Workspaces, WorkspacesKey, workspacesModule } from "@pi-spore/mod-workspaces/server";
 import { createTestServer, type TestServer } from "@pi-spore/server-core/testing";
-import { Card, Project, parse } from "@pi-spore/shared";
+import {
+  Card,
+  Project,
+  type ProposeSupervisionRequest,
+  parse,
+  StartCardResponse,
+} from "@pi-spore/shared";
 import Type from "typebox";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
@@ -38,6 +48,9 @@ let agents: ReturnType<typeof createAgentsModule>;
 let chats: Agents;
 let workspaces: Workspaces;
 let cards: Cards;
+let artifacts: Artifacts;
+let projects: Projects;
+let evidence: SupervisionEvidence;
 let drafts: Supervision;
 let starts: SupervisionDispatch;
 let cardId: string;
@@ -80,9 +93,21 @@ async function boot(firstId = 0) {
       {
         id: "probe",
         core: false,
-        requires: ["agents", "kanban", "workspaces", "supervision", "supervision-dispatch"],
+        requires: [
+          "agents",
+          "artifacts",
+          "kanban",
+          "projects",
+          "workspaces",
+          "supervision",
+          "supervision-dispatch",
+          "supervision-evidence",
+        ],
         setup(host) {
           chats = host.use(AgentsKey);
+          artifacts = host.use(ArtifactsKey);
+          projects = host.use(ProjectsKey);
+          evidence = host.use(SupervisionEvidenceKey);
           cards = host.use(CardsKey);
           workspaces = host.use(WorkspacesKey);
           drafts = host.use(SupervisionKey);
@@ -98,6 +123,18 @@ async function stop() {
   await agents.manager().stopAll();
   server.close();
 }
+
+const post = async (url: string, body: unknown) => (await server.request("POST", url, body)).json();
+const plan = (cardId: string): ProposeSupervisionRequest["plans"][number] => ({
+  cardId,
+  outcome: "Accessible screen",
+  scope: "Home",
+  checks: ["Contrast test"],
+  slices: [{ scope: "Colors", pipeline: "default", reason: "Review" }],
+  after: [],
+  openDecisions: [],
+  result: { kind: "pr", base: "main", summary: "Fix contrast" },
+});
 
 beforeEach(async () => {
   scratch = mkdtempSync(join(tmpdir(), "dispatch-"));
@@ -119,8 +156,6 @@ beforeEach(async () => {
     { cwd: path },
   );
   await boot();
-  const post = async (url: string, body: unknown) =>
-    (await server.request("POST", url, body)).json();
   const { project } = parse(
     Type.Object({ project: Project }),
     await post("/api/projects", { path }),
@@ -138,18 +173,7 @@ beforeEach(async () => {
     {
       selection: { cardIds: [cardId] },
       activeLimit: 1,
-      plans: [
-        {
-          cardId,
-          outcome: "Accessible screen",
-          scope: "Home",
-          checks: ["Contrast test"],
-          slices: [{ scope: "Colors", pipeline: "default", reason: "Review" }],
-          after: [],
-          openDecisions: [],
-          result: { kind: "pr", base: "main", summary: "Fix contrast" },
-        },
-      ],
+      plans: [plan(cardId)],
     },
   ).versionId;
   server.store.run(
@@ -256,6 +280,64 @@ it.each(["failed", "unacknowledged"])(
     expect(cards.get(cardId)).toMatchObject({ column: "ready" });
   },
 );
+
+it("holds delivery when an accepted prerequisite is replaced during the final checkout check", async () => {
+  const [project] = await projects.list();
+  if (!project) throw new Error("Missing project");
+  const projectId = project.id;
+  const source = parse(
+    Type.Object({ card: Card }),
+    await post("/api/kanban/cards", { title: "Audit", projectId }),
+    "card",
+  ).card.id;
+  const { versionId } = drafts.propose(
+    project,
+    { key: "audit", hash: "audit" },
+    {
+      selection: { cardIds: [source, cardId] },
+      activeLimit: 1,
+      plans: [
+        { ...plan(source), result: { kind: "non-code", summary: "Audit" } },
+        {
+          ...plan(cardId),
+          after: [{ cardId: source, kind: "prerequisite", reason: "Needs audit" }],
+        },
+      ],
+    },
+  );
+  const sent = delivery();
+  const { workspace } = parse(
+    StartCardResponse,
+    await post(`/api/kanban/cards/${source}/start`, { isolation: "in-place" }),
+    "start",
+  );
+  await sent;
+  const binding = { projectId, cardId: source, versionId, workspaceId: workspace.id };
+  const write = (text: string) =>
+    artifacts.write({ scope: "workspace", id: workspace.id }, "audit.md", text);
+  await write("Original");
+  const { approvalId } = await evidence.submit(binding, "audit.md", "audit");
+  const decision = delivery();
+  await post(`/api/attention/approvals/${approvalId}/approve`, {});
+  await decision;
+  server.store.run(
+    `UPDATE supervision_dispatch_grants SET authorization = json_set(authorization,
+    '$.versionId', ?, '$.bindings', json(?)) WHERE reference = 'fixture'`,
+    versionId,
+    JSON.stringify([binding]),
+  );
+  vi.spyOn(projects.vcsFor(project), "verifyCheckout").mockImplementationOnce(async () => {
+    await write("Replacement");
+    return { ok: true };
+  });
+  const enqueue = vi.spyOn(chats, "deliver");
+  expect(await dispatch()).toMatchObject({
+    status: "held",
+    reason: `Submission changed for card ${source}`,
+  });
+  expect(cards.get(cardId).workspaceId).toBeUndefined();
+  expect(enqueue).not.toHaveBeenCalled();
+});
 
 it("refuses a competing board start and holds a material edit during setup", async () => {
   let status: number | undefined;

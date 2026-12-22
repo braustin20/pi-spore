@@ -2715,8 +2715,9 @@ its existing tools. This service neither admits pipelines nor changes the orches
   the same start path without a blocked override. After preflight the dispatcher reserves the ID before copy
   creation. A failed step or interruption before recorded success leaves a claim for inspection, not another
   attempt at creation. A retry needs the same authorization and matching active copy, branch, head and warnings.
-- The dispatcher checks the actual checkout even for an empty path, calls `verifyCreated`, and rechecks live
-  eligibility in the commit. The first worker, link, move, ordinary card brief with a plan version reference,
+- The dispatcher calls `verifyCreated` and checks the actual checkout even for an empty path. It re-reads
+  accepted artifacts after checkout checks and rechecks submission IDs, decisions and live eligibility in
+  the commit. The first worker, link, move, ordinary card brief with a plan version reference,
   bounded memory query and receipt commit together. `started` replays the original workspace, chat and delivery
   IDs even after revocation; that receipt is not current authority. `held` gives a reason. Enqueue is once;
   the existing delivery transport is still at least once.

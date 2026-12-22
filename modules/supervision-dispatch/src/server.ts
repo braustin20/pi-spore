@@ -245,7 +245,6 @@ export const supervisionDispatchModule: ServerModule = {
           if ("reason" in after) throw new Error(after.reason);
           if ((before.status === "empty") !== (after.status === "empty"))
             throw new Error("The prerequisite path changed during setup");
-          if (after.status === "verified") checkEvidence = after.assertCurrent;
           const lines = await provider.lines.list({ ...project, path: workspace.path });
           if (
             !lines.lines.includes(base) ||
@@ -255,6 +254,10 @@ export const supervisionDispatchModule: ServerModule = {
             throw new Error("The checkout no longer matches the reserved branch and base");
           const proof = await provider.verifyCheckout(workspace, [setup.head], setup.warnings);
           if (!proof.ok) throw new Error(proof.reason);
+          if (after.status === "verified") {
+            await after.assertCurrent();
+            checkEvidence = after.assertBindings;
+          }
           return workspace;
         },
         complete(chatId, deliveryId) {

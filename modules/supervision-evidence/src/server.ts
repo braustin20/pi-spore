@@ -198,16 +198,25 @@ export const supervisionEvidenceModule: ServerModule = {
         }
         if (before !== removals) return checkPath(path, created);
         if (!merges.size && !acceptances.length) return { status: "empty" };
-        function assertCurrent() {
+        function assertBindings() {
           if (before !== removals) throw new Error("Project registration changed");
           resolve();
           for (const [binding, approvalId] of accepted) {
-            if (latest(binding)?.approvalId !== approvalId)
+            const row = latest(binding);
+            if (row?.approvalId !== approvalId || row.decision !== "accepted")
               throw new Error(`Submission changed for card ${binding.cardId}`);
           }
         }
-        assertCurrent();
-        return { status: "verified", assertCurrent };
+        async function assertCurrent() {
+          for (const [binding, approvalId] of accepted) {
+            const proof = await evidence.verifyAcceptance(binding);
+            if (!proof.ok || proof.approvalId !== approvalId)
+              throw new Error(`Submission changed for card ${binding.cardId}`);
+          }
+          assertBindings();
+        }
+        assertBindings();
+        return { status: "verified", assertCurrent, assertBindings };
       } catch (error) {
         return held((error as Error).message);
       }

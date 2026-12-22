@@ -275,13 +275,15 @@ it("checks transitive outside acceptance and open blockers only on the ordered p
   const created = await workspaces.create({ projectId, name: "Follow-up", isolation: "new" });
   const verified = await evidence.verifyCreated(request, created);
   if (verified.status !== "verified") throw new Error("Expected verified result");
+  await verified.assertCurrent();
   await write("Replaced");
+  await expect(verified.assertCurrent()).rejects.toThrow("Submission changed");
   expect(await evidence.verifyCreated(request, created)).toMatchObject({
     status: "held",
     reason: expect.stringContaining(binding.cardId),
   });
   await submit("replacement");
-  expect(() => verified.assertCurrent()).toThrow("Submission changed");
+  expect(() => verified.assertBindings()).toThrow("Submission changed");
   expect(await evidence.preflight({ ...request, cardId: other })).toEqual({ status: "empty" });
 });
 

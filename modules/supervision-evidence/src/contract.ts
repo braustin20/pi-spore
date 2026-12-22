@@ -31,7 +31,16 @@ export interface SupervisionEvidence {
   verifyCreated(
     path: PrerequisitePath,
     created: CreatedCheckout,
-  ): Promise<PathResult | { status: "verified"; assertCurrent(): void }>;
+  ): Promise<
+    | PathResult
+    | {
+        status: "verified";
+        /** Re-read accepted artifacts after other asynchronous work. */
+        assertCurrent(): Promise<void>;
+        /** Recheck local links and decisions inside the delivery transaction. */
+        assertBindings(): void;
+      }
+  >;
   /** Only for trusted server-resolved bindings. Reuse the key for retries, never for a new result. */
   submit(binding: ResultBinding, path: string, key: string): Promise<ResultReceipt>;
   verifyAcceptance(
