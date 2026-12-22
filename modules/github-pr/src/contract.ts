@@ -1,7 +1,10 @@
 import { defineInterface } from "@pi-spore/module-api";
 import type { PullRequest } from "@pi-spore/shared";
 
-/** Pull requests for other modules, so they open one without HTTP and without running `gh` themselves. */
+export type MergeProof =
+  | { ok: true; number: number; url: string; line: string; base: string; mergeOid: string }
+  | { ok: false; reason: string };
+
 export interface PullRequests {
   /**
    * Pushes the workspace's line and opens a PR from it to `base`, as `POST /api/github-pr/workspaces/:id/publish`
@@ -12,6 +15,12 @@ export interface PullRequests {
     workspaceId: string,
     request: { title: string; body: string; base: string; draft?: boolean },
   ): Promise<PullRequest>;
+  /** Recheck a published PR against GitHub. A caller's expected base is an additional constraint. */
+  verifyMerge(binding: {
+    projectId: string;
+    workspaceId: string;
+    base?: string;
+  }): Promise<MergeProof>;
 }
 
 export const PullRequestsKey = defineInterface<PullRequests>("github-pr", "pull-requests");

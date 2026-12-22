@@ -658,6 +658,10 @@ See [ADR 0004](decisions/0004-state-in-sqlite.md).
   registered project and either an exact version ID or the latest insert, independent of the originating chat.
   The bridge exposes these operations only to the authenticated active planner; proposal writes use its scoped
   tool-call receipt and reviews accept only the latest or an exact project-local version.
+- **Non-code evidence.** `supervision_evidence_results` keeps the submission key, project, supervision version,
+  card, workspace, relative artifact path, fingerprint, per-card version number and Home approval ID. Only the
+  decision changes. The evidence owner records it in the same transaction as the approval. It does not store
+  file bodies or return notes.
 - This is weaker than Pi Durable in one place: a model turn cut off by a crash is not replayed token by token. Pi's
   session file keeps everything up to the last completed message, and the job decides how to continue.
 
@@ -680,6 +684,7 @@ export interface VcsProvider {
   changes?: ChangeOps;                                   // scopes, files, diffs, records (git)
   publish?: PublishOps;                                  // push a line, never force (git)
   integrate?: IntegrateOps;                              // join lines in a run's copy (git)
+  verifyCheckout?(location, recordIds, warnings);         // check the copy's history without changing it
 }
 
 interface IntegrateOps {                                 // ADR 0150
@@ -710,6 +715,11 @@ interface ChangeOps {
   `remote.<name>.fetch` writes outside `refs/remotes/` is not fetched, so a fetch never moves a local branch), and if
   the local base is behind its upstream, local upstreams (`.`) included, the branch starts at the upstream commit.
   The local base branch never moves.
+- `verifyCheckout` takes the actual copy, required result IDs and the warnings from workspace creation. An
+  empty list needs no proof. For a nonempty list, an absent capability means unsupported, not success. Git
+  refuses a fetch warning, resolves the copy's HEAD once and runs `git merge-base --is-ancestor` for each full
+  result ID against that commit, without lazy fetches, grafts, replacement objects or the commit graph cache.
+  Missing objects, errors or a stale copy fail with a reason. The result of a squash counts, not the feature branch tip.
 - Git changes (`modules/vcs-git/src/changes.ts`):
   - Scopes map to two endpoints of `git diff`: `uncommitted` is HEAD against the working tree plus untracked files
     (`git ls-files --others --exclude-standard`, each diffed with `--no-index` against `/dev/null`); `staged` is
@@ -1784,7 +1794,8 @@ See [ADR 0008](decisions/0008-questions-up-the-chain.md). Requirements R3.5, R5.
   name, a row shows its chat's `activity` as a muted line, cut to the row's width, with the full text as its title;
   on a phone that line takes the whole row. The Home rail
   icon shows the count of items and interrupted jobs through `RailItem.useBadge`.
-- The chat page shows its own open questions and approvals at the end of the chat, so the user need not go to Home. The
+- The chat page shows its own open questions and approvals at the end of the chat, except `non-code-result`,
+  which only Home presents. Its notifications omit the workspace, chat, card and file details and link to Home. The
   agents web interface has `AgentsWebKey.addChatPanel(id, component)`: the chat page renders each added component,
   given the chat's id, at the end of an active chat's scrolling list, after the messages and dialogs. The user can
   scroll up to read the chat before answering. The chat follows a panel that grows (`useFollowBottom` watches the
@@ -1868,7 +1879,8 @@ See [ADR 0008](decisions/0008-questions-up-the-chain.md). Requirements R3.5, R5.
   - `POST /api/attention/approvals/:id/decline` `{ note? }` stores the decline and delivers it with the note.
   - A kind's optional `decided(subject, approval, approved)` runs inside the transaction that stores either
     decision; a throw rolls it back and leaves the approval open. Pipelines use it for `pipeline-round-limit` and
-    `pipeline-local-implementer`; runs for `lane-model` and `run-pr`; github-pr for `workspace-pr`.
+    `pipeline-local-implementer`; runs for `lane-model` and `run-pr`; github-pr for `workspace-pr`;
+    supervision-evidence for `non-code-result` (section 12).
   - Kinds now: `card-start` (kanban), `lane-model` and `run-pr` (runs, section 9), `workspace-pr` (github-pr,
     section 11e), `pipeline-round-limit` and `pipeline-local-implementer` (pipelines). A `pipeline-round-limit` subject is `{ runId, stage, action }` with
     `action` `fix` or `accept` (section 8). A `run-pr` subject is `{ runId, title, body, base, head }`; approve
@@ -2031,6 +2043,15 @@ Requirements R9.
   with the same errors. The module also sets the same function as the runs module's PR opener with `RunsKey.setPrOpener`, so the runs
   module opens a run's PR when the user approves a `run-pr` approval (section 9) and does not depend on this module
   (kanban requires runs, and this module requires kanban).
+- `PullRequestsKey.verifyMerge({ projectId, workspaceId, base? })` is a read-only server check. Publication
+  records the base sent to `gh pr create` after matching the returned URL and number, workspace line and target
+  against the initial view. The first observed `mergeCommit.oid` of a merged PR stays with that row through
+  archive. Verification reads the exact number again from the registered project's folder, not the removed
+  worktree. Both views must match the published URL, number, line and base. A caller's expected base can only
+  narrow that match. The fresh view must be merged and supply the result commit, consistent with any recorded
+  merge. The check returns that ID and PR identity or a reason. Older rows and branch discovery lack publication
+  intent; neither Done nor the dependent's target can supply it. Neither this check nor `verifyCheckout` grants
+  permission or starts work.
 - Workspace PR by approval (ADR 0163). The module sets the bridge's requester with `BridgeKey.setPrRequester`, so
   the bridge does not depend on it. `open_pr` (bridge `POST /api/bridge/workspace/pr`, not for read-only callers)
   refuses, before it files anything, a workspace that cannot be published or has no base (422 `not_supported`), an
@@ -2063,7 +2084,8 @@ Requirements R9.
   (no GitHub remote, no login) is logged once per workspace, in one line, and the look goes on.
 - Tables: `github_pr_prs` (one per workspace: number, the last view as JSON, watch state, tries, the head whose
   failures were sent, the last clean head, message, poll times, the merge-when-ready choice, the head whose
-  conflicts were sent, why an archive after the merge did not happen), `github_pr_sent` (bot comments already sent), and
+  conflicts were sent, why an archive after the merge did not happen, publication base and merge commit),
+  `github_pr_sent` (bot comments already sent), and
   `github_pr_tries` (each automatic message, for the tab), and `github_pr_asks` (the open `workspace-pr` approval
   of a workspace).
 - Watch (R9.2), a `github-pr.watch` job per watched PR (section 6), keyed by the workspace, with one `poll` step.
@@ -3097,6 +3119,46 @@ original version before label lookup; a fresh active planner chat can read the l
 version. Saving and reviewing never change the board, file an approval, or start work. Any future consent or
 dispatch must revalidate the exact version against current facts and obtain separate permission; no such authority
 is granted by these tools.
+
+`supervision-evidence` provides `SupervisionEvidenceKey` downstream of supervision (ADR 0233). There is no
+production submitter, bridge tool or submission route. A trusted server caller must resolve the binding
+`{ projectId, versionId, cardId, workspaceId }` from agreed work, not a planner assertion.
+
+- `submit(binding, path, key)` checks the exact draft member's non-code declaration, current project, scope and
+  workspace link. It requires an active worker chat and one workspace UTF-8 text artifact. It files a Home
+  approval and returns `{ approvalId, version }`. Reusing the same globally unique key and inputs returns that
+  receipt, never a fresh read or decision. A new submission supersedes all earlier ones for the project and card,
+  even at the same path. A superseded open request can still be returned, not accepted.
+- Home shows the file name and submission number. `GET /api/supervision-evidence/results/:id` takes the approval
+  ID and user token, never a path. It returns uncached plain text for the viewer. The reader, acceptance and
+  later checks all recheck the binding, latest submission and artifact fingerprint (file identity, change time
+  and bytes). Changes can invalidate a result even if the text looks the same. The approval rejects edited
+  subjects. Return sends the optional note to the worker through attention.
+- `verifyAcceptance(binding)` returns `{ ok: true, approvalId, version }` only for current accepted evidence,
+  otherwise `{ ok: false, reason }`. Call it again at use time. It does not check the dependency graph, grant
+  authority, verify code, or start work. Outside work without trusted evidence must wait.
+
+The same internal service checks one prerequisite path. There is no dispatcher. A future trusted caller must
+supply the project, exact agreed version and dependent card, plus the agreed result binding for each predecessor.
+It must know which work each workspace was created for. A draft, a board link or a branch name cannot establish
+that. The caller must check permission separately.
+
+- `preflight(path)` follows both kinds of `after` edge and saved card and workspace blockers, transitively.
+  It checks the fixed versions against live owners, not the bounded status summary. Open blockers still block.
+  Changed dependency links, scope, target or model, missing or ambiguous bindings, and cycles hold that path.
+  Column changes and archive alone are not evidence. Independent paths do not need each other's results.
+- A card needs one matching workspace link and an exact member, including a separate version for an outside
+  card. A workspace blocker needs the same binding or, for an uncarded workspace, an explicit entry in
+  `publishedWorkspaces`. Cross-project or shared workspaces must wait. Only declared non-code work uses
+  `verifyAcceptance`. Code needs a fresh `verifyMerge` (section 11e) against its own published target, narrowed
+  by the member's base when present. The dependent's base never supplies a missing target.
+- `empty` means there are no prerequisites. `held` and `unsupported` (no checkout verification capability for
+  required code) give a reason. `ready` means preflight passed, not that a checkout contains the results.
+  Before delivery, pass `verifyCreated(path, created)` the actual new workspace and all warnings returned at
+  creation. It repeats the checks and calls `verifyCheckout` (section 7) with every merge result on that active
+  copy. Only this call can return `verified`. Both checks revalidate local bindings after asynchronous reads.
+  These are point-in-time reads, not a lock across GitHub, checkout and files. Recheck at use; never cache success
+  as permission.
 
 API under `/api/kanban`:
 

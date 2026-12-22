@@ -366,6 +366,8 @@ export {
 } from "./runs.js";
 export { slugify } from "./slug.js";
 export {
+  NON_CODE_APPROVAL,
+  NonCodeSubject,
   ProposeSupervisionRequest,
   ReviewSupervisionRequest,
   SupervisionDraft,

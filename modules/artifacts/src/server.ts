@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
-import { constants } from "node:fs";
+import { createHash } from "node:crypto";
+import { constants, statSync } from "node:fs";
 import { mkdir, open, readdir, realpath, stat } from "node:fs/promises";
 import { dirname, extname, isAbsolute, join, resolve, sep } from "node:path";
 import { ProjectsKey } from "@pi-spore/mod-projects/server";
@@ -345,6 +346,25 @@ export function createArtifactsModule(options: ArtifactsModuleOptions = {}): Ser
           const { real, bytes } = await readFileInside(join(root, path), [root], maxBytes);
           const file = { bytes: bytes.length, mtime: Math.floor((await stat(real)).mtimeMs) };
           return { info: infoOf(owner, path, file, rowsOf(owner).get(path)), bytes };
+        },
+        async readWorkspaceText(workspaceId, path) {
+          checkPath(path);
+          const root = rootOf({ scope: "workspace", id: workspaces.get(workspaceId).id });
+          const file = join(root, path);
+          const stamp = (name: string) => {
+            const { dev, ino, ctimeNs } = statSync(name, { bigint: true });
+            return `${dev}:${ino}:${ctimeNs}`;
+          };
+          let before = "";
+          const { bytes } = await readFileInside(file, [root], maxBytes, (real) => {
+            before = stamp(real);
+          });
+          if (stamp(file) !== before)
+            throw new ApiError(409, "artifact_changed", "The file changed during the read");
+          if (!isUtf8(bytes) || bytes.includes(0))
+            throw new ApiError(415, "not_text", "The result must be a UTF-8 text file");
+          const fingerprint = createHash("sha256").update(`${before}:`).update(bytes).digest("hex");
+          return { bytes, fingerprint };
         },
         write: (owner, path, content, agentId) => store(owner, path, content, agentId),
         async promote(workspaceId, path, agentId) {

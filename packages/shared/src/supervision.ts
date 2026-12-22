@@ -7,6 +7,12 @@ import { WorkspaceState } from "./workspaces.js";
 const strict = { additionalProperties: false };
 const Id = Type.String({ pattern: "^\\S+$" });
 const Summary = Type.String({ pattern: "\\S", maxLength: 1000 });
+export const NON_CODE_APPROVAL = "non-code-result";
+export const NonCodeSubject = Type.Object(
+  { fileName: Type.String({ minLength: 1 }), version: Type.Integer({ minimum: 1 }) },
+  strict,
+);
+
 const Pipeline = Type.String({ pattern: PIPELINE_ID_PATTERN });
 const ActiveLimit = Type.Integer({ minimum: 1 });
 const Selection = Type.Union([

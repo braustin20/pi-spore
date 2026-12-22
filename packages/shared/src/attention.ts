@@ -5,6 +5,7 @@ import { ArtifactScope } from "./artifacts.js";
 import { Job } from "./jobs.js";
 import { MEMORY_APPROVAL } from "./memory.js";
 import { MessagingProblem } from "./messaging.js";
+import { NON_CODE_APPROVAL } from "./supervision.js";
 import { WorkspaceState } from "./workspaces.js";
 
 /** One option of a `select` or `multiselect` step. `description` and `preview` are Markdown. */
@@ -367,6 +368,9 @@ export function itemKey(item: InboxItem): string {
 /** The title and body of a notification for an item: a desktop one, or a phone push. */
 export function notification(item: InboxItem): { title: string; body: string } {
   if (item.kind === "notice") return { title: item.title, body: item.detail ?? "" };
+  if (item.kind === "approval" && item.approval.kind === NON_CODE_APPROVAL) {
+    return { title: "Review non-code result", body: "Open Home to review this version." };
+  }
   // A chat's automatic title can be the start of the private note request.
   if (item.kind === "approval" && item.approval.kind === MEMORY_APPROVAL) {
     return { title: "Memory approval", body: item.approval.title };
@@ -390,9 +394,11 @@ export function notification(item: InboxItem): { title: string; body: string } {
   }
 }
 
-/** Where an item leads: the link of a notice, else its chat, `#/workspaces/<workspace>/chats/<chat>`. */
-export const itemHref = (item: InboxItem): string =>
-  item.kind === "notice" ? item.href : `#/workspaces/${item.workspace.id}/chats/${item.chat.id}`;
+export function itemHref(item: InboxItem): string {
+  if (item.kind === "notice") return item.href;
+  if (item.kind === "approval" && item.approval.kind === NON_CODE_APPROVAL) return "#/";
+  return `#/workspaces/${item.workspace.id}/chats/${item.chat.id}`;
+}
 
 const pushKey = Type.String({ minLength: 1, maxLength: 512 });
 
