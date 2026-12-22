@@ -27,11 +27,12 @@ import {
   useFollowBottom,
   usePhone,
 } from "@pi-spore/ui";
-import { Check, Ellipsis, MessageSquare } from "lucide-react";
+import { ArrowDown, Check, Ellipsis, MessageSquare } from "lucide-react";
 import {
   type ComponentType,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useReducer,
   useRef,
@@ -48,7 +49,7 @@ import {
   rowChats,
   TitleForm,
 } from "./chats.js";
-import { Composer, DialogCard } from "./composer.js";
+import { AbortButton, Composer, DialogCard } from "./composer.js";
 import { CurrentWork } from "./current-work.js";
 import { Helpers } from "./helpers.js";
 import { MessageList, setFileLink } from "./messages.js";
@@ -308,12 +309,28 @@ function ChatView({
   const [state, dispatch] = useReducer(reducePage, undefined, emptyPage);
   const [renaming, setRenaming] = useState(false);
   const [error, setError] = useState<string | undefined>();
-  const follow = useFollowBottom(phone);
+  const follow = useFollowBottom(phone, state);
+  const controls = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const box = follow.ref.current;
+    const strip = controls.current;
+    if (!box || !strip) return;
+    const reserve = () => box.style.setProperty("--chat-clearance", `${strip.offsetHeight}px`);
+    reserve();
+    const observer = new ResizeObserver(reserve);
+    observer.observe(strip, { box: "border-box" });
+    return () => observer.disconnect();
+  }, [follow.ref]);
+  useLayoutEffect(() => {
+    const focused = document.activeElement;
+    if (follow.hidden && focused instanceof HTMLElement && controls.current?.contains(focused)) {
+      focused.blur();
+    }
+  }, [follow.hidden]);
   const { width, chooseWidth } = useChatWidth();
   // Measure against the chat pane, not the narrower viewport of a non-overlay scrollbar.
   const column =
     "mx-auto w-[calc(100cqw-2rem)] [overflow-wrap:anywhere] max-md:w-[calc(100cqw-1.5rem)]";
-  const footerClass = `${column} shrink-0 pb-4`;
   const columnStyle = { maxWidth: width.limit };
   const changed = useRef(onChatChanged);
   changed.current = onChatChanged;
@@ -379,9 +396,13 @@ function ChatView({
   );
   const compact = () => void call("POST", "compact");
   const stop = () => void call("POST", "stop");
+  const abort = () => void call("POST", "abort");
+  const label = older ? undefined : activity(state);
+  const hidden = active && !older && follow.hidden;
+  const jump = follow.away || hidden;
 
   return (
-    <section aria-label="Chat" className="@container flex h-full min-h-0 flex-col">
+    <section aria-label="Chat" className="@container relative flex h-full min-h-0 flex-col">
       <header
         className={cn(
           "flex min-h-11 shrink-0 items-center gap-2 border-b border-line px-4 max-md:gap-1 max-md:px-0",
@@ -476,7 +497,7 @@ function ChatView({
 
       <div
         ref={follow.ref}
-        onScroll={follow.onScroll}
+        {...follow.events}
         onClickCapture={(event) => {
           const { target } = event;
           if (!(target instanceof Element)) return;
@@ -488,11 +509,14 @@ function ChatView({
           follow.onDetailsToggle();
         }}
         className={cn(
-          "relative min-h-0 overflow-y-auto [scrollbar-gutter:stable_both-edges] [scrollbar-width:thin]",
+          "relative min-h-0 overflow-y-auto scroll-pb-(--chat-clearance) [overflow-anchor:none] [scrollbar-gutter:stable_both-edges] [scrollbar-width:thin]",
           projectAgent ? "flex-[1_1_25%]" : "flex-1",
         )}
       >
-        <div className={`${column} flex flex-col gap-3 py-5`} style={columnStyle}>
+        <div
+          className={`${column} flex flex-col gap-3 pt-5 pb-[calc(1.25rem+var(--chat-clearance,0px))]`}
+          style={columnStyle}
+        >
           {agent?.kind === "side" && (
             <Notice>
               Side chat. It can read and search files but cannot change them, run commands, or start
@@ -580,30 +604,54 @@ function ChatView({
         </div>
       </div>
 
-      {older && (
-        <div className={footerClass} style={columnStyle}>
-          <Notice tone="warn">
-            <div className="flex items-center gap-2">
-              <Button
-                size="sm"
-                disabled={!bar.canStart}
-                onClick={() => void call("POST", "activate").then(onChatChanged)}
-              >
-                Make active
-              </Button>
-              <span className="flex-1">
-                {bar.planner
-                  ? "This older chat is read-only. Make it active to continue it. The current chat stops first."
-                  : "This is an older orchestrator chat. It is read-only. Make it active to continue it; the current orchestrator chat stops first."}
-              </span>
-            </div>
-          </Notice>
+      <div
+        ref={controls}
+        className={`${column} pointer-events-none absolute inset-x-0 bottom-0 flex flex-col gap-2 pb-[max(1rem,env(safe-area-inset-bottom))]`}
+        style={columnStyle}
+      >
+        <div
+          className={cn(
+            "relative flex items-center gap-2",
+            label && "h-11",
+            jump && "pr-13",
+            hidden && "order-last",
+          )}
+        >
+          {agent && <WorkingIndicator label={label} since={agent.statusSince} />}
+          {hidden && busy && <AbortButton onAbort={abort} />}
+          {jump && (
+            <Button
+              size="icon"
+              aria-label="Jump to bottom"
+              className="pointer-events-auto absolute right-0 bottom-0 rounded-full bg-panel shadow-md"
+              onClick={follow.toBottom}
+            >
+              <ArrowDown />
+            </Button>
+          )}
         </div>
-      )}
-      {!older && (
-        <div className={footerClass} style={columnStyle}>
-          {agent && <WorkingIndicator label={activity(state)} since={agent.statusSince} />}
+        {older ? (
+          <div className="pointer-events-auto">
+            <Notice tone="warn">
+              <div className="flex items-center gap-2">
+                <Button
+                  size="sm"
+                  disabled={!bar.canStart}
+                  onClick={() => void call("POST", "activate").then(onChatChanged)}
+                >
+                  Make active
+                </Button>
+                <span className="flex-1">
+                  {bar.planner
+                    ? "This older chat is read-only. Make it active to continue it. The current chat stops first."
+                    : "This is an older orchestrator chat. It is read-only. Make it active to continue it; the current orchestrator chat stops first."}
+                </span>
+              </div>
+            </Notice>
+          </div>
+        ) : (
           <Composer
+            hidden={hidden}
             chatId={agentId}
             busy={busy}
             disabled={!active}
@@ -617,10 +665,10 @@ function ChatView({
                 ...(busy ? { whileBusy } : {}),
               });
             }}
-            onAbort={() => void call("POST", "abort")}
+            onAbort={abort}
           />
-        </div>
-      )}
+        )}
+      </div>
     </section>
   );
 }

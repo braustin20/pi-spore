@@ -162,7 +162,13 @@ What exists now:
 - **Phone:** the workspace name sits between the drawer button and scrollable pane tabs. The row below keeps
   the chat picker, status, context percentage when known and Chat actions in view while typing. Chat actions
   also holds the new and close commands.
-- **Composer:** Abort interrupts the current turn. Stop agent ends the process and keeps the chat. While busy,
+- **Composer:** the rounded, translucent box floats over the conversation. A compact pill above it shows
+  the current activity and elapsed time. Away from the bottom a round down arrow at the right jumps to the
+  latest message and resumes following, even when idle. On phones, scrolling up stops following immediately.
+  After half a screen of chat the box loses focus and hides, leaving activity and Abort available. Scrolling
+  back down brings the draft and images back without opening the keyboard or jumping to the bottom.
+  On desktop the box stays visible. Abort interrupts the current turn. Stop agent ends the process and keeps
+  the chat. While busy,
   the split send button offers Steer and Follow up. On a phone the Abort square replaces the model and effort
   button while the agent works. Images come in by paste, drop, or the image button and show
   as 64 px thumbnails with a round remove button above the text; a drop lights the box border in the accent. A
