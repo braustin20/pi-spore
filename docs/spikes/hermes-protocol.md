@@ -1,5 +1,7 @@
 # Spike Hermes 0.2: Hermes protocol behavior and the Hermes-to-Pi channel
 
+> Historical evidence, not current setup instructions. See [ADR 0234](../decisions/0234-retire-hermes.md).
+
 > Amended 2026-11-26: see [hermes-pi-spore-profile.md](hermes-pi-spore-profile.md).
 
 - Date: 2026-11-25

@@ -19,49 +19,7 @@
       "path": "../../packages/shared"
     },
     {
-      "path": "../bridge"
-    },
-    {
-      "path": "../actions"
-    },
-    {
-      "path": "../artifacts"
-    },
-    {
-      "path": "../kanban"
-    },
-    {
-      "path": "../memory"
-    },
-    {
-      "path": "../pipelines"
-    },
-    {
-      "path": "../runs"
-    },
-    {
-      "path": "../agents"
-    },
-    {
-      "path": "../attention"
-    },
-    {
-      "path": "../workspaces"
-    },
-    {
-      "path": "../vcs-folder"
-    },
-    {
-      "path": "../vcs-git"
-    },
-    {
       "path": "../projects"
-    },
-    {
-      "path": "../supervision"
-    },
-    {
-      "path": "../../packages/server-core"
     }
   ]
 }

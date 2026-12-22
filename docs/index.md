@@ -9,7 +9,8 @@ section, update this map in the same change.
 - [design.md](design.md): the visual design: feel, themes, type, shape, layout, components, and accessibility.
 - [open-questions.md](open-questions.md): unsettled points, each with where it is used.
 - [messaging.md](messaging.md): assistant messaging settings, private transfer, scoped CLI, remote HTTP examples,
-  firewall, contract, automatic Project Agent answers, trusted server refresh receipts, Home actions and rollback.
+  firewall, contract, automatic Project Agent answers, trusted server refresh receipts, Home actions, rollback
+  and [local Hermes history and recovery](messaging.md#local-hermes-history).
 
 ## Architecture
 
@@ -41,9 +42,8 @@ section, update this map in the same change.
   merges.
 - [11f. Artifacts](architecture.md#11f-artifacts): files per workspace and per project, outside Git.
 - [11g. Agent graph](architecture.md#11g-agent-graph): the live graph of every working agent.
-- [11h. Remote peers (Hermes)](architecture.md#11h-remote-peers-hermes): the Hermes profile `pi-spore` as a remote
-  teammate, the connector, `ask_hermes` handoffs, the chat page, the MCP listener and requests from Hermes
-  (`reply_hermes`), the trust boundary with its ports, the provider manifest, and the provider probe.
+- [11h. Local Hermes history and providers](architecture.md#11h-local-hermes-history-and-providers): archive
+  access, retirement checks, the provider manifest and the provider probe.
 - [11i. Assistant messaging](architecture.md#11i-assistant-messaging): desktop setup, credentials, project grants,
   durable threads, isolated answers, model discovery, Home actions and separate loopback and Tailscale listeners.
 - [11. Unity module](architecture.md#11-unity-module): Unity detection, the Library copy, the editor lease, and
@@ -239,10 +239,9 @@ section, update this map in the same change.
 - [0201](decisions/0201-nudge-once-on-a-model-server-error.md): Nudge a stage agent once on a model server error,
   then block; a usage limit blocks at once. Accepted.
 - [0202](decisions/0202-hermes-remote-teammate.md): The Hermes profile `pi-spore` is a remote teammate, reached
-  through one connector and an MCP listener. Accepted; changed in part by 0203; superseded only for assistant
-  messaging by 0226.
+  through one connector and an MCP listener. Changed by 0203; superseded by 0226 and 0234.
 - [0203](decisions/0203-hermes-mcp-port-locked-by-desktop-firewall.md): The desktop firewall, not a Tailscale grant,
-  limits the Hermes MCP port to `hermes-docker`. Accepted.
+  limits the Hermes MCP port to `hermes-docker`. Superseded by 0234.
 - [0204](decisions/0204-provider-manifest.md): A versioned, secret-free provider manifest hands a ready inference
   service to the desktop. Accepted; superseded for trusted servers by 0222.
 - [0205](decisions/0205-provider-apply-and-rollback.md): pi-spore probes a manifest's provider, applies it to Pi
@@ -291,7 +290,7 @@ section, update this map in the same change.
 - [0225](decisions/0225-private-card-context.md): Private evidence in orchestrator card prompts and durable
   correction and withdrawal notices for recipient workspaces. Accepted; amends 0220.
 - [0226](decisions/0226-scoped-assistant-messaging.md): One messaging grant per assistant and project.
-  Accepted; supersedes 0202 only for assistant messaging; amended by 0229.
+  Accepted; supersedes 0202 only for assistant messaging; amended by 0229, clarified by 0234.
 - [0227](decisions/0227-confirm-the-named-action.md): One final shared-understanding confirm for the named action.
   Accepted; amends only the routine plan-review offer in 0120.
 - [0228](decisions/0228-model-change-receipts.md): Any current project grant may signal a global trusted model
@@ -307,11 +306,13 @@ section, update this map in the same change.
   without gaining authority. Accepted; amends 0174.
 - [0233](decisions/0233-non-code-result-evidence.md): Bind Home acceptance to one current non-code result.
   Accepted.
+- [0234](decisions/0234-retire-hermes.md): Retire the dedicated Hermes connector and keep local history.
+  Accepted; supersedes the remaining dedicated decisions in 0202 and 0203, clarifies 0226.
 
 ## Hermes operator docs
 
-The files the user applies on Hermes, Unraid, and Tailscale. Every step needs the user's explicit yes; nothing in
-these docs is applied by pi-spore.
+The dedicated profile instructions below are historical, not setup steps. For current guidance see
+[recovery](messaging.md#local-hermes-history). The separate provider manifest runbook still applies.
 
 - [runbook.md](hermes/pi-spore-profile/runbook.md): the ordered steps S1 to S6 for the Hermes profile `pi-spore`,
   each with the user's yes and its evidence, plus rollback. Applied 2026-11-26, S3 skipped. (cards Hermes 1.4 and

@@ -74,8 +74,6 @@ const api = {
   "actions/workspaces/w0": { actions },
   "actions/workspaces/w0/runs": { runs: [] },
   "unity/workspaces/w0": { unity: false },
-  "hermes/status": { state: "disabled" },
-  "hermes/handoffs": { enabled: false, handoffs: [] },
   "attention/push/focus": {},
   "agents/a/seen": {},
 };

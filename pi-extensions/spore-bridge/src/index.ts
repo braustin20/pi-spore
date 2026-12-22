@@ -17,7 +17,6 @@ import {
 } from "./client.js";
 import { registerServerGuard } from "./guard.js";
 import { registerHelperTool } from "./helpers.js";
-import { registerHermesTools } from "./hermes.js";
 import { registerKnowledge } from "./knowledge.js";
 import { registerMemoryTools } from "./memory.js";
 import { registerPipelineTools } from "./pipeline.js";
@@ -291,7 +290,6 @@ export default function sporeBridge(pi: ExtensionAPI) {
   registerPipelineTools(pi, client, env);
   // The planner chat and the coordinator start read-only helpers, and only these two get the ceiling.
   registerHelperTool(pi, env);
-  registerHermesTools(pi, client, env);
   registerProviderTools(pi, client, env);
 
   pi.registerTool({

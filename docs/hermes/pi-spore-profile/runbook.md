@@ -1,5 +1,8 @@
 # Runbook: give the Hermes profile `pi-spore` its skill, its MCP entry, and its rule
 
+> Historical only. Do not apply these steps. The connector is [retired](../../decisions/0234-retire-hermes.md).
+> See [local history and recovery](../../messaging.md#local-hermes-history).
+
 Card Hermes 1.4, [ADR 0202](../../decisions/0202-hermes-remote-teammate.md) §8, §9, §10, §12. The code side is merged:
 the MCP listener and requests from Hermes (card Hermes 1.3, `modules/hermes/src/mcp/listener.ts`,
 `modules/hermes/src/inbound.ts`).

@@ -311,7 +311,8 @@ export const projectsModule: ServerModule = {
       .map((name) => `router.${name}`);
     const checkGlobalKey = (key: string): void => {
       const inside = routerKeys.some((name) => key === name || key.startsWith(`${name}.`));
-      if (key.split(".")[0] === "router" && !inside) refuse("bad_settings", key);
+      const section = key.split(".")[0];
+      if (section === "hermes" || (section === "router" && !inside)) refuse("bad_settings", key);
     };
     // The actions module owns that section and checks it itself.
     const checkProjectKey = (key: string): void => {

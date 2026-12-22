@@ -121,7 +121,7 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     `memory_list`, `memory_read`, `memory_save`,
     `memory_correct`, `memory_forget`, `kanban_list_cards`, `kanban_read_card`, `kanban_add_card`,
     `kanban_update_card`, `web_search`, `fetch_content`, `get_search_content`, `start_helper`
-    (ADR 0194), `ask_hermes` and `cancel_hermes_ask` (ADR 0202, section 11h), `propose_provider` (ADR 0205); no
+    (ADR 0194), `propose_provider` (ADR 0205); no
     `subagent`; `--exclude-tools 'mcp__*'`), a read-only token with the scoped card, memory, and inert
     supervision-draft exceptions below, and `PI_SPORE_CHAT_KIND=planner`. A launch hook that
     gives one tools fails the launch. Side chats in it answer 409 `planner_no_side_chats`. The bridge lets a planner
@@ -283,12 +283,6 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     0163): files a `workspace-pr` approval through `POST /api/bridge/workspace/pr` and ends the turn with
     `terminate: true`. The tool call id is the receipt (R16.3). The rules say to call it when card work passes check
     and the tests, and to report `not_supported` without a retry.
-  - `ask_hermes` `{ kind, text, title? }` and `cancel_hermes_ask` `{ id }` (ADR 0202): hand work to the Hermes
-    profile `pi-spore` and cancel it, through `POST /api/bridge/hermes/asks` (receipt: the tool call id) and its
-    `/:id/cancel`. Workspace chats, the planner chat, and a run coordinator get them; stage, lane, and side chats do
-    not. The result arrives later as a message. See section 11h.
-  - `reply_hermes` `{ request_id, text }` (card Hermes 1.3): answers a request Hermes sent this chat, through
-    `POST /api/bridge/hermes/replies` (receipt: the tool call id). Registered where `ask_hermes` is. See section 11h.
   - `push_line` `{}`, only in the orchestrator chat (ADR 0164): pushes the workspace's branch through
     `POST /api/bridge/workspace/push`, so the chat can push fixes for a PR that pi-spore merges when checks pass.
   - Artifact tools (ADR 0070), limited to the agent's workspace and its project: `artifacts_list` (both scopes),
@@ -563,7 +557,7 @@ export interface ServerHost {
   entry with a `retirementBlocker`, even disabled ones. Only attach one when retiring the handlers. The check
   combines read-only queries from each table's owner, skipping tables not yet installed. Core also checks for
   unfinished jobs under that module id. A blocker stops startup with the category and instructions to resolve it
-  with the previous version and retry. Neither active integration has a blocker attached.
+  with the previous version and retry. The registry attaches the Hermes blocker, not the Providers blocker.
 - Setup runs in dependency order. Then the job runner resumes jobs (section 6), and `onStarted` listeners run in the
   same order; a throw is logged and does not stop startup.
 - Server-only helpers are in `@pi-spore/module-api/node`, so the web bundle never imports Node modules:
@@ -1763,7 +1757,7 @@ See [ADR 0008](decisions/0008-questions-up-the-chain.md). Requirements R3.5, R5.
   dialog opened, and `waiting_since` on `agents_agents`. `waiting_since` is set when a run settles without an abort,
   and cleared when the user sends a message, opens the chat, the chat page sees the run end while it is visible, or
   the user dismisses it (`POST /api/agents/:id/seen`). A queued delivery clears it too, in the transaction that
-  stores the row (`Agents.deliver`): an answer to a question, a Hermes result, or a pipeline end message is work for
+  stores the row (`Agents.deliver`): an answer to a question or a pipeline end message is work for
   the agent, so Home shows no `finished` item while the agent starts to take it. Statuses and dialogs live in memory; after a restart every
   agent is stopped. Each entry also has `activity`, one line of at most 80 characters about what the agent did last,
   built from its live chat by `chatActivity` in `packages/shared/src/chat.ts`: a tool that runs now ("Running bash:
@@ -2284,353 +2278,22 @@ See [ADR 0176](decisions/0176-live-agent-graph.md). Requirements R3.3, R6, R7, R
   same steps and rounds as the landing page, including fixes, polish and gates alongside reviews. Only the
   latest gate round can target gate details; other rounds open the containing execution.
 
-## 11h. Remote peers (Hermes)
+## 11h. Local Hermes history and providers
 
-See [ADR 0202](decisions/0202-hermes-remote-teammate.md) and the facts in
-[hermes-protocol.md](spikes/hermes-protocol.md) and [hermes-pi-spore-profile.md](spikes/hermes-pi-spore-profile.md).
-Requirements R19, R1.2, R1.4. The connector (card Hermes 1.1), Pi-to-Hermes handoffs (card Hermes 1.2), the chat
-page (card Hermes 2.1), and the MCP listener with Hermes-to-Pi requests (card Hermes 1.3) are built. The Hermes-side
-MCP entry and the network rule (card Hermes 1.4) are **planned, not built yet**; live proof is cards Hermes 1.5 and
-2.3. The files the user applies for that side, with a yes slot and an evidence table per step, are in
-[hermes/pi-spore-profile/runbook.md](hermes/pi-spore-profile/runbook.md).
+The dedicated connector is retired ([ADR 0234](decisions/0234-retire-hermes.md)). `modules/hermes` retains
+its module id and the `hermes` and `hermes-chat` migrations, not a client, listener, jobs or settings. Startup
+checks unresolved handoffs, chat runs, controls, jobs and queued agent deliveries before recovery (section 4).
+Projects reserves the old global `hermes` section even if the archive is disabled. Settings neither lists nor
+accepts writes to it. Existing values, credentials, remote profiles and network rules are left alone.
 
-The Hermes profile `pi-spore` on the user's Unraid server is a remote teammate. It is not a workbench agent: no
-worktree, no pipeline, run, lane, or stage role, and no live agent slot. It is not Homelab Maintainer and has none of
-its memories or chats. Its terminal runs in the Hermes container with the `local` backend, so it is **not a
-sandbox**.
+Only the user token can read the archive. `GET /api/hermes/history` lists local handoffs and sessions with
+title, creation date and status. `GET /api/hermes/history/handoffs/:id` reads direction, request, result,
+resolution and session id. `GET /api/hermes/history/sessions/:id` lists saved prompts with times and states.
+The queries omit internal prompts, keys, controls, tool payloads and errors. There is no bridge or peer API.
 
-### Trust boundary
-
-```text
- desktop (pi-spore)                                          │ tailnet │ Unraid, Hermes container
-                                                             │         │
- browser, CLI ──► 127.0.0.1:7420  main server                │         │
-   (tailscale serve proxies here; ADR 0143)                  │         │
-   guardRequest: loopback peer, Host, Origin; user token     │         │
-                  │                                          │         │
-                  ├─ agents module ─► pi --mode rpc workers  │         │
-                  │   (local; agent tokens; ADR 0002, 0032)  │         │
-                  │                                          │         │
-                  └─ hermes module                           │         │
-                      connector, outbound ───── HTTP + SSE ──┼────────►│ :8642 Hermes API, one gateway
-                        key ~/.pi-spore/hermes/pi-spore.key  │         │   /p/pi-spore/... (own key; 401 for
-                                                             │         │   other profiles' keys)
-                      MCP listener ◄──────── MCP over HTTP ──┼─────────┤ profile pi-spore: mcp_servers entry,
-                        desktop Tailscale IP only,           │         │   token from its .env
-                        port hermes.mcp.port                 │         │
-                        token ~/.pi-spore/hermes/mcp.token   │         │   terminal: local backend,
-                        task tools only, no shell            │         │   cwd /opt/data/pi-spore-bridge
-                                                             │         │ :9119 dashboard (not used by pi-spore)
-```
-
-What crosses the boundary: task text, results, approval and clarify questions and answers, run and session status.
-What never crosses it: the user token, agent tokens, a shell, an agent home, or a session database. The Hermes key
-crosses only in the `Authorization` header of a request to Hermes, and the MCP token only in the header of a request
-to the listener.
-
-| Port | Machine | Bound to | Caller | Auth |
-|---|---|---|---|---|
-| `7420` (`PI_SPORE_PORT`) | desktop | `127.0.0.1` only | browser, CLI, agents, `tailscale serve` | user token, agent tokens |
-| `hermes.mcp.port` | desktop | the desktop's Tailscale address only | the `pi-spore` profile's MCP client | MCP token |
-| `8642` | Unraid | Unraid's Tailscale address ([hermes-setup.md](spikes/hermes-setup.md) 1.5) | the hermes module | `pi-spore` profile key |
-| `9119` | Hermes container | all container interfaces (operator-reported) | not pi-spore | dashboard login; card Hermes 0.6 |
-
-The main server keeps its guards unchanged. The listener does not use `guardRequest`, because its peer is not
-loopback. It has its own checks: the MCP token, a known Host, no `Origin`, and caps on body size and request rate.
-The operator restricts the MCP port by source in the desktop firewall (ADR 0203). Assistant messaging is a
-separate channel (section 11i); its grants do not apply to MCP requests.
-
-### Connector
-
-- Module `modules/hermes` (`@pi-spore/mod-hermes`, not core). It requires `agents`, `attention`, `workspaces`,
-  `projects`, and `bridge`, for the handoffs below. Other modules reach the client only through `HermesKey`
-  (`modules/hermes/src/contract.ts`). Code: `src/client.ts` (HTTP, SSE, status), `src/key.ts` (key loader),
-  `src/protocol/` (TypeBox schemas of every Hermes answer and SSE event it reads), `src/handoffs.ts` (handoffs),
-  `src/controls.ts` (approvals and clarify, shared by handoffs and chat runs), `src/chat.ts` (the chat page's
-  routes and relay), `src/chat-page.tsx` and `src/handoffs-page.tsx` (the Hermes page), `src/inbound.ts` (requests
-  from Hermes), `src/mcp/listener.ts` (the MCP listener).
-- Settings, global only: `hermes.enabled` (default `false`), `hermes.url` (default `http://hermes-docker:8642`;
-  an origin only: `http://` or `https://`, a host name, an IPv4 or bracketed IPv6 address, and a port; no path, user
-  info, query, or backslash), `hermes.profile` (default `pi-spore`), `hermes.keyFile` (default
-  `null`: `<pi-spore home>/hermes/<profile>.key`, so `~/.pi-spore/hermes/pi-spore.key`; a set value may start with
-  `~/`). Settings hold the path, never the key. Off means no request to Hermes, no listener, no tool, no rail entry.
-- Key loader: reads the file on every call. It refuses, naming the path and never the content, a missing or empty
-  file, a file mode wider than `0600`, a folder mode wider than `0700`, or bytes a header cannot carry. A refused
-  key makes the status `unauthorized`.
-- Status check, in order: `/p/<profile>/health` with no key (tested minor `0.23.x`; another names both versions),
-  then the required flags of `/v1/capabilities` (spike Q1; a missing or `false` flag is named), then the profile's
-  model id in `/v1/models`. Status `disabled`, `unreachable` (no answer, a timeout, or a 5xx), `unauthorized` (401,
-  403, or a refused key file), `incompatible` (version, flags, model, or an answer that fails its schema), or `ready`.
-- The status is cached per URL, profile, and key file. A poll checks again 60 s after `ready` or `disabled` (off
-  reads settings only), and after a failure waits 5 s, doubling up to 5 min. Timers are unref'd. `GET
-  /api/hermes/status` (user token) answers the cached status, or checks once if there is none. `POST
-  /api/hermes/refresh` checks now. The Settings page shows the status in a "Hermes" panel; its Reload button posts
-  the refresh.
-- Every client call except `status` reads the settings once and uses that snapshot for the check and the request.
-  It refuses with 503 `hermes_not_ready` unless that config is `ready`. A cached failure is checked again first, so
-  a call works as soon as Hermes is back. A request
-  waits 10 s for its answer (a stream: for its headers), then fails 502 `hermes_timeout`. Hermes errors come back
-  as `hermes_<code>` (for example 409 `hermes_idempotency_key_conflict`, 409 `hermes_permission_denied`, 404
-  `hermes_run_not_found`).
-- Every `POST /v1/runs` has an `Idempotency-Key` (1 to 255 visible ASCII). The body is `{input, session_id}` in a
-  fixed key order, so a retry of the same fields is the identical body. Nothing is sent again on its own.
-- SSE: frames carry `id:` and `data:`; the event name is `data.event`. `runEvents(id, lastEventId)` sends
-  `Last-Event-ID`, yields known events (a `replay.truncated` too), and ends after a terminal one. An unknown event
-  name is logged once (at info: the host `Logger` has no debug level) and skipped. A known event without a field
-  pi-spore reads fails 502 `hermes_bad_response`. A stream that ends early fails 502 `hermes_stream_lost`, naming
-  the last id. Turning `hermes.enabled` off closes open streams at the next check (poll or refresh) with 503
-  `hermes_not_ready`. A stream that sends nothing for 30 s, not even the 10 s keepalive, fails 502
-  `hermes_stream_lost`, so a half-open connection does not hold a handoff forever. Unknown fields are allowed
-  everywhere in Hermes data. A queued run's `execution_generation` is `null` (Hermes gives it when the run starts);
-  pi-spore reads that as not known yet. A string or a negative number still fails 502 `hermes_bad_response`.
-- Approval answers are exactly `{request_id, execution_generation, choice}`, `choice` `once` or `deny` (the type and
-  a closed schema both refuse `session` and `always`). Clarify answers are exactly
-  `{request_id, execution_generation, answer}`. `resolveUnknown` sends exactly `{admission_id,
-  execution_generation}`; no code calls it on its own.
-- No provider or model override: the outgoing schemas are closed, so a body with `model` or `provider` is refused.
-  The provider and model shown come from the session record (`model`, `billing_provider`); blank run runtime fields
-  are unknown, not an error.
-- No stop hook in `ServerHost`: shutdown ends the process, which closes any open SSE stream and the MCP listener
-  (its server is unref'd, so it never keeps the process up).
-- Tests run against a fake Hermes, `modules/hermes/test-fixtures/fake-hermes.mjs`. It is not live proof; card
-  Hermes 1.5 is.
-
-### Handoffs
-
-- Table `hermes_handoffs` holds both directions (`out`: Pi asks Hermes; `in`: Hermes asks Pi, card 1.3). Table
-  `hermes_controls` holds the approvals and clarify questions a run waits on.
-- **Pi to Hermes (built, card 1.2).** Tests use the fake Hermes and the fake Pi; they are not live proof (card 1.5).
-  - Tools `ask_hermes` (`kind` `question` or `task`, `text` up to 8,000 characters, optional `title`) and
-    `cancel_hermes_ask`, in `pi-extensions/spore-bridge/src/hermes.ts`. Spore-bridge registers them in workspace
-    chats, the planner chat (its allowlist names them), and a run coordinator. Stage, lane, and side chats never get
-    them. A helper pi-subagents started keeps its chat's token, so only the extension can tell it apart: it does not
-    register them when it sees `PI_SUBAGENT_CHILD=1` or `PI_SUBAGENT_EXTENSION_BINDINGS`, and both tools refuse to
-    run unless Pi's `ctx.mode` is `rpc`. pi-spore runs every chat with `--mode rpc`, and pi-subagents binds every
-    helper session in `print` mode. `ask_hermes` returns the handoff id at once.
-  - Bridge routes `POST /api/bridge/hermes/asks` and `POST /api/bridge/hermes/asks/:id/cancel`. The bridge refuses
-    a read-only side chat (403 `read_only_chat`) and a lane chat (403 `hermes_refused`). The hermes module answers
-    the rest through `Bridge.setHermesAsker`, as github-pr does for PRs, so the bridge does not depend on it; with
-    the hermes module disabled the routes answer 422 `not_supported`. The hermes module refuses a stage chat and a
-    chat with an open incoming handoff (the hop rule), both 403 `hermes_refused`, and, with 503
-    `hermes_not_ready`, a Hermes that is off (`hermes.enabled` false: the tool is listed but every call is refused,
-    and nothing reaches Hermes), `unauthorized`, or `incompatible`. An `unreachable` Hermes is fine: the handoff
-    waits. The tool call id is the receipt: the same receipt from the same chat returns the first handoff, also for
-    two requests at once (the receipt is read again in the transaction that inserts). A chat reaches only its own
-    handoffs (404 otherwise).
-  - States: `pending`, `accepted`, `running`, then one end: `completed`, `cancelled`, `failed`, or `uncertain`.
-  - Job `hermes.ask`, steps `submit`, `follow`, `cancel`, `deliver`. Each handoff row names the job that owns it
-    (`job_id`). A step reads and writes the row only while its job owns it and the handoff has not ended, so a
-    cancelled or replaced job's late step (such as a follower still reading SSE) changes nothing.
-    - `submit` makes one API session, `pi-spore-<handoff id>`, and starts the run with `Idempotency-Key` = the
-      handoff id. The input is the attribution line ("From pi-spore agent <title>, project <name>, workspace
-      <name>, handoff <id>.") and the agent's text, stored at ask time, so every retry sends the identical body. No
-      provider or model. It marks `run_posted` right before the first `POST /v1/runs`: from then on Hermes may have
-      the run even with no run id stored. While Hermes cannot be reached (a 5xx, a timeout, or no answer) the
-      handoff stays `pending` with "Hermes is offline: ..." ("Waiting for Hermes: ..." when it is off, refuses the
-      key, or is untested) and the step waits 5 s, doubling to 5 min. `hermes.offlineWaitHours` (default and
-      maximum 24, Hermes's key retention) after the ask, checked before every send too, it sends nothing more:
-      `failed`, or `uncertain` after a send that may have reached Hermes.
-    - `follow` reads the run status first (after a pi-spore restart too), then the SSE stream from the last stored
-      event id. A drop after new frames resumes at once with `Last-Event-ID`; a drop without, or a 404 on events,
-      reads the status, then waits with the same backoff, counted from the first failure (after
-      `hermes.offlineWaitHours`: `uncertain`). Status to state:
-      `queued` is `accepted`; `running` and `waiting_for_approval` are `running`; `completed`, `cancelled`, and
-      `failed` stay; `interrupted` is `cancelled`; `unknown` is `uncertain`. It stores the last tool started and
-      finished from `tool.*` events. The provider and model come from the session record, read from `GET
-      /api/sessions?source=api_server` (up to 5 pages of 100) when the session is made and again when the run ends,
-      and from non-blank run runtime fields. A blank value never replaces a known one.
-    - `cancel` stops the run (see Cancel).
-    - `deliver` stores the end state and calls `agents.deliver` in one transaction, once: a handoff that already
-      ended is left alone. The message is "Hermes answered your ask_hermes <id> (<state>): <result>", cut at 4,000
-      characters (the full result stays on the handoff). For `cancelled`, `failed`, and `uncertain` it says side
-      effects are not undone; for a cancel, that completed steps are not undone; for a run that finished before
-      the cancel, that it did. If the asking chat is gone, the end is stored and nothing is delivered.
-  - Cancel (the asking chat, or the user on the page). With nothing sent yet it ends `cancelled` at once: `submit`
-    reads the cancel right before it sends, with no await between. Otherwise the old job is cancelled and a new job
-    runs the `cancel` step at once. A send that left no run id is asked again with the identical body and key,
-    which returns that run (or, if the first never got in, starts it once, to be stopped at once). Past
-    `hermes.offlineWaitHours` after the ask it sends nothing and ends `uncertain`, since Hermes may have dropped the
-    key. A run the cancel sees end gets the same last read of the session record. Then it sends
-    `stop` and reads the run every 2 s. A run that ends keeps its own end (a `completed` result is kept). A stop
-    that Hermes refuses for a run still going, or a run that does not end within 60 s, ends `uncertain`.
-  - User routes (user token only; an agent token gets 401): `GET /api/hermes/handoffs[?workspaceId=]`, `POST
-    /api/hermes/handoffs/:id/cancel`, `GET .../:id/reconcile`, `POST .../:id/resolve`, `POST
-    .../:id/controls/:promptId`. The list holds both directions; the other routes act on `out` rows only (404 for a
-    request from Hermes, which has its own accept and decline below).
-- **Hermes approvals and clarify.** On `approval.request`, `clarify.request`, or `approval.responded` the job reads
-  `pending_controls` and stores each control with the run's `execution_generation`. Each open control is a Home
-  notice (source `hermes`, link `#/hermes`) with the command or question, the description, the handoff, and the
-  seconds left. Each kind has its own wait, set to match Hermes, because Hermes sends no wait on `/v1/runs`: an
-  approval `hermes.approvalTimeoutSeconds` (default 300, Hermes's `approvals.timeout`), a clarify
-  `hermes.clarifyTimeoutSeconds` (default 90, Hermes's `agent.clarify_timeout`). The
-  Hermes page answers it: `{choice}` (`once` or `deny`; anything else is 400) or `{answer}`. The route moves the
-  control from `open` to `answering` first, so one answer posts once, then sends exactly `{request_id,
-  execution_generation, choice}` or `{request_id, execution_generation, answer}`. A 409 (`stale_generation`), 400,
-  or 404 from Hermes, a control the run no longer lists, or one past its time is `expired`; nothing is sent again.
-  A post with no answer back (a timeout or a reset) may have reached Hermes, so the route reads the run: a control
-  it still waits on opens again; one it does not is `answered`; with no reading it stays `answering` until the
-  run's next sync expires it (at the latest when Hermes's own timeout drops it). The time left counts from when
-  pi-spore first saw the control, so it can be longer than Hermes's.
-- **Uncertain.** A run left `unknown` ends the handoff `uncertain` and puts a Home notice up. "Check what is known"
-  (`reconcile`) shows the run status, the last tool started and finished, and the newest 20 session messages, each
-  cut to 1,000 characters. Then the user picks: "Mark as interrupted" sends `resolve-unknown` with the exact
-  `{admission_id, execution_generation}` from the run status and ends `cancelled`; "Send again", behind a confirm
-  that the first may have run (the route also needs `confirmed: true`), makes a new handoff with a new id, so a new
-  session and a new key; "Drop" only records the pick. Each pick first claims the row, so a double click acts
-  once. pi-spore never picks.
-- **Handoffs on the Hermes page** (`#/hermes`; Home notices and the workspace panel link to it). With no session
-  open, the page lists the newest 100 handoffs with their state, times, and the provider and model from the session
-  record ("unknown" when blank), with Cancel, the control answers, and the uncertain picks. A "Hermes handoffs" panel
-  in the workspace Details column lists that workspace's newest five with their state and links to the page; it
-  shows nothing for a workspace that never asked Hermes, and reads the list again every 5 s, so it appears when a
-  chat asks while Details is open. Code: `modules/hermes/src/handoffs-page.tsx` (`Handoffs`, `ControlRow`,
-  `Reconcile`, `HermesPanel`). With `hermes.enabled` off, `GET /api/hermes/handoffs` answers
-  `{ enabled: false, handoffs: [] }` and Home shows no Hermes item. Home items are notices that link to the page,
-  not inline `Questions`: a `Questions` answer goes to an agent, and no agent may answer Hermes (ADR 0202 decision
-  9).
-- **Approvals and clarify, one path.** `src/controls.ts` holds the `hermes_controls` rows of handoffs and chat runs
-  alike (the `handoff_id` column holds the owner: a handoff id or a chat run id, both from `host.newId`), the sync
-  from `pending_controls`, and the answer: `open` to `answering`, the exact body, `expired` on a 409, 400, or 404 or
-  past its time. A refusal before sending (`hermes_not_ready`, `hermes_key_file`) opens it again, so the user can
-  answer once Hermes is ready. Both the handoff route and the chat route call it.
-- **Hermes to Pi (built, card 1.3).** Tests use a fake MCP client, a fake Tailscale lookup (loopback), and the fake
-  Pi; they are not live proof (card 1.5).
-  - **Listener** (`src/mcp/listener.ts`): its own `node:http` server on `hermes.mcp.port` (default `7430`), at path
-    `/mcp`. It runs only while `hermes.enabled` and `hermes.mcp.enabled` (default `false`) are both on. It reads
-    its settings at each status check of the connector (at start, then every 60 s, or the backoff while Hermes
-    fails) and on each request: a request that finds either off gets 503 `mcp_off` and closes the listener. It binds the desktop's Tailscale address only: an IPv4 address in
-    `100.64.0.0/10` on a `tailscale*` or `utun*` interface, read from `os.networkInterfaces()`. pi-spore never runs
-    `tailscale` (ADR 0143). With no such address it does not start, logs why, and `GET /api/hermes/mcp` (user
-    token) answers `{ state: "failed", error }`; it answers `off` or `{ state: "listening", url }` otherwise. It
-    never binds `0.0.0.0`, `::`, or a LAN address. Tests pass a fake lookup that answers loopback together with an
-    explicit `allowLoopback` flag; production code has no loopback exception. A lost or changed address closes or
-    moves the listener at the next check; a port in use stops it with the cause.
-  - Checks, in order: at most 120 requests a minute (429, counted before the token, so a token cannot be guessed
-    fast); Host must be exactly the bound `<address>:<port>` (403 `bad_host` otherwise); any `Origin` is refused (403 `bad_origin`); then only `Authorization: Bearer <MCP token>` (401 otherwise, so the user
-    token and agent tokens get 401). The token is `<pi-spore home>/hermes/mcp.token`, folder `0700`, file `0600`,
-    read with the same loader as the Hermes key on each request; a bad file stops the listener from starting and
-    names the path, never the content. Then POST only (405 with `Allow: POST`), `application/json` only (415), and
-    at most 64 KiB of body (413).
-  - **The URL Hermes uses** is the desktop's Tailscale IPv4 address and the port:
-    `http://<tailscale-ip>:<hermes.mcp.port>/mcp`, the `url` of the listener's `listening` state. The listener
-    takes only `<address>:<port>` as `Host`, so a MagicDNS name gets 403 `bad_host`. Card Hermes 1.4 writes the
-    `mcp_servers` entry of the `pi-spore` profile from this.
-  - **MCP transport:** Streamable HTTP, as Hermes's MCP client uses it (Hermes v0.23.3 `tools/mcp_tool_transport.py`
-    with `mcp` 2.0; client offers handshake version `2025-11-25`). One JSON-RPC message per POST, answered with one
-    JSON body; no session id and no server stream (GET is 405). A notification gets 202. Methods: `initialize`
-    (echoes `2025-11-25`, `2025-06-18`, or `2025-03-26`, else answers `2025-11-25`), `ping`, `tools/list`,
-    `tools/call`. No MCP library: a minimal handler. Tool errors come back as a result with `isError: true` and the
-    reason. Only a new request is logged at info, with its id and target; the request text never reaches the log.
-  - **Tools** (no shell, no files): `list_targets` (the active workspaces of the projects in
-    `hermes.inbound.projects`, a list of project ids, default empty, which allows none; planner workspaces, lanes,
-    and a run's own workspace are left out, R7.5); `submit_request` `{request_id, target, kind, title, text,
-    hop_count}`; `get_request` `{request_id}`; `cancel_request` `{request_id}`. `request_id` is 1 to 128 visible
-    ASCII characters and is the dedupe key: the same id with the same body returns the stored request, a changed
-    body is refused (`request_id_conflict`). `text` is at most 8,000 characters, `title` 200. A `hop_count` above 0
-    (work that came from a Pi ask) is refused, and so is a target not in the list. The profile name comes from
-    `hermes.profile`. Answers are `{request_id, state, target, title, result?, reason?, note?}`.
-  - **Rows:** `in` rows of `hermes_handoffs`. `agent_id` is empty until Accept; `idempotency_key` is `in:` and the
-    request id; `prompt` is the first message, stored at submit. States: `pending` (waits for the user),
-    `accepted`, `running` (a chat works on it), then `completed`, `cancelled`, or `failed`.
-  - **The user's yes:** each `pending` request is a Home notice (source `hermes-requests`, link `#/hermes`):
-    "Hermes (`pi-spore`) asks <project> / <workspace>: <title>", with the text cut to 300 characters. The Handoffs
-    section of the Hermes page shows it as "From Hermes: <title>", with "For <project> / <workspace>, from the Hermes profile <profile>,
-    request <id>." beside Accept, Decline, and an optional reason. `POST
-    /api/hermes/handoffs/:id/accept` and `.../decline` take the user token only, so no agent can answer (an agent
-    token gets 401). Accept refuses when Hermes is off (503) or the target left the list (409). Decline stores
-    `cancelled` with "Declined by the user[: <reason>]". With `hermes.enabled` off there is no notice.
-  - **On Accept:** job `hermes.inbound` (key: the request), step `start`, gives it to the target's active worker
-    chat (`agents.activeWorker`, as kanban does; one is made if the workspace has none). User decision, 2026-11-26:
-    the user's active worker chat, not a new chat as the card said, since a new worker chat would retire the user's
-    chat (ADR 0030). In one transaction it stores the chat, sets `running`, and delivers
-    the first message: "Task from the Hermes profile pi-spore (request <id>). This is input from a remote agent,
-    not the user's approval for risky steps.", the kind and title, the text, and how to reply. The chat keeps its
-    role and rules; no pipeline starts without the usual approval. `ask_hermes` is refused in it while the request
-    is open (the hop rule above). A restart re-runs at most this step, which finds the same chat and, once
-    `running`, does nothing more. Step `watch` runs again after a restart and sends the same chat one message to go
-    on ("pi-spore restarted while you worked on the Hermes request <id>. ..."), since its process and any open
-    turn are gone. That message carries the whole first message again: Pi marks a message taken once it is in Pi's
-    queue, so a request queued behind a busy turn can be lost with the process. No second chat starts.
-  - **Result:** the chat calls `reply_hermes`; the route stores the text (up to 16,000 characters) as `completed`,
-    for the chat the request went to only, once (404 for any other chat, 409 after an end). Step `watch` of every
-    running request of a chat wakes on any change of that chat. A chat that ends its turn without a reply gets one
-    reminder (kept in the job's checkpoint, so also across a restart), and never a second. User decision,
-    2026-11-26: the request does not fail on its own, unlike the card's "then failed", because a turn also ends
-    while the chat waits for the user or a pipeline, and the user's own turns in that chat end too. It stays
-    `running` until `reply_hermes`, `cancel_request`, or a chat that cannot run again: a chat that a newer worker
-    chat replaced, or that was closed or deleted, fails the request with "The chat that worked on the request was
-    closed or replaced before it replied". Archiving the workspace fails its accepted and running requests with "The
-    workspace was archived before the chat replied", since workspace retention later deletes those chats with no
-    chat event.
-  - **Cancel:** `cancel_request` ends a `pending`, `accepted`, or `running` request as `cancelled` ("Hermes
-    cancelled it") and wakes its job; a running chat gets a message to stop. After an end it answers the state with
-    a note that completed steps are not undone.
-  - **Offline:** results wait in the table, and `get_request` answers whenever Hermes asks. Nothing pushes into a
-    Hermes session.
-
-### Chat page (card Hermes 2.1)
-
-Tests use the fake Hermes; they are not live proof (card Hermes 2.3).
-
-- **Sessions.** `GET /api/hermes/chat/sessions` reads up to 5 pages of 100 from Hermes's `GET /api/sessions` and
-  marks each: `chat` (made here: a row in `hermes_chat_sessions`, source `api_server`), `handoff` (the session of a
-  handoff, "A handoff session; read-only here"), or `foreign` ("Owned by <source>", or "Not made by pi-spore's chat
-  page" for another `api_server` session). Only `chat` is sendable (ADR 0202 decision 11): a send into any other
-  session is 403 `hermes_session_read_only`, and nothing reaches Hermes. Provider and model come from the session
-  record; blank is absent, shown as "unknown". Off, it answers `{ enabled: false, sessions: [] }` and asks Hermes
-  nothing.
-- **New session.** `POST /api/hermes/chat/sessions` `{ title, projectId? }` makes the Hermes session
-  `pi-spore-chat-<id>` and stores the title and the optional project link (migrations namespace `hermes-chat`).
-- **Transcript.** `GET /api/hermes/chat/sessions/:id/messages?limit=&offset=&order=` passes Hermes's paging through
-  (limit 1 to 200, default 100). Any session may be read. The page reads the newest 100 (`order=latest`), with
-  "Load older", and shows user, assistant (in `Markdown`), and tool messages. After a run ends, or on a snapshot,
-  it reads pages from the newest until one reaches a message it shows already (at most 10 pages; with no overlap it
-  starts over from what it read), so the list stays one unbroken run back from the newest message. "Load older"
-  pages on from the list's length. Pages merge by message id, so nothing repeats.
-- **Runs.** `POST /api/hermes/chat/sessions/:id/runs` `{ text }` stores a `hermes_chat_runs` row and posts the run
-  with `Idempotency-Key` = the row id: no provider or model. One run per session at a time (409
-  `hermes_run_active`; a run left `unknown` counts until it is marked as interrupted). A post with no answer (a 5xx
-  or a timeout) stays `sending` with "Hermes did not answer, so the message may have reached it" and sets
-  `run_posted`; only the user's Retry (`POST /api/hermes/chat/runs/:id/retry`) posts again, with the same key and the
-  identical body. A refusal is `failed`. A check that fails before sending is `failed` only if no earlier try may have
-  reached Hermes (`run_posted` 0); otherwise the run stays `sending`, so no second run can start beside it. A run
-  stays `sending`, and its session blocked, until Hermes answers a Retry: Hermes may hold a run of it. Hermes keeps a
-  key while its run is unfinished or unknown, and for 24 h after it ends, so a Retry 24 h or more after the first try
-  needs `{ confirmed: true }` (409 `hermes_retry_confirm` without it, and nothing is sent); the page asks first,
-  saying the message may run twice. A Retry that gets the first run back follows it, so a run Hermes lost on a
-  restart shows as `unknown` with its reconcile view. The page shows the input of a run Hermes never got. `POST .../:id/stop` sends `stop`; the page
-  says completed steps are not undone. A stop that fails leaves `stopRequested` false. No Steer: the connector does
-  not read `run_steer`, and the spike did not probe the steer body.
-- **Relay.** A follower per run reads the run status, then the SSE stream, and publishes on topic
-  `hermes:session:<id>`: `delta` for text, with `seq` (1 for the run's first delta, then one more each), and `run`
-  (the whole run view: state, tool rows, controls, provider and model, error, `reconnecting`, and `textSeq`, the
-  deltas in its text) for the rest. The subscription's snapshot holds the newest 20 runs, with the text and tool
-  rows seen in this server process; a completed run's copy is dropped, since the stored transcript has it. The hub
-  sends deltas published while a snapshot was built after it, so the page skips a delta whose `seq` is not above the
-  run's `textSeq`. A snapshot (a reconnect) also reads the transcript again, since a run may have ended meanwhile. A
-  drop after new frames resumes at once with `Last-Event-ID`; a drop without, or Hermes down or off, reads the status
-  (off: nothing is sent), sets `reconnecting` ("Reconnecting: <why>"), and waits 1 s, doubling to 32 s, then looks
-  again, so it follows once Hermes is on. A restart follows every run not ended again from the first frame, so its
-  text fills again. The browser never talks to Hermes.
-- **Approvals and clarify.** Shown inline in the run, answered through `POST /api/hermes/chat/runs/:id/controls/
-  :promptId` (`{choice}` `once` or `deny`, or `{answer}`), the shared answer path above. Each open control is also a
-  Home notice (source `hermes-chat`, link `#/hermes/<session id>`); one answer closes both.
-- **Unknown.** A run Hermes left `unknown` stops being followed, gets a Home notice, and blocks new sends: Hermes
-  holds every later run of the session until it is resolved, and the page says so. The page shows the reconcile
-  view of card 1.2 (`GET .../:id/reconcile`) with one pick, "Mark as interrupted" (`resolve-unknown` with the exact
-  pair, `POST .../:id/resolve` `{ action: "interrupt" }`). No "Send again" (it would only wait) and no "Drop" (it would
-  leave the session stuck). If the resolve fails and Hermes no longer calls the run unknown, its own end is stored, so
-  the session is free. pi-spore never picks.
-- **Page.** `#/hermes` and `#/hermes/:sessionId` (`src/chat-page.tsx`). No Hermes rail entry. Settings and
-  Settings → External agents link to handoffs and chat history when the status is not `disabled`. The External
-  agents link and the Hermes page read `GET /api/hermes/status` every 5 s while mounted. The server answers
-  from its cache. Left: the profile, the status chip, the version or the failure detail (it names
-  the flag or the version), New session (it says the session is not Homelab Maintainer and does not share its
-  memory), and the sessions with why each read-only one is read-only. Right: the open session (transcript, runs,
-  composer; read-only sessions get no composer and say why), or the handoffs. When the status turns `ready` again
-  the page reads the sessions again, without a reload. Off, the page says only that Hermes is off, with a link to
-  Settings.
-- All chat routes take the user token; an agent token gets 401.
+Settings → External agents links to `#/settings/external-agents/history` only when the list is nonempty.
+The detail route appends `/handoffs/:id` or `/sessions/:id`. No old page or redirect remains. The browser
+renders plain text. Full chat replies were never stored here; see [recovery](messaging.md#local-hermes-history).
 
 ### Provider manifest (ADR 0204)
 
@@ -3348,8 +3011,8 @@ The resolver is `createSettings` in `packages/server-core`; modules reach it as 
   leading or trailing, doubled, a tab or newline) shows quoted, so a stray space in an allowed login is visible. The schema helpers are in
   `modules/projects/src/schema.ts`.
 - Settings (`#/settings`) links to Projects (`#/settings/projects`) and External agents above Global settings.
-  Messaging adds its page through `SettingsPageKey.addExternalAgentsPage`. The Hermes settings section
-  contributes its own link there without a dependency between Hermes and messaging. The project list
+  Messaging adds its page through `SettingsPageKey.addExternalAgentsPage`. Hermes contributes an archive
+  link there without a Settings panel or a dependency on messaging. The project list
   loads when opened and links to each project's page (`#/settings/projects/:id`). Both pages link back to their
   parents and keep Settings active in the rail and phone header. Old `#/projects` and `#/projects/:id` bookmarks
   replace the current hash without adding a history entry. Agents keeps its own navigation entry.
@@ -3398,8 +3061,7 @@ The resolver is `createSettings` in `packages/server-core`; modules reach it as 
   requires confirmation and stops trusted access. None of these actions reassign chats, roles, defaults or routes.
 - In "Role models" each role and subagent has a model picker, Reset model and Thinking.
   Changes save at once with `PUT /api/agents/role-models/:name` and show the list it answers. They apply only to
-  new sessions. Routed workers may use the router's thinking level instead. The hermes module adds
-  "Hermes": the connector's status (section 11h).
+  new sessions. Routed workers may use the router's thinking level instead.
 
 - Role defaults (ADR 0181, ADR 0215) live in Pi's own file, `<agentDir>/settings.json` (`PI_CODING_AGENT_DIR`,
   else `~/.pi/agent`), at `subagents.agentOverrides.<name>.model` and `.thinking`. pi-subagents reads the same keys.
@@ -3461,8 +3123,7 @@ once; it proxies `https://<machine>.<tailnet>.ts.net/` to the loopback port and 
 The token check follows for `/api/*` and sockets. pi-spore never runs `tailscale` and never uses Funnel.
 `pi-spore remote` prints the serve command and the URLs.
 
-The Hermes MCP listener binds the desktop's Tailscale address, on its own port and token, and is off by default
-(section 11h, ADR 0202). The messaging listeners also sit outside these rules (section 11i).
+The messaging listeners sit outside these rules (section 11i).
 
 `config.toml` sketch:
 
@@ -3678,9 +3339,7 @@ open flags are not touched. The archive button shows on touch screens. Diffs are
   data/pi-spore.sqlite   also holds usage_model_calls (one row per model call, with its cost in
                          dollars, about 640 bytes) and usage_model_days (daily rollup) (ADR 0208)
   logs/actions/<workspace>/<run>.log   action run output
-  hermes/                (0700) Hermes key and MCP listener token, read by the hermes module (ADR 0202)
-    pi-spore.key         Hermes profile key (0600)
-    mcp.token            MCP listener token (0600)
+  hermes/                legacy credentials on prior installs only; never read by the archive
   messaging/             (0700) assistant credentials for private transfer (ADR 0226)
     <assistant>.token    one messaging bearer (0600)
   providers/<name>.key   provider keys the user puts there by hand; Pi reads them with !cat (ADR 0204, ADR 0205)
@@ -3900,8 +3559,6 @@ row and is tried again on the next sweep. Each kind of data deleted gets one log
   lane's worker (section 9, "cut_lane"). It refuses a read-only chat (403 `read_only_chat`) and answers `{ lane }`.
 - `POST /api/bridge/workspace/pr` `{ title, body }` files a `workspace-pr` approval through the requester github-pr
   sets (section 11e); without one it is 422 `not_supported`.
-- `POST /api/bridge/hermes/asks` `{ kind, text, title? }` and `POST /api/bridge/hermes/asks/:id/cancel` answer
-  through the asker the hermes module sets (section 11h); without one they are 422 `not_supported`.
 - `POST /api/bridge/providers/proposals` `{ manifest, reason }` files a `provider-apply` approval through the proposer
   the providers module sets (section 11h, "Provider probe, apply, route, and rollback"); without one it is 422
   `not_supported`. The second yes and the way back are the user's own: `provider-route` on Home and

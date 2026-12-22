@@ -1,12 +1,12 @@
 import { defineInterface } from "@pi-spore/module-api";
 import type { ComponentType, PropsWithChildren } from "react";
 
-/** A panel another web module adds to the Settings page, such as Role models. */
+/** A Settings panel or a link on External agents. */
 export interface SettingsSection {
   id: string;
   /** Lower comes first. */
   order: number;
-  component: ComponentType;
+  component?: ComponentType;
   externalAgentLink?: ComponentType;
 }
 

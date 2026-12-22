@@ -1,5 +1,7 @@
 # The MCP token: make it on the desktop, deliver it to Unraid
 
+> Historical only. Do not apply these steps. The connector is [retired](../../decisions/0234-retire-hermes.md).
+
 Part of [runbook.md](runbook.md), steps S1 and S2. Card Hermes 1.4,
 [ADR 0202](../../decisions/0202-hermes-remote-teammate.md) §8. This is the reverse direction of card Hermes 0.4
 ([hermes-pi-spore-profile.md](../../spikes/hermes-pi-spore-profile.md), "Key move to the desktop"): there the key

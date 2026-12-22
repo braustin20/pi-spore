@@ -1,95 +1,230 @@
 import { SettingsPageKey } from "@pi-spore/mod-projects/web";
-import { WorkspaceViewKey } from "@pi-spore/mod-workspaces/web";
 import { useApi, type WebModule } from "@pi-spore/module-api";
-import { HermesStatus, parse } from "@pi-spore/shared";
-import { Button, Chip, Notice, Panel, PanelHeader, type Tone } from "@pi-spore/ui";
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
-import { createStatusStore, HermesPage } from "./chat-page.js";
-import { HermesPanel } from "./handoffs-page.js";
+import { HermesHistory, HermesHistoryDetail, parse } from "@pi-spore/shared";
+import { Chip, cn, Notice, Page, PageHeader, Panel, SectionLabel, usePhone } from "@pi-spore/ui";
+import { useEffect, useState } from "react";
 
-const TONE: Record<HermesStatus["state"], Tone> = {
-  disabled: "neutral",
-  unreachable: "warn",
-  unauthorized: "fail",
-  incompatible: "fail",
-  ready: "ok",
-};
+const path = "/settings/external-agents/history";
+const title = "Hermes history";
+const groups = ["handoffs", "sessions"] as const;
+const date = (time: number) =>
+  new Date(time).toLocaleDateString(undefined, { dateStyle: "medium" });
 
-function HermesLink() {
+function useHistory() {
+  const api = useApi();
+  const [history, setHistory] = useState<HermesHistory | null>();
+  useEffect(() => {
+    api
+      .get("hermes/history")
+      .then((body) => setHistory(parse(HermesHistory, body, title)))
+      .catch(() => setHistory(null));
+  }, [api]);
+  return history;
+}
+
+function HistoryLink() {
+  const history = useHistory();
+  if (history === null) return <Notice tone="fail">Could not load Hermes history.</Notice>;
+  if (!history || !groups.some((group) => history[group].length)) return null;
   return (
-    <a className="text-sm text-accent" href="#/hermes">
-      Open handoffs and chat history →
-    </a>
+    <Panel>
+      <a href={`#${path}`} className="flex items-center gap-3">
+        <strong className="flex-1">{title}</strong>
+        <Chip>Read only</Chip>
+        <span aria-hidden>›</span>
+      </a>
+    </Panel>
   );
 }
 
-/** One row on the Settings page with the connector's status. The key never reaches the browser. */
-export function HermesSection() {
-  const api = useApi();
-  const [status, setStatus] = useState<HermesStatus | undefined>();
-  const [error, setError] = useState<string | undefined>();
-  const show = useCallback((answer: Promise<unknown>) => {
-    setError(undefined);
-    answer
-      .then((body) => setStatus(parse(HermesStatus, body, "Hermes status")))
-      .catch((caught: unknown) =>
-        setError(caught instanceof Error ? caught.message : String(caught)),
-      );
-  }, []);
-  useEffect(() => show(api.get("hermes/status")), [api, show]);
-
+function Recovery({ sessionId }: { sessionId?: string | null }) {
   return (
-    <Panel>
-      <PanelHeader title="Hermes" />
-      <div className="flex flex-col gap-2">
-        {error && <Notice tone="fail">{error}</Notice>}
-        {!status && !error && <p className="m-0 text-muted">Loading...</p>}
-        {status && (
-          <div className="flex flex-wrap items-center gap-2">
-            <Chip tone={TONE[status.state]}>{status.state}</Chip>
-            <span className="min-w-0 flex-1 text-sm break-words">
-              {status.state === "disabled" && "Off. Set hermes.enabled to true to connect."}
-              {status.state === "ready" &&
-                `Hermes ${status.version} at ${status.url}, profile ${status.profile}.`}
-              {"detail" in status && status.detail}
-            </span>
-            <Button size="sm" onClick={() => show(api.send("POST", "hermes/refresh"))}>
-              Reload
-            </Button>
+    <div className="space-y-1 text-sm text-muted">
+      <p className="m-0">Full replies are on the original Hermes profile.</p>
+      <details>
+        <summary className="cursor-pointer text-accent">How to recover them</summary>
+        Open the original profile in Hermes and look for the session by title and date.
+        {sessionId && (
+          <>
+            {" "}
+            Session ID: <code>{sessionId}</code>.
+          </>
+        )}{" "}
+        If you no longer have access, ask the profile operator for the transcript.
+      </details>
+    </div>
+  );
+}
+
+function Detail({ group, id }: { group: keyof HermesHistory; id: string }) {
+  const api = useApi();
+  const [detail, setDetail] = useState<HermesHistoryDetail | null>();
+  useEffect(() => {
+    api
+      .get(`hermes/history/${group}/${encodeURIComponent(id)}`)
+      .then((body) => setDetail(parse(HermesHistoryDetail, body, title)))
+      .catch(() => setDetail(null));
+  }, [api, group, id]);
+  if (detail === undefined) return <p>Loading…</p>;
+  return (
+    <>
+      {!detail ? (
+        <Notice>Record unavailable.</Notice>
+      ) : "prompts" in detail ? (
+        <>
+          {!detail.prompts.length && <p>No saved prompts.</p>}
+          {detail.prompts.map(({ input, state, createdAt }) => (
+            <div key={createdAt}>
+              <strong>Saved prompt</strong>
+              {detail.prompts.length > 1 && (
+                <span className="text-sm text-muted">
+                  {" "}
+                  · {date(createdAt)} · {state}
+                </span>
+              )}
+              <p className="mt-1 whitespace-pre-wrap">{input}</p>
+            </div>
+          ))}
+        </>
+      ) : (
+        <>
+          <div>
+            <strong>Request {detail.direction === "in" ? "from" : "to"} Hermes</strong>
+            <p className="mt-1 whitespace-pre-wrap">{detail.request}</p>
           </div>
-        )}
-        {status && status.state !== "disabled" && <HermesLink />}
-      </div>
-    </Panel>
+          {detail.resolution && <p>Resolution: {detail.resolution}</p>}
+          {detail.result !== null && (
+            <div>
+              <strong>Saved result</strong>
+              <p className="mt-1 whitespace-pre-wrap">{detail.result}</p>
+            </div>
+          )}
+        </>
+      )}
+      <Recovery
+        sessionId={
+          group === "sessions" ? id : detail && "sessionId" in detail ? detail.sessionId : null
+        }
+      />
+    </>
+  );
+}
+
+function HistoryPage({ params }: { params: Readonly<Record<string, string>> }) {
+  const history = useHistory();
+  const phone = usePhone();
+  const selected = params.id !== undefined;
+  const group = selected
+    ? groups.find((key) => key === params.group)
+    : groups.find((key) => history?.[key].length);
+  const current = group && history?.[group].find((row) => !selected || row.id === params.id);
+  return (
+    <Page className="[overflow-wrap:anywhere] md:h-full">
+      {phone && selected ? (
+        <div className="flex justify-between">
+          <a href={`#${path}`} className="text-sm">
+            ‹ {title}
+          </a>
+          <Chip>Read only</Chip>
+        </div>
+      ) : (
+        <PageHeader
+          title={
+            <span className="flex items-center gap-3">
+              {title}
+              {phone && <Chip className="font-normal">Read only</Chip>}
+            </span>
+          }
+          above={<a href="#/settings/external-agents">‹ External agents</a>}
+        >
+          {!phone && <Chip>Read only</Chip>}
+        </PageHeader>
+      )}
+      {history === undefined ? (
+        <p>Loading…</p>
+      ) : history === null ? (
+        <Notice tone="fail">Could not load Hermes history.</Notice>
+      ) : (
+        <Panel className="flex min-h-0 p-0 md:flex-1">
+          {(!phone || !selected) && (
+            <nav
+              aria-label={title}
+              className="w-full space-y-5 p-4 md:w-72 md:shrink-0 md:overflow-y-auto md:border-r md:border-line"
+            >
+              {groups.map(
+                (key) =>
+                  history[key].length > 0 && (
+                    <div key={key} className="space-y-1">
+                      <SectionLabel>{key === "handoffs" ? "Handoffs" : "Sessions"}</SectionLabel>
+                      {history[key].map((row) => (
+                        <a
+                          key={row.id}
+                          href={`#${path}/${key}/${encodeURIComponent(row.id)}`}
+                          aria-current={!phone && row === current ? "page" : undefined}
+                          className={cn(
+                            "flex items-center gap-2 rounded-md px-2 py-3 text-sm hover:bg-raised",
+                            row === current &&
+                              "md:border-l-2 md:border-accent md:bg-accent/10 md:text-accent-strong",
+                          )}
+                        >
+                          <span className="flex-1 truncate">{row.title}</span>
+                          {key === "handoffs" && <Chip className="capitalize">{row.state}</Chip>}
+                          <span aria-hidden className="md:hidden">
+                            ›
+                          </span>
+                        </a>
+                      ))}
+                    </div>
+                  ),
+              )}
+              {!current && !selected && <p>No saved records.</p>}
+            </nav>
+          )}
+          {(!phone || selected) && (
+            <article key={current?.id} className="min-w-0 flex-1 space-y-5 p-5 md:overflow-y-auto">
+              {current && group ? (
+                <>
+                  <header>
+                    <h2 className="m-0 text-lg font-semibold">{current.title}</h2>
+                    <div className="text-sm text-muted">
+                      {date(current.createdAt)}
+                      {current.state && (
+                        <>
+                          {" "}
+                          · <span className="capitalize">{current.state}</span>
+                        </>
+                      )}
+                    </div>
+                  </header>
+                  <Detail key={group} group={group} id={current.id} />
+                </>
+              ) : (
+                <>
+                  {selected && (
+                    <Notice>
+                      Record unavailable. <a href={`#${path}`}>Back to history</a>
+                    </Notice>
+                  )}
+                  <Recovery />
+                </>
+              )}
+            </article>
+          )}
+        </Panel>
+      )}
+    </Page>
   );
 }
 
 export const hermesWeb: WebModule = {
   id: "hermes",
-  requires: ["projects", "workspaces"],
+  requires: ["projects"],
   core: false,
   setup(host) {
-    const store = createStatusStore(host.api);
-    host.use(SettingsPageKey).addSection({
-      id: "hermes",
-      order: 20,
-      component: HermesSection,
-      externalAgentLink: () => {
-        const status = useSyncExternalStore(store.subscribe, store.get);
-        if (!status || status.state === "disabled") return null;
-        return (
-          <Panel className="flex flex-wrap items-center justify-between gap-2">
-            <strong>Hermes</strong>
-            <HermesLink />
-          </Panel>
-        );
-      },
-    });
-    const component = ({ params }: { params: Readonly<Record<string, string>> }) => (
-      <HermesPage store={store} params={params} />
-    );
-    host.addPage({ path: "/hermes", title: "Hermes", component });
-    host.addPage({ path: "/hermes/:sessionId", title: "Hermes", component });
-    host.use(WorkspaceViewKey).addPanel({ id: "hermes", order: 8, component: HermesPanel });
+    host
+      .use(SettingsPageKey)
+      .addSection({ id: "hermes", order: 20, externalAgentLink: HistoryLink });
+    host.addPage({ path, title, component: HistoryPage });
+    host.addPage({ path: `${path}/:group/:id`, title, component: HistoryPage });
   },
 };

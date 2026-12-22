@@ -1,17 +1,5 @@
-import { join } from "node:path";
-import { BridgeKey } from "@pi-spore/mod-bridge/server";
-import type { JobTimer, ServerModule, StartupReads } from "@pi-spore/module-api";
-import Type from "typebox";
-import { setupChat } from "./chat.js";
-import { createConnector } from "./client.js";
-import { HermesKey } from "./contract.js";
-import { createControls } from "./controls.js";
-import { setupHandoffs } from "./handoffs.js";
-import { setupInbound } from "./inbound.js";
-import { expandHome } from "./key.js";
-import { findTailscaleAddress, type McpAddress, setupMcpListener } from "./mcp/listener.js";
-
-export * from "./contract.js";
+import { ApiError, type ServerModule, type StartupReads } from "@pi-spore/module-api";
+import type { HermesHistory, HermesHistoryDetail } from "@pi-spore/shared";
 
 export function hermesBlocker(
   { store, hasTable }: StartupReads,
@@ -50,159 +38,128 @@ export function hermesBlocker(
   return undefined;
 }
 
-/** Between checks while Hermes is ready or the connector is off. Off reads settings only, so it sends nothing. */
-const STEADY_POLL_MS = 60_000;
-/** The first wait after a failed check; it doubles up to `MAX_BACKOFF_MS`. */
-const FIRST_BACKOFF_MS = 5_000;
-const MAX_BACKOFF_MS = 300_000;
+const HANDOFF_MIGRATIONS = [
+  `CREATE TABLE hermes_handoffs (
+    id TEXT PRIMARY KEY,
+    direction TEXT NOT NULL,
+    agent_id TEXT NOT NULL,
+    workspace_id TEXT NOT NULL,
+    project_id TEXT NOT NULL,
+    profile TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    title TEXT,
+    text TEXT NOT NULL,
+    prompt TEXT NOT NULL,
+    hop_count INTEGER NOT NULL,
+    state TEXT NOT NULL,
+    run_key TEXT NOT NULL,
+    run_id TEXT,
+    session_id TEXT,
+    admission_id TEXT,
+    execution_generation INTEGER,
+    idempotency_key TEXT NOT NULL,
+    job_id TEXT,
+    run_posted INTEGER NOT NULL DEFAULT 0,
+    stop_sent_at INTEGER,
+    provider TEXT,
+    model TEXT,
+    last_event_id TEXT,
+    tool_started TEXT,
+    tool_finished TEXT,
+    cancel_requested INTEGER NOT NULL DEFAULT 0,
+    result_text TEXT,
+    error TEXT,
+    resolution TEXT,
+    resent_as TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE UNIQUE INDEX hermes_handoffs_receipt ON hermes_handoffs (agent_id, idempotency_key);
+  CREATE TABLE hermes_controls (
+    handoff_id TEXT NOT NULL,
+    prompt_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    command TEXT,
+    description TEXT,
+    question TEXT,
+    execution_generation INTEGER NOT NULL,
+    state TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (handoff_id, prompt_id)
+  );`,
+];
 
-export interface HermesModuleOptions {
-  /** Schedules the status poll and request timeouts. Tests pass a fake to run them by hand. */
-  timer?: JobTimer;
-  /** How long one request may wait for Hermes's answer (for a stream: its headers). */
-  timeoutMs?: number;
-  /** Where the MCP listener binds. Default: the desktop's Tailscale address, read from the network interfaces. */
-  mcpAddress?: McpAddress;
-}
+const CHAT_MIGRATIONS = [
+  `CREATE TABLE hermes_chat_sessions (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    project_id TEXT,
+    created_at INTEGER NOT NULL
+  );
+  CREATE TABLE hermes_chat_runs (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    input TEXT NOT NULL,
+    run_key TEXT NOT NULL,
+    run_id TEXT,
+    state TEXT NOT NULL,
+    admission_id TEXT,
+    execution_generation INTEGER,
+    provider TEXT,
+    model TEXT,
+    error TEXT,
+    run_posted INTEGER NOT NULL DEFAULT 0,
+    stop_requested INTEGER NOT NULL DEFAULT 0,
+    resolution TEXT,
+    tool_started TEXT,
+    tool_finished TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE INDEX hermes_chat_runs_session ON hermes_chat_runs (session_id, created_at);`,
+];
 
-// Timers are unref'd: an open poll or request never keeps the process up. A shutdown ends the process, which closes
-// any open SSE stream, so the module needs no stop hook.
-const realTimer: JobTimer = (run, ms) => {
-  const handle = setTimeout(() => void run(), ms);
-  handle.unref();
-  return () => clearTimeout(handle);
+export const hermesModule: ServerModule = {
+  id: "hermes",
+  requires: [],
+  core: false,
+  setup({ store, routes }) {
+    store.migrate("hermes", HANDOFF_MIGRATIONS);
+    store.migrate("hermes-chat", CHAT_MIGRATIONS);
+
+    routes.get("/history", (c) => {
+      const history: HermesHistory = {
+        handoffs:
+          store.all(`SELECT id, coalesce(title, kind) AS title, state, created_at AS createdAt
+          FROM hermes_handoffs ORDER BY created_at DESC, id DESC`),
+        sessions: store.all(`SELECT id, title, created_at AS createdAt,
+          (SELECT state FROM hermes_chat_runs WHERE session_id = s.id ORDER BY created_at DESC, id DESC LIMIT 1) AS state
+          FROM hermes_chat_sessions s ORDER BY created_at DESC, id DESC`),
+      };
+      return c.json(history);
+    });
+    routes.get("/history/handoffs/:id", (c) => {
+      const detail = store.get<HermesHistoryDetail>(
+        `SELECT direction, text AS request, result_text AS result, resolution, session_id AS sessionId
+         FROM hermes_handoffs WHERE id = ?`,
+        c.req.param("id"),
+      );
+      if (!detail) throw new ApiError(404, "not_found", "Handoff unavailable");
+      return c.json(detail);
+    });
+    routes.get("/history/sessions/:id", (c) => {
+      const id = c.req.param("id");
+      if (!store.get("SELECT 1 FROM hermes_chat_sessions WHERE id = ?", id))
+        throw new ApiError(404, "not_found", "Session unavailable");
+      const detail: HermesHistoryDetail = {
+        prompts: store.all(
+          `SELECT input, state, created_at AS createdAt FROM hermes_chat_runs
+          WHERE session_id = ? ORDER BY created_at, id`,
+          id,
+        ),
+      };
+      return c.json(detail);
+    });
+  },
 };
-
-/**
- * The Hermes connector: the one client other modules reach through `HermesKey`. Off by
- * default; off, it sends no request at all. It holds no key: `hermes.keyFile` names a file it reads on each call.
- */
-export function createHermesModule(options: HermesModuleOptions = {}): ServerModule {
-  const timer = options.timer ?? realTimer;
-  return {
-    id: "hermes",
-    // The handoffs deliver results to chats, put controls on Home, and name the workspace and project.
-    // Requests from Hermes skip the workspaces of runs.
-    requires: ["agents", "attention", "workspaces", "projects", "bridge", "runs"],
-    core: false,
-    setup(host) {
-      const keys = {
-        enabled: host.settings.declare({
-          key: "hermes.enabled",
-          schema: Type.Boolean({
-            title: "Hermes link",
-            description:
-              "Connect to your Hermes server. Off means no connection to Hermes, no listener, and no Hermes tool.",
-          }),
-          default: false,
-          scope: "global",
-        }),
-        url: host.settings.declare({
-          key: "hermes.url",
-          // An origin only: a path, user info, or a query would move the /p/<profile> paths.
-          schema: Type.String({
-            pattern:
-              "^https?://([A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)*|\\[[0-9A-Fa-f:.]+\\])(:[0-9]{1,5})?$",
-            title: "Hermes address",
-            description:
-              "Where the Hermes server answers: http or https, a host name or IP address, and a port, with no path, such as http://hermes-docker:8642.",
-          }),
-          default: "http://hermes-docker:8642",
-          scope: "global",
-        }),
-        profile: host.settings.declare({
-          key: "hermes.profile",
-          schema: Type.String({
-            pattern: "^[A-Za-z0-9][A-Za-z0-9_-]*$",
-            title: "Hermes profile",
-            description:
-              "Name of the Hermes profile pi-spore talks to. Its requests go to /p/<profile> on the Hermes address. Letters, digits, underscores, and hyphens.",
-          }),
-          default: "pi-spore",
-          scope: "global",
-        }),
-        keyFile: host.settings.declare({
-          key: "hermes.keyFile",
-          schema: Type.Union([Type.Null(), Type.String({ minLength: 1 })], {
-            title: "Key file path",
-            description:
-              "Absolute path of the file that holds the Hermes key; the key itself never goes in settings. Leave it null (not an empty string) to use hermes/<profile>.key in the pi-spore folder. The file must be mode 0600 or narrower and its folder 0700 or narrower, or pi-spore refuses to read it.",
-          }),
-          default: null,
-          scope: "global",
-        }),
-      };
-
-      const connector = createConnector({
-        log: host.log,
-        now: host.now,
-        timer,
-        timeoutMs: options.timeoutMs ?? 10_000,
-        config: async () => {
-          const resolved = await host.settings.resolve();
-          const profile = resolved.get(keys.profile).value;
-          const keyFile = resolved.get(keys.keyFile).value;
-          return {
-            enabled: resolved.get(keys.enabled).value,
-            url: resolved.get(keys.url).value,
-            profile,
-            keyFile:
-              keyFile === null
-                ? join(host.home.root, "hermes", `${profile}.key`)
-                : expandHome(keyFile),
-          };
-        },
-      });
-      host.provide(HermesKey, connector);
-      const flags = {
-        profile: async () => (await host.settings.resolve()).get(keys.profile).value,
-        enabled: async () => (await host.settings.resolve()).get(keys.enabled).value,
-      };
-      // Handoffs and chat runs share one store and one answer path for approvals and clarify.
-      const controls = createControls(host, connector);
-      // Hermes to Pi through the MCP listener; the bridge's reply route answers its requests.
-      const inbound = setupInbound(host, flags);
-      host.use(BridgeKey).setHermesAsker({
-        ...setupHandoffs(host, connector, controls, flags),
-        reply: inbound.reply,
-      });
-      setupChat(host, connector, controls, { enabled: flags.enabled, timer });
-      const listener = setupMcpListener(host, inbound, {
-        address: options.mcpAddress ?? { lookup: findTailscaleAddress },
-        enabled: flags.enabled,
-      });
-
-      let failures = 0;
-      const poll = async () => {
-        // The listener follows its settings at each check, so turning one off closes it without a restart.
-        await listener
-          .sync()
-          .catch((error: unknown) =>
-            host.log.error("The Hermes MCP listener check failed", { error: String(error) }),
-          );
-        try {
-          const status = await connector.refresh();
-          failures = status.state === "ready" || status.state === "disabled" ? 0 : failures + 1;
-        } catch (error) {
-          failures += 1;
-          host.log.error("The Hermes status check failed", { error: String(error) });
-        }
-        timer(
-          poll,
-          failures === 0
-            ? STEADY_POLL_MS
-            : Math.min(MAX_BACKOFF_MS, FIRST_BACKOFF_MS * 2 ** (failures - 1)),
-        );
-      };
-      host.onStarted(() => {
-        timer(poll, 0);
-      });
-
-      host.routes.get("/status", async (c) => c.json(await connector.status()));
-      // Reload on the Settings page: check now, not at the next poll.
-      host.routes.post("/refresh", async (c) => c.json(await connector.refresh()));
-    },
-  };
-}
-
-export const hermesModule = createHermesModule();

@@ -570,34 +570,6 @@ describe("bridge routes for a run", () => {
     expect(await refused.json()).toMatchObject({ error: { code: "not_coordinator" } });
   });
 
-  it("refuses ask_hermes in a lane chat, so Hermes is no side channel between lanes", async () => {
-    const server = await start();
-    const { projectId } = await project(server, "lane-hermes");
-    const { run, coordinator } = await createRun(server, projectId, "lane-hermes");
-    await artifacts.write(
-      { scope: "workspace", id: run.workspaceId },
-      "briefs/one.md",
-      "Build one",
-    );
-    await json(
-      await asAgent(server, coordinator.agentId, run.workspaceId)("POST", "lanes", {
-        name: "one",
-        brief: "briefs/one.md",
-        wave: 1,
-        pipeline: "p",
-      }),
-      201,
-    );
-    const { asWorker, asCoordinator } = await laneWithWorker(server, run, coordinator);
-    const ask = { kind: "question", text: "ping?" };
-    const refused = await asWorker("POST", "hermes/asks", ask);
-    expect(refused.status).toBe(403);
-    expect(await refused.json()).toMatchObject({ error: { code: "hermes_refused" } });
-    // The coordinator is no lane chat: it passes, and only the missing hermes module stops it here.
-    const coordinatorAsk = await asCoordinator("POST", "hermes/asks", ask);
-    expect(await coordinatorAsk.json()).toMatchObject({ error: { code: "not_supported" } });
-  });
-
   it("refuses propose_provider in a lane chat, so a provider proposal is no side channel", async () => {
     const server = await start();
     const { projectId } = await project(server, "lane-provider");

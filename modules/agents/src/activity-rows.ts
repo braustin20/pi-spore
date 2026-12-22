@@ -31,7 +31,6 @@ const decisionTools = new Set([
   "ask_user",
   "ask_orchestrator",
   "ask_coordinator",
-  "ask_hermes",
   "answer_stage",
   "answer_lane",
   "kanban_start_card",

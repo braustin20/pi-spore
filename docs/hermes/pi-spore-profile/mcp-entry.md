@@ -1,5 +1,7 @@
 # The `mcp_servers.pi_spore` entry for the `pi-spore` profile
 
+> Historical only. Do not apply these steps. The connector is [retired](../../decisions/0234-retire-hermes.md).
+
 Part of [runbook.md](runbook.md), step S4. Card Hermes 1.4, [ADR 0202](../../decisions/0202-hermes-remote-teammate.md)
 §10.
 

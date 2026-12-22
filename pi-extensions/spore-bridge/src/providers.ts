@@ -22,7 +22,7 @@ function refuseHelper(ctx: ExtensionContext | undefined) {
 }
 
 /**
- * Registers the tool in workspace chats and the planner chat only, like the Hermes tools. Stage, side, and lane chats
+ * Registers the tool in workspace chats and the planner chat only. Stage, side, and lane chats
  * and helpers never get it; the bridge refuses side and lane chats too.
  */
 export function registerProviderTools(

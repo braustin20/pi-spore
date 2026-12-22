@@ -1,35 +1,11 @@
 import { type BridgeCaller, defineInterface } from "@pi-spore/module-api";
 import type {
   Approval,
-  AskHermesRequest,
-  HermesHandoff,
-  HermesHandoffState,
   OpenWorkspacePrRequest,
   ProposeProviderRequest,
   ProviderProbe,
   PrState,
-  ReplyHermesRequest,
 } from "@pi-spore/shared";
-
-/**
- * Handoffs from Pi chats to Hermes. The bridge refuses read-only side chats and lane
- * chats first; the hermes module refuses stage chats, a chat that works on a Hermes request (the hop rule), and a
- * Hermes that is off or set up wrong. A chat reaches only its own handoffs.
- */
-export interface HermesAsker {
-  /** Stores a `pending` handoff and starts its job. The same `receipt` from the same agent returns the first one. */
-  ask(caller: BridgeCaller, request: AskHermesRequest, receipt: string): Promise<HermesHandoff>;
-  /** Stops the handoff's run. Steps Hermes already did are not undone. */
-  cancel(caller: BridgeCaller, id: string): Promise<HermesHandoff>;
-  /**
-   * Stores the result of a request from Hermes, which Hermes reads with `get_request`. Only the chat
-   * the user gave the request to may reply, once, while it works on it.
-   */
-  reply(
-    caller: BridgeCaller,
-    request: ReplyHermesRequest,
-  ): Promise<{ requestId: string; state: HermesHandoffState }>;
-}
 
 /**
  * Files a `provider-apply` approval for a manifest after its probe passed. It changes no
@@ -61,11 +37,6 @@ export interface Bridge {
   setPrRequester(
     request: (caller: BridgeCaller, request: OpenWorkspacePrRequest) => Promise<Approval>,
   ): void;
-  /**
-   * Sets who answers `POST /api/bridge/hermes/asks`, its cancel, and `POST /api/bridge/hermes/replies`. The hermes module sets it, so the bridge does not
-   * depend on it, and a disabled hermes module leaves the routes at 422 `not_supported`. At most one asker.
-   */
-  setHermesAsker(asker: HermesAsker): void;
   /**
    * Sets who answers `POST /api/bridge/providers/proposals`. The providers module sets it, so the bridge does not
    * depend on it, and without that module the route answers 422 `not_supported`. At most one proposer.

@@ -75,5 +75,6 @@ it("gives every setting, field, tier, and thinking level a title and a descripti
   const keys = settings.map((setting) => setting.key);
   expect(keys).toContain("tiers");
   expect(keys).toContain("router.threshold");
+  expect(keys.some((key) => key.startsWith("hermes."))).toBe(false);
   expect(settings.flatMap((setting) => missing(setting.key, setting.schema, true))).toEqual([]);
 });
