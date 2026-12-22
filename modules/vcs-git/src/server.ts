@@ -172,18 +172,21 @@ export function createGitProvider(exec: Exec, worktrees: string): VcsProvider {
       if (warning) return { ok: false, reason: warning };
       // A commit graph can still prove ancestry after an intermediate commit object is lost.
       const flags = ["--no-lazy-fetch", "--no-replace-objects", "-c", "core.commitGraph=false"];
+      const readHistory = (...args: string[]) =>
+        exec("git", [...flags, ...args], {
+          cwd: path,
+          timeoutMs: 30_000,
+          env: { GIT_GRAFT_FILE: "" },
+        });
       try {
-        const head = (
-          await git(exec, path, [...flags, "rev-parse", "--verify", "HEAD^{commit}"])
-        ).trim();
-        if (!FULL_OID.test(head)) return { ok: false, reason: "Cannot resolve checkout HEAD" };
+        const tip = await readHistory("rev-parse", "--verify", "HEAD^{commit}");
+        const head = tip.stdout.trim();
+        if (tip.code !== 0 || !FULL_OID.test(head))
+          return { ok: false, reason: "Cannot resolve checkout HEAD" };
         for (const id of recordIds) {
           if (!FULL_OID.test(id) || id.length !== head.length)
             return { ok: false, reason: `Invalid commit id: ${id}` };
-          const result = await exec("git", [...flags, "merge-base", "--is-ancestor", id, head], {
-            cwd: path,
-            timeoutMs: 30_000,
-          });
+          const result = await readHistory("merge-base", "--is-ancestor", id, head);
           if (result.code === 1)
             return { ok: false, reason: `Checkout HEAD ${head} does not contain ${id}` };
           if (result.code !== 0)

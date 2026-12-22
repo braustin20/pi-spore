@@ -102,6 +102,21 @@ describe("createCopy with isolation new", () => {
     expect(await vcs.verifyCheckout?.(copy, [first], [])).toMatchObject({ ok: false });
   });
 
+  it("rejects a merge result reachable only through a graft", async () => {
+    const vcs = provider();
+    const copy = await vcs.createCopy(project, {
+      isolation: "new",
+      path: join(scratch, "copy"),
+      line: "spore/copy",
+    });
+    commitFile(copy.path, "work.txt", "work\n");
+    commitFile(user, "result.txt", "result\n");
+    const head = git(copy.path, "rev-parse", "HEAD");
+    const result = git(user, "rev-parse", "HEAD");
+    writeFileSync(join(user, ".git", "info", "grafts"), `${head} ${result}\n`);
+    expect(await vcs.verifyCheckout?.(copy, [result], [])).toMatchObject({ ok: false });
+  });
+
   it("starts from the local base when it has commits origin lacks", async () => {
     advanceOrigin();
     commitFile(user, "local.txt", "mine\n");

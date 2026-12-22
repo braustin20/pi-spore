@@ -714,8 +714,8 @@ interface ChangeOps {
 - `verifyCheckout` takes the actual copy, required result IDs and the warnings from workspace creation. An
   empty list needs no proof. For a nonempty list, an absent capability means unsupported, not success. Git
   refuses a fetch warning, resolves the copy's HEAD once and runs `git merge-base --is-ancestor` for each full
-  result ID against that commit, without lazy fetches, replacement objects or the commit graph cache. Missing
-  objects, errors or a stale copy fail with a reason. The result of a squash counts, not the feature branch tip.
+  result ID against that commit, without lazy fetches, grafts, replacement objects or the commit graph cache.
+  Missing objects, errors or a stale copy fail with a reason. The result of a squash counts, not the feature branch tip.
 - Git changes (`modules/vcs-git/src/changes.ts`):
   - Scopes map to two endpoints of `git diff`: `uncommitted` is HEAD against the working tree plus untracked files
     (`git ls-files --others --exclude-standard`, each diffed with `--no-index` against `/dev/null`); `staged` is
