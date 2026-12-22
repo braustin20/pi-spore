@@ -453,6 +453,64 @@ describe("chat panels", () => {
     expect(geometry.top).toBe(1200);
   });
 
+  async function attachImage(section: HTMLElement) {
+    const picker = section.querySelector('input[type="file"]') as HTMLInputElement;
+    Object.defineProperty(picker, "files", {
+      value: [new File(["data"], "draft.png", { type: "image/png" })],
+    });
+    await act(async () => {
+      picker.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await vi.waitFor(() => expect(section.querySelector('img[alt="draft.png"]')).not.toBeNull());
+  }
+
+  it("keeps a small phone reading gap when removing an image and closing the keyboard", async () => {
+    const observers = new Map<Element, () => void>();
+    vi.stubGlobal(
+      "ResizeObserver",
+      class extends ResizeObserver {
+        constructor(callback: ResizeObserverCallback) {
+          super(callback);
+          this.observe = (target) => observers.set(target, () => callback([], this));
+        }
+      },
+    );
+    const { section, scroller } = await renderChat([], true);
+    const footer = section.lastElementChild as HTMLElement;
+    const content = scroller.firstElementChild as HTMLElement;
+    const remove = () =>
+      footer.querySelector<HTMLButtonElement>('[aria-label="Remove image draft.png"]');
+    Object.defineProperty(footer, "offsetHeight", { get: () => (remove() ? 200 : 148) });
+    const geometry = scrollGeometry(scroller, () => {
+      const clearance = Number.parseFloat(scroller.style.getPropertyValue("--chat-clearance"));
+      const range = Number(content.style.minHeight.match(/(\d+)px/)?.[1] ?? 0);
+      return Math.max(1200 + clearance, scroller.clientHeight + range);
+    });
+    const reflow = () =>
+      act(() => {
+        observers.get(footer)?.();
+        // Layout clamps the scroll position before notifying observers.
+        geometry.move(geometry.top);
+        observers.get(scroller)?.();
+      });
+    await attachImage(section);
+    reflow();
+    geometry.scroll(980);
+    geometry.resetWrites();
+    act(() => remove()?.click());
+    reflow();
+    expect(remove()).toBeNull();
+    expect(geometry.top).toBe(980);
+    geometry.resize(700);
+    reflow();
+    expect(geometry.top).toBe(980);
+    expect(scroller.scrollHeight - scroller.clientHeight - geometry.top).toBe(20);
+    expect(geometry.writes).toBe(0);
+    act(() => section.querySelector<HTMLButtonElement>('[aria-label="Jump to bottom"]')?.click());
+    reflow();
+    expect(geometry.top).toBe(648);
+  });
+
   it("hides a phone draft on sustained travel and restores it without following or focusing", async () => {
     const { section, scroller, emit, send, update } = await renderChat([], true);
     let height = 1400;
@@ -471,10 +529,6 @@ describe("chat panels", () => {
       );
     stream("First");
     const box = section.querySelector("textarea") as HTMLTextAreaElement;
-    const picker = section.querySelector('input[type="file"]') as HTMLInputElement;
-    Object.defineProperty(picker, "files", {
-      value: [new File(["data"], "draft.png", { type: "image/png" })],
-    });
     await act(async () => {
       box.focus();
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(
@@ -482,10 +536,8 @@ describe("chat panels", () => {
         "Draft",
       );
       box.dispatchEvent(new Event("input", { bubbles: true }));
-      picker.dispatchEvent(new Event("change", { bubbles: true }));
     });
-    const image = () => section.querySelector('img[alt="draft.png"]');
-    await vi.waitFor(() => expect(image()).not.toBeNull());
+    await attachImage(section);
 
     geometry.resetWrites();
     geometry.scroll(980);
@@ -519,7 +571,7 @@ describe("chat panels", () => {
     expect(section.querySelector("textarea")).toBe(box);
     expect(box.closest("[inert]")).toBeNull();
     expect(box.value).toBe("Draft");
-    expect(image()).not.toBeNull();
+    expect(section.querySelector('img[alt="draft.png"]')).not.toBeNull();
     expect(document.activeElement).not.toBe(box);
   });
 

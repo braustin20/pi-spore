@@ -19,7 +19,9 @@ export function useFollowBottom(phone = false, output?: unknown) {
   const measure = useCallback(
     (cause: "output" | "scroll" | "details" | "jump") => {
       const box = ref.current;
-      if (!box) return;
+      const content = box?.firstElementChild;
+      if (!box || !(content instanceof HTMLElement)) return;
+      if (cause === "details" || cause === "jump") content.style.minHeight = "";
       const height = box.scrollHeight;
       const viewport = box.clientHeight;
       if (!viewport) return;
@@ -61,7 +63,10 @@ export function useFollowBottom(phone = false, output?: unknown) {
         top = box.scrollTop;
       }
       last.current = { height, top, viewport };
-      setAway(height - viewport - top > 1);
+      const away = height - viewport - top > 1;
+      // Keep the scroll range before a taller viewport or shorter footer can clamp the reader.
+      content.style.minHeight = away ? `calc(100% + ${height - viewport}px)` : "";
+      setAway(away);
     },
     [phone, hidden],
   );
