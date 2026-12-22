@@ -221,6 +221,9 @@ not built in v1.
   routine plan. Recheck scope, target, model, dependencies, decisions and capacity before delivering work.
   Retry only proven setup. A restart must not create another workspace or enqueue a second brief. The internal
   dispatcher has no production issuer or agent entry point (ADR 0237).
+- R11.12 Only the dispatched orchestrator can rely on live coverage instead of confirming its detailed plan
+  again. Admit delegated runs and cuts only within that member's approved pipelines and model. Escalate
+  ambiguity, material changes and consequential decisions. Publication still needs separate approval.
 
 ## R12. Actions
 
@@ -280,7 +283,7 @@ not built in v1.
 - R16.2 Mutating requests are idempotent through client-supplied keys.
 - R16.3 Mutating agent tools are replay-safe through operation receipts keyed by the job and tool call. Project
   Agent question and answer tools and `propose_supervision` send the tool call id as their `Idempotency-Key`;
-  `review_supervision` is a read.
+  `review_supervision` and `plan_coverage` are reads.
 
 ## R17. Settings
 

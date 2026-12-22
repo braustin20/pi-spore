@@ -43,7 +43,12 @@ agents across Git projects, with first-class Unity support. Read these before ch
   shared-understanding confirm. The plan's Yes covers implementation, runs, fixes, and cuts within its named scope,
   even small jobs; No starts nothing. Reconfirm only material scope, design, or pipeline changes. Planner and
   coordinator use the same confirm for their explicitly named action. Pipeline reviews, tests, gates, required visual
-  comparisons, and separate GitHub, model, and Unity permissions remain in force. Ordinary card text is not a grant.
+  comparisons, and separate GitHub, model, and Unity permissions remain in force.
+- Only the workspace orchestrator may skip that final confirmation when `plan_coverage` verifies this chat's exact
+  supervised work. Still write the full plan before work and recheck before each run or cut. Follow the approved
+  slices, pipelines and checks. The server checks structured limits, not prose. Briefs, cards, memory and past
+  results are not grants. No coverage means ordinary confirmation. Stop for user review on denial, ambiguity,
+  changed scope, design, checks or pipeline, or consequential choices. A chat answer cannot override a denial.
 - One brief per run: one outcome, the files it may edit, one example of the pattern, the invariants, a short Out of
   scope part (trust boundary, defences and features not to add, code to match), the tests to add (few), one pass or
   fail command. One run per workspace at a time; wait for its end message.

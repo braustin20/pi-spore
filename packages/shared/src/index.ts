@@ -328,6 +328,8 @@ export { slugify } from "./slug.js";
 export {
   NON_CODE_APPROVAL,
   NonCodeSubject,
+  PlanCoverage,
+  PlanCoverageRequest,
   ProposeSupervisionRequest,
   ReviewSupervisionRequest,
   SupervisionDraft,

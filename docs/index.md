@@ -311,8 +311,8 @@ section, update this map in the same change.
   Accepted; supersedes the rest of 0204, 0205 and 0212, clarifies 0222.
 - [0236](decisions/0236-shared-local-messaging.md): Share one credential-free loopback conversation per project.
   Accepted; amends 0226 and clarifies 0228 and 0229.
-- [0237](decisions/0237-supervised-card-start.md): One user authorization for an isolated supervised start and
-  plan, with no production issuer. Accepted; amends 0100, 0162 and 0227.
+- [0237](decisions/0237-supervised-card-start.md): One authorization for an isolated start and plan, with live
+  coverage for delegated runs and no production issuer. Accepted; amends 0100, 0162 and 0227.
 
 ## Hermes operator docs
 

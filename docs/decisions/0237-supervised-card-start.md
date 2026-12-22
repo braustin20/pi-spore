@@ -3,7 +3,7 @@
 - Status: Accepted; narrowly amends [0100](0100-agent-cards-and-approvals.md),
   [0162](0162-orchestrator-starts-pipeline-runs.md) and [0227](0227-confirm-the-named-action.md)
 - Date: 2026-12-22
-- Requirements: R3.4, R3.10, R6, R11.8–11, R16.3
+- Requirements: R3.4, R3.10, R6, R11.8–12, R16.3
 
 ## Context
 
@@ -23,8 +23,14 @@ The internal dispatcher consumes a reference for one new isolated workspace. It 
 approved member, target, model, prerequisites and slot before setup. Only proven setup may be resumed. Commit
 the card link, move, worker brief and completion receipt together. Never infer completion from a workspace row.
 
+The bound orchestrator records the detailed plan and checks live coverage before relying on that consent.
+Only an exact match replaces the ordinary confirmation. The pipelines service independently rechecks the
+active grant and current bindings at admission. It limits starts to that member's pipeline IDs and approved
+worker model, and cuts to the same grant's runs. The orchestrator must compare prose, stop on ambiguity and
+bring changes to the user. A chat answer cannot override a denial.
+
 There is **no production issuer**. Only test fixtures supply authorization. Neither planner tools nor agents
-can dispatch. This decision does not enable pipeline admission or change the running chat's confirmation rules.
+can dispatch.
 
 ## Consequences
 

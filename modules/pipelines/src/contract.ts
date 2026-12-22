@@ -34,6 +34,18 @@ export interface StartRunRequest {
   cuts?: string[];
 }
 
+/** Prepare delegated starts only. The returned check runs in the insert transaction. */
+export type PipelineAdmission = (
+  workspaceId: string,
+  request: Readonly<StartRunRequest>,
+  cutOf?: string,
+) => Promise<((runId: string, workerModel: string | undefined) => void) | undefined>;
+
+export const PipelineAdmissionKey = defineInterface<(prepare: PipelineAdmission) => void>(
+  "pipelines",
+  "admission",
+);
+
 export interface Pipelines {
   /**
    * Starts a run as `POST /api/pipelines/workspaces/:id/runs` does, with the same errors: 409 `workspace_not_active`,

@@ -1,13 +1,17 @@
 import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
+import { AgentsKey } from "@pi-spore/mod-agents/server";
 import { QuestionsKey } from "@pi-spore/mod-attention/server";
+import { BridgeKey } from "@pi-spore/mod-bridge/server";
 import { CardsKey, IsolatedStartKey } from "@pi-spore/mod-kanban/server";
+import { PipelineAdmissionKey } from "@pi-spore/mod-pipelines/server";
 import { ProjectsKey } from "@pi-spore/mod-projects/server";
 import { SupervisionKey } from "@pi-spore/mod-supervision/server";
 import { SupervisionEvidenceKey } from "@pi-spore/mod-supervision-evidence/server";
 import { WorkspacesKey } from "@pi-spore/mod-workspaces/server";
-import type { ServerModule } from "@pi-spore/module-api";
+import { ApiError, type ServerModule } from "@pi-spore/module-api";
 import { type Project, parse } from "@pi-spore/shared";
-import Type from "typebox";
+import Type, { type Static } from "typebox";
 import { type DispatchResult, SupervisionDispatchKey } from "./contract.js";
 
 export * from "./contract.js";
@@ -29,6 +33,10 @@ const MIGRATIONS = [
     chatId TEXT,
     deliveryId TEXT,
     UNIQUE (versionId, slot)
+  )`,
+  `CREATE TABLE supervision_dispatch_runs (
+    runId TEXT PRIMARY KEY,
+    grantHash TEXT NOT NULL
   )`,
 ];
 
@@ -60,7 +68,16 @@ const Setup = Type.Object(
   strict,
 );
 
+type Authorization = Static<typeof Authorization>;
+type Setup = Static<typeof Setup>;
+const digest = (raw: string) => createHash("sha256").update(raw).digest("hex");
+const denied = (reason: string) => new ApiError(403, "supervision_denied", reason);
+
 interface Claim {
+  reference: string;
+  cardId: string;
+  versionId: string;
+  slot: number;
   grantHash: string;
   workspaceId: string;
   setup: string | null;
@@ -72,8 +89,11 @@ export const supervisionDispatchModule: ServerModule = {
   id: "supervision-dispatch",
   core: false,
   requires: [
+    "agents",
     "attention",
+    "bridge",
     "kanban",
+    "pipelines",
     "projects",
     "supervision",
     "supervision-evidence",
@@ -82,6 +102,7 @@ export const supervisionDispatchModule: ServerModule = {
   setup(host) {
     const { store } = host;
     store.migrate("supervision-dispatch", MIGRATIONS);
+    const agents = host.use(AgentsKey);
     const cards = host.use(CardsKey);
     const startIsolated = host.use(IsolatedStartKey);
     const questions = host.use(QuestionsKey);
@@ -95,7 +116,7 @@ export const supervisionDispatchModule: ServerModule = {
         "SELECT authorization FROM supervision_dispatch_grants WHERE reference = ? AND active = 1",
         reference,
       );
-      if (!row) throw new Error("No active supervision authorization");
+      if (!row) throw denied("No active supervision authorization");
       return row.authorization;
     }
 
@@ -107,19 +128,195 @@ export const supervisionDispatchModule: ServerModule = {
       return { status: "started", workspaceId, chatId, deliveryId };
     }
 
+    function checkMember(project: Project, grant: Authorization, workspaceId?: string) {
+      const { projectId, versionId, cardId, model, base, activeLimit, slot } = grant;
+      const { draft, current } = supervision.review(project, { versionId });
+      const plan = draft.members.find((m) => m.cardId === cardId);
+      const live = current.find((m) => m.cardId === cardId);
+      if (!plan || !live?.facts || live.changes.some((c) => c !== "availability" || !workspaceId))
+        throw denied(`Review the changed card: ${live?.changes.join(", ") || "missing member"}`);
+      const { facts } = live;
+      if (
+        facts.archived ||
+        facts.blocked ||
+        facts.workspaceId !== workspaceId ||
+        (workspaceId
+          ? facts.column !== "in-progress"
+          : !["backlog", "ready"].includes(facts.column))
+      )
+        throw denied("The card is not available for this work");
+      if (facts.unresolvedTarget || (plan.result.kind === "pr" && plan.result.base !== base))
+        throw denied("The authorized base does not match a resolved target");
+      if (
+        (facts.model && facts.model !== model) ||
+        plan.slices.some((s) => !draft.allowedPipelines.includes(s.pipeline))
+      )
+        throw denied("The member needs a different model or pipeline");
+      const places = workspaces.list({ projectId });
+      if (
+        plan.openDecisions.length ||
+        questions.openDecisions(new Set(places.map((w) => w.id))).length
+      )
+        throw denied("Resolve open project decisions first");
+      if (
+        draft.projectId !== projectId ||
+        draft.versionId !== versionId ||
+        activeLimit !== draft.activeLimit ||
+        slot > activeLimit
+      )
+        throw denied("The authorization does not match the plan or active limit");
+      return plan;
+    }
+
+    function checkWorkspace(workspaceId: string, grant: Authorization, setup: Setup) {
+      const copy = workspaces.get(workspaceId);
+      if (
+        copy.projectId !== grant.projectId ||
+        copy.isolation !== "new" ||
+        copy.planner ||
+        copy.state !== "active" ||
+        copy.updatedAt !== setup.updatedAt ||
+        copy.base !== grant.base ||
+        copy.line !== setup.line ||
+        workspaces.archiving().has(workspaceId)
+      )
+        throw denied("The reserved workspace changed or is unavailable");
+      return copy;
+    }
+
+    async function verifyTarget(
+      project: Project,
+      workspaceId: string,
+      grant: Authorization,
+      setup: Setup,
+    ) {
+      const workspace = checkWorkspace(workspaceId, grant, setup);
+      const provider = projects.vcsFor(project);
+      const lines = await provider.lines?.list({ ...project, path: workspace.path });
+      if (
+        !lines?.lines.includes(grant.base) ||
+        lines.current !== setup.line ||
+        !provider.verifyCheckout
+      )
+        throw denied("The checkout no longer matches the reserved branch and base");
+      const proof = await provider.verifyCheckout(workspace, [setup.head], setup.warnings);
+      if (!proof.ok) throw denied(proof.reason);
+    }
+
+    async function prepareCoverage(workspaceId: string, agentId: string | undefined) {
+      const reserved = store.get<Claim>(
+        "SELECT * FROM supervision_dispatch_claims WHERE workspaceId = ? OR chatId = ?",
+        workspaceId,
+        agentId ?? null,
+      );
+      if (!reserved) return;
+      const { reference, grantHash, chatId, deliveryId } = reserved;
+      if (
+        !reserved.setup ||
+        !deliveryId ||
+        !chatId ||
+        chatId !== agentId ||
+        reserved.workspaceId !== workspaceId
+      )
+        throw denied("This is not the dispatched chat");
+      const raw = authorization(reference);
+      if (digest(raw) !== grantHash) throw denied("Authorization changed after reservation");
+      const grant = parse(Authorization, JSON.parse(raw), "supervision authorization");
+      const { projectId, versionId, cardId, slot, model } = grant;
+      if (reserved.cardId !== cardId || reserved.versionId !== versionId || reserved.slot !== slot)
+        throw denied("The reservation does not match the authorization");
+      const setup = parse(Setup, JSON.parse(reserved.setup), "workspace setup");
+      const project = await projects.get(projectId);
+      const check = () => {
+        if (authorization(reference) !== raw || !isDeepStrictEqual(reserved, claim(reference)))
+          throw denied("Supervision changed during admission");
+        const chat = agents.get(chatId);
+        if (
+          chat.workspaceId !== workspaceId ||
+          chat.kind !== "worker" ||
+          chat.role !== "orchestrator" ||
+          !chat.active ||
+          agents.isClosed(chat.id) ||
+          agents.liveState(chat.id).model !== model
+        )
+          throw denied("The dispatched chat or its model changed");
+        checkWorkspace(workspaceId, grant, setup);
+        const linked = cards.forWorkspace(workspaceId);
+        if (linked.length !== 1 || linked[0]?.id !== cardId)
+          throw denied("The workspace card link changed");
+        const { outcome, scope, slices, checks, result } = checkMember(project, grant, workspaceId);
+        const allowedPipelines = [...new Set(slices.map((s) => s.pipeline))];
+        return { versionId, cardId, outcome, scope, slices, checks, result, allowedPipelines };
+      };
+      const plan = check();
+      const evidenceNow = await evidence.verifyCreated(
+        { ...grant, exact: true },
+        {
+          workspace: workspaces.get(workspaceId),
+          warnings: setup.warnings,
+        },
+      );
+      if ("reason" in evidenceNow) throw denied(evidenceNow.reason);
+      await verifyTarget(project, workspaceId, grant, setup);
+      return {
+        plan,
+        grantHash,
+        model,
+        recheck() {
+          check();
+          if (evidenceNow.status === "verified") evidenceNow.assertBindings();
+        },
+      };
+    }
+
+    host.use(BridgeKey).setCoverageReader(async ({ workspaceId, agentId }) => {
+      const coverage = await prepareCoverage(workspaceId, agentId);
+      coverage?.recheck();
+      return coverage?.plan ?? null;
+    });
+
+    host.use(PipelineAdmissionKey)(async (workspaceId, request, cutOf) => {
+      const coverage = await prepareCoverage(workspaceId, request.askingAgentId);
+      if (!coverage) return;
+      const { plan, grantHash, model } = coverage;
+      if (
+        request.workerModel !== undefined ||
+        (!cutOf &&
+          (!plan.allowedPipelines.includes(request.pipeline) ||
+            request.previousRunId !== undefined ||
+            request.cuts !== undefined ||
+            request.testsFrom !== undefined))
+      )
+        throw denied("This run is outside the approved member pipelines");
+      return (runId, workerModel) => {
+        coverage.recheck();
+        if (workerModel !== model) throw denied("The pipeline worker needs the approved model");
+        if (
+          cutOf &&
+          !store.get(
+            "SELECT 1 FROM supervision_dispatch_runs WHERE runId = ? AND grantHash = ?",
+            cutOf,
+            grantHash,
+          )
+        )
+          throw denied("The passed run was not admitted under this plan");
+        store.run("INSERT INTO supervision_dispatch_runs VALUES (?, ?)", runId, grantHash);
+      };
+    });
+
     async function dispatch(reference: string): Promise<DispatchResult> {
       const prior = claim(reference);
       if (prior?.chatId || prior?.deliveryId) return receipt(prior);
       const raw = authorization(reference);
       const grant = parse(Authorization, JSON.parse(raw), "supervision authorization");
-      const hash = createHash("sha256").update(raw).digest("hex");
+      const hash = digest(raw);
       if (prior && prior.grantHash !== hash)
         throw new Error("Authorization changed after reservation");
       if (prior && !prior.setup)
         throw new Error(
           "Setup failed or was interrupted. Inspect the reservation before proceeding.",
         );
-      const { projectId, cardId, versionId, base, model, slot, activeLimit } = grant;
+      const { projectId, cardId, versionId, base, model, slot } = grant;
       const workspaceId = prior?.workspaceId ?? host.newId();
       const path = { ...grant, exact: true };
       let project: Project;
@@ -132,37 +329,8 @@ export const supervisionDispatchModule: ServerModule = {
       function check() {
         if (authorization(reference) !== raw) throw new Error("Supervision authorization changed");
         checkEvidence?.();
-        const { draft, current } = supervision.review(project, { versionId });
-        const plan = draft.members.find((m) => m.cardId === cardId);
-        const live = current.find((m) => m.cardId === cardId);
-        if (!plan || !live?.facts || live.changes.length)
-          throw new Error(
-            `Review the changed card: ${live?.changes.join(", ") || "missing member"}`,
-          );
-        const { facts } = live;
+        checkMember(project, grant);
         if (
-          facts.archived ||
-          facts.workspaceId ||
-          facts.blocked ||
-          !["backlog", "ready"].includes(facts.column)
-        )
-          throw new Error("The card is not available for a new start");
-        if (facts.unresolvedTarget || (plan.result.kind === "pr" && plan.result.base !== base))
-          throw new Error("The authorized base does not match a resolved target");
-        if (
-          (facts.model && facts.model !== model) ||
-          plan.slices.some((s) => s.pipeline !== "default")
-        )
-          throw new Error("The member needs a different model or pipeline");
-        const places = workspaces.list({ projectId });
-        if (
-          plan.openDecisions.length ||
-          questions.openDecisions(new Set(places.map((w) => w.id))).length
-        )
-          throw new Error("Resolve open project decisions first");
-        if (
-          activeLimit !== draft.activeLimit ||
-          slot > activeLimit ||
           store.get(
             `SELECT 1 FROM supervision_dispatch_claims WHERE reference != ?
            AND (cardId = ? OR (versionId = ? AND slot = ?))`,
@@ -174,18 +342,9 @@ export const supervisionDispatchModule: ServerModule = {
         )
           throw new Error("The card or active slot is unavailable");
         if (setup) {
-          const copy = workspaces.get(workspaceId);
-          if (
-            copy.projectId !== projectId ||
-            copy.isolation !== "new" ||
-            copy.state !== "active" ||
-            copy.updatedAt !== setup.updatedAt ||
-            copy.base !== base ||
-            copy.line !== setup.line ||
-            workspaces.archiving().has(workspaceId) ||
-            cards.forWorkspace(workspaceId).length
-          )
-            throw new Error("The reserved workspace changed or is in use");
+          checkWorkspace(workspaceId, grant, setup);
+          if (cards.forWorkspace(workspaceId).length)
+            throw new Error("The reserved workspace is in use");
         }
       }
 
@@ -245,15 +404,9 @@ export const supervisionDispatchModule: ServerModule = {
           if ("reason" in after) throw new Error(after.reason);
           if ((before.status === "empty") !== (after.status === "empty"))
             throw new Error("The prerequisite path changed during setup");
-          const lines = await provider.lines.list({ ...project, path: workspace.path });
-          if (
-            !lines.lines.includes(base) ||
-            lines.current !== setup.line ||
-            (await provider.changes.head(workspace)) !== setup.head
-          )
-            throw new Error("The checkout no longer matches the reserved branch and base");
-          const proof = await provider.verifyCheckout(workspace, [setup.head], setup.warnings);
-          if (!proof.ok) throw new Error(proof.reason);
+          await verifyTarget(project, workspaceId, grant, setup);
+          if ((await provider.changes.head(workspace)) !== setup.head)
+            throw new Error("The checkout no longer matches the reserved head");
           if (after.status === "verified") {
             await after.assertCurrent();
             checkEvidence = after.assertBindings;

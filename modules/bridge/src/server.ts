@@ -36,8 +36,10 @@ import {
   MergeLaneRequest,
   OpenRunPrRequest,
   OpenWorkspacePrRequest,
+  PlanCoverageRequest,
   ProposeSupervisionRequest,
   PushLineRequest,
+  parse,
   parseJsonBody,
   ReviewSupervisionRequest,
   ReviseLaneRequest,
@@ -116,7 +118,12 @@ export const bridgeModule: ServerModule = {
     workspaces.setProjectStatusReader(readProjectStatus);
     registerMemory(host, readProjectStatus);
     let requestWorkspacePr: Parameters<Bridge["setPrRequester"]>[0] | undefined;
+    let readCoverage: Parameters<Bridge["setCoverageReader"]>[0] | undefined;
     host.provide(BridgeKey, {
+      setCoverageReader(read) {
+        if (readCoverage) throw new Error("The bridge already has a plan coverage reader");
+        readCoverage = read;
+      },
       setCachedPrReader(read) {
         if (cachedPr) throw new Error("The bridge module already has a cached PR reader");
         cachedPr = read;
@@ -572,6 +579,13 @@ export const bridgeModule: ServerModule = {
       const call = projectCall(caller, c.req.header("idempotency-key"), body);
       const request = parseJsonBody(AnswerProjectQuestionRequest, body, "project answer");
       return c.json(projectQuestions.answer(caller, request, call));
+    });
+    host.routes.get("/supervision/coverage", async (c) => {
+      const caller = bridgeCaller(c);
+      requireWorker(caller, "orchestrator");
+      parse(PlanCoverageRequest, c.req.query(), "plan coverage");
+      c.header("Cache-Control", "no-store");
+      return c.json(readCoverage ? await readCoverage(caller) : null);
     });
     host.routes.post("/supervision/propose", async (c) => {
       const caller = bridgeCaller(c);

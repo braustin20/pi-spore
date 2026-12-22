@@ -51,6 +51,8 @@ import {
 import Type, { type Static } from "typebox";
 import {
   LatestPipelineKey,
+  type PipelineAdmission,
+  PipelineAdmissionKey,
   type Pipelines,
   PipelinesKey,
   type StartRunRequest,
@@ -747,6 +749,11 @@ export const pipelinesModule: ServerModule = {
     const userDir = join(host.home.root, "pipelines");
     const bootId = host.newId();
     let laneLookup: Parameters<Pipelines["setLaneLookup"]>[0] | undefined;
+    let prepareAdmission: PipelineAdmission | undefined;
+    host.provide(PipelineAdmissionKey, (prepare) => {
+      if (prepareAdmission) throw new Error("Pipeline admission already registered");
+      prepareAdmission = prepare;
+    });
 
     const loadRun = (id: string) =>
       host.store.get<RunRow>("SELECT * FROM pipelines_runs WHERE id = ?", id);
@@ -2827,6 +2834,7 @@ export const pipelinesModule: ServerModule = {
           "worker_gone",
           `The worker agent of pipeline run ${run.id} is gone. ${NEW_RUN}`,
         );
+      return worker;
     };
 
     /**
@@ -2836,7 +2844,7 @@ export const pipelinesModule: ServerModule = {
     const start = async (
       workspaceId: string,
       request: StartRunRequest,
-      cutOf?: RunRow,
+      source: "user" | "agent" | RunRow,
     ): Promise<PipelineRun> => {
       const workspace = workspaces.get(workspaceId);
       if (workspace.state !== "active") {
@@ -2847,6 +2855,9 @@ export const pipelinesModule: ServerModule = {
         );
       }
       requireNoActiveRun(workspace.id);
+      const cutOf = typeof source === "string" ? undefined : source;
+      const admit =
+        source === "user" ? undefined : await prepareAdmission?.(workspaceId, request, cutOf?.id);
       const entry = cutOf
         ? cutPipeline()
         : (await entriesOf(workspace.id)).find((found) => found.id === request.pipeline);
@@ -2912,11 +2923,11 @@ export const pipelinesModule: ServerModule = {
       const askingAgentId = request.askingAgentId ?? (await agents.activeWorker(workspace.id)).id;
       const runId = host.store.transaction(() => {
         requireNoActiveRun(workspace.id);
-        if (cutOf) {
-          requireNewest(cutOf);
-          requireWorker(cutOf);
-        }
+        if (cutOf) requireNewest(cutOf);
+        const reuse = cutOf && requireWorker(cutOf);
         const id = host.newId();
+        const worker = entry.stages[0];
+        admit?.(id, reuse ? agents.liveState(reuse).model : worker && modelOf(worker));
         host.store.run(
           `INSERT INTO pipelines_runs (id, workspace_id, pipeline_id, source, path, hash, stages, brief,
              asking_agent_id, worker_model, previous_run_id, fix_base, name, bug_fix, cuts, state, stage_index,
@@ -3009,7 +3020,7 @@ export const pipelinesModule: ServerModule = {
       report,
       askStage,
       answerStage,
-      start,
+      start: (workspaceId, request) => start(workspaceId, { ...request }, "agent"),
       cut,
       requireModel,
       get: (runId) => viewOf(requireRun(runId)),
@@ -3061,7 +3072,7 @@ export const pipelinesModule: ServerModule = {
 
     host.routes.post("/workspaces/:id/runs", async (c) => {
       const request = parseJsonBody(StartPipelineRequest, await c.req.text(), "pipeline request");
-      return c.json({ run: await start(c.req.param("id"), request) }, 201);
+      return c.json({ run: await start(c.req.param("id"), request, "user") }, 201);
     });
 
     host.routes.get("/runs/:id", (c) => c.json({ run: viewOf(requireRun(c.req.param("id"))) }));

@@ -1,5 +1,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import {
+  PlanCoverage,
+  PlanCoverageRequest,
   ProposeSupervisionRequest,
   ReviewSupervisionRequest,
   SupervisionDraft,
@@ -14,7 +16,28 @@ export function registerSupervisionTools(
   client: BridgeClient,
   env: BridgeEnv,
 ): void {
-  if (env.chatKind !== "planner" || env.runRole || env.helper) return;
+  if (env.runRole || env.helper) return;
+  if (env.chatKind === "worker") {
+    pi.registerTool({
+      name: "plan_coverage",
+      label: "Check plan coverage",
+      description:
+        "Read this chat's live supervised plan before relying on prior consent. Null means ordinary planning and user confirmation. On denial, stop and ask the user.",
+      parameters: PlanCoverageRequest,
+      async execute(_toolCallId, _params, signal) {
+        const plan = await client.call(
+          PlanCoverage,
+          "supervision/coverage",
+          signal ? { signal } : {},
+        );
+        return {
+          content: text(plan ? JSON.stringify(plan) : "No coverage. Confirm the plan on Home."),
+          details: plan,
+        };
+      },
+    });
+  }
+  if (env.chatKind !== "planner") return;
 
   pi.registerTool<typeof ProposeSupervisionRequest, SupervisionDraft>({
     name: "propose_supervision",

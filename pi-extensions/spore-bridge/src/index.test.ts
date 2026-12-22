@@ -1493,6 +1493,8 @@ describe("supervision tools", () => {
   it("registers proposal and review only for planner chats, not helpers or other contexts", () => {
     const cases = [
       [{}, false],
+      [{ PI_SUBAGENT_CHILD: "1" }, false],
+      [{ PI_SUBAGENT_EXTENSION_BINDINGS: "e30=" }, false],
       [{ PI_SPORE_CHAT_KIND: "planner" }, true],
       [{ PI_SPORE_CHAT_KIND: "side" }, false],
       [{ PI_SPORE_CHAT_KIND: "planner", PI_SUBAGENT_CHILD: "1" }, false],
@@ -1513,6 +1515,7 @@ describe("supervision tools", () => {
       const where = JSON.stringify(env);
       expect(pi.tools.has("propose_supervision"), where).toBe(expected);
       expect(pi.tools.has("review_supervision"), where).toBe(expected);
+      expect(pi.tools.has("plan_coverage"), where).toBe(Object.keys(env).length === 0);
     }
   });
 

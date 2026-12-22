@@ -311,7 +311,7 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     `pi-extensions/spore-bridge/src/rules.ts`; [ADR 0227](decisions/0227-confirm-the-named-action.md)). They investigate
     directly with available tools and ask only for decisions. Clarification may take rounds, each one
     `request_human_input` with independent open decisions and recommendations; more than about 4 rounds means split
-    first. Every plan ends with one final `request_human_input` on Home containing one confirm step, as the last tool
+    first. A plan needing consent ends with one `request_human_input` on Home containing one confirm step, as the last tool
     call, then stop. Its self-contained Markdown prompt uses **Is this the shared understanding?**, **Outcome** with
     short `-` bullets, separate **Decisions** and **Assumptions**, and **Implementation and checks** when relevant,
     omitting empty groups and ending with a bold role-specific Yes action. Attachments are optional reading through
@@ -321,8 +321,10 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     changes. Planner Yes writes proposed cards only; coordinator Yes names only the actual next action and grants no
     lane authority. No starts nothing; gather feedback, revise, and reconfirm. Unresolved design needs required
     comparisons first; picking a design never starts work. Record dated decisions and assumptions in the outputs.
-    Ordinary card text and inert supervision versions are not grants. If the user explicitly grants supervision in
-    future, do not ask again for runs it covers. That grant covers only the named work.
+    Only the orchestrator can skip a redundant confirmation. It still records the full plan before work and
+    checks `plan_coverage` for an exact match, including before supervised runs and cuts. Ordinary card text,
+    messages, saved drafts and old results are not grants. Denial, ambiguity, changes to scope, design, checks
+    or pipelines, and consequential choices go to the user. A chat answer cannot override a server denial.
     Every role's rules include one shared privacy block (`PRIVACY_RULES`, ADR 0031) after the role and lane rules,
     and before the docs. Private repositories are potentially public. The block is in the shared prompts for every
     project. It requires minimized capture and retrieval; "the user", relative paths, placeholders, and synthetic fixtures
@@ -664,7 +666,8 @@ See [ADR 0004](decisions/0004-state-in-sqlite.md).
 - **Supervised starts.** `supervision_dispatch_grants` holds active authorization separately from drafts.
   Only tests populate it. `supervision_dispatch_claims` reserves one workspace ID per reference and card, and
   one slot per version and slot number. It binds the grant digest, successful setup evidence and final chat
-  and delivery IDs. No scheduler, release or recovery job runs.
+  and delivery IDs. `supervision_dispatch_runs` binds each admitted run and cut to its grant digest.
+  No scheduler, release or recovery job runs.
 - This is weaker than Pi Durable in one place: a model turn cut off by a crash is not replayed token by token. Pi's
   session file keeps everything up to the last completed message, and the job decides how to continue.
 
@@ -882,6 +885,12 @@ fail_first = "artifact"
   `brief` as an artifact path of the caller's workspace (404 `brief_not_found`) and calls `PipelinesKey.start` with
   `pipeline` (default `default`) and the caller as the asking chat. Side chats are refused (403 `read_only_chat`).
   The tool call id is its Idempotency-Key, so a replayed call starts no second run.
+- **Supervised admission** (ADR 0237). `supervision-dispatch` registers through `PipelineAdmissionKey` for
+  service starts and cuts. In a reserved workspace it checks live coverage (section 12) and rechecks local
+  bindings in the insert transaction. Only the bound chat can start a pipeline named by that member's slices.
+  The worker must use `spore/auto`. No model override, worker reuse or test import on a new slice. Only the
+  normal cut path can continue a passed run admitted under the same grant. The authenticated user start route
+  stays separate; its runs cannot seed supervised cuts even when they report to the same chat.
 - **End message** (ADR 0162). When a run that is not a lane ends (`passed`, `failed`, or `stopped`), its asking chat
   gets one message in the transaction that ends it: the run, its workspace, the state, the failure or stop text, and
   under `Reviews:` each reviewer stage's last review (stage, round, verdict) with its findings. A finding a polish
@@ -2702,13 +2711,13 @@ that. The caller must check permission separately.
   These are point-in-time reads, not a lock across GitHub, checkout and files. Recheck at use; never cache success
   as permission.
 
-`supervision-dispatch` exposes only `SupervisionDispatchKey.dispatch(reference)` to server modules (ADR 0237).
-There is no production issuer, route, agent tool or automatic caller. The planner remains read-only apart from
-its existing tools. This service neither admits pipelines nor changes the orchestrator's rules.
+`supervision-dispatch` exposes `SupervisionDispatchKey.dispatch(reference)` to server modules (ADR 0237).
+There is no production issuer, dispatch route, agent dispatch tool or automatic caller.
 
 - The active authorization names one project, version, member, new isolated target and explicit base,
   `spore/auto`, start and plan permission, slot, active limit and exact prerequisite bindings. The member must
-  use `default` slices, have no conflicting model and still be unchanged, unlinked and in Backlog or Ready.
+  name only pipelines from the version's `allowedPipelines`, have no conflicting model and still be unchanged,
+  unlinked and in Backlog or Ready.
   Open blockers, member decisions or open project questions and approvals hold the start. The provider must
   support branch, head and checkout verification.
 - Kanban serializes conflicting starts across ordinary, approval and internal callers. `IsolatedStartKey` uses
@@ -2722,6 +2731,11 @@ its existing tools. This service neither admits pipelines nor changes the orches
   bounded memory query and receipt commit together. `started` replays the original workspace, chat and delivery
   IDs even after revocation; that receipt is not current authority. `held` gives a reason. Enqueue is once;
   the existing delivery transport is still at least once.
+- Live coverage requires a completed reservation, the same active grant and digest, slot, project, version,
+  member, active orchestrator and model. The card must now be In progress and the only card linked to that
+  active copy. Recheck scope, dependencies, blockers, decisions, prerequisite evidence and target. The branch
+  may advance but must contain the reserved head. Git and external evidence checks are point-in-time reads.
+  The service checks structured limits; comparing plan and brief prose to the approved work is the chat's job.
 
 API under `/api/kanban`:
 
@@ -3439,6 +3453,11 @@ row and is tried again on the next sweep. Each kind of data deleted gets one log
   /api/bridge/supervision/review` accepts `{ versionId? }` from the same caller and answers the saved draft with
   current changes, latest when the id is omitted. Both derive the project from the authenticated planner workspace
   and refuse other or inactive chats. Neither route changes the board or grants consent.
+- `plan_coverage` uses `GET /api/bridge/supervision/coverage` without parameters or a receipt. Only an active
+  orchestrator outside a run can read it. It returns `null` for ordinary work or the bound version and card IDs,
+  outcome, scope, checks, slices, member pipeline IDs and result. Stale or incomplete reservations fail rather
+  than returning `null`. Helpers do not get this tool or the pipeline tools; they share the parent's token, so
+  this distinction is in the extension, not a separate server identity.
 - Planner orientation, knowledge, memory and report routes under `/api/bridge/memory` are in section 14.
 - CLI for approvals: `pi-spore approvals list [--all]`, `pi-spore approvals approve <id>`, `pi-spore approvals
   decline <id> [--note text]`.
