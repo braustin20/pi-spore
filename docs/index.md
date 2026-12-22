@@ -305,6 +305,8 @@ section, update this map in the same change.
   require separate public escalation fields. Accepted; amends 0230.
 - [0232](decisions/0232-planner-supervision-drafts.md): Planners can save and review inert supervision versions
   without gaining authority. Accepted; amends 0174.
+- [0233](decisions/0233-non-code-result-evidence.md): Bind Home acceptance to one current non-code result.
+  Accepted.
 
 ## Hermes operator docs
 

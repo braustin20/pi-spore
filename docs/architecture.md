@@ -658,6 +658,10 @@ See [ADR 0004](decisions/0004-state-in-sqlite.md).
   registered project and either an exact version ID or the latest insert, independent of the originating chat.
   The bridge exposes these operations only to the authenticated active planner; proposal writes use its scoped
   tool-call receipt and reviews accept only the latest or an exact project-local version.
+- **Non-code evidence.** `supervision_evidence_results` keeps the submission key, project, supervision version,
+  card, workspace, relative artifact path, fingerprint, per-card version number and Home approval ID. Only the
+  decision changes. The evidence owner records it in the same transaction as the approval. It does not store
+  file bodies or return notes.
 - This is weaker than Pi Durable in one place: a model turn cut off by a crash is not replayed token by token. Pi's
   session file keeps everything up to the last completed message, and the job decides how to continue.
 
@@ -1790,7 +1794,8 @@ See [ADR 0008](decisions/0008-questions-up-the-chain.md). Requirements R3.5, R5.
   name, a row shows its chat's `activity` as a muted line, cut to the row's width, with the full text as its title;
   on a phone that line takes the whole row. The Home rail
   icon shows the count of items and interrupted jobs through `RailItem.useBadge`.
-- The chat page shows its own open questions and approvals at the end of the chat, so the user need not go to Home. The
+- The chat page shows its own open questions and approvals at the end of the chat, except `non-code-result`,
+  which only Home presents. Its notifications omit the workspace, chat, card and file details and link to Home. The
   agents web interface has `AgentsWebKey.addChatPanel(id, component)`: the chat page renders each added component,
   given the chat's id, at the end of an active chat's scrolling list, after the messages and dialogs. The user can
   scroll up to read the chat before answering. The chat follows a panel that grows (`useFollowBottom` watches the
@@ -1874,7 +1879,8 @@ See [ADR 0008](decisions/0008-questions-up-the-chain.md). Requirements R3.5, R5.
   - `POST /api/attention/approvals/:id/decline` `{ note? }` stores the decline and delivers it with the note.
   - A kind's optional `decided(subject, approval, approved)` runs inside the transaction that stores either
     decision; a throw rolls it back and leaves the approval open. Pipelines use it for `pipeline-round-limit` and
-    `pipeline-local-implementer`; runs for `lane-model` and `run-pr`; github-pr for `workspace-pr`.
+    `pipeline-local-implementer`; runs for `lane-model` and `run-pr`; github-pr for `workspace-pr`;
+    supervision-evidence for `non-code-result` (section 12).
   - Kinds now: `card-start` (kanban), `lane-model` and `run-pr` (runs, section 9), `workspace-pr` (github-pr,
     section 11e), `pipeline-round-limit` and `pipeline-local-implementer` (pipelines). A `pipeline-round-limit` subject is `{ runId, stage, action }` with
     `action` `fix` or `accept` (section 8). A `run-pr` subject is `{ runId, title, body, base, head }`; approve
@@ -3113,6 +3119,24 @@ original version before label lookup; a fresh active planner chat can read the l
 version. Saving and reviewing never change the board, file an approval, or start work. Any future consent or
 dispatch must revalidate the exact version against current facts and obtain separate permission; no such authority
 is granted by these tools.
+
+`supervision-evidence` provides `SupervisionEvidenceKey` downstream of supervision (ADR 0233). There is no
+production submitter, bridge tool or submission route. A trusted server caller must resolve the binding
+`{ projectId, versionId, cardId, workspaceId }` from agreed work, not a planner assertion.
+
+- `submit(binding, path, key)` checks the exact draft member's non-code declaration, current project, scope and
+  workspace link. It requires an active worker chat and one workspace UTF-8 text artifact. It files a Home
+  approval and returns `{ approvalId, version }`. Reusing the same globally unique key and inputs returns that
+  receipt, never a fresh read or decision. A new submission supersedes all earlier ones for the project and card,
+  even at the same path. A superseded open request can still be returned, not accepted.
+- Home shows the file name and submission number. `GET /api/supervision-evidence/results/:id` takes the approval
+  ID and user token, never a path. It returns uncached plain text for the viewer. The reader, acceptance and
+  later checks all recheck the binding, latest submission and artifact fingerprint (file identity, change time
+  and bytes). Changes can invalidate a result even if the text looks the same. The approval rejects edited
+  subjects. Return sends the optional note to the worker through attention.
+- `verifyAcceptance(binding)` returns `{ ok: true, approvalId, version }` only for current accepted evidence,
+  otherwise `{ ok: false, reason }`. Call it again at use time. It does not check the dependency graph, grant
+  authority, verify code, or start work. Outside work without trusted evidence must wait.
 
 API under `/api/kanban`:
 

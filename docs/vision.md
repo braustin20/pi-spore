@@ -215,6 +215,9 @@ not built in v1.
 - R11.9 A code dependency needs both a verified merge and the resulting commit in the dependent checkout's
   history. Done is not proof. Outside blockers need their own evidence, not the dependent's target. These
   checks grant no authority.
+- R11.10 A non-code dependency needs the user's Home acceptance of the current submission for that exact
+  supervision member. A returned, missing, replaced or superseded result does not count. Acceptance never
+  substitutes for a code merge or grants permission to start work.
 
 ## R12. Actions
 

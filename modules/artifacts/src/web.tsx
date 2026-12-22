@@ -1,7 +1,7 @@
 import { AgentsWebKey } from "@pi-spore/mod-agents/web";
 import { AttentionWebKey } from "@pi-spore/mod-attention/web";
 import { WorkspaceViewKey } from "@pi-spore/mod-workspaces/web";
-import { useApi, type WebModule } from "@pi-spore/module-api";
+import { defineInterface, useApi, type WebModule } from "@pi-spore/module-api";
 import {
   type ArtifactInfo,
   ArtifactsEvent,
@@ -256,11 +256,17 @@ function QuestionArtifactLink({
   );
 }
 
+export const ArtifactsWebKey = defineInterface<{ ArtifactView: typeof ArtifactView }>(
+  "artifacts",
+  "web",
+);
+
 export const artifactsWeb: WebModule = {
   id: "artifacts",
   requires: ["workspaces", "agents", "attention"],
   core: true,
   setup(host) {
+    host.provide(ArtifactsWebKey, { ArtifactView });
     host.use(WorkspaceViewKey).addTab({
       id: "artifacts",
       title: "Artifacts",

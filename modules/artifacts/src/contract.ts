@@ -9,6 +9,11 @@ export interface Artifacts {
   /** Regular files of the owner's folder, by path. Symlinks are skipped. Throws 404 for an unknown workspace or project. */
   list(owner: ArtifactOwner): Promise<ArtifactInfo[]>;
   read(owner: ArtifactOwner, path: string): Promise<{ info: ArtifactInfo; bytes: Buffer }>;
+  /** A fingerprint of the file identity and bytes, not just the path or last recorded write. */
+  readWorkspaceText(
+    workspaceId: string,
+    path: string,
+  ): Promise<{ bytes: Buffer; fingerprint: string }>;
   /** Creates or replaces the file. `agentId` names the agent writer; omit it for the user. */
   write(
     owner: ArtifactOwner,

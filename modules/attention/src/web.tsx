@@ -113,6 +113,7 @@ const TONES = {
 function notifyItem(item: InboxItem, shownChat: () => string | undefined): void {
   if (
     item.kind !== "notice" &&
+    itemHref(item) !== "#/" &&
     item.chat.id === shownChat() &&
     document.visibilityState === "visible"
   ) {
@@ -147,7 +148,7 @@ function Where({
   children?: ReactNode;
 }) {
   return (
-    <div className="flex flex-wrap items-center gap-2 text-sm">
+    <div className="flex flex-wrap items-center gap-2 text-sm [overflow-wrap:anywhere]">
       <a href={`#/workspaces/${workspace.id}`} className="font-semibold">
         {workspace.name}
       </a>
