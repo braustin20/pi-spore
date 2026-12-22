@@ -1,0 +1,130 @@
+import { ApiError, type Store } from "@pi-spore/module-api";
+import Type, { type Static } from "typebox";
+import type { DispatchPlan, DispatchSlot } from "./contract.js";
+
+export const SLOT_MIGRATION = `
+  CREATE TABLE supervision_dispatch_plans (
+    versionId TEXT PRIMARY KEY,
+    projectId TEXT NOT NULL,
+    activeLimit INTEGER NOT NULL CHECK (activeLimit > 0),
+    state TEXT NOT NULL DEFAULT 'active' CHECK (state IN ('active', 'paused', 'ended')),
+    generation INTEGER NOT NULL DEFAULT 1
+  );
+  CREATE TABLE supervision_dispatch_members (
+    reference TEXT PRIMARY KEY REFERENCES supervision_dispatch_grants,
+    versionId TEXT NOT NULL REFERENCES supervision_dispatch_plans,
+    cardId TEXT NOT NULL,
+    grantHash TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    UNIQUE (versionId, cardId),
+    UNIQUE (versionId, position)
+  );
+  ALTER TABLE supervision_dispatch_claims RENAME TO old_dispatch_claims;
+  CREATE TABLE supervision_dispatch_claims (
+    reference TEXT PRIMARY KEY,
+    grantHash TEXT NOT NULL,
+    cardId TEXT NOT NULL UNIQUE,
+    versionId TEXT NOT NULL,
+    workspaceId TEXT NOT NULL UNIQUE,
+    setup TEXT,
+    chatId TEXT,
+    deliveryId TEXT
+  );
+  INSERT INTO supervision_dispatch_claims
+    SELECT reference, grantHash, cardId, versionId, workspaceId, setup, chatId, deliveryId
+    FROM old_dispatch_claims;
+  DROP TABLE old_dispatch_claims;
+  CREATE TABLE supervision_dispatch_slots (
+    ticket INTEGER PRIMARY KEY AUTOINCREMENT,
+    reference TEXT NOT NULL UNIQUE REFERENCES supervision_dispatch_claims,
+    state TEXT NOT NULL CHECK (state IN ('active', 'queued', 'waiting'))
+  );
+  INSERT INTO supervision_dispatch_slots (reference, state)
+    SELECT reference, 'active' FROM supervision_dispatch_claims;
+`;
+
+export const Control = Type.Object(
+  {
+    versionId: Type.String({ pattern: "^\\S+$" }),
+    generation: Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }),
+    action: Type.Union([Type.Literal("pause"), Type.Literal("resume"), Type.Literal("end")]),
+  },
+  { additionalProperties: false },
+);
+
+export function planSlots(store: Store) {
+  const plan = (versionId: string) =>
+    store.get<DispatchPlan>(
+      "SELECT * FROM supervision_dispatch_plans WHERE versionId = ?",
+      versionId,
+    );
+  const slot = (reference: string) =>
+    store.get<DispatchSlot>(
+      "SELECT ticket, state FROM supervision_dispatch_slots WHERE reference = ?",
+      reference,
+    );
+
+  function control({ versionId, generation, action }: Static<typeof Control>) {
+    return store.transaction(() => {
+      const current = plan(versionId);
+      if (!current)
+        throw new ApiError(404, "plan_not_found", "No authorized plan for this version");
+      if (
+        current.generation !== generation ||
+        current.state === "ended" ||
+        (action === "pause" && current.state !== "active") ||
+        (action === "resume" && current.state !== "paused")
+      )
+        throw new ApiError(409, "plan_changed", "Refresh the plan before changing its state");
+      const state = action === "pause" ? "paused" : action === "resume" ? "active" : "ended";
+      store.run(
+        "UPDATE supervision_dispatch_plans SET state = ?, generation = generation + 1 WHERE versionId = ?",
+        state,
+        versionId,
+      );
+      return plan(versionId);
+    });
+  }
+
+  function acquire({ versionId, activeLimit }: DispatchPlan, reference: string, ticket?: number) {
+    const rows = store.all<DispatchSlot>(
+      `SELECT ticket, state FROM supervision_dispatch_slots JOIN supervision_dispatch_claims USING (reference)
+       WHERE versionId = ? ORDER BY ticket`,
+      versionId,
+    );
+    if (rows.filter((r) => r.state === "active").length >= activeLimit)
+      throw new Error("The plan has no free active slot");
+    if (rows.find((r) => r.state === "queued")?.ticket !== ticket)
+      throw new Error("An earlier return has priority");
+    if (ticket === undefined)
+      store.run(
+        "INSERT INTO supervision_dispatch_slots (reference, state) VALUES (?, 'active')",
+        reference,
+      );
+    else
+      store.run("UPDATE supervision_dispatch_slots SET state = 'active' WHERE ticket = ?", ticket);
+  }
+
+  function release(reference: string, ticket: number) {
+    return !!store.run(
+      `DELETE FROM supervision_dispatch_slots WHERE reference = ? AND ticket = ? AND state = 'active'
+       AND EXISTS (SELECT 1 FROM supervision_dispatch_claims WHERE reference = ? AND deliveryId IS NOT NULL)`,
+      reference,
+      ticket,
+      reference,
+    ).changes;
+  }
+
+  function queueReturn(reference: string, eligible: boolean) {
+    store.run(
+      `INSERT INTO supervision_dispatch_slots (reference, state)
+       SELECT reference, ? FROM supervision_dispatch_claims JOIN supervision_dispatch_plans USING (versionId)
+       WHERE reference = ? AND deliveryId IS NOT NULL AND state != 'ended'
+       ON CONFLICT(reference) DO UPDATE SET state = excluded.state WHERE state != 'active'`,
+      eligible ? "queued" : "waiting",
+      reference,
+    );
+  }
+
+  return { plan, control, slot, acquire, release, queueReturn };
+}

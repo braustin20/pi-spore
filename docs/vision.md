@@ -224,6 +224,10 @@ not built in v1.
 - R11.12 Only the dispatched orchestrator can rely on live coverage instead of confirming its detailed plan
   again. Admit delegated runs and cuts only within that member's approved pipelines and model. Escalate
   ambiguity, material changes and consequential decisions. Publication still needs separate approval.
+- R11.13 Limit active cards per authorized plan (two by default, adjustable at approval). A wait can free
+  capacity without losing the start receipt. Eligible returns take priority in queue order. Only the user
+  can pause, resume or permanently end a plan. Preserve waiting returns across Pause, revalidate before
+  proceeding and never revive ended authority. Do not cancel running local work (ADR 0238).
 
 ## R12. Actions
 

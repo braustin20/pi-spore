@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -34,7 +35,6 @@ import {
   Project,
   type ProposeSupervisionRequest,
   parse,
-  StartCardResponse,
 } from "@pi-spore/shared";
 import Type from "typebox";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -130,6 +130,9 @@ async function stop() {
 }
 
 const post = async (url: string, body: unknown) => (await server.request("POST", url, body)).json();
+const addCard = async (projectId: string, title: string) =>
+  parse(Type.Object({ card: Card }), await post("/api/kanban/cards", { title, projectId }), "card")
+    .card.id;
 const plan = (cardId: string): ProposeSupervisionRequest["plans"][number] => ({
   cardId,
   outcome: "Accessible screen",
@@ -181,9 +184,23 @@ beforeEach(async () => {
       plans: [plan(cardId)],
     },
   ).versionId;
+  authorize(versionId, [{ cardId }]);
+});
+
+function authorize(
+  versionId: string,
+  members: { cardId: string; reference?: string; bindings?: unknown[] }[],
+  activeLimit = 1,
+) {
+  const projectId = cards.get(cardId).projectId as string;
   server.store.run(
-    "INSERT INTO supervision_dispatch_grants VALUES ('fixture', 1, ?)",
-    JSON.stringify({
+    "INSERT INTO supervision_dispatch_plans (versionId, projectId, activeLimit) VALUES (?, ?, ?)",
+    versionId,
+    projectId,
+    activeLimit,
+  );
+  members.forEach(({ cardId, reference = "fixture", bindings = [] }, position) => {
+    const grant = JSON.stringify({
       projectId,
       cardId,
       versionId,
@@ -191,12 +208,24 @@ beforeEach(async () => {
       base: "main",
       isolation: "new",
       model: "spore/auto",
-      slot: 1,
-      activeLimit: 1,
-      bindings: [],
-    }),
-  );
-});
+      activeLimit,
+      bindings,
+    });
+    server.store.run(
+      "INSERT OR REPLACE INTO supervision_dispatch_grants VALUES (?, 1, ?)",
+      reference,
+      grant,
+    );
+    server.store.run(
+      "INSERT OR REPLACE INTO supervision_dispatch_members VALUES (?, ?, ?, ?, ?)",
+      reference,
+      versionId,
+      cardId,
+      createHash("sha256").update(grant).digest("hex"),
+      position,
+    );
+  });
+}
 
 afterEach(async () => {
   await stop();
@@ -214,9 +243,9 @@ function bridge(workspaceId: string, agentId: string) {
   };
 }
 
-async function delivered() {
+async function delivered(reference = "fixture") {
   const sent = delivery();
-  const result = await dispatch();
+  const result = await starts.dispatch(reference);
   if (result.status !== "started") throw new Error(result.reason);
   await sent;
   await artifacts.write(
@@ -244,6 +273,129 @@ function delivery() {
     });
   });
 }
+
+function release(reference: string) {
+  const slot = starts.slot(reference);
+  if (!slot) throw new Error("Missing slot");
+  return starts.release(reference, slot.ticket);
+}
+
+const control = (action: string, generation: number, headers = {}) =>
+  server.request(
+    "POST",
+    "/api/supervision-dispatch/plans/control",
+    { versionId, action, generation },
+    headers,
+  );
+
+it("reuses capacity in return order without reviving old authority or repeating a start", async () => {
+  const project = await projects.get(cards.get(cardId).projectId as string);
+  const ids = [cardId, await addCard(project.id, "Focus"), await addCard(project.id, "Labels")];
+  versionId = drafts.propose(
+    project,
+    { key: "group", hash: "group" },
+    {
+      selection: { cardIds: ids },
+      plans: ids.map(plan),
+    },
+  ).versionId;
+  authorize(
+    versionId,
+    ids.map((cardId, i) => ({ cardId, reference: i ? `other${i}` : "fixture" })),
+    1,
+  );
+  const first = await delivered();
+  const caller = bridge(first.workspaceId, first.chatId);
+  const held = { status: "held" };
+  const old = await starts.authority(first.workspaceId, first.chatId);
+  if (!old) throw new Error("Missing authority");
+  expect(await starts.dispatch("other1")).toMatchObject(held);
+  expect(starts.release("fixture", old.ticket)).toBe(true);
+  expect(await dispatch()).toEqual(first);
+  expect((await caller.coverage()).status).toBe(403);
+  expect((await caller.start()).status).toBe(403);
+  const second = await delivered("other1");
+  starts.queueReturn("fixture", true);
+  expect(await starts.reacquire("fixture")).toMatchObject(held);
+  expect(release("other1")).toBe(true);
+  starts.queueReturn("other1", true);
+  starts.queueReturn("fixture", true);
+  expect(await starts.dispatch("other2")).toMatchObject(held);
+  expect(await starts.reacquire("other1")).toMatchObject(held);
+  expect(await starts.reacquire("fixture")).toEqual(first);
+  expect(starts.release("fixture", old.ticket)).toBe(false);
+  expect(old.recheck).toThrow();
+  expect((await caller.coverage()).status).toBe(200);
+  expect(await starts.dispatch("other1")).toEqual(second);
+  expect(workspaces.list()).toHaveLength(2);
+});
+
+it("keeps paused returns through restart and only accepts current user controls until End", async () => {
+  const first = await delivered();
+  const token = server.agentTokens.issue({ workspaceId: first.workspaceId, agentId: first.chatId });
+  expect(
+    (await control("pause", 1, { "x-pi-spore-token": "", authorization: `Bearer ${token}` }))
+      .status,
+  ).toBe(401);
+  expect((await control("enable", 1)).status).toBe(400);
+  expect((await control("pause", 1)).status).toBe(200);
+  expect((await control("resume", 1)).status).toBe(409);
+  expect(release("fixture")).toBe(true);
+  starts.queueReturn("fixture", true);
+  await stop();
+  await boot(1000);
+  expect(starts.plan(versionId)).toMatchObject({ state: "paused", generation: 2 });
+  expect(await starts.reacquire("fixture")).toMatchObject({ status: "held" });
+  expect((await control("resume", 2)).status).toBe(200);
+  expect(starts.slot("fixture")?.state).toBe("queued");
+  await server.request("PATCH", `/api/kanban/cards/${cardId}`, { body: "New scope" });
+  expect(await starts.reacquire("fixture")).toMatchObject({
+    status: "held",
+    reason: expect.stringContaining("scope"),
+  });
+  await server.request("PATCH", `/api/kanban/cards/${cardId}`, { body: "" });
+  expect((await control("end", 3)).status).toBe(200);
+  expect((await control("resume", 4)).status).toBe(409);
+  expect(starts.plan(versionId)?.state).toBe("ended");
+  expect(await dispatch()).toEqual(first);
+  expect(await starts.reacquire("fixture")).toMatchObject({
+    status: "held",
+    reason: expect.stringContaining("authorization"),
+  });
+  expect(starts.slot("fixture")?.state).toBe("queued");
+});
+
+it("rejects work spanning pause and resume during preflight, setup and pipeline admission", async () => {
+  let generation = 1;
+  async function interrupt() {
+    expect((await control("pause", generation++)).status).toBe(200);
+    expect((await control("resume", generation++)).status).toBe(200);
+  }
+  vi.spyOn(evidence, "preflight").mockImplementationOnce(async () => {
+    await interrupt();
+    return { status: "empty" };
+  });
+  expect(await dispatch()).toMatchObject({ status: "held" });
+  expect(starts.slot("fixture")).toBeUndefined();
+  workspaces.afterCopyCreated(async () => {
+    await interrupt();
+    return undefined;
+  });
+  expect(await dispatch()).toMatchObject({ status: "held" });
+  const copy = onlyCopy();
+  expect(chats.inWorkspace(copy.id)).toEqual([]);
+  const first = await delivered();
+  expect(first.workspaceId).toBe(copy.id);
+  const project = await projects.get(copy.projectId);
+  vi.spyOn(projects.vcsFor(project), "verifyCheckout").mockImplementationOnce(async () => {
+    await interrupt();
+    return { ok: true };
+  });
+  const caller = bridge(copy.id, first.chatId);
+  expect((await caller.start()).status).toBe(403);
+  expect(pipelines.runsOf(copy.id)).toEqual([]);
+  expect((await caller.coverage()).status).toBe(200);
+});
 
 it("reconciles proven setup after restart and commits one isolated brief and receipt", async () => {
   expect(await starts.dispatch(versionId)).toMatchObject({ status: "held" });
@@ -305,6 +457,7 @@ it.each(["failed", "unacknowledged"])(
       status: "held",
       reason: expect.stringContaining("interrupted"),
     });
+    expect(release("fixture")).toBe(false);
     expect(chats.inWorkspace(onlyCopy().id)).toEqual([]);
     expect(cards.get(cardId)).toMatchObject({ column: "ready" });
   },
@@ -316,15 +469,10 @@ it.each(["the final checkout check", "the second prerequisite's final read"])(
     const [project] = await projects.list();
     if (!project) throw new Error("Missing project");
     const projectId = project.id;
-    const sources: string[] = [];
-    for (const title of ["Contrast audit", "Focus audit"]) {
-      const { card } = parse(
-        Type.Object({ card: Card }),
-        await post("/api/kanban/cards", { title, projectId }),
-        "card",
-      );
-      sources.push(card.id);
-    }
+    const sources = [
+      await addCard(projectId, "Contrast audit"),
+      await addCard(projectId, "Focus audit"),
+    ];
     const { versionId } = drafts.propose(
       project,
       { key: "audit", hash: "audit" },
@@ -347,33 +495,31 @@ it.each(["the final checkout check", "the second prerequisite's final read"])(
         ],
       },
     );
+    const predecessors = sources.map((cardId) => ({ cardId, reference: cardId }));
+    authorize(versionId, [
+      ...predecessors,
+      { cardId, bindings: predecessors.map((p) => ({ ...p, projectId, versionId })) },
+    ]);
+    expect(await dispatch()).toMatchObject({
+      status: "held",
+      reason: expect.stringContaining("receipt"),
+    });
     const bindings = [];
     const write = (id: string, text: string) =>
       artifacts.write({ scope: "workspace", id }, "audit.md", text);
     for (const source of sources) {
-      const sent = delivery();
-      const { workspace } = parse(
-        StartCardResponse,
-        await post(`/api/kanban/cards/${source}/start`, { isolation: "new" }),
-        "start",
-      );
-      await sent;
-      const binding = { projectId, cardId: source, versionId, workspaceId: workspace.id };
+      const { workspaceId } = await delivered(source);
+      const binding = { projectId, cardId: source, versionId, workspaceId };
       bindings.push(binding);
-      await write(workspace.id, "Original");
+      await write(workspaceId, "Original");
       const { approvalId } = await evidence.submit(binding, "audit.md", source);
       const decision = delivery();
       await post(`/api/attention/approvals/${approvalId}/approve`, {});
       await decision;
+      expect(release(source)).toBe(true);
     }
     const [first, second] = bindings;
     if (!first || !second) throw new Error("Missing audit workspaces");
-    server.store.run(
-      `UPDATE supervision_dispatch_grants SET authorization = json_set(authorization,
-    '$.versionId', ?, '$.bindings', json(?)) WHERE reference = 'fixture'`,
-      versionId,
-      JSON.stringify(bindings),
-    );
     vi.spyOn(projects.vcsFor(project), "verifyCheckout").mockImplementationOnce(async () => {
       if (during === "the final checkout check") await write(first.workspaceId, "Replacement");
       else {
@@ -416,10 +562,7 @@ it("shows only the dispatched member and admits its pipeline, not a sibling's de
       plans: [member, plan(card.id)],
     },
   );
-  server.store.run(
-    "UPDATE supervision_dispatch_grants SET authorization = json_set(authorization, '$.versionId', ?)",
-    versionId,
-  );
+  authorize(versionId, [{ cardId }]);
   const { workspaceId, chatId } = await delivered();
   const caller = bridge(workspaceId, chatId);
   expect((await caller.coverage("?versionId=other")).status).toBe(400);
@@ -510,6 +653,12 @@ it("allows cuts only on supervised runs, not user runs reporting to the same cha
   const passed = await supervised;
   expect(passed.state).toBe("passed");
   server.services.jobs.stop();
+  expect(release("fixture")).toBe(true);
+  await expect(pipelines.cut(passed.id, cuts, chatId)).rejects.toMatchObject({
+    code: "supervision_denied",
+  });
+  starts.queueReturn("fixture", true);
+  expect(await starts.reacquire("fixture")).toMatchObject({ status: "started" });
   expect(await pipelines.cut(passed.id, cuts, chatId)).toMatchObject({ pipelineId: "cut", cuts });
 });
 
