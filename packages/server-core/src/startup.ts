@@ -47,6 +47,24 @@ export async function setupModules(
   services: HostServices,
 ): Promise<{ modules: SetUpModule[]; remoteAccess: RemoteAccess }> {
   const ordered = resolveModules(registry, disabled);
+  const { store } = services;
+  const hasTable = (name: string) =>
+    !!store.get("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?", name);
+  for (const module of registry) {
+    if (!module.retirementBlocker) continue;
+    const blocker = module.retirementBlocker({ store, hasTable });
+    if (
+      blocker ||
+      store.get(
+        "SELECT 1 FROM core_jobs WHERE kind GLOB ? AND state NOT IN ('done', 'cancelled')",
+        `${module.id}.*`,
+      )
+    ) {
+      throw new Error(
+        `Unresolved ${module.id} ${blocker ?? "job"}. Resolve it with the previous version of pi-spore and retry.`,
+      );
+    }
+  }
   const broker = createInterfaceBroker();
   const result: SetUpModule[] = [];
   const settings = createSettings(services.home.root);

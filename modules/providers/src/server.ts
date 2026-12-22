@@ -5,7 +5,7 @@ import { ArtifactsKey } from "@pi-spore/mod-artifacts/server";
 import { ApprovalsKey } from "@pi-spore/mod-attention/server";
 import { BridgeKey } from "@pi-spore/mod-bridge/server";
 import { WorkspacesKey } from "@pi-spore/mod-workspaces/server";
-import { ApiError, type ServerModule } from "@pi-spore/module-api";
+import { ApiError, type ServerModule, type StartupReads } from "@pi-spore/module-api";
 import {
   type Approval,
   type ProviderApply,
@@ -39,6 +39,17 @@ import { rollbackApply } from "./rollback.js";
 import { routeProvider, routeSubjectOf } from "./route.js";
 
 export * from "./contract.js";
+
+export function providerApplyBlocker({ store, hasTable }: StartupReads): string | undefined {
+  // Probes are stored only after completion. A route keeps its approval open through the file write.
+  if (
+    hasTable("providers_applies") &&
+    store.get(`SELECT 1 FROM providers_applies
+      WHERE state NOT IN ('applied', 'restored', 'failed', 'rolled_back')`)
+  )
+    return "apply";
+  return undefined;
+}
 
 // The probe result is kept whether it passed or failed, with its times, so Home can show what was tested and
 // when. The checks are JSON: pi-spore writes them and reads them back.

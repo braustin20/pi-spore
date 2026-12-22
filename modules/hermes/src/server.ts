@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { BridgeKey } from "@pi-spore/mod-bridge/server";
-import type { JobTimer, ServerModule } from "@pi-spore/module-api";
+import type { JobTimer, ServerModule, StartupReads } from "@pi-spore/module-api";
 import Type from "typebox";
 import { setupChat } from "./chat.js";
 import { createConnector } from "./client.js";
@@ -12,6 +12,43 @@ import { expandHome } from "./key.js";
 import { findTailscaleAddress, type McpAddress, setupMcpListener } from "./mcp/listener.js";
 
 export * from "./contract.js";
+
+export function hermesBlocker(
+  { store, hasTable }: StartupReads,
+  pendingHeaders: readonly string[],
+): string | undefined {
+  // Interrupt and resend claim a resolution before acting. Only the final state or link proves completion.
+  if (
+    hasTable("hermes_handoffs") &&
+    store.get(`SELECT 1 FROM hermes_handoffs h WHERE state NOT IN ('completed', 'cancelled', 'failed')
+      AND NOT (state = 'uncertain' AND (resolution IS 'dropped' OR
+        (resolution IS 'resent' AND EXISTS (SELECT 1 FROM hermes_handoffs WHERE id = h.resent_as))))`)
+  )
+    return "handoff";
+  if (
+    hasTable("hermes_controls") &&
+    store.get("SELECT 1 FROM hermes_controls WHERE state NOT IN ('answered', 'expired')")
+  )
+    return "control";
+  if (
+    hasTable("hermes_chat_runs") &&
+    store.get(`SELECT 1 FROM hermes_chat_runs
+      WHERE state NOT IN ('completed', 'cancelled', 'failed', 'interrupted')`)
+  )
+    return "chat run";
+  if (
+    pendingHeaders.some(
+      (header) =>
+        header.startsWith("Hermes answered your ask_hermes") ||
+        header.startsWith("Task from the Hermes profile") ||
+        header.startsWith("pi-spore restarted while you worked on the Hermes request") ||
+        header.startsWith("You ended your turn without calling reply_hermes") ||
+        header.startsWith("Hermes cancelled its request"),
+    )
+  )
+    return "delivery";
+  return undefined;
+}
 
 /** Between checks while Hermes is ready or the connector is off. Off reads settings only, so it sends nothing. */
 const STEADY_POLL_MS = 60_000;

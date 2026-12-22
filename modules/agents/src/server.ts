@@ -59,6 +59,7 @@ import type { PiCommand } from "./rpc.js";
 import { declareAgentSettings } from "./settings.js";
 
 export * from "./contract.js";
+export { pendingDeliveryHeaders } from "./deliveries.js";
 export type { AgentEvent } from "./manager.js";
 
 const MIGRATIONS = [

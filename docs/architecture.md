@@ -559,6 +559,11 @@ export interface ServerHost {
   - every required module is present and enabled;
   - core modules are not disabled;
   - the dependency graph has no cycle.
+- After core migrations and registry validation, before any module setup, `setupModules` checks every registry
+  entry with a `retirementBlocker`, even disabled ones. Only attach one when retiring the handlers. The check
+  combines read-only queries from each table's owner, skipping tables not yet installed. Core also checks for
+  unfinished jobs under that module id. A blocker stops startup with the category and instructions to resolve it
+  with the previous version and retry. Neither active integration has a blocker attached.
 - Setup runs in dependency order. Then the job runner resumes jobs (section 6), and `onStarted` listeners run in the
   same order; a throw is logged and does not stop startup.
 - Server-only helpers are in `@pi-spore/module-api/node`, so the web bundle never imports Node modules:
