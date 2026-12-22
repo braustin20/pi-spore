@@ -366,6 +366,12 @@ export {
 } from "./runs.js";
 export { slugify } from "./slug.js";
 export {
+  ProposeSupervisionRequest,
+  ReviewSupervisionRequest,
+  SupervisionDraft,
+  SupervisionReview,
+} from "./supervision.js";
+export {
   CreateTerminalRequest,
   TERMINAL_ACK_CHARS,
   TERMINAL_INPUT_MAX,

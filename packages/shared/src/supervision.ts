@@ -1,0 +1,130 @@
+import Type, { type Static } from "typebox";
+import { ModelRef } from "./agents.js";
+import { CardColumn } from "./kanban.js";
+import { PIPELINE_ID_PATTERN } from "./pipelines.js";
+import { WorkspaceState } from "./workspaces.js";
+
+const strict = { additionalProperties: false };
+const Id = Type.String({ pattern: "^\\S+$" });
+const Summary = Type.String({ pattern: "\\S", maxLength: 1000 });
+const Pipeline = Type.String({ pattern: PIPELINE_ID_PATTERN });
+const ActiveLimit = Type.Integer({ minimum: 1 });
+const Selection = Type.Union([
+  Type.Object({ cardIds: Type.Array(Id, { minItems: 1, uniqueItems: true }) }, strict),
+  Type.Object({ label: Type.String({ pattern: "\\S", maxLength: 40 }) }, strict),
+  Type.Object({ revisionOf: Id }, strict),
+]);
+
+const Slice = Type.Object({ scope: Summary, pipeline: Pipeline, reason: Summary }, strict);
+const Order = Type.Object(
+  {
+    cardId: Id,
+    kind: Type.Union([Type.Literal("prerequisite"), Type.Literal("overlap")]),
+    reason: Summary,
+  },
+  strict,
+);
+const Result = Type.Union([
+  Type.Object(
+    {
+      kind: Type.Literal("pr"),
+      summary: Summary,
+      base: Type.Union([Type.String({ pattern: "^(?![-./~])[^\\s:\\\\]+$" }), Type.Null()]),
+    },
+    strict,
+  ),
+  Type.Object({ kind: Type.Literal("non-code"), summary: Summary }, strict),
+]);
+const Plan = Type.Object(
+  {
+    cardId: Id,
+    outcome: Summary,
+    scope: Summary,
+    slices: Type.Array(Slice, { minItems: 1 }),
+    checks: Type.Array(Summary, { minItems: 1 }),
+    openDecisions: Type.Array(Summary),
+    result: Result,
+    after: Type.Array(Order),
+  },
+  strict,
+);
+
+export const ProposeSupervisionRequest = Type.Object(
+  {
+    selection: Selection,
+    plans: Type.Array(Plan, { minItems: 1 }),
+    activeLimit: Type.Optional(ActiveLimit),
+  },
+  strict,
+);
+export type ProposeSupervisionRequest = Static<typeof ProposeSupervisionRequest>;
+
+export const ReviewSupervisionRequest = Type.Object({ versionId: Type.Optional(Id) }, strict);
+export type ReviewSupervisionRequest = Static<typeof ReviewSupervisionRequest>;
+
+const Blocker = Type.Union([
+  Type.Object(
+    {
+      kind: Type.Literal("card"),
+      id: Id,
+      member: Type.Boolean(),
+      status: CardColumn,
+      open: Type.Boolean(),
+    },
+    strict,
+  ),
+  Type.Object(
+    { kind: Type.Literal("workspace"), id: Id, status: WorkspaceState, open: Type.Boolean() },
+    strict,
+  ),
+]);
+const Facts = Type.Object(
+  {
+    model: Type.Optional(ModelRef),
+    column: CardColumn,
+    archived: Type.Boolean(),
+    workspaceId: Type.Optional(Id),
+    blocked: Type.Boolean(),
+    blockers: Type.Array(Blocker),
+    unresolvedTarget: Type.Boolean(),
+  },
+  strict,
+);
+const Member = Type.Object(
+  { ...Plan.properties, facts: Facts, independentOf: Type.Array(Id) },
+  strict,
+);
+export const SupervisionDraft = Type.Object(
+  {
+    versionId: Id,
+    createdAt: Type.Integer(),
+    projectId: Id,
+    vcs: Type.String(),
+    isolation: Type.Literal("new"),
+    selection: Selection,
+    activeLimit: ActiveLimit,
+    allowedPipelines: Type.Array(Pipeline),
+    members: Type.Array(Member, { minItems: 1 }),
+  },
+  strict,
+);
+export type SupervisionDraft = Static<typeof SupervisionDraft>;
+
+const Change = Type.Union([
+  Type.Literal("missing"),
+  Type.Literal("scope"),
+  Type.Literal("target"),
+  Type.Literal("model"),
+  Type.Literal("dependencies"),
+  Type.Literal("availability"),
+]);
+export const SupervisionReview = Type.Object(
+  {
+    draft: SupervisionDraft,
+    current: Type.Array(
+      Type.Object({ cardId: Id, changes: Type.Array(Change), facts: Type.Optional(Facts) }, strict),
+    ),
+  },
+  strict,
+);
+export type SupervisionReview = Static<typeof SupervisionReview>;

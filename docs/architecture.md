@@ -644,6 +644,10 @@ See [ADR 0004](decisions/0004-state-in-sqlite.md).
 - **Receipts.** Mutating spore-bridge calls send the tool call id as their `Idempotency-Key`. The server scopes it to
   the calling agent (`bridge/<agent id>/<tool call id>`), so a replayed tool call returns the first result
   (R16.3, ADR 0032).
+- **Supervision drafts.** `supervision_versions` stores one immutable proposal per row. The unique actor-scoped
+  call key and body hash are its receipt. A retry returns that version before any board lookup. A different body
+  or project under the same key fails. The module keeps the receipt and comparison hashes private. Reads use the
+  registered project and either an exact version ID or the latest insert, independent of the originating chat.
 - This is weaker than Pi Durable in one place: a model turn cut off by a crash is not replayed token by token. Pi's
   session file keeps everything up to the last completed message, and the job decides how to continue.
 
@@ -3036,6 +3040,24 @@ R11.
   including the planner, without decision payloads. Each group is capped at 20 entries and each card at 5
   prerequisites; omitted counts and `partial` report truncation. The planner-only bridge route uses the same reader
   and cached facts, with no network PR refresh or saved snapshot.
+
+The `supervision` module provides `SupervisionKey` to other modules, not an agent tool or an approval.
+`propose` takes the registered project and call identity separately from the proposal. It resolves explicit IDs
+or a project label through `CardsKey` once. Each selected card needs exactly one plan. A revision names a prior
+version and plans for those same IDs. A different selection starts a new proposal.
+
+- Each member has an outcome, scope, checks, open decisions, slices with pipeline choices and reasons, and a
+  separate PR or non-code result. The project identifies the repository. A PR base is proposed, not verified;
+  a null base or a provider without publishing leaves the target unresolved. Each card would use a new isolated
+  workspace. The draft preserves card model choices, collects the slice pipeline IDs and defaults to two active cards.
+- Member card blockers and reasoned `after` edges (prerequisites or overlap order) form one acyclic graph.
+  Two members are independent if neither depends on the other, even indirectly. Outside cards and workspaces
+  remain direct blocker facts only, with IDs and status, not names, notes or plans.
+- `review` returns the saved proposal alongside current facts and material changes per fixed ID. It compares
+  title and body by digest, repository identity by digest, target availability, model, blocker references,
+  column, archive mark and linked workspace. A moved or deleted member reads as missing. Blocker progress is
+  visible separately from changed links. Labels do not affect review. Neither operation changes the board,
+  schedules work or grants permission.
 
 API under `/api/kanban`:
 
