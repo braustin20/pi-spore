@@ -1,11 +1,12 @@
 import { AgentsKey } from "@pi-spore/mod-agents/server";
 import { WorkspacesKey } from "@pi-spore/mod-workspaces/server";
 import { ApiError, type BridgeCaller, type ServerHost } from "@pi-spore/module-api";
-import type { AnswerProjectQuestionRequest } from "@pi-spore/shared";
+import type { AnswerProjectQuestionRequest, AskProjectAgentRequest } from "@pi-spore/shared";
 import type {
   Assignments,
   DecisionImpact,
   ExceptionCause,
+  ExceptionFact,
   ProjectQuestions,
   Questions,
   SupervisedDecision,
@@ -113,6 +114,7 @@ export function supervisedDecisions(
     homeId: string,
     impact: DecisionImpact | undefined,
     linked: boolean,
+    fact?: ExceptionFact,
   ): SupervisedDecision {
     const affected = impact?.held.map((card) => card.id);
     store.run(
@@ -125,7 +127,7 @@ export function supervisedDecisions(
       affected ? JSON.stringify(affected) : null,
       Number(linked),
     );
-    if (affected) assignments().hold(issue, affected);
+    if (affected) assignments().hold(issue, affected, fact);
     return { id: homeId, state: "open" };
   }
 
@@ -134,6 +136,8 @@ export function supervisedDecisions(
     impact: DecisionImpact,
     caller: BridgeCaller,
     request: Omit<Escalation, "kind" | "requestId">,
+    disposition: AskProjectAgentRequest["disposition"] | null,
+    observed?: ExceptionCause,
   ) {
     if (
       !request.tried ||
@@ -158,7 +162,8 @@ export function supervisedDecisions(
       choices: request.options,
       recommended: request.recommended,
     });
-    return record(issue, home.id, impact, false);
+    const cause = disposition ? (disposition === "uncertain" ? "evidence" : "scope") : observed;
+    return record(issue, home.id, impact, false, cause && { cause, observed: cause === observed });
   }
 
   const ensureDecision: ProjectQuestions["ensureDecision"] = async (issue, source, beforeFile) => {
@@ -170,8 +175,10 @@ export function supervisedDecisions(
       workspaceId: string;
       state: string;
       deliveryId: string | null;
+      disposition: AskProjectAgentRequest["disposition"] | null;
     }>(
-      `SELECT agent_id AS agentId, workspace_id AS workspaceId, state, delivery_id AS deliveryId
+      `SELECT agent_id AS agentId, workspace_id AS workspaceId, state, delivery_id AS deliveryId,
+              json_extract(request, '$.disposition') AS disposition
        FROM attention_project_questions WHERE id = ? AND project_id = ? AND inquiry = 0
        AND json_extract(assignment,'$.versionId') = ? AND json_extract(assignment,'$.cardId') = ?`,
       issue.issueId,
@@ -213,7 +220,14 @@ export function supervisedDecisions(
       if (!origin) throw new Error("Missing Project Agent workspace");
       if (request && (request.state !== "pending" || request.workspaceId !== facts.workspaceId))
         throw new ApiError(409, "question_changed", "No matching pending consultation");
-      const result = file(issue, facts, origin, fallback(source.cause));
+      const result = file(
+        issue,
+        facts,
+        origin,
+        fallback(source.cause),
+        request?.disposition,
+        source.cause,
+      );
       if (request) {
         store.run(
           "UPDATE attention_project_questions SET state = 'escalated', home_id = ?, delivery_id = NULL, updated_at = ? WHERE id = ?",

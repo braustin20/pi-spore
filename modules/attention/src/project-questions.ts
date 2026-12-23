@@ -484,11 +484,11 @@ export function registerProjectQuestions(
         )
           throw unavailable();
       }
-      if (
-        "kind" in request &&
-        request.kind !== "escalate" &&
-        (JSON.parse(row.request) as AskProjectAgentRequest).disposition
-      )
+      const disposition =
+        "kind" in request
+          ? (JSON.parse(row.request) as AskProjectAgentRequest).disposition
+          : undefined;
+      if (disposition && "kind" in request && request.kind !== "escalate")
         throw new ApiError(409, "escalation_required", "Escalate this question to Home");
 
       if (row.delivery_id) agents.cancelDelivery(row.delivery_id);
@@ -507,7 +507,7 @@ export function registerProjectQuestions(
       } else if (request.kind === "escalate") {
         const origin = { agentId: row.agent_id, workspaceId: row.workspace_id };
         if (issue && impact) {
-          homeId = supervised.file(issue, impact(), origin, request).id;
+          homeId = supervised.file(issue, impact(), origin, request, disposition).id;
         } else {
           if (request.tried !== undefined)
             throw new ApiError(400, "bad_escalation", "Use tried only for a supervised request");

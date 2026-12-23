@@ -206,13 +206,14 @@ export const supervisionDispatchModule: ServerModule = {
     }
 
     type Path = ReturnType<typeof authorization>["path"];
-    function decision(path: Path) {
+    function decision(path: Path, probing = false) {
       const places = workspaces.list({ projectId: path.projectId });
       const open = questions.openDecisions(new Set(places.map((w) => w.id)));
       return open.find(({ workspaceId, approvalKind, supervised }) => {
         if (supervised)
           return (
             supervised.versionId === path.versionId &&
+            !(probing && supervised.cardId === path.cardId) &&
             (supervised.affected.includes(path.cardId) ||
               path.bindings.some((b) => supervised.affected.includes(b.cardId)))
           );
@@ -285,7 +286,7 @@ export const supervisionDispatchModule: ServerModule = {
       )
         throw denied("The member needs a different model or pipeline");
       if (plan.openDecisions.length) throw denied("Resolve open decisions first");
-      if (decision(path)) throw new Waiting("Resolve open decisions first");
+      if (decision(path, review === "probe")) throw new Waiting("Resolve open decisions first");
       const holds = slots.exceptions(versionId, cardId);
       if (holds.some((issue) => review !== "probe" || issue.cardId !== cardId))
         throw new Waiting("Resolve the supervised exception first");
@@ -472,14 +473,16 @@ export const supervisionDispatchModule: ServerModule = {
         workspaceId,
       );
     exchanges.setAssignments({
-      hold({ projectId, versionId, cardId, issueId }, affected) {
+      hold({ projectId, versionId, cardId, issueId }, affected, fact) {
         store.run(
-          `INSERT INTO supervision_dispatch_exceptions (reference, issueId, affected)
-           SELECT reference, ?, ? FROM supervision_dispatch_members JOIN supervision_dispatch_plans USING (versionId)
+          `INSERT INTO supervision_dispatch_exceptions (reference, issueId, affected, cause, observed)
+           SELECT reference, ?, ?, ?, ? FROM supervision_dispatch_members JOIN supervision_dispatch_plans USING (versionId)
            WHERE projectId = ? AND versionId = ? AND cardId = ? AND state != 'ended'
            ON CONFLICT (reference, issueId) DO NOTHING`,
           issueId,
           JSON.stringify(affected),
+          fact?.cause ?? null,
+          Number(!!fact?.observed),
           projectId,
           versionId,
           cardId,
@@ -1105,9 +1108,11 @@ export const supervisionDispatchModule: ServerModule = {
         const open = decision(path);
         if (open) {
           info.decisionId = open.id;
-          if (current?.busy && slot?.state === "active")
-            return show("active", "Finishing local work with an open decision");
-          return show("waiting", "Open decision");
+          if (open.supervised?.cardId !== cardId || open.kind === "approval") {
+            if (current?.busy && slot?.state === "active")
+              return show("active", "Finishing local work with an open decision");
+            return show("waiting", "Open decision");
+          }
         }
         if (exchanges.consultation(reference)?.failed)
           return blocked("Consultation could not reach the Project Agent", "delivery");
@@ -1241,16 +1246,35 @@ export const supervisionDispatchModule: ServerModule = {
       });
       const prior = slots.exceptions(versionId, cardId);
       if (prior.length) {
-        if (view.decisionId) return held(view.decisionId);
         const decisions = prior.map((issue) =>
           exchanges.decision({ projectId, versionId, ...issue }),
         );
+        // An untyped gate cannot borrow a later incident as evidence of recovery.
+        if (cause && current?.()) {
+          for (const [index, issue] of prior.entries()) {
+            if (issue.reference !== reference || issue.observed) continue;
+            store.run(
+              `UPDATE supervision_dispatch_exceptions SET cause = ?, observed = 1
+               WHERE reference = ? AND issueId = ? AND (cause = ? OR (cause IS NULL AND ?))`,
+              cause,
+              reference,
+              issue.issueId,
+              cause,
+              Number(decisions[index]?.state === "open"),
+            );
+          }
+        }
+        if (view.decisionId) return held(view.decisionId);
         const open = decisions.find((decision) => decision?.state === "open");
         if (
           open ||
           !verified ||
           !current?.() ||
-          prior.some((issue) => issue.reference !== reference) ||
+          prior.some(
+            (issue, index) =>
+              issue.reference !== reference ||
+              (!issue.observed && decisions[index]?.id !== view.approvalId),
+          ) ||
           decisions.some((decision) => !decision || decision.state === "closed")
         )
           return held(open?.id ?? decisions[0]?.id);

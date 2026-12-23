@@ -735,20 +735,27 @@ it("keeps an answered adviser escalation on the same issue until live scope reco
   if (receipt.state !== "escalated") throw new Error("Expected a Home decision");
   const id = receipt.homeQuestionId;
   const edit = (body: string) => server.request("PATCH", `/api/kanban/cards/${cardId}`, { body });
+  await schedule();
+  await reconciled(() => !starts.slot("fixture"));
+  const send = vi.spyOn(agents.manager(), "prompt");
   const waiting = nextJob(chatId, "waiting");
   await post(`/api/attention/questions/${id}/answer`, { answer: "Current guide" });
   await waiting;
-  expect((await bridge(workspaceId, chatId).coverage()).status).toBe(403);
-  await edit("Changed scope");
-  await schedule();
-  const send = vi.spyOn(agents.manager(), "prompt");
-  await reconciled(() => starts.slot("fixture")?.state === "waiting");
+  await drained();
   expect((await starts.currentWork(versionId))?.members[0]?.decisionId).toBe(id);
-  expect(await homeQuestions()).toEqual([]);
+  expect(starts.slot("fixture")?.state).toBe("waiting");
   expect(send).not.toHaveBeenCalled();
+  await schedule(2000);
+  const resumed = vi.spyOn(agents.manager(), "prompt");
+  await drained();
+  expect(starts.slot("fixture")?.state).toBe("waiting");
+  await edit("Changed scope");
+  await drained();
+  expect(await homeQuestions()).toEqual([]);
+  expect(resumed).not.toHaveBeenCalled();
   await edit("");
   await reconciled(() => settled("fixture"));
-  expect(send.mock.calls.map(([id]) => id)).toEqual([chatId]);
+  expect(resumed.mock.calls.map(([id]) => id)).toEqual([chatId]);
   await control("end", 1);
 });
 
@@ -793,22 +800,22 @@ it("settles a pending consultation once when Home takes over and routes its answ
   ]);
 });
 
-async function beforeDispatch() {
+async function beforeDispatch(limit = 1) {
   const other = await addCard(cards.get(cardId).projectId as string, "Independent");
   const audit = await audits([other]);
   versionId = audit.versionId;
   const root = audit.sources[0] as string;
-  authorize(versionId, [
-    { cardId: root },
-    { cardId, reference: "dependent" },
-    { cardId: other, reference: "other" },
-  ]);
+  authorize(
+    versionId,
+    [{ cardId: root }, { cardId, reference: "dependent" }, { cardId: other, reference: "other" }],
+    limit,
+  );
   const issue = { projectId: audit.project.id, versionId, cardId: root, issueId: "blocked-once" };
   return { issue, root, other };
 }
 
 it("reuses an exact planner decision before dispatch without holding unrelated work", async () => {
-  const { issue, other } = await beforeDispatch();
+  const { issue, root, other } = await beforeDispatch(2);
   const planner = await workspaces.planner(issue.projectId);
   const id = await ask(planner.id, (await chats.activeWorker(planner.id)).id);
   expect((await starts.currentWork(versionId))?.next).toEqual([]);
@@ -820,9 +827,19 @@ it("reuses an exact planner decision before dispatch without holding unrelated w
   const work = await starts.currentWork(versionId);
   expect(work?.members.map((m) => m.decisionId)).toEqual([id, id, undefined]);
   expect(work?.next).toEqual([other]);
+  await schedule(2000);
+  await reconciled(() => settled("other"));
+  const sent = nextJob((await chats.activeWorker(planner.id)).id, "done");
   await post(`/api/attention/questions/${id}/answer`, { answer: "Review" });
-  expect(await dispatch()).toMatchObject({ status: "held" });
-  expect((await starts.currentWork(versionId))?.next).toEqual([other]);
+  await sent;
+  await drained();
+  expect(cards.get(root).workspaceId).toBeUndefined();
+  expect((await starts.currentWork(versionId))?.members.map((m) => m.decisionId)).toEqual([
+    id,
+    id,
+    undefined,
+  ]);
+  await control("end", 1);
 });
 
 it("scopes a server decision before dispatch to the affected path and records an answer without a chat turn", async () => {
@@ -1458,6 +1475,14 @@ function reconciled(condition: () => boolean) {
   });
 }
 
+// The runner publishes waiting before applying wakes latched during that pass.
+async function drained() {
+  const jobs = server.services.jobs;
+  do {
+    await reconciled(() => true);
+  } while (jobs.list({ kind: reconcile, key: versionId, states: ["running"] }).length);
+}
+
 async function ask(workspaceId: string, agentId: string) {
   const token = server.agentTokens.issue({ workspaceId, agentId });
   const response = await server.request(
@@ -1576,6 +1601,12 @@ it("takes a failed consultation to Home once and rejects the late adviser reply"
   ).toBe(409);
   expect(starts.slot("fixture")).toBeUndefined();
   await post(`/api/attention/questions/${question.id}/answer`, { answer: "Review first" });
+  await drained();
+  expect(send).toHaveBeenCalledTimes(1);
+  const edit = (body: string) => server.request("PATCH", `/api/kanban/cards/${cardId}`, { body });
+  await edit("Conflict");
+  await drained();
+  await edit("");
   await reconciled(() => settled("fixture") && send.mock.calls.length === 2);
   expect(send.mock.calls.at(-1)?.slice(0, 2)).toEqual([
     chatId,

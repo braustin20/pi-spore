@@ -64,6 +64,11 @@ export interface SupervisedDecision {
 
 export type ExceptionCause = "authority" | "scope" | "failure" | "evidence" | "delivery";
 
+export interface ExceptionFact {
+  cause: ExceptionCause;
+  observed: boolean;
+}
+
 export interface DecisionImpact {
   workspaceId?: string;
   held: { id: string; title: string }[];
@@ -72,7 +77,7 @@ export interface DecisionImpact {
 
 export interface Assignments {
   impact(member: SupervisedMember): Promise<() => DecisionImpact>;
-  hold(issue: SupervisedIssue, affected: string[]): void;
+  hold(issue: SupervisedIssue, affected: string[], fact?: ExceptionFact): void;
   ended(versionId: string): boolean;
   resolve(
     projectId: string,
