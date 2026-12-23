@@ -58,7 +58,10 @@ export type PipelineAdmission = (
   workspaceId: string,
   request: Readonly<StartRunRequest>,
   cutOf?: string,
-) => Promise<((runId: string, workerModel: string | undefined) => void) | undefined>;
+) => Promise<
+  | ((runId: string, workerModel: string | undefined) => { line: string; base: string } | undefined)
+  | undefined
+>;
 
 export const PipelineAdmissionKey = defineInterface<(prepare: PipelineAdmission) => void>(
   "pipelines",
@@ -109,6 +112,10 @@ export interface Pipelines {
   ): void;
   /** The newest run independently approved and checked this clean PR diff after the decline. */
   reviewedPr(decline: PrDecline, current: PrRevision): Promise<boolean>;
+  reviewedPublication?(
+    caller: BridgeCaller,
+    current: PrRevision,
+  ): Promise<{ runId: string; from: string; recheck(): void }>;
   /**
    * Starts a run as `POST /api/pipelines/workspaces/:id/runs` does, with the same errors: 409 `workspace_not_active`,
    * 409 `pipeline_running`, 404 `pipeline_not_found`, 422 `bad_pipeline`.

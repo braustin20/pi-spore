@@ -24,7 +24,12 @@ import { githubPrModule, type PullRequests, PullRequestsKey } from "@pi-spore/mo
 import { type Cards, CardsKey, kanbanModule } from "@pi-spore/mod-kanban/server";
 import { memoryModule } from "@pi-spore/mod-memory/server";
 import { type Pipelines, PipelinesKey, pipelinesModule } from "@pi-spore/mod-pipelines/server";
-import { type Projects, ProjectsKey, projectsModule } from "@pi-spore/mod-projects/server";
+import {
+  type Projects,
+  ProjectsKey,
+  type PublishOps,
+  projectsModule,
+} from "@pi-spore/mod-projects/server";
 import { runsModule } from "@pi-spore/mod-runs/server";
 import {
   type Supervision,
@@ -38,7 +43,8 @@ import {
 } from "@pi-spore/mod-supervision-evidence/server";
 import { vcsGitModule } from "@pi-spore/mod-vcs-git/server";
 import { type Workspaces, WorkspacesKey, workspacesModule } from "@pi-spore/mod-workspaces/server";
-import { ApiError } from "@pi-spore/module-api";
+import { ApiError, type Exec, type ReviewedPushOps } from "@pi-spore/module-api";
+import { exec as realExec } from "@pi-spore/server-core";
 import { createTestServer, type TestServer } from "@pi-spore/server-core/testing";
 import {
   Approval,
@@ -61,6 +67,7 @@ import {
 import Type from "typebox";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { FAKE_PNG } from "../../agents/test-fixtures/png.mjs";
+import * as grants from "./grants.js";
 import {
   type SupervisionDispatch,
   SupervisionDispatchKey,
@@ -112,6 +119,7 @@ async function boot(
   home = join(scratch, "home"),
   holdUnbound = false,
   scheduling = false,
+  exec?: Exec,
 ) {
   const fake = fileURLToPath(new URL("../../agents/test-fixtures/fake-pi.mjs", import.meta.url));
   agents = createAgentsModule({
@@ -177,7 +185,13 @@ async function boot(
         },
       },
     ],
-    { home, firstId, startAt: 1_700_000_000_000 + firstId, listen: !!script },
+    {
+      home,
+      firstId,
+      startAt: 1_700_000_000_000 + firstId,
+      listen: !!script,
+      ...(exec && { exec }),
+    },
   );
 }
 
@@ -253,7 +267,12 @@ const terms = {
 
 function authorize(
   versionId: string,
-  members: { cardId: string; reference?: string; bindings?: unknown[] }[],
+  members: {
+    cardId: string;
+    reference?: string;
+    bindings?: unknown[];
+    publication?: typeof publication;
+  }[],
   activeLimit = 1,
 ) {
   const projectId = cards.get(cardId).projectId as string;
@@ -263,7 +282,7 @@ function authorize(
     projectId,
     activeLimit,
   );
-  members.forEach(({ cardId, reference = "fixture", bindings = [] }, position) => {
+  members.forEach(({ cardId, reference = "fixture", bindings = [], publication }, position) => {
     const grant = JSON.stringify({
       projectId,
       cardId,
@@ -271,6 +290,7 @@ function authorize(
       ...terms,
       activeLimit,
       bindings,
+      publication,
     });
     server.store.run(
       "INSERT OR REPLACE INTO supervision_dispatch_grants VALUES (?, 1, ?)",
@@ -1588,6 +1608,497 @@ async function consent() {
   };
   return { project, caller, propose, file };
 }
+
+const publication = { repository: "github.com/example/game" };
+
+async function reviewedWorkspace() {
+  const project = await projects.get(cards.get(cardId).projectId as string);
+  versionId = drafts.propose(
+    project,
+    { key: "publish", hash: "publish" },
+    {
+      selection: { cardIds: [cardId] },
+      activeLimit: 1,
+      plans: [plan(cardId)],
+    },
+  ).versionId;
+  authorize(versionId, [{ cardId, publication }]);
+  await stop();
+  const script = join(scratch, "script.json");
+  writeFileSync(
+    script,
+    JSON.stringify({
+      worker: [done, done, done],
+      reviewer: Array(3).fill({ summary: "Reviewed", verdict: "approve" }),
+    }),
+  );
+  const pushes: (readonly string[])[] = [];
+  const creates: (readonly string[])[] = [];
+  const hooks: { pushed?: () => Promise<void>; created?: () => Promise<void>; lost?: boolean } = {};
+  const pr = {
+    number: 12,
+    url: `https://${publication.repository}/pull/12`,
+    title: "Contrast",
+    body: "Tested",
+    state: "OPEN",
+    baseRefName: "main",
+    headRefName: "",
+    headRefOid: "",
+    headRepository: { url: `https://${publication.repository}` },
+    timelineItems: { totalCount: 0 },
+    isDraft: false,
+    reviewDecision: "",
+    mergeable: "UNKNOWN",
+    statusCheckRollup: [],
+  };
+  const target = {
+    url: `https://${publication.repository}`,
+    base: { name: "main", target: { oid: "" } },
+    head: null as { name: string; target: { oid: string } } | null,
+    pullRequests: { totalCount: 0, nodes: [] as (typeof pr)[] },
+  };
+  const exec = (async (command, args, options) => {
+    if (command === "gh") {
+      if (args[0] === "pr") {
+        if (args[1] === "create") {
+          creates.push(args);
+          target.pullRequests = { totalCount: 1, nodes: [pr] };
+          await hooks.created?.();
+          if (hooks.lost) return { code: 1, stdout: "", stderr: "private diagnostic" };
+          return { code: 0, stdout: pr.url, stderr: "" };
+        }
+        expect(args[1]).toBe("view");
+        return { code: 0, stdout: JSON.stringify(pr), stderr: "" };
+      }
+      expect(args).toContain("github.com");
+      expect(args.join(" ")).toContain("CLOSED");
+      return { code: 0, stdout: JSON.stringify({ data: { repository: target } }), stderr: "" };
+    }
+    if (command === "git" && args.includes("push")) {
+      pushes.push(args);
+      const origin = join(scratch, "origin.git");
+      execFileSync("git", ["init", "-q", "--bare", origin]);
+      const result = await realExec(
+        command,
+        args.map((arg) => (arg === `${target.url}.git` ? origin : arg)),
+        { ...options, env: { ...options.env, GIT_ALLOW_PROTOCOL: "file" } },
+      );
+      if (result.code === 0 && line) {
+        pr.headRefName = line;
+        pr.headRefOid = execFileSync("git", ["--git-dir", origin, "rev-parse", line], {
+          encoding: "utf8",
+        }).trim();
+        target.head = { name: line, target: { oid: pr.headRefOid } };
+        await hooks.pushed?.();
+      }
+      return result;
+    }
+    return realExec(command, args, options);
+  }) as Exec;
+  await boot(1000, script, join(scratch, "home"), false, false, exec);
+  const { workspaceId, chatId: agentId } = await delivered();
+  const caller = { workspaceId, agentId };
+  const { path, line } = workspaces.get(workspaceId);
+  if (!line) throw new Error("Missing branch");
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: path, encoding: "utf8" }).trim();
+  git("remote", "add", "origin", `${target.url}.git`);
+  writeFileSync(join(path, "contrast"), "changed");
+  git("add", "contrast");
+  git(
+    "-c",
+    "user.name=Test",
+    "-c",
+    "user.email=test@example.invalid",
+    "commit",
+    "-qm",
+    "Adjust contrast",
+  );
+  target.base.target.oid = git("rev-parse", "main");
+  const inspection = {
+    ...publication,
+    line,
+    base: "main",
+    baseId: target.base.target.oid,
+    headId: git("rev-parse", "HEAD"),
+    title: "Contrast",
+    body: "Tested",
+    inspectedScopeChecksAndPrivacy: true as const,
+  };
+  const prepare = () => prs.preflightPublication(caller, inspection);
+  const home = server.paths.root;
+  writeFileSync(
+    join(home, "settings.json"),
+    JSON.stringify({ tiers: { "spore/auto": "medium", "fake/strong": "heavy" } }),
+  );
+  mkdirSync(join(home, "pipelines"), { recursive: true });
+  writeFileSync(
+    join(home, "pipelines/default.toml"),
+    `id = "default"
+[[stage]]
+name = "implement"
+role = "worker"
+tier = "route"
+[[stage]]
+name = "review"
+role = "reviewer"
+model = "fake/strong"
+[[stage]]
+name = "gates"
+gates = ["check", "test"]`,
+  );
+  const config = join(project.path, ".pi-spore/config.toml");
+  mkdirSync(join(project.path, ".pi-spore"), { recursive: true });
+  const run = JSON.stringify([process.execPath, "-e", "process.exit(0)"]);
+  writeFileSync(config, `[actions.check]\nrun = ${run}\n[actions.test]\nrun = ${run}\n`);
+  async function review() {
+    const ended = new Promise<PipelineRun>((resolve) => pipelines.afterRunEnded(resolve));
+    expect((await bridge(workspaceId, agentId).start()).status).toBe(201);
+    const reviewed = await ended;
+    expect(reviewed.state).toBe("passed");
+    return reviewed;
+  }
+  const reviewed = await review();
+  const send = (route = "pr", body: unknown = inspection) =>
+    server.request("POST", `/api/bridge/workspace/${route}`, body, {
+      authorization: `Bearer ${server.agentTokens.issue(caller)}`,
+    });
+  return {
+    caller,
+    git,
+    target,
+    creates,
+    hooks,
+    pr,
+    send,
+    async restart(schedule = false) {
+      await stop();
+      await boot(2000, script, home, false, schedule, exec);
+    },
+    async followUp(change = "updated") {
+      writeFileSync(join(path, "contrast"), change);
+      git(
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.invalid",
+        "commit",
+        "-qam",
+        "Update contrast",
+      );
+      inspection.headId = git("rev-parse", "HEAD");
+      await review();
+    },
+    pushes,
+    inspection,
+    prepare,
+    reviewed,
+    config,
+    project,
+  };
+}
+
+it("binds a new publication to the inspected text, supervised review and current gates", {
+  timeout: 15_000,
+}, async () => {
+  const { caller, inspection, prepare, reviewed, pushes, creates, send, followUp, hooks } =
+    await reviewedWorkspace();
+  const ready = await prepare();
+  expect(ready.runId).toBe(reviewed.id);
+  expect(pushes).toEqual([]);
+  inspection.title = "Replacement";
+  expect(ready.proposal.title).toBe("Contrast");
+  inspection.title = ready.proposal.title;
+  expect((await send("pr", { title: "Plain", body: "Manual" })).status).toBe(400);
+  expect((await send("push", {})).status).toBe(400);
+  expect((await send("push")).status).toBe(403);
+  let duplicate = 0;
+  hooks.created = async () => {
+    duplicate = (await send()).status;
+  };
+  expect((await send()).status).toBe(201);
+  expect(duplicate).toBe(409);
+  expect(creates[0]).toEqual(
+    expect.arrayContaining([
+      `--repo=${publication.repository}`,
+      `--head=${inspection.line}`,
+      "--base=main",
+      "--title=Contrast",
+      "--body=Tested",
+    ]),
+  );
+  expect((await send()).status).toBe(201);
+  expect(creates).toHaveLength(1);
+  const status = await server.request("GET", `/api/github-pr/workspaces/${caller.workspaceId}`);
+  expect(await status.json()).toMatchObject({ watch: { state: "off" }, mergeWhenReady: false });
+  expect(pushes[0]?.slice(-2)).toEqual([
+    `https://${publication.repository}.git`,
+    `${inspection.headId}:refs/heads/${inspection.line}`,
+  ]);
+  await followUp();
+  expect((await send("push")).status).toBe(200);
+  expect(prs.storedOpen(caller.workspaceId)?.headId).toBe(inspection.headId);
+  expect(pushes).toHaveLength(2);
+  await expect(
+    prs.preflightPublication(caller, { ...inspection, headId: inspection.baseId }),
+  ).rejects.toMatchObject({ code: "pr_review_required" });
+  await followUp("final");
+  expect((await control("end", 1)).status).toBe(200);
+  expect((await send("push")).status).toBe(403);
+  expect((await send("push", {})).status).toBe(400);
+  expect((await send("pr", { title: "Plain", body: "Manual" })).status).toBe(400);
+  expect(pushes).toHaveLength(2);
+});
+
+it("refuses the same passed revision without a clean checkout and a current assignment receipt", {
+  timeout: 15_000,
+}, async () => {
+  const { caller, prepare, reviewed, pushes, config, send } = await reviewedWorkspace();
+  const dirty = join(workspaces.get(caller.workspaceId).path, "unreviewed");
+  writeFileSync(dirty, "extra");
+  await expect(prepare()).rejects.toMatchObject({ code: "pr_review_required" });
+  rmSync(dirty);
+  server.store.run("DELETE FROM supervision_dispatch_runs WHERE runId = ?", reviewed.id);
+  await expect(prepare()).rejects.toMatchObject({ code: "publication_evidence" });
+  writeFileSync(config, "");
+  await expect(prepare()).rejects.toMatchObject({ code: "pr_review_required" });
+  expect((await send()).status).toBe(409);
+  expect(prs.publicationHeld(caller.workspaceId)).toBe(true);
+  expect(pushes).toEqual([]);
+});
+
+it("blocks ambiguous push URLs, mismatched GitHub targets, prior PRs and revocation at dispatch", {
+  timeout: 15_000,
+}, async () => {
+  const { git, inspection, target, prepare, pushes, project, send } = await reviewedWorkspace();
+  const invalid = { code: "publication_target" };
+  const conflict = { code: "publication_conflict" };
+  git("remote", "set-url", "--push", "origin", "git@github.com:example/other.git");
+  await expect(prepare()).rejects.toMatchObject(invalid);
+  git("remote", "set-url", "--add", "--push", "origin", target.url);
+  await expect(prepare()).rejects.toMatchObject(invalid);
+  git("config", "--unset-all", "remote.origin.pushurl");
+  target.base.name = "different";
+  await expect(prepare()).rejects.toMatchObject(invalid);
+  target.base.name = "main";
+  target.pullRequests.totalCount = 1;
+  await expect(prepare()).rejects.toMatchObject(conflict);
+  target.pullRequests.totalCount = 0;
+  target.head = { name: inspection.line, target: { oid: inspection.headId } };
+  await expect(prepare()).rejects.toMatchObject(conflict);
+  target.head = null;
+  await prepare();
+  const publish = projects.vcsFor(project).publish as PublishOps & ReviewedPushOps;
+  const { prepareReviewedPush } = publish;
+  vi.spyOn(publish, "prepareReviewedPush").mockImplementationOnce(async (...args) => {
+    const send = await prepareReviewedPush(...args);
+    return async (recheck) => {
+      expect((await control("pause", 1)).status).toBe(200);
+      return send(recheck);
+    };
+  });
+  expect((await send()).status).toBe(403);
+  expect(starts.plan(versionId)?.state).toBe("paused");
+  expect(pushes).toEqual([]);
+});
+
+it("resumes the same pushed proposal and reconciles a late create receipt after restart", {
+  timeout: 15_000,
+}, async () => {
+  const { caller, hooks, send, restart, creates, pushes, pr, followUp } = await reviewedWorkspace();
+  hooks.pushed = async () => {
+    await control("pause", 1);
+  };
+  expect((await send()).status).toBe(403);
+  expect(creates).toHaveLength(0);
+  expect((await control("resume", 2)).status).toBe(200);
+  hooks.created = async () => {
+    await control("pause", 3);
+  };
+  expect((await send()).status).toBe(403);
+  expect(prs.storedOpen(caller.workspaceId)).toBeUndefined();
+  await restart();
+  expect((await control("resume", 4)).status).toBe(200);
+  expect((await send()).status).toBe(201);
+  expect(prs.storedOpen(caller.workspaceId)?.url).toBe(pr.url);
+  await followUp();
+  pr.timelineItems.totalCount = 1;
+  expect((await send("push")).status).toBe(409);
+  pr.timelineItems.totalCount = 0;
+  expect((await send("push")).status).toBe(409);
+  expect(pushes).toHaveLength(1);
+  expect(creates).toHaveLength(1);
+});
+
+async function publicationNotices() {
+  return (await homeItems()).filter(
+    (item) => item.kind === "notice" && item.source === "supervision-dispatch",
+  );
+}
+
+it.each(["confirmed", "lost"])(
+  "shows a %s create result on Home when supervision ends during submission",
+  { timeout: 15_000 },
+  async (outcome) => {
+    const { caller, hooks, send, restart, creates, pushes, pr } = await reviewedWorkspace();
+    hooks.lost = outcome === "lost";
+    hooks.created = async () => {
+      await control("end", 1);
+    };
+    expect((await send()).status).toBe(hooks.lost ? 409 : 403);
+    const evidence = await publicationNotices();
+    expect(evidence).toMatchObject([
+      {
+        href: `#/workspaces/${caller.workspaceId}`,
+        detail: hooks.lost
+          ? expect.stringContaining("could not be confirmed")
+          : expect.stringContaining(`#${pr.number}`),
+      },
+    ]);
+    await restart(true);
+    expect((await send()).status).toBe(hooks.lost ? 409 : 403);
+    expect(await publicationNotices()).toEqual(evidence);
+    expect(prs.storedState(caller.workspaceId)).toBeUndefined();
+    expect(pushes).toHaveLength(1);
+    expect(creates).toHaveLength(1);
+  },
+);
+
+it("will not replace the inspected text after a push even across restart", {
+  timeout: 15_000,
+}, async () => {
+  const { hooks, inspection, send, restart, creates, pushes } = await reviewedWorkspace();
+  hooks.pushed = async () => {
+    await control("pause", 1);
+  };
+  expect((await send()).status).toBe(403);
+  await restart();
+  expect((await control("resume", 2)).status).toBe(200);
+  expect((await send("pr", { ...inspection, body: "Different" })).status).toBe(409);
+  expect((await send()).status).toBe(409);
+  expect(pushes).toHaveLength(1);
+  expect(creates).toHaveLength(0);
+});
+
+it("holds a lost create response once on Home without claiming the discoverable match", {
+  timeout: 15_000,
+}, async () => {
+  const { caller, hooks, send, restart, creates, pushes } = await reviewedWorkspace();
+  hooks.lost = true;
+  const response = await send();
+  expect(response.status).toBe(409);
+  expect(await response.text()).not.toContain("private diagnostic");
+  await restart(true);
+  await reconciled(exceptionOpen);
+  await server.request("GET", `/api/github-pr/workspaces/${caller.workspaceId}?refresh=1`);
+  expect(prs.storedState(caller.workspaceId)).toBeUndefined();
+  expect((await send()).status).toBe(409);
+  await drained();
+  expect(await homeQuestions()).toHaveLength(1);
+  expect((await control("end", 1)).status).toBe(200);
+  expect(await publicationNotices()).toEqual([]);
+  expect(pushes).toHaveLength(1);
+  expect(creates).toHaveLength(1);
+});
+
+async function publicationFor(id: string) {
+  await reconciled(() => !!cards.get(id).workspaceId);
+  const workspaceId = cards.get(id).workspaceId;
+  if (!workspaceId) throw new Error("Missing dispatch");
+  const agentId = (await chats.activeWorker(workspaceId)).id;
+  const assignment = await starts.authority(workspaceId, agentId);
+  if (!assignment) throw new Error("Missing assignment");
+  await reconciled(() => settled(assignment.reference));
+  const { line, projectId } = workspaces.get(workspaceId);
+  if (!line) throw new Error("Missing branch");
+  const caller = { workspaceId, agentId };
+  const target = { ...publication, projectId, base: "main", line };
+  return { caller, target, check: () => prs.publicationAuthority(caller, target) };
+}
+
+it("rejects a publication edit and leaves ordinary and plan-only work without publication authority", async () => {
+  const { caller, propose, file } = await consent();
+  versionId = propose("ordinary", [plan(cardId)]);
+  const gate = await file(versionId);
+  expect((await gate.approve({ publication })).status).toBe(400);
+  expect(starts.plan(versionId)).toBeUndefined();
+  const sent = nextJob(caller.agentId, "done");
+  expect((await gate.approve()).status).toBe(200);
+  await sent;
+  await schedule();
+  const { check, target } = await publicationFor(cardId);
+  expect(await check()).toBeUndefined();
+  expect(
+    await prs.publicationAuthority({ workspaceId: "ordinary", agentId: "other" }, target),
+  ).toBeUndefined();
+});
+
+it("binds publication to the exact code assignment and never revives stale authority on resume or replay", async () => {
+  const { project, caller: planner, propose, file } = await consent();
+  const audit = await addCard(project.id, "Audit");
+  versionId = propose("group", [
+    plan(cardId),
+    { ...plan(audit), result: { kind: "non-code", summary: "Report", base: "main" } },
+  ]);
+  const gate = await file(versionId);
+  const { issuePlan } = grants;
+  const decision = vi
+    .spyOn(grants, "issuePlan")
+    .mockImplementationOnce((host, subject) => issuePlan(host, subject, publication));
+  const sent = nextJob(planner.agentId, "done");
+  expect((await gate.approve()).status).toBe(200);
+  decision.mockRestore();
+  await sent;
+  await schedule();
+  const { caller, target, check } = await publicationFor(cardId);
+  const other = await publicationFor(audit);
+  const denied = { code: "supervision_denied" };
+  await expect(other.check()).rejects.toMatchObject(denied);
+  await expect(
+    prs.publicationAuthority({ ...caller, agentId: planner.agentId }, target),
+  ).rejects.toMatchObject(denied);
+  for (const mismatch of [
+    { projectId: "other" },
+    { repository: "github.com/example/other" },
+    { line: other.target.line },
+    { base: "other" },
+  ]) {
+    await expect(
+      prs.publicationAuthority(caller, { ...target, ...mismatch }),
+    ).rejects.toMatchObject(denied);
+  }
+  const first = await check();
+  if (!first) throw new Error("Missing publication authority");
+  first.recheck();
+  const stored = vi.spyOn(prs, "storedState").mockReturnValueOnce("closed");
+  expect(first.recheck).toThrow();
+  stored.mockRestore();
+  expect((await control("pause", 1)).status).toBe(200);
+  await expect(check()).rejects.toMatchObject(denied);
+  expect((await control("resume", 2)).status).toBe(200);
+  expect(first.recheck).toThrow();
+  const resumed = await check();
+  if (!resumed) throw new Error("Missing resumed authority");
+  expect(resumed.generation).toBe(3);
+  const hold = questions.file(caller, { question: "Confirm contrast?" });
+  chats.deliver(caller.agentId, "Pending input");
+  await reconciled(() => starts.slot(first.reference)?.state === "waiting");
+  await expect(check()).rejects.toMatchObject(denied);
+  await post(`/api/attention/questions/${hold.id}/answer`, { answer: "Yes" });
+  await reconciled(() => settled(first.reference));
+  const last = await check();
+  if (!last) throw new Error("Missing new lease");
+  expect(last.ticket).toBe(resumed.ticket);
+  expect(resumed.recheck).toThrow();
+  expect((await control("end", 3)).status).toBe(200);
+  expect(last.recheck).toThrow();
+  await stop();
+  await boot(2000);
+  expect(await starts.requestApproval(planner, versionId, versionId)).toEqual(gate.receipt);
+  expect((await gate.approve()).status).toBe(409);
+  expect(await starts.dispatch(last.reference)).toMatchObject({ workspaceId: caller.workspaceId });
+  await expect(check()).rejects.toMatchObject(denied);
+});
 
 it("reads authorized progress and ended plans only for the user's selected project", async () => {
   const { project, caller, propose, file } = await consent();

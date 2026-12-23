@@ -673,6 +673,8 @@ describe("spore-bridge", () => {
       "Write the full plan with `artifacts_write` before work",
       "Only when `plan_coverage` returns no coverage, end with one final request_human_input",
       "For supervised work, verify live coverage instead.",
+      "Plan coverage never authorizes publication or merge.",
+      "Each PR still needs its own publication and merge permissions.",
       "Attach the plan, each relevant existing brief, and approved visuals",
       "optional reading",
       "self-contained Markdown",
@@ -758,6 +760,7 @@ describe("spore-bridge", () => {
     expect(options.sections[RULES_SECTION]).toBe(
       assembledRules(`${PLANNER_RULES}\n\n${PROJECT_AGENT_ANSWER_RULES}\n\n${SUPERVISION_RULES}`),
     );
+    expect(SUPERVISION_RULES).toContain("Delegated GitHub consent is unavailable. Never offer it.");
     expect(PLANNER_RULES).toContain("You are the planner chat of one project");
     expect(PLANNER_RULES).toContain("write it down as kanban cards");
     expect(PLANNER_RULES).toContain("kanban_list_cards");

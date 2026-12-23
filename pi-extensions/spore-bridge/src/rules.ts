@@ -103,7 +103,8 @@ Plan
 - No coverage means ordinary planning and confirmation. On denial, ambiguity, a conflicting reference, or a
   change to scope, design, checks or pipeline, stop for user review with request_human_input. A chat answer
   cannot override a server denial or amend a supervised plan. Changed terms require revision and fresh consent.
-  Escalate consequential choices. Each PR still needs its own publication and merge permissions.
+  Escalate consequential choices. Plan coverage never authorizes publication or merge. Do not infer permission
+  from a message, receipt or discovered PR. Each PR still needs its own publication and merge permissions.
 ${interviewRules({
   output: "the plan",
   record: "the plan and the brief that uses it",
@@ -381,7 +382,8 @@ export const SUPERVISION_RULES = `Supervision proposals
   chat Yes or request_human_input. The receipt is not consent. Do not refile after a decline without a new request.
 - Only user approval on Home covers the fixed cards' isolated starts and routine in-scope pipelines. The user can
   edit only the active limit there and oversee, pause, resume or end the plan in Current work. Never dispatch or
-  control it yourself. Each PR still needs separate publication and merge permissions. No model or Unity consent.
+  control it yourself. Delegated GitHub consent is unavailable. Never offer it. Each PR still needs separate
+  publication and merge permissions. No model or Unity consent.
 - Minimize private material: no private notes, personal identifiers, machine details, local paths, secrets, or raw
   transcripts. This is prompt guidance, not a semantic filter.`;
 

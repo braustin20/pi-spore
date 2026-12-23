@@ -1676,8 +1676,16 @@ export const pipelinesModule: ServerModule = {
       const turnId = host.newId();
       // Even an unchanged head cannot carry approvals across a fix or polish turn.
       if (role === "worker" && kind !== "task" && run.pr_review) {
-        const { approvalId, agentId, line, base, only } = prOf(run) as PrReview;
-        savePr(run, { approvalId, agentId, line, base, only, stages: [] });
+        const { approvalId, supervised, agentId, line, base, only } = prOf(run) as PrReview;
+        savePr(run, {
+          ...(approvalId && { approvalId }),
+          ...(supervised && { supervised }),
+          agentId,
+          line,
+          base,
+          only,
+          stages: [],
+        });
       }
       host.store.run(
         `INSERT INTO pipelines_turns (id, run_id, stage_index, stage, round, kind, role, agent_id, model_note, fix_for, attempts, created_at)
@@ -1861,13 +1869,14 @@ export const pipelinesModule: ServerModule = {
       );
     };
 
-    const gateSnapshot = async (run: RunRow): Promise<GateSnapshot | null> => {
+    const gateSnapshot = async (run: RunRow, required: boolean): Promise<GateSnapshot | null> => {
       const names = new Set(stagesOf(run).flatMap((stage) => stage.gates ?? []));
       if (!names.size) return null;
       const { ops, location } = await changesOf(run.workspace_id);
       if (!ops) return null;
       const gates = (await actions.list(run.workspace_id)).filter((a) => names.has(a.name));
-      if (gates.length !== names.size || !gates.some((a) => a.repeatableTest)) return null;
+      if (gates.length !== names.size || (!required && !gates.some((a) => a.repeatableTest)))
+        return null;
       const head = await ops.head(location);
       if (!head) return null;
       return {
@@ -1879,7 +1888,7 @@ export const pipelinesModule: ServerModule = {
     };
 
     const prepareSnapshot = async (run: RunRow) => {
-      const snapshot = await gateSnapshot(run);
+      const snapshot = await gateSnapshot(run, !!prOf(run)?.supervised);
       return () => {
         host.store.run(
           "UPDATE pipelines_runs SET gate_snapshot = ? WHERE id = ?",
@@ -1902,7 +1911,7 @@ export const pipelinesModule: ServerModule = {
           : entriesOf(run.workspace_id).then((entries) =>
               entries.find((entry) => entry.id === run.pipeline_id),
             ),
-        gateSnapshot(run),
+        gateSnapshot(run, true),
         requireClean(run, true),
       ]);
       if (
@@ -1967,7 +1976,7 @@ export const pipelinesModule: ServerModule = {
     const checkPr = async (
       run: RunRow,
       review: PrReview | undefined,
-      check?: (review: PrReview) => Promise<void>,
+      check?: (review: PrReview) => Promise<unknown>,
     ): Promise<StepOutcome<never> | undefined> => {
       if (!review) return;
       try {
@@ -2014,7 +2023,7 @@ export const pipelinesModule: ServerModule = {
     const verifyPr = async (run: RunRow, review: PrReview) => {
       if (!review.digest) throw new Error("Missing PR review evidence");
       requireApprovals(viewOf(run), review);
-      const { inventory } = reviewEvidence(await renderChanges(run), review);
+      const { inventory, from } = reviewEvidence(await renderChanges(run), review);
       if (inventory) {
         const owner = { scope: "workspace" as const, id: run.workspace_id };
         if (
@@ -2023,16 +2032,18 @@ export const pipelinesModule: ServerModule = {
         )
           throw new Error("The omitted PR change inventory changed during review");
       }
+      return from;
     };
+
+    const newestRun = (workspaceId: string) =>
+      host.store.get<RunRow>(
+        "SELECT * FROM pipelines_runs WHERE workspace_id = ? ORDER BY rowid DESC LIMIT 1",
+        workspaceId,
+      );
 
     const reviewedPr: Pipelines["reviewedPr"] = async (decline, current) => {
       const { workspaceId } = decline;
-      const newest = () =>
-        host.store.get<RunRow>(
-          "SELECT * FROM pipelines_runs WHERE workspace_id = ? ORDER BY rowid DESC LIMIT 1",
-          workspaceId,
-        );
-      const run = newest();
+      const run = newestRun(workspaceId);
       if (run?.state !== "passed" || run.created_at <= decline.declinedAt) return false;
       const review = prOf(run);
       if (
@@ -2044,7 +2055,10 @@ export const pipelinesModule: ServerModule = {
         return false;
       try {
         await verifyPr(run, review);
-        return sameRevision(await cleanRevision(workspaceId), current) && newest()?.id === run.id;
+        return (
+          sameRevision(await cleanRevision(workspaceId), current) &&
+          newestRun(workspaceId)?.id === run.id
+        );
       } catch {
         return false;
       }
@@ -3663,7 +3677,7 @@ export const pipelinesModule: ServerModule = {
         throw new ApiError(404, "pipeline_not_found", `No pipeline "${request.pipeline}"`);
       if ("error" in entry) throw new ApiError(422, "bad_pipeline", entry.error);
       const only = request.review !== undefined;
-      const eligible = !admit && !cutOf && supportsReview(entry.stages, !!request.bugFix);
+      const eligible = !cutOf && supportsReview(entry.stages, !!request.bugFix);
       if (only) {
         if (admit || source !== "agent" || !request.askingAgentId)
           throw new ApiError(
@@ -3744,8 +3758,11 @@ export const pipelinesModule: ServerModule = {
         const reuse = cutOf && requireWorker(cutOf);
         const id = host.newId();
         const worker = entry.stages[0];
-        admit?.(id, reuse ? agents.liveState(reuse).model : worker && modelOf(worker));
-        const decline = eligible ? readDecline?.(workspace.id, only) : undefined;
+        const publication = admit?.(
+          id,
+          reuse ? agents.liveState(reuse).model : worker && modelOf(worker),
+        );
+        const decline = eligible && !admit ? readDecline?.(workspace.id, only) : undefined;
         const createdAt = host.now();
         const review: PrReview | undefined =
           decline?.line && createdAt > decline.declinedAt
@@ -3757,7 +3774,15 @@ export const pipelinesModule: ServerModule = {
                 only,
                 stages: [],
               }
-            : undefined;
+            : publication && eligible
+              ? {
+                  ...publication,
+                  supervised: true,
+                  agentId: askingAgentId,
+                  only: false,
+                  stages: [],
+                }
+              : undefined;
         if (
           request.review &&
           (!review ||
@@ -3862,6 +3887,35 @@ export const pipelinesModule: ServerModule = {
         readDecline = read;
       },
       reviewedPr,
+      async reviewedPublication({ workspaceId, agentId }, current) {
+        const run = newestRun(workspaceId);
+        const review = run && prOf(run);
+        const missing = () =>
+          new ApiError(
+            409,
+            "pr_review_required",
+            "The newest supervised run must independently approve and pass gates on the full clean publication revision",
+          );
+        if (
+          run?.state !== "passed" ||
+          run.asking_agent_id !== agentId ||
+          !review?.supervised ||
+          !sameRevision(review, current) ||
+          !approved(run)
+        )
+          throw missing();
+        const recheck = () => requireNewest(run);
+        try {
+          const from = await verifyPr(run, review);
+          await verifySnapshot(run);
+          for (const stage of stagesOf(run)) if (await missingProof(run, stage)) throw missing();
+          if (!sameRevision(await cleanRevision(workspaceId), current)) throw missing();
+          recheck();
+          return { runId: run.id, from, recheck };
+        } catch {
+          throw missing();
+        }
+      },
       report,
       askStage,
       answerStage,

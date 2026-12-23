@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import { AgentsKey, DeliveryAdmissionKey } from "@pi-spore/mod-agents/server";
 import {
   type ExceptionCause,
+  HomeItemsKey,
   ProjectQuestionsKey,
   QuestionsKey,
 } from "@pi-spore/mod-attention/server";
@@ -27,13 +28,14 @@ import {
   type SupervisionPlans,
 } from "@pi-spore/shared";
 import Type, { type Static } from "typebox";
-import { Authorization, digest, registerConsent } from "./consent.js";
+import { registerConsent } from "./consent.js";
 import {
   type DispatchPlan,
   type DispatchResult,
   type MemberProgress,
   SupervisionDispatchKey,
 } from "./contract.js";
+import { Authorization, digest } from "./grants.js";
 import { scheduler } from "./scheduler.js";
 import { Control, MIGRATIONS, planSlots } from "./slots.js";
 
@@ -94,6 +96,7 @@ export const supervisionDispatchModule: ServerModule = {
     const cards = host.use(CardsKey);
     const prs = host.use(PullRequestsKey);
     const startIsolated = host.use(IsolatedStartKey);
+    const home = host.use(HomeItemsKey);
     const questions = host.use(QuestionsKey);
     const exchanges = host.use(ProjectQuestionsKey);
     const projects = host.use(ProjectsKey);
@@ -136,12 +139,43 @@ export const supervisionDispatchModule: ServerModule = {
       const plan = slots.control(request);
       exchanges.reconcile();
       schedule.control(request.versionId);
+      if (plan?.state === "ended") home.changed();
       if (plan) schedule.notify(plan.projectId);
       return c.json(plan);
     });
 
     const claim = (reference: string) =>
       store.get<Claim>("SELECT * FROM supervision_dispatch_claims WHERE reference = ?", reference);
+
+    const publicationIssue = (id: string) => `publication:${id}`;
+    // End stops the scheduler permanently. Surface late receipts without offering to resume work.
+    home.register("supervision-dispatch", () =>
+      prs.unreconciledPublications().flatMap(({ workspaceId, reference, at, detail }) => {
+        const reserved = claim(reference);
+        if (reserved?.workspaceId !== workspaceId) return [];
+        const { versionId, cardId } = reserved;
+        const plan = slots.plan(versionId);
+        if (
+          plan?.state !== "ended" ||
+          exchanges.decision({
+            projectId: plan.projectId,
+            versionId,
+            cardId,
+            issueId: publicationIssue(workspaceId),
+          })
+        )
+          return [];
+        return [
+          {
+            id: workspaceId,
+            at,
+            title: "Check GitHub after supervision ended",
+            detail,
+            href: `#/workspaces/${workspaceId}`,
+          },
+        ];
+      }),
+    );
 
     function authorization(reference: string, reading = false) {
       const read = () =>
@@ -256,6 +290,7 @@ export const supervisionDispatchModule: ServerModule = {
     }
 
     function intervention(workspaceId: string, run = latest(workspaceId), recheckRunId?: string) {
+      if (prs.publicationHeld(workspaceId)) return "Inspect the delegated publication";
       if (prs.waitingForUser(workspaceId)) return "PR feedback needs intervention";
       if (
         run?.state === "failed" ||
@@ -402,7 +437,7 @@ export const supervisionDispatchModule: ServerModule = {
       resolution?: string,
     ) {
       const { reference } = reserved;
-      const slot = slots.slot(reference);
+      const slot = slots.lease(reference);
       if (slot?.state !== (returning ? "queued" : "active"))
         throw denied("The workspace does not hold the required slot");
       const checked = await checkCoverage(
@@ -414,7 +449,7 @@ export const supervisionDispatchModule: ServerModule = {
         ...checked,
         ticket: slot.ticket,
         recheck() {
-          if (!isDeepStrictEqual(slot, slots.slot(reference)))
+          if (!isDeepStrictEqual(slot, slots.lease(reference)))
             throw denied("The active slot changed");
           checked.recheck();
         },
@@ -497,6 +532,8 @@ export const supervisionDispatchModule: ServerModule = {
         model,
         reference,
         lifecycle: auth.plan,
+        publication: grant.publication,
+        line: setup.line,
         recheck() {
           check();
           if (evidenceNow.status === "verified") evidenceNow.assertBindings();
@@ -948,6 +985,75 @@ export const supervisionDispatchModule: ServerModule = {
       return coverage?.plan ?? null;
     });
 
+    // Routing follows the permanent claim, even after revocation or manual takeover.
+    function publicationChat(workspaceId: string) {
+      const reserved = reservedFor(workspaceId);
+      if (!reserved) return;
+      const row = store.get<{ authorization: string }>(
+        "SELECT authorization FROM supervision_dispatch_grants WHERE reference = ?",
+        reserved.reference,
+      );
+      if (!row || digest(row.authorization) !== reserved.grantHash)
+        throw denied("Cannot verify the assigned publication policy");
+      const grant = parse(
+        Authorization,
+        JSON.parse(row.authorization),
+        "supervision authorization",
+      );
+      if (!grant.publication) return;
+      if (!reserved.chatId) throw denied("Missing publication assignment");
+      return reserved.chatId;
+    }
+
+    prs.setPublicationAuthority(async ({ workspaceId, agentId, readOnly }, target) => {
+      if (readOnly) throw denied("Publication requires the assigned orchestrator");
+      // Checkout evidence can include Git diagnostics with private remote URLs.
+      const coverage = await prepareCoverage(workspaceId, agentId).catch(() => {
+        throw denied("Cannot verify the live publication assignment and checkout");
+      });
+      if (!coverage) return;
+      const { publication, lifecycle, line, plan, reference, ticket } = coverage;
+      if (plan.result.kind !== "pr") throw denied("This member requires a non-code result");
+      if (!publication) {
+        coverage.recheck();
+        return;
+      }
+      const recheck = () => {
+        coverage.recheck();
+        if (
+          target.projectId !== lifecycle.projectId ||
+          target.repository !== publication.repository ||
+          target.base !== plan.result.base ||
+          target.line !== line
+        )
+          throw denied("The publication target does not match the approved assignment");
+        if (
+          (prs.storedState(workspaceId) && !prs.ownsOpen(workspaceId)) ||
+          prs.declined(workspaceId)
+        )
+          throw new ApiError(
+            409,
+            "publication_conflict",
+            "Publication cannot use an unrelated PR or prior decision",
+          );
+      };
+      recheck();
+      return {
+        reference,
+        generation: lifecycle.generation,
+        ticket,
+        recheck,
+        requireRun(runId) {
+          if (supervised(runId)?.grantHash !== coverage.grantHash)
+            throw new ApiError(
+              409,
+              "publication_evidence",
+              "The reviewed run was not admitted under this assignment",
+            );
+        },
+      };
+    }, publicationChat);
+
     host.use(BridgeKey).setResultSubmitter(({ workspaceId, agentId }, path, key) => {
       const reserved = reservedFor(workspaceId);
       if (reserved?.chatId !== agentId) throw denied("This is not the dispatched chat");
@@ -981,6 +1087,8 @@ export const supervisionDispatchModule: ServerModule = {
         if (cutOf && supervised(cutOf)?.grantHash !== grantHash)
           throw denied("The passed run was not admitted under this plan");
         store.run("INSERT INTO supervision_dispatch_runs VALUES (?, ?)", runId, grantHash);
+        if (coverage.publication && plan.result.kind === "pr" && plan.result.base && !cutOf)
+          return { line: coverage.line, base: plan.result.base };
       };
     });
 
@@ -1232,6 +1340,8 @@ export const supervisionDispatchModule: ServerModule = {
             reserved.versionId !== plan.versionId)
         )
           return blocked("Reservation changed", "authority");
+        if (workspaceId && prs.publicationHeld(workspaceId))
+          return blocked("Inspect the delegated publication", "evidence");
         const current = activity(reference);
         const run = workspaceId ? latest(workspaceId) : undefined;
         if (run) info.runId = run.id;
@@ -1431,7 +1541,11 @@ export const supervisionDispatchModule: ServerModule = {
       if (request && !cause)
         return { ...view, state: "waiting", reason: "Waiting for a supervised decision" };
       if (!cause || plan.state !== "active" || !current?.()) return view;
-      const issueId = request?.requestId ?? host.newId();
+      const issueId =
+        request?.requestId ??
+        (view.workspaceId && prs.publicationHeld(view.workspaceId)
+          ? publicationIssue(view.workspaceId)
+          : host.newId());
       const issue = { projectId, versionId, cardId, issueId };
       try {
         const result = await exchanges.ensureDecision(issue, { cause }, () => {

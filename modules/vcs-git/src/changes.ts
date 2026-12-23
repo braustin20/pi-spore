@@ -1,6 +1,9 @@
-import { join } from "node:path";
+import { constants, lstatSync } from "node:fs";
+import { access, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { isAbsolute, join, resolve } from "node:path";
 import type { ChangeOps, PublishOps, WorkspaceLocation } from "@pi-spore/mod-projects/server";
-import { ApiError, type Exec } from "@pi-spore/module-api";
+import { ApiError, type Exec, type ReviewedPushOps } from "@pi-spore/module-api";
 import { readFileInside } from "@pi-spore/module-api/node";
 import {
   ChangeComparison,
@@ -11,6 +14,8 @@ import {
   type DiffHunk,
   type DiffLine,
   FileDiff,
+  GitRemoteName,
+  PublicationInspection,
   parse,
 } from "@pi-spore/shared";
 
@@ -494,10 +499,164 @@ export function createGitChanges(exec: Exec): ChangeOps {
   };
 }
 
+// Compare the whole input: Git must propose exactly one update, including the advertised old OID.
+const PRE_PUSH = `#!/usr/bin/env node
+const fs = require('node:fs');
+if (!fs.readFileSync(0).equals(Buffer.from(process.env.SPORE_PUSH_UPDATE))) process.exit(1);
+fs.writeFileSync(process.argv[1] + '.ok', '', { flag: 'wx' });
+`;
+
+async function installPushGuard(run: Run, cwd: string, hook: string) {
+  await writeFile(hook, PRE_PUSH, { mode: 0o700 });
+  // Git silently ignores a hook it cannot execute, including on a noexec mount.
+  await access(hook, constants.X_OK);
+  const events = await run(
+    cwd,
+    ["config", "--name-only", "--get-regexp", "^hook\\..*\\.event$", "^pre-push$"],
+    [0, 1],
+  );
+  const enabled = await run(cwd, ["config", "--bool", "--get", "hook.pre-push.enabled"], [0, 1]);
+  const path = await run(cwd, [
+    "rev-parse",
+    "--path-format=absolute",
+    "--git-path",
+    "hooks/pre-push",
+  ]);
+  if (
+    events ||
+    (enabled && enabled !== "true\n") ||
+    !isAbsolute(path) ||
+    !path.endsWith("/pre-push\n") ||
+    path.includes("\uFFFD") ||
+    lstatSync(path.slice(0, -1), { throwIfNoEntry: false })
+  )
+    throw new Error("Cannot reserve the pre-push hook");
+}
+
+function confirmsPush(stdout: string, refspec: string, head: string, prior?: string) {
+  const row = /^To [^\n]+\n([^\n]+)\nDone\n$/.exec(stdout)?.[1];
+  if (!prior) return row === `*\t${refspec}\t[new branch]`;
+  const prefix = ` \t${refspec}\t`;
+  if (!row?.startsWith(prefix)) return false;
+  const range = /^([0-9a-f]{4,40})\.\.([0-9a-f]{4,40})$/.exec(row.slice(prefix.length));
+  return range?.[1] && range[2] && prior.startsWith(range[1]) && head.startsWith(range[2]);
+}
+
 /** Pushes a branch to its remote without force: a rejected push is an error, never a rewrite. */
-export function createGitPublish(exec: Exec): PublishOps {
+export function createGitPublish(exec: Exec): PublishOps & ReviewedPushOps {
   const run = runner(exec);
   return {
+    async prepareReviewedPush(
+      cwd,
+      { repository, line, headId, baseId, from, expectedPriorHeadId },
+    ) {
+      const branch = `refs/heads/${line}`;
+      const invalid = () =>
+        new ApiError(
+          409,
+          "publication_target",
+          "Cannot verify a single Git push destination and reviewed branch for this repository",
+        );
+      let destination: string;
+      try {
+        if (expectedPriorHeadId !== undefined)
+          parse(PublicationInspection.properties.headId, expectedPriorHeadId, "prior branch head");
+        const git = (...args: string[]) => run(cwd, args);
+        const remote = parse(
+          GitRemoteName,
+          (await git("remote")).replace(/\n$/, ""),
+          "publication remote",
+        );
+        for (const key of [
+          `branch.${line}.remote`,
+          `branch.${line}.pushRemote`,
+          "remote.pushDefault",
+        ]) {
+          const configured = await run(cwd, ["config", "--get-all", key], [0, 1]);
+          if (configured && configured !== `${remote}\n`) throw invalid();
+        }
+        // A literal push URL can itself be rewritten a second time by Git.
+        const rewrites = await run(
+          cwd,
+          ["config", "--name-only", "--get-regexp", "^url\\..*\\.(push)?insteadof$"],
+          [0, 1],
+        );
+        if (rewrites) throw invalid();
+        const urls = [
+          `https://${repository}`,
+          `ssh://git@${repository}`,
+          `git@${repository.replace("/", ":")}`,
+        ];
+        const address = async (...flags: string[]) => {
+          const output = await git("remote", "get-url", "--all", ...flags, remote);
+          const url = output.slice(0, -1);
+          if (
+            !output.endsWith("\n") ||
+            !urls.some((expected) => url === expected || url === `${expected}.git`)
+          )
+            throw invalid();
+          return url;
+        };
+        await address();
+        destination = await address("--push");
+        if (
+          (await git("symbolic-ref", "HEAD")) !== `${branch}\n` ||
+          (await git("rev-parse", "--verify", branch)) !== `${headId}\n` ||
+          (await git("--no-replace-objects", "merge-base", "--all", baseId, headId)) !==
+            `${from}\n` ||
+          (await git("status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none"))
+        )
+          throw invalid();
+      } catch {
+        throw invalid();
+      }
+      return async (recheck) => {
+        const failed = () => {
+          throw new ApiError(409, "push_failed", "Reviewed push failed or could not be confirmed");
+        };
+        const hooks = await mkdtemp(resolve(tmpdir(), "spore-push-")).catch(failed);
+        try {
+          const hook = join(hooks, "pre-push");
+          await installPushGuard(run, cwd, hook).catch(failed);
+          const refspec = `${headId}:${branch}`;
+          const old = expectedPriorHeadId ?? "0".repeat(headId.length);
+          recheck();
+          const result = await exec(
+            "git",
+            [
+              "--no-replace-objects",
+              "-c",
+              `core.hooksPath=${hooks}`,
+              "push",
+              "--verify",
+              "--porcelain",
+              "--no-follow-tags",
+              "--recurse-submodules=no",
+              "--",
+              destination,
+              refspec,
+            ],
+            {
+              cwd,
+              timeoutMs: 300_000,
+              env: {
+                GIT_TERMINAL_PROMPT: "0",
+                LC_ALL: "C",
+                SPORE_PUSH_UPDATE: `${headId} ${headId} ${branch} ${old}\n`,
+              },
+            },
+          ).catch(failed);
+          if (
+            result.code !== 0 ||
+            !confirmsPush(result.stdout, refspec, headId, expectedPriorHeadId)
+          )
+            failed();
+          await access(`${hook}.ok`).catch(failed);
+        } finally {
+          await rm(hooks, { recursive: true, force: true }).catch(failed);
+        }
+      };
+    },
     async push(location: WorkspaceLocation, line: string, pinnedHeadId?: string) {
       const cwd = location.path;
       const configured = await exec("git", ["config", "--get", `branch.${line}.remote`], {

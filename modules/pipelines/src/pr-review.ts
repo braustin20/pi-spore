@@ -3,7 +3,9 @@ import type { PipelineRun, PipelineStage } from "@pi-spore/shared";
 import type { PrDecline, PrRevision } from "./contract.js";
 import type { DiffRender } from "./diff.js";
 
-export interface PrReview extends Pick<PrDecline, "approvalId" | "agentId" | "line" | "base"> {
+export interface PrReview extends Pick<PrDecline, "agentId" | "line" | "base"> {
+  approvalId?: string;
+  supervised?: boolean;
   only: boolean;
   headId?: string;
   digest?: string;
@@ -44,7 +46,7 @@ export function reviewEvidence(diff: DiffRender, review: PrReview) {
   const inventory = diff.inventory.omitted.length
     ? JSON.stringify({ ...diff.inventory, digest }, null, 2)
     : undefined;
-  return { digest, inventory };
+  return { digest, inventory, from: diff.inventory.from };
 }
 
 export function requireApprovals(run: PipelineRun, review: PrReview) {

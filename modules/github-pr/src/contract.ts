@@ -1,12 +1,50 @@
 import type { DeclinedPr } from "@pi-spore/mod-bridge/server";
-import { defineInterface } from "@pi-spore/module-api";
-import type { PullRequest } from "@pi-spore/shared";
+import { type BridgeCaller, defineInterface } from "@pi-spore/module-api";
+import type { PublicationInspection, PullRequest } from "@pi-spore/shared";
 
 export type MergeProof =
   | { ok: true; number: number; url: string; line: string; base: string; mergeOid: string }
   | { ok: false; reason: string };
 
+export type CheckPublication = (
+  caller: BridgeCaller,
+  target: { projectId: string; repository: string; base: string; line: string },
+) => Promise<
+  | {
+      reference: string;
+      generation: number;
+      ticket: number;
+      recheck(): void;
+      requireRun(runId: string): void;
+    }
+  | undefined
+>;
+
 export interface PullRequests {
+  setPublicationAuthority(
+    check: CheckPublication,
+    assigned: (workspaceId: string) => string | undefined,
+  ): void;
+  publicationHeld(workspaceId: string): boolean;
+  unreconciledPublications(): {
+    workspaceId: string;
+    reference: string;
+    at: number;
+    detail: string;
+  }[];
+  ownsOpen(workspaceId: string): boolean;
+  /** Undefined without delegation. Never fall back on denial. Recheck immediately before dispatch. */
+  publicationAuthority: CheckPublication;
+  preflightPublication(
+    caller: BridgeCaller,
+    inspection: PublicationInspection,
+  ): Promise<{
+    reference: string;
+    generation: number;
+    ticket: number;
+    runId: string;
+    proposal: Readonly<PublicationInspection>;
+  }>;
   onChange(listener: (workspaceId: string) => void): void;
   storedState(workspaceId: string): PullRequest["state"] | undefined;
   /** The workspace's decline still applies while a replacement proposal awaits approval. */

@@ -732,6 +732,8 @@ describe("a chat asks to open its workspace's PR", () => {
     await stop();
     const db = new DatabaseSync(server.paths.database);
     db.exec(`
+      DROP TABLE github_pr_holds;
+      DROP TABLE github_pr_publications;
       DROP TABLE github_pr_declines;
       ALTER TABLE github_pr_asks DROP COLUMN refines;
       ALTER TABLE github_pr_asks DROP COLUMN head_id;

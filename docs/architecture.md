@@ -702,8 +702,9 @@ See [ADR 0004](decisions/0004-state-in-sqlite.md).
   and `supervision_dispatch_grants` (individual authorizations). `supervision_dispatch_claims` permanently
   reserves one workspace ID per reference and card, with grant digest, setup proof and final chat and delivery
   IDs. `supervision_dispatch_runs` binds each run and cut to its grant digest. `supervision_dispatch_slots`
-  holds active leases and ordered returns separately. Migration keeps old claims and counts them as occupied
-  without issuing plan authority. `supervision_dispatch_manual` records only the delivery IDs and pipeline
+  holds active leases and ordered returns separately. A lease counter changes on reacquisition even if a
+  pending return kept its FIFO ticket. Migration keeps old claims and counts them as occupied without issuing
+  plan authority. `supervision_dispatch_manual` records only the delivery IDs and pipeline
   return ID released by the user after End.
 - **Plan reconciliation.** One durable `supervision-dispatch.reconcile` job per authorized version. Startup,
   controls and changes to cards, decisions (including result approvals), workspaces, PRs, pipelines, chats
@@ -786,6 +787,18 @@ interface ChangeOps {
     refs/heads/<line>:refs/heads/<line>`, never `--force`; a rejected push is 409 `push_failed` with git's message.
     With a pinned commit, use its ID instead of the source ref and set the branch's remote and merge ref after
     success. Moving the local branch during publication cannot substitute another commit.
+  - `prepareReviewedPush` is separate. Require one named remote and no conflicting branch or default
+    push remote. Check all effective fetch and push URLs against the approved GitHub repository. Accept
+    one HTTPS or Git SSH address each, without credentials or rewrite rules. Check the assigned checkout,
+    clean tree and unique fork of the verified GitHub base commit and reviewed head. Push only the pinned
+    commit to the exact branch at the verified literal push address, without force, extra tags or submodule
+    pushes. At send time refuse to displace a pre-push hook, including one at a custom hooks path.
+    Set up a temporary hook for this command only, then recheck authority synchronously at launch.
+    Before Git sends an update the hook requires exactly the pinned head and branch and an advertised
+    old ID of zero (creation). Only a trusted `expectedPriorHeadId` permits a fast-forward from that
+    commit instead. Only the owned publication record supplies it, from a confirmed push. Git still
+    rejects races at the receiver. Require both hook confirmation and matching Git porcelain. Missing
+    evidence after launch leaves the effect uncertain, not proof of ownership. Keep diagnostics private.
     `GIT_TERMINAL_PROMPT=0`, so a missing credential fails instead of waiting.
 - Git integrate (`modules/vcs-git/src/integrate.ts`): `merge`, `commit`, and `abort` first read the copy's current
   branch and refuse with 409 `not_run_line` unless it starts with `run/`. That is the code-level rule that pi-spore
@@ -994,6 +1007,13 @@ fail_first = "artifact"
     inventory and clean revision. Empty or incomplete comparisons, changed inventories, later fixes, polish, cuts,
     running or failed runs cannot supply evidence. The server does not infer bug labels, task scope, the right
     pipeline or consent from Git; those remain planning obligations.
+  - Under fixture-only publication consent, supervised admission returns the assigned line and base for
+    a qualifying normal run. Record supervised `pr_review` evidence instead of a decline ID. Snapshot all
+    gate definitions and the clean head even without repeatable tests. `PipelinesKey.reviewedPublication`
+    requires the asking chat's newest passed run, approvals since the last worker turn and all stages on
+    the exact revision. Recheck the comparison and omissions, proofs, pipeline and action hashes and clean
+    checkout. Return the run ID and reviewed fork for assignment and GitHub comparison checks. A user run,
+    cut or pass without this evidence cannot qualify.
 - **Reuse** (ADR 0158). `PipelinesKey.start` takes `previousRunId`, a run of the same workspace with a worker. A
   pipeline whose worker stage has `worker = "reuse"` needs it (400 otherwise), refuses `workerModel`, and any other
   pipeline refuses `previousRunId`. The run stores it and the workspace head at start (`fix_base`). Its worker stage
@@ -2197,9 +2217,11 @@ Requirements R9.
   `bridge`) talks to GitHub only
   through `gh`, run with `execFile`, `GH_PROMPT_DISABLED=1`, and `--json` where gh has it. Output is checked with
   TypeBox; a value it does not know (a new check conclusion) is a 422 `gh_failed`, not a guess.
-- The only gh commands it runs: `gh pr view <number|branch> --json ...`, `gh pr create --base= --head= --title=
-  --body= [--draft]` (the `=` form keeps a title starting with `-` a value), `gh run view --job <id>
-  --log-failed`, `gh api --method=GET --paginate --slurp` for the PR's comments, reviews, and line comments, and
+- The only gh commands it runs: `gh pr view <number|branch|url> --json ... [--repo=]`,
+  `gh pr create [--repo=] --base= --head= --title= --body= [--draft]` (the `=` form keeps a title starting
+  with `-` a value), `gh api --hostname github.com graphql` to read the publication target and PR history,
+  `gh run view --job <id> --log-failed`, `gh api --method=GET --paginate --slurp` for the PR's comments,
+  reviews, and line comments, and
   `gh pr merge <number> --merge --match-head-commit <sha>` from the merge route and the merge-when-ready watch
   only (ADR 0164). It never closes, enables
   auto-merge, deletes a branch, merges with `--admin`, or force-pushes (R9.3). The tests fail on any other gh
@@ -2237,6 +2259,39 @@ Requirements R9.
   records approval, requester, branch and head at filing. The user may edit the title and body, not the workspace
   or base (422 `approval_workspace_changed`). Approval uses the Publish path. `decided` deletes the ask row.
   Nothing is pushed before approve; decline pushes nothing. Without this module the route answers 422 `not_supported`.
+- Dormant delegated publication ([ADR 0246](decisions/0246-supervised-publication.md)). Dispatch registers
+  a live assignment check through `PullRequestsKey.setPublicationAuthority`. `publicationAuthority(caller,
+  target)` takes the authenticated workspace and agent and a server-supplied project ID, repository, base and
+  line. Ordinary work or a live PR assignment without the separate choice returns `undefined`. A mismatched,
+  inactive, non-code or revoked assignment throws; never treat failure as absence. A decline or any PR
+  other than the original owned open PR blocks the check. A match returns the reference, generation, ticket
+  and synchronous `recheck` for the last instant before a send, including the lease and local target.
+  Only tests issue this permission.
+  - `PullRequestsKey.preflightPublication(caller, inspection)` is read-only. The authenticated orchestrator
+    attests to scope, plan checks and privacy for the exact diff, text and images. `PublicationInspection`
+    fixes repository, base and line, base and head commit IDs, title and body. This judgment grants nothing.
+    Check the live assignment and reviewed run's grant hash, refuse pending approvals and require the verified
+    push target. Query github.com explicitly for the repository, base commit, absence of the assigned branch
+    and zero PRs from that line across all states. Never adopt a match.
+  - The permanent claim routes bridge `workspace/pr` and `workspace/push` to creation and update respectively.
+    Both require the inspection even after revocation. No ordinary agent fallback, discovery by branch, watch
+    or merge choice. The user's manual routes and ordinary per-PR approvals are separate.
+  - `openPullRequest` runs delegated preflight internally. `github_pr_publications` binds one workspace and
+    reference to hashes of the assignment, inspection and reviewed run. Store no body or command output.
+    At Git's guarded launch and again before `gh pr create` with explicit repo and head, recheck the intent,
+    lease, generation, run and decisions and commit the submitted state synchronously. No transaction spans
+    a network call. Record each confirmed push head and exact create URL and number even if authority lapsed.
+    Re-read GitHub before creation and verify the original open PR, text, branch, head and history before
+    recording it and for every update. Only a newly reviewed head can advance the last confirmed head.
+  - Pause stops new sends. End is permanent. Resume or restart needs a fresh inspected request for the same
+    intent. Skip a confirmed push and reconcile a returned PR identity without recreating it. Never infer
+    ownership from a matching branch or PR. An interrupted submission without a receipt, ambiguous target or
+    incomplete review leaves a sticky `github_pr_holds` entry. Dispatch raises a supervised evidence exception
+    on Home. An answer alone cannot clear it. After End the scheduler stays off. For a submitted operation
+    still awaiting reconciliation, Home shows one read-only notice with the known outcome, including the PR
+    number if confirmed, unless a supervised decision already covered it. No automatic retries.
+    A future combined opt-in must cover merge explicitly and revalidate the original PR, reviewed head,
+    checks, reviews and feedback before head-matched dispatch. No auto-merge.
 - Resubmission (ADR 0244). `github_pr_declines` keeps the declined approval, requester, decision time, filed
   branch, head and base by workspace. A repeat decline replaces it; adopting a PR clears it. A bare decline
   starts no work. Only by direction, refile unchanged code with revised text without repeat review: same clean
@@ -2910,6 +2965,11 @@ issues require revision. Decline can include a note.
   Write the plan and ordered grants together with the decision. The decision listener queues reconciliation;
   no copy setup runs before commit. Decline grants nothing. A plan approval survives a planner thread switch
   or chat cleanup. Only an existing, unclosed origin gets a decision message.
+- `issuePlan` can include a separate publication choice in each PR member's hashed grant in that transaction
+  (section 11e). It names the repository (`github.com/owner/repo`); the same grant fixes project, version,
+  card and base, and the permanent claim supplies the isolated workspace, branch and chat. Only a test fixture
+  supplies the choice. It is absent from the approval schema, planner tools and production issuer. No old grant
+  acquires it on migration, replay or Resume.
 
 `supervision-dispatch` exposes `SupervisionDispatchKey.dispatch(reference)` to server modules (ADR 0237).
 There is no dispatch route or agent dispatch tool.

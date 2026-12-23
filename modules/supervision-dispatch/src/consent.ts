@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { AgentsKey } from "@pi-spore/mod-agents/server";
 import { ApprovalsKey } from "@pi-spore/mod-attention/server";
@@ -10,33 +9,8 @@ import type { ResultBinding } from "@pi-spore/mod-supervision-evidence/server";
 import { WorkspacesKey } from "@pi-spore/mod-workspaces/server";
 import { ApiError, type BridgeCaller, type ServerHost } from "@pi-spore/module-api";
 import { type Approval, parse, SUPERVISION_APPROVAL, SupervisionSubject } from "@pi-spore/shared";
-import Type, { type Static } from "typebox";
 import type { SupervisionDispatch } from "./contract.js";
-
-const strict = { additionalProperties: false };
-const id = Type.String({ pattern: "^\\S+$" });
-const member = { projectId: id, versionId: id, cardId: id };
-const model = "spore/auto";
-export const Authorization = Type.Object(
-  {
-    ...member,
-    permission: Type.Literal("start-and-plan"),
-    isolation: Type.Literal("new"),
-    base: Type.String({ pattern: "^(?![-./~])[^\\s:\\\\]+$" }),
-    model: Type.Literal(model),
-    activeLimit: Type.Integer({ minimum: 1 }),
-    bindings: Type.Array(
-      Type.Union([
-        Type.Object({ ...member, workspaceId: id }, strict),
-        Type.Object({ ...member, reference: id }, strict),
-      ]),
-    ),
-    publishedWorkspaces: Type.Optional(Type.Array(id, { uniqueItems: true })),
-  },
-  strict,
-);
-export type Authorization = Static<typeof Authorization>;
-export const digest = (raw: string) => createHash("sha256").update(raw).digest("hex");
+import { issuePlan, model, required, stale } from "./grants.js";
 
 type Member = SupervisionSubject["members"][number];
 type Blocker = Member["facts"]["blockers"][number];
@@ -44,13 +18,6 @@ interface Request extends BridgeCaller {
   projectId: string;
   versionId: string;
   approvalId: string;
-}
-const stale = () => new ApiError(409, "plan_changed", "Review a revised supervision proposal");
-
-function required<T>(members: Map<string, T>, cardId: string) {
-  const value = members.get(cardId);
-  if (value === undefined) throw stale();
-  return value;
 }
 
 export function registerConsent(
@@ -186,50 +153,6 @@ export function registerConsent(
     return row;
   }
 
-  function issue({ versionId, projectId, members, activeLimit, isolation }: SupervisionSubject) {
-    const references = new Map(members.map((m) => [m.cardId, host.newId()]));
-    store.run(
-      "INSERT INTO supervision_dispatch_plans (versionId, projectId, activeLimit) VALUES (?, ?, ?)",
-      versionId,
-      projectId,
-      activeLimit,
-    );
-    members.forEach(({ cardId, prerequisites, result }, position) => {
-      if (!result.base) throw stale();
-      const grant: Authorization = {
-        versionId,
-        projectId,
-        cardId,
-        activeLimit,
-        model,
-        isolation,
-        permission: "start-and-plan",
-        base: result.base,
-        bindings: prerequisites.map(({ cardId, workspaceId, versionId }) =>
-          workspaceId
-            ? { projectId, cardId, versionId, workspaceId }
-            : { projectId, cardId, versionId, reference: required(references, cardId) },
-        ),
-      };
-      const raw = JSON.stringify(grant);
-      const reference = required(references, cardId);
-      store.run(
-        "INSERT INTO supervision_dispatch_grants (reference, active, authorization) VALUES (?, 1, ?)",
-        reference,
-        raw,
-      );
-      store.run(
-        `INSERT INTO supervision_dispatch_members (reference, versionId, cardId, grantHash, position)
-                 VALUES (?, ?, ?, ?, ?)`,
-        reference,
-        versionId,
-        cardId,
-        digest(raw),
-        position,
-      );
-    });
-  }
-
   approvals.register({
     kind: SUPERVISION_APPROVAL,
     subject: SupervisionSubject,
@@ -248,7 +171,7 @@ export function registerConsent(
       const fresh = review(projectId, versionId);
       fresh.activeLimit = subject.activeLimit;
       if (fresh.issues.length || !isDeepStrictEqual(fresh, subject)) throw stale();
-      issue(fresh);
+      issuePlan(host, fresh);
     },
   });
 

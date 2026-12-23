@@ -94,6 +94,7 @@ export const MIGRATIONS = [
     callKey TEXT NOT NULL,
     UNIQUE (agentId, callKey)
   )`,
+  `ALTER TABLE supervision_dispatch_slots ADD COLUMN lease INTEGER NOT NULL DEFAULT 1`,
 ];
 
 export const Control = Type.Object(
@@ -114,6 +115,13 @@ export function planSlots(store: Store) {
   const slot = (reference: string) =>
     store.get<DispatchSlot>(
       "SELECT ticket, state FROM supervision_dispatch_slots WHERE reference = ?",
+      reference,
+    );
+
+  // A queued return can keep its FIFO ticket across multiple active leases.
+  const lease = (reference: string) =>
+    store.get<DispatchSlot & { lease: number }>(
+      "SELECT ticket, state, lease FROM supervision_dispatch_slots WHERE reference = ?",
       reference,
     );
 
@@ -155,7 +163,10 @@ export function planSlots(store: Store) {
         reference,
       );
     else
-      store.run("UPDATE supervision_dispatch_slots SET state = 'active' WHERE ticket = ?", ticket);
+      store.run(
+        "UPDATE supervision_dispatch_slots SET state = 'active', lease = lease + 1 WHERE ticket = ?",
+        ticket,
+      );
   }
 
   function release(reference: string, ticket: number, keepTicket = false) {
@@ -207,5 +218,16 @@ export function planSlots(store: Store) {
     );
   }
 
-  return { plan, control, slot, acquire, release, queueReturn, members, dropReturn, exceptions };
+  return {
+    plan,
+    control,
+    slot,
+    lease,
+    acquire,
+    release,
+    queueReturn,
+    members,
+    dropReturn,
+    exceptions,
+  };
 }
