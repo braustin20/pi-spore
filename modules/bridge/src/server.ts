@@ -49,6 +49,8 @@ import {
   StageReport,
   StartBridgeRunRequest,
   StartLaneRequest,
+  SubmitNonCodeRequest,
+  SupervisionApprovalRequest,
   slugify,
 } from "@pi-spore/shared";
 
@@ -122,6 +124,8 @@ export const bridgeModule: ServerModule = {
     registerMemory(host, readProjectStatus);
     let requestWorkspacePr: Parameters<Bridge["setPrRequester"]>[0] | undefined;
     let readCoverage: Parameters<Bridge["setCoverageReader"]>[0] | undefined;
+    let requestSupervision: Parameters<Bridge["setSupervisionRequester"]>[0] | undefined;
+    let submitResult: Parameters<Bridge["setResultSubmitter"]>[0] | undefined;
     let readDecline: Parameters<Bridge["setPrDeclineReader"]>[0] | undefined;
     const isSupervised = async (caller: BridgeCaller) => !!(await readCoverage?.(caller));
     const declinedPr: Bridge["declinedPr"] = async (caller) => {
@@ -137,6 +141,14 @@ export const bridgeModule: ServerModule = {
       setCoverageReader(read) {
         if (readCoverage) throw new Error("The bridge already has a plan coverage reader");
         readCoverage = read;
+      },
+      setSupervisionRequester(request) {
+        if (requestSupervision) throw new Error("The bridge already has a supervision requester");
+        requestSupervision = request;
+      },
+      setResultSubmitter(submit) {
+        if (submitResult) throw new Error("The bridge already has a result submitter");
+        submitResult = submit;
       },
       setCachedPrReader(read) {
         if (cachedPr) throw new Error("The bridge module already has a cached PR reader");
@@ -644,6 +656,16 @@ export const bridgeModule: ServerModule = {
       c.header("Cache-Control", "no-store");
       return c.json(readCoverage ? await readCoverage(caller) : null);
     });
+    host.routes.post("/supervision/results", async (c) => {
+      const caller = bridgeCaller(c);
+      const body = await c.req.text();
+      requireWorker(caller, "orchestrator");
+      const { key } = projectCall(caller, c.req.header("idempotency-key"), body);
+      const { path } = parseJsonBody(SubmitNonCodeRequest, body, "non-code result");
+      if (!submitResult)
+        throw new ApiError(422, "not_supported", "Supervision dispatch is disabled");
+      return c.json(await submitResult(caller, path, key), 201);
+    });
     host.routes.post("/supervision/propose", async (c) => {
       const caller = bridgeCaller(c);
       const body = await c.req.text();
@@ -663,6 +685,17 @@ export const bridgeModule: ServerModule = {
       );
       const project = await projects.get(workspace.projectId);
       return c.json(supervision.review(project, request));
+    });
+
+    host.routes.post("/supervision/request-approval", async (c) => {
+      const caller = bridgeCaller(c);
+      const body = await c.req.text();
+      requireWorker(caller, "planner");
+      const { key } = projectCall(caller, c.req.header("idempotency-key"), body);
+      const { versionId } = parseJsonBody(SupervisionApprovalRequest, body, "supervision approval");
+      if (!requestSupervision)
+        throw new ApiError(422, "not_supported", "Supervision dispatch is disabled");
+      return c.json(await requestSupervision(caller, versionId, key), 201);
     });
 
     // A stage agent asks its run's asking chat. Reviewers are read-only and may ask.

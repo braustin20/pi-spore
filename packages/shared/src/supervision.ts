@@ -30,16 +30,13 @@ const Order = Type.Object(
   },
   strict,
 );
+const Base = Type.Union([Type.String({ pattern: "^(?![-./~])[^\\s:\\\\]+$" }), Type.Null()]);
 const Result = Type.Union([
+  Type.Object({ kind: Type.Literal("pr"), summary: Summary, base: Base }, strict),
   Type.Object(
-    {
-      kind: Type.Literal("pr"),
-      summary: Summary,
-      base: Type.Union([Type.String({ pattern: "^(?![-./~])[^\\s:\\\\]+$" }), Type.Null()]),
-    },
+    { kind: Type.Literal("non-code"), summary: Summary, base: Type.Optional(Base) },
     strict,
   ),
-  Type.Object({ kind: Type.Literal("non-code"), summary: Summary }, strict),
 ]);
 const Plan = Type.Object(
   {
@@ -54,6 +51,21 @@ const Plan = Type.Object(
   },
   strict,
 );
+
+export const SubmitNonCodeRequest = Type.Object(
+  {
+    path: Type.String({
+      description: "Relative path to a workspace text artifact, with / separators",
+      pattern: "^(?![A-Za-z]:|/|(?:.*/)?\\.{1,2}(?:/|$))[^\\\\]+$",
+    }),
+  },
+  strict,
+);
+export const ResultReceipt = Type.Object(
+  { approvalId: Id, version: Type.Integer({ minimum: 1 }) },
+  strict,
+);
+export type ResultReceipt = Static<typeof ResultReceipt>;
 
 export const PlanCoverageRequest = Type.Object({}, strict);
 export const PlanCoverage = Type.Union([
@@ -81,6 +93,10 @@ export type ProposeSupervisionRequest = Static<typeof ProposeSupervisionRequest>
 
 export const ReviewSupervisionRequest = Type.Object({ versionId: Type.Optional(Id) }, strict);
 export type ReviewSupervisionRequest = Static<typeof ReviewSupervisionRequest>;
+
+export const SupervisionApprovalRequest = Type.Object({ versionId: Id }, strict);
+export const SupervisionApprovalReceipt = Type.Object({ approvalId: Id }, strict);
+export type SupervisionApprovalReceipt = Static<typeof SupervisionApprovalReceipt>;
 
 const Blocker = Type.Union([
   Type.Object(
@@ -129,6 +145,78 @@ export const SupervisionDraft = Type.Object(
   strict,
 );
 export type SupervisionDraft = Static<typeof SupervisionDraft>;
+
+export const SUPERVISION_APPROVAL = "supervision-plan";
+export const SupervisionSubject = Type.Object(
+  {
+    ...SupervisionDraft.properties,
+    projectName: Type.String(),
+    model: Type.Literal("spore/auto"),
+    issues: Type.Array(Type.String()),
+    members: Type.Array(
+      Type.Object(
+        {
+          ...Member.properties,
+          title: Type.String(),
+          prerequisites: Type.Array(
+            Type.Object({ cardId: Id, versionId: Id, workspaceId: Type.Optional(Id) }, strict),
+          ),
+        },
+        strict,
+      ),
+      { minItems: 1 },
+    ),
+  },
+  strict,
+);
+export type SupervisionSubject = Static<typeof SupervisionSubject>;
+
+const DispatchPlan = Type.Object({
+  projectId: Id,
+  versionId: Id,
+  activeLimit: ActiveLimit,
+  state: Type.Enum(["active", "paused", "ended"] as const),
+  generation: Type.Integer({ minimum: 1 }),
+});
+export type DispatchPlan = Static<typeof DispatchPlan>;
+
+const DispatchSlot = Type.Object({
+  ticket: Type.Integer(),
+  state: Type.Enum(["active", "queued", "waiting"] as const),
+});
+export type DispatchSlot = Static<typeof DispatchSlot>;
+
+const MemberProgress = Type.Object({
+  cardId: Id,
+  workspaceId: Type.Optional(Id),
+  chatId: Type.Optional(Id),
+  runId: Type.Optional(Id),
+  decisionId: Type.Optional(Id),
+  approvalId: Type.Optional(Id),
+  prNumber: Type.Optional(Type.Integer()),
+  slot: Type.Optional(DispatchSlot),
+  state: Type.Enum([
+    "active",
+    "queued",
+    "returning",
+    "ready",
+    "waiting",
+    "blocked",
+    "complete",
+  ] as const),
+  reason: Type.String(),
+});
+export type MemberProgress = Static<typeof MemberProgress>;
+
+export const SupervisionPlans = Type.Array(
+  Type.Object({
+    ...DispatchPlan.properties,
+    working: Type.Integer(),
+    members: Type.Array(Type.Object({ ...MemberProgress.properties, title: Type.String() })),
+    next: Type.Array(Id),
+  }),
+);
+export type SupervisionPlans = Static<typeof SupervisionPlans>;
 
 const Change = Type.Union([
   Type.Literal("missing"),

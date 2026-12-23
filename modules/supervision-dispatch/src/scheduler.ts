@@ -20,8 +20,11 @@ function order(rows: MemberProgress[]) {
   return [...returns, ...rows.filter((m) => m.state === "ready")];
 }
 
-export function scheduler({ store, jobs, onStarted }: ServerHost, api: Scheduler) {
+export function scheduler({ store, jobs, onStarted, events }: ServerHost, api: Scheduler) {
   const { slots } = api;
+  const topic = "supervision-dispatch:plans:";
+  events.onSubscribe(topic, () => []);
+  const notify = (projectId: string) => events.publish(topic + projectId, { type: "changed" });
   // Only a change to admission facts should wake an existing lease's held jobs. Their own
   // settle notifications also reconcile capacity, but must not wake them in a loop.
   const refresh = new Set<string>();
@@ -124,6 +127,7 @@ export function scheduler({ store, jobs, onStarted }: ServerHost, api: Scheduler
         const plan = slots.plan(versionId);
         if (!plan || !authorized().some((p) => p.versionId === versionId)) return { next: null };
         await reconcile(plan);
+        notify(plan.projectId);
         return { wait: true };
       },
     },
@@ -142,5 +146,5 @@ export function scheduler({ store, jobs, onStarted }: ServerHost, api: Scheduler
       next: plan.state === "active" ? order(members).map((m) => m.cardId) : [],
     };
   }
-  return { changed, control, currentWork };
+  return { changed, control, currentWork, notify };
 }

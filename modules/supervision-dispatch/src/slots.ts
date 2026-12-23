@@ -85,6 +85,15 @@ export const MIGRATIONS = [
    DROP TABLE old_dispatch_exceptions`,
   `ALTER TABLE supervision_dispatch_exceptions ADD COLUMN cause TEXT;
    ALTER TABLE supervision_dispatch_exceptions ADD COLUMN observed INTEGER NOT NULL DEFAULT 0`,
+  `CREATE TABLE supervision_dispatch_requests (
+    approvalId TEXT PRIMARY KEY,
+    projectId TEXT NOT NULL,
+    versionId TEXT NOT NULL,
+    agentId TEXT NOT NULL,
+    workspaceId TEXT NOT NULL,
+    callKey TEXT NOT NULL,
+    UNIQUE (agentId, callKey)
+  )`,
 ];
 
 export const Control = Type.Object(

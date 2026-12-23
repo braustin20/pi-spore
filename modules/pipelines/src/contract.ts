@@ -128,6 +128,8 @@ export interface Pipelines {
    * `callerAgentId` is the agent that waits on the answer; see `Agents.availableModels`.
    */
   requireModel(model: string, callerAgentId?: string): Promise<void>;
+  /** Valid pipelines that start a fresh worker on this model without overrides. */
+  freshPipelines(workspaceId: string, model: string): Promise<string[]>;
   /** The run as `GET /api/pipelines/runs/:id` returns it. Throws 404 `run_not_found`. */
   get(runId: string): PipelineRun;
   /** The workspace's runs, newest first, as `GET /api/pipelines/workspaces/:id/runs` returns them. */

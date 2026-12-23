@@ -117,13 +117,13 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     worker-kind chats with role `planner`: they start on `subagents.agentOverrides.planner`, else
     `agentOverrides.orchestrator` (ADR 0175), launch with
     `PLANNER_CHAT_TOOLS` (the side chat tools plus `project_status`, `answer_project_question`,
-    `ask_assigned_orchestrator`, `propose_supervision`, `review_supervision`, `knowledge_search`, `knowledge_read`,
-    `memory_list`, `memory_read`, `memory_save`,
+    `ask_assigned_orchestrator`, `propose_supervision`, `review_supervision`, `request_supervision_approval`,
+    `knowledge_search`, `knowledge_read`, `memory_list`, `memory_read`, `memory_save`,
     `memory_correct`, `memory_forget`, `kanban_list_cards`, `kanban_read_card`, `kanban_add_card`,
     `kanban_update_card`, `web_search`, `fetch_content`, `get_search_content`, `start_helper`
     (ADR 0194); no
-    `subagent`; `--exclude-tools 'mcp__*'`), a read-only token with the scoped card, memory, and inert
-    supervision-draft exceptions below, and `PI_SPORE_CHAT_KIND=planner`. A launch hook that
+    `subagent`; `--exclude-tools 'mcp__*'`), a read-only token with the scoped card, memory, supervision draft
+    and approval request exceptions below, and `PI_SPORE_CHAT_KIND=planner`. A launch hook that
     gives one tools fails the launch. Side chats in it answer 409 `planner_no_side_chats`. The bridge lets a planner
     token add and edit cards, move them only between `backlog` and `ready`, and make scoped memory changes only
     through the consent rules below. Rename, park, resume, and archive of
@@ -278,6 +278,10 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     inert version; review reads the latest or an exact `versionId` and returns current material changes. Use full
     Kanban records for exact selection, never re-expand a saved label, and do not edit the board or start work.
     Saving or reviewing is not consent or execution authority.
+  - `request_supervision_approval` `{ versionId }`, only in that active planner chat: on an explicit user request
+    to delegate, review the exact version first. Stop for revision on material changes, missing terms or open
+    choices. Otherwise file one Home approval and end the turn. No extra confirmation question. The explicit
+    request rule is prompt guidance; the server requires the user's approval before authorizing work.
   - `knowledge_search` `{ query, baseline? }` and `knowledge_read` `{ path, offset? }`, only in the planner chat:
     find passages and inspect eligible docs. Use `memory_read` for original notes and `project_status` to refresh
     live facts. Cite checkout paths and lines or note scope, ID, status, source and conditions. Check originals,
@@ -291,8 +295,11 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     never bypass consent.
   - `open_pr` `{ title, body }`, only in the orchestrator chat (not side, stage, coordinator, or lane agents; ADR
     0163): files a `workspace-pr` approval through `POST /api/bridge/workspace/pr` and ends the turn with
-    `terminate: true`. The tool call id is the receipt (R16.3). The rules say to call it when card work passes check
-    and the tests, and to report `not_supported` without a retry.
+    `terminate: true`. The tool call id is the receipt (R16.3). For PR work, call it after check and the tests
+    pass and report `not_supported` without a retry.
+  - `submit_non_code_result` `{ path }`, only in the orchestrator chat: for a supervised non-code result,
+    submit the workspace artifact instead of requesting a PR. Stop for Home review. On return, recheck
+    coverage before revising and resubmitting. Leave accepted artifacts unchanged.
   - `push_line` `{}`, only in the orchestrator chat (ADR 0164): pushes the workspace's branch through
     `POST /api/bridge/workspace/push`, so the chat can push fixes for a PR that pi-spore merges when checks pass.
   - Artifact tools (ADR 0070), limited to the agent's workspace and its project: `artifacts_list` (both scopes),
@@ -325,8 +332,8 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     `pi-extensions/spore-bridge/src/rules.ts`; [ADR 0227](decisions/0227-confirm-the-named-action.md)). They investigate
     directly with available tools and ask only for decisions. Clarification may take rounds, each one
     `request_human_input` with independent open decisions and recommendations; more than about 4 rounds means split
-    first. A plan needing consent ends with one `request_human_input` on Home containing one confirm step, as the last tool
-    call, then stop. Its self-contained Markdown prompt uses **Is this the shared understanding?**, **Outcome** with
+    first. For ordinary plans, end with one `request_human_input` on Home containing one confirm step, then
+    stop. Its self-contained Markdown prompt uses **Is this the shared understanding?**, **Outcome** with
     short `-` bullets, separate **Decisions** and **Assumptions**, and **Implementation and checks** when relevant,
     omitting empty groups and ending with a bold role-specific Yes action. Attachments are optional reading through
     the existing Read controls. The workspace writes the full plan before asking, attaches it with relevant briefs and
@@ -689,7 +696,8 @@ See [ADR 0004](decisions/0004-state-in-sqlite.md).
   card, workspace, relative artifact path, fingerprint, per-card version number and Home approval ID. Only the
   decision changes. The evidence owner records it in the same transaction as the approval. It does not store
   file bodies or return notes.
-- **Supervised starts** (ADR 0238). Only tests seed `supervision_dispatch_plans` (project, version, agreed
+- **Supervised starts** (ADRs 0238, 0245). `supervision_dispatch_requests` binds an approval to one project,
+  version, workspace, agent and agent-scoped call key. User approval writes `supervision_dispatch_plans` (project, version, agreed
   limit, state and generation), `supervision_dispatch_members` (ordered cards, references and grant digests)
   and `supervision_dispatch_grants` (individual authorizations). `supervision_dispatch_claims` permanently
   reserves one workspace ID per reference and card, with grant digest, setup proof and final chat and delivery
@@ -1962,9 +1970,9 @@ See [ADR 0008](decisions/0008-questions-up-the-chain.md). Requirements R3.5, R5.
   name, a row shows its chat's `activity` as a muted line, cut to the row's width, with the full text as its title;
   on a phone that line takes the whole row. The Home rail
   icon shows the count of items and interrupted jobs through `RailItem.useBadge`.
-- The chat page shows its own open questions and approvals at the end of the chat, except `non-code-result`,
-  which only Home presents. Its notifications omit the workspace, chat, card and file details and link to Home. The
-  agents web interface has `AgentsWebKey.addChatPanel(id, component)`: the chat page renders each added component,
+- The chat page shows its own open questions and approvals at the end of the chat, except `non-code-result`
+  and `supervision-plan`. Only Home presents those approvals. Both link to Home from notifications. Non-code
+  notifications omit the workspace, chat, card and file details. The agents web interface has `AgentsWebKey.addChatPanel(id, component)`: the chat page renders each added component,
   given the chat's id, at the end of an active chat's scrolling list, after the messages and dialogs. The user can
   scroll up to read the chat before answering. The chat follows a panel that grows (`useFollowBottom` watches the
   list's size) only while the user is at the bottom. With none added, the chat looks as before. The attention
@@ -2048,7 +2056,7 @@ See [ADR 0008](decisions/0008-questions-up-the-chain.md). Requirements R3.5, R5.
   - A kind's optional `decided(subject, approval, approved)` runs inside the transaction that stores either
     decision; a throw rolls it back and leaves the approval open. Pipelines use it for `pipeline-round-limit` and
     `pipeline-local-implementer`; runs for `lane-model` and `run-pr`; github-pr for `workspace-pr`;
-    supervision-evidence for `non-code-result` (section 12).
+    supervision-evidence for `non-code-result` and supervision-dispatch for `supervision-plan` (section 12).
   - Kinds now: `card-start` (kanban), `lane-model` and `run-pr` (runs, section 9), `workspace-pr` (github-pr,
     section 11e), `pipeline-round-limit` and `pipeline-local-implementer` (pipelines). A `pipeline-round-limit` subject is `{ runId, stage, action }` with
     `action` `fix` or `accept` (section 8). A `run-pr` subject is `{ runId, title, body, base, head }`; approve
@@ -2820,8 +2828,9 @@ explicit IDs or a project label through `CardsKey` once. Each selected card need
 version and plans for those same IDs. A different selection starts a new proposal.
 
 - Each member has an outcome, scope, checks, open decisions, slices with pipeline choices and reasons, and a
-  separate PR or non-code result. The project identifies the repository. A PR base is proposed, not verified;
-  a null base or a provider without publishing leaves the target unresolved. Each card would use a new isolated
+  separate PR or non-code result. The project identifies the repository. Both results need a checkout base
+  before consent; a PR also needs publishing support. The draft accepts a missing non-code base for compatibility.
+  Saving a draft does not verify the branch exists. Each card would use a new isolated
   workspace. The draft preserves card model choices, collects the slice pipeline IDs and defaults to two active cards.
 - Member card blockers and reasoned `after` edges (prerequisites or overlap order) form one acyclic graph.
   Two members are independent if neither depends on the other, even indirectly. Outside cards and workspaces
@@ -2833,18 +2842,19 @@ version and plans for those same IDs. A different selection starts a new proposa
   schedules work or grants permission.
 
 The bridge derives the registered project and agent-scoped call identity from the authenticated active planner,
-parses the shared strict schemas, and requires an `Idempotency-Key` only for proposal writes. A replay returns the
+parses the shared strict schemas, and requires an `Idempotency-Key` for proposals but not reviews. A replay returns the
 original version before label lookup; a fresh active planner chat can read the latest or an exact project-local
-version. Saving and reviewing never change the board, file an approval, or start work. Any future consent or
-dispatch must revalidate the exact version against current facts and obtain separate permission; no such authority
-is granted by these tools.
+version. Saving and reviewing never change the board, file an approval, or start work.
 
-`supervision-evidence` provides `SupervisionEvidenceKey` downstream of supervision (ADR 0233). There is no
-production submitter, bridge tool or submission route. A trusted server caller must resolve the binding
-`{ projectId, versionId, cardId, workspaceId }` from agreed work, not a planner assertion.
+`supervision-evidence` provides `SupervisionEvidenceKey` downstream of supervision (ADR 0233).
+`supervision-dispatch` resolves `{ projectId, versionId, cardId, workspaceId }` from the dispatched chat's
+claim and workspace. The orchestrator submits the agreed text artifact instead of requesting a PR.
 
-- `submit(binding, path, key)` checks the exact draft member's non-code declaration, current project, scope and
-  workspace link. It requires an active worker chat and one workspace UTF-8 text artifact. It files a Home
+- `submit(binding, path, key, prepare)` replays before requiring a live slot so the same call can retry
+  during review. For a new bridge submission, dispatch checks live non-code coverage and supplies a
+  synchronous recheck for the approval transaction after the artifact read. Evidence also checks the
+  exact draft member's non-code declaration, current project, scope and workspace link. It requires
+  an active worker chat and one workspace UTF-8 text artifact. It files a Home
   approval and returns `{ approvalId, version }`. Reusing the same globally unique key and inputs returns that
   receipt, never a fresh read or decision. A new submission supersedes all earlier ones for the project and card,
   even at the same path. A superseded open request can still be returned, not accepted.
@@ -2852,7 +2862,9 @@ production submitter, bridge tool or submission route. A trusted server caller m
   ID and user token, never a path. It returns uncached plain text for the viewer. The reader, acceptance and
   later checks all recheck the binding, latest submission and artifact fingerprint (file identity, change time
   and bytes). Changes can invalidate a result even if the text looks the same. The approval rejects edited
-  subjects. Return sends the optional note to the worker through attention.
+  subjects. Return sends the optional note to the worker through attention. The scheduler admits this
+  feedback through the usual return queue and keeps dependents waiting for a new accepted version.
+  A return alone is not a supervised exception.
 - `verifyAcceptance(binding)` returns `{ ok: true, approvalId, version }` only for current accepted evidence,
   otherwise `{ ok: false, reason }`. Call it again at use time. It does not check the dependency graph, grant
   authority, verify code, or start work. Outside work without trusted evidence must wait.
@@ -2879,9 +2891,28 @@ that. The caller must check permission separately.
   These are point-in-time reads, not a lock across GitHub, checkout and files. Recheck at use; never cache success
   as permission.
 
+Dispatch registers `requestApproval(caller, versionId, callKey)` through `BridgeKey.setSupervisionRequester`
+for the planner's approval request (ADR 0245). Its web module registers a Home review through `AttentionWebKey`.
+It reads the filed subject, not a new draft or board selection. Only the active limit is editable. Unresolved
+issues require revision. Decline can include a note.
+
+- Use the authenticated active planner's workspace and agent. The same agent and key return the same
+  `{ approvalId }` across restart, even after a decision. Changed reuse fails. An unrelated proposal does not
+  supersede this one. Only the latest revision in a proposal family can receive consent.
+- The `supervision-plan` subject fixes the project, version, order, card titles, draft terms, new isolated
+  targets, `spore/auto` and prerequisite identities. It lists unresolved issues. Only `activeLimit` may change
+  to another positive integer. Open plan choices, missing bases, incompatible models or pipelines, unsupported
+  targets and missing outside bindings prevent approval. Pipeline IDs must support a fresh worker on the
+  approved model. No model override. A completed dispatch claim supplies an outside assignment, not result
+  evidence. Board links alone never suffice. A pending plan request does not hold other authorized plans.
+- Recheck branches and pipelines at approval. Inside the decision transaction, resolve the original request
+  again and recheck registration, version, live card facts, bindings and conflicts with claims or unended plans.
+  Write the plan and ordered grants together with the decision. The decision listener queues reconciliation;
+  no copy setup runs before commit. Decline grants nothing. A plan approval survives a planner thread switch
+  or chat cleanup. Only an existing, unclosed origin gets a decision message.
+
 `supervision-dispatch` exposes `SupervisionDispatchKey.dispatch(reference)` to server modules (ADR 0237).
-The scheduler consumes fixture authorizations only. There is no production issuer, dispatch route or agent
-dispatch tool.
+There is no dispatch route or agent dispatch tool.
 
 - The active authorization names one project, version, member, new isolated target and explicit base,
   `spore/auto`, start and plan permission, agreed active limit and exact prerequisite bindings. The limit
@@ -2964,6 +2995,10 @@ dispatch tool.
   reasons, related IDs and next eligible card order from the owners. It returns no message, plan text,
   file contents or raw errors. Only verified merges and accepted current results count as complete.
   This is a point-in-time read, not cached permission.
+- `GET /api/supervision-dispatch/projects/:projectId/plans` takes the user token. It calls `currentWork`
+  for each authorized version in this project, including ended ones. It adds current card titles and only
+  points to existing project workspaces and open Home decisions. The bridge and `project_status` do not
+  expose this read or the plan controls.
 - `POST /api/supervision-dispatch/plans/continue` takes the user token and `{ workspaceId }` for a completed
   start after End. It releases only the pending deliveries and pipeline return intent in that workspace at
   that instant. Later input stays held. The bound chat gets no coverage and cannot start new runs or
@@ -3387,6 +3422,10 @@ collapsed with priority counts. Expand it for a scrollable list of decisions, ca
 pipelines and last-known PRs with links to their sources. The view reads project status (section 12) on open and
 on Refresh. It batches changes from `kanban:board`, `workspaces:list`, `attention:inbox` and the returned
 workspaces' `pipelines:<id>` and `github-pr:<id>` topics into fresh reads. Event payloads never supply the rows.
+`AgentsWebKey.setCurrentWork` lets dispatch add the user-only plans read and the
+`supervision-dispatch:plans:<projectId>` invalidation after reconciliation or control. The same refresh
+cycle updates both views. Controls send the displayed version and generation and refresh even on failure.
+Accepted results open in the artifact viewer. Other project activity stays available below the plans.
 
 The Agents rail entry and phone header resume the last successful view in this browser. A successful external
 thread read records its exact route separately from project recency. A project visit clears that override and
@@ -3693,12 +3732,20 @@ row and is tried again on the next sweep. Each kind of data deleted gets one log
   /api/bridge/supervision/review` accepts `{ versionId? }` from the same caller and answers the saved draft with
   current changes, latest when the id is omitted. Both derive the project from the authenticated planner workspace
   and refuse other or inactive chats. Neither route changes the board or grants consent.
+- `POST /api/bridge/supervision/request-approval` takes only `{ versionId }` from the active planner and
+  requires the tool call id as `Idempotency-Key`. It answers 201 with `{ approvalId }`, not a decision or
+  a grant. With supervision dispatch disabled it answers 422 `not_supported`.
 - `plan_coverage` uses `GET /api/bridge/supervision/coverage` without parameters or a receipt. Only an active
   orchestrator outside a run can read it. It returns `null` for ordinary work or the bound version and card IDs,
   outcome, scope, checks, slices, member pipeline IDs and result. Stale or incomplete reservations fail rather
-  than returning `null`. The extension does not register `plan_coverage`, `start_pipeline` or `cut_run` for
-  helpers. This restricts tool availability, not HTTP access: direct requests with the inherited bridge token
-  authenticate as the parent chat.
+  than returning `null`.
+- `submit_non_code_result` uses `POST /api/bridge/supervision/results` with only `{ path }` (a relative
+  workspace artifact path) and the tool call id as `Idempotency-Key`. Only the active dispatched orchestrator
+  can file a review. It answers 201 with `{ approvalId, version }` and the tool ends the turn. A replay is
+  scoped to the chat, binding and path. The receipt is not acceptance or permission.
+  The extension does not register `request_supervision_approval`, `plan_coverage`, `submit_non_code_result`,
+  `start_pipeline` or `cut_run` for helpers. This restricts tool availability, not HTTP access: direct requests
+  with the inherited bridge token authenticate as the parent chat.
 - Planner orientation, knowledge, memory and report routes under `/api/bridge/memory` are in section 14.
 - CLI for approvals: `pi-spore approvals list [--all]`, `pi-spore approvals approve <id>`, `pi-spore approvals
   decline <id> [--note text]`.

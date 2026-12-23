@@ -126,6 +126,10 @@ What exists now:
   agent. The status sits beside the name on desktop and below it on phones. The running workspace count opens
   an indented list with workspace and chat links, extra chat count, activity, status and time. On phones the
   44 px button says “2 workspaces” with the full accessible label. “No running work” is plain text.
+  A supervision approval shows one requested version, not a live card selection. Shared terms sit above
+  ordered cards. Each shows its outcome, result and waits.
+  Expand a card for scope, pipeline reasons and checks. Only the active limit can change. Blockers use the
+  usual Home question or approval, not a progress panel.
 - **Agents:** the centered directory and the switcher group Projects and External. Each external row shows
   the assistant above the project. The list sits beside the conversation, without workspace rows or Details.
   On phones it opens from the header as a bottom sheet and closes on selection. The bot stays lit. The rail
@@ -135,6 +139,10 @@ What exists now:
 - **Project Agent:** open from Agents or Workspaces. The header names the project and Project Agent. Status belongs
   to the chat. The tabs (phone: chat picker) mark the current selection and label the active conversation separately.
   New chat is visible at both widths. An older conversation shows Make active in place of the composer.
+  **Current work** keeps counts visible when folded. Supervised plans expand above other project activity
+  with status, reasons, links, next order and Pause or Resume. End opens a confirmation. Verified results
+  fold together at the end, leaving unresolved rows visible. On phones the rows stack and the panel scrolls
+  separately from the conversation.
 - **Memory:** beside Chat, which opens first. The privacy notice explains what outside Git means and who may
   receive answers based on the notes. On wide screens the list sits beside the reader or editor. In narrow panes
   Notes returns to the list and Cancel leaves the editor. The list separates this project from global preferences.

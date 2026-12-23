@@ -1495,7 +1495,7 @@ describe("supervision tools", () => {
     "PI_SUBAGENT_EXTENSION_BINDINGS",
   ] as const;
 
-  it("registers proposal and review only for planner chats, not helpers or other contexts", () => {
+  it("registers draft and approval request tools only for planner chats, not helpers or other contexts", () => {
     const cases = [
       [{}, false],
       [{ PI_SUBAGENT_CHILD: "1" }, false],
@@ -1520,8 +1520,47 @@ describe("supervision tools", () => {
       const where = JSON.stringify(env);
       expect(pi.tools.has("propose_supervision"), where).toBe(expected);
       expect(pi.tools.has("review_supervision"), where).toBe(expected);
+      expect(pi.tools.has("request_supervision_approval"), where).toBe(expected);
       expect(pi.tools.has("plan_coverage"), where).toBe(Object.keys(env).length === 0);
+      expect(pi.tools.has("submit_non_code_result"), where).toBe(Object.keys(env).length === 0);
     }
+  });
+
+  it("requests approval for one exact version with a receipt and stops for Home", async () => {
+    vi.stubEnv("PI_SPORE_CHAT_KIND", "planner");
+    const body = { approvalId: "approval-1" };
+    reply("POST /api/bridge/supervision/request-approval", { status: 201, body });
+    const result = await fakePi()
+      .tool("request_supervision_approval")
+      .execute("delegate", { versionId: "version-1" });
+    expect(seen).toEqual([
+      {
+        method: "POST",
+        path: "/api/bridge/supervision/request-approval",
+        auth: "Bearer agent-token",
+        receipt: "delegate",
+        body: { versionId: "version-1" },
+      },
+    ]);
+    expect(result).toMatchObject({ details: body, terminate: true });
+  });
+
+  it("submits only the workspace artifact path with a receipt and stops for Home review", async () => {
+    const body = { approvalId: "approval-1", version: 2 };
+    reply("POST /api/bridge/supervision/results", { status: 201, body });
+    const result = await fakePi()
+      .tool("submit_non_code_result")
+      .execute("submit", { path: "reports/audit.md" });
+    expect(seen).toEqual([
+      {
+        method: "POST",
+        path: "/api/bridge/supervision/results",
+        auth: "Bearer agent-token",
+        receipt: "submit",
+        body: { path: "reports/audit.md" },
+      },
+    ]);
+    expect(result).toMatchObject({ details: body, terminate: true });
   });
 
   it("round-trips an inert proposal and an exact review with the write receipt", async () => {
@@ -1533,7 +1572,7 @@ describe("supervision tools", () => {
       slices: [{ scope: "Layout", pipeline: "default", reason: "Visual work" }],
       checks: ["Check the layout"],
       openDecisions: [],
-      result: { kind: "pr", base: "main", summary: "One isolated pull request" },
+      result: { kind: "non-code", base: "main", summary: "Layout report" },
       after: [],
     };
     const input: ProposeSupervisionRequest = {

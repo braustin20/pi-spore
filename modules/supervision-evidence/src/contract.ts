@@ -1,16 +1,13 @@
 import { defineInterface } from "@pi-spore/module-api";
-import type { CreateWorkspaceResponse } from "@pi-spore/shared";
+import type { CreateWorkspaceResponse, ResultReceipt } from "@pi-spore/shared";
+
+export type { ResultReceipt };
 
 export interface ResultBinding {
   projectId: string;
   versionId: string;
   cardId: string;
   workspaceId: string;
-}
-
-export interface ResultReceipt {
-  approvalId: string;
-  version: number;
 }
 
 export interface PrerequisitePath extends Omit<ResultBinding, "workspaceId"> {
@@ -42,8 +39,13 @@ export interface SupervisionEvidence {
       }
   >;
   /** Only for trusted server-resolved bindings. Reuse the key for retries, never for a new result. */
-  submit(binding: ResultBinding, path: string, key: string): Promise<ResultReceipt>;
-  submission(binding: ResultBinding): ResultReceipt | undefined;
+  submit(
+    binding: ResultBinding,
+    path: string,
+    key: string,
+    prepare?: () => Promise<() => void>,
+  ): Promise<ResultReceipt>;
+  submission(binding: ResultBinding): (ResultReceipt & { returned: boolean }) | undefined;
   verifyAcceptance(
     binding: ResultBinding,
   ): Promise<({ ok: true } & ResultReceipt) | { ok: false; reason: string }>;

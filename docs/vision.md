@@ -64,7 +64,8 @@ not built in v1.
   (R14.6–7), not change project files or start work. It may answer workspace questions with cited advice, a reversible
   local choice, or one Home escalation; those answers grant no authority. On an explicit proposal request it can
   save an immutable, inert supervision version and re-read versions in chat; saving or reviewing one is not consent
-  or authority. If live facts are insufficient it may ask for status or clarification on an exact supervised
+  or authority. On an explicit request to delegate, the active planner may request user approval on Home.
+  If live facts are insufficient it may ask for status or clarification on an exact supervised
   assignment, never address an arbitrary chat or send work instructions.
   A fresh chat gets current project knowledge but inherits no conversation. Earlier open chats stay readable. Only
   one is active, and continuing an earlier one requires making it active (ADR 0174, ADR 0218).
@@ -220,18 +221,24 @@ not built in v1.
   evidence and confirmed global preferences without adding them to the card. Missing knowledge must not block
   work. Keep Git authoritative. Relay only the necessary technical requirement to workers and reviewers. Stop
   for a decision if approved scope would change (ADR 0225).
-- R11.8 The planner may save and review inert supervision proposals for exact card selections. These versions
-  never edit the board, file approvals, or start work.
+- R11.8 The planner may save and review supervision proposals for exact card selections. Neither operation
+  edits the board, files an approval, or starts work. Request approval separately for one exact reviewed
+  version, never a label or the latest version by default. Stop and wait for the user's decision.
 - R11.9 A code dependency needs both a verified merge and the resulting commit in the dependent checkout's
   history. Done is not proof. Outside blockers need their own evidence, not the dependent's target. These
   checks grant no authority.
-- R11.10 A non-code dependency needs the user's Home acceptance of the current submission for that exact
-  supervision member. A returned, missing, replaced or superseded result does not count. Acceptance never
-  substitutes for a code merge or grants permission to start work.
+- R11.10 Only the dispatched orchestrator with live coverage can submit a supervised non-code result:
+  one workspace text artifact for Home review, not a PR. Return feedback to that chat for revision.
+  A non-code dependency needs the user's Home acceptance of the current submission for that exact member.
+  A returned, missing, replaced or superseded result does not count. Acceptance never substitutes for a
+  code merge or grants permission to start work.
 - R11.11 Only separate user authorization for an exact version and member can cover its isolated start and
   routine plan. Recheck scope, target, model, dependencies, decisions and capacity before delivering work.
-  Retry only proven setup. A restart must not create another workspace or enqueue a second brief. The internal
-  dispatcher has no production issuer or agent entry point (ADR 0237).
+  Retry only proven setup. A restart must not create another workspace or enqueue a second brief. One user
+  decision can cover the fixed selection and its in-scope pipelines. Require explicit bases even for non-code
+  work. Reject incomplete, changed or superseded terms. Only the active limit may change on approval.
+  On Home, show the exact project, revision, ordered work, checks, results and unresolved terms. Require
+  revision for incomplete plans or open choices, not ordinary prerequisite waits (ADR 0245).
 - R11.12 Only the dispatched orchestrator can rely on live coverage instead of confirming its detailed plan
   again. Admit delegated runs and cuts only within that member's approved pipelines and model. Escalate
   ambiguity, material changes and consequential decisions. Publication still needs separate approval.
@@ -246,6 +253,8 @@ not built in v1.
   the plan. Running pipelines and sends keep capacity. Idle alone is not a wait. Fill vacancies after eligible
   returns in agreed card order. Provide Current work with live counts, member states, reasons, related IDs
   and next eligible order. Verify results again; neither a column nor a start receipt proves completion.
+  Show controls inline in the Project Agent chat. Explain the effects before action and confirm End.
+  Keep verified results and unresolved work visible after End.
 - R11.15 Surface a supervised exception once on Home with a recommendation, even before dispatch or if
   consultation fails. Keep the affected work and dependents held across restarts and chat changes until
   the user answers and the underlying problem clears. Recheck admission without a separate release.
@@ -304,7 +313,7 @@ not built in v1.
   explicit closure and delivery failures are visible there too. A supervised decision follows the assignment
   across chat changes. Show the decision first, what it holds, what can continue, what happened and what was
   tried. Recommend a choice without selecting it. Record the answer once. It grants no work or publication
-  authority.
+  authority. Plan consent is a separate user approval, not an answer to a question.
 - R15.2 Desktop notifications.
 - R15.3 Park a workspace.
 
@@ -314,8 +323,9 @@ not built in v1.
   only the messaging peer API.
 - R16.2 Mutating requests are idempotent through client-supplied keys.
 - R16.3 Mutating agent tools are replay-safe through operation receipts keyed by the job and tool call. Project
-  Agent question, inquiry and reply tools and `propose_supervision` send the tool call id as their `Idempotency-Key`;
-  `review_supervision` and `plan_coverage` are reads.
+  Agent question, inquiry and reply tools, `propose_supervision`, `request_supervision_approval` and
+  `submit_non_code_result` send the tool call id as their `Idempotency-Key`; `review_supervision` and
+  `plan_coverage` are reads.
 
 ## R17. Settings
 

@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { AgentsKey, DeliveryAdmissionKey } from "@pi-spore/mod-agents/server";
 import {
@@ -20,8 +19,15 @@ import { SupervisionKey } from "@pi-spore/mod-supervision/server";
 import { SupervisionEvidenceKey } from "@pi-spore/mod-supervision-evidence/server";
 import { WorkspacesKey } from "@pi-spore/mod-workspaces/server";
 import { ApiError, type ServerModule } from "@pi-spore/module-api";
-import { type Project, parse, parseJsonBody } from "@pi-spore/shared";
+import {
+  type Project,
+  parse,
+  parseJsonBody,
+  SUPERVISION_APPROVAL,
+  type SupervisionPlans,
+} from "@pi-spore/shared";
 import Type, { type Static } from "typebox";
+import { Authorization, digest, registerConsent } from "./consent.js";
 import {
   type DispatchPlan,
   type DispatchResult,
@@ -35,26 +41,6 @@ export * from "./contract.js";
 
 const strict = { additionalProperties: false };
 const id = Type.String({ pattern: "^\\S+$" });
-const positive = Type.Integer({ minimum: 1 });
-const member = { projectId: id, versionId: id, cardId: id };
-const Authorization = Type.Object(
-  {
-    ...member,
-    permission: Type.Literal("start-and-plan"),
-    isolation: Type.Literal("new"),
-    base: Type.String({ pattern: "^(?![-./~])[^\\s:\\\\]+$" }),
-    model: Type.Literal("spore/auto"),
-    activeLimit: positive,
-    bindings: Type.Array(
-      Type.Union([
-        Type.Object({ ...member, workspaceId: id }, strict),
-        Type.Object({ ...member, reference: id }, strict),
-      ]),
-    ),
-    publishedWorkspaces: Type.Optional(Type.Array(id, { uniqueItems: true })),
-  },
-  strict,
-);
 const Setup = Type.Object(
   {
     updatedAt: Type.Integer(),
@@ -65,9 +51,7 @@ const Setup = Type.Object(
   strict,
 );
 
-type Authorization = Static<typeof Authorization>;
 type Setup = Static<typeof Setup>;
-const digest = (raw: string) => createHash("sha256").update(raw).digest("hex");
 const denied = (reason: string) => new ApiError(403, "supervision_denied", reason);
 class Waiting extends ApiError {
   constructor(reason: string) {
@@ -119,11 +103,40 @@ export const supervisionDispatchModule: ServerModule = {
     const latest = host.use(LatestPipelineKey);
 
     const slots = planSlots(store);
+    host.routes.get("/projects/:projectId/plans", async (c) => {
+      const projectId = parse(id, c.req.param("projectId"), "project id");
+      projects.registration(projectId);
+      const versions = store.all<{ versionId: string }>(
+        `SELECT versionId FROM supervision_dispatch_plans WHERE projectId = ?
+         ORDER BY state = 'ended', rowid DESC`,
+        projectId,
+      );
+      if (!versions.length) return c.json([]);
+      const plans = await Promise.all(
+        versions.map(({ versionId }) => schedule.currentWork(versionId)),
+      );
+      const titles = new Map(cards.list({ projectId }).map((card) => [card.id, card.title]));
+      const places = new Set(workspaces.list({ projectId }).map((w) => w.id));
+      const open = new Set(questions.openDecisions(places).map((d) => d.id));
+      const result: SupervisionPlans = [];
+      for (const plan of plans) {
+        if (!plan) continue;
+        const members = plan.members.map(({ workspaceId, decisionId, ...row }) => ({
+          ...row,
+          title: titles.get(row.cardId) ?? row.cardId,
+          ...(workspaceId && places.has(workspaceId) && { workspaceId }),
+          ...(decisionId && open.has(decisionId) && { decisionId }),
+        }));
+        result.push({ ...plan, members });
+      }
+      return c.json(result);
+    });
     host.routes.post("/plans/control", async (c) => {
       const request = parseJsonBody(Control, await c.req.text(), "supervision plan control");
       const plan = slots.control(request);
       exchanges.reconcile();
       schedule.control(request.versionId);
+      if (plan) schedule.notify(plan.projectId);
       return c.json(plan);
     });
 
@@ -218,6 +231,7 @@ export const supervisionDispatchModule: ServerModule = {
             (supervised.affected.includes(path.cardId) ||
               path.bindings.some((b) => supervised.affected.includes(b.cardId)))
           );
+        if (approvalKind === SUPERVISION_APPROVAL) return false;
         const links = cards.forWorkspace(workspaceId);
         const [owner] = links;
         if (
@@ -282,7 +296,7 @@ export const supervisionDispatchModule: ServerModule = {
               : !["backlog", "ready"].includes(facts.column))))
       )
         throw denied("The card is not available for this work");
-      if (facts.unresolvedTarget || (plan.result.kind === "pr" && plan.result.base !== base))
+      if (facts.unresolvedTarget || plan.result.base !== base)
         throw denied("The authorized base does not match a resolved target");
       if (
         (facts.model && facts.model !== model) ||
@@ -934,6 +948,20 @@ export const supervisionDispatchModule: ServerModule = {
       return coverage?.plan ?? null;
     });
 
+    host.use(BridgeKey).setResultSubmitter(({ workspaceId, agentId }, path, key) => {
+      const reserved = reservedFor(workspaceId);
+      if (reserved?.chatId !== agentId) throw denied("This is not the dispatched chat");
+      const { versionId, cardId } = reserved;
+      const { projectId } = workspaces.get(workspaceId);
+      const binding = { projectId, versionId, cardId, workspaceId };
+      return evidence.submit(binding, path, key, async () => {
+        const coverage = await slotCoverage(reserved, agentId);
+        if (coverage.plan.result.kind !== "non-code")
+          throw denied("This member requires a pull request");
+        return coverage.recheck;
+      });
+    });
+
     host.use(PipelineAdmissionKey)(async (workspaceId, request, cutOf) => {
       const coverage = await prepareCoverage(workspaceId, request.askingAgentId);
       if (!coverage) return;
@@ -1155,11 +1183,9 @@ export const supervisionDispatchModule: ServerModule = {
       return path.bindings.some((binding) => {
         const id = binding.workspaceId;
         if (prs.storedOpen(id)) return true;
-        return (
-          !prs.storedState(id) &&
-          !evidence.submission(binding) &&
-          cards.get(binding.cardId).column !== "done"
-        );
+        const submission = evidence.submission(binding);
+        if (submission) return submission.returned;
+        return !prs.storedState(id) && cards.get(binding.cardId).column !== "done";
       });
     }
 
@@ -1297,8 +1323,8 @@ export const supervisionDispatchModule: ServerModule = {
         };
         if (member.result.kind === "non-code") {
           const submission = evidence.submission(binding);
-          if (submission) {
-            info.approvalId = submission.approvalId;
+          if (submission) info.approvalId = submission.approvalId;
+          if (submission && !submission.returned) {
             const proof = await evidence.verifyAcceptance(binding);
             if (!proof.ok) return blocked("Unverified submission", "evidence");
             if (!current.pending) return show("complete", "Accepted result", true);
@@ -1447,7 +1473,28 @@ export const supervisionDispatchModule: ServerModule = {
       if (kind === clarification && state === "done") schedule.changed();
     });
 
+    const requestApproval = registerConsent(host, (projectId, blocker) => {
+      const row = store.get<Claim>(
+        `SELECT * FROM supervision_dispatch_claims WHERE ${blocker.kind === "card" ? "cardId" : "workspaceId"} = ?`,
+        blocker.id,
+      );
+      if (!row?.chatId || !row.deliveryId) return;
+      const { grant, hash, path } = authorization(row.reference, true);
+      if (
+        row.grantHash !== hash ||
+        grant.projectId !== projectId ||
+        grant.cardId !== row.cardId ||
+        grant.versionId !== row.versionId
+      )
+        return;
+      return [
+        { projectId, cardId: row.cardId, versionId: row.versionId, workspaceId: row.workspaceId },
+        ...path.bindings,
+      ];
+    });
+    host.use(BridgeKey).setSupervisionRequester(requestApproval);
     host.provide(SupervisionDispatchKey, {
+      requestApproval,
       currentWork: schedule.currentWork,
       dispatch: attempt(dispatch),
       plan: slots.plan,

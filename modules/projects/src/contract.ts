@@ -182,8 +182,10 @@ export interface Projects {
   addRemovalGuard(guard: RemovalGuard): void;
   /** Throws ApiError 404 if there is no such project. */
   get(id: string): Promise<Project>;
+  /** Local registration only, for transaction-time checks without trait detection. */
+  registration(id: string): Omit<Project, "traits">;
   list(): Promise<Project[]>;
-  vcsFor(project: Project): VcsProvider;
+  vcsFor(project: Pick<Project, "vcs">): VcsProvider;
   /** `override` is a workspace's or run's settings, the last layer. A bad one answers 422 `bad_override`. */
   config(project: Project, override?: SettingsOverride): Promise<ResolvedProjectConfig>;
   /** `retention.days` from the settings. A bad settings file answers 422 `bad_settings`. */

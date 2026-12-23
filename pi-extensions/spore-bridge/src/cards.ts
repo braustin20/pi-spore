@@ -302,7 +302,7 @@ export function registerCardTools(pi: ExtensionAPI, client: BridgeClient, env: B
     promptSnippet: "Ask the user to open this workspace's PR when the work is done",
     promptGuidelines: [
       "After a decline, refile only by direction. Changed work needs independent review and gates on the final commit. Never push instead.",
-      "Call open_pr alone, as the last tool call of your turn, then stop.",
+      "Never request a PR for a supervised non-code result. Call open_pr alone, as the last tool call of your turn, then stop.",
     ],
     parameters: Type.Object({
       title: Type.String({ minLength: 1, maxLength: 256, description: "The PR title" }),

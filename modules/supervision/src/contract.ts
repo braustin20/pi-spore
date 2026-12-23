@@ -14,7 +14,8 @@ export interface Supervision {
     call: { key: string; hash: string },
     request: ProposeSupervisionRequest,
   ): SupervisionDraft;
-  review(project: Project, request: ReviewSupervisionRequest): SupervisionReview;
+  review(project: Omit<Project, "traits">, request: ReviewSupervisionRequest): SupervisionReview;
+  superseded(projectId: string, versionId: string): boolean;
 }
 
 export const SupervisionKey = defineInterface<Supervision>("supervision", "drafts");

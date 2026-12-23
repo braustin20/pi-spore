@@ -63,6 +63,7 @@ export function fakePipelines(): {
     cut: THROWS,
     recheck: THROWS,
     requireModel: THROWS,
+    freshPipelines: THROWS,
     report: THROWS,
     askStage: THROWS,
     answerStage: THROWS,

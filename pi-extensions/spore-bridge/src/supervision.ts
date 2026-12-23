@@ -3,7 +3,11 @@ import {
   PlanCoverage,
   PlanCoverageRequest,
   ProposeSupervisionRequest,
+  ResultReceipt,
   ReviewSupervisionRequest,
+  SubmitNonCodeRequest,
+  SupervisionApprovalReceipt,
+  SupervisionApprovalRequest,
   SupervisionDraft,
   SupervisionReview,
 } from "@pi-spore/shared";
@@ -36,6 +40,27 @@ export function registerSupervisionTools(
         };
       },
     });
+    pi.registerTool({
+      name: "submit_non_code_result",
+      label: "Submit non-code result",
+      description:
+        "Submit one workspace text artifact for Home review and end your turn. Only for this chat's supervised non-code result. Never request a PR for it.",
+      parameters: SubmitNonCodeRequest,
+      async execute(toolCallId, params, signal) {
+        const receipt = await client.call(ResultReceipt, "supervision/results", {
+          body: params,
+          receipt: toolCallId,
+          ...(signal ? { signal } : {}),
+        });
+        return {
+          content: text(
+            `Submitted version ${receipt.version} for Home review (approval ${receipt.approvalId}). Stop and wait for the decision.`,
+          ),
+          details: receipt,
+          terminate: true,
+        };
+      },
+    });
   }
   if (env.chatKind !== "planner") return;
 
@@ -47,7 +72,7 @@ export function registerSupervisionTools(
     promptSnippet: "Save an inert supervision proposal for exact user-selected cards",
     promptGuidelines: [
       "Use only for an explicit user proposal request. Keep private notes, personal identifiers, machine details, local paths, and transcripts out of the proposal.",
-      "Preserve existing card model choices. Plan separate isolated workspaces and pull requests without starting them, and flag unresolved targets rather than claiming they are ready.",
+      "Preserve card models. Plan a separate isolated workspace per card. Set result.base for both PR and non-code results; use null for an unresolved base.",
       "Use review_supervision to inspect the exact saved version and current changes before any future decision. An inert save is not consent.",
     ],
     parameters: ProposeSupervisionRequest,
@@ -74,7 +99,7 @@ export function registerSupervisionTools(
     promptSnippet: "Review the latest or an exact inert supervision version",
     promptGuidelines: [
       "Show the saved version and fixed members, current changes separately from blocker progress, and any unresolved decisions or targets.",
-      "Do not treat a saved version or a clean review as approval. Future consent or dispatch would require fresh revalidation and separate permission.",
+      "A clean review is not approval. Stop for revision on material changes, missing terms or open choices.",
     ],
     parameters: ReviewSupervisionRequest,
     async execute(_toolCallId, params: ReviewSupervisionRequest, signal) {
@@ -87,6 +112,32 @@ export function registerSupervisionTools(
           `Supervision review of version ${review.draft.versionId}; current changes are shown separately and nothing was changed. This is not consent.\n${JSON.stringify(review)}`,
         ),
         details: review,
+      };
+    },
+  });
+
+  pi.registerTool({
+    name: "request_supervision_approval",
+    label: "Request supervision approval",
+    description:
+      "Only when the user explicitly asks to delegate the reviewed work, file a Home approval for one exact versionId. Call alone and stop. This request does not authorize work.",
+    parameters: SupervisionApprovalRequest,
+    async execute(toolCallId, params, signal) {
+      const receipt = await client.call(
+        SupervisionApprovalReceipt,
+        "supervision/request-approval",
+        {
+          body: params,
+          receipt: toolCallId,
+          ...(signal ? { signal } : {}),
+        },
+      );
+      return {
+        content: text(
+          `Home approval ${receipt.approvalId} for version ${params.versionId}. This receipt is not consent. Stop now.`,
+        ),
+        details: receipt,
+        terminate: true,
       };
     },
   });
