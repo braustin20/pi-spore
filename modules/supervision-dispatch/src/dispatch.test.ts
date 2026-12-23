@@ -637,6 +637,24 @@ it("holds a status inquiry revoked during startup and never treats its receipt a
   expect(result.status).toBe(409);
 });
 
+it("does not count a replacement's ordinary dialog and follow-up against an active lease", async () => {
+  const { chatId } = await delivered();
+  const replacement = await replace(chatId);
+  const dialog = new Promise<void>((resolve) =>
+    chats.onChange((id, change) => {
+      if (id === replacement && change === "dialog") resolve();
+    }),
+  );
+  await post(`/api/agents/${replacement}/prompt`, { message: "/dialog" });
+  await dialog;
+  const sent = nextJob(replacement, "done");
+  chats.deliver(replacement, "Manual follow-up");
+  await sent;
+  expect(chats.get(replacement).status).toBe("busy");
+  expect(starts.slot("fixture")?.state).toBe("active");
+  expect(starts.work("fixture")).toEqual({ busy: false, pending: false });
+});
+
 it("sends ordinary prompts to a replacement worker without reserving a return", async () => {
   const { workspaceId, chatId } = await delivered();
   await chats.stop(chatId);

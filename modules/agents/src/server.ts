@@ -390,7 +390,15 @@ export function createAgentsModule(
         throw new Error("No delivery context hook registered with setDeliveryContext");
       };
       let admission: DeliveryAdmission | undefined;
-      const sending = new Set<string>();
+      const sending = new Map<string, boolean>();
+      // Pi can accept an assigned follow-up before it starts the turn. Keep ownership until quiet.
+      const assignedTurns = new Set<string>();
+      listeners.push((id, change) => {
+        if (!assignedTurns.has(id)) return;
+        const status = change === "status" && agents.view(id).status;
+        if (status === "stopped" || status === "failed" || !agents.busy(id))
+          assignedTurns.delete(id);
+      });
       const queue = new Deliveries({
         store: host.store,
         jobs: host.jobs,
@@ -400,7 +408,7 @@ export function createAgentsModule(
         workspaceOf: (agentId) => workspaces.get(agents.view(agentId).workspaceId),
         canRun: (agentId) => agents.view(agentId).active,
         send: async (deliveryId, agentId, message, options) => {
-          sending.add(agentId);
+          sending.set(agentId, !!options?.assigned);
           try {
             const preparing = admission?.prepare(
               agents.view(agentId),
@@ -425,6 +433,7 @@ export function createAgentsModule(
               context && ((workspace) => prepareContext(workspace, context)),
               recheck,
             );
+            if (options?.assigned && agents.busy(agentId)) assignedTurns.add(agentId);
             return commit;
           } finally {
             sending.delete(agentId);
@@ -445,7 +454,9 @@ export function createAgentsModule(
               if (kind === DELIVERY_JOB && state !== "running") listener();
             }),
           state: (id, assignedOnly) => ({
-            busy: sending.has(id) || agents.busy(id),
+            busy: assignedOnly
+              ? sending.get(id) === true || assignedTurns.has(id)
+              : sending.has(id) || agents.busy(id),
             pending: queue
               .pendingRows(id, assignedOnly ? "assigned" : undefined)
               .map((row) => row.id),
