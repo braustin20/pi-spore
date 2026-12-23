@@ -637,14 +637,76 @@ it("holds a status inquiry revoked during startup and never treats its receipt a
   expect(result.status).toBe(409);
 });
 
+function nextDialog(agentId: string) {
+  return new Promise<void>((resolve) =>
+    chats.onChange((id, change) => {
+      if (id === agentId && change === "dialog") resolve();
+    }),
+  );
+}
+
+it("releases assigned ownership when a queued ordinary dialog takes over the replacement", async () => {
+  const { workspaceId, chatId } = await delivered();
+  const replacement = await replace(chatId);
+  const copy = workspaces.get(workspaceId);
+  const planner = await chats.activeWorker((await workspaces.planner(copy.projectId)).id);
+  const gate = join(copy.path, ".fake-pi-hold-delta");
+  writeFileSync(gate, "");
+  const started = new Promise<void>((resolve) =>
+    chats.onChange((id, change) => {
+      if (id === replacement && change === "status" && chats.get(id).status === "busy") resolve();
+    }),
+  );
+  const sent = nextJob(replacement, "done");
+  const response = await exchange(
+    planner.id,
+    "assigned-inquiries",
+    { versionId, cardId, kind: "status" },
+    "status",
+  );
+  expect(response.status).toBe(201);
+  await Promise.all([sent, started]);
+  expect(starts.work("fixture")).toEqual({ busy: true, pending: false });
+  const dialog = nextDialog(replacement);
+  const queued = nextJob(replacement, "done");
+  chats.deliver(replacement, "/dialog");
+  await queued;
+  rmSync(gate);
+  await dialog;
+  expect(starts.work("fixture")).toEqual({ busy: false, pending: false });
+});
+
+it("preserves a held inquiry's return ticket across revocation, refresh and restart", async () => {
+  await pair();
+  const a = await delivered();
+  release("fixture");
+  const b = await delivered("second");
+  const planner = await workspaces.planner(workspaces.get(a.workspaceId).projectId);
+  const held = nextJob(a.chatId, "waiting");
+  await exchange(
+    (await chats.activeWorker(planner.id)).id,
+    "assigned-inquiries",
+    { versionId, cardId, kind: "status" },
+    "status",
+  );
+  await held;
+  const ticket = starts.slot("fixture")?.ticket;
+  activate(false);
+  await ask(b.workspaceId, b.chatId);
+  expect(starts.work("fixture")?.pending).toBe(true);
+  await schedule();
+  await reconciled(() => !starts.slot("second"));
+  expect(starts.slot("fixture")).toEqual({ state: "waiting", ticket });
+  activate(true);
+  await addCard(workspaces.get(a.workspaceId).projectId, "Refresh");
+  await reconciled(() => settled("fixture"));
+  expect(starts.slot("fixture")).toEqual({ state: "active", ticket });
+});
+
 it("does not count a replacement's ordinary dialog and follow-up against an active lease", async () => {
   const { chatId } = await delivered();
   const replacement = await replace(chatId);
-  const dialog = new Promise<void>((resolve) =>
-    chats.onChange((id, change) => {
-      if (id === replacement && change === "dialog") resolve();
-    }),
-  );
+  const dialog = nextDialog(replacement);
   await post(`/api/agents/${replacement}/prompt`, { message: "/dialog" });
   await dialog;
   const sent = nextJob(replacement, "done");

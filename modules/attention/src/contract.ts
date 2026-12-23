@@ -46,6 +46,7 @@ export interface Assignment {
 }
 
 export interface Assignments {
+  ended(versionId: string): boolean;
   resolve(
     projectId: string,
     target: { workspaceId: string } | AssignedInquiry,

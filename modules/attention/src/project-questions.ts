@@ -171,7 +171,7 @@ export function registerProjectQuestions(
 
   function reconcile(restart?: Set<string>) {
     store.transaction(() => {
-      for (const row of store.all<Row>(
+      for (const row of store.all<Row & { assignment: string }>(
         `SELECT * FROM attention_project_questions WHERE assignment IS NOT NULL
          AND state IN ('pending','answered')`,
       )) {
@@ -182,7 +182,10 @@ export function registerProjectQuestions(
           live = resolve(row);
         } catch (error) {
           if (!(error instanceof ApiError)) throw error;
-          if (restart || !accepted) detach(row);
+          if (accepted && !restart) continue;
+          const { versionId } = JSON.parse(row.assignment) as Assignment;
+          if (accepted || destination(row) === row.planner_id || owner?.ended(versionId))
+            detach(row);
           continue;
         }
         const next = { ...row, agent_id: live.agent_id, planner_id: live.planner_id };

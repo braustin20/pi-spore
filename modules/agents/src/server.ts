@@ -391,14 +391,6 @@ export function createAgentsModule(
       };
       let admission: DeliveryAdmission | undefined;
       const sending = new Map<string, boolean>();
-      // Pi can accept an assigned follow-up before it starts the turn. Keep ownership until quiet.
-      const assignedTurns = new Set<string>();
-      listeners.push((id, change) => {
-        if (!assignedTurns.has(id)) return;
-        const status = change === "status" && agents.view(id).status;
-        if (status === "stopped" || status === "failed" || !agents.busy(id))
-          assignedTurns.delete(id);
-      });
       const queue = new Deliveries({
         store: host.store,
         jobs: host.jobs,
@@ -432,8 +424,8 @@ export function createAgentsModule(
               options?.images,
               context && ((workspace) => prepareContext(workspace, context)),
               recheck,
+              options?.assigned,
             );
-            if (options?.assigned && agents.busy(agentId)) assignedTurns.add(agentId);
             return commit;
           } finally {
             sending.delete(agentId);
@@ -454,9 +446,9 @@ export function createAgentsModule(
               if (kind === DELIVERY_JOB && state !== "running") listener();
             }),
           state: (id, assignedOnly) => ({
-            busy: assignedOnly
-              ? sending.get(id) === true || assignedTurns.has(id)
-              : sending.has(id) || agents.busy(id),
+            busy:
+              (assignedOnly ? sending.get(id) === true : sending.has(id)) ||
+              agents.busy(id, assignedOnly),
             pending: queue
               .pendingRows(id, assignedOnly ? "assigned" : undefined)
               .map((row) => row.id),

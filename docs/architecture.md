@@ -660,7 +660,8 @@ See [ADR 0004](decisions/0004-state-in-sqlite.md).
     after waits and before sending. Denial leaves the row pending without a failed send or an attempt. Job
     retries, restarts and reactivations go through that check too.
   - `AgentsKey.deliverAssigned` marks both directions of supervised questions in delivery options. Without a
-    registered admission check these rows wait. No assignment text appears in delivery errors.
+    registered admission check these rows wait. Held worker input keeps its delivery and return ticket when
+    a live check temporarily fails. No assignment text appears in delivery errors.
   - Delivery is at least once: a crash between Pi's accept and the `done` write can repeat a prompt.
 - **Idempotency.** Mutating API requests carry an `Idempotency-Key`. The response is stored and replayed for a repeat
   of the same key. Server errors (5xx) are not stored, so a retry runs again. Retention deletes stored responses
@@ -929,7 +930,9 @@ fail_first = "artifact"
   the stage agent. For a delivery without a saved binding, check the agent's run history. If it could
   belong to more than one run including a supervised one, hold it for explicit manual release after End.
   Only the original orchestrator receives delegated plan coverage. Replacement chats use ordinary prompt
-  delivery except for verified assignment exchanges (section 11b), which still need a lease.
+  delivery except for verified assignment exchanges (section 11b), which still need a lease. Track the
+  last assigned prompt through Pi's follow-up queue until its run settles. An unrelated replacement
+  dialog or later ordinary follow-up does not keep that lease.
 - The scheduler reads `PipelineReturnsKey.pending` and the delivery owner's pending IDs and busy flags.
   A running supervised pipeline keeps its lease even when its chat is idle or a PR opens. After a run
   stops, its stage agents can still be busy. A stopped run or a blocked step without a continuation

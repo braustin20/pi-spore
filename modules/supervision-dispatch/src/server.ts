@@ -414,6 +414,7 @@ export const supervisionDispatchModule: ServerModule = {
         workspaceId,
       );
     exchanges.setAssignments({
+      ended: (versionId) => slots.plan(versionId)?.state === "ended",
       resolve(projectId, target) {
         if ("versionId" in target && slots.plan(target.versionId)?.projectId !== projectId)
           throw denied("Not an assigned card in this project");
@@ -599,12 +600,18 @@ export const supervisionDispatchModule: ServerModule = {
       const stages = new Set(pipeline?.stages);
       const chats = agents.inWorkspace(row.workspaceId);
       const original = chats.find((a) => a.id === row.chatId);
-      const active = chats.find((a) => a.kind === "worker" && a.active && a.id !== row.chatId);
-      const assigned = active && deliveries.state(active.id, true);
-      const replacement = assigned?.pending.length ? active?.id : undefined;
       const state = original && deliveries.state(original.id);
       const pending = state?.pending ?? [];
-      if (assigned) pending.push(...assigned.pending);
+      let busy = !!state?.busy;
+      let replacement: string | undefined;
+      // A held delivery can still belong to the previous chat until handover verifies.
+      for (const chat of chats) {
+        if (chat.kind !== "worker" || chat.id === row.chatId) continue;
+        const assigned = deliveries.state(chat.id, true);
+        busy ||= assigned.busy;
+        if (assigned.pending.length) replacement = chat.id;
+        pending.push(...assigned.pending);
+      }
       let unresolved = false;
       for (const { agentId, deliveryId } of deliveries.pendingStages(row.workspaceId)) {
         const stage = pipelines.stage(agentId, deliveryId);
@@ -626,8 +633,7 @@ export const supervisionDispatchModule: ServerModule = {
         ids,
         unresolved,
         failed: ids.some((id) => !!agents.get(id).deliveryError),
-        busy:
-          !!state?.busy || !!assigned?.busy || !!pipeline?.running || stageBusy(row.workspaceId),
+        busy: busy || !!pipeline?.running || stageBusy(row.workspaceId),
         pending,
         intent: pipeline?.intent,
       };
