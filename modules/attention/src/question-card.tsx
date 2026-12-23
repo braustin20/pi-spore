@@ -317,7 +317,7 @@ function ChoiceStep({
               >
                 <span className="flex items-baseline gap-2.5">
                   <span className="font-mono text-xs text-muted">{at + 1}</span>
-                  <span className="min-w-0 flex-1">{option.label}</span>
+                  <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{option.label}</span>
                   {at === step.recommended && <Chip tone="accent">Recommended</Chip>}
                 </span>
                 {option.description && (

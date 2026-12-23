@@ -30,6 +30,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FAKE_PNG } from "../test-fixtures/png.mjs";
 import type { AgentChange, Agents, LaunchHook } from "./contract.js";
+import { PiProcess } from "./rpc.js";
 import type { AgentsModuleOptions } from "./server.js";
 import { type AgentEvent, AgentsKey, createAgentsModule } from "./server.js";
 import { reduceAgentList, workspaceStatus } from "./status.js";
@@ -1524,6 +1525,44 @@ function agentsProbe() {
   };
 }
 
+it("sends clarification only to the virtual router, not a physical model named spore/auto", async () => {
+  const probe = agentsProbe();
+  await setup(
+    {},
+    { PI_SPORE_TOKEN: "synthetic-token", PI_SPORE_URL: "https://bridge.invalid" },
+    {},
+    [probe.module],
+  );
+  const { agentId } = await makeAgent();
+  const clarify = () => probe.agents().clarify(agentId, "Home answer", () => {});
+  const request = vi.spyOn(PiProcess.prototype, "request");
+  try {
+    await expect(clarify()).rejects.toThrow("clarification model");
+    expect(request.mock.calls.some(([type]) => type === "prompt")).toBe(false);
+
+    request.mockResolvedValueOnce({
+      model: { provider: "spore", id: "auto", api: "pi-virtual" },
+      messageCount: 0,
+    });
+    await expect(clarify()).resolves.toBe("echo: Home answer");
+    const launch = launches().at(-1);
+    expect(launch?.argv).toEqual(
+      expect.arrayContaining([
+        "--no-session",
+        "--no-tools",
+        "--no-mcp",
+        "--no-extensions",
+        "--exclude-tools",
+        "*",
+      ]),
+    );
+    expect(launch?.env).not.toHaveProperty("PI_SPORE_TOKEN");
+    expect(launch?.env).not.toHaveProperty("PI_SPORE_URL");
+  } finally {
+    request.mockRestore();
+  }
+});
+
 describe("each agent's last activity", () => {
   const activity = async (agentId: string) =>
     agentsModule
@@ -1912,7 +1951,7 @@ describe("chats", () => {
       "--model",
       "plan-1",
       "--tools",
-      "read,grep,find,ls,request_human_input,artifacts_list,artifacts_read,project_status,answer_project_question,propose_supervision,review_supervision,knowledge_search,knowledge_read,memory_list,memory_read,memory_save,memory_correct,memory_forget,kanban_list_cards,kanban_read_card,kanban_add_card,kanban_update_card,web_search,fetch_content,get_search_content,start_helper",
+      "read,grep,find,ls,request_human_input,artifacts_list,artifacts_read,project_status,answer_project_question,ask_assigned_orchestrator,propose_supervision,review_supervision,knowledge_search,knowledge_read,memory_list,memory_read,memory_save,memory_correct,memory_forget,kanban_list_cards,kanban_read_card,kanban_add_card,kanban_update_card,web_search,fetch_content,get_search_content,start_helper",
       "--exclude-tools",
       "mcp__*",
     ]);

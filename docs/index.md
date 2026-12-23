@@ -67,7 +67,7 @@ section, update this map in the same change.
 - [0006](decisions/0006-declared-pipelines.md): Declared review pipelines in TOML, user and project. Accepted.
 - [0007](decisions/0007-coordinator-runs.md): Coordinator runs over lanes in waves. Accepted.
 - [0008](decisions/0008-questions-up-the-chain.md): Questions go up the chain as durable deliveries. Accepted;
-  amended by 0230 for ordinary orchestrator Project Agent questions.
+  amended by 0230 for ordinary orchestrator Project Agent questions and 0239 for supervised inquiries.
 - [0009](decisions/0009-model-routing.md): A router virtual model sends bounded tasks to local models. Accepted;
   superseded in part by 0141.
 - [0010](decisions/0010-local-model-queue.md): Local models run one job at a time; others wait. Accepted.
@@ -184,7 +184,7 @@ section, update this map in the same change.
   Accepted; superseded in part by 0224.
 - [0173](decisions/0173-explore-visual-tasks.md): Explore also sends visual pipeline worker tasks local. Accepted.
 - [0174](decisions/0174-project-planner-chat.md): Each project has a planner chat that reads and adds cards.
-  Accepted; superseded in part by 0175, 0194, 0218 and 0219; amended by 0221, 0223, 0230 and 0232.
+  Accepted; superseded in part by 0175, 0194, 0218 and 0219; amended by 0221, 0223, 0230, 0232 and 0239.
 - [0175](decisions/0175-planner-model-and-early-picks.md): The planner falls back to the orchestrator model, and a
   pick before the first message is kept. Accepted.
 - [0176](decisions/0176-live-agent-graph.md): The workspaces landing page is a live graph of all agents. Accepted;
@@ -298,9 +298,9 @@ section, update this map in the same change.
   questions. Accepted; amends 0226 and 0220; clarified by 0236.
 - [0230](decisions/0230-project-agent-questions.md): Durable Project Agent questions return advice or one Home
   escalation without granting authority. Accepted; amends 0008 and 0174; preserves 0179 and 0202 as amended;
-  amended by 0231.
+  amended by 0231 and superseded in part by 0239.
 - [0231](decisions/0231-workspace-feedback-and-public-escalations.md): Keep direct feedback in the workspace and
-  require separate public escalation fields. Accepted; amends 0230.
+  require separate public escalation fields. Accepted; amends 0230; superseded in part by 0239.
 - [0232](decisions/0232-planner-supervision-drafts.md): Planners can save and review inert supervision versions
   without gaining authority. Accepted; amends 0174.
 - [0233](decisions/0233-non-code-result-evidence.md): Bind Home acceptance to one current non-code result.
@@ -315,6 +315,10 @@ section, update this map in the same change.
   coverage for delegated runs and no production issuer. Accepted; amends 0100, 0162 and 0227; amended by 0238.
 - [0238](decisions/0238-supervision-claims-and-leases.md): Separate permanent dispatch claims from reusable
   active leases and revocable plan authority. Accepted; amends 0237.
+- [0239](decisions/0239-assigned-inquiries.md): Bind reciprocal clarification to an exact supervised assignment.
+  Accepted; amends 0008 and 0174; supersedes 0230 and 0231 in part; amended by 0240.
+- [0240](decisions/0240-resolution-reports.md): Allow one tool-free resolution report through its own hold.
+  Accepted; amends 0239.
 
 ## Hermes operator docs
 

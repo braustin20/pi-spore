@@ -1315,6 +1315,8 @@ describe("project agent tools", () => {
       const where = JSON.stringify(test.env);
       expect(pi.tools.has("ask_project_agent"), where).toBe(test.ask);
       expect(pi.tools.has("answer_project_question"), where).toBe(test.answer);
+      expect(pi.tools.has("ask_assigned_orchestrator"), where).toBe(test.answer);
+      expect(pi.tools.has("reply_to_planner"), where).toBe(test.ask);
       expect(rules.includes("Use ask_project_agent for a narrow question"), where).toBe(
         test.askRules,
       );

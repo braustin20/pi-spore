@@ -950,6 +950,7 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
           return row && viewOf(row).state;
         },
         verifyMerge,
+        waitingForUser: (id) => load(id)?.watch_state === "waiting",
         storedOpen(workspaceId) {
           const row = load(workspaceId);
           if (!row) return;

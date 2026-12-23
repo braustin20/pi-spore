@@ -77,6 +77,28 @@ const requiredText = (maxLength: number) => Type.String({ pattern: "\\S", maxLen
 const requestId = requiredText(100);
 const strict = { additionalProperties: false };
 
+const assignedCard = { versionId: requestId, cardId: requestId };
+export const AssignedInquiry = Type.Union([
+  Type.Object({ ...assignedCard, kind: Type.Literal("status") }, strict),
+  Type.Object(
+    { ...assignedCard, kind: Type.Literal("clarification"), question: requiredText(600) },
+    strict,
+  ),
+]);
+export type AssignedInquiry = Static<typeof AssignedInquiry>;
+
+export const AssignedReply = Type.Object(
+  { requestId, answer: requiredText(800), source: requiredText(300) },
+  strict,
+);
+export type AssignedReply = Static<typeof AssignedReply>;
+
+export const ResolutionReport = Type.Object(
+  { promptId: requestId, reason: requiredText(800), source: requiredText(300) },
+  strict,
+);
+export type ResolutionReport = Static<typeof ResolutionReport>;
+
 export const AskProjectAgentRequest = Type.Object(
   {
     question: requiredText(1_500),
@@ -118,6 +140,7 @@ export const AnswerProjectQuestionRequest = Type.Union([
     {
       requestId,
       kind: Type.Literal("escalate"),
+      tried: Type.Optional(requiredText(400)),
       question: requiredText(1_500),
       recommended: Type.Integer({ minimum: 0 }),
       reason: requiredText(800),
@@ -278,6 +301,7 @@ export const InboxChat = Type.Object({
   title: Type.Optional(Type.String()),
   kind: ChatKind,
   active: Type.Boolean(),
+  unavailable: Type.Optional(Type.Boolean()),
 });
 export type InboxChat = Static<typeof InboxChat>;
 
@@ -396,7 +420,11 @@ export function notification(item: InboxItem): { title: string; body: string } {
 
 export function itemHref(item: InboxItem): string {
   if (item.kind === "notice") return item.href;
-  if (item.kind === "approval" && item.approval.kind === NON_CODE_APPROVAL) return "#/";
+  if (
+    item.chat.unavailable ||
+    (item.kind === "approval" && item.approval.kind === NON_CODE_APPROVAL)
+  )
+    return "#/";
   return `#/workspaces/${item.workspace.id}/chats/${item.chat.id}`;
 }
 

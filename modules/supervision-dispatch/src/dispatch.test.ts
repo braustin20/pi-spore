@@ -12,7 +12,13 @@ import {
   DeliveryAdmissionKey,
 } from "@pi-spore/mod-agents/server";
 import { type Artifacts, ArtifactsKey, artifactsModule } from "@pi-spore/mod-artifacts/server";
-import { attentionModule } from "@pi-spore/mod-attention/server";
+import {
+  attentionModule,
+  type ProjectQuestions,
+  ProjectQuestionsKey,
+  type Questions,
+  QuestionsKey,
+} from "@pi-spore/mod-attention/server";
 import { bridgeModule } from "@pi-spore/mod-bridge/server";
 import { githubPrModule, type PullRequests, PullRequestsKey } from "@pi-spore/mod-github-pr/server";
 import { type Cards, CardsKey, kanbanModule } from "@pi-spore/mod-kanban/server";
@@ -35,9 +41,11 @@ import { type Workspaces, WorkspacesKey, workspacesModule } from "@pi-spore/mod-
 import { createTestServer, type TestServer } from "@pi-spore/server-core/testing";
 import {
   Card,
+  Inbox,
   type PipelineRun,
   PlanCoverage,
   Project,
+  ProjectQuestionReceipt,
   type ProposeSupervisionRequest,
   parse,
   Question,
@@ -67,6 +75,8 @@ let projects: Projects;
 let evidence: SupervisionEvidence;
 let drafts: Supervision;
 let starts: SupervisionDispatch;
+let exchanges: ProjectQuestions;
+let questions: Questions;
 let cardId: string;
 let versionId: string;
 const dispatch = () => starts.dispatch("fixture");
@@ -127,6 +137,7 @@ async function boot(
         requires: [
           "agents",
           "artifacts",
+          "attention",
           "github-pr",
           "kanban",
           "pipelines",
@@ -138,6 +149,8 @@ async function boot(
         ],
         setup(host) {
           chats = host.use(AgentsKey);
+          exchanges = host.use(ProjectQuestionsKey);
+          questions = host.use(QuestionsKey);
           pipelines = host.use(PipelinesKey);
           prs = host.use(PullRequestsKey);
           artifacts = host.use(ArtifactsKey);
@@ -469,6 +482,792 @@ it("rechecks startup and releases only the user's snapshot after End without res
   expect(starts.work("fixture")?.pending).toBe(true);
 });
 
+function exchange(agentId: string, route: string, body: unknown, key: string) {
+  const { workspaceId } = chats.get(agentId);
+  const token = server.agentTokens.issue({ workspaceId, agentId });
+  return server.request("POST", `/api/bridge/${route}`, body, {
+    authorization: `Bearer ${token}`,
+    "idempotency-key": key,
+  });
+}
+
+async function replace(agentId: string) {
+  const { workspaceId } = chats.get(agentId);
+  await chats.stop(agentId);
+  expect(
+    (
+      await server.request("POST", "/api/agents/chats", {
+        workspaceId,
+        kind: "worker",
+        model: "spore/auto",
+      })
+    ).status,
+  ).toBe(201);
+  return (await chats.activeWorker(workspaceId)).id;
+}
+
+it("reacquires a slot for one assigned clarification through handover and restart without transferring authority", async () => {
+  const { workspaceId, chatId } = await delivered();
+  const planner = await workspaces.planner(workspaces.get(workspaceId).projectId);
+  const first = (await chats.activeWorker(planner.id)).id;
+  const inquiry = {
+    versionId,
+    cardId,
+    kind: "clarification",
+    question: "Which contrast check ran?",
+  };
+  const inquire = (key: string) => exchange(first, "assigned-inquiries", inquiry, key);
+  expect(release("fixture")).toBe(true);
+  const held = nextJob(chatId, "waiting");
+  const receipt = parse(ProjectQuestionReceipt, await (await inquire("ask")).json(), "inquiry");
+  await held;
+  expect(await (await inquire("duplicate")).json()).toEqual(receipt);
+  const replacement = await replace(chatId);
+  await nextJob(replacement, "waiting");
+  await schedule();
+  const send = vi.spyOn(agents.manager(), "prompt");
+  await reconciled(() => settled("fixture"));
+  expect(send.mock.calls.map(([id, message]) => [id, message])).toEqual([
+    [replacement, expect.stringContaining(inquiry.question)],
+  ]);
+  expect((await bridge(workspaceId, replacement).coverage()).status).toBe(403);
+  const current = await replace(first);
+  const { requestId } = receipt;
+  const reply = (agent: string, key: string) =>
+    exchange(
+      agent,
+      "assigned-replies",
+      { requestId, answer: "Contrast passed", source: "Test report" },
+      key,
+    );
+  expect((await reply(chatId, "old")).status).toBe(403);
+  const result = nextJob(current, "done");
+  const answered = { requestId, state: "answered" };
+  expect(await (await reply(replacement, "reply")).json()).toEqual(answered);
+  await result;
+  expect(send.mock.calls.at(-1)?.slice(0, 2)).toEqual([
+    current,
+    expect.stringContaining("Test report"),
+  ]);
+  expect(await (await reply(replacement, "reply")).json()).toEqual(answered);
+  expect((await reply(replacement, "another")).status).toBe(409);
+  expect(send).toHaveBeenCalledTimes(2);
+});
+
+async function homeItems() {
+  const response = await server.request("GET", "/api/attention/inbox");
+  return parse(Inbox, await response.json(), "inbox").items;
+}
+
+async function homeQuestions() {
+  return (await homeItems()).flatMap((item) => (item.kind === "question" ? [item.question] : []));
+}
+
+it("keeps linked questions and approvals actionable and scoped after their chat is deleted", async () => {
+  const audit = await audits();
+  versionId = audit.versionId;
+  const root = audit.sources[0] as string;
+  authorize(versionId, [{ cardId: root }, { cardId, reference: "dependent" }]);
+  const { workspaceId, chatId } = await delivered();
+  const member = { projectId: audit.project.id, versionId, cardId: root };
+  const binding = { ...member, workspaceId };
+  const question = await ask(workspaceId, chatId);
+  await audit.write(workspaceId, "Audit report");
+  const { approvalId } = await evidence.submit(binding, "audit.md", "submit");
+  const link = (existingId: string) =>
+    exchanges.ensureDecision({ ...member, issueId: existingId }, { existingId });
+  await link(question);
+  await link(approvalId);
+  await chats.stop(chatId);
+  expect((await server.request("POST", `/api/agents/${chatId}/close`, {})).status).toBe(200);
+  await stop();
+  writeFileSync(join(scratch, "home", "settings.json"), JSON.stringify({ retention: { days: 1 } }));
+  await boot(200_000_000);
+  expect(() => chats.get(chatId)).toThrow();
+  expect(await link(question)).toEqual({ id: question, state: "open" });
+  expect(await link(approvalId)).toEqual({ id: approvalId, state: "open" });
+  expect((await homeItems()).map((item) => item.kind)).toEqual(["approval", "question"]);
+  const dependentGate = async () => (await starts.currentWork(versionId))?.members[1]?.decisionId;
+  expect(await dependentGate()).toBe(approvalId);
+  expect(
+    (await server.request("POST", `/api/attention/approvals/${approvalId}/approve`, {})).status,
+  ).toBe(200);
+  expect((await evidence.verifyAcceptance(binding)).ok).toBe(true);
+  expect(await dependentGate()).toBe(question);
+  await post(`/api/attention/questions/${question}/answer`, { answer: "Blue" });
+  expect(await link(question)).toEqual({ id: question, state: "answered", answer: "Blue" });
+  expect(await link(approvalId)).toEqual({ id: approvalId, state: "approved" });
+});
+
+it.each(["ended", "revoked"])(
+  "keeps new consultations origin-bound after supervision is %s",
+  async (state) => {
+    const { workspaceId, chatId } = await delivered();
+    const { projectId } = workspaces.get(workspaceId);
+    const planner = await chats.activeWorker((await workspaces.planner(projectId)).id);
+    if (state === "ended") expect((await control("end", 1)).status).toBe(200);
+    else activate(false);
+    const sent = nextJob(planner.id, "done");
+    const response = await exchange(
+      chatId,
+      "project-questions",
+      { question: "Which color?", scope: "Contrast" },
+      "ordinary",
+    );
+    const { requestId } = parse(ProjectQuestionReceipt, await response.json(), "ask");
+    await sent;
+    await replace(chatId);
+    const answer = await exchange(
+      planner.id,
+      "project-answers",
+      {
+        requestId,
+        kind: "escalate",
+        question: "Which color?",
+        reason: "Two choices meet the guide.",
+        options: ["Blue", "Green"],
+        recommended: 0,
+      },
+      "answer",
+    );
+    expect(answer.status).toBe(200);
+    expect(await homeQuestions()).toMatchObject([{ agentId: chatId }]);
+  },
+);
+
+it("keeps one supervised decision through closure, retention and handover without reviving revoked work", async () => {
+  const { workspaceId, chatId } = await delivered();
+  const { projectId } = workspaces.get(workspaceId);
+  const planner = await chats.activeWorker((await workspaces.planner(projectId)).id);
+  const sent = nextJob(planner.id, "done");
+  const asked = await exchange(
+    chatId,
+    "project-questions",
+    {
+      question: "Internal question",
+      scope: "Private instructions",
+      disposition: "conflict",
+    },
+    "ask",
+  );
+  const { requestId } = parse(ProjectQuestionReceipt, await asked.json(), "ask");
+  await sent;
+  const escalation = {
+    requestId,
+    kind: "escalate",
+    question: "Which color should we use?",
+    reason: "The mockup and the guide disagree.",
+    options: ["Keep blue", "Review green"],
+    recommended: 0,
+  };
+  expect((await exchange(planner.id, "project-answers", escalation, "missing")).status).toBe(400);
+  const file = () =>
+    exchange(planner.id, "project-answers", { ...escalation, tried: "Checked the guide." }, "file");
+  const receipt = parse(ProjectQuestionReceipt, await (await file()).json(), "answer");
+  if (receipt.state !== "escalated") throw new Error("Expected a Home decision");
+  const id = receipt.homeQuestionId;
+  const issue = { projectId, versionId, cardId, issueId: "related" };
+  expect(await exchanges.ensureDecision(issue, { existingId: id })).toEqual({ id, state: "open" });
+  await chats.stop(chatId);
+  expect((await server.request("POST", `/api/agents/${chatId}/close`, {})).status).toBe(200);
+  expect(await homeQuestions()).toMatchObject([{ id }]);
+  await stop();
+  writeFileSync(join(scratch, "home", "settings.json"), JSON.stringify({ retention: { days: 1 } }));
+  await boot(200_000_000);
+  expect(() => chats.get(chatId)).toThrow();
+  expect(await (await file()).json()).toEqual(receipt);
+  const replacement = await chats.activeWorker(workspaceId, { model: "spore/auto" });
+  const open = await homeQuestions();
+  expect(open).toMatchObject([
+    { id, agentId: replacement.id, recommended: 0, choices: escalation.options },
+  ]);
+  expect(open[0]?.question).toBe(
+    [
+      escalation.question,
+      `Held: [Improve contrast](#/board/${cardId})   Can continue: None confirmed`,
+      escalation.reason,
+      "Tried: Checked the guide.",
+      `[Project Agent](#/project-agents/${projectId}) · Answering does not approve work or PRs.`,
+    ].join("\n\n"),
+  );
+  activate(false);
+  const answer = () =>
+    server.request("POST", `/api/attention/questions/${id}/answer`, { answer: "Keep blue" });
+  expect((await answer()).status).toBe(200);
+  expect((await answer()).status).toBe(409);
+  expect(exchanges.decision(issue)).toEqual({ id, state: "answered", answer: "Keep blue" });
+  expect(starts.work("fixture")?.pending).toBe(false);
+  expect((await bridge(workspaceId, replacement.id).coverage()).status).toBe(403);
+});
+
+async function escalateConflict() {
+  const { workspaceId, chatId } = await delivered();
+  const { projectId } = workspaces.get(workspaceId);
+  const planner = await chats.activeWorker((await workspaces.planner(projectId)).id);
+  const sent = nextJob(planner.id, "done");
+  const ask = await exchange(
+    chatId,
+    "project-questions",
+    {
+      question: "Which guide applies?",
+      scope: "Contrast",
+      disposition: "conflict",
+    },
+    "ask",
+  );
+  const { requestId } = parse(ProjectQuestionReceipt, await ask.json(), "ask");
+  await sent;
+  const reply = await exchange(
+    planner.id,
+    "project-answers",
+    {
+      requestId,
+      kind: "escalate",
+      question: "Which guide applies?",
+      reason: "The guides disagree.",
+      tried: "Compared both guides.",
+      options: ["Current guide", "Revisit scope"],
+      recommended: 0,
+    },
+    "escalate",
+  );
+  const receipt = parse(ProjectQuestionReceipt, await reply.json(), "answer");
+  if (receipt.state !== "escalated") throw new Error("Expected a Home decision");
+  await schedule();
+  await reconciled(() => !starts.slot("fixture"));
+  return { id: receipt.homeQuestionId, chatId, workspaceId };
+}
+
+const clarification = "supervision-dispatch.clarify";
+
+function deferReport() {
+  const started = Promise.withResolvers<string>();
+  const reply = Promise.withResolvers<string>();
+  const turn = vi.spyOn(chats, "clarify").mockImplementationOnce((_agent, message) => {
+    started.resolve(message.split("\n")[0]?.slice("Prompt ID: ".length) ?? "");
+    return reply.promise;
+  });
+  return { turn, started: started.promise, reply: reply.resolve };
+}
+
+it("requests an isolated resolution for an answered conflict even without a board change", async () => {
+  const { id, chatId, workspaceId } = await escalateConflict();
+  const send = vi.spyOn(agents.manager(), "prompt");
+  const { turn, reply } = deferReport();
+  const waiting = nextJob(chatId, "waiting");
+  chats.deliver(chatId, "Earlier input");
+  await waiting;
+  await post(`/api/attention/questions/${id}/answer`, { answer: "Current guide" });
+  await drained();
+  expect(send).not.toHaveBeenCalled();
+  expect((await bridge(workspaceId, chatId).start()).status).toBe(403);
+  const jobs = server.services.jobs.list({ kind: clarification, key: "fixture" });
+  expect(jobs).toHaveLength(1);
+  expect(starts.slot("fixture")?.state).toBe("active");
+  const promptId = jobs[0]?.id;
+  reply(JSON.stringify({ promptId, reason: "The current guide covers contrast", source: id }));
+  await reconciled(() => settled("fixture"));
+  expect(turn).toHaveBeenCalledExactlyOnceWith(
+    chatId,
+    expect.stringContaining(`Prompt ID: ${promptId}`),
+    expect.any(Function),
+  );
+  expect(turn.mock.calls[0]?.[1]).toContain("Answer: Current guide");
+  expect(send.mock.calls.map(([, message]) => message)).toEqual([
+    "Earlier input",
+    expect.stringContaining("Current guide"),
+  ]);
+  expect((await bridge(workspaceId, chatId).coverage()).status).toBe(200);
+});
+
+it("rejects a stale resolution across handover and keeps a reply without a source held across restart", async () => {
+  const { id, chatId } = await escalateConflict();
+  const { turn, reply, started } = deferReport();
+  turn.mockImplementationOnce(async (_, message) => {
+    const promptId = message.split("\n")[0]?.slice("Prompt ID: ".length);
+    return JSON.stringify({ promptId, reason: "Resolved" });
+  });
+  await post(`/api/attention/questions/${id}/answer`, { answer: "Current guide" });
+  const promptId = await started;
+  const replacement = await replace(chatId);
+  reply(JSON.stringify({ promptId, reason: "Resolved", source: id }));
+  await reconciled(
+    () => turn.mock.calls.length === 2 && starts.slot("fixture")?.state === "waiting",
+  );
+  expect(turn.mock.calls.map(([agent]) => agent)).toEqual([chatId, replacement]);
+  await schedule(2000);
+  const retry = vi.spyOn(chats, "clarify");
+  await drained();
+  expect(retry).not.toHaveBeenCalled();
+  expect((await starts.currentWork(versionId))?.members[0]?.decisionId).toBe(id);
+});
+
+it("cannot use a resolution report to clear a scope failure observed during the turn", async () => {
+  const { id } = await escalateConflict();
+  const send = vi.spyOn(agents.manager(), "prompt");
+  const { reply, started } = deferReport();
+  await post(`/api/attention/questions/${id}/answer`, { answer: "Current guide" });
+  const promptId = await started;
+  const edit = (body: string) => server.request("PATCH", `/api/kanban/cards/${cardId}`, { body });
+  await edit("Changed scope");
+  await drained();
+  reply(JSON.stringify({ promptId, reason: "Resolved", source: id }));
+  await reconciled(() => starts.slot("fixture")?.state === "waiting");
+  expect(send).not.toHaveBeenCalled();
+  await edit("");
+  await reconciled(() => settled("fixture"));
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(server.services.jobs.list({ kind: clarification })).toHaveLength(1);
+});
+
+it("keeps an answered adviser escalation on the same issue until live scope recovers", async () => {
+  const { chatId, id } = await escalateConflict();
+  const edit = (body: string) => server.request("PATCH", `/api/kanban/cards/${cardId}`, { body });
+  const send = vi.spyOn(agents.manager(), "prompt");
+  const waiting = nextJob(chatId, "waiting");
+  const clarified = nextJob("fixture", "done", clarification);
+  await post(`/api/attention/questions/${id}/answer`, { answer: "Current guide" });
+  await waiting;
+  await clarified;
+  await drained();
+  expect((await starts.currentWork(versionId))?.members[0]?.decisionId).toBe(id);
+  expect(starts.slot("fixture")?.state).toBe("waiting");
+  expect(send).not.toHaveBeenCalled();
+  await schedule(2000);
+  const resumed = vi.spyOn(agents.manager(), "prompt");
+  await drained();
+  expect(starts.slot("fixture")?.state).toBe("waiting");
+  await edit("Changed scope");
+  await drained();
+  expect(server.services.jobs.list({ kind: clarification })).toHaveLength(1);
+  expect(await homeQuestions()).toEqual([]);
+  expect(resumed).not.toHaveBeenCalled();
+  await edit("");
+  await reconciled(() => settled("fixture"));
+  expect(resumed.mock.calls.map(([id]) => id)).toEqual([chatId]);
+  await control("end", 1);
+});
+
+it("settles a pending consultation once when Home takes over and routes its answer through the lease", async () => {
+  const { workspaceId, chatId } = await delivered();
+  const { projectId } = workspaces.get(workspaceId);
+  const planner = await chats.activeWorker((await workspaces.planner(projectId)).id);
+  const sent = nextJob(planner.id, "done");
+  const ask = await exchange(
+    chatId,
+    "project-questions",
+    { question: "Internal question", scope: "Private notes" },
+    "ask",
+  );
+  const { requestId } = parse(ProjectQuestionReceipt, await ask.json(), "ask");
+  await sent;
+  const issue = { projectId, versionId, cardId, issueId: requestId };
+  const { id } = await exchanges.ensureDecision(issue, { cause: "delivery" });
+  const late = await exchange(
+    planner.id,
+    "project-answers",
+    {
+      requestId,
+      kind: "sourced",
+      answer: "Blue",
+      sources: ["Guide"],
+    },
+    "late",
+  );
+  expect(late.status).toBe(409);
+  expect(await homeQuestions()).toMatchObject([{ id }]);
+  const replacement = await replace(chatId);
+  expect(release("fixture")).toBe(true);
+  const held = nextJob(replacement, "waiting");
+  await post(`/api/attention/questions/${id}/answer`, { answer: "Check the guide" });
+  await held;
+  await schedule();
+  const send = vi.spyOn(agents.manager(), "prompt");
+  await reconciled(() => settled("fixture"));
+  expect(send.mock.calls.map(([id, message]) => [id, message])).toEqual([
+    [replacement, expect.stringContaining("Check the guide")],
+  ]);
+});
+
+async function beforeDispatch(limit = 1) {
+  const other = await addCard(cards.get(cardId).projectId as string, "Independent");
+  const audit = await audits([other]);
+  versionId = audit.versionId;
+  const root = audit.sources[0] as string;
+  authorize(
+    versionId,
+    [{ cardId: root }, { cardId, reference: "dependent" }, { cardId: other, reference: "other" }],
+    limit,
+  );
+  const issue = { projectId: audit.project.id, versionId, cardId: root, issueId: "blocked-once" };
+  return { issue, root, other };
+}
+
+it("reuses an exact planner decision before dispatch without holding unrelated work", async () => {
+  const { issue, root, other } = await beforeDispatch(2);
+  const planner = await workspaces.planner(issue.projectId);
+  const id = await ask(planner.id, (await chats.activeWorker(planner.id)).id);
+  expect((await starts.currentWork(versionId))?.next).toEqual([]);
+  expect(await exchanges.ensureDecision(issue, { existingId: id })).toEqual({ id, state: "open" });
+  await stop();
+  await boot(1000);
+  expect(await exchanges.ensureDecision(issue, { cause: "scope" })).toEqual({ id, state: "open" });
+  expect(await homeQuestions()).toMatchObject([{ id }]);
+  const work = await starts.currentWork(versionId);
+  expect(work?.members.map((m) => m.decisionId)).toEqual([id, id, undefined]);
+  expect(work?.next).toEqual([other]);
+  await schedule(2000);
+  await reconciled(() => settled("other"));
+  const sent = nextJob((await chats.activeWorker(planner.id)).id, "done");
+  await post(`/api/attention/questions/${id}/answer`, { answer: "Review" });
+  await sent;
+  await drained();
+  expect(cards.get(root).workspaceId).toBeUndefined();
+  expect((await starts.currentWork(versionId))?.members.map((m) => m.decisionId)).toEqual([
+    id,
+    id,
+    undefined,
+  ]);
+  await control("end", 1);
+});
+
+it("scopes a server decision before dispatch to the affected path and records an answer without a chat turn", async () => {
+  const { issue, root, other } = await beforeDispatch();
+  const ensure = () => exchanges.ensureDecision(issue, { cause: "evidence" });
+  const decision = await ensure();
+  await stop();
+  await boot(1000);
+  expect(await ensure()).toEqual(decision);
+  const open = await homeQuestions();
+  expect(open).toMatchObject([{ id: decision.id, recommended: 0 }]);
+  expect(open[0]?.question).toContain(
+    `Held: [Contrast audit](#/board/${root}) → [Improve contrast](#/board/${cardId})   Can continue: [Independent](#/board/${other})`,
+  );
+  expect((await starts.currentWork(versionId))?.members.map((m) => m.decisionId)).toEqual([
+    decision.id,
+    decision.id,
+    undefined,
+  ]);
+  const send = vi.spyOn(chats, "deliver");
+  const assigned = vi.spyOn(chats, "deliverAssigned");
+  await post(`/api/attention/questions/${decision.id}/answer`, { answer: "Review" });
+  expect(await ensure()).toEqual({ id: decision.id, state: "answered", answer: "Review" });
+  expect(send).not.toHaveBeenCalled();
+  expect(assigned).not.toHaveBeenCalled();
+});
+
+it("holds assigned advice across a switch and rejects foreign and revoked replies", async () => {
+  const { workspaceId, chatId } = await delivered();
+  const planner = await workspaces.planner(workspaces.get(workspaceId).projectId);
+  const adviser = (await chats.activeWorker(planner.id)).id;
+  const question = nextJob(adviser, "done");
+  const response = await exchange(
+    chatId,
+    "project-questions",
+    { question: "Which color?", scope: "Contrast" },
+    "ask",
+  );
+  const { requestId } = parse(ProjectQuestionReceipt, await response.json(), "question");
+  await question;
+  const reply = (key: string) =>
+    exchange(
+      adviser,
+      "project-answers",
+      { requestId, kind: "reversible", answer: "Blue", reason: "Local token" },
+      key,
+    );
+  const path = join(scratch, "other");
+  execFileSync("git", ["init", "-q", "-b", "main", path]);
+  const { project } = parse(
+    Type.Object({ project: Project }),
+    await post("/api/projects", { path }),
+    "project",
+  );
+  const foreign = await chats.activeWorker((await workspaces.planner(project.id)).id);
+  expect(
+    (
+      await exchange(
+        foreign.id,
+        "assigned-inquiries",
+        { versionId, cardId, kind: "status" },
+        "foreign",
+      )
+    ).status,
+  ).toBe(403);
+  expect(
+    (
+      await exchange(
+        foreign.id,
+        "project-answers",
+        { requestId, kind: "sourced", answer: "Green", sources: ["Chart"] },
+        "reply",
+      )
+    ).status,
+  ).toBe(404);
+  const replacement = await replace(chatId);
+  const send = vi.spyOn(agents.manager(), "prompt");
+  activate(false);
+  expect((await reply("revoked")).status).toBe(403);
+  activate(true);
+  expect(release("fixture")).toBe(true);
+  const held = nextJob(replacement, "waiting");
+  expect((await reply("current")).status).toBe(200);
+  await held;
+  expect(send).not.toHaveBeenCalled();
+  await schedule();
+  const resume = vi.spyOn(agents.manager(), "prompt");
+  await reconciled(() => settled("fixture"));
+  expect(resume.mock.calls.map(([id, message]) => [id, message])).toEqual([
+    [replacement, expect.stringContaining("Local token")],
+  ]);
+});
+
+it("holds a status inquiry revoked during startup and never treats its receipt as a delivered question", async () => {
+  const { workspaceId, chatId } = await delivered();
+  await chats.stop(chatId);
+  const planner = await workspaces.planner(workspaces.get(workspaceId).projectId);
+  const adviser = (await chats.activeWorker(planner.id)).id;
+  resources.mockImplementationOnce(async () => {
+    activate(false);
+    return [];
+  });
+  const waiting = nextJob(chatId, "waiting");
+  const status = { versionId, cardId, kind: "status" };
+  const response = await exchange(adviser, "assigned-inquiries", status, "status");
+  const receipt = parse(ProjectQuestionReceipt, await response.json(), "inquiry");
+  await waiting;
+  expect(starts.work("fixture")?.pending).toBe(true);
+  expect(chats.get(chatId).deliveryError).toBeUndefined();
+  expect(await (await exchange(adviser, "assigned-inquiries", status, "status")).json()).toEqual(
+    receipt,
+  );
+  activate(true);
+  const result = await exchange(
+    chatId,
+    "assigned-replies",
+    { requestId: receipt.requestId, answer: "Ready", source: "Report" },
+    "early",
+  );
+  expect(result.status).toBe(409);
+});
+
+it("rejects a reply when the inbound inquiry delivery is missing", async () => {
+  const { workspaceId, chatId } = await delivered();
+  const planner = await workspaces.planner(workspaces.get(workspaceId).projectId);
+  const adviser = (await chats.activeWorker(planner.id)).id;
+  server.services.jobs.stop();
+  const response = await exchange(
+    adviser,
+    "assigned-inquiries",
+    { versionId, cardId, kind: "status" },
+    "inquiry",
+  );
+  const { requestId } = parse(ProjectQuestionReceipt, await response.json(), "inquiry");
+  const stored = server.store.get<{ delivery_id: string }>(
+    "SELECT delivery_id FROM attention_project_questions WHERE id = ?",
+    requestId,
+  );
+  if (!stored?.delivery_id) throw new Error("Missing inquiry delivery");
+  chats.dropDeliveries(chatId);
+  expect(chats.deliveryPending(stored.delivery_id)).toBe(false);
+  const reply = await exchange(
+    chatId,
+    "assigned-replies",
+    { requestId, answer: "Ready", source: "Report" },
+    "reply",
+  );
+  expect(reply.status).toBe(409);
+  expect(await reply.json()).toMatchObject({ error: { code: "assignment_changed" } });
+  expect(
+    server.store.get<{ state: string; outbound: string | null }>(
+      "SELECT state, outbound FROM attention_project_questions WHERE id = ?",
+      requestId,
+    ),
+  ).toMatchObject({ state: "pending", outbound: null });
+});
+
+it("requeues an assigned reply when its delivery is dropped before restart", async () => {
+  const { workspaceId, chatId } = await delivered();
+  const planner = await workspaces.planner(workspaces.get(workspaceId).projectId);
+  const adviser = (await chats.activeWorker(planner.id)).id;
+  const questionSent = nextJob(adviser, "done");
+  const response = await exchange(
+    chatId,
+    "project-questions",
+    { question: "Which color?", scope: "Contrast" },
+    "ask",
+  );
+  const { requestId } = parse(ProjectQuestionReceipt, await response.json(), "question");
+  await questionSent;
+  server.services.jobs.stop();
+  expect(
+    (
+      await exchange(
+        adviser,
+        "project-answers",
+        { requestId, kind: "reversible", answer: "Blue", reason: "Local token" },
+        "answer",
+      )
+    ).status,
+  ).toBe(200);
+  const stored = server.store.get<{ delivery_id: string; outbound: string }>(
+    "SELECT delivery_id, outbound FROM attention_project_questions WHERE id = ?",
+    requestId,
+  );
+  if (!stored?.delivery_id || !stored.outbound) throw new Error("Missing assigned reply");
+  const oldDelivery = stored.delivery_id;
+  chats.dropDeliveries(chatId);
+  expect(chats.deliveryPending(oldDelivery)).toBe(false);
+  await stop();
+  await boot(1000);
+  const current = server.store.get<{ delivery_id: string; outbound: string }>(
+    "SELECT delivery_id, outbound FROM attention_project_questions WHERE id = ?",
+    requestId,
+  );
+  if (!current?.delivery_id || !current.outbound) throw new Error("Missing assigned reply");
+  expect(current.delivery_id).not.toBe(oldDelivery);
+  const requeued = server.store.get<{ message: string }>(
+    "SELECT message FROM agents_deliveries WHERE id = ?",
+    current.delivery_id,
+  );
+  expect(requeued?.message).toBe(current.outbound);
+  expect(requeued?.message).toContain("Blue");
+});
+
+it("cancels a planner delivery when its assigned workspace is deleted", async () => {
+  const { workspaceId, chatId } = await delivered();
+  const planner = await workspaces.planner(workspaces.get(workspaceId).projectId);
+  await chats.activeWorker(planner.id);
+  writeFileSync(
+    join(scratch, "home", "settings.json"),
+    JSON.stringify({ retention: { days: 30 } }),
+  );
+  await stop();
+  const intervals = vi.spyOn(globalThis, "setInterval");
+  await boot(1000);
+  const sweep = intervals.mock.calls.find(([, ms]) => ms === 86_400_000)?.[0];
+  intervals.mockRestore();
+  if (typeof sweep !== "function") throw new Error("Missing retention sweep");
+  server.services.jobs.stop();
+  const response = await exchange(
+    chatId,
+    "project-questions",
+    { question: "Which color?", scope: "Contrast" },
+    "ask",
+  );
+  const { requestId } = parse(ProjectQuestionReceipt, await response.json(), "question");
+  const stored = server.store.get<{ delivery_id: string }>(
+    "SELECT delivery_id FROM attention_project_questions WHERE id = ?",
+    requestId,
+  );
+  if (!stored?.delivery_id) throw new Error("Missing planner delivery");
+  const plannerDelivery = stored.delivery_id;
+  expect(chats.deliveryPending(plannerDelivery)).toBe(true);
+  server.store.run(
+    "UPDATE workspaces_workspaces SET state = 'archived', archived_at = 0 WHERE id = ?",
+    workspaceId,
+  );
+  sweep();
+  await vi.waitFor(() =>
+    expect(
+      server.store.get("SELECT 1 FROM workspaces_workspaces WHERE id = ?", workspaceId),
+    ).toBeUndefined(),
+  );
+  server.services.jobs.stop();
+  expect(
+    server.store.get("SELECT 1 FROM attention_project_questions WHERE id = ?", requestId),
+  ).toBeUndefined();
+  expect(
+    server.store.get("SELECT 1 FROM agents_deliveries WHERE id = ?", plannerDelivery),
+  ).toBeUndefined();
+  expect(chats.deliveryPending(plannerDelivery)).toBe(false);
+});
+
+function nextDialog(agentId: string) {
+  return new Promise<void>((resolve) =>
+    chats.onChange((id, change) => {
+      if (id === agentId && change === "dialog") resolve();
+    }),
+  );
+}
+
+it("releases assigned ownership when a queued ordinary dialog takes over the replacement", async () => {
+  const { workspaceId, chatId } = await delivered();
+  const replacement = await replace(chatId);
+  const copy = workspaces.get(workspaceId);
+  const planner = await chats.activeWorker((await workspaces.planner(copy.projectId)).id);
+  const gate = join(copy.path, ".fake-pi-hold-delta");
+  writeFileSync(gate, "");
+  const started = new Promise<void>((resolve) =>
+    chats.onChange((id, change) => {
+      if (id === replacement && change === "status" && chats.get(id).status === "busy") resolve();
+    }),
+  );
+  const sent = nextJob(replacement, "done");
+  const response = await exchange(
+    planner.id,
+    "assigned-inquiries",
+    { versionId, cardId, kind: "status" },
+    "status",
+  );
+  expect(response.status).toBe(201);
+  await Promise.all([sent, started]);
+  expect(starts.work("fixture")).toEqual({ busy: true, pending: false });
+  const dialog = nextDialog(replacement);
+  const queued = nextJob(replacement, "done");
+  chats.deliver(replacement, "/dialog");
+  await queued;
+  rmSync(gate);
+  await dialog;
+  expect(starts.work("fixture")).toEqual({ busy: false, pending: false });
+});
+
+it("preserves a held inquiry's return ticket across revocation, refresh and restart", async () => {
+  await pair();
+  const a = await delivered();
+  release("fixture");
+  const b = await delivered("second");
+  const planner = await workspaces.planner(workspaces.get(a.workspaceId).projectId);
+  const held = nextJob(a.chatId, "waiting");
+  await exchange(
+    (await chats.activeWorker(planner.id)).id,
+    "assigned-inquiries",
+    { versionId, cardId, kind: "status" },
+    "status",
+  );
+  await held;
+  const ticket = starts.slot("fixture")?.ticket;
+  activate(false);
+  await ask(b.workspaceId, b.chatId);
+  expect(starts.work("fixture")?.pending).toBe(true);
+  await schedule();
+  await reconciled(() => !starts.slot("second") && exceptionOpen());
+  expect(starts.slot("fixture")).toEqual({ state: "waiting", ticket });
+  const [lost] = await homeQuestions();
+  if (!lost) throw new Error("Missing authority decision");
+  activate(true);
+  await addCard(workspaces.get(a.workspaceId).projectId, "Refresh");
+  await reconciled(() => true);
+  expect(starts.work("fixture")?.pending).toBe(true);
+  await post(`/api/attention/questions/${lost.id}/answer`, { answer: "Check again" });
+  await reconciled(() => settled("fixture"));
+  expect(starts.slot("fixture")).toEqual({ state: "active", ticket });
+});
+
+it("does not count a replacement's ordinary dialog and follow-up against an active lease", async () => {
+  const { chatId } = await delivered();
+  const replacement = await replace(chatId);
+  const dialog = nextDialog(replacement);
+  await post(`/api/agents/${replacement}/prompt`, { message: "/dialog" });
+  await dialog;
+  const sent = nextJob(replacement, "done");
+  chats.deliver(replacement, "Manual follow-up");
+  await sent;
+  expect(chats.get(replacement).status).toBe("busy");
+  expect(starts.slot("fixture")?.state).toBe("active");
+  expect(starts.work("fixture")).toEqual({ busy: false, pending: false });
+});
+
 it("sends ordinary prompts to a replacement worker without reserving a return", async () => {
   const { workspaceId, chatId } = await delivered();
   await chats.stop(chatId);
@@ -765,6 +1564,14 @@ function reconciled(condition: () => boolean) {
   });
 }
 
+// The runner publishes waiting before applying wakes latched during that pass.
+async function drained() {
+  const jobs = server.services.jobs;
+  do {
+    await reconciled(() => true);
+  } while (jobs.list({ kind: reconcile, key: versionId, states: ["running"] }).length);
+}
+
 async function ask(workspaceId: string, agentId: string) {
   const token = server.agentTokens.issue({ workspaceId, agentId });
   const response = await server.request(
@@ -776,10 +1583,126 @@ async function ask(workspaceId: string, agentId: string) {
   return parse(Type.Object({ question: Question }), await response.json(), "question").question.id;
 }
 
+function exceptionOpen() {
+  const projectId = cards.get(cardId).projectId as string;
+  const ids = workspaces.list({ projectId }).map((w) => w.id);
+  return questions.openDecisions(new Set(ids)).some((d) => d.supervised?.versionId === versionId);
+}
+
 const settled = (reference: string) => {
   const work = starts.work(reference);
   return !!work && !work.busy && !work.pending;
 };
+
+it("holds a changed member and its dependent through restart and answer until the original scope returns", async () => {
+  const other = await addCard(cards.get(cardId).projectId as string, "Independent");
+  const audit = await audits([other]);
+  versionId = audit.versionId;
+  const [root, waiting] = audit.sources as [string, string];
+  const sources = [
+    { cardId: root, reference: "fixture" },
+    { cardId: waiting, reference: "waiting" },
+  ];
+  authorize(
+    versionId,
+    [
+      ...sources,
+      {
+        cardId,
+        reference: "dependent",
+        bindings: sources.map((m) => ({ ...m, projectId: audit.project.id, versionId })),
+      },
+      { cardId: other, reference: "other" },
+    ],
+    3,
+  );
+  const edit = (body: string) => server.request("PATCH", `/api/kanban/cards/${root}`, { body });
+  await edit("Private change");
+  await schedule();
+  await reconciled(() => settled("other") && settled("waiting") && exceptionOpen());
+  const [question] = await homeQuestions();
+  if (!question) throw new Error("Missing scope decision");
+  expect(question.question).not.toContain("Private");
+  expect(question.recommended).toBe(0);
+  await schedule(2000);
+  const send = vi.spyOn(chats, "deliverAssigned");
+  await edit("Another change");
+  await reconciled(() => true);
+  expect(await homeQuestions()).toMatchObject([{ id: question.id }]);
+  await post(`/api/attention/questions/${question.id}/answer`, { answer: "Restore the plan" });
+  await reconciled(() => true);
+  expect((await starts.currentWork(versionId))?.members.map((m) => m.decisionId)).toEqual([
+    question.id,
+    undefined,
+    question.id,
+    undefined,
+  ]);
+  expect(cards.get(root).workspaceId).toBeUndefined();
+  await edit("");
+  await reconciled(() => settled("fixture"));
+  expect(cards.get(cardId).workspaceId).toBeUndefined();
+  expect(await homeQuestions()).toEqual([]);
+  expect(send).not.toHaveBeenCalled();
+  await control("end", 1);
+});
+
+it("takes a failed consultation to Home once and rejects the late adviser reply", async () => {
+  const { workspaceId, chatId } = await delivered();
+  const { projectId } = workspaces.get(workspaceId);
+  const planner = await chats.activeWorker((await workspaces.planner(projectId)).id);
+  await schedule();
+  await reconciled(() => true);
+  const send = vi
+    .spyOn(agents.manager(), "prompt")
+    .mockRejectedValueOnce(new Error("Private send failure"));
+  const response = await exchange(
+    chatId,
+    "project-questions",
+    {
+      question: "Private question",
+      scope: "Private scope",
+      disposition: "conflict",
+    },
+    "ask",
+  );
+  const { requestId } = parse(ProjectQuestionReceipt, await response.json(), "ask");
+  const issue = { projectId, versionId, cardId, issueId: requestId };
+  await reconciled(() => !!exchanges.decision(issue));
+  const [question] = await homeQuestions();
+  if (!question) throw new Error("Missing consultation decision");
+  expect(question.question).not.toContain("Private");
+  expect(exchanges.decision(issue)?.id).toBe(question.id);
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(
+    (
+      await exchange(
+        planner.id,
+        "project-answers",
+        {
+          kind: "sourced",
+          requestId,
+          answer: "Continue",
+          sources: ["Guide"],
+        },
+        "late",
+      )
+    ).status,
+  ).toBe(409);
+  expect(starts.slot("fixture")).toBeUndefined();
+  await post(`/api/attention/questions/${question.id}/answer`, { answer: "Review first" });
+  await drained();
+  expect(send).toHaveBeenCalledTimes(1);
+  const edit = (body: string) => server.request("PATCH", `/api/kanban/cards/${cardId}`, { body });
+  await edit("Conflict");
+  await drained();
+  await edit("");
+  await reconciled(() => settled("fixture") && send.mock.calls.length === 2);
+  expect(send.mock.calls.at(-1)?.slice(0, 2)).toEqual([
+    chatId,
+    expect.stringContaining("Review first"),
+  ]);
+  await control("end", 1);
+});
 
 it("fills two slots, retains running work and admits queued PR feedback before fresh work", async () => {
   const project = await projects.get(cards.get(cardId).projectId as string);
@@ -826,7 +1749,10 @@ it("fills two slots, retains running work and admits queued PR feedback before f
           headId: "head",
           review: "none",
           mergeable: "unknown",
-          checks: [],
+          checks: [
+            { name: "Build", state: "fail" },
+            { name: "Tests", state: "pending" },
+          ],
         }
       : undefined,
   );
@@ -850,6 +1776,16 @@ it("fills two slots, retains running work and admits queued PR feedback before f
   expect(send.mock.calls.map(([id]) => id)).toEqual([a.chatId, expect.any(String)]);
   expect(send).toHaveBeenCalledBefore(create);
   expect(workspaces.list()).toHaveLength(4);
+  expect(exceptionOpen()).toBe(false);
+  vi.spyOn(prs, "waitingForUser").mockImplementation((id) => id === a.workspaceId);
+  await addCard(project.id, "Refresh");
+  await reconciled(exceptionOpen);
+  expect((await starts.currentWork(versionId))?.members[0]).toMatchObject({
+    state: "blocked",
+    prNumber: 1,
+    decisionId: expect.any(String),
+  });
+  expect(send).toHaveBeenCalledTimes(2);
   expect(server.services.jobs.list({ kind: reconcile })).toHaveLength(1);
   await control("end", 1);
 });
@@ -947,9 +1883,17 @@ it("passes a blocked older return after Pause and admits a failed send only on r
   const send = vi.spyOn(agents.manager(), "prompt").mockRejectedValueOnce(new Error("Failed send"));
   await control("resume", 2);
   await reconciled(
-    () => !!chats.get(b.chatId).deliveryError && starts.slot("second")?.state === "waiting",
+    () =>
+      !!chats.get(b.chatId).deliveryError &&
+      starts.slot("second")?.state === "waiting" &&
+      exceptionOpen(),
   );
   expect(starts.slot("second")?.ticket).toBe(retryTicket);
+  expect(send).toHaveBeenCalledTimes(1);
+  const [failure] = (await homeQuestions()).filter((q) => q.recommended !== undefined);
+  if (!failure) throw new Error("Missing send failure");
+  await post(`/api/attention/questions/${failure.id}/answer`, { answer: "Check delivery" });
+  await reconciled(() => true);
   expect(send).toHaveBeenCalledTimes(1);
   server.services.jobs.retry(id);
   await reconciled(() => settled("second"));
@@ -998,9 +1942,12 @@ it("holds unknown decisions globally, scopes owned questions and verifies outsid
   expect((await starts.currentWork(versionId))?.members[0]?.decisionId).toBe(scoped);
   await audit.write(first.workspaceId, "Changed");
   await answer(scoped);
-  await reconciled(() => true);
+  await reconciled(exceptionOpen);
   expect((await starts.currentWork(versionId))?.members[0]?.state).toBe("blocked");
   expect(cards.get(cardId).workspaceId).toBeUndefined();
+  const [uncertain] = await homeQuestions();
+  if (!uncertain) throw new Error("Missing evidence decision");
+  await answer(uncertain.id);
   await audit.accept(first.cardId, first.workspaceId, "replacement");
   await reconciled(() => settled("fixture"));
   expect(cards.get(cardId).workspaceId).toBeDefined();
