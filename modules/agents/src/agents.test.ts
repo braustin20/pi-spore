@@ -1527,7 +1527,12 @@ function agentsProbe() {
 
 it("sends clarification only to the virtual router, not a physical model named spore/auto", async () => {
   const probe = agentsProbe();
-  await setup({}, {}, {}, [probe.module]);
+  await setup(
+    {},
+    { PI_SPORE_TOKEN: "synthetic-token", PI_SPORE_URL: "https://bridge.invalid" },
+    {},
+    [probe.module],
+  );
   const { agentId } = await makeAgent();
   const clarify = () => probe.agents().clarify(agentId, "Home answer", () => {});
   const request = vi.spyOn(PiProcess.prototype, "request");
@@ -1552,6 +1557,7 @@ it("sends clarification only to the virtual router, not a physical model named s
       ]),
     );
     expect(launch?.env).not.toHaveProperty("PI_SPORE_TOKEN");
+    expect(launch?.env).not.toHaveProperty("PI_SPORE_URL");
   } finally {
     request.mockRestore();
   }
