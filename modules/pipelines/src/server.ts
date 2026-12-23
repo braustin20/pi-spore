@@ -345,10 +345,7 @@ interface StageCheckpoint {
   /** `await` saw the run paused; the first `await` after Resume reads this. */
   paused?: true;
   round?: number;
-  places?: Record<
-    string,
-    { gate: number; attempt: number; retry?: boolean; recheck?: BridgeCaller | null }
-  >;
+  places?: Record<string, { gate: number; attempt: number; retry?: boolean }>;
 }
 
 /** How much of a failed gate's log goes into the run's message. */
@@ -2203,11 +2200,11 @@ export const pipelinesModule: ServerModule = {
       if (!caller) return;
       if (caller.workspaceId !== (lane?.runWorkspaceId ?? run.workspace_id))
         throw new ApiError(404, "run_not_found", "No such pipeline run in this workspace");
-      const chat = agents.get(caller.agentId);
+      const chat = unlessGone(() => agents.get(caller.agentId));
       if (
         caller.readOnly ||
         caller.agentId !== (lane?.coordinatorAgentId ?? run.asking_agent_id) ||
-        chat.kind !== "worker" ||
+        chat?.kind !== "worker" ||
         !chat.active ||
         agents.isClosed(caller.agentId)
       )
@@ -2309,6 +2306,7 @@ export const pipelinesModule: ServerModule = {
     ) => {
       const places = { ...start };
       const known = redsOf(run);
+      const request = recheckOf(run);
       const reds: GateRed[] = [];
       const snapshot = run.gate_snapshot && (JSON.parse(run.gate_snapshot) as GateSnapshot);
       const history = JSON.parse(run.gate_runs) as PipelineGateRun[];
@@ -2318,14 +2316,10 @@ export const pipelinesModule: ServerModule = {
       let accept: (() => void) | undefined;
       for (const index of gateMembers(run, group)) {
         const stage = stageOf(run, index);
-        if (isRed(known, round, stage.name)) continue;
+        const caller = request?.stage === stage.name ? request.caller : undefined;
+        if (caller === undefined && isRed(known, round, stage.name)) continue;
         const gates = stage.gates as string[];
-        let {
-          gate,
-          attempt,
-          retry = false,
-          recheck,
-        } = places[stage.name] ?? { gate: 0, attempt: 0 };
+        let { gate, attempt, retry = false } = places[stage.name] ?? { gate: 0, attempt: 0 };
         if (gate === gates.length) continue;
         const state = history.find((item) => item.stage === stage.name && item.round === round) ?? {
           stage: stage.name,
@@ -2338,7 +2332,6 @@ export const pipelinesModule: ServerModule = {
           if (retry && !definition?.repeatable)
             throw new Error(`No repeatable test snapshot for "${name}"`);
           const occurrence = gates.indexOf(name) === gate ? name : `${name}:${gate}`;
-          const caller = recheck;
           const suffix = caller !== undefined ? ":recheck" : retry ? ":retry" : "";
           const started = await actions
             .start(run.workspace_id, name, "pipeline", {
@@ -2387,7 +2380,6 @@ export const pipelinesModule: ServerModule = {
             retry = false;
             if (caller !== undefined) {
               accept = await prepareRecheck(run, caller);
-              recheck = undefined;
               again = true;
               break;
             }
@@ -2430,12 +2422,7 @@ export const pipelinesModule: ServerModule = {
             break;
           }
         }
-        places[stage.name] = {
-          gate,
-          attempt,
-          retry,
-          ...(recheck !== undefined ? { recheck } : {}),
-        };
+        places[stage.name] = { gate, attempt, retry };
         if (isRed(reds, round, stage.name)) state.state = "failed";
         else if (gate === gates.length) state.state = "passed";
         states.push(state);
@@ -2500,10 +2487,28 @@ export const pipelinesModule: ServerModule = {
       const open = turns.filter((turn) => turn.error === null && turn.report === null);
       // The gates run while the reviewers work, never while the worker fixes: they must see the fixed code.
       const round = checkpoint?.round;
-      const gated =
-        round === undefined || open.some((turn) => turn.kind === "fix" || turn.kind === "polish")
-          ? undefined
-          : await driveGates(run, group, round, checkpoint?.places ?? {});
+      const request = recheckOf(run);
+      let gated: Awaited<ReturnType<typeof driveGates>> | undefined;
+      if (
+        round !== undefined &&
+        !open.some((turn) => turn.kind === "fix" || turn.kind === "polish")
+      ) {
+        try {
+          gated = await driveGates(run, group, round, checkpoint?.places ?? {});
+          if (request?.caller) requireOwner(run, request.caller);
+        } catch (error) {
+          if (!request || !(error instanceof ApiError) || error.code !== "not_your_run")
+            throw error;
+          // A new owner must reclaim the same key, even if its action already finished.
+          return {
+            next: "decide",
+            commit: () => {
+              host.store.run("UPDATE pipelines_runs SET gate_recheck = NULL WHERE id = ?", run.id);
+              writeGateRuns(run.id, [{ stage: request.stage, round, state: "failed" }]);
+            },
+          };
+        }
+      }
       // Gate progress rides on every outcome, the restart one too: a group with no reviewer has no agent to wake it.
       const withGates = (outcome: StepOutcome<StageCheckpoint>): StepOutcome<StageCheckpoint> => ({
         ...outcome,
@@ -2514,6 +2519,16 @@ export const pipelinesModule: ServerModule = {
         },
         commit: () => {
           gated?.accept?.();
+          if (request && (gated?.accept || gated?.reds.some((red) => red.final))) {
+            const remaining = redsOf(run).filter(
+              (red) => red.recheck?.failureId !== request.failureId,
+            );
+            host.store.run(
+              "UPDATE pipelines_runs SET gate_reds = ?, gate_recheck = NULL WHERE id = ?",
+              JSON.stringify(remaining),
+              run.id,
+            );
+          }
           writeReds(run.id, gated?.reds ?? []);
           writeGateRuns(run.id, gated?.states ?? []);
           outcome.commit?.();
@@ -2804,26 +2819,12 @@ export const pipelinesModule: ServerModule = {
       const request = recheckOf(run);
       if (request) {
         if (request.caller === undefined) return { wait: true };
-        const { stage, round, caller } = request;
-        const places = checkpoint?.places;
-        const place = places?.[stage];
-        if (!place?.retry || round !== checkpoint?.round)
+        const { stage, round } = request;
+        if (!checkpoint?.places?.[stage]?.retry || round !== checkpoint.round)
           throw new Error("Missing failed gate checkpoint");
-        const remaining = redsOf(run).filter((red) => red.recheck?.failureId !== request.failureId);
         return {
           next: "await",
-          checkpoint: {
-            ...checkpoint,
-            places: { ...places, [stage]: { ...place, recheck: caller } },
-          },
-          commit: () => {
-            host.store.run(
-              "UPDATE pipelines_runs SET gate_reds = ?, gate_recheck = NULL WHERE id = ?",
-              JSON.stringify(remaining),
-              run.id,
-            );
-            writeGateRuns(run.id, [{ stage, round, state: "running" }]);
-          },
+          commit: () => writeGateRuns(run.id, [{ stage, round, state: "running" }]),
         };
       }
       // A new commit can finish a worker turn, but cannot replace a reviewed revision.

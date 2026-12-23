@@ -488,10 +488,10 @@ export const supervisionDispatchModule: ServerModule = {
     const pipelines = host.use(PipelineReturnsKey)({
       governed: (id) => !!supervised(id),
       async prepareRecheck(workspaceId, chatId, runId, pipeline, requesting) {
-        const row = reservedFor(workspaceId);
         const receipt = supervised(runId);
-        if (!row && !receipt) return;
-        if (!row || row.chatId !== chatId || receipt?.grantHash !== row.grantHash)
+        if (!receipt) return;
+        const row = reservedFor(workspaceId);
+        if (!row || row.chatId !== chatId || receipt.grantHash !== row.grantHash)
           throw denied("This run was not admitted under this plan");
         // Intent can queue for capacity. Dispatch and acceptance need the active lease.
         const coverage = requesting

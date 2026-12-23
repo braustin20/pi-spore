@@ -1192,10 +1192,12 @@ fail_first = "artifact"
     Setting `gate_recheck` and notifying the asking chat or current lane coordinator commit together. The view
     has `recheck` with the stage, round, action and `failureId` (the second action run ID).
   - The user and the owner share one request per occurrence per round. The request names that exact failure.
-    `decide` transfers the requester to the gate's place and clears only that red. `await` uses the `:recheck`
-    key. Only an interrupted launch that never started can try again. Restart and ordinary job wakes cannot
+    `await` uses the original gate place and the `:recheck` key. The red and request stay until the result
+    commits. If the requester loses ownership, the current owner or user can reclaim the same key. A finished
+    action is reused, not launched again. Only an interrupted launch that never started can try again.
+    Restart and ordinary job wakes cannot
     authorize a recheck. Both routes check the current run, active workspace, applicable owner, approvals,
-    proofs and snapshot. A supervised request needs live coverage for that run and queues for capacity like
+    proofs and snapshot. Only runs with a supervision receipt need live coverage and queue for capacity like
     other returns. Dispatch and acceptance check again, including the active lease and current lane binding.
     A pass keeps both failures and continues to later gates, other qualifying waits and normal decisions,
     including polish. A failed recheck ends the run `failed`. The history and end message distinguish the
