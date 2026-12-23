@@ -56,7 +56,7 @@ import {
 } from "./launch.js";
 import { AgentManager, type AgentRecord, type ManagerOptions } from "./manager.js";
 import { ModelCatalog } from "./model-catalog.js";
-import { answerQuestion } from "./question.js";
+import { answerQuestion, clarify } from "./question.js";
 import { FALLBACK_ROLES, listRoleModels, writeRoleModel } from "./role-models.js";
 import type { PiCommand } from "./rpc.js";
 import { declareAgentSettings } from "./settings.js";
@@ -390,7 +390,7 @@ export function createAgentsModule(
         throw new Error("No delivery context hook registered with setDeliveryContext");
       };
       let admission: DeliveryAdmission | undefined;
-      const sending = new Set<string>();
+      const sending = new Map<string, boolean>();
       const queue = new Deliveries({
         store: host.store,
         jobs: host.jobs,
@@ -400,11 +400,15 @@ export function createAgentsModule(
         workspaceOf: (agentId) => workspaces.get(agents.view(agentId).workspaceId),
         canRun: (agentId) => agents.view(agentId).active,
         send: async (deliveryId, agentId, message, options) => {
-          sending.add(agentId);
+          sending.set(agentId, !!options?.assigned);
           try {
-            const preparing = admission?.prepare(agents.view(agentId), deliveryId);
+            const preparing = admission?.prepare(
+              agents.view(agentId),
+              deliveryId,
+              !!options?.assigned,
+            );
             const check = preparing && (await preparing);
-            if (check === false) throw new DeliveryHeld();
+            if (check === false || (options?.assigned && !check)) throw new DeliveryHeld();
             const recheck =
               check &&
               (() => {
@@ -420,6 +424,7 @@ export function createAgentsModule(
               options?.images,
               context && ((workspace) => prepareContext(workspace, context)),
               recheck,
+              options?.assigned,
             );
             return commit;
           } finally {
@@ -427,9 +432,9 @@ export function createAgentsModule(
           }
         },
         changed: (agentId) => agents.deliveryChanged(agentId),
-        queued: (agentId, deliveryId) => {
+        queued: (agentId, deliveryId, assigned) => {
           agents.seen(agentId);
-          admission?.queued(agents.view(agentId), deliveryId);
+          admission?.queued(agents.view(agentId), deliveryId, assigned);
         },
       });
       host.provide(DeliveryAdmissionKey, (gate) => {
@@ -440,9 +445,13 @@ export function createAgentsModule(
             host.jobs.onChange(({ kind, state }) => {
               if (kind === DELIVERY_JOB && state !== "running") listener();
             }),
-          state: (id) => ({
-            busy: sending.has(id) || agents.busy(id),
-            pending: queue.pendingRows(id).map((row) => row.id),
+          state: (id, assignedOnly) => ({
+            busy:
+              (assignedOnly ? sending.get(id) === true : sending.has(id)) ||
+              agents.busy(id, assignedOnly),
+            pending: queue
+              .pendingRows(id, assignedOnly ? "assigned" : undefined)
+              .map((row) => row.id),
           }),
           pendingStages: (workspaceId) =>
             host.store.all<{ agentId: string; deliveryId: string }>(
@@ -602,7 +611,10 @@ export function createAgentsModule(
             context && { context, whileBusy: "followUp", images: [] },
           );
         },
+        deliverAssigned: (agentId, message) =>
+          queue.add(agentId, message, { assigned: true, whileBusy: "followUp", images: [] }),
         deliveryPending: (id) => !!queue.pendingAgent(id),
+        deliveryState: (id) => queue.deliveryState(id),
         cancelDelivery: (id) => queue.cancel(id),
         dropNotices: (agentId) => queue.drop(agentId, true),
         setDeliveryContext: (prepare) => {
@@ -621,6 +633,21 @@ export function createAgentsModule(
         availableModels: (callerAgentId) => agents.availableModels(callerAgentId),
         checkModelSelection,
         refreshModelServer: async (name) => structuredClone(await catalog.refresh(name, true)),
+        clarify: (agentId, message, recheck) =>
+          agents.withQuestionSlot(async () => {
+            recheck();
+            const agent = agents.view(agentId);
+            if (agent.kind !== "worker" || agent.role !== "orchestrator" || !agent.active)
+              throw new Error("Expected an active orchestrator");
+            const env = agentEnv(options.baseEnv ?? process.env, {
+              PI_SPORE_HOME: host.home.root,
+              PI_SPORE_AGENT_ID: agentId,
+              PI_SPORE_WORKSPACE_ID: agent.workspaceId,
+            });
+            delete env.PI_SPORE_TOKEN;
+            delete env.PI_SPORE_URL;
+            return clarify(pi, host.home.root, env, message, recheck);
+          }, false),
         answerProjectQuestion: (checkAccess, dispatch) =>
           agents.withQuestionSlot(async () => {
             await checkAccess();

@@ -46,14 +46,14 @@ export const TestProof = Type.Object({
   regression: Type.Optional(
     Type.Boolean({
       description:
-        "true for a test that reproduces the observed bug of a bug-fix run; it needs proof",
+        "true for each existing or new test that reproduces the observed bug of a bug-fix run",
     }),
   ),
   proof: Type.Optional(
     Type.String({
       minLength: 1,
       description:
-        "Artifact path of a run that shows this test failing for the right reason: before the fix, or with the fix reverted on purpose. Required for a regression test",
+        "Workspace artifact path showing this test failing for the observed bug before the fix or with the fix reverted on purpose, then passing with the fix in place. Required only for a regression test",
     }),
   ),
 });
@@ -86,7 +86,11 @@ const ReportParams = Type.Object({
         "Reviewer only: inventory digest confirming you inspected every omitted change and completed all applicable visual checks",
     }),
   ),
-  tests: Type.Optional(Type.Array(TestProof, { description: "Worker only: every test you added" })),
+  tests: Type.Optional(
+    Type.Array(TestProof, {
+      description: "Worker only: every new test and any existing regression tests",
+    }),
+  ),
   responses: Type.Optional(
     Type.Array(PolishResponse, {
       description: "Worker, polish turn or last fix only: one entry per finding number",
@@ -159,12 +163,12 @@ export function registerReportTool(pi: ExtensionAPI, client: BridgeClient, env: 
     label: "Report",
     description:
       "Send your report for this turn and end it. Every turn must end with one report call. " +
-      "Reviewers give a verdict and findings. The worker lists every new test.",
+      "Reviewers give a verdict and findings. The worker lists new tests and existing regression tests.",
     promptSnippet: "Report the result of this pipeline turn; it ends the turn",
     promptGuidelines: [
       "End every turn by calling report once, alone, as your last tool call. Then stop.",
       "Reviewers: give a verdict (approve or revise) and list each finding with a severity. Mark a finding blocking only if the work must not pass with it.",
-      "Worker: list every new test in tests. On a bug-fix run, mark each test that reproduces the bug regression: true, with the artifact path of a run that shows it can fail.",
+      "Worker: list every new test in tests. On a bug-fix run, include existing tests that reproduce the bug. Add one if none does. Mark each regression: true and give its proof path showing failure for the bug without the fix and the same test passing with it.",
       "Worker, on a polish turn or the last fix (the prompt says no review follows): give responses, one per finding number, fixed or declined, with a one-line reason for each decline. On the last fix, decline only what the brief puts out of scope or what is wrong.",
     ],
     parameters: ReportParams,

@@ -551,6 +551,48 @@ describe("Retry and Fresh agent", () => {
     expect(sent[1]).toEqual({ method: "POST", path: "pipelines/runs/r1/fresh", body: undefined });
   });
 
+  it("offers only the shared test recheck and Cancel, then keeps both failures on a pass", async () => {
+    const current = { stageIndex: 2, turns: [TASK, REVIEW] };
+    const gate = { stage: "verify", round: 1 };
+    const test = { action: "test", gate: 1 };
+    const first = { ...test, runId: "a1", retry: false, status: "failed" as const, log: "failure" };
+    const attempts = [first, { ...first, runId: "a2", retry: true }];
+    const { root, sent, send } = await mount([
+      run({
+        ...current,
+        blocked: "Waiting",
+        recheck: { ...gate, action: "test", failureId: "a2" },
+        gateRuns: [{ ...gate, state: "failed", attempts }],
+      }),
+    ]);
+    expect(root.textContent).toContain("Waiting for recheck");
+    expect(buttons(root)).toContain("Cancel");
+    for (const name of ["Pause", "Retry", "Fresh agent"]) expect(buttons(root)).not.toContain(name);
+    await click(root, "Recheck test");
+    expect(sent).toEqual([
+      { method: "POST", path: "pipelines/runs/r1/recheck", body: { failureId: "a2" } },
+    ]);
+    await send([
+      run({
+        ...current,
+        state: "passed",
+        gateRuns: [
+          {
+            ...gate,
+            state: "passed",
+            attempts: [
+              ...attempts,
+              { ...test, runId: "a3", retry: true, recheck: true, status: "succeeded" },
+            ],
+          },
+        ],
+      }),
+    ]);
+    expect(buttons(root)).not.toContain("Recheck test");
+    expect(root.textContent).toContain("Deliberate recheck · succeeded · Intermittent failure");
+    expect(root.querySelectorAll("details:not([open])")).toHaveLength(2);
+  });
+
   it("shows Retry but no Fresh agent on a blocked run whose turns all reported", async () => {
     const { root } = await mount([run({ blocked: "uncommitted files", turns: [TASK] })]);
     await click(root, "default");

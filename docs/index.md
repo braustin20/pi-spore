@@ -67,7 +67,7 @@ section, update this map in the same change.
 - [0006](decisions/0006-declared-pipelines.md): Declared review pipelines in TOML, user and project. Accepted.
 - [0007](decisions/0007-coordinator-runs.md): Coordinator runs over lanes in waves. Accepted.
 - [0008](decisions/0008-questions-up-the-chain.md): Questions go up the chain as durable deliveries. Accepted;
-  amended by 0230 for ordinary orchestrator Project Agent questions.
+  amended by 0230 for ordinary orchestrator Project Agent questions and 0239 for supervised inquiries.
 - [0009](decisions/0009-model-routing.md): A router virtual model sends bounded tasks to local models. Accepted;
   superseded in part by 0141.
 - [0010](decisions/0010-local-model-queue.md): Local models run one job at a time; others wait. Accepted.
@@ -77,7 +77,7 @@ section, update this map in the same change.
 - [0013](decisions/0013-roles-from-pi-subagents.md): Role defaults come from the pi-subagents setup. Accepted.
 - [0014](decisions/0014-lane-model-approval.md): Lane models auto-approve unless the coordinator upgrades.
   Accepted.
-- [0015](decisions/0015-review-rounds.md): Fixed review limits plus an early-stop Jev check. Accepted; amended by 0239.
+- [0015](decisions/0015-review-rounds.md): Fixed review limits plus an early-stop Jev check. Accepted; amended by 0244.
 - [0016](decisions/0016-fail-first-proof.md): Fail-first proof is a recorded artifact the reviewer checks.
   Accepted; changed by 0199 and 0206.
 - [0017](decisions/0017-integration-branch.md): One integration branch per run. Accepted.
@@ -128,11 +128,11 @@ section, update this map in the same change.
 - [0120](decisions/0120-orchestrator-chat-and-card-models.md): The workspace chat is an orchestrator; cards choose
   its model; workers are subagents on `spore/auto`. Accepted; superseded in part by 0141, 0162, and 0175; investigation
   guidance superseded by [0216](decisions/0216-direct-investigation-by-default.md); routine plan-review offer amended by
-  [0227](decisions/0227-confirm-the-named-action.md); extended by 0189; amended by 0239 for declined PRs.
+  [0227](decisions/0227-confirm-the-named-action.md); extended by 0189; amended by 0244 for declined PRs.
 - [0121](decisions/0121-retention.md): Delete the data of finished work after a retention time. Accepted.
 - [0130](decisions/0130-merge-on-the-users-word.md): An agent merges a PR only on the user's word. Accepted.
 - [0140](decisions/0140-pipeline-stage-agents.md): Pipeline stages run on stage agents; Jev answers inside the
-  report tool. Accepted; superseded in part by 0152 and 0169; changed in part by 0198 and 0239.
+  report tool. Accepted; superseded in part by 0152 and 0169; changed in part by 0198 and 0244.
 - [0141](decisions/0141-router-ladders.md): The router picks a rung on a ladder of cloud plans. Accepted;
   changed by 0213; eager catalog failure superseded by 0217.
 - [0142](decisions/0142-merge-button.md): pi-spore merges a PR only when the user clicks Merge and confirms.
@@ -161,9 +161,9 @@ section, update this map in the same change.
 - [0161](decisions/0161-dev-server-for-the-user.md): The dev server keeps its home and has a sample project.
   Accepted.
 - [0162](decisions/0162-orchestrator-starts-pipeline-runs.md): The orchestrator sends each slice through the
-  workspace's pipeline. Accepted; amended by 0237 for supervised plan consent and 0239 for declined PRs.
+  workspace's pipeline. Accepted; amended by 0237 for supervised plan consent and 0244 for declined PRs.
 - [0163](decisions/0163-card-work-ends-with-a-pr-by-approval.md): Card work ends with a PR, opened on the user's
-  approval. Accepted; amended by 0239 for resubmission.
+  approval. Accepted; amended by 0244 for resubmission.
 - [0164](decisions/0164-merge-when-checks-pass.md): "Open and merge when checks pass" on the workspace PR approval.
   Accepted.
 - [0165](decisions/0165-finished-run-pushes-each-merge.md): A merge into a finished run is pushed to its open PR.
@@ -184,7 +184,7 @@ section, update this map in the same change.
   Accepted; superseded in part by 0224.
 - [0173](decisions/0173-explore-visual-tasks.md): Explore also sends visual pipeline worker tasks local. Accepted.
 - [0174](decisions/0174-project-planner-chat.md): Each project has a planner chat that reads and adds cards.
-  Accepted; superseded in part by 0175, 0194, 0218 and 0219; amended by 0221, 0223, 0230 and 0232.
+  Accepted; superseded in part by 0175, 0194, 0218 and 0219; amended by 0221, 0223, 0230, 0232 and 0239.
 - [0175](decisions/0175-planner-model-and-early-picks.md): The planner falls back to the orchestrator model, and a
   pick before the first message is kept. Accepted.
 - [0176](decisions/0176-live-agent-graph.md): The workspaces landing page is a live graph of all agents. Accepted;
@@ -192,7 +192,7 @@ section, update this map in the same change.
 - [0177](decisions/0177-unity-worktree-library-drops-bee.md): A Unity worktree gets a copied Library without
   `Library/Bee`. Accepted.
 - [0178](decisions/0178-parallel-reviews-and-early-gates.md): Read-only stages of a pipeline run together in a
-  parallel group. Proposed; amended by 0239.
+  parallel group. Accepted; amended by 0242 and 0244.
 - [0179](decisions/0179-stage-agents-ask-the-asking-chat.md): A stage agent asks the chat that started its
   pipeline, and the stage waits for the answer. Accepted.
 - [0180](decisions/0180-lanes-name-their-card.md): A lane names its card, and pi-spore moves the card with the run.
@@ -247,13 +247,13 @@ section, update this map in the same change.
 - [0205](decisions/0205-provider-apply-and-rollback.md): pi-spore probes a manifest's provider, applies it to Pi
   after one yes, routes to it after a second. Changed by 0212; superseded by 0222 and 0235.
 - [0206](decisions/0206-fail-first-proof-only-for-bug-fixes.md): A fail-first proof is needed only for the
-  regression test of a bug fix. Accepted; amended by 0239 for review without a worker.
+  regression test of a bug fix. Accepted; amended by 0241 and 0244.
 - [0207](decisions/0207-lean-tests-and-lean-comments.md): Few, targeted tests and brief comments with no document
   references; reviewers check both. Accepted.
 - [0208](decisions/0208-model-call-metrics.md): Record every model call (tokens, times, speeds) in a usage table,
   backfill it once, and roll old rows up by day. Accepted.
 - [0209](decisions/0209-polish-turn-after-approved-reviews.md): An approved review's findings get one polish turn,
-  where the worker fixes or declines each one. Accepted; amended by 0239.
+  where the worker fixes or declines each one. Accepted; amended by 0244.
 - [0210](decisions/0210-settings-entries-carry-their-schema.md): Settings entries carry their schema, default, and
   plain-language help, so the Settings page picks a control per setting. Accepted.
 - [0211](decisions/0211-new-adr-only-when-three-tests-pass.md): A new ADR only when a decision is hard to reverse,
@@ -298,9 +298,9 @@ section, update this map in the same change.
   questions. Accepted; amends 0226 and 0220; clarified by 0236.
 - [0230](decisions/0230-project-agent-questions.md): Durable Project Agent questions return advice or one Home
   escalation without granting authority. Accepted; amends 0008 and 0174; preserves 0179 and 0202 as amended;
-  amended by 0231.
+  amended by 0231 and superseded in part by 0239.
 - [0231](decisions/0231-workspace-feedback-and-public-escalations.md): Keep direct feedback in the workspace and
-  require separate public escalation fields. Accepted; amends 0230.
+  require separate public escalation fields. Accepted; amends 0230; superseded in part by 0239.
 - [0232](decisions/0232-planner-supervision-drafts.md): Planners can save and review inert supervision versions
   without gaining authority. Accepted; amends 0174.
 - [0233](decisions/0233-non-code-result-evidence.md): Bind Home acceptance to one current non-code result.
@@ -315,7 +315,17 @@ section, update this map in the same change.
   coverage for delegated runs and no production issuer. Accepted; amends 0100, 0162 and 0227; amended by 0238.
 - [0238](decisions/0238-supervision-claims-and-leases.md): Separate permanent dispatch claims from reusable
   active leases and revocable plan authority. Accepted; amends 0237.
-- [0239](decisions/0239-declined-workspace-pr.md): Refine a declined workspace PR and review the accumulated
+- [0239](decisions/0239-assigned-inquiries.md): Bind reciprocal clarification to an exact supervised assignment.
+  Accepted; amends 0008 and 0174; supersedes 0230 and 0231 in part; amended by 0240.
+- [0240](decisions/0240-resolution-reports.md): Allow one tool-free resolution report through its own hold.
+  Accepted; amends 0239.
+- [0241](decisions/0241-existing-regression-tests.md): Existing tests count with proof of failure for the bug
+  and success with the fix. Accepted; amends 0206.
+- [0242](decisions/0242-repeatable-test-gates.md): Retry a repeatable test gate once on unchanged work.
+  Accepted; amends 0178, amended by 0243.
+- [0243](decisions/0243-approved-gate-recheck.md): Share one deliberate recheck of an approved test gate.
+  Accepted; amends 0242.
+- [0244](decisions/0244-declined-workspace-pr.md): Refine a declined workspace PR and review the accumulated
   changes before resubmission and publication. Accepted.
 
 ## Hermes operator docs

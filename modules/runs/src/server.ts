@@ -65,6 +65,7 @@ export const COORDINATOR_TOOLS: readonly string[] = [
   "start_lane",
   "revise_lane",
   "cut_lane",
+  "recheck_gate",
   "merge_lane",
   "decline_lane",
   "answer_lane",
@@ -288,6 +289,7 @@ const answerMessage = (question: QuestionRow, answer: string) =>
 const passedMessage = (lane: LaneRow, diffPath: string, cutLines: readonly string[]) =>
   [
     `Lane "${lane.name}" (${lane.id}) passed its pipeline. Its diff is the artifact ${diffPath}. Review it, then call merge_lane to merge it, cut_lane to send leftover cuts, or revise_lane for a real fix.`,
+    ...(lane.message ? [lane.message] : []),
     ...cutLines,
   ].join("\n");
 
@@ -1309,7 +1311,7 @@ export const runsModule: ServerModule = {
 
     // Runs inside the transaction that ends the pipeline run, so the lane and the run never disagree. A run may end
     // before `launch` commits `running`, so a starting lane counts too.
-    pipelines.afterRunEnded((ended) => {
+    pipelines.afterRunEnded((ended, retrySummary) => {
       const lane = host.store.get<LaneRow>(
         "SELECT * FROM runs_lanes WHERE workspace_id = ? AND state IN ('starting', 'running')",
         ended.workspaceId,
@@ -1318,9 +1320,10 @@ export const runsModule: ServerModule = {
       // A cut run that lost the race with a revise is stopped without the lane ever pointing at it.
       if (ended.cuts && lane.pipeline_run_id !== ended.id) return;
       host.store.run(
-        "UPDATE runs_lanes SET state = ?, message = ? WHERE id = ?",
+        "UPDATE runs_lanes SET state = ?, message = ?, pipeline_run_id = ? WHERE id = ?",
         ended.state === "passed" ? "passed" : "failed",
-        ended.message ?? null,
+        [ended.message, retrySummary].filter(Boolean).join("\n") || null,
+        ended.id,
         lane.id,
       );
       host.jobs.wake(LANE_JOB, lane.id);
@@ -1742,11 +1745,14 @@ export const runsModule: ServerModule = {
     pipelines.setLaneLookup((workspaceId) => {
       const lane = laneByWorkspace(workspaceId);
       if (!lane) return undefined;
+      const run = requireRun(lane.run_id);
       return {
         laneId: lane.id,
         lane: lane.name,
-        coordinatorAgentId: coordinatorOf(lane.run_id),
-        runWorkspaceId: requireRun(lane.run_id).workspace_id,
+        coordinatorAgentId: run.coordinator_agent_id,
+        runningPipelineId:
+          run.state !== "cancelled" && lane.state === "running" ? lane.pipeline_run_id : null,
+        runWorkspaceId: run.workspace_id,
         openQuestion: (agentId, since) =>
           host.store.get<QuestionRow>(
             `SELECT * FROM runs_questions WHERE lane_id = ? AND agent_id = ? AND state = 'open' AND created_at >= ?

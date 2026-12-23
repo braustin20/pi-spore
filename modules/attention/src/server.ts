@@ -42,6 +42,7 @@ import {
 } from "./contract.js";
 import { PROJECT_QUESTIONS, registerProjectQuestions } from "./project-questions.js";
 import { ensureVapidKeys, type PushSender, sendWebPush } from "./push.js";
+import { LINKED_DECISIONS, SUPERVISED_DECISIONS } from "./supervised-decisions.js";
 
 export * from "./contract.js";
 export type { PushSender } from "./push.js";
@@ -94,6 +95,25 @@ const MIGRATIONS = [
   // go by position, so a new one always goes last; see the upgrade test in modules/bridge/src/bridge.test.ts.
   "ALTER TABLE attention_questions ADD COLUMN artifacts TEXT",
   PROJECT_QUESTIONS,
+  `ALTER TABLE attention_project_questions ADD COLUMN assignment TEXT;
+   ALTER TABLE attention_project_questions ADD COLUMN inquiry INTEGER NOT NULL DEFAULT 0;
+   ALTER TABLE attention_project_questions ADD COLUMN outbound TEXT;
+   CREATE TABLE attention_inquiry_calls (
+     ask_key TEXT PRIMARY KEY, ask_hash TEXT NOT NULL,
+     request_id TEXT NOT NULL REFERENCES attention_project_questions(id) ON DELETE CASCADE
+   )`,
+  SUPERVISED_DECISIONS,
+  LINKED_DECISIONS,
+  `CREATE TABLE attention_resolution_reports (
+    delivery_id TEXT PRIMARY KEY,
+    request_id TEXT NOT NULL REFERENCES attention_project_questions(id) ON DELETE CASCADE,
+    home_id TEXT NOT NULL,
+    agent_id TEXT NOT NULL,
+    planner_id TEXT NOT NULL,
+    prompt_id TEXT NOT NULL UNIQUE,
+    reason TEXT,
+    source TEXT
+  )`,
 ];
 
 interface SubscriptionRow {
@@ -400,24 +420,39 @@ export const createAttentionModule = ({
       );
       const all = agents.attention();
       const chats = new Map(all.map(({ agent }) => [agent.id, chatOf(agent)]));
-      const open = host.store
-        .all<Row>("SELECT * FROM attention_questions WHERE state = 'open'")
-        .map(toQuestion);
+      const open = host.store.all<Row>("SELECT * FROM attention_questions WHERE state = 'open'");
+      function decisionChat({
+        id,
+        agentId,
+        workspaceId,
+      }: Question | Approval): InboxChat | undefined {
+        const origin = chats.get(agentId);
+        if (!projectQuestions.owner(id)) return origin;
+        return {
+          id: agentId,
+          kind: origin?.kind ?? "worker",
+          title: workspaces.get(workspaceId).planner ? "Project Agent" : "Assigned chat",
+          active: origin?.active ?? false,
+          unavailable: !origin,
+        };
+      }
       // An open question or approval already says why the agent stopped.
       const asking = new Set([
-        ...open.map((question) => question.agentId),
+        ...open.map((row) => row.agent_id),
         ...host.store
           .all<{ agent_id: string }>(
             `SELECT agent_id FROM attention_approvals WHERE state = 'open'
-             UNION ALL SELECT agent_id FROM attention_project_questions WHERE state = 'pending'`,
+             UNION ALL SELECT agent_id FROM attention_project_questions WHERE state = 'pending' AND inquiry = 0`,
           )
           .map((row) => row.agent_id),
       ]);
       const items: InboxItem[] = [];
-      for (const question of open) {
+      for (const row of open) {
+        const question = toQuestion(row);
         const workspace = places.get(question.workspaceId);
-        const chat = chats.get(question.agentId);
-        if (workspace && chat)
+        if (!workspace) continue;
+        const chat = decisionChat(question);
+        if (chat)
           items.push({
             kind: "question",
             at: question.createdAt,
@@ -431,8 +466,9 @@ export const createAttentionModule = ({
         .all<ApprovalRow>("SELECT * FROM attention_approvals WHERE state = 'open'")
         .map(toApproval)) {
         const workspace = places.get(approval.workspaceId);
-        const chat = chats.get(approval.agentId);
-        if (workspace && chat)
+        if (!workspace) continue;
+        const chat = decisionChat(approval);
+        if (chat)
           items.push({
             kind: "approval",
             at: approval.createdAt,
@@ -613,7 +649,8 @@ export const createAttentionModule = ({
     const closeQuestions = (agentId: string) => {
       const { changes } = host.store.run(
         `UPDATE attention_questions SET state = 'closed' WHERE agent_id = ? AND state = 'open'
-         AND NOT EXISTS (SELECT 1 FROM attention_project_questions WHERE home_id = attention_questions.id)`,
+         AND NOT EXISTS (SELECT 1 FROM attention_project_questions WHERE home_id = attention_questions.id)
+         AND NOT EXISTS (SELECT 1 FROM attention_supervised_decisions WHERE home_id = attention_questions.id AND affected IS NOT NULL)`,
         agentId,
       );
       if (changes > 0)
@@ -638,9 +675,21 @@ export const createAttentionModule = ({
     agents.onWorkspaceWorkingFor(() => changed());
     // What a deleted chat or workspace asked goes with it.
     const deleteWhere = (column: "agent_id" | "workspace_id", id: string) => {
-      host.store.run(`DELETE FROM attention_questions WHERE ${column} = ?`, id);
-      host.store.run(`DELETE FROM attention_approvals WHERE ${column} = ?`, id);
-      host.store.run(`DELETE FROM attention_project_questions WHERE ${column} = ?`, id);
+      host.store.transaction(() => {
+        const filter = column === "agent_id" ? "AND assignment IS NULL" : "";
+        const rows = host.store.all<{ delivery_id: string | null }>(
+          `SELECT delivery_id FROM attention_project_questions WHERE ${column} = ? ${filter}`,
+          id,
+        );
+        for (const { delivery_id } of rows) if (delivery_id) agents.cancelDelivery(delivery_id);
+        const keepLinked =
+          column === "agent_id"
+            ? "AND id NOT IN (SELECT home_id FROM attention_supervised_decisions WHERE affected IS NOT NULL)"
+            : "";
+        host.store.run(`DELETE FROM attention_questions WHERE ${column} = ? ${keepLinked}`, id);
+        host.store.run(`DELETE FROM attention_approvals WHERE ${column} = ? ${keepLinked}`, id);
+        host.store.run(`DELETE FROM attention_project_questions WHERE ${column} = ? ${filter}`, id);
+      });
       decisionsChanged();
     };
     agents.beforeDeleteChat((agentId) => deleteWhere("agent_id", agentId));
@@ -656,22 +705,29 @@ export const createAttentionModule = ({
       onDecisionChange: (listener) => decisionListeners.push(listener),
       openDecisions(workspaceIds) {
         // Approval titles can embed the names of blockers from other projects.
-        const rows = host.store.all<OpenDecision & { agentId: string }>(
-          `WITH places AS (SELECT value FROM json_each(?))
-           SELECT id, workspace_id AS workspaceId, agent_id AS agentId, 'question' AS kind,
-                  NULL AS approvalKind, created_at FROM attention_questions
-           WHERE state = 'open' AND workspace_id IN places
-           UNION ALL
-           SELECT id, workspace_id, agent_id, 'approval', kind, created_at FROM attention_approvals
-           WHERE state = 'open' AND workspace_id IN places
+        const rows = host.store.all<OpenDecision & { agentId: string; scope: string | null }>(
+          `WITH places AS (SELECT value FROM json_each(?)), decisions AS (
+             SELECT id, workspace_id AS workspaceId, agent_id AS agentId, 'question' AS kind,
+                    NULL AS approvalKind, created_at FROM attention_questions
+             WHERE state = 'open' AND workspace_id IN places
+             UNION ALL
+             SELECT id, workspace_id, agent_id, 'approval', kind, created_at FROM attention_approvals
+             WHERE state = 'open' AND workspace_id IN places
+           )
+           SELECT decisions.*, CASE WHEN d.home_id IS NOT NULL THEN
+                  json_object('versionId', d.version_id, 'cardId', d.card_id, 'affected', json(d.affected)) END AS scope
+           FROM decisions LEFT JOIN attention_supervised_decisions d ON d.home_id = decisions.id AND d.affected IS NOT NULL
            ORDER BY created_at DESC, id DESC`,
           JSON.stringify([...workspaceIds]),
         );
-        return rows.filter(({ agentId }) => {
+        return rows.flatMap(({ scope, agentId, ...row }): OpenDecision[] => {
+          if (scope) return [{ ...row, supervised: JSON.parse(scope) }];
           try {
-            return workspaceIds.has(agents.get(agentId).workspaceId) && !agents.isClosed(agentId);
+            return workspaceIds.has(agents.get(agentId).workspaceId) && !agents.isClosed(agentId)
+              ? [row]
+              : [];
           } catch (error) {
-            if (error instanceof ApiError && error.code === "agent_not_found") return false;
+            if (error instanceof ApiError && error.code === "agent_not_found") return [];
             throw error;
           }
         });
@@ -737,11 +793,18 @@ export const createAttentionModule = ({
           row.artifacts,
           row.created_at,
         );
-        decisionsChanged();
         return toQuestion(row);
       },
     };
-    host.provide(QuestionsKey, questions);
+    // Project questions notify only after linking the decision to its owner.
+    host.provide(QuestionsKey, {
+      ...questions,
+      file(caller, request) {
+        const question = questions.file(caller, request);
+        decisionsChanged();
+        return question;
+      },
+    });
     const projectQuestions = registerProjectQuestions(host, questions, decisionsChanged);
     sources.set("project-questions", projectQuestions.failures);
 
@@ -857,7 +920,8 @@ export const createAttentionModule = ({
           decided_at: now,
         });
         kinds.get(row.kind)?.decided?.(decided.subject, decided, approved);
-        agents.deliver(row.agent_id, decisionMessage(decided, approved, outcome));
+        if (!projectQuestions.linkedOriginGone(decided))
+          agents.deliver(row.agent_id, decisionMessage(decided, approved, outcome));
         for (const listener of decisionListeners) listener();
         return decided;
       });

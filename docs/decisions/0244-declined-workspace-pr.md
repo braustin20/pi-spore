@@ -1,4 +1,4 @@
-# 0239. Refine a declined workspace PR and review the accumulated changes
+# 0244. Refine a declined workspace PR and review the accumulated changes
 
 - Status: Accepted
 - Date: 2026-12-22

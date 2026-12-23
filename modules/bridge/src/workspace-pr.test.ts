@@ -219,7 +219,9 @@ async function branchWorkspace(
   git(scratch, "init", "-q", "-b", "main", repo);
   if (gates) {
     mkdirSync(join(repo, ".pi-spore"));
-    writeFileSync(join(repo, ".pi-spore/config.toml"), config(gates, join(scratch, "counter")));
+    const actions = config(gates, join(scratch, "counter"));
+    const repeat = gates.test === "fail-first" ? "repeatable_test = true\n" : "";
+    writeFileSync(join(repo, ".pi-spore/config.toml"), actions + repeat);
   }
   writeFileSync(join(repo, "a.txt"), "one\n");
   git(repo, "add", ".");
@@ -527,6 +529,17 @@ describe("reviewing a declined PR", () => {
     git(workspace.path, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/release");
     expect(await run(review)).toMatchObject({ state: "failed", turns: [], gateRuns: [] });
     expect(await covered()).toBe(false);
+  });
+
+  it("retries a repeatable test on the review-only revision without a worker", async () => {
+    const { run, covered } = await refinement({ reviewer: [approve] }, "fail-first");
+    const checked = await run(review);
+    expect(kinds(checked)).toEqual(["review1"]);
+    expect(checked.gateRuns[0]?.attempts).toMatchObject([
+      { action: "test", status: "failed" },
+      { action: "test", status: "succeeded", retry: true },
+    ]);
+    expect(await covered()).toBe(true);
   });
 
   it("returns a revise and a red gate to the chat without fixes, polish or acceptance", async () => {

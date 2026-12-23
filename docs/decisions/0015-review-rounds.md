@@ -1,6 +1,6 @@
 # 0015. Fixed review limits plus an early-stop Jev check
 
-- Status: Accepted; amended by [0239](0239-declined-workspace-pr.md) for review without a worker
+- Status: Accepted; amended by [0244](0244-declined-workspace-pr.md) for review without a worker
 - Date: 2026-11-06
 - Requirements: R6.4
 

@@ -29,6 +29,7 @@ import {
   type ChangedFileList,
   cutAnswerLines,
   GATE_LOG_HEADING,
+  type GateRecheck,
   logTail,
   type PipelineEvent,
   type PipelineGateRun,
@@ -40,6 +41,7 @@ import {
   type PipelineTurnKind,
   type PolishResponse,
   parseJsonBody,
+  RecheckGateRequest,
   type StageQuestion,
   type StageReport,
   type StageRole,
@@ -183,6 +185,8 @@ const MIGRATIONS = [
    );`,
   `ALTER TABLE pipelines_runs ADD COLUMN committed_return_id TEXT;
    ALTER TABLE pipelines_stage_deliveries ADD COLUMN turn_id TEXT;`,
+  "ALTER TABLE pipelines_runs ADD COLUMN gate_snapshot TEXT",
+  "ALTER TABLE pipelines_runs ADD COLUMN gate_recheck TEXT",
   "ALTER TABLE pipelines_runs ADD COLUMN pr_review TEXT",
 ];
 
@@ -231,6 +235,8 @@ interface RunRow {
   name: string | null;
   gate_reds: string;
   gate_runs: string;
+  gate_snapshot: string | null;
+  gate_recheck: string | null;
   paused_at: number | null;
   return_id: string | null;
   committed_return_id: string | null;
@@ -246,13 +252,41 @@ interface RunRow {
 const prOf = (run: RunRow): PrReview | undefined =>
   run.pr_review ? (JSON.parse(run.pr_review) as PrReview) : undefined;
 
+interface GateSnapshot {
+  head: string;
+  actions: Record<string, { hash: string; repeatable: boolean }>;
+}
+
 /** A gate member that ended red in a gate round: a failed or cancelled action, or a missing fail-first proof. */
 interface GateRed {
   round: number;
   stage: string;
   message: string;
   logPath?: string;
+  recheck?: GateRecheck;
+  final?: true;
 }
+
+// No caller yet: waiting. Null: the user requested it.
+const recheckOf = (run: RunRow) =>
+  run.gate_recheck && run.state === "running"
+    ? (JSON.parse(run.gate_recheck) as GateRecheck & { caller?: BridgeCaller | null })
+    : undefined;
+
+const waitingRecheck = (run: RunRow) => {
+  const recheck = recheckOf(run);
+  return recheck?.caller === undefined ? recheck : undefined;
+};
+
+const recheckView = (run: RunRow) => {
+  const recheck = waitingRecheck(run);
+  return recheck
+    ? {
+        recheck,
+        blocked: `${recheck.action} failed twice. Waiting for a recheck (run ${run.id}, failureId ${recheck.failureId}).`,
+      }
+    : {};
+};
 
 interface TurnRow {
   id: string;
@@ -325,7 +359,7 @@ interface StageCheckpoint {
   /** `await` saw the run paused; the first `await` after Resume reads this. */
   paused?: true;
   round?: number;
-  places?: Record<string, { gate: number; attempt: number }>;
+  places?: Record<string, { gate: number; attempt: number; retry?: boolean }>;
 }
 
 /** How much of a failed gate's log goes into the run's message. */
@@ -420,6 +454,7 @@ const runToView = (
   stageIndex: row.stage_index,
   ...(row.message === null ? {} : { message: row.message }),
   ...(blocked === undefined ? {} : { blocked }),
+  ...recheckView(row),
   ...(row.paused_at !== null && row.state === "running" ? { paused: true as const } : {}),
   ...(row.bug_fix === 1 ? { bugFix: true as const } : {}),
   ...(row.cuts === null ? {} : { cuts: JSON.parse(row.cuts) as string[] }),
@@ -435,7 +470,7 @@ const runToView = (
 });
 
 /**
- * Adds the new tests to the manifest, by name. A repeated name takes the new fields and keeps a proof it does not
+ * Adds reported tests to the manifest by name. A repeated name takes the new fields and keeps a proof it does not
  * replace. No test is removed, and a regression test stays one, so a later report cannot drop its proof check.
  */
 function mergeTests(manifest: readonly TestProof[], reported: readonly TestProof[]): TestProof[] {
@@ -450,6 +485,9 @@ function mergeTests(manifest: readonly TestProof[], reported: readonly TestProof
   }
   return [...byName.values()];
 }
+
+const BUG_FIX_TESTS =
+  "one entry by name for each new test and each existing test that reproduces the bug (for every regression test include regression: true and the workspace artifact path as proof)";
 
 /** `reused` says the worker made the change this brief revises. */
 const taskPrompt = (
@@ -471,8 +509,8 @@ const taskPrompt = (
     `The brief is the workspace artifact ${briefPath}. Its text is below.`,
     ...(bugFix
       ? [
-          "This run fixes an observed bug. At least one new test reproduces it. Mark each such test regression: true and prove it can fail: run it before the fix, or with the fix reverted on purpose and then restored. Keep that failing run as a workspace artifact: that is its proof.",
-          `When you are done, call report with turn ${turnId}, a short summary, and tests: one entry for each test you added, with its name, and for a regression test regression: true and the artifact path of its proof.`,
+          "This run fixes an observed bug. Use an existing test that reproduces it. If none does, add one. For each regression test, run it before the fix, or with the fix reverted on purpose and then restored. Save the failure for this bug and the same test passing with the fix as a workspace artifact.",
+          `When you are done, call report with turn ${turnId}, a short summary, and tests: ${BUG_FIX_TESTS}. Other tests need no proof.`,
         ]
       : [
           `When you are done, call report with turn ${turnId}, a short summary, and tests: one entry for each test you added, with its name. This run is not a bug fix: a test needs no fail-first proof.`,
@@ -540,11 +578,12 @@ const reviewPrompt = (
     bugFix
       ? "This run fixes an observed bug."
       : "This run is not a bug fix; its tests need no fail-first proof.",
-    accumulated ? "New tests across the PR:" : "The worker listed these new tests:",
+    accumulated ? "Tests across the PR:" : "The worker listed these tests:",
     ...bullets(tests),
     ...(bugFix
       ? [
-          "Open the proof of each regression test and check that it shows the test failing for the right reason. A bug fix with no regression test, or a regression test without a proof, is a blocking finding.",
+          "Open the proof of each regression test and check that it shows the test failing for the right reason. Existing tests count. Require failure for the observed bug without the fix and the same test passing with it. Reject unrelated or intermittent failures as proof.",
+          "A bug fix with no regression test, or a regression test without a proof, is a blocking finding. Require a new test if no existing test reproduces the bug.",
         ]
       : []),
     "Check that every test the change adds is in this list; a test that is not listed is a finding.",
@@ -698,7 +737,7 @@ const fixPrompt = (
       : "Fix what the findings ask for.",
     ...(bugFix
       ? [
-          "This run fixes an observed bug: prove each new regression test can fail, as before: a failing run before the fix, or one with the fix reverted on purpose and then restored. Keep that run as a workspace artifact.",
+          "This run fixes an observed bug. If no existing test reproduces it, add one and prove each new regression test can fail. For each regression test, existing or new, save a failing run before the fix, or with the fix reverted on purpose and then restored. The workspace artifact must show failure for this bug and the same test passing with the fix.",
         ]
       : []),
     gated
@@ -708,7 +747,7 @@ const fixPrompt = (
       : last
         ? "This is the last fix: no review follows it."
         : "A fresh reviewer checks the result next.",
-    `When you are done, call report with turn ${turnId}, a short summary, and tests: one entry for each test you added in this turn${bugFix ? ", and for a regression test regression: true and the artifact path of its proof" : ""}${answers ? ", and responses: one entry per finding number, status fixed or declined, and a one-line reason for each decline" : ""}.`,
+    `When you are done, call report with turn ${turnId}, a short summary, and tests: ${bugFix ? BUG_FIX_TESTS : "one entry for each test you added in this turn"}${answers ? ", and responses: one entry per finding number, status fixed or declined, and a one-line reason for each decline" : ""}.`,
     "Your turn ends only with that report.",
   ].join("\n");
 };
@@ -863,7 +902,11 @@ export const pipelinesModule: ServerModule = {
             .filter((t) => !t.report && !t.error)
             .map((t) => t.agent_id);
           const running =
-            run.state === "running" && !run.return_id && run.paused_at === null && !blockedOf(run);
+            run.state === "running" &&
+            !run.return_id &&
+            run.paused_at === null &&
+            !blockedOf(run) &&
+            !waitingRecheck(run);
           return {
             runId: run.id,
             chatId: run.asking_agent_id,
@@ -1032,6 +1075,7 @@ export const pipelinesModule: ServerModule = {
       const [run] = runs as [RunRow];
       if (runs.length > 1) return `Pipeline: ${runs.length} runs`;
       if (run.paused_at !== null) return "Pipeline paused";
+      if (waitingRecheck(run)) return "Pipeline needs a recheck";
       const group = groupOf(run, run.stage_index);
       // The review round, not the group's: a fix keeps the round of the reviews it answers.
       const round = reviewRound(groupTurns(run, group));
@@ -1135,7 +1179,7 @@ export const pipelinesModule: ServerModule = {
       }
     };
 
-    const endListeners: ((run: PipelineRun) => void)[] = [];
+    const endListeners: Parameters<Pipelines["afterRunEnded"]>[0][] = [];
     // Every caller is inside a transaction (a job commit, `decided`, or cancel), so a listener's throw undoes the end.
     const endRun = (runId: string, state: "passed" | "failed" | "stopped", message?: string) => {
       host.store.run(
@@ -1160,8 +1204,18 @@ export const pipelinesModule: ServerModule = {
       }
       const row = requireRun(runId);
       const ended = viewOf(row);
-      for (const listener of endListeners) listener(ended);
-      if (!laneLookup?.(ended.workspaceId)) agents.deliver(row.asking_agent_id, endMessage(ended));
+      const retries = ended.gateRuns.flatMap(({ stage, round, attempts }) =>
+        (attempts ?? []).flatMap(({ action, gate, retry, recheck, status }) => {
+          if (!retry || (status === "interrupted" && !recheck)) return [];
+          const result = status === "succeeded" ? "passed (intermittent)" : status;
+          return [
+            `Stage "${stage}", round ${round}, gate ${gate + 1}: ${action} failed; ${recheck ? "deliberate recheck" : "automatic retry"} ${result}.`,
+          ];
+        }),
+      );
+      for (const listener of endListeners) listener(ended, retries.join("\n") || undefined);
+      if (!laneLookup?.(ended.workspaceId))
+        agents.deliver(row.asking_agent_id, endMessage(ended, retries));
     };
 
     /** The run this step belongs to, or undefined when the run was stopped or has moved on: the job just ends. */
@@ -1180,11 +1234,12 @@ export const pipelinesModule: ServerModule = {
     };
 
     /** What the asking chat reads when its run ends: the state, the stop or failure text, and each reviewer's last review. */
-    const endMessage = (ended: PipelineRun): string => {
+    const endMessage = (ended: PipelineRun, retries: string[]): string => {
       const lines = [
         `Pipeline run ${ended.id} on ${workspaceLabel(ended.workspaceId)} ended ${ended.state}.`,
       ];
       if (ended.message) lines.push(ended.message);
+      lines.push(...retries);
       const lastReview = (stage: string) =>
         ended.turns.findLast(
           (turn) =>
@@ -1358,8 +1413,8 @@ export const pipelinesModule: ServerModule = {
       let changed = false;
       for (const next of states) {
         const entry = stored.find((run) => run.stage === next.stage && run.round === next.round);
-        if (entry?.state === next.state) continue;
-        if (entry) entry.state = next.state;
+        if (entry?.state === next.state && !next.attempts) continue;
+        if (entry) Object.assign(entry, next);
         else stored.push({ ...next });
         changed = true;
       }
@@ -1794,6 +1849,80 @@ export const pipelinesModule: ServerModule = {
       return [...new Set([...uncommitted.files, ...staged.files].map((file) => file.path))].sort();
     };
 
+    const requireClean = async (run: RunRow, pinned: boolean) => {
+      const files = await uncommittedFiles(run.workspace_id);
+      if (!files.length) return;
+      const count = files.length === 1 ? "1 file" : `${files.length} files`;
+      const remedy = pinned
+        ? "Restore the clean revision, then Retry."
+        : "Commit them, then Retry.";
+      throw new Error(
+        `uncommitted changes in ${workspaceLabel(run.workspace_id)}: ${count} (${pathList(files, 5)}). ${remedy}`,
+      );
+    };
+
+    const gateSnapshot = async (run: RunRow): Promise<GateSnapshot | null> => {
+      const names = new Set(stagesOf(run).flatMap((stage) => stage.gates ?? []));
+      if (!names.size) return null;
+      const { ops, location } = await changesOf(run.workspace_id);
+      if (!ops) return null;
+      const gates = (await actions.list(run.workspace_id)).filter((a) => names.has(a.name));
+      if (gates.length !== names.size || !gates.some((a) => a.repeatableTest)) return null;
+      const head = await ops.head(location);
+      if (!head) return null;
+      return {
+        head,
+        actions: Object.fromEntries(
+          gates.map((a) => [a.name, { hash: actions.hash(a), repeatable: !!a.repeatableTest }]),
+        ),
+      };
+    };
+
+    const prepareSnapshot = async (run: RunRow) => {
+      const snapshot = await gateSnapshot(run);
+      return () => {
+        host.store.run(
+          "UPDATE pipelines_runs SET gate_snapshot = ? WHERE id = ?",
+          snapshot ? JSON.stringify(snapshot) : null,
+          run.id,
+        );
+      };
+    };
+
+    const afterWork = async (run: RunRow, next: string): Promise<StepOutcome<StageCheckpoint>> => ({
+      next,
+      commit: await prepareSnapshot(run),
+    });
+
+    const verifySnapshot = async (run: RunRow) => {
+      if (!run.gate_snapshot) return;
+      const [pipeline, snapshot] = await Promise.all([
+        run.cuts
+          ? cutPipeline()
+          : entriesOf(run.workspace_id).then((entries) =>
+              entries.find((entry) => entry.id === run.pipeline_id),
+            ),
+        gateSnapshot(run),
+        requireClean(run, true),
+      ]);
+      if (
+        !pipeline ||
+        "error" in pipeline ||
+        pipeline.source !== run.source ||
+        pipeline.hash !== run.hash ||
+        JSON.stringify(snapshot) !== run.gate_snapshot
+      ) {
+        throw new Error(
+          "The gate revision or definitions changed. Restore the clean revision and definitions, then Retry, or start a new run.",
+        );
+      }
+    };
+
+    const checkGate = async (run: RunRow) => {
+      await verifySnapshot(run);
+      if (requireRun(run.id).state !== "running") throw new Error("Pipeline is no longer running");
+    };
+
     /**
      * The diff text and its added-line counts: commits since the workspace's base, plus uncommitted and untracked
      * files. A fix diff passes the run's `fix_base` instead; null (no head when the fix started) lists no commits.
@@ -2015,29 +2144,8 @@ export const pipelinesModule: ServerModule = {
         for (const index of gates) {
           const stage = stageOf(run, index);
           opened.places[stage.name] = { gate: 0, attempt: 0 };
-          // Only a bug-fix run's regression tests need proofs. The manifest grows with each fix report, so
-          // each gate round checks it.
-          if (stage.fail_first !== "artifact" || run.bug_fix !== 1) continue;
-          const regressions = (JSON.parse(run.tests) as TestProof[]).filter(
-            (test) => test.regression,
-          );
-          if (regressions.length === 0) {
-            reds.push({
-              round,
-              stage: stage.name,
-              message: "bug fix run lists no regression test",
-            });
-            continue;
-          }
-          for (const test of regressions) {
-            if (test.proof !== undefined && (await hasProof(run, test.proof))) continue;
-            reds.push({
-              round,
-              stage: stage.name,
-              message: `missing fail-first proof for ${test.name} (${test.proof})`,
-            });
-            break;
-          }
+          const message = await missingProof(run, stage);
+          if (message) reds.push({ round, stage: stage.name, message });
         }
         for (const index of gates) {
           const { name } = stageOf(run, index);
@@ -2173,9 +2281,12 @@ export const pipelinesModule: ServerModule = {
             ),
         });
       }
+      // Review-only runs have no worker turn to pin the initial gate revision.
+      const pin = pr?.only && !prOf(run)?.headId ? await prepareSnapshot(run) : undefined;
       return {
         checkpoint: { ...checkpoint, boot: bootId, ...opened },
         commit: () => {
+          pin?.();
           if (run.pr_review) savePr(run, pr);
           writeReds(run.id, reds);
           writeGateRuns(run.id, started);
@@ -2220,6 +2331,7 @@ export const pipelinesModule: ServerModule = {
       if (run.paused_at !== null) return { wait: true };
       const stage = stageOf(run, subject.stageIndex);
       if (stage.role === "worker") return advanceWorker(run, stage, subject.stageIndex);
+      await verifySnapshot(run);
       return advanceGroup(run, groupOf(run, subject.stageIndex), checkpoint);
     };
 
@@ -2234,6 +2346,118 @@ export const pipelinesModule: ServerModule = {
         }
         throw error;
       }
+    };
+
+    const missingProof = async (run: RunRow, stage: PipelineStage) => {
+      if (stage.fail_first !== "artifact" || run.bug_fix !== 1) return;
+      const regressions = (JSON.parse(run.tests) as TestProof[]).filter((test) => test.regression);
+      if (!regressions.length) return "bug fix run lists no regression test";
+      for (const test of regressions) {
+        if (test.proof === undefined || !(await hasProof(run, test.proof)))
+          return `missing fail-first proof for ${test.name} (${test.proof})`;
+      }
+    };
+
+    // Each worker turn replaces the snapshot. Only reviews inserted since then saw this revision.
+    const approved = (run: RunRow) => {
+      const reviewers = stagesOf(run).filter(isReviewer);
+      if (!reviewers.length || !run.gate_snapshot) return false;
+      const reviews = host.store.all<TurnRow>(
+        `SELECT * FROM pipelines_turns WHERE run_id = ? AND error IS NULL AND kind = 'review'
+         AND rowid > (SELECT COALESCE(MAX(rowid), 0) FROM pipelines_turns WHERE run_id = ? AND kind != 'review')`,
+        run.id,
+        run.id,
+      );
+      return reviewers.every((stage) => {
+        const turn = reviews.find((review) => review.stage === stage.name);
+        if (!turn?.report) return false;
+        const report = reportOf(turn);
+        return (
+          report.verdict === "approve" && !report.findings?.some((f) => f.severity === "blocking")
+        );
+      });
+    };
+
+    const requireOwner = (run: RunRow, caller: BridgeCaller | null) => {
+      const lane = laneLookup?.(run.workspace_id);
+      if (lane && lane.runningPipelineId !== run.id)
+        throw new ApiError(409, "lane_changed", "This is not the lane's running pipeline");
+      if (!caller) return;
+      if (caller.workspaceId !== (lane?.runWorkspaceId ?? run.workspace_id))
+        throw new ApiError(404, "run_not_found", "No such pipeline run in this workspace");
+      const chat = unlessGone(() => agents.get(caller.agentId));
+      if (
+        caller.readOnly ||
+        caller.agentId !== (lane?.coordinatorAgentId ?? run.asking_agent_id) ||
+        chat?.kind !== "worker" ||
+        !chat.active ||
+        agents.isClosed(caller.agentId)
+      )
+        throw new ApiError(
+          403,
+          "not_your_run",
+          "Only the owning chat or current lane coordinator can recheck this test",
+        );
+    };
+
+    const prepareRecheck = async (run: RunRow, caller: BridgeCaller | null, requesting = false) => {
+      const admit = await returns?.prepareRecheck(
+        run.workspace_id,
+        run.asking_agent_id,
+        run.id,
+        run.pipeline_id,
+        requesting,
+      );
+      for (const stage of stagesOf(run)) {
+        const problem = await missingProof(run, stage);
+        if (problem) throw new ApiError(409, "missing_proof", problem);
+      }
+      await verifySnapshot(run);
+      return () => {
+        const current = requireRun(run.id);
+        requireNewest(current);
+        requireOwner(current, caller);
+        if (
+          current.state !== "running" ||
+          current.paused_at !== null ||
+          current.stage_index !== run.stage_index ||
+          current.gate_snapshot !== run.gate_snapshot ||
+          workspaces.get(run.workspace_id).state !== "active" ||
+          !approved(current)
+        )
+          throw new ApiError(
+            409,
+            "recheck_invalid",
+            "The current run needs an active workspace and complete approval of this revision",
+          );
+        admit?.();
+      };
+    };
+
+    const recheck = async (id: string, failureId: string, caller: BridgeCaller | null) => {
+      const run = requireRun(id);
+      requireOwner(run, caller);
+      const waiting = waitingRecheck(run);
+      if (waiting?.failureId !== failureId)
+        throw new ApiError(409, "not_waiting", "This test is not waiting for a recheck");
+      const check = await prepareRecheck(run, caller, true).catch((error: unknown) => {
+        if (error instanceof ApiError) throw error;
+        throw new ApiError(409, "recheck_invalid", (error as Error).message);
+      });
+      host.store.transaction(() => {
+        check();
+        if (requireRun(id).gate_recheck !== run.gate_recheck)
+          throw new ApiError(409, "not_waiting", "This recheck has already been requested");
+        host.store.run(
+          "UPDATE pipelines_runs SET gate_recheck = ? WHERE id = ?",
+          JSON.stringify({ ...waiting, caller }),
+          id,
+        );
+        queueReturn(run, true);
+      });
+      host.jobs.wake(STAGE_JOB, run.workspace_id);
+      publish(run.workspace_id);
+      return viewOf(requireRun(id));
     };
 
     // Action runs whose end wakes the stage job. In memory: after a restart the next await step watches them again.
@@ -2267,18 +2491,46 @@ export const pipelinesModule: ServerModule = {
     ) => {
       const places = { ...start };
       const known = redsOf(run);
+      const request = recheckOf(run);
       const reds: GateRed[] = [];
+      const snapshot = run.gate_snapshot && (JSON.parse(run.gate_snapshot) as GateSnapshot);
+      const history = JSON.parse(run.gate_runs) as PipelineGateRun[];
+      const states: PipelineGateRun[] = [];
+      let again = false;
       let done = true;
+      let accept: (() => void) | undefined;
       for (const index of gateMembers(run, group)) {
         const stage = stageOf(run, index);
-        if (isRed(known, round, stage.name)) continue;
+        const caller = request?.stage === stage.name ? request.caller : undefined;
+        if (caller === undefined && isRed(known, round, stage.name)) continue;
         const gates = stage.gates as string[];
-        let { gate, attempt } = places[stage.name] ?? { gate: 0, attempt: 0 };
+        let { gate, attempt, retry = false } = places[stage.name] ?? { gate: 0, attempt: 0 };
+        if (gate === gates.length) continue;
+        const state = history.find((item) => item.stage === stage.name && item.round === round) ?? {
+          stage: stage.name,
+          round,
+          state: "running",
+        };
         while (gate < gates.length) {
           const name = gates[gate] as string;
+          const definition = snapshot ? snapshot.actions[name] : undefined;
+          if (retry && !definition?.repeatable)
+            throw new Error(`No repeatable test snapshot for "${name}"`);
+          const occurrence = gates.indexOf(name) === gate ? name : `${name}:${gate}`;
+          const suffix = caller !== undefined ? ":recheck" : retry ? ":retry" : "";
           const started = await actions
             .start(run.workspace_id, name, "pipeline", {
-              key: `${run.id}:${stage.name}:${round}:${name}:${attempt}`,
+              key: `${run.id}:${stage.name}:${round}:${occurrence}:${attempt}${suffix}`,
+              ...(definition
+                ? {
+                    expectedHash: definition.hash,
+                    checkGate: async () => {
+                      if (caller === undefined) return checkGate(run);
+                      (await prepareRecheck(run, caller))();
+                    },
+                  }
+                : {}),
+              ...(retry ? { repeat: true } : {}),
             })
             .catch(async (error: unknown) => {
               if (!(error instanceof ApiError) || error.code !== "action_not_found") throw error;
@@ -2287,18 +2539,64 @@ export const pipelinesModule: ServerModule = {
                 `stage "${stage.name}": no action "${name}" in ${join(project.path, ".pi-spore", "config.toml")}. Add it there, then Retry.`,
               );
             });
+          const failed = started.status === "failed" || started.status === "cancelled";
+          const text =
+            failed && started.startedAt !== undefined
+              ? (await actions.readLog(started.id, undefined)).text
+              : "";
+          if (definition?.repeatable) {
+            state.attempts = (state.attempts ?? []).filter((item) => item.runId !== started.id);
+            if (started.status !== "interrupted" || started.startedAt !== undefined) {
+              state.attempts.push({
+                gate,
+                action: name,
+                runId: started.id,
+                retry,
+                ...(caller !== undefined ? { recheck: true } : {}),
+                status: started.status,
+                ...(started.exitCode !== undefined ? { exitCode: started.exitCode } : {}),
+                ...(text ? { log: logTail(text, LOG_TAIL_CHARS) } : {}),
+              });
+            }
+          }
           if (started.status === "succeeded") {
             gate += 1;
             attempt = 0;
-          } else if (started.status === "interrupted") {
+            retry = false;
+            if (caller !== undefined) {
+              accept = await prepareRecheck(run, caller);
+              again = true;
+              break;
+            }
+          } else if (
+            started.status === "interrupted" &&
+            (caller === undefined || started.startedAt === undefined)
+          ) {
             attempt += 1;
-          } else if (started.status === "failed" || started.status === "cancelled") {
-            const { text } = await actions.readLog(started.id, undefined);
+          } else if (failed || started.status === "interrupted") {
+            const testFailure =
+              definition?.repeatable &&
+              started.status === "failed" &&
+              started.exitCode !== undefined &&
+              started.exitCode > 0 &&
+              !started.error &&
+              !started.signal;
+            if (!retry && testFailure) {
+              // Commit the first failure and spend the budget before issuing the second key.
+              retry = true;
+              again = true;
+              break;
+            }
             reds.push({
               round,
               stage: stage.name,
               message: gateFailureMessage(name, started.error, text),
-              logPath: started.logPath,
+              ...(!testFailure
+                ? {}
+                : caller !== undefined
+                  ? { final: true as const }
+                  : { recheck: { failureId: started.id, stage: stage.name, round, action: name } }),
+              ...(started.startedAt !== undefined ? { logPath: started.logPath } : {}),
             });
             break;
           } else {
@@ -2307,9 +2605,12 @@ export const pipelinesModule: ServerModule = {
             break;
           }
         }
-        places[stage.name] = { gate, attempt };
+        places[stage.name] = { gate, attempt, retry };
+        if (isRed(reds, round, stage.name)) state.state = "failed";
+        else if (gate === gates.length) state.state = "passed";
+        states.push(state);
       }
-      return { places, reds, done };
+      return { places, reds, done, states, again, accept };
     };
 
     /** `problem` follows the agent's name; a failed `provider` names the model server instead. */
@@ -2369,6 +2670,7 @@ export const pipelinesModule: ServerModule = {
       const open = turns.filter((turn) => turn.error === null && turn.report === null);
       // The gates run while the reviewers work, never while the worker fixes: they must see the fixed code.
       const round = checkpoint?.round;
+      const request = recheckOf(run);
       let gated: Awaited<ReturnType<typeof driveGates>> | undefined;
       if (
         round !== undefined &&
@@ -2376,17 +2678,20 @@ export const pipelinesModule: ServerModule = {
       ) {
         const stale = await checkPr(run, prOf(run));
         if (stale) return stale;
-        gated = await driveGates(run, group, round, checkpoint?.places ?? {});
-      }
-      // A member whose gates all ran green passed its round; one with a red of the round failed it.
-      const ended: PipelineGateRun[] = [];
-      if (gated && round !== undefined) {
-        for (const index of gateMembers(run, group)) {
-          const { name, gates } = stageOf(run, index);
-          if (isRed(gated.reds, round, name)) ended.push({ stage: name, round, state: "failed" });
-          else if (gated.places[name]?.gate === (gates as string[]).length) {
-            ended.push({ stage: name, round, state: "passed" });
-          }
+        try {
+          gated = await driveGates(run, group, round, checkpoint?.places ?? {});
+          if (request?.caller) requireOwner(run, request.caller);
+        } catch (error) {
+          if (!request || !(error instanceof ApiError) || error.code !== "not_your_run")
+            throw error;
+          // A new owner must reclaim the same key, even if its action already finished.
+          return {
+            next: "decide",
+            commit: () => {
+              host.store.run("UPDATE pipelines_runs SET gate_recheck = NULL WHERE id = ?", run.id);
+              writeGateRuns(run.id, [{ stage: request.stage, round, state: "failed" }]);
+            },
+          };
         }
       }
       // Gate progress rides on every outcome, the restart one too: a group with no reviewer has no agent to wake it.
@@ -2398,11 +2703,27 @@ export const pipelinesModule: ServerModule = {
           ...(gated ? { places: gated.places } : {}),
         },
         commit: () => {
+          gated?.accept?.();
+          if (
+            request &&
+            gated &&
+            (gated.accept || isRed(gated.reds, request.round, request.stage))
+          ) {
+            const remaining = redsOf(run).filter(
+              (red) => red.recheck?.failureId !== request.failureId,
+            );
+            host.store.run(
+              "UPDATE pipelines_runs SET gate_reds = ?, gate_recheck = NULL WHERE id = ?",
+              JSON.stringify(remaining),
+              run.id,
+            );
+          }
           writeReds(run.id, gated?.reds ?? []);
-          writeGateRuns(run.id, ended);
+          writeGateRuns(run.id, gated?.states ?? []);
           outcome.commit?.();
         },
       });
+      if (gated?.again) return withGates({ next: "await", checkpoint: saved ?? {} });
       if (open.length === 0) return withGates(gated?.done === false ? { wait: true } : {});
       // Pause can land while the reads below wait on session files. Each effect or block after a read checks again.
       const holdIfPaused = () =>
@@ -2695,32 +3016,38 @@ export const pipelinesModule: ServerModule = {
         });
         if (refused) return refused;
       }
-      // Uncommitted work never passes: the throw blocks the stage until a commit and Retry.
-      const uncommitted =
-        pr?.headId && run.pr_review ? [] : await uncommittedFiles(run.workspace_id);
-      if (uncommitted.length > 0) {
-        const count = uncommitted.length === 1 ? "1 file" : `${uncommitted.length} files`;
-        throw new Error(
-          `uncommitted changes in ${workspaceLabel(run.workspace_id)}: ${count} (${pathList(uncommitted, 5)}). Commit them, then Retry.`,
-        );
+      const fix = liveFix(turns, round);
+      const request = recheckOf(run);
+      if (request) {
+        if (request.caller === undefined) return { wait: true };
+        const { stage, round } = request;
+        if (!checkpoint?.places?.[stage]?.retry || round !== checkpoint.round)
+          throw new Error("Missing failed gate checkpoint");
+        return {
+          next: "await",
+          commit: () => writeGateRuns(run.id, [{ stage, round, state: "running" }]),
+        };
       }
+      // A new commit can finish a worker turn, but cannot replace a reviewed revision.
+      if (run.gate_snapshot && (!fix || checkpoint?.round === round + 1)) await verifySnapshot(run);
+      else await requireClean(run, false);
+      if (stageOf(run, subject.stageIndex).role === "worker") return afterWork(run, "finish");
       // The user accepted the round limit and nothing is left to fix: the group ends.
       if (run.approval_id !== null) return { next: "finish" };
-      // The worker stage ends when its task reported.
-      if (stageOf(run, subject.stageIndex).role === "worker") return { next: "finish" };
       const hasGates = gateMembers(run, group).length > 0;
       const reds = redsOf(run);
-      const firstRed = (gateRound: number) =>
-        gateMembers(run, group)
-          .map((index) =>
-            reds.find((red) => red.round === gateRound && red.stage === stageOf(run, index).name),
-          )
-          .find((red) => red !== undefined);
+      const gateRound = groupRound(turns);
+      const failures = gateMembers(run, group).flatMap((index) => {
+        const red = reds.find(
+          (red) => red.round === gateRound && red.stage === stageOf(run, index).name,
+        );
+        return red ? [{ index, red }] : [];
+      });
+      const first = failures[0]?.red;
       const failOn = (red: GateRed): StepOutcome<StageCheckpoint> => ({
         next: null,
         commit: () => endRun(run.id, "failed", red.message),
       });
-      const fix = liveFix(turns, round);
       if (fix) {
         // The user chose a last fix at the round limit: its turn is open.
         if (fix.report === null)
@@ -2730,11 +3057,11 @@ export const pipelinesModule: ServerModule = {
           openMembers(run, group, turns, round + 1).length > 0 ||
           (hasGates && checkpoint?.round !== round + 1)
         ) {
-          return { next: "advance" };
+          return afterWork(run, "advance");
         }
+        if (!hasGates) return afterWork(run, "finish");
         // The final gate run ran: it gets no fix.
-        const red = firstRed(round + 1);
-        return red ? failOn(red) : { next: "finish" };
+        return first ? failOn(first) : { next: "finish" };
       }
       for (const review of reviews) {
         const stage = stageOf(run, review.stage_index);
@@ -2747,18 +3074,38 @@ export const pipelinesModule: ServerModule = {
           };
         }
       }
+      const final = failures.find(({ red }) => red.final);
+      if (final) return failOn(final.red);
+      const candidate = first?.recheck;
+      if (candidate && failures.every(({ red }) => red.recheck) && approved(run)) {
+        return {
+          wait: true,
+          commit: () => {
+            host.store.run(
+              "UPDATE pipelines_runs SET gate_recheck = ? WHERE id = ?",
+              JSON.stringify(candidate),
+              run.id,
+            );
+            agents.deliver(
+              laneLookup?.(run.workspace_id)?.coordinatorAgentId ?? run.asking_agent_id,
+              [
+                `Pipeline run ${run.id} on ${workspaceLabel(run.workspace_id)} is waiting: ${candidate.stage}, round ${candidate.round}, ${candidate.action} failed twice.`,
+                `Inspect the failure read-only first. Both attempts are in the Pipeline tab. A matching failure on unchanged base is evidence only.`,
+                `For one recheck on unchanged approved work, call recheck_gate with run ${run.id} and failureId ${candidate.failureId}. The user shares this attempt. Changed work needs normal review and gates.`,
+                first.message,
+              ].join("\n"),
+            );
+          },
+        };
+      }
       // A group with no reviewer gets no fix: its first red gate ends the run.
       if (!group.some((index) => isReviewer(stageOf(run, index)))) {
-        const red = firstRed(groupRound(turns));
-        return red ? failOn(red) : { next: "finish" };
+        return first ? failOn(first) : { next: "finish" };
       }
-      const redGates = gateMembers(run, group).filter((index) =>
-        isRed(reds, groupRound(turns), stageOf(run, index).name),
-      );
+      const redGates = failures.map(({ index }) => index);
       const revisers = reviews.filter((review) => reportOf(review).verdict === "revise");
       if (pr?.only) {
-        const red = firstRed(round);
-        if (red) return failOn(red);
+        if (first) return failOn(first);
         return revisers.length
           ? {
               next: null,
@@ -2799,14 +3146,16 @@ export const pipelinesModule: ServerModule = {
       if (!run) return { next: null };
       if (run.paused_at !== null) return { wait: true };
       const next = (groupOf(run, subject.stageIndex).at(-1) as number) + 1;
-      if (next >= stagesOf(run).length) {
+      const complete = next >= stagesOf(run).length;
+      if (complete) {
         const stale = await checkPr(run, prOf(run), (review) => verifyPr(run, review));
         if (stale) return stale;
+        await verifySnapshot(run);
       }
       return {
         next: null,
         commit: () => {
-          if (next >= stagesOf(run).length) {
+          if (complete) {
             endRun(run.id, "passed");
             return;
           }
@@ -2843,7 +3192,7 @@ export const pipelinesModule: ServerModule = {
       { name: "decide", run: unlessPaused(decide) },
       // A job stored on the gate step before gate members goes back to `advance`, which opens the gate round.
       { name: "gate", run: async () => ({ next: "advance" }) },
-      { name: "finish", run: finish },
+      { name: "finish", run: unlessPaused(finish) },
     ];
     const admitted =
       (step: StageStep): StageStep =>
@@ -3518,6 +3867,7 @@ export const pipelinesModule: ServerModule = {
       answerStage,
       start: (workspaceId, request) => start(workspaceId, { ...request }, "agent"),
       cut,
+      recheck,
       requireModel,
       get: (runId) => viewOf(requireRun(runId)),
       runsOf,
@@ -3548,7 +3898,7 @@ export const pipelinesModule: ServerModule = {
         pipelineId: run.pipeline_id,
         state: run.state,
         paused: running && run.paused_at !== null,
-        blocked: blockedOf(run) !== undefined,
+        blocked: !!waitingRecheck(run) || blockedOf(run) !== undefined,
         asking:
           running &&
           turnRows(run.id).some(
@@ -3581,6 +3931,8 @@ export const pipelinesModule: ServerModule = {
      */
     const retryRun = async (runId: string, column: "retry_error" | "error") => {
       const run = requireRun(runId);
+      if (waitingRecheck(run))
+        throw new ApiError(409, "recheck_required", "Use Recheck test or Cancel");
       const job = host.jobs
         .list({ kind: STAGE_JOB, key: run.workspace_id, states: ["running", "waiting"] })
         .find(
@@ -3623,6 +3975,11 @@ export const pipelinesModule: ServerModule = {
       return viewOf(requireRun(run.id));
     };
 
+    host.routes.post("/runs/:id/recheck", async (c) => {
+      const { failureId } = parseJsonBody(RecheckGateRequest, await c.req.text(), "gate recheck");
+      return c.json({ run: await recheck(c.req.param("id"), failureId, null) });
+    });
+
     // Retry: the failed turn's agent continues it (the turn stays open and counts one attempt more).
     host.routes.post("/runs/:id/retry", async (c) =>
       c.json({ run: await retryRun(c.req.param("id"), "retry_error") }),
@@ -3636,6 +3993,8 @@ export const pipelinesModule: ServerModule = {
     // The user steps away. The open turn goes on; the stage job starts nothing until Resume.
     host.routes.post("/runs/:id/pause", (c) => {
       const run = requireRun(c.req.param("id"));
+      if (waitingRecheck(run))
+        throw new ApiError(409, "recheck_required", "Use Recheck test or Cancel");
       if (run.state !== "running") {
         throw new ApiError(
           409,

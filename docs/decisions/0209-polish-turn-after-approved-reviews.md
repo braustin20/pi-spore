@@ -1,6 +1,6 @@
 # 0209. An approved review's findings get one polish turn
 
-- Status: Accepted; amended by [0239](0239-declined-workspace-pr.md) for review without a worker
+- Status: Accepted; amended by [0244](0244-declined-workspace-pr.md) for review without a worker
 - Date: 2026-12-06
 - Requirements: R6.3, R6.4, R6.5
 - Changes: [ADR 0140](0140-pipeline-stage-agents.md) and [ADR 0178](0178-parallel-reviews-and-early-gates.md) (how a

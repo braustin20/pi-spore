@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { ProjectsKey } from "@pi-spore/mod-projects/server";
 import { WorkspacesKey } from "@pi-spore/mod-workspaces/server";
@@ -17,6 +18,9 @@ import { type Actions, ActionsKey, type ProvidedAction } from "./contract.js";
 import { ActionRunner, hasEnded, MIGRATIONS } from "./runner.js";
 
 export * from "./contract.js";
+
+const actionHash = (action: ActionView) =>
+  createHash("sha256").update(JSON.stringify(action)).digest("hex");
 
 /** Longest a request may wait for a run to change, so clients and proxies do not time out. */
 const MAX_WAIT_MS = 30_000;
@@ -80,8 +84,9 @@ export function createActionsModule(options: ActionsModuleOptions = {}): ServerM
         workspace: Workspace,
         name: string,
         trigger: ActionTrigger,
-        key?: string,
+        options?: Parameters<Actions["start"]>[3],
       ): Promise<{ run: ActionRun; done: Promise<ActionRun> }> => {
+        const { key, expectedHash, repeat, checkGate } = options ?? {};
         const action = (await actionsOf(workspace)).find((candidate) => candidate.name === name);
         if (!action) {
           throw new ApiError(
@@ -90,7 +95,15 @@ export function createActionsModule(options: ActionsModuleOptions = {}): ServerM
             `No action "${name}" in this project's .pi-spore/config.toml`,
           );
         }
+        if (expectedHash && actionHash(action) !== expectedHash) {
+          throw new Error(`Action "${name}" changed. Restore its definition, then Retry.`);
+        }
+        const provider = action.source === "default" ? provided.get(name) : undefined;
+        if (repeat && (!action.repeatableTest || provider || !Array.isArray(action.run))) {
+          throw new Error(`Action "${name}" is not a repeatable test`);
+        }
         const project = await projects.get(workspace.projectId);
+        if (checkGate) await checkGate();
         // No await between this check and the insert in runner.start, so two starts with one key cannot both pass.
         if (key !== undefined) {
           const existing = runner.byKey(workspace.id, key);
@@ -106,12 +119,14 @@ export function createActionsModule(options: ActionsModuleOptions = {}): ServerM
             PI_SPORE_PROJECT_ROOT: project.path,
           },
           key,
-          action.source === "default" ? provided.get(name) : undefined,
+          provider?.prepare.bind(provider),
+          checkGate,
         );
       };
 
       const actions: Actions = {
         list: (workspaceId) => actionsOf(workspaces.get(workspaceId)),
+        hash: actionHash,
         provide: (action) => {
           if (provided.has(action.name))
             throw new Error(`Action "${action.name}" is provided twice`);
@@ -119,7 +134,7 @@ export function createActionsModule(options: ActionsModuleOptions = {}): ServerM
         },
         runs: (workspaceId, options) => runner.list(workspaceId, options),
         start: async (workspaceId, name, trigger, options) =>
-          (await start(workspaces.get(workspaceId), name, trigger, options?.key)).run,
+          (await start(workspaces.get(workspaceId), name, trigger, options)).run,
         wait: (runId) => runner.wait(runId),
         get: (runId) => runner.get(runId),
         readLog: (runId, from, waitMs) => runner.readLog(runId, from, waitMs),

@@ -196,6 +196,8 @@ interface Live {
    * their line can come before the continuation of a prompt Pi answered "started", so a token kept there could stay.
    */
   unstarted: Set<symbol>;
+  /** Last assigned input's position in Pi's FIFO follow-ups; zero means it awaits agent_settled. */
+  assignedThrough?: number;
   /** Server time of the first streamed delta of the assistant message being written. */
   firstTokenAt?: number;
   /** An assistant message did not match `AssistantCall`; logged once per agent. */
@@ -403,8 +405,9 @@ export class AgentManager {
     };
   }
 
-  busy(id: string): boolean {
+  busy(id: string, assignedOnly = false): boolean {
     const live = this.get(id);
+    if (assignedOnly) return live.assignedThrough !== undefined;
     return !!(
       live.starting ||
       live.unstarted.size ||
@@ -558,6 +561,7 @@ export class AgentManager {
     images: readonly { type: "image"; data: string; mimeType: string }[] = [],
     prepare?: (workspace: Workspace) => Promise<DeliveryContext>,
     recheck?: () => void,
+    assigned = false,
   ) {
     const live = this.get(id);
     let process: PiProcess;
@@ -617,6 +621,10 @@ export class AgentManager {
     const disposition = result?.disposition ?? "started";
     // Only a started run sends the `agent_start` that clears it; a command or a queued message never does.
     if (disposition !== "started") live.unstarted.delete(token);
+    if (assigned) {
+      const position = disposition === "queued" ? live.chat.queue.followUp.length : 0;
+      if (position || live.unstarted.has(token) || live.chat.busy) live.assignedThrough = position;
+    }
     return { disposition, commit: context?.commit };
   }
 
@@ -914,8 +922,8 @@ export class AgentManager {
     }
   }
 
-  async withQuestionSlot(run: () => Promise<string>): Promise<string> {
-    await this.acquireSlot(undefined, true);
+  async withQuestionSlot(run: () => Promise<string>, quiet = true): Promise<string> {
+    await this.acquireSlot(undefined, quiet);
     try {
       return await run();
     } finally {
@@ -1356,13 +1364,19 @@ export class AgentManager {
   private onEvent(live: Live, raw: Record<string, unknown>): void {
     // Image data stays on the server; pages fetch it by ref.
     const event = this.images.strip(live.record.id, raw);
+    const previous = live.chat.queue.followUp.length;
     live.chat = applyPiEvent(live.chat, event);
+    if (live.assignedThrough && live.chat.queue.followUp.length < previous) {
+      const consumed = previous - live.chat.queue.followUp.length;
+      live.assignedThrough = Math.max(0, live.assignedThrough - consumed);
+    }
     this.publish(live, { type: "pi", event });
     if (event.type === "agent_start") {
       live.unstarted.clear();
       this.clearIdle(live);
       this.setStatus(live, "busy");
     } else if (event.type === "agent_settled") {
+      if (live.assignedThrough === 0) delete live.assignedThrough;
       live.unstarted.clear();
       this.setRouterStatus(live, undefined);
       if (event.aborted !== true) this.setWaiting(live, this.options.now());
@@ -1522,6 +1536,7 @@ export class AgentManager {
     if (live.process !== process) return;
     this.clearIdle(live);
     live.unstarted.clear();
+    delete live.assignedThrough;
     delete live.process;
     // The helpers' status came from this process. Their runners may live on, but nothing reports them now.
     if (live.children.length > 0) {

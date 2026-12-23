@@ -6,6 +6,7 @@
 //   hang-first  the first run of this label hangs until killed (so a test can cut it off with a restart); later
 //               runs of the label exit 0. A hung run ends by itself after two minutes.
 //   fail-first  the first run of this label prints "gate output: boom" and exits 1; later runs of the label exit 0
+//   fail-twice  as fail-first, but fails the first two runs
 //   pass-first  the first run of this label exits 0; later runs print "gate output: boom" and exit 1
 import { appendFileSync, readFileSync } from "node:fs";
 
@@ -28,8 +29,8 @@ if (mode === "vitest-fail") {
   console.log(fail("src/b.test.ts > subtracts"));
   process.exit(1);
 }
-if (mode === "fail-first") {
-  if (runsOfLabel() === 1) {
+if (mode === "fail-first" || mode === "fail-twice") {
+  if (runsOfLabel() <= (mode === "fail-twice" ? 2 : 1)) {
     console.log("gate output: boom");
     process.exit(1);
   }

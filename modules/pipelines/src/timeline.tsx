@@ -78,7 +78,7 @@ function stepState(run: PipelineRun, index: number): StepState {
   );
   const reported = live.length > 0 && live.every((turn) => turn.reportedAt !== undefined);
   if ((groups[own]?.length ?? 0) > 1 && isActive(run) && reported) return "done";
-  if (run.state === "failed") return "failed";
+  if (run.state === "failed" || run.recheck?.stage === run.stages[index]?.name) return "failed";
   if (run.state === "stopped") return "stopped";
   if (run.blocked) return "blocked";
   if (run.paused) return "paused";
@@ -393,20 +393,33 @@ function TurnBody({
   );
 }
 
-function GatesBody({ run, state }: { run: PipelineRun; state: StepState }) {
-  if (state === "failed") {
-    const { log } = runMessage(run);
-    if (!log) return null;
-    return (
-      <div className="mt-1.5">
-        <GateLog text={stripAnsi(log)} />
-      </div>
-    );
-  }
+function GatesBody({ run, stage, state }: { run: PipelineRun; stage: string; state: StepState }) {
+  const rounds = run.gateRuns.filter((item) => item.stage === stage);
+  const log = state === "failed" ? runMessage(run).log : undefined;
   return (
-    <p className="m-0 mt-1.5 text-sm text-muted">
-      {state === "done" ? "The gates passed." : "The gates have not finished."}
-    </p>
+    <div className="mt-1.5 flex flex-col gap-1.5 text-sm text-muted">
+      {state !== "failed" &&
+        (state === "done" ? "The gates passed." : "The gates have not finished.")}
+      {rounds.map(({ round, attempts }) =>
+        attempts?.map((attempt) => (
+          <div key={attempt.runId}>
+            Round {round}, gate {attempt.gate + 1}: {attempt.action} ·{" "}
+            {attempt.recheck
+              ? "Deliberate recheck"
+              : attempt.retry
+                ? "Automatic retry"
+                : "First attempt"}{" "}
+            · {attempt.status}
+            {attempt.exitCode !== undefined && ` (exit ${attempt.exitCode})`}
+            {attempt.retry && attempt.status === "succeeded" && " · Intermittent failure"}
+            {attempt.log && <GateLog text={attempt.log} />}
+          </div>
+        )),
+      )}
+      {log && !rounds.at(-1)?.attempts?.some((attempt) => attempt.log === log) && (
+        <GateLog text={stripAnsi(log)} />
+      )}
+    </div>
   );
 }
 
@@ -517,7 +530,8 @@ export function Timeline({
                   targetFinding={entry.key === targetKey ? targetFinding : undefined}
                 />
               ) : (
-                gatesState && <GatesBody run={run} state={gatesState} />
+                gatesState &&
+                stageName && <GatesBody run={run} stage={stageName} state={gatesState} />
               ))}
           </li>
         );

@@ -179,6 +179,35 @@ describe("Timeline", () => {
     expect(group?.textContent).toContain("1 minor");
   });
 
+  it("keeps the first failure folded and marks the passing retry as intermittent", async () => {
+    const passed = run({
+      state: "passed",
+      stageIndex: 2,
+      gateRuns: [
+        {
+          stage: "verify",
+          round: 1,
+          state: "passed",
+          attempts: [
+            {
+              gate: 1,
+              action: "test",
+              runId: "first",
+              retry: false,
+              status: "failed",
+              log: "first failure",
+            },
+            { gate: 1, action: "test", runId: "second", retry: true, status: "succeeded" },
+          ],
+        },
+      ],
+    });
+    const root = await mount(<Timeline run={passed} workspaceId="w1" now={600_000} />);
+    expect(root.textContent).toContain("First attempt · failed");
+    expect(root.textContent).toContain("Automatic retry · succeeded · Intermittent failure");
+    expect(root.querySelector("details:not([open]) pre")?.textContent).toBe("first failure");
+  });
+
   it("shows a Gates row with no escape codes when the run failed at a gates stage", async () => {
     const failed = run({
       state: "failed",

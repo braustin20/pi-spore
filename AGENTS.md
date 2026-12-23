@@ -34,7 +34,7 @@ agents across Git projects, with first-class Unity support. Read these before ch
   user clicks Merge in the PR tab and confirms (ADR 0142), or when the user chose "Open and merge when checks pass"
   on that PR's approval and the PR is ready (ADR 0164).
 
-## Delegation (ADR 0120, ADR 0162, ADR 0239)
+## Delegation (ADR 0120, ADR 0162, ADR 0244)
 
 - The chat plans and checks. Normally the pipeline writes the feature code: one slice is one `start_pipeline` run,
   its worker on `spore/auto`. The chat may write failing tests first, edit docs, and make tiny corrections.
@@ -60,7 +60,7 @@ agents across Git projects, with first-class Unity support. Read these before ch
   Resolve findings within the agreement and repeat on the final clean commit. Only by direction, refile unchanged
   work with revised text without new code review. Always get fresh publication approval.
 - One brief per run: one outcome, the files it may edit, one example of the pattern, the invariants, a short Out of
-  scope part (trust boundary, defences and features not to add, code to match), the tests to add (few), one pass or
+  scope part (trust boundary, defences and features not to add, code to match), the tests (few), one pass or
   fail command. One run per workspace at a time; wait for its end message.
 - After each run that passes, read the real diff and check it for conciseness: extra validation, duplicated types,
   code that skips an existing seam, changes outside the brief, tests of trivial behavior, and comments that restate
@@ -132,7 +132,10 @@ node scripts/check-workspace-viewport.mjs
   or every input combination. Prefer one test of a whole flow over many tiny ones. Reuse existing fixtures.
 - Test code should rarely outgrow the code it tests. When it does, the report says why.
 - Test behavior through public interfaces, not private helpers.
-- A bug fix comes with a test that fails without the fix; save that proof. Other tests need no proof (ADR 0206).
+- For a bug fix, use an existing test that reproduces the observed bug. If none does, add one. Save proof for each
+  regression test: failure for that bug before the fix or with the fix deliberately reverted, then the same test
+  passing with the fix in place. Restore any reverted fix. Report each regression test, existing or new, with
+  `regression: true` and the workspace artifact path as `proof`. Other tests need no proof (ADR 0241).
 
 ## Commit rules
 

@@ -54,7 +54,45 @@ export function registerPipelineTools(pi: ExtensionAPI, client: BridgeClient, en
     });
     return;
   }
-  if (env.chatKind !== "worker" || env.runRole || env.helper) return;
+  if (env.chatKind !== "worker" || env.runRole === "lane" || env.helper) return;
+
+  pi.registerTool({
+    name: "recheck_gate",
+    label: "Recheck test",
+    description:
+      "Use the one shared recheck of a test that failed twice on approved work. No worker or review restarts.",
+    promptSnippet: "Recheck one waiting test on the same approved revision",
+    executionMode: "sequential",
+    promptGuidelines: [
+      "Inspect the failure read-only first. A matching failure on unchanged base is evidence only. A failed gate alone is not a bug fix. Changed work needs normal review and gates.",
+    ],
+    parameters: Type.Object({
+      run: Type.String({ minLength: 1, description: "Pipeline run id from the waiting message" }),
+      failureId: Type.String({ minLength: 1, description: "Failed retry id from that message" }),
+    }),
+    async execute(toolCallId, params, signal) {
+      const { run } = await client.call(
+        PipelineRunAnswer,
+        `pipelines/${encodeURIComponent(params.run)}/recheck`,
+        {
+          body: { failureId: params.failureId },
+          receipt: toolCallId,
+          ...(signal ? { signal } : {}),
+        },
+      );
+      return {
+        content: [
+          {
+            type: "text" as const,
+            text: `Recheck requested for ${run.id}. Wait for the result; do not poll.`,
+          },
+        ],
+        details: { runId: run.id },
+        terminate: !env.runRole,
+      };
+    },
+  });
+  if (env.runRole) return;
 
   pi.registerTool({
     name: "start_pipeline",
@@ -99,7 +137,7 @@ export function registerPipelineTools(pi: ExtensionAPI, client: BridgeClient, en
       bugFix: Type.Optional(
         Type.Boolean({
           description:
-            "true when this slice fixes a bug someone observed: the card has the bug label, the user reported it, or a reviewer, a gate, or a live test found it. Its regression tests then need a fail-first proof. Default false",
+            "true when this slice fixes a bug someone observed: the card has the bug label, the user reported it, or a reviewer, a gate, or a live test found it. A failed gate alone is not a bug fix. Require proof of failure for that bug and success with the fix. Ask for a new regression test if no existing test reproduces it. Default false",
         }),
       ),
     }),

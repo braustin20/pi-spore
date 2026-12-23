@@ -61,6 +61,7 @@ export function fakePipelines(): {
     setPrDeclineReader: THROWS,
     reviewedPr: THROWS,
     cut: THROWS,
+    recheck: THROWS,
     requireModel: THROWS,
     report: THROWS,
     askStage: THROWS,

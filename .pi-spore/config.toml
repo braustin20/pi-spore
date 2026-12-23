@@ -23,6 +23,7 @@ run = [
   "npm", "test",
 ]
 description = "Vitest"
+repeatable_test = true
 exclusive = true
 
 # A workspace's own server, for the user (Run, then Open in the Actions panel) and for agents (ADR 0161). It builds,

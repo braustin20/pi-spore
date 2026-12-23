@@ -11,6 +11,7 @@ export interface PullRequests {
   storedState(workspaceId: string): PullRequest["state"] | undefined;
   /** The workspace's decline still applies while a replacement proposal awaits approval. */
   declined(workspaceId: string): DeclinedPr | undefined;
+  waitingForUser(workspaceId: string): boolean;
   /** The workspace's last observed open PR, not proof of a merge. */
   storedOpen(workspaceId: string): PullRequest | undefined;
   /**

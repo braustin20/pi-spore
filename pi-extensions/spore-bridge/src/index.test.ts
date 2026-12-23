@@ -1315,6 +1315,8 @@ describe("project agent tools", () => {
       const where = JSON.stringify(test.env);
       expect(pi.tools.has("ask_project_agent"), where).toBe(test.ask);
       expect(pi.tools.has("answer_project_question"), where).toBe(test.answer);
+      expect(pi.tools.has("ask_assigned_orchestrator"), where).toBe(test.answer);
+      expect(pi.tools.has("reply_to_planner"), where).toBe(test.ask);
       expect(rules.includes("Use ask_project_agent for a narrow question"), where).toBe(
         test.askRules,
       );
@@ -2144,6 +2146,7 @@ describe("spore-bridge run tools", () => {
 
   it("gives the orchestrator start_pipeline and the rules that use it", () => {
     expect(fakePi().tools.has("start_pipeline")).toBe(true);
+    expect(fakePi().tools.has("recheck_gate")).toBe(true);
     expect(RULES).toContain("start_pipeline");
     expect(RULES).toContain("Do not start `worker` subagents for feature code");
   });
@@ -2152,9 +2155,11 @@ describe("spore-bridge run tools", () => {
     const without = (env: Record<string, string>) => {
       for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
       expect(fakePi().tools.has("start_pipeline")).toBe(false);
+      expect(fakePi().tools.has("recheck_gate")).toBe(env.PI_SPORE_RUN_ROLE === "coordinator");
       for (const key of Object.keys(env)) vi.stubEnv(key, undefined);
     };
     without({ PI_SPORE_RUN_ROLE: "coordinator", PI_SPORE_RUN_ID: "U1" });
+    without({ PI_SUBAGENT_CHILD: "1" });
     without({ PI_SPORE_RUN_ROLE: "lane", PI_SPORE_RUN_ID: "U1" });
     without({ PI_SPORE_CHAT_KIND: "side" });
     without({ PI_SPORE_CHAT_KIND: "planner" });
