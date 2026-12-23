@@ -4,12 +4,13 @@ import { ApprovalsKey, HomeItemsKey } from "@pi-spore/mod-attention/server";
 import { BridgeKey, type DeclinedPr } from "@pi-spore/mod-bridge/server";
 import { CardsKey } from "@pi-spore/mod-kanban/server";
 import { PipelinesKey } from "@pi-spore/mod-pipelines/server";
-import { ProjectsKey, type VcsProvider } from "@pi-spore/mod-projects/server";
+import { ProjectsKey, type PublishOps, type VcsProvider } from "@pi-spore/mod-projects/server";
 import { RunsKey } from "@pi-spore/mod-runs/server";
 import { WorkspacesKey } from "@pi-spore/mod-workspaces/server";
 import {
   ApiError,
   type BridgeCaller,
+  type ReviewedPushOps,
   type ServerModule,
   type StepOutcome,
 } from "@pi-spore/module-api";
@@ -24,9 +25,11 @@ import {
   type PrStatus,
   type PrTry,
   type PrWatchState,
+  PublicationInspection,
   PublishRequest,
   type PullRequest,
   PushRequest,
+  parse,
   parseJsonBody,
   WatchRequest,
   type Workspace,
@@ -1063,6 +1066,72 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
           if (!checkPublication)
             throw new ApiError(422, "not_supported", "No publication authority registered");
           return checkPublication(caller, target);
+        },
+        async preflightPublication(identity, inspection) {
+          const caller = { ...identity };
+          const { workspaceId } = caller;
+          const proposal = Object.freeze(
+            parse(PublicationInspection, { ...inspection }, "publication inspection"),
+          );
+          const { repository, base, line, headId, baseId } = proposal;
+          const { projectId, path } = workspaces.get(workspaceId);
+          const target = { projectId, repository, base, line };
+          const prepare = async () => {
+            refusePending(workspaceId);
+            const authority = await checkPublication?.(caller, target);
+            if (!authority)
+              throw new ApiError(
+                403,
+                "publication_denied",
+                "No delegated publication for this assignment",
+              );
+            if (!pipelines.reviewedPublication)
+              throw new ApiError(422, "not_supported", "No supervised review evidence provider");
+            const review = await pipelines.reviewedPublication(caller, { base, line, headId });
+            const recheck = () => {
+              refusePending(workspaceId);
+              authority.recheck();
+              authority.requireRun(review.runId);
+              review.recheck();
+            };
+            recheck();
+            const publish: (PublishOps & Partial<ReviewedPushOps>) | undefined = (
+              await providerOf(workspaces.get(workspaceId))
+            ).publish;
+            if (!publish?.prepareReviewedPush)
+              throw new ApiError(422, "not_supported", "This project cannot pin a reviewed push");
+            await gh.verifyNewTarget(path, proposal);
+            const send = await publish.prepareReviewedPush(path, {
+              repository,
+              line,
+              headId,
+              baseId,
+              from: review.from,
+            });
+            recheck();
+            return { authority, review, send, recheck };
+          };
+          const first = await prepare();
+          const { reference, generation, ticket } = first.authority;
+          let used = false;
+          return {
+            reference,
+            generation,
+            ticket,
+            runId: first.review.runId,
+            proposal,
+            async push() {
+              if (used)
+                throw new ApiError(409, "publication_attempted", "This push was already requested");
+              used = true;
+              first.recheck();
+              const ready = await prepare();
+              await ready.send(() => {
+                first.recheck();
+                ready.recheck();
+              });
+            },
+          };
         },
         open: openPullRequest,
         declined,

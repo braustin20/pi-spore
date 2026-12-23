@@ -38,7 +38,8 @@ import {
 } from "@pi-spore/mod-supervision-evidence/server";
 import { vcsGitModule } from "@pi-spore/mod-vcs-git/server";
 import { type Workspaces, WorkspacesKey, workspacesModule } from "@pi-spore/mod-workspaces/server";
-import { ApiError } from "@pi-spore/module-api";
+import { ApiError, type Exec } from "@pi-spore/module-api";
+import { exec as realExec } from "@pi-spore/server-core";
 import { createTestServer, type TestServer } from "@pi-spore/server-core/testing";
 import {
   Approval,
@@ -113,6 +114,7 @@ async function boot(
   home = join(scratch, "home"),
   holdUnbound = false,
   scheduling = false,
+  exec?: Exec,
 ) {
   const fake = fileURLToPath(new URL("../../agents/test-fixtures/fake-pi.mjs", import.meta.url));
   agents = createAgentsModule({
@@ -178,7 +180,13 @@ async function boot(
         },
       },
     ],
-    { home, firstId, startAt: 1_700_000_000_000 + firstId, listen: !!script },
+    {
+      home,
+      firstId,
+      startAt: 1_700_000_000_000 + firstId,
+      listen: !!script,
+      ...(exec && { exec }),
+    },
   );
 }
 
@@ -254,7 +262,12 @@ const terms = {
 
 function authorize(
   versionId: string,
-  members: { cardId: string; reference?: string; bindings?: unknown[] }[],
+  members: {
+    cardId: string;
+    reference?: string;
+    bindings?: unknown[];
+    publication?: typeof publication;
+  }[],
   activeLimit = 1,
 ) {
   const projectId = cards.get(cardId).projectId as string;
@@ -264,7 +277,7 @@ function authorize(
     projectId,
     activeLimit,
   );
-  members.forEach(({ cardId, reference = "fixture", bindings = [] }, position) => {
+  members.forEach(({ cardId, reference = "fixture", bindings = [], publication }, position) => {
     const grant = JSON.stringify({
       projectId,
       cardId,
@@ -272,6 +285,7 @@ function authorize(
       ...terms,
       activeLimit,
       bindings,
+      publication,
     });
     server.store.run(
       "INSERT OR REPLACE INTO supervision_dispatch_grants VALUES (?, 1, ?)",
@@ -1591,6 +1605,184 @@ async function consent() {
 }
 
 const publication = { repository: "github.com/example/game" };
+
+async function reviewedWorkspace() {
+  const project = await projects.get(cards.get(cardId).projectId as string);
+  versionId = drafts.propose(
+    project,
+    { key: "publish", hash: "publish" },
+    {
+      selection: { cardIds: [cardId] },
+      activeLimit: 1,
+      plans: [plan(cardId)],
+    },
+  ).versionId;
+  authorize(versionId, [{ cardId, publication }]);
+  await stop();
+  const script = join(scratch, "script.json");
+  writeFileSync(
+    script,
+    JSON.stringify({ worker: [done], reviewer: [{ summary: "Reviewed", verdict: "approve" }] }),
+  );
+  const pushes: (readonly string[])[] = [];
+  const target = {
+    url: `https://${publication.repository}`,
+    base: { name: "main", target: { oid: "" } },
+    head: null as { name: string } | null,
+    pullRequests: { totalCount: 0 },
+  };
+  let revoke = false;
+  const exec = (async (command, args, options) => {
+    if (command === "gh") {
+      expect(args).toContain("github.com");
+      expect(args.join(" ")).toContain("CLOSED");
+      return { code: 0, stdout: JSON.stringify({ data: { repository: target } }), stderr: "" };
+    }
+    if (command === "git" && args.includes("push")) {
+      pushes.push(args);
+      return { code: 0, stdout: `*\t${args.at(-1)}\t[new branch]\n`, stderr: "" };
+    }
+    const result = await realExec(command, args, options);
+    if (revoke && args.includes("--ignore-submodules=none") && args.includes("status"))
+      activate(false);
+    return result;
+  }) as Exec;
+  await boot(1000, script, join(scratch, "home"), false, false, exec);
+  const { workspaceId, chatId: agentId } = await delivered();
+  const caller = { workspaceId, agentId };
+  const { path, line } = workspaces.get(workspaceId);
+  if (!line) throw new Error("Missing branch");
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: path, encoding: "utf8" }).trim();
+  git("remote", "add", "origin", `${target.url}.git`);
+  writeFileSync(join(path, "contrast"), "changed");
+  git("add", "contrast");
+  git(
+    "-c",
+    "user.name=Test",
+    "-c",
+    "user.email=test@example.invalid",
+    "commit",
+    "-qm",
+    "Adjust contrast",
+  );
+  target.base.target.oid = git("rev-parse", "main");
+  const inspection = {
+    ...publication,
+    line,
+    base: "main",
+    baseId: target.base.target.oid,
+    headId: git("rev-parse", "HEAD"),
+    title: "Contrast",
+    body: "Tested",
+    inspectedScopeChecksAndPrivacy: true as const,
+  };
+  const prepare = () => prs.preflightPublication(caller, inspection);
+  const home = server.paths.root;
+  writeFileSync(
+    join(home, "settings.json"),
+    JSON.stringify({ tiers: { "spore/auto": "medium", "fake/strong": "heavy" } }),
+  );
+  mkdirSync(join(home, "pipelines"), { recursive: true });
+  writeFileSync(
+    join(home, "pipelines/default.toml"),
+    `id = "default"
+[[stage]]
+name = "implement"
+role = "worker"
+tier = "route"
+[[stage]]
+name = "review"
+role = "reviewer"
+model = "fake/strong"
+[[stage]]
+name = "gates"
+gates = ["check", "test"]`,
+  );
+  const config = join(project.path, ".pi-spore/config.toml");
+  mkdirSync(join(project.path, ".pi-spore"), { recursive: true });
+  const run = JSON.stringify([process.execPath, "-e", "process.exit(0)"]);
+  writeFileSync(config, `[actions.check]\nrun = ${run}\n[actions.test]\nrun = ${run}\n`);
+  const ended = new Promise<PipelineRun>((resolve) => pipelines.afterRunEnded(resolve));
+  expect((await bridge(workspaceId, agentId).start()).status).toBe(201);
+  const reviewed = await ended;
+  expect(reviewed.state).toBe("passed");
+  return {
+    caller,
+    git,
+    target,
+    pushes,
+    inspection,
+    prepare,
+    reviewed,
+    config,
+    revokeOnCheck: () => {
+      revoke = true;
+    },
+  };
+}
+
+it("binds a new publication to the inspected text, supervised review and current gates", {
+  timeout: 15_000,
+}, async () => {
+  const { caller, inspection, prepare, reviewed, config, pushes } = await reviewedWorkspace();
+  const ready = await prepare();
+  expect(ready.runId).toBe(reviewed.id);
+  expect(pushes).toEqual([]);
+  inspection.title = "Replacement";
+  expect(ready.proposal.title).toBe("Contrast");
+  await ready.push();
+  expect(pushes[0]?.slice(-2)).toEqual([
+    `https://${publication.repository}.git`,
+    `${inspection.headId}:refs/heads/${inspection.line}`,
+  ]);
+  await expect(ready.push()).rejects.toMatchObject({ code: "publication_attempted" });
+  await expect(
+    prs.preflightPublication(caller, { ...inspection, headId: inspection.baseId }),
+  ).rejects.toMatchObject({ code: "pr_review_required" });
+  writeFileSync(config, "");
+  await expect(prepare()).rejects.toMatchObject({ code: "pr_review_required" });
+  expect(pushes).toHaveLength(1);
+});
+
+it("refuses the same passed revision without a clean checkout and a current assignment receipt", {
+  timeout: 15_000,
+}, async () => {
+  const { caller, prepare, reviewed, pushes } = await reviewedWorkspace();
+  const dirty = join(workspaces.get(caller.workspaceId).path, "unreviewed");
+  writeFileSync(dirty, "extra");
+  await expect(prepare()).rejects.toMatchObject({ code: "pr_review_required" });
+  rmSync(dirty);
+  server.store.run("DELETE FROM supervision_dispatch_runs WHERE runId = ?", reviewed.id);
+  await expect(prepare()).rejects.toMatchObject({ code: "supervision_denied" });
+  expect(pushes).toEqual([]);
+});
+
+it("blocks ambiguous push URLs, mismatched GitHub targets, prior PRs and revocation at dispatch", {
+  timeout: 15_000,
+}, async () => {
+  const { git, inspection, target, prepare, pushes, revokeOnCheck } = await reviewedWorkspace();
+  const invalid = { code: "publication_target" };
+  const conflict = { code: "publication_conflict" };
+  git("remote", "set-url", "--push", "origin", "git@github.com:example/other.git");
+  await expect(prepare()).rejects.toMatchObject(invalid);
+  git("remote", "set-url", "--add", "--push", "origin", target.url);
+  await expect(prepare()).rejects.toMatchObject(invalid);
+  git("config", "--unset-all", "remote.origin.pushurl");
+  target.base.name = "different";
+  await expect(prepare()).rejects.toMatchObject(invalid);
+  target.base.name = "main";
+  target.pullRequests.totalCount = 1;
+  await expect(prepare()).rejects.toMatchObject(conflict);
+  target.pullRequests.totalCount = 0;
+  target.head = { name: inspection.line };
+  await expect(prepare()).rejects.toMatchObject(conflict);
+  target.head = null;
+  const ready = await prepare();
+  revokeOnCheck();
+  await expect(ready.push()).rejects.toMatchObject({ code: "supervision_denied" });
+  expect(pushes).toEqual([]);
+});
 
 async function publicationFor(id: string) {
   await reconciled(() => !!cards.get(id).workspaceId);

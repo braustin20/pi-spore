@@ -951,8 +951,12 @@ export const supervisionDispatchModule: ServerModule = {
       return coverage?.plan ?? null;
     });
 
-    prs.setPublicationAuthority(async ({ workspaceId, agentId }, target) => {
-      const coverage = await prepareCoverage(workspaceId, agentId);
+    prs.setPublicationAuthority(async ({ workspaceId, agentId, readOnly }, target) => {
+      if (readOnly) throw denied("Publication requires the assigned orchestrator");
+      // Checkout evidence can include Git diagnostics with private remote URLs.
+      const coverage = await prepareCoverage(workspaceId, agentId).catch(() => {
+        throw denied("Cannot verify the live publication assignment and checkout");
+      });
       if (!coverage) return;
       const { publication, lifecycle, line, plan, reference, ticket } = coverage;
       if (plan.result.kind !== "pr") throw denied("This member requires a non-code result");
@@ -973,7 +977,16 @@ export const supervisionDispatchModule: ServerModule = {
           throw denied("Publication requires a new pull request without prior decisions");
       };
       recheck();
-      return { reference, generation: lifecycle.generation, ticket, recheck };
+      return {
+        reference,
+        generation: lifecycle.generation,
+        ticket,
+        recheck,
+        requireRun(runId) {
+          if (supervised(runId)?.grantHash !== coverage.grantHash)
+            throw denied("The reviewed run was not admitted under this assignment");
+        },
+      };
     });
 
     host.use(BridgeKey).setResultSubmitter(({ workspaceId, agentId }, path, key) => {
@@ -1009,6 +1022,8 @@ export const supervisionDispatchModule: ServerModule = {
         if (cutOf && supervised(cutOf)?.grantHash !== grantHash)
           throw denied("The passed run was not admitted under this plan");
         store.run("INSERT INTO supervision_dispatch_runs VALUES (?, ?)", runId, grantHash);
+        if (coverage.publication && plan.result.kind === "pr" && plan.result.base && !cutOf)
+          return { line: coverage.line, base: plan.result.base };
       };
     });
 

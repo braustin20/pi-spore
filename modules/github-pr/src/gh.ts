@@ -4,6 +4,7 @@ import {
   type PrCheckState,
   type PrMergeable,
   type PrReview,
+  type PublicationInspection,
   type PullRequest,
   parse,
   stripAnsi,
@@ -20,6 +21,27 @@ export interface PrView {
   pr: PullRequest;
   mergeOid: string | null;
 }
+
+const TARGET_QUERY = `query($owner:String!, $name:String!, $base:String!, $head:String!, $line:String!) {
+  repository(owner:$owner, name:$name) {
+    url
+    base:ref(qualifiedName:$base) { name target { oid } }
+    head:ref(qualifiedName:$head) { name }
+    pullRequests(first:1, headRefName:$line, states:[OPEN,CLOSED,MERGED]) { totalCount }
+  }
+}`;
+
+const TargetResponse = Type.Object({
+  errors: Type.Optional(Type.Array(Type.Unknown(), { maxItems: 0 })),
+  data: Type.Object({
+    repository: Type.Object({
+      url: Type.String(),
+      base: Type.Object({ name: Type.String(), target: Type.Object({ oid: Type.String() }) }),
+      head: Type.Union([Type.Null(), Type.Object({ name: Type.String() })]),
+      pullRequests: Type.Object({ totalCount: Type.Integer({ minimum: 0 }) }),
+    }),
+  }),
+});
 
 const PR_FIELDS = [
   "number",
@@ -249,6 +271,52 @@ export class Gh {
     } catch (error) {
       throw new ApiError(422, "gh_failed", (error as Error).message);
     }
+  }
+
+  async verifyNewTarget(cwd: string, { repository, base, baseId, line }: PublicationInspection) {
+    const [, owner, name] = repository.split("/");
+    const invalid = () =>
+      new ApiError(
+        409,
+        "publication_target",
+        "Cannot verify the approved GitHub repository, base commit and branch history",
+      );
+    let target: Static<typeof TargetResponse>["data"]["repository"];
+    try {
+      const output = await this.ok(cwd, [
+        "api",
+        "--hostname",
+        "github.com",
+        "graphql",
+        "-f",
+        `query=${TARGET_QUERY}`,
+        "-f",
+        `owner=${owner}`,
+        "-f",
+        `name=${name}`,
+        "-f",
+        `base=refs/heads/${base}`,
+        "-f",
+        `head=refs/heads/${line}`,
+        "-f",
+        `line=${line}`,
+      ]);
+      target = this.json(TargetResponse, output, "GitHub target").data.repository;
+    } catch {
+      throw invalid();
+    }
+    if (
+      target.url !== `https://${repository}` ||
+      target.base.name !== base ||
+      target.base.target.oid !== baseId
+    )
+      throw invalid();
+    if (target.head || target.pullRequests.totalCount !== 0)
+      throw new ApiError(
+        409,
+        "publication_conflict",
+        "The assigned GitHub branch already exists or has pull request history",
+      );
   }
 
   /** The PR of a number, URL, or branch; undefined when the branch has none. */

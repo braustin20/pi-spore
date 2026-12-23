@@ -129,6 +129,7 @@ export {
   DiffList,
   DiffNote,
   FileDiff,
+  GitRemoteName,
   SendCommentsResponse,
   StageCommentsRequest,
 } from "./changes.js";
@@ -302,6 +303,7 @@ export {
   PrStatus,
   PrTry,
   PrWatchState,
+  PublicationInspection,
   PublishRequest,
   PullRequest,
   PushLineRequest,

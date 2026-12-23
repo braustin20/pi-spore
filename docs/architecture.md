@@ -787,6 +787,13 @@ interface ChangeOps {
     refs/heads/<line>:refs/heads/<line>`, never `--force`; a rejected push is 409 `push_failed` with git's message.
     With a pinned commit, use its ID instead of the source ref and set the branch's remote and merge ref after
     success. Moving the local branch during publication cannot substitute another commit.
+  - `prepareReviewedPush` is separate. Require one named remote and no conflicting branch or default
+    push remote. Check all effective fetch and push URLs against the approved GitHub repository. Accept
+    one HTTPS or Git SSH address each, without credentials or rewrite rules. Check the assigned checkout,
+    clean tree and unique fork of the verified GitHub base commit and reviewed head. Push only the pinned
+    commit to the exact branch at the verified literal push address, without force, extra tags or submodule
+    pushes. Require Git to report new branch creation. GitHub reads and Git push are not atomic: even an
+    unexpected fast-forward is an uncertain effect, not evidence of ownership. Keep diagnostics private.
     `GIT_TERMINAL_PROMPT=0`, so a missing credential fails instead of waiting.
 - Git integrate (`modules/vcs-git/src/integrate.ts`): `merge`, `commit`, and `abort` first read the copy's current
   branch and refuse with 409 `not_run_line` unless it starts with `run/`. That is the code-level rule that pi-spore
@@ -995,6 +1002,13 @@ fail_first = "artifact"
     inventory and clean revision. Empty or incomplete comparisons, changed inventories, later fixes, polish, cuts,
     running or failed runs cannot supply evidence. The server does not infer bug labels, task scope, the right
     pipeline or consent from Git; those remain planning obligations.
+  - Under fixture-only publication consent, supervised admission returns the assigned line and base for
+    a qualifying normal run. Record supervised `pr_review` evidence instead of a decline ID. Snapshot all
+    gate definitions and the clean head even without repeatable tests. `PipelinesKey.reviewedPublication`
+    requires the asking chat's newest passed run, approvals since the last worker turn and all stages on
+    the exact revision. Recheck the comparison and omissions, proofs, pipeline and action hashes and clean
+    checkout. Return the run ID and reviewed fork for assignment and GitHub comparison checks. A user run,
+    cut or pass without this evidence cannot qualify.
 - **Reuse** (ADR 0158). `PipelinesKey.start` takes `previousRunId`, a run of the same workspace with a worker. A
   pipeline whose worker stage has `worker = "reuse"` needs it (400 otherwise), refuses `workerModel`, and any other
   pipeline refuses `previousRunId`. The run stores it and the workspace head at start (`fix_base`). Its worker stage
@@ -2246,9 +2260,17 @@ Requirements R9.
   stored PR or decline blocks this check. A match returns the reference, generation, ticket and synchronous
   `recheck` for the last instant before a send. It checks live coverage, including the lease, and local target
   bindings, not GitHub or the effective push destination. No production flow uses this result yet.
-  - Publication still needs verified destination and PR history, the assigned orchestrator's inspection of
-    the exact diff, text and images, independent review and gates for the clean head and a durable creation
-    record. Discovery cannot authorize adoption. Hold uncertainty on Home. A future combined opt-in must
+  - `PullRequestsKey.preflightPublication(caller, inspection)` is read-only. The authenticated orchestrator
+    attests to scope, plan checks and privacy for the exact diff, text and images. `PublicationInspection`
+    fixes repository, base and line, base and head commit IDs, title and body. This judgment grants nothing.
+    Check the live assignment and reviewed run's grant hash, refuse pending approvals and require the verified
+    push target. Query github.com explicitly for the repository, base commit, absence of the assigned branch
+    and zero PRs from that line across all states. Never adopt a match.
+  - The result binds the frozen proposal, run ID, reference, generation and ticket. Its single-use `push()`
+    repeats preflight and rechecks both leases, the run and local decisions synchronously at process launch.
+    No production choice or caller, creation, recovery or follow-up yet. Before use, record durable intent and
+    the one PR identity. Only trusted server evidence can permit owned recovery or updates. Hold uncertainty
+    on Home. A future combined opt-in must
     cover merge explicitly and revalidate the original PR, reviewed head, checks, reviews and feedback before
     head-matched dispatch. No auto-merge. Pause stops new sends, Resume requires fresh checks and End is
     permanent. No control recalls submitted effects.

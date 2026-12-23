@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import type { ChangeOps, PublishOps, WorkspaceLocation } from "@pi-spore/mod-projects/server";
-import { ApiError, type Exec } from "@pi-spore/module-api";
+import { ApiError, type Exec, type ReviewedPushOps } from "@pi-spore/module-api";
 import { readFileInside } from "@pi-spore/module-api/node";
 import {
   ChangeComparison,
@@ -11,6 +11,7 @@ import {
   type DiffHunk,
   type DiffLine,
   FileDiff,
+  GitRemoteName,
   parse,
 } from "@pi-spore/shared";
 
@@ -495,9 +496,99 @@ export function createGitChanges(exec: Exec): ChangeOps {
 }
 
 /** Pushes a branch to its remote without force: a rejected push is an error, never a rewrite. */
-export function createGitPublish(exec: Exec): PublishOps {
+export function createGitPublish(exec: Exec): PublishOps & ReviewedPushOps {
   const run = runner(exec);
   return {
+    async prepareReviewedPush(cwd, { repository, line, headId, baseId, from }) {
+      const branch = `refs/heads/${line}`;
+      const invalid = () =>
+        new ApiError(
+          409,
+          "publication_target",
+          "Cannot verify a single Git push destination and reviewed branch for this repository",
+        );
+      let destination: string;
+      try {
+        const git = (...args: string[]) => run(cwd, args);
+        const remote = parse(
+          GitRemoteName,
+          (await git("remote")).replace(/\n$/, ""),
+          "publication remote",
+        );
+        for (const key of [
+          `branch.${line}.remote`,
+          `branch.${line}.pushRemote`,
+          "remote.pushDefault",
+        ]) {
+          const configured = await run(cwd, ["config", "--get-all", key], [0, 1]);
+          if (configured && configured !== `${remote}\n`) throw invalid();
+        }
+        // A literal push URL can itself be rewritten a second time by Git.
+        const rewrites = await run(
+          cwd,
+          ["config", "--name-only", "--get-regexp", "^url\\..*\\.(push)?insteadof$"],
+          [0, 1],
+        );
+        if (rewrites) throw invalid();
+        const urls = [
+          `https://${repository}`,
+          `ssh://git@${repository}`,
+          `git@${repository.replace("/", ":")}`,
+        ];
+        const address = async (...flags: string[]) => {
+          const output = await git("remote", "get-url", "--all", ...flags, remote);
+          const url = output.slice(0, -1);
+          if (
+            !output.endsWith("\n") ||
+            !urls.some((expected) => url === expected || url === `${expected}.git`)
+          )
+            throw invalid();
+          return url;
+        };
+        await address();
+        destination = await address("--push");
+        if (
+          (await git("symbolic-ref", "HEAD")) !== `${branch}\n` ||
+          (await git("rev-parse", "--verify", branch)) !== `${headId}\n` ||
+          (await git("--no-replace-objects", "merge-base", "--all", baseId, headId)) !==
+            `${from}\n` ||
+          (await git("status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none"))
+        )
+          throw invalid();
+      } catch {
+        throw invalid();
+      }
+      return async (recheck) => {
+        recheck();
+        const result = await exec(
+          "git",
+          [
+            "push",
+            "--porcelain",
+            "--no-follow-tags",
+            "--recurse-submodules=no",
+            "--",
+            destination,
+            `${headId}:${branch}`,
+          ],
+          {
+            cwd,
+            timeoutMs: 300_000,
+            env: { GIT_TERMINAL_PROMPT: "0" },
+          },
+        ).catch(() => undefined);
+        // A successful fast-forward or up-to-date result is not evidence of creating our branch.
+        const created = result?.stdout
+          .split("\n")
+          .some((row) => row.startsWith("*\t") && row.split("\t")[1]?.endsWith(`:${branch}`));
+        if (result?.code !== 0 || !created)
+          throw new ApiError(
+            409,
+            "push_failed",
+            "Reviewed branch creation failed or could not be confirmed",
+          );
+      };
+    },
     async push(location: WorkspaceLocation, line: string, pinnedHeadId?: string) {
       const cwd = location.path;
       const configured = await exec("git", ["config", "--get", `branch.${line}.remote`], {

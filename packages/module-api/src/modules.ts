@@ -51,6 +51,14 @@ export interface Exec {
   (command: string, args: readonly string[], options: ExecOptions): Promise<ExecResult>;
 }
 
+/** Optional VCS publication capability. Preparation is read-only; recheck runs at process dispatch. */
+export interface ReviewedPushOps {
+  prepareReviewedPush(
+    path: string,
+    target: { repository: string; line: string; headId: string; baseId: string; from: string },
+  ): Promise<(recheck: () => void) => Promise<void>>;
+}
+
 export interface HomePaths {
   root: string;
   worktrees: string;
