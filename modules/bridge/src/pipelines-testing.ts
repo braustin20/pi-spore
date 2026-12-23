@@ -63,10 +63,10 @@ export const tearDown = async () => {
 };
 
 /** The fake Pi's script (see fake-pi.mjs), and a file that records how each agent process was launched. */
-export function scriptEnv(script: Record<string, unknown[]>) {
-  const file = join(scratch, "script.json");
+export function scriptEnv(script: Record<string, unknown[]>, root = scratch) {
+  const file = join(root, "script.json");
   writeFileSync(file, JSON.stringify(script));
-  return { FAKE_PI_SCRIPT: file, FAKE_PI_RECORD: join(scratch, "record.jsonl") };
+  return { FAKE_PI_SCRIPT: file, FAKE_PI_RECORD: join(root, "record.jsonl") };
 }
 
 /** A server with every module a pipeline run needs, the fake Pi, and a real HTTP port for it to call. */
@@ -317,11 +317,11 @@ export const ran = (): string[] =>
   existsSync(counterOf()) ? readFileSync(counterOf(), "utf8").split("\n").filter(Boolean) : [];
 
 /** config.toml text that declares each action as the gate-action fixture in the given mode. */
-export const config = (modes: Record<string, string>) =>
+export const config = (modes: Record<string, string>, counter = counterOf()) =>
   Object.entries(modes)
     .map(
       ([name, mode]) =>
-        `[actions.${name}]\nrun = ${JSON.stringify([process.execPath, GATE_ACTION, counterOf(), name, mode])}\n`,
+        `[actions.${name}]\nrun = ${JSON.stringify([process.execPath, GATE_ACTION, counter, name, mode])}\n`,
     )
     .join("\n");
 

@@ -57,10 +57,12 @@ import {
   PipelineReturnsKey,
   type Pipelines,
   PipelinesKey,
+  type PrRevision,
   type StartRunRequest,
 } from "./contract.js";
 import { type AddedLines, type DiffRender, NO_DIFF, renderDiff } from "./diff.js";
 import { cutPipeline, loadPipelines, ROUTE_MODEL } from "./files.js";
+import { approved, diffDigest, type PrReview, sameRevision, supportsReview } from "./pr-review.js";
 
 export * from "./contract.js";
 
@@ -174,6 +176,7 @@ const MIGRATIONS = [
    );`,
   `ALTER TABLE pipelines_runs ADD COLUMN committed_return_id TEXT;
    ALTER TABLE pipelines_stage_deliveries ADD COLUMN turn_id TEXT;`,
+  "ALTER TABLE pipelines_runs ADD COLUMN pr_review TEXT",
 ];
 
 /** The approval kind filed when a review stage uses its last round on a REVISE. */
@@ -228,9 +231,13 @@ interface RunRow {
   round_action: RoundLimitSubject["action"] | null;
   bug_fix: number;
   cuts: string | null;
+  pr_review: string | null;
   created_at: number;
   ended_at: number | null;
 }
+
+const prOf = (run: RunRow): PrReview | undefined =>
+  run.pr_review ? (JSON.parse(run.pr_review) as PrReview) : undefined;
 
 /** A gate member that ended red in a gate round: a failed or cancelled action, or a missing fail-first proof. */
 interface GateRed {
@@ -500,11 +507,12 @@ const reviewPrompt = (
   fixPass?: FixPass,
   taskReport?: string,
   added?: AddedLines,
+  accumulated = false,
 ) =>
   [
     stage.role === "adversarial-reviewer"
-      ? `You are the "${stage.name}" stage, round ${round} of ${stage.rounds ?? 1}. Try to break the worker's change: hunt for wrong assumptions, edge cases, and failure paths the brief implies.`
-      : `You are the "${stage.name}" stage, round ${round} of ${stage.rounds ?? 1}. Review the worker's change against the brief.`,
+      ? `You are the "${stage.name}" stage, round ${round} of ${stage.rounds ?? 1}. Try to break ${accumulated ? "the accumulated PR" : "the worker's change"}: hunt for wrong assumptions, edge cases, and failure paths the brief implies.`
+      : `You are the "${stage.name}" stage, round ${round} of ${stage.rounds ?? 1}. Review ${accumulated ? "the accumulated PR" : "the worker's change"} against the brief.`,
     "You are read-only. Do not edit files.",
     "",
     `Turn: ${turnId}`,
@@ -520,7 +528,7 @@ const reviewPrompt = (
     bugFix
       ? "This run fixes an observed bug."
       : "This run is not a bug fix; its tests need no fail-first proof.",
-    "The worker listed these new tests:",
+    accumulated ? "New tests across the PR:" : "The worker listed these new tests:",
     ...bullets(tests),
     ...(bugFix
       ? [
@@ -528,7 +536,9 @@ const reviewPrompt = (
         ]
       : []),
     "Check that every test the change adds is in this list; a test that is not listed is a finding.",
-    "Check that each test the brief suggests is there, or that the worker's report says why it is not.",
+    accumulated
+      ? "Check each test the brief suggests. Return findings to the chat for correction."
+      : "Check that each test the brief suggests is there, or that the worker's report says why it is not.",
     ...(taskReport ? [`The worker's report: ${taskReport}`] : []),
     ...(stage.role === "adversarial-reviewer"
       ? [
@@ -763,6 +773,7 @@ export const pipelinesModule: ServerModule = {
     const userDir = join(host.home.root, "pipelines");
     const bootId = host.newId();
     let laneLookup: Parameters<Pipelines["setLaneLookup"]>[0] | undefined;
+    let readDecline: Parameters<Pipelines["setPrDeclineReader"]>[0] | undefined;
     let prepareAdmission: PipelineAdmission | undefined;
     host.provide(PipelineAdmissionKey, (prepare) => {
       if (prepareAdmission) throw new Error("Pipeline admission already registered");
@@ -1211,6 +1222,10 @@ export const pipelinesModule: ServerModule = {
         const review = lastReview(stage.name);
         if (!review?.report?.verdict) continue;
         reviews.push(`- Stage "${stage.name}", round ${review.round}: ${review.report.verdict}`);
+        if (prOf(run)?.only) {
+          reviews.push(review.report.summary, ...findingLines(review.report));
+          continue;
+        }
         for (const [index, finding] of (review.report.findings ?? []).entries()) {
           const where = whereOf(finding);
           const answer = answers.get(`${review.id}:${index}`);
@@ -1592,6 +1607,11 @@ export const pipelinesModule: ServerModule = {
       } = {},
     ): string => {
       const turnId = host.newId();
+      // Even an unchanged head cannot carry approvals across a fix or polish turn.
+      if (role === "worker" && kind !== "task" && run.pr_review) {
+        const { approvalId, agentId, only } = prOf(run) as PrReview;
+        savePr(run, { approvalId, agentId, only, stages: [] });
+      }
       host.store.run(
         `INSERT INTO pipelines_turns (id, run_id, stage_index, stage, round, kind, role, agent_id, model_note, fix_for, attempts, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -1775,6 +1795,97 @@ export const pipelinesModule: ServerModule = {
       return ops ? renderDiff(ops, location, base) : { text: NO_DIFF };
     };
 
+    const cleanRevision = async (workspaceId: string): Promise<PrRevision> => {
+      const { workspace, project, ops, location } = await changesOf(workspaceId);
+      const { line } = workspace;
+      const base = workspace.base ?? (await ops?.defaultBase(project));
+      const [checkout, dirty] = await Promise.all([
+        projects.vcsFor(project).lines?.list({ ...project, path: location.path }),
+        uncommittedFiles(workspaceId),
+      ]);
+      const headId = await ops?.head(location);
+      if (!line || !base || !headId || checkout?.current !== line || dirty.length)
+        throw new Error(
+          "PR review needs a clean commit on the workspace branch and a comparison base",
+        );
+      return { line, base, headId };
+    };
+
+    const savePr = (run: RunRow, review?: PrReview) => {
+      run.pr_review = review ? JSON.stringify(review) : null;
+      host.store.run("UPDATE pipelines_runs SET pr_review = ? WHERE id = ?", run.pr_review, run.id);
+    };
+
+    // A normal run keeps its declared rules even when it cannot certify a PR.
+    const checkPr = async (
+      run: RunRow,
+      review: PrReview | undefined,
+      check?: (review: PrReview) => Promise<void>,
+    ): Promise<StepOutcome<never> | undefined> => {
+      if (!review) return;
+      try {
+        await check?.(review);
+        const current = await cleanRevision(run.workspace_id);
+        if (review.revision && !sameRevision(review.revision, current))
+          throw new Error("The workspace changed during PR review. Review the final commit again.");
+        review.revision = current;
+      } catch (error) {
+        if (review.only)
+          return { next: null, commit: () => endRun(run.id, "failed", (error as Error).message) };
+        savePr(run);
+      }
+    };
+
+    // Any worker in the workspace may have contributed to the full diff, even one whose turn failed.
+    const checkStrength = async (run: RunRow, review: PrReview, models: string[]) => {
+      const workers = host.store.all<{ agent_id: string }>(
+        `SELECT DISTINCT t.agent_id FROM pipelines_turns t JOIN pipelines_runs r ON r.id = t.run_id
+         WHERE r.workspace_id = ? AND t.role = 'worker'`,
+        run.workspace_id,
+      );
+      const authors = new Set([
+        review.agentId,
+        run.asking_agent_id,
+        ...workers.map((worker) => worker.agent_id),
+      ]);
+      const used = new Set<string>();
+      for (const id of authors) {
+        const actual = await agents.modelsUsed(id);
+        if (!actual.length) throw new Error(`Pi recorded no model for author ${id}`);
+        for (const model of actual) used.add(model);
+      }
+      const weak = notStronger(await loadSettings(host.home.root), models, [...used]);
+      if (weak) throw new Error(`PR reviewer model ${weak}`);
+    };
+
+    const reviewedPr: Pipelines["reviewedPr"] = async (decline, current) => {
+      const { workspaceId } = decline;
+      const newest = () =>
+        host.store.get<RunRow>(
+          "SELECT * FROM pipelines_runs WHERE workspace_id = ? ORDER BY rowid DESC LIMIT 1",
+          workspaceId,
+        );
+      const run = newest();
+      if (run?.state !== "passed" || run.created_at <= decline.declinedAt) return false;
+      const review = prOf(run);
+      if (
+        !review?.revision ||
+        review.approvalId !== decline.approvalId ||
+        !sameRevision(review.revision, current) ||
+        !approved(viewOf(run), review)
+      )
+        return false;
+      try {
+        return (
+          diffDigest(await renderChanges(run)) === review.digest &&
+          sameRevision(await cleanRevision(workspaceId), current) &&
+          newest()?.id === run.id
+        );
+      } catch {
+        return false;
+      }
+    };
+
     /**
      * The note that starts a fresh worker's first message when it takes a failed turn over: what the failed
      * agent did, from its session file, and the worktree now. Tool results stay out, since a result may hold secrets.
@@ -1847,6 +1958,7 @@ export const pipelinesModule: ServerModule = {
       group: readonly number[],
       checkpoint: StageCheckpoint | undefined,
     ): Promise<StepOutcome<StageCheckpoint>> => {
+      const pr = prOf(run);
       const turns = groupTurns(run, group);
       const round = groupRound(turns);
       // A Retry after a restart: the members still open lost their process, so they get the restart note here, before
@@ -1912,7 +2024,7 @@ export const pipelinesModule: ServerModule = {
         // Read only when a reviewer starts, so a group of gates alone does not depend on settings.json.
         settings ??= await loadSettings(host.home.root);
         const chosen = await reviewerModel(stage, settings);
-        if (stage.min_strength_over) {
+        if (stage.min_strength_over && !pr?.only) {
           // Checked before any reviewer exists, so a refused model creates no agent. A throw waits for a settings fix.
           if (!chosen.model) {
             throw new Error(
@@ -1928,8 +2040,19 @@ export const pipelinesModule: ServerModule = {
         }
         members.push({ index, stage, ...chosen });
       }
+      const refused = await checkPr(run, pr, async (review) => {
+        if (members.length) {
+          const models = members.flatMap(({ model }) => model ?? []);
+          if (models.length !== members.length)
+            throw new Error("Set a model for every PR reviewer");
+          await checkStrength(run, review, models);
+        }
+      });
+      if (refused) return refused;
       // Every member of the round reads the same diff, rendered once. Gates read the working copy, not a diff.
       const diff = written || members.length === 0 ? undefined : await renderChanges(run);
+      if (pr?.only && group[0] === 1)
+        await writeArtifact(run, `pipelines/${run.id}/brief.md`, run.brief);
       const fixDiff =
         written || members.length === 0 || run.previous_run_id === null
           ? undefined
@@ -1990,12 +2113,29 @@ export const pipelinesModule: ServerModule = {
               fixPass,
               taskReport,
               diff?.added,
+              pr?.only,
             ),
         });
+      }
+      if (pr && run.pr_review) {
+        const stale = await checkPr(run, pr, async (review) => {
+          if (diff) {
+            const digest = diffDigest(diff);
+            if (review.digest && review.digest !== digest)
+              throw new Error("The PR diff changed during review");
+            review.digest = digest;
+          }
+          review.stages.push(
+            ...members.map(({ stage }) => stage.name),
+            ...started.map(({ stage }) => stage),
+          );
+        });
+        if (stale) return stale;
       }
       return {
         checkpoint: { ...checkpoint, boot: bootId, ...opened },
         commit: () => {
+          if (run.pr_review) savePr(run, pr);
           writeReds(run.id, reds);
           writeGateRuns(run.id, started);
           for (const turn of resumed) deliverStage(run, turn.agent_id, restartMessage(turn.id));
@@ -2188,10 +2328,15 @@ export const pipelinesModule: ServerModule = {
       const open = turns.filter((turn) => turn.error === null && turn.report === null);
       // The gates run while the reviewers work, never while the worker fixes: they must see the fixed code.
       const round = checkpoint?.round;
-      const gated =
-        round === undefined || open.some((turn) => turn.kind === "fix" || turn.kind === "polish")
-          ? undefined
-          : await driveGates(run, group, round, checkpoint?.places ?? {});
+      let gated: Awaited<ReturnType<typeof driveGates>> | undefined;
+      if (
+        round !== undefined &&
+        !open.some((turn) => turn.kind === "fix" || turn.kind === "polish")
+      ) {
+        const stale = await checkPr(run, prOf(run));
+        if (stale) return stale;
+        gated = await driveGates(run, group, round, checkpoint?.places ?? {});
+      }
       // A member whose gates all ran green passed its round; one with a red of the round failed it.
       const ended: PipelineGateRun[] = [];
       if (gated && round !== undefined) {
@@ -2494,8 +2639,24 @@ export const pipelinesModule: ServerModule = {
       if (run.state === "waiting_user") return { wait: true };
       if (run.state !== "running") return { next: null };
       if (run.paused_at !== null) return { wait: true };
+      const group = groupOf(run, subject.stageIndex);
+      const turns = groupTurns(run, group);
+      const round = reviewRound(turns);
+      const reviews = group.flatMap((index) => liveTurn(turns, "review", round, index) ?? []);
+      const pr = prOf(run);
+      if (pr?.revision) {
+        const refused = await checkPr(run, pr, async (evidence) => {
+          if (!reviews.length || liveFix(turns, round)) return;
+          const models = await Promise.all(reviews.map((turn) => agents.modelsUsed(turn.agent_id)));
+          if (models.some((used) => !used.length))
+            throw new Error("Pi recorded no model for a PR reviewer");
+          await checkStrength(run, evidence, models.flat());
+        });
+        if (refused) return refused;
+      }
       // Uncommitted work never passes: the throw blocks the stage until a commit and Retry.
-      const uncommitted = await uncommittedFiles(run.workspace_id);
+      const uncommitted =
+        pr?.revision && run.pr_review ? [] : await uncommittedFiles(run.workspace_id);
       if (uncommitted.length > 0) {
         const count = uncommitted.length === 1 ? "1 file" : `${uncommitted.length} files`;
         throw new Error(
@@ -2506,9 +2667,6 @@ export const pipelinesModule: ServerModule = {
       if (run.approval_id !== null) return { next: "finish" };
       // The worker stage ends when its task reported.
       if (stageOf(run, subject.stageIndex).role === "worker") return { next: "finish" };
-      const group = groupOf(run, subject.stageIndex);
-      const turns = groupTurns(run, group);
-      const round = reviewRound(turns);
       const hasGates = gateMembers(run, group).length > 0;
       const reds = redsOf(run);
       const firstRed = (gateRound: number) =>
@@ -2537,10 +2695,9 @@ export const pipelinesModule: ServerModule = {
         const red = firstRed(round + 1);
         return red ? failOn(red) : { next: "finish" };
       }
-      const reviews = group.flatMap((index) => liveTurn(turns, "review", round, index) ?? []);
       for (const review of reviews) {
         const stage = stageOf(run, review.stage_index);
-        const weak = await reviewerWeakness(run, stage, review);
+        const weak = pr?.only ? undefined : await reviewerWeakness(run, stage, review);
         if (weak) {
           return {
             next: null,
@@ -2558,6 +2715,21 @@ export const pipelinesModule: ServerModule = {
         isRed(reds, groupRound(turns), stageOf(run, index).name),
       );
       const revisers = reviews.filter((review) => reportOf(review).verdict === "revise");
+      if (pr?.only) {
+        const red = firstRed(round);
+        if (red) return failOn(red);
+        return revisers.length
+          ? {
+              next: null,
+              commit: () =>
+                endRun(
+                  run.id,
+                  "failed",
+                  "Fix the findings and review the accumulated change again.",
+                ),
+            }
+          : { next: "finish" };
+      }
       if (revisers.length === 0 && redGates.length === 0) {
         const findings = polishFindings(run, group);
         if (findings.length === 0) return { next: "finish" };
@@ -2586,6 +2758,10 @@ export const pipelinesModule: ServerModule = {
       if (!run) return { next: null };
       if (run.paused_at !== null) return { wait: true };
       const next = (groupOf(run, subject.stageIndex).at(-1) as number) + 1;
+      if (next >= stagesOf(run).length) {
+        const stale = await checkPr(run, prOf(run));
+        if (stale) return stale;
+      }
       return {
         next: null,
         commit: () => {
@@ -2812,13 +2988,7 @@ export const pipelinesModule: ServerModule = {
         if (row.role !== "worker" && request.tests !== undefined)
           throw new ApiError(400, "bad_report", "A reviewer report has no tests");
         if (request.responses !== undefined) checkResponses(run, row, request.responses);
-        const unproven = request.tests?.find((test) => test.regression && test.proof === undefined);
-        if (unproven)
-          throw new ApiError(
-            400,
-            "bad_report",
-            `A regression test needs a proof: ${unproven.name}`,
-          );
+        requireProofs(request.tests);
         const reportedAt = host.now();
         host.store.run(
           "UPDATE pipelines_turns SET report = ?, reported_at = ?, routing = ?, model = ? WHERE id = ?",
@@ -3017,6 +3187,12 @@ export const pipelinesModule: ServerModule = {
       },
     });
 
+    const requireProofs = (tests?: TestProof[]) => {
+      const unproven = tests?.find((test) => test.regression && test.proof === undefined);
+      if (unproven)
+        throw new ApiError(400, "bad_report", `A regression test needs a proof: ${unproven.name}`);
+    };
+
     const entriesOf = async (workspaceId: string) => {
       const workspace = workspaces.get(workspaceId);
       const project = await projects.get(workspace.projectId);
@@ -3094,6 +3270,25 @@ export const pipelinesModule: ServerModule = {
       if (!entry)
         throw new ApiError(404, "pipeline_not_found", `No pipeline "${request.pipeline}"`);
       if ("error" in entry) throw new ApiError(422, "bad_pipeline", entry.error);
+      const only = request.review !== undefined;
+      const eligible = !admit && !cutOf && supportsReview(entry.stages, !!request.bugFix);
+      if (only) {
+        if (admit || source !== "agent" || !request.askingAgentId)
+          throw new ApiError(
+            403,
+            "review_not_allowed",
+            "Only an ordinary workspace chat can request PR review",
+          );
+        if (!eligible || request.workerModel || request.testsFrom || request.cuts)
+          throw new ApiError(
+            422,
+            "bad_pipeline",
+            "PR review needs independent review, check and test gates, and artifact proofs for bug fixes",
+          );
+        if (!request.brief.trim())
+          throw new ApiError(400, "bad_request", "PR review needs a cumulative brief");
+        requireProofs(request.review?.tests);
+      }
       let fixBase: string | null = null;
       if (entry.stages[0]?.worker === "reuse") {
         if (request.previousRunId === undefined) {
@@ -3138,7 +3333,7 @@ export const pipelinesModule: ServerModule = {
         await requireModel(request.workerModel, request.askingAgentId);
       // A redo keeps the tests of an earlier run of this workspace, so its gate still sees the regression tests and
       // their proofs the lane already listed.
-      let seedTests = "[]";
+      let seedTests = JSON.stringify(request.review?.tests ?? []);
       if (request.testsFrom !== undefined) {
         const source = loadRun(request.testsFrom);
         if (source?.workspace_id !== workspace.id) {
@@ -3158,11 +3353,25 @@ export const pipelinesModule: ServerModule = {
         const id = host.newId();
         const worker = entry.stages[0];
         admit?.(id, reuse ? agents.liveState(reuse).model : worker && modelOf(worker));
+        const decline = eligible && readDecline?.(workspace.id, only);
+        const createdAt = host.now();
+        const review: PrReview | undefined =
+          decline && createdAt > decline.declinedAt
+            ? { approvalId: decline.approvalId, agentId: decline.agentId, only, stages: [] }
+            : undefined;
+        if (
+          request.review &&
+          (!review ||
+            review.approvalId !== request.review.approvalId ||
+            review.agentId !== askingAgentId)
+        )
+          throw new ApiError(409, "review_not_allowed", "No current PR decline for this chat");
+        const stageIndex = only ? 1 : 0;
         host.store.run(
           `INSERT INTO pipelines_runs (id, workspace_id, pipeline_id, source, path, hash, stages, brief,
              asking_agent_id, worker_model, previous_run_id, fix_base, name, bug_fix, cuts, state, stage_index,
-             tests, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', 0, ?, ?)`,
+             tests, created_at, pr_review)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', ?, ?, ?, ?)`,
           id,
           workspace.id,
           entry.id,
@@ -3178,10 +3387,12 @@ export const pipelinesModule: ServerModule = {
           request.name ?? null,
           request.bugFix ? 1 : 0,
           request.cuts === undefined ? null : JSON.stringify(request.cuts),
+          stageIndex,
           seedTests,
-          host.now(),
+          createdAt,
+          review ? JSON.stringify(review) : null,
         );
-        host.jobs.start(STAGE_JOB, { runId: id, stageIndex: 0 }, { key: workspace.id });
+        host.jobs.start(STAGE_JOB, { runId: id, stageIndex }, { key: workspace.id });
         return id;
       });
       publish(workspace.id);
@@ -3247,6 +3458,11 @@ export const pipelinesModule: ServerModule = {
     };
 
     const api: Pipelines = {
+      setPrDeclineReader(read) {
+        if (readDecline) throw new Error("Pipeline PR decline reader already set");
+        readDecline = read;
+      },
+      reviewedPr,
       report,
       askStage,
       answerStage,

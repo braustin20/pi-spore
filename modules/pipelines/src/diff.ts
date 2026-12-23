@@ -24,6 +24,7 @@ export interface AddedLines {
 export interface DiffRender {
   text: string;
   added?: AddedLines;
+  completePr?: boolean;
 }
 
 const TEST_FOLDERS = ["test-fixtures", "__tests__", "Tests"];
@@ -65,6 +66,7 @@ const fileText = ({ file, hunks, note }: FileDiff): string[] => {
 };
 
 interface Section {
+  complete: boolean;
   lines: string[];
   added: AddedLines;
 }
@@ -84,17 +86,22 @@ async function section(
     added[isTestPath(file.path) ? "tests" : "other"] += file.additions;
   const lines = [`## ${title}`, ""];
   if (shown.length === 0) lines.push("(no changes)", "");
+  const expected = scope.kind === "line" ? shown.length > 0 : shown.length === 0;
+  let complete = expected && !listed.truncated && listed.files.length === shown.length;
   for (const file of shown) {
-    lines.push(...fileText(await ops.diff(location, scope, file, LIMITS)), "");
+    const diff = await ops.diff(location, scope, file, LIMITS);
+    if (diff.note) complete = false;
+    lines.push(...fileText(diff), "");
   }
   if (listed.truncated || listed.files.length > shown.length) {
     lines.push("(more files changed than this diff holds; read the workspace for the rest)", "");
   }
-  return { lines, added };
+  return { lines, added, complete };
 }
 
 /** A section with no files and no counts, for the half of the diff a workspace without a base cannot show. */
 const NO_COMMITS: Section = {
+  complete: false,
   lines: [
     "## Committed changes",
     "",
@@ -128,6 +135,7 @@ export async function renderDiff(
   };
   return {
     text: ["# Diff", "", ...committed.lines, ...uncommitted.lines].join("\n"),
+    completePr: committed.complete && uncommitted.complete,
     added,
   };
 }

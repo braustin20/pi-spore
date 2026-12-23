@@ -140,6 +140,11 @@ export const bridgeModule: ServerModule = {
       setPrDeclineReader(read) {
         if (readDecline) throw new Error("The bridge already has a PR decline reader");
         readDecline = read;
+        pipelines.setPrDeclineReader((workspaceId, reviewing) => {
+          const decline = read(workspaceId);
+          if (reviewing && decline) requireWorker(decline, "orchestrator");
+          return decline;
+        });
       },
       setPrRequester: (request) => {
         if (requestWorkspacePr) throw new Error("The bridge module already has a PR requester");
@@ -406,7 +411,17 @@ export const bridgeModule: ServerModule = {
       refuseReadOnly(caller, "start pipeline runs");
       const request = parseJsonBody(BridgeStartPipelineRequest, await c.req.text(), "pipeline run");
       const brief = await readBrief(caller, request.brief);
+      const decline = request.review && (await declinedPr(caller));
+      if (request.review && !decline)
+        throw new ApiError(
+          403,
+          "review_not_allowed",
+          "Only the chat of a declined PR can request review",
+        );
       const run = await pipelines.start(caller.workspaceId, {
+        ...(decline && request.review
+          ? { review: { approvalId: decline.approvalId, tests: request.review.tests } }
+          : {}),
         pipeline: request.pipeline ?? "default",
         brief,
         askingAgentId: caller.agentId,

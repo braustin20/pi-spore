@@ -23,7 +23,13 @@ import {
 } from "@pi-spore/mod-github-pr/server";
 import { kanbanModule } from "@pi-spore/mod-kanban/server";
 import { memoryModule } from "@pi-spore/mod-memory/server";
-import { pipelinesModule } from "@pi-spore/mod-pipelines/server";
+import {
+  type PipelineAdmission,
+  PipelineAdmissionKey,
+  type Pipelines,
+  PipelinesKey,
+  pipelinesModule,
+} from "@pi-spore/mod-pipelines/server";
 import { projectsModule } from "@pi-spore/mod-projects/server";
 import { runsModule } from "@pi-spore/mod-runs/server";
 import { supervisionModule } from "@pi-spore/mod-supervision/server";
@@ -36,16 +42,33 @@ import {
   type Approval,
   type Card,
   type CreateCardRequest,
+  type PipelineRun,
   ProjectStatus,
   parse,
   type Workspace,
   type WorkspacePrSubject,
 } from "@pi-spore/shared";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { IMPLEMENT, startRun, userPipeline } from "./pipelines-testing.js";
+import {
+  config,
+  DONE,
+  FINDING,
+  IMPLEMENT,
+  kinds,
+  LAST_FIX,
+  REGRESSION,
+  REVISE,
+  said,
+  scriptEnv,
+  startRun,
+  TIERS,
+  untilEnded,
+  userPipeline,
+  writeTiers,
+} from "./pipelines-testing.js";
 import { deliveredWith } from "./runs-testing.js";
 import { type Bridge, BridgeKey, bridgeModule } from "./server.js";
-import { json } from "./testing.js";
+import { json, until } from "./testing.js";
 
 const FAKE_PI = fileURLToPath(new URL("../../agents/test-fixtures/fake-pi.mjs", import.meta.url));
 const FAKE_GH = fileURLToPath(
@@ -54,13 +77,17 @@ const FAKE_GH = fileURLToPath(
 
 let bridge: Bridge;
 let prs: PullRequests;
+let pipelines: Pipelines;
+let admission: (prepare: PipelineAdmission) => void;
 const probe: ServerModule = {
   id: "pr-probe",
-  requires: ["bridge", "github-pr"],
+  requires: ["bridge", "github-pr", "pipelines"],
   core: false,
   setup(host) {
     bridge = host.use(BridgeKey);
     prs = host.use(PullRequestsKey);
+    pipelines = host.use(PipelinesKey);
+    admission = host.use(PipelineAdmissionKey);
   },
 };
 
@@ -86,13 +113,21 @@ afterEach(async () => {
 
 const ghState = () => join(scratch, "gh.json");
 
-async function start(options: { withoutGithubPr?: boolean; home?: string; firstId?: number } = {}) {
+async function start(
+  options: {
+    withoutGithubPr?: boolean;
+    home?: string;
+    firstId?: number;
+    script?: Record<string, unknown[]>;
+  } = {},
+) {
   if (!existsSync(ghState())) writeFileSync(ghState(), JSON.stringify({ prs: [] }));
   const agents = createAgentsModule({
     pi: { command: process.execPath, args: [FAKE_PI] },
     resourceArgs: async () => ["--no-extensions"],
-    roleDefaults: async () => ({}),
-    baseEnv: { PATH: process.env.PATH },
+    roleDefaults: async (role) =>
+      options.script && role.endsWith("reviewer") ? { provider: "fake", modelId: "strong" } : {},
+    baseEnv: { PATH: process.env.PATH, ...(options.script && scriptEnv(options.script, scratch)) },
     idleStopMs: 60_000,
     startTimeoutMs: 1_000,
   });
@@ -171,11 +206,15 @@ async function chatOf(server: TestServer, workspaceId: string) {
 }
 
 /** A Git project with a bare `origin`, and a workspace on its own branch with one commit. */
-async function branchWorkspace(server: TestServer, name: string) {
+async function branchWorkspace(server: TestServer, name: string, gates?: Record<string, string>) {
   const repo = join(scratch, name);
   const origin = join(scratch, `${name}-origin.git`);
   git(scratch, "init", "-q", "--bare", origin);
   git(scratch, "init", "-q", "-b", "main", repo);
+  if (gates) {
+    mkdirSync(join(repo, ".pi-spore"));
+    writeFileSync(join(repo, ".pi-spore/config.toml"), config(gates, join(scratch, "counter")));
+  }
   writeFileSync(join(repo, "a.txt"), "one\n");
   git(repo, "add", ".");
   git(repo, "commit", "-q", "-m", "init");
@@ -201,6 +240,161 @@ async function branchWorkspace(server: TestServer, name: string) {
 
 const ask = (call: Awaited<ReturnType<typeof chatOf>>, title = "Ship it", receipt?: string) =>
   call("POST", "workspace/pr", { title, body: "What changed." }, receipt);
+
+const brief = "briefs/refine.md";
+const review = { brief, pipeline: "light", review: { tests: [] } };
+const approve = { summary: "Checked", verdict: "approve" };
+
+async function refinement(script: Record<string, unknown[]>, test = "pass") {
+  const server = await start({ script });
+  writeTiers(server.paths.root, { ...TIERS, "fake/fake-1": "medium" });
+  const { workspace, line, call } = await branchWorkspace(server, "refine", {
+    check: "pass",
+    test,
+  });
+  await json(
+    await call("POST", "artifacts", {
+      scope: "workspace",
+      path: brief,
+      content: "Review all edits",
+    }),
+  );
+  const { approval } = await json<{ approval: Approval }>(await ask(call), 201);
+  await json(await decide(server, approval.id, "decline", {}));
+  await until(() => said(server, approval.agentId).some((m) => m.startsWith("assistant:")));
+  server.advance(1);
+  const decline = await bridge.declinedPr(approval);
+  if (!decline) throw new Error("Expected a decline");
+  const edit = (file: string) => {
+    writeFileSync(join(workspace.path, file), `${file}\n`);
+    git(workspace.path, "add", file);
+    git(workspace.path, "commit", "-qm", file);
+  };
+  const covered = () =>
+    pipelines.reviewedPr(decline, {
+      line,
+      base: "main",
+      headId: git(workspace.path, "rev-parse", "HEAD"),
+    });
+  const run = async (body: object) => {
+    const started = await json<{ run: PipelineRun }>(await call("POST", "pipelines", body), 201);
+    return untilEnded(server, started.run.id);
+  };
+  return { server, workspace, call, decline, edit, covered, run };
+}
+
+describe("reviewing a declined PR", () => {
+  it("reviews both direct edits and delegated work against the PR base without another task", {
+    timeout: 15_000,
+  }, async () => {
+    const { server, workspace, edit, call, run, covered } = await refinement({
+      worker: ["hang"],
+      reviewer: [approve, approve, { ...approve, model: "fake/mid" }],
+      "adversarial-reviewer": [approve],
+    });
+    edit("first");
+    const task = await json<{ run: PipelineRun }>(
+      await call("POST", "pipelines", { brief, pipeline: "light" }),
+      201,
+    );
+    await until(() => !!pipelines.get(task.run.id).workerAgentId);
+    const [worker] = pipelines.get(task.run.id).turns;
+    if (!worker) throw new Error("Missing worker task");
+    await until(() => said(server, worker.agentId).some((m) => m.startsWith("assistant:")));
+    edit("delegated");
+    await json(
+      await asAgent(server, worker.agentId, workspace.id)("POST", "reports", {
+        turn: worker.id,
+        ...DONE,
+      }),
+    );
+    expect((await untilEnded(server, task.run.id)).state).toBe("passed");
+    expect(await covered()).toBe(true);
+    edit("second");
+    expect(await covered()).toBe(false);
+    await json(
+      await call("POST", "artifacts", {
+        scope: "workspace",
+        path: "proofs/adds.md",
+        content: "fails before fix",
+      }),
+    );
+    const checked = await run({ brief, bugFix: true, review: { tests: REGRESSION.tests } });
+    expect(checked).toMatchObject({ state: "passed", tests: REGRESSION.tests });
+    expect(checked.workerAgentId).toBeUndefined();
+    expect(kinds(checked)).toEqual(["review1", "review1"]);
+    const diff = await json<{ content: string }>(
+      await call(
+        "GET",
+        `artifacts/file?scope=workspace&path=pipelines/${checked.id}/review-1.diff`,
+      ),
+    );
+    for (const addition of ["two", "first", "delegated", "second"])
+      expect(diff.content).toContain(`+${addition}`);
+    expect(await covered()).toBe(true);
+    writeFileSync(join(workspace.path, "dirty"), "dirty");
+    expect(await covered()).toBe(false);
+    rmSync(join(workspace.path, "dirty"));
+    writeTiers(server.paths.root, { ...TIERS, "fake/fake-1": "heavy", "fake/strong": "medium" });
+    expect(await run(review)).toMatchObject({ state: "failed", turns: [] });
+    writeTiers(server.paths.root, { ...TIERS, "fake/fake-1": "heavy" });
+    expect((await run(review)).state).toBe("failed");
+    expect(await covered()).toBe(false);
+  });
+
+  it("returns a revise and a red gate to the chat without fixes, polish or acceptance", async () => {
+    const { server, decline, run, covered } = await refinement(
+      { reviewer: [REVISE, approve] },
+      "pass-first",
+    );
+    const revised = await run(review);
+    expect(revised.state).toBe("failed");
+    expect(kinds(revised)).toEqual(["review1"]);
+    await deliveredWith(server, decline.agentId, FINDING.title);
+    const failed = await run(review);
+    expect(failed).toMatchObject({ state: "failed", gateRuns: [{ state: "failed" }] });
+    expect(kinds(failed)).toEqual(["review1"]);
+    expect(await covered()).toBe(false);
+    expect(await openApprovals(server)).toEqual([]);
+  });
+
+  it("checks actual delegated author strength and never counts a last fix with only green gates", {
+    timeout: 15_000,
+  }, async () => {
+    const { run, covered } = await refinement({
+      worker: [{ ...DONE, model: "fake/strong" }, DONE, LAST_FIX],
+      reviewer: [approve, { ...approve, model: "fake/mid" }, approve],
+      "adversarial-reviewer": [REVISE],
+    });
+    await run({ brief, pipeline: "light" });
+    expect(await covered()).toBe(true);
+    expect((await run(review)).state).toBe("failed");
+    const fixed = await run({ brief });
+    expect(fixed.state).toBe("passed");
+    expect(kinds(fixed)).toEqual(["task1", "review1", "review1", "fix1"]);
+    expect(await covered()).toBe(false);
+  });
+
+  it("refuses initial, pending and supervised review starts", async () => {
+    const server = await start();
+    const { workspace, call } = await branchWorkspace(server, "guard");
+    await json(
+      await call("POST", "artifacts", { scope: "workspace", path: brief, content: "Review" }),
+    );
+    await json(await call("POST", "pipelines", review), 403);
+    const { approval } = await json<{ approval: Approval }>(await ask(call), 201);
+    await json(await decide(server, approval.id, "decline", {}));
+    server.advance(1);
+    let supervised = true;
+    admission(async () => (supervised ? () => {} : undefined));
+    await json(await call("POST", "pipelines", review), 403);
+    supervised = false;
+    await json(await ask(call), 201);
+    expect(await bridge.declinedPr(approval)).toBeUndefined();
+    await json(await call("POST", "pipelines", review), 403);
+    expect(pipelines.runsOf(workspace.id)).toEqual([]);
+  });
+});
 
 describe("a chat asks to open its workspace's PR", () => {
   it("files one workspace-pr approval, pushes and creates nothing, and answers a retry with the same approval", async () => {

@@ -1,3 +1,4 @@
+import type { PrDecline } from "@pi-spore/mod-pipelines/server";
 import { type BridgeCaller, defineInterface } from "@pi-spore/module-api";
 import type { Approval, OpenWorkspacePrRequest, PlanCoverage, PrState } from "@pi-spore/shared";
 
@@ -10,12 +11,7 @@ export interface CachedPr {
 
 export type CachedPrReader = (workspaceId: string) => CachedPr | undefined;
 
-export interface DeclinedPr {
-  workspaceId: string;
-  approvalId: string;
-  agentId: string;
-  /** Only runs started strictly later can count. */
-  declinedAt: number;
+export interface DeclinedPr extends PrDecline {
   base: string;
   line: string | null;
   headId: string | null;
