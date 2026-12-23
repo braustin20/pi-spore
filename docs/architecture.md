@@ -2860,8 +2860,9 @@ dispatch tool.
   matching failure was observed, use the assigned return's ticket and an active slot for a
   `supervision-dispatch.clarify` job. Leave the normal queue untouched. `AgentsKey.clarify` takes a live
   process slot and starts a sessionless `spore/auto` process for the current orchestrator. Load only the
-  router and catalog, exclude all tools and MCP, and give it no bridge token. Check the model and assignment
-  before sending the approved member and Home exchange. Accept only the final RPC reply to that started
+  router and catalog, exclude all tools and MCP, and give it no bridge token. Check the assignment and require
+  Pi's `pi-virtual` API for `spore/auto` before sending the approved member and Home exchange. A physical
+  model with the same name does not qualify. Accept only the final RPC reply to that started
   prompt, never a transcript or chat submission.
   `attention_resolution_reports` records one outcome per assigned return, with the prompt, request, Home
   and participant IDs. Only a matching prompt ID, reason and source count as a report. Inconclusive turns

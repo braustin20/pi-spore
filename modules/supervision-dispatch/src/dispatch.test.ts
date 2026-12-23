@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -108,10 +108,7 @@ async function boot(
 ) {
   const fake = fileURLToPath(new URL("../../agents/test-fixtures/fake-pi.mjs", import.meta.url));
   agents = createAgentsModule({
-    pi: {
-      command: process.execPath,
-      args: [fake, "--record-question", join(scratch, "questions")],
-    },
+    pi: { command: process.execPath, args: [fake] },
     resourceArgs: resources,
     roleDefaults: async () => ({}),
     baseEnv: { PATH: process.env.PATH, FAKE_PI_SCRIPT: script },
@@ -775,6 +772,7 @@ it("requests an isolated resolution for an answered conflict even without a boar
     expect.stringContaining(`Prompt ID: ${promptId}`),
     expect.any(Function),
   );
+  expect(turn.mock.calls[0]?.[1]).toContain("Answer: Current guide");
   expect(send.mock.calls.map(([, message]) => message)).toEqual([
     "Earlier input",
     expect.stringContaining("Current guide"),
@@ -832,19 +830,6 @@ it("keeps an answered adviser escalation on the same issue until live scope reco
   await waiting;
   await clarified;
   await drained();
-  const launch = JSON.parse(readFileSync(join(scratch, "questions"), "utf8"));
-  expect(launch.argv).toEqual(
-    expect.arrayContaining([
-      "--no-session",
-      "--no-tools",
-      "--no-mcp",
-      "--no-extensions",
-      "--exclude-tools",
-      "*",
-    ]),
-  );
-  expect(launch.env).not.toContain("PI_SPORE_TOKEN");
-  expect(launch.text).toContain("Answer: Current guide");
   expect((await starts.currentWork(versionId))?.members[0]?.decisionId).toBe(id);
   expect(starts.slot("fixture")?.state).toBe("waiting");
   expect(send).not.toHaveBeenCalled();

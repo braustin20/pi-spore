@@ -30,6 +30,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FAKE_PNG } from "../test-fixtures/png.mjs";
 import type { AgentChange, Agents, LaunchHook } from "./contract.js";
+import { PiProcess } from "./rpc.js";
 import type { AgentsModuleOptions } from "./server.js";
 import { type AgentEvent, AgentsKey, createAgentsModule } from "./server.js";
 import { reduceAgentList, workspaceStatus } from "./status.js";
@@ -1523,6 +1524,38 @@ function agentsProbe() {
     },
   };
 }
+
+it("sends clarification only to the virtual router, not a physical model named spore/auto", async () => {
+  const probe = agentsProbe();
+  await setup({}, {}, {}, [probe.module]);
+  const { agentId } = await makeAgent();
+  const clarify = () => probe.agents().clarify(agentId, "Home answer", () => {});
+  const request = vi.spyOn(PiProcess.prototype, "request");
+  try {
+    await expect(clarify()).rejects.toThrow("clarification model");
+    expect(request.mock.calls.some(([type]) => type === "prompt")).toBe(false);
+
+    request.mockResolvedValueOnce({
+      model: { provider: "spore", id: "auto", api: "pi-virtual" },
+      messageCount: 0,
+    });
+    await expect(clarify()).resolves.toBe("echo: Home answer");
+    const launch = launches().at(-1);
+    expect(launch?.argv).toEqual(
+      expect.arrayContaining([
+        "--no-session",
+        "--no-tools",
+        "--no-mcp",
+        "--no-extensions",
+        "--exclude-tools",
+        "*",
+      ]),
+    );
+    expect(launch?.env).not.toHaveProperty("PI_SPORE_TOKEN");
+  } finally {
+    request.mockRestore();
+  }
+});
 
 describe("each agent's last activity", () => {
   const activity = async (agentId: string) =>

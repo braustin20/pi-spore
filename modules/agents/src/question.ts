@@ -172,7 +172,11 @@ Do not include private notes or raw errors. If uncertain, unresolved or needing 
   try {
     parse(
       Type.Object({
-        model: Type.Object({ provider: Type.Literal("spore"), id: Type.Literal("auto") }),
+        model: Type.Object({
+          provider: Type.Literal("spore"),
+          id: Type.Literal("auto"),
+          api: Type.Literal("pi-virtual"),
+        }),
         messageCount: Type.Literal(0),
       }),
       await process.request("get_state"),
