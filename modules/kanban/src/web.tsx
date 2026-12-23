@@ -627,7 +627,6 @@ async function startInNewWorkspace(
  */
 const startNotes = new Map<string, string[]>();
 
-/** Opens the new workspace, or the card when the start left warnings to read. */
 function afterStart(cardId: string, result: CreateWorkspaceResponse) {
   const found = [
     ...result.warnings,
@@ -635,7 +634,6 @@ function afterStart(cardId: string, result: CreateWorkspaceResponse) {
   ];
   if (found.length === 0) {
     startNotes.delete(cardId);
-    window.location.hash = `#/workspaces/${result.workspace.id}`;
     return;
   }
   startNotes.set(cardId, found);
@@ -729,8 +727,8 @@ function StartWork({
           ...(confirmed ? { confirmBlocked: true } : {}),
         })
         .then((body) => {
+          parse(StartCardResponse, body, "start card");
           onDone();
-          window.location.hash = `#/workspaces/${parse(StartCardResponse, body, "start card").workspace.id}`;
         })
         .catch((caught: unknown) => {
           setError(message(caught));
@@ -776,8 +774,8 @@ function StartWork({
           ...(confirmed ? { confirmBlocked: true } : {}),
         })
         .then((body) => {
+          parse(StartCardResponse, body, "start card");
           onDone();
-          window.location.hash = `#/workspaces/${parse(StartCardResponse, body, "start card").workspace.id}`;
         })
         .catch((caught: unknown) => {
           setError(message(caught));

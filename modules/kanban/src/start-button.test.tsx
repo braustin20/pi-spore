@@ -95,6 +95,7 @@ async function render(
       if (path === "projects") return { projects: [project] };
       if (path === "workspaces") return { workspaces: options.workspaces?.() ?? [] };
       if (path === "agents/models") return { models: [] };
+      if (path.endsWith("/lines")) return { lines: [], current: "main" };
       return { card: cards[0], history: [] };
     },
     send: sent,
@@ -151,6 +152,20 @@ const buttonNamed = (text: string) => {
   return found;
 };
 
+const formNamed = (text: string) => {
+  const found = [...document.querySelectorAll("form")].find((each) =>
+    each.textContent?.includes(text),
+  );
+  if (!found) throw new Error(`no form "${text}"`);
+  return found;
+};
+
+const choose = (select: HTMLSelectElement, value: string) =>
+  act(async () => {
+    select.value = value;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+
 const starts = (send: ReturnType<typeof vi.fn>) =>
   send.mock.calls.filter((call) => String(call[1]).endsWith("/start"));
 
@@ -171,13 +186,14 @@ describe("the Start button on a board card", () => {
     expect(startButton(root, "Finished")).toBeNull();
   });
 
-  it("starts in a new workspace with one click and opens it", async () => {
+  it("starts in a new workspace with one click and stays on the board", async () => {
+    window.location.hash = "#/board";
     const { root, send } = await render([card()], async () => startedWith());
     await click(startButton(root, "Fix crafting"));
     expect(send.mock.calls).toEqual([
       ["POST", "kanban/cards/c1/start", { projectId: "p1", isolation: "new" }],
     ]);
-    expect(window.location.hash).toBe("#/workspaces/w1");
+    expect(window.location.hash).toBe("#/board");
   });
 
   it("asks before a blocked card starts", async () => {
@@ -202,6 +218,7 @@ describe("the Start button on a board card", () => {
 
   it("sends one request when clicked again while it runs", async () => {
     let finish = (_body: unknown) => {};
+    window.location.hash = "#/board";
     const { root, send } = await render(
       [card()],
       () =>
@@ -214,7 +231,7 @@ describe("the Start button on a board card", () => {
     await click(button);
     expect(starts(send)).toHaveLength(1);
     await act(async () => finish(startedWith()));
-    expect(window.location.hash).toBe("#/workspaces/w1");
+    expect(window.location.hash).toBe("#/board");
   });
 
   it("opens the card and shows the warnings of the start", async () => {
@@ -229,7 +246,7 @@ describe("the Start button on a board card", () => {
     expect(aside.textContent).toContain("Could not copy .env");
   });
 
-  it("shows the warnings and the new workspace of a card that is open", async () => {
+  it("shows warnings and failed steps and the new workspace of a card that is open", async () => {
     let finish = (_body: unknown) => {};
     let workspaces: Workspace[] = [];
     window.location.hash = "#/board/c1";
@@ -245,10 +262,18 @@ describe("the Start button on a board card", () => {
     // The server makes the workspace and sends the board before the start answers.
     workspaces = [workspace];
     await deliver([card({ column: "in-progress", workspaceId: "w1" })]);
-    await act(async () => finish(startedWith({ warnings: ["Could not run the setup script"] })));
+    await act(async () =>
+      finish(
+        startedWith({
+          warnings: ["Could not run the setup script"],
+          steps: [{ name: "setup", ok: false, message: "Setup step failed" }],
+        }),
+      ),
+    );
 
     const aside = root.querySelector("aside") as Element;
     expect(aside.textContent).toContain("Could not run the setup script");
+    expect(aside.textContent).toContain("Setup step failed");
     expect(aside.querySelector('a[href="#/workspaces/w1"]')).not.toBeNull();
   });
 
@@ -272,4 +297,47 @@ describe("the start targets of an open card", () => {
     });
     expect(buttonNamed("Start in an existing workspace").disabled).toBe(true);
   });
+});
+
+describe("starting from an open card", () => {
+  async function startFromDetail(mode: "new" | "existing" | "run") {
+    let finish = (_body: unknown) => {};
+    let workspaces: Workspace[] = mode === "existing" ? [workspace] : [];
+    window.location.hash = "#/board/c1";
+    const { root, send, deliver } = await render(
+      [card()],
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+      { params: { cardId: "c1" }, workspaces: () => workspaces },
+    );
+
+    if (mode === "new") {
+      await click(buttonNamed("Start in a new workspace"));
+      await click(buttonNamed("Start workspace"));
+    } else if (mode === "existing") {
+      await click(buttonNamed("Start in an existing workspace"));
+      await choose(formNamed("Start here").querySelector("select") as HTMLSelectElement, "w1");
+      await click(buttonNamed("Start here"));
+    } else {
+      await click(buttonNamed("Start a run"));
+      await click(buttonNamed("Start run"));
+    }
+
+    expect(starts(send)).toHaveLength(1);
+    workspaces = [workspace];
+    await deliver([card({ column: "in-progress", workspaceId: "w1" })]);
+    await act(async () => finish(startedWith()));
+
+    expect(window.location.hash).toBe("#/board/c1");
+    const aside = root.querySelector("aside") as Element;
+    expect(aside.textContent).toContain("Fix crafting");
+    expect(aside.querySelector('a[href="#/workspaces/w1"]')).not.toBeNull();
+  }
+
+  it.each(["new", "existing", "run"] as const)(
+    "keeps the selected card open for %s starts",
+    startFromDetail,
+  );
 });
