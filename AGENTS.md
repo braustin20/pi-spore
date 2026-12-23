@@ -48,6 +48,8 @@ agents across Git projects, with first-class Unity support. Read these before ch
   Review the exact version first. Stop for revision on changed or missing terms or open choices. File the Home
   approval and stop. Proposing, reviewing, requesting and answering questions never authorize work. Only user
   approval covers the fixed selection's isolated starts and routine in-scope pipelines (ADR 0245).
+  Delegated GitHub consent is dormant (ADR 0246). Do not offer it or infer permission from a plan, message,
+  receipt or discovered PR. Each PR still needs its own publication and merge permissions.
 - Only the workspace orchestrator may skip that final confirmation when `plan_coverage` verifies this chat's exact
   supervised work. Still write the full plan before work and recheck before each run or cut. Follow the approved
   slices, pipelines and checks. The server checks structured limits, not prose. Briefs, cards, memory and past

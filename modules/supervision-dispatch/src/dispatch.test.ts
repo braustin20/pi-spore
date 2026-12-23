@@ -61,6 +61,7 @@ import {
 import Type from "typebox";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { FAKE_PNG } from "../../agents/test-fixtures/png.mjs";
+import * as grants from "./grants.js";
 import {
   type SupervisionDispatch,
   SupervisionDispatchKey,
@@ -1588,6 +1589,107 @@ async function consent() {
   };
   return { project, caller, propose, file };
 }
+
+const publication = { repository: "github.com/example/game" };
+
+async function publicationFor(id: string) {
+  await reconciled(() => !!cards.get(id).workspaceId);
+  const workspaceId = cards.get(id).workspaceId;
+  if (!workspaceId) throw new Error("Missing dispatch");
+  const agentId = (await chats.activeWorker(workspaceId)).id;
+  const assignment = await starts.authority(workspaceId, agentId);
+  if (!assignment) throw new Error("Missing assignment");
+  await reconciled(() => settled(assignment.reference));
+  const { line, projectId } = workspaces.get(workspaceId);
+  if (!line) throw new Error("Missing branch");
+  const caller = { workspaceId, agentId };
+  const target = { ...publication, projectId, base: "main", line };
+  return { caller, target, check: () => prs.publicationAuthority(caller, target) };
+}
+
+it("rejects a publication edit and leaves ordinary and plan-only work without publication authority", async () => {
+  const { caller, propose, file } = await consent();
+  versionId = propose("ordinary", [plan(cardId)]);
+  const gate = await file(versionId);
+  expect((await gate.approve({ publication })).status).toBe(400);
+  expect(starts.plan(versionId)).toBeUndefined();
+  const sent = nextJob(caller.agentId, "done");
+  expect((await gate.approve()).status).toBe(200);
+  await sent;
+  await schedule();
+  const { check, target } = await publicationFor(cardId);
+  expect(await check()).toBeUndefined();
+  expect(
+    await prs.publicationAuthority({ workspaceId: "ordinary", agentId: "other" }, target),
+  ).toBeUndefined();
+});
+
+it("binds publication to the exact code assignment and never revives stale authority on resume or replay", async () => {
+  const { project, caller: planner, propose, file } = await consent();
+  const audit = await addCard(project.id, "Audit");
+  versionId = propose("group", [
+    plan(cardId),
+    { ...plan(audit), result: { kind: "non-code", summary: "Report", base: "main" } },
+  ]);
+  const gate = await file(versionId);
+  const { issuePlan } = grants;
+  const decision = vi
+    .spyOn(grants, "issuePlan")
+    .mockImplementationOnce((host, subject) => issuePlan(host, subject, publication));
+  const sent = nextJob(planner.agentId, "done");
+  expect((await gate.approve()).status).toBe(200);
+  decision.mockRestore();
+  await sent;
+  await schedule();
+  const { caller, target, check } = await publicationFor(cardId);
+  const other = await publicationFor(audit);
+  const denied = { code: "supervision_denied" };
+  await expect(other.check()).rejects.toMatchObject(denied);
+  await expect(
+    prs.publicationAuthority({ ...caller, agentId: planner.agentId }, target),
+  ).rejects.toMatchObject(denied);
+  for (const mismatch of [
+    { projectId: "other" },
+    { repository: "github.com/example/other" },
+    { line: other.target.line },
+    { base: "other" },
+  ]) {
+    await expect(
+      prs.publicationAuthority(caller, { ...target, ...mismatch }),
+    ).rejects.toMatchObject(denied);
+  }
+  const first = await check();
+  if (!first) throw new Error("Missing publication authority");
+  first.recheck();
+  const stored = vi.spyOn(prs, "storedState").mockReturnValueOnce("closed");
+  expect(first.recheck).toThrow();
+  stored.mockRestore();
+  expect((await control("pause", 1)).status).toBe(200);
+  await expect(check()).rejects.toMatchObject(denied);
+  expect((await control("resume", 2)).status).toBe(200);
+  expect(first.recheck).toThrow();
+  const resumed = await check();
+  if (!resumed) throw new Error("Missing resumed authority");
+  expect(resumed.generation).toBe(3);
+  const hold = questions.file(caller, { question: "Confirm contrast?" });
+  chats.deliver(caller.agentId, "Pending input");
+  await reconciled(() => starts.slot(first.reference)?.state === "waiting");
+  await expect(check()).rejects.toMatchObject(denied);
+  await post(`/api/attention/questions/${hold.id}/answer`, { answer: "Yes" });
+  await reconciled(() => settled(first.reference));
+  const last = await check();
+  if (!last) throw new Error("Missing new lease");
+  expect(last.ticket).toBe(resumed.ticket);
+  expect(resumed.recheck).toThrow();
+  expect((await control("end", 3)).status).toBe(200);
+  expect(last.recheck).toThrow();
+  await stop();
+  await boot(2000);
+  expect(await starts.requestApproval(planner, versionId, versionId)).toEqual(gate.receipt);
+  expect((await gate.approve()).status).toBe(409);
+  expect(await starts.dispatch(last.reference)).toMatchObject({ workspaceId: caller.workspaceId });
+  await expect(check()).rejects.toMatchObject(denied);
+});
 
 it("reads authorized progress and ended plans only for the user's selected project", async () => {
   const { project, caller, propose, file } = await consent();

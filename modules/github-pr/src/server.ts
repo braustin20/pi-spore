@@ -1053,7 +1053,17 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
         // A legacy decline can target a full review, never prove the work unchanged.
         return { ...prior, line: workspaces.get(workspaceId).line ?? null, headId: null };
       };
+      let checkPublication: PullRequests["publicationAuthority"] | undefined;
       host.provide(PullRequestsKey, {
+        setPublicationAuthority(check) {
+          if (checkPublication) throw new Error("Publication authority already registered");
+          checkPublication = check;
+        },
+        async publicationAuthority(caller, target) {
+          if (!checkPublication)
+            throw new ApiError(422, "not_supported", "No publication authority registered");
+          return checkPublication(caller, target);
+        },
         open: openPullRequest,
         declined,
         onChange: (listener) => listeners.push(listener),

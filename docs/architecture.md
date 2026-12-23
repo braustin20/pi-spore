@@ -702,8 +702,9 @@ See [ADR 0004](decisions/0004-state-in-sqlite.md).
   and `supervision_dispatch_grants` (individual authorizations). `supervision_dispatch_claims` permanently
   reserves one workspace ID per reference and card, with grant digest, setup proof and final chat and delivery
   IDs. `supervision_dispatch_runs` binds each run and cut to its grant digest. `supervision_dispatch_slots`
-  holds active leases and ordered returns separately. Migration keeps old claims and counts them as occupied
-  without issuing plan authority. `supervision_dispatch_manual` records only the delivery IDs and pipeline
+  holds active leases and ordered returns separately. A lease counter changes on reacquisition even if a
+  pending return kept its FIFO ticket. Migration keeps old claims and counts them as occupied without issuing
+  plan authority. `supervision_dispatch_manual` records only the delivery IDs and pipeline
   return ID released by the user after End.
 - **Plan reconciliation.** One durable `supervision-dispatch.reconcile` job per authorized version. Startup,
   controls and changes to cards, decisions (including result approvals), workspaces, PRs, pipelines, chats
@@ -2237,6 +2238,20 @@ Requirements R9.
   records approval, requester, branch and head at filing. The user may edit the title and body, not the workspace
   or base (422 `approval_workspace_changed`). Approval uses the Publish path. `decided` deletes the ask row.
   Nothing is pushed before approve; decline pushes nothing. Without this module the route answers 422 `not_supported`.
+- Dormant delegated publication ([ADR 0246](decisions/0246-supervised-publication.md)). Dispatch registers
+  a live assignment check through `PullRequestsKey.setPublicationAuthority`. `publicationAuthority(caller,
+  target)` takes the authenticated workspace and agent and a server-supplied project ID, repository, base and
+  line. Ordinary work or a live PR assignment without the separate choice returns `undefined`. A mismatched,
+  inactive, non-code or revoked assignment throws; never treat failure as absence. Require a new PR: any
+  stored PR or decline blocks this check. A match returns the reference, generation, ticket and synchronous
+  `recheck` for the last instant before a send. It checks live coverage, including the lease, and local target
+  bindings, not GitHub or the effective push destination. No production flow uses this result yet.
+  - Publication still needs verified destination and PR history, the assigned orchestrator's inspection of
+    the exact diff, text and images, independent review and gates for the clean head and a durable creation
+    record. Discovery cannot authorize adoption. Hold uncertainty on Home. A future combined opt-in must
+    cover merge explicitly and revalidate the original PR, reviewed head, checks, reviews and feedback before
+    head-matched dispatch. No auto-merge. Pause stops new sends, Resume requires fresh checks and End is
+    permanent. No control recalls submitted effects.
 - Resubmission (ADR 0244). `github_pr_declines` keeps the declined approval, requester, decision time, filed
   branch, head and base by workspace. A repeat decline replaces it; adopting a PR clears it. A bare decline
   starts no work. Only by direction, refile unchanged code with revised text without repeat review: same clean
@@ -2910,6 +2925,11 @@ issues require revision. Decline can include a note.
   Write the plan and ordered grants together with the decision. The decision listener queues reconciliation;
   no copy setup runs before commit. Decline grants nothing. A plan approval survives a planner thread switch
   or chat cleanup. Only an existing, unclosed origin gets a decision message.
+- `issuePlan` can include a separate publication choice in each PR member's hashed grant in that transaction
+  (section 11e). It names the repository (`github.com/owner/repo`); the same grant fixes project, version,
+  card and base, and the permanent claim supplies the isolated workspace, branch and chat. Only a test fixture
+  supplies the choice. It is absent from the approval schema, planner tools and production issuer. No old grant
+  acquires it on migration, replay or Resume.
 
 `supervision-dispatch` exposes `SupervisionDispatchKey.dispatch(reference)` to server modules (ADR 0237).
 There is no dispatch route or agent dispatch tool.

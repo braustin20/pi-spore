@@ -190,6 +190,11 @@ not built in v1.
 - R9.5 A decline authorizes nothing. For ordinary agent resubmissions, require fresh passing review and gates on
   changed work at filing and approval, including when a normal pipeline supplied them. A title or body change alone
   needs no repeat code review. Every resubmission needs fresh user approval. Push only the approved commit.
+- R9.6 Reserve delegated publication for an explicit Home choice covering one new PR per selected code card
+  through pi-spore, for the exact version, project, repository, base and assigned branch. No existing, unrelated,
+  reopened or replacement PRs. Pause stops new operations, Resume requires fresh checks and End permanently
+  revokes authority. Submitted effects cannot be recalled. Only the consent binding and live assignment check
+  exist; the choice and delegated operations are unavailable (ADR 0246).
 
 ## R10. Unity support
 
@@ -241,7 +246,8 @@ not built in v1.
   revision for incomplete plans or open choices, not ordinary prerequisite waits (ADR 0245).
 - R11.12 Only the dispatched orchestrator can rely on live coverage instead of confirming its detailed plan
   again. Admit delegated runs and cuts only within that member's approved pipelines and model. Escalate
-  ambiguity, material changes and consequential decisions. Publication still needs separate approval.
+  ambiguity, material changes and consequential decisions. Plan coverage never grants publication or merge.
+  Each PR still needs separate approval (R9.6).
 - R11.13 Limit active cards per authorized plan (two by default, adjustable at approval). A wait can free
   capacity without losing the start receipt. Eligible returns take priority in queue order. Only the user
   can pause, resume or permanently end a plan. Preserve waiting returns across Pause, revalidate before

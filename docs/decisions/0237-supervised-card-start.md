@@ -2,7 +2,8 @@
 
 - Status: Accepted; narrowly amends [0100](0100-agent-cards-and-approvals.md),
   [0162](0162-orchestrator-starts-pipeline-runs.md) and [0227](0227-confirm-the-named-action.md);
-  amended by [0238](0238-supervision-claims-and-leases.md) and [0245](0245-supervision-plan-consent.md)
+  amended by [0238](0238-supervision-claims-and-leases.md), [0245](0245-supervision-plan-consent.md)
+  and [0246](0246-supervised-publication.md) (dormant publication consent)
 - Date: 2026-12-22
 - Requirements: R3.4, R3.10, R6, R11.8–12, R16.3
 

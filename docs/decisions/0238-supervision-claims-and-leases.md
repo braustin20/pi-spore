@@ -1,7 +1,7 @@
 # 0238. Keep dispatch claims separate from active leases
 
 - Status: Accepted; amends the slot binding in [0237](0237-supervised-card-start.md);
-  amended by [0245](0245-supervision-plan-consent.md)
+  amended by [0245](0245-supervision-plan-consent.md); extended by [0246](0246-supervised-publication.md)
 - Date: 2026-12-22
 - Requirements: R11.11–13
 

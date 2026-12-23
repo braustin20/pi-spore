@@ -27,13 +27,14 @@ import {
   type SupervisionPlans,
 } from "@pi-spore/shared";
 import Type, { type Static } from "typebox";
-import { Authorization, digest, registerConsent } from "./consent.js";
+import { registerConsent } from "./consent.js";
 import {
   type DispatchPlan,
   type DispatchResult,
   type MemberProgress,
   SupervisionDispatchKey,
 } from "./contract.js";
+import { Authorization, digest } from "./grants.js";
 import { scheduler } from "./scheduler.js";
 import { Control, MIGRATIONS, planSlots } from "./slots.js";
 
@@ -402,7 +403,7 @@ export const supervisionDispatchModule: ServerModule = {
       resolution?: string,
     ) {
       const { reference } = reserved;
-      const slot = slots.slot(reference);
+      const slot = slots.lease(reference);
       if (slot?.state !== (returning ? "queued" : "active"))
         throw denied("The workspace does not hold the required slot");
       const checked = await checkCoverage(
@@ -414,7 +415,7 @@ export const supervisionDispatchModule: ServerModule = {
         ...checked,
         ticket: slot.ticket,
         recheck() {
-          if (!isDeepStrictEqual(slot, slots.slot(reference)))
+          if (!isDeepStrictEqual(slot, slots.lease(reference)))
             throw denied("The active slot changed");
           checked.recheck();
         },
@@ -497,6 +498,8 @@ export const supervisionDispatchModule: ServerModule = {
         model,
         reference,
         lifecycle: auth.plan,
+        publication: grant.publication,
+        line: setup.line,
         recheck() {
           check();
           if (evidenceNow.status === "verified") evidenceNow.assertBindings();
@@ -946,6 +949,31 @@ export const supervisionDispatchModule: ServerModule = {
       const coverage = await prepareCoverage(workspaceId, agentId);
       coverage?.recheck();
       return coverage?.plan ?? null;
+    });
+
+    prs.setPublicationAuthority(async ({ workspaceId, agentId }, target) => {
+      const coverage = await prepareCoverage(workspaceId, agentId);
+      if (!coverage) return;
+      const { publication, lifecycle, line, plan, reference, ticket } = coverage;
+      if (plan.result.kind !== "pr") throw denied("This member requires a non-code result");
+      if (!publication) {
+        coverage.recheck();
+        return;
+      }
+      const recheck = () => {
+        coverage.recheck();
+        if (
+          target.projectId !== lifecycle.projectId ||
+          target.repository !== publication.repository ||
+          target.base !== plan.result.base ||
+          target.line !== line
+        )
+          throw denied("The publication target does not match the approved assignment");
+        if (prs.storedState(workspaceId) || prs.declined(workspaceId))
+          throw denied("Publication requires a new pull request without prior decisions");
+      };
+      recheck();
+      return { reference, generation: lifecycle.generation, ticket, recheck };
     });
 
     host.use(BridgeKey).setResultSubmitter(({ workspaceId, agentId }, path, key) => {
