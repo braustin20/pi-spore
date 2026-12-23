@@ -305,7 +305,7 @@ describe("git publish", () => {
     expect(git(repo, "rev-parse", "--abbrev-ref", "work@{upstream}").trim()).toBe("origin/work");
   });
 
-  it("creates only the reviewed Git branch at the pinned commit and rejects an up-to-date push as creation", async () => {
+  it("pins the reviewed commit and rejects up-to-date and fast-forward pushes as branch creation", async () => {
     const origin = join(root, "origin.git");
     git(root, "init", "-q", "--bare", origin);
     const repository = "github.com/example/game";
@@ -336,6 +336,10 @@ describe("git publish", () => {
     await send(() => {});
     expect(git(origin, "show-ref").trim()).toBe(`${headId} refs/heads/work`);
     await expect(send(() => {})).rejects.toMatchObject({ code: "push_failed" });
+
+    git(origin, "update-ref", "refs/heads/work", baseId);
+    await expect(send(() => {})).rejects.toMatchObject({ code: "push_failed" });
+    expect(git(origin, "rev-parse", "work").trim()).toBe(headId);
   });
 
   it("says when there is no remote", async () => {

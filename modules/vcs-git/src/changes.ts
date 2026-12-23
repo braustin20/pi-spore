@@ -574,13 +574,13 @@ export function createGitPublish(exec: Exec): PublishOps & ReviewedPushOps {
           {
             cwd,
             timeoutMs: 300_000,
-            env: { GIT_TERMINAL_PROMPT: "0" },
+            env: { GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" },
           },
         ).catch(() => undefined);
         // A successful fast-forward or up-to-date result is not evidence of creating our branch.
         const created = result?.stdout
           .split("\n")
-          .some((row) => row.startsWith("*\t") && row.split("\t")[1]?.endsWith(`:${branch}`));
+          .some((row) => row.startsWith("*\t") && row.endsWith(`:${branch}\t[new branch]`));
         if (result?.code !== 0 || !created)
           throw new ApiError(
             409,
