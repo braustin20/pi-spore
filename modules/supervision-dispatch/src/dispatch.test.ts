@@ -38,6 +38,7 @@ import {
   type PipelineRun,
   PlanCoverage,
   Project,
+  ProjectQuestionReceipt,
   type ProposeSupervisionRequest,
   parse,
   Question,
@@ -467,6 +468,173 @@ it("rechecks startup and releases only the user's snapshot after End without res
   });
   await later;
   expect(starts.work("fixture")?.pending).toBe(true);
+});
+
+function exchange(agentId: string, route: string, body: unknown, key: string) {
+  const { workspaceId } = chats.get(agentId);
+  const token = server.agentTokens.issue({ workspaceId, agentId });
+  return server.request("POST", `/api/bridge/${route}`, body, {
+    authorization: `Bearer ${token}`,
+    "idempotency-key": key,
+  });
+}
+
+async function replace(agentId: string) {
+  const { workspaceId } = chats.get(agentId);
+  await chats.stop(agentId);
+  expect(
+    (
+      await server.request("POST", "/api/agents/chats", {
+        workspaceId,
+        kind: "worker",
+        model: "spore/auto",
+      })
+    ).status,
+  ).toBe(201);
+  return (await chats.activeWorker(workspaceId)).id;
+}
+
+it("reacquires a slot for one assigned clarification through handover and restart without transferring authority", async () => {
+  const { workspaceId, chatId } = await delivered();
+  const planner = await workspaces.planner(workspaces.get(workspaceId).projectId);
+  const first = (await chats.activeWorker(planner.id)).id;
+  const inquiry = {
+    versionId,
+    cardId,
+    kind: "clarification",
+    question: "Which contrast check ran?",
+  };
+  const inquire = (key: string) => exchange(first, "assigned-inquiries", inquiry, key);
+  expect(release("fixture")).toBe(true);
+  const held = nextJob(chatId, "waiting");
+  const receipt = parse(ProjectQuestionReceipt, await (await inquire("ask")).json(), "inquiry");
+  await held;
+  expect(await (await inquire("duplicate")).json()).toEqual(receipt);
+  const replacement = await replace(chatId);
+  await nextJob(replacement, "waiting");
+  await schedule();
+  const send = vi.spyOn(agents.manager(), "prompt");
+  await reconciled(() => settled("fixture"));
+  expect(send.mock.calls.map(([id, message]) => [id, message])).toEqual([
+    [replacement, expect.stringContaining(inquiry.question)],
+  ]);
+  expect((await bridge(workspaceId, replacement).coverage()).status).toBe(403);
+  const current = await replace(first);
+  const { requestId } = receipt;
+  const reply = (agent: string, key: string) =>
+    exchange(
+      agent,
+      "assigned-replies",
+      { requestId, answer: "Contrast passed", source: "Test report" },
+      key,
+    );
+  expect((await reply(chatId, "old")).status).toBe(403);
+  const result = nextJob(current, "done");
+  const answered = { requestId, state: "answered" };
+  expect(await (await reply(replacement, "reply")).json()).toEqual(answered);
+  await result;
+  expect(send.mock.calls.at(-1)?.slice(0, 2)).toEqual([
+    current,
+    expect.stringContaining("Test report"),
+  ]);
+  expect(await (await reply(replacement, "reply")).json()).toEqual(answered);
+  expect((await reply(replacement, "another")).status).toBe(409);
+  expect(send).toHaveBeenCalledTimes(2);
+});
+
+it("holds assigned advice across a switch and rejects foreign and revoked replies", async () => {
+  const { workspaceId, chatId } = await delivered();
+  const planner = await workspaces.planner(workspaces.get(workspaceId).projectId);
+  const adviser = (await chats.activeWorker(planner.id)).id;
+  const question = nextJob(adviser, "done");
+  const response = await exchange(
+    chatId,
+    "project-questions",
+    { question: "Which color?", scope: "Contrast" },
+    "ask",
+  );
+  const { requestId } = parse(ProjectQuestionReceipt, await response.json(), "question");
+  await question;
+  const reply = (key: string) =>
+    exchange(
+      adviser,
+      "project-answers",
+      { requestId, kind: "reversible", answer: "Blue", reason: "Local token" },
+      key,
+    );
+  const path = join(scratch, "other");
+  execFileSync("git", ["init", "-q", "-b", "main", path]);
+  const { project } = parse(
+    Type.Object({ project: Project }),
+    await post("/api/projects", { path }),
+    "project",
+  );
+  const foreign = await chats.activeWorker((await workspaces.planner(project.id)).id);
+  expect(
+    (
+      await exchange(
+        foreign.id,
+        "assigned-inquiries",
+        { versionId, cardId, kind: "status" },
+        "foreign",
+      )
+    ).status,
+  ).toBe(403);
+  expect(
+    (
+      await exchange(
+        foreign.id,
+        "project-answers",
+        { requestId, kind: "sourced", answer: "Green", sources: ["Chart"] },
+        "reply",
+      )
+    ).status,
+  ).toBe(404);
+  const replacement = await replace(chatId);
+  const send = vi.spyOn(agents.manager(), "prompt");
+  activate(false);
+  expect((await reply("revoked")).status).toBe(403);
+  activate(true);
+  expect(release("fixture")).toBe(true);
+  const held = nextJob(replacement, "waiting");
+  expect((await reply("current")).status).toBe(200);
+  await held;
+  expect(send).not.toHaveBeenCalled();
+  await schedule();
+  const resume = vi.spyOn(agents.manager(), "prompt");
+  await reconciled(() => settled("fixture"));
+  expect(resume.mock.calls.map(([id, message]) => [id, message])).toEqual([
+    [replacement, expect.stringContaining("Local token")],
+  ]);
+});
+
+it("holds a status inquiry revoked during startup and never treats its receipt as a delivered question", async () => {
+  const { workspaceId, chatId } = await delivered();
+  await chats.stop(chatId);
+  const planner = await workspaces.planner(workspaces.get(workspaceId).projectId);
+  const adviser = (await chats.activeWorker(planner.id)).id;
+  resources.mockImplementationOnce(async () => {
+    activate(false);
+    return [];
+  });
+  const waiting = nextJob(chatId, "waiting");
+  const status = { versionId, cardId, kind: "status" };
+  const response = await exchange(adviser, "assigned-inquiries", status, "status");
+  const receipt = parse(ProjectQuestionReceipt, await response.json(), "inquiry");
+  await waiting;
+  expect(starts.work("fixture")?.pending).toBe(true);
+  expect(chats.get(chatId).deliveryError).toBeUndefined();
+  expect(await (await exchange(adviser, "assigned-inquiries", status, "status")).json()).toEqual(
+    receipt,
+  );
+  activate(true);
+  const result = await exchange(
+    chatId,
+    "assigned-replies",
+    { requestId: receipt.requestId, answer: "Ready", source: "Report" },
+    "early",
+  );
+  expect(result.status).toBe(409);
 });
 
 it("sends ordinary prompts to a replacement worker without reserving a return", async () => {

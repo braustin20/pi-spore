@@ -94,6 +94,13 @@ const MIGRATIONS = [
   // go by position, so a new one always goes last; see the upgrade test in modules/bridge/src/bridge.test.ts.
   "ALTER TABLE attention_questions ADD COLUMN artifacts TEXT",
   PROJECT_QUESTIONS,
+  `ALTER TABLE attention_project_questions ADD COLUMN assignment TEXT;
+   ALTER TABLE attention_project_questions ADD COLUMN inquiry INTEGER NOT NULL DEFAULT 0;
+   ALTER TABLE attention_project_questions ADD COLUMN outbound TEXT;
+   CREATE TABLE attention_inquiry_calls (
+     ask_key TEXT PRIMARY KEY, ask_hash TEXT NOT NULL,
+     request_id TEXT NOT NULL REFERENCES attention_project_questions(id) ON DELETE CASCADE
+   )`,
 ];
 
 interface SubscriptionRow {
@@ -409,7 +416,7 @@ export const createAttentionModule = ({
         ...host.store
           .all<{ agent_id: string }>(
             `SELECT agent_id FROM attention_approvals WHERE state = 'open'
-             UNION ALL SELECT agent_id FROM attention_project_questions WHERE state = 'pending'`,
+             UNION ALL SELECT agent_id FROM attention_project_questions WHERE state = 'pending' AND inquiry = 0`,
           )
           .map((row) => row.agent_id),
       ]);
@@ -640,7 +647,10 @@ export const createAttentionModule = ({
     const deleteWhere = (column: "agent_id" | "workspace_id", id: string) => {
       host.store.run(`DELETE FROM attention_questions WHERE ${column} = ?`, id);
       host.store.run(`DELETE FROM attention_approvals WHERE ${column} = ?`, id);
-      host.store.run(`DELETE FROM attention_project_questions WHERE ${column} = ?`, id);
+      host.store.run(
+        `DELETE FROM attention_project_questions WHERE ${column} = ? ${column === "agent_id" ? "AND assignment IS NULL" : ""}`,
+        id,
+      );
       decisionsChanged();
     };
     agents.beforeDeleteChat((agentId) => deleteWhere("agent_id", agentId));

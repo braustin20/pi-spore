@@ -117,7 +117,7 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     worker-kind chats with role `planner`: they start on `subagents.agentOverrides.planner`, else
     `agentOverrides.orchestrator` (ADR 0175), launch with
     `PLANNER_CHAT_TOOLS` (the side chat tools plus `project_status`, `answer_project_question`,
-    `propose_supervision`, `review_supervision`, `knowledge_search`, `knowledge_read`,
+    `ask_assigned_orchestrator`, `propose_supervision`, `review_supervision`, `knowledge_search`, `knowledge_read`,
     `memory_list`, `memory_read`, `memory_save`,
     `memory_correct`, `memory_forget`, `kanban_list_cards`, `kanban_read_card`, `kanban_add_card`,
     `kanban_update_card`, `web_search`, `fetch_content`, `get_search_content`, `start_helper`
@@ -268,6 +268,9 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     zero-based `recommended` index. Flagged consequential, uncertain or conflict requests allow only escalation.
     Advice grants no approval or execution authority; stop after
     an escalated receipt and do not file a duplicate human question.
+  - `ask_assigned_orchestrator`, only in the planner chat: after checking live facts, ask for status or one
+    clarification on a supervised assignment, then stop. Only its current ordinary orchestrator outside a run
+    can use `reply_to_planner` with the request ID and a sourced report. Neither tool is available to helpers.
   - `propose_supervision` and `review_supervision`, only in the active planner chat and not in helpers or isolated
     answer contexts: post the shared strict request to `/api/bridge/supervision/propose` or
     `/api/bridge/supervision/review`. The proposal sends the tool call id as its receipt and saves an immutable,
@@ -656,6 +659,8 @@ See [ADR 0004](decisions/0004-state-in-sqlite.md).
     images, slash commands and the steer choice. The same job checks authority before startup and rechecks
     after waits and before sending. Denial leaves the row pending without a failed send or an attempt. Job
     retries, restarts and reactivations go through that check too.
+  - `AgentsKey.deliverAssigned` marks both directions of supervised questions in delivery options. Without a
+    registered admission check these rows wait. No assignment text appears in delivery errors.
   - Delivery is at least once: a crash between Pi's accept and the `done` write can repeat a prompt.
 - **Idempotency.** Mutating API requests carry an `Idempotency-Key`. The response is stored and replayed for a repeat
   of the same key. Server errors (5xx) are not stored, so a retry runs again. Retention deletes stored responses
@@ -923,8 +928,8 @@ fail_first = "artifact"
   A pending delivery stays bound to its original run even when another run reuses
   the stage agent. For a delivery without a saved binding, check the agent's run history. If it could
   belong to more than one run including a supervised one, hold it for explicit manual release after End.
-  Only the original orchestrator receives delegated plan coverage. Replacement worker chats use ordinary
-  prompt delivery.
+  Only the original orchestrator receives delegated plan coverage. Replacement chats use ordinary prompt
+  delivery except for verified assignment exchanges (section 11b), which still need a lease.
 - The scheduler reads `PipelineReturnsKey.pending` and the delivery owner's pending IDs and busy flags.
   A running supervised pipeline keeps its lease even when its chat is idle or a PR opens. After a run
   stops, its stage agents can still be busy. A stopped run or a blocked step without a continuation
@@ -1769,27 +1774,35 @@ See [ADR 0008](decisions/0008-questions-up-the-chain.md). Requirements R3.5, R5.
   `attention_project_questions` owns the durable exchange. The bridge derives the caller and project, checks the active
   role and state, validates the linked card, and enforces escalation-only answers for a flagged disposition. The ordinary
   orchestrator's `ask_project_agent` call creates a pending request and delivers it to this project's active planner;
-  the planner's `answer_project_question` call is the only reply path. There is no caller-selected destination, reciprocal
-  ask, polling, or transcript dump.
+  the planner replies with `answer_project_question`. There is no caller-selected chat, polling or transcript dump.
+  - **Assigned clarification** ([ADR 0239](decisions/0239-assigned-inquiries.md)). Dispatch registers its resolver
+    and live checks with `ProjectQuestionsKey`. Only an exact completed claim can bind a question in either
+    direction. Store the version, card, workspace, reference and grant digest with the project and request.
+    One planner inquiry may be pending per assignment. Equivalent calls share a request; `attention_inquiry_calls`
+    keeps the extra call receipts. A different inquiry gets 409. A status request is not a decision or a hold.
+  - Check both active roles, the linked work and live authorization on submission, reply and delivery. Restart
+    and handover reconcile pending requests and unsent results against the same binding. Do not forward to
+    an arbitrary chat or grant a replacement delegated plan coverage. Worker deliveries wait for normal slot
+    admission and recheck after startup. Planner messages do not consume a worker lease. Only test fixtures
+    supply authorizations.
   - Direct feedback, including a PR decline note, stays in the requesting workspace. Answer directly or ask once via
     `request_human_input` for a user preference, scope or design decision. Consult for project evidence, reversible
     gaps in approved work or explicitly delegated coordination, not to relay feedback. A card, decline or idle chat
     does not delegate coordination. A decline grants nothing; confirm new work by name and publication separately.
   - `sourced` returns an answer with one to six checkable sources. `reversible` returns an answer and reason only for a
     reversible gap inside the reported approved scope; the reason belongs on the work, not as a permanent rule. Reports
-    are evidence of reports, not verified decisions. Both are delivered to the original asking chat as advice, never as
-    user permission or approval.
+    are evidence of reports, not verified decisions. Both return advice, never user permission or approval.
   - During consultation, conflicts, missing context, consequential decisions and flagged requests use `escalate`
     once, never a duplicate `request_human_input`. New filings show the public question first, one trade-off as the
     reason, then a Project Agent link and a reminder that answering approves neither work nor publication. The internal
     handoff is not used. The ordinary question card shows two to eight short distinct choices, a recommendation without
-    preselection and a free-text alternative. The answer goes only to the original chat (ADR 0231).
+    preselection and a free-text alternative (ADR 0231).
   - Pending questions follow the active planner, including after a restart or planner switch, without reopening a closed
-    chat. A result stays with the original asking chat until that chat is reactivated; a linked Home question remains
-    open on Home, and its answer is queued for that chat rather than forwarded to another chat. Explicit closure or
-    archival surfaces the existing failure notice instead. Existing chat deliveries and Home controls are the only
+    chat. Outside supervised assignments a result stays with the original asking chat until reactivation.
+    A linked Home question remains open and its answer waits for that chat. Explicit closure or archival
+    surfaces the existing failure notice instead. Existing chat deliveries and Home controls are the only
     surfaces; no new UI or approval gate is added.
-  - Both bridge operations send the tool call id as `Idempotency-Key` and return a `ProjectQuestionReceipt`. The prompts
+  - All four operations send the tool call id as `Idempotency-Key` and return a `ProjectQuestionReceipt`. The prompts
     require minimized, generalized private evidence and shared privacy guidance; they do not add a content filter or a
     new permission mechanism.
 - `GET /api/attention/inbox` and topic `attention:inbox` give the inbox. The topic sends the whole inbox on subscribe
@@ -3524,6 +3537,9 @@ row and is tried again on the next sweep. Each kind of data deleted gets one log
   orchestrator outside a run and answers 201 with a `ProjectQuestionReceipt`. `POST /api/bridge/project-answers` accepts
   the planner's `sourced`, `reversible`, or `escalate` request and answers with that receipt. Both require the tool call
   id as `Idempotency-Key`; role, project, card, state, and flagged-escalation checks are described in section 11b.
+- `POST /api/bridge/assigned-inquiries` takes `{ versionId, cardId, kind }` for `status`; `clarification` also
+  requires `question` (600 characters at most). `POST /api/bridge/assigned-replies` takes `{ requestId, answer,
+  source }` (800 characters for the answer and 300 for the source). Same receipts and statuses as project questions.
 - `POST /api/bridge/supervision/propose` accepts the strict proposal request from an active planner and answers
   201 with the saved `SupervisionDraft`; it requires the tool call id as `Idempotency-Key`. `POST
   /api/bridge/supervision/review` accepts `{ versionId? }` from the same caller and answers the saved draft with

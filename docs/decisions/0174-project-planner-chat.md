@@ -4,8 +4,9 @@
   [0194](0194-read-only-helpers-for-planner-and-coordinator.md), [0218](0218-project-agent.md) (entry and identity),
   and [0219](0219-project-status.md) (live status tool); amended by
   [0221](0221-project-agent-memory-writes.md) (memory tools), [0223](0223-planner-knowledge.md) (knowledge tools),
-  [0230](0230-project-agent-questions.md) (project question answers), and
-  [0232](0232-planner-supervision-drafts.md) (inert supervision drafts)
+  [0230](0230-project-agent-questions.md) (project question answers),
+  [0232](0232-planner-supervision-drafts.md) (inert supervision drafts) and
+  [0239](0239-assigned-inquiries.md) (supervised inquiries)
 - Date: 2026-11-11
 - Requirements: R3.9, R11 (kanban)
 

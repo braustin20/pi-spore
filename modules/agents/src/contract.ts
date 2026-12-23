@@ -164,6 +164,8 @@ export interface Agents {
    * changes.
    */
   deliver(agentId: string, message: string, context?: DeliveryQuery | DeliveryNotice): string;
+  /** Never send without a live assignment check, even if the admission owner is disabled. */
+  deliverAssigned(agentId: string, message: string): string;
   deliveryPending(deliveryId: string): boolean;
   /** Cancels just this delivery. Returns false if it is no longer pending. */
   cancelDelivery(deliveryId: string): boolean;
@@ -325,15 +327,19 @@ export const AgentsKey = defineInterface<Agents>("agents", "agents");
 
 export interface DeliveryAdmission {
   durable(agent: Agent): boolean;
-  queued(agent: Agent, deliveryId: string): void;
+  queued(agent: Agent, deliveryId: string, assigned: boolean): void;
   /** False holds the row. A check runs again after startup, immediately before sending. */
-  prepare(agent: Agent, deliveryId: string): Promise<false | (() => boolean)> | undefined;
+  prepare(
+    agent: Agent,
+    deliveryId: string,
+    assigned: boolean,
+  ): Promise<false | (() => boolean)> | undefined;
 }
 
 export const DeliveryAdmissionKey = defineInterface<
   (admission: DeliveryAdmission) => {
     onSettled(listener: () => void): void;
-    state(agentId: string): { busy: boolean; pending: string[] };
+    state(agentId: string, assignedOnly?: boolean): { busy: boolean; pending: string[] };
     pendingStages(workspaceId: string): { agentId: string; deliveryId: string }[];
     wake(agentId: string): void;
   }

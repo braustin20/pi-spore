@@ -79,6 +79,8 @@ export {
   ApprovalState,
   ApproveRequest,
   AskProjectAgentRequest,
+  AssignedInquiry,
+  AssignedReply,
   BridgeRunLog,
   DeclineRequest,
   FileQuestionRequest,

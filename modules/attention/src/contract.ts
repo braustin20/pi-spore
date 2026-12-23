@@ -3,6 +3,8 @@ import type {
   AnswerProjectQuestionRequest,
   Approval,
   AskProjectAgentRequest,
+  AssignedInquiry,
+  AssignedReply,
   FileQuestionRequest,
   HomeNotice,
   ProjectQuestionReceipt,
@@ -35,19 +37,49 @@ export interface ProjectCall {
   hash: string;
 }
 
+export interface Assignment {
+  workspaceId: string;
+  versionId: string;
+  cardId: string;
+  reference: string;
+  grantHash: string;
+}
+
+export interface Assignments {
+  resolve(
+    projectId: string,
+    target: { workspaceId: string } | AssignedInquiry,
+  ): Assignment | undefined;
+  verify(assignment: Assignment, agentId: string, sendingToWorker: boolean): Promise<() => void>;
+}
+
 export interface ProjectQuestions {
+  setWorkerCheck(check: (caller: BridgeCaller, role: "planner" | "orchestrator") => void): void;
+  setAssignments(owner: Assignments): void;
+  reconcile(): void;
+  prepareDelivery(deliveryId: string, agentId: string): Promise<false | (() => boolean)>;
+  inquire(
+    caller: BridgeCaller,
+    request: AssignedInquiry,
+    call: ProjectCall,
+  ): Promise<ProjectQuestionReceipt>;
+  reply(
+    caller: BridgeCaller,
+    request: AssignedReply,
+    call: ProjectCall,
+  ): Promise<ProjectQuestionReceipt>;
   replayAsk(call: ProjectCall): ProjectQuestionReceipt | undefined;
   ask(
     caller: BridgeCaller,
     plannerId: string,
     request: AskProjectAgentRequest,
     call: ProjectCall,
-  ): ProjectQuestionReceipt;
+  ): Promise<ProjectQuestionReceipt>;
   answer(
     caller: BridgeCaller,
     request: AnswerProjectQuestionRequest,
     call: ProjectCall,
-  ): ProjectQuestionReceipt;
+  ): Promise<ProjectQuestionReceipt>;
 }
 
 export const ProjectQuestionsKey = defineInterface<ProjectQuestions>(

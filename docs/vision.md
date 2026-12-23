@@ -64,7 +64,8 @@ not built in v1.
   (R14.6–7), not change project files or start work. It may answer workspace questions with cited advice, a reversible
   local choice, or one Home escalation; those answers grant no authority. On an explicit proposal request it can
   save an immutable, inert supervision version and re-read versions in chat; saving or reviewing one is not consent
-  or authority.
+  or authority. If live facts are insufficient it may ask for status or clarification on an exact supervised
+  assignment, never address an arbitrary chat or send work instructions.
   A fresh chat gets current project knowledge but inherits no conversation. Earlier open chats stay readable. Only
   one is active, and continuing an earlier one requires making it active (ADR 0174, ADR 0218).
 
@@ -156,10 +157,13 @@ not built in v1.
 - R7.5 Questions go up the chain. A lane asks its coordinator. The coordinator answers from the spec or escalates
   to the user's inbox. No lane-to-lane messages. An ordinary orchestrator outside a run may ask its Project Agent;
   the planner answers from evidence or a reversible local choice, or escalates to the user's inbox. Other outside-run
-  agents ask the user.
+  agents ask the user. Only the current orchestrator of a verified assignment can reply to the planner's
+  `ask_assigned_orchestrator` inquiry with `reply_to_planner` and the request ID.
 - R7.6 A question is a durable delivery: it wakes the coordinator or active planner (or reaches the inbox) without
   polling and survives restarts. Pending Project Agent questions follow planner switches. Results stay with the
-  original asking chat until it is reactivated; explicit closure shows a failure.
+  original asking chat until it is reactivated; explicit closure shows a failure. Only supervised exchanges
+  follow a verified replacement on the same work. Deduplicate pending inquiries. Asking for status does not
+  hold a card or grant permission.
 
 ## R8. Changes and review
 
@@ -293,7 +297,7 @@ not built in v1.
   only the messaging peer API.
 - R16.2 Mutating requests are idempotent through client-supplied keys.
 - R16.3 Mutating agent tools are replay-safe through operation receipts keyed by the job and tool call. Project
-  Agent question and answer tools and `propose_supervision` send the tool call id as their `Idempotency-Key`;
+  Agent question, inquiry and reply tools and `propose_supervision` send the tool call id as their `Idempotency-Key`;
   `review_supervision` and `plan_coverage` are reads.
 
 ## R17. Settings

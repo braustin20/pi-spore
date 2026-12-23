@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { AgentsKey, DeliveryAdmissionKey } from "@pi-spore/mod-agents/server";
-import { QuestionsKey } from "@pi-spore/mod-attention/server";
+import { ProjectQuestionsKey, QuestionsKey } from "@pi-spore/mod-attention/server";
 import { BridgeKey } from "@pi-spore/mod-bridge/server";
 import { PullRequestsKey } from "@pi-spore/mod-github-pr/server";
 import { BoardChangesKey, CardsKey, IsolatedStartKey } from "@pi-spore/mod-kanban/server";
@@ -100,6 +100,7 @@ export const supervisionDispatchModule: ServerModule = {
     const prs = host.use(PullRequestsKey);
     const startIsolated = host.use(IsolatedStartKey);
     const questions = host.use(QuestionsKey);
+    const exchanges = host.use(ProjectQuestionsKey);
     const projects = host.use(ProjectsKey);
     const supervision = host.use(SupervisionKey);
     const evidence = host.use(SupervisionEvidenceKey);
@@ -110,6 +111,7 @@ export const supervisionDispatchModule: ServerModule = {
     host.routes.post("/plans/control", async (c) => {
       const request = parseJsonBody(Control, await c.req.text(), "supervision plan control");
       const plan = slots.control(request);
+      exchanges.reconcile();
       schedule.control(request.versionId);
       return c.json(plan);
     });
@@ -306,30 +308,24 @@ export const supervisionDispatchModule: ServerModule = {
       if (!proof.ok) throw denied(proof.reason);
     }
 
-    async function prepareCoverage(
-      workspaceId: string,
-      agentId: string | undefined,
-      returning = false,
-    ) {
+    async function prepareCoverage(workspaceId: string, agentId: string | undefined) {
       const reserved = store.get<Claim>(
         "SELECT * FROM supervision_dispatch_claims WHERE workspaceId = ? OR chatId = ?",
         workspaceId,
         agentId ?? null,
       );
       if (!reserved) return;
-      const { reference, chatId, deliveryId } = reserved;
-      if (
-        !reserved.setup ||
-        !deliveryId ||
-        !chatId ||
-        chatId !== agentId ||
-        reserved.workspaceId !== workspaceId
-      )
+      if (!agentId || reserved.chatId !== agentId || reserved.workspaceId !== workspaceId)
         throw denied("This is not the dispatched chat");
+      return slotCoverage(reserved, agentId);
+    }
+
+    async function slotCoverage(reserved: Claim, agentId: string, returning = false) {
+      const { reference } = reserved;
       const slot = slots.slot(reference);
       if (slot?.state !== (returning ? "queued" : "active"))
         throw denied("The workspace does not hold the required slot");
-      const checked = await checkCoverage(reserved, chatId);
+      const checked = await checkCoverage(reserved, agentId);
       return {
         ...checked,
         ticket: slot.ticket,
@@ -341,15 +337,33 @@ export const supervisionDispatchModule: ServerModule = {
       };
     }
 
+    function assignmentFor(reserved: Claim, reading = false) {
+      const auth = authorization(reserved.reference, reading);
+      if (auth.plan.state === "ended") throw denied("Supervision ended");
+      const { cardId, versionId } = auth.grant;
+      if (
+        reserved.cardId !== cardId ||
+        reserved.versionId !== versionId ||
+        reserved.grantHash !== auth.hash
+      )
+        throw denied("The reservation does not match the authorization");
+      if (!reserved.setup || !reserved.chatId || !reserved.deliveryId)
+        throw denied("Missing dispatch receipt");
+      const setup = parse(Setup, JSON.parse(reserved.setup), "workspace setup");
+      const check = () => {
+        checkWorkspace(reserved.workspaceId, auth.grant, setup);
+        const linked = cards.forWorkspace(reserved.workspaceId);
+        if (linked.length !== 1 || linked[0]?.id !== cardId)
+          throw denied("The workspace card link changed");
+      };
+      return { auth, setup, check };
+    }
+
     async function checkCoverage(reserved: Claim, chatId: string) {
       const { reference, workspaceId, grantHash } = reserved;
-      const auth = authorization(reference);
+      const { auth, setup, check: checkCopy } = assignmentFor(reserved);
       const { grant } = auth;
       const { projectId, versionId, cardId, model } = grant;
-      if (reserved.cardId !== cardId || reserved.versionId !== versionId || grantHash !== auth.hash)
-        throw denied("The reservation does not match the authorization");
-      if (!reserved.setup) throw denied("Missing workspace setup");
-      const setup = parse(Setup, JSON.parse(reserved.setup), "workspace setup");
       const project = await projects.get(projectId);
       const check = () => {
         auth.recheck();
@@ -365,10 +379,7 @@ export const supervisionDispatchModule: ServerModule = {
           agents.liveState(chat.id).model !== model
         )
           throw denied("The dispatched chat or its model changed");
-        checkWorkspace(workspaceId, grant, setup);
-        const linked = cards.forWorkspace(workspaceId);
-        if (linked.length !== 1 || linked[0]?.id !== cardId)
-          throw denied("The workspace card link changed");
+        checkCopy();
         const { outcome, scope, slices, checks, result } = checkMember(
           project,
           auth.path,
@@ -402,6 +413,43 @@ export const supervisionDispatchModule: ServerModule = {
         "SELECT * FROM supervision_dispatch_claims WHERE workspaceId = ?",
         workspaceId,
       );
+    exchanges.setAssignments({
+      resolve(projectId, target) {
+        if ("versionId" in target && slots.plan(target.versionId)?.projectId !== projectId)
+          throw denied("Not an assigned card in this project");
+        const row =
+          "workspaceId" in target
+            ? reservedFor(target.workspaceId)
+            : store.get<Claim>(
+                "SELECT * FROM supervision_dispatch_claims WHERE versionId = ? AND cardId = ?",
+                target.versionId,
+                target.cardId,
+              );
+        if (!row) return;
+        const { reference, grantHash, workspaceId, cardId, versionId } = row;
+        const { auth, check } = assignmentFor(row, true);
+        if (auth.grant.projectId !== projectId)
+          throw denied("Not an assigned card in this project");
+        check();
+        const active = agents.inWorkspace(workspaceId).find((a) => a.active && a.kind === "worker");
+        if (!active || agents.liveState(active.id).model !== auth.grant.model)
+          throw denied("No orchestrator with the approved model");
+        return { reference, grantHash, workspaceId, cardId, versionId };
+      },
+      async verify(assignment, agentId, sendingToWorker) {
+        const row = claim(assignment.reference);
+        if (
+          !row ||
+          row.workspaceId !== assignment.workspaceId ||
+          row.grantHash !== assignment.grantHash
+        )
+          throw denied("The assignment changed");
+        const coverage = sendingToWorker
+          ? await slotCoverage(row, agentId)
+          : await checkCoverage(row, agentId);
+        return coverage.recheck;
+      },
+    });
     const manual = (reference: string) =>
       store.get<{ deliveries: string; intent: string | null }>(
         "SELECT deliveries, intent FROM supervision_dispatch_manual WHERE reference = ?",
@@ -498,16 +546,18 @@ export const supervisionDispatchModule: ServerModule = {
           : agent.kind === "stage" &&
             !!reservedFor(agent.workspaceId) &&
             !!pipelines.stage(agent.id),
-      queued(agent, deliveryId) {
+      queued(agent, deliveryId, assigned) {
         const row = reservedFor(agent.workspaceId);
         if (!row) return;
-        if (agent.kind === "worker" && row.chatId === agent.id) queued(agent.workspaceId);
+        if (agent.kind === "worker" && (assigned || row.chatId === agent.id))
+          queued(agent.workspaceId);
         if (agent.kind === "stage") {
           pipelines.bindStage(agent.id, deliveryId);
           if (pipelines.stage(agent.id, deliveryId)) queued(agent.workspaceId);
         }
       },
-      prepare(agent, deliveryId) {
+      prepare(agent, deliveryId, assigned) {
+        if (assigned) return exchanges.prepareDelivery(deliveryId, agent.id);
         const { workspaceId } = agent;
         const row = reservedFor(workspaceId);
         if (!row) return;
@@ -547,7 +597,14 @@ export const supervisionDispatchModule: ServerModule = {
       if (!row.chatId || !row.deliveryId) return;
       const pipeline = pipelines.pending(row.workspaceId);
       const stages = new Set(pipeline?.stages);
-      const { busy, pending } = deliveries.state(row.chatId);
+      const chats = agents.inWorkspace(row.workspaceId);
+      const original = chats.find((a) => a.id === row.chatId);
+      const active = chats.find((a) => a.kind === "worker" && a.active && a.id !== row.chatId);
+      const assigned = active && deliveries.state(active.id, true);
+      const replacement = assigned?.pending.length ? active?.id : undefined;
+      const state = original && deliveries.state(original.id);
+      const pending = state?.pending ?? [];
+      if (assigned) pending.push(...assigned.pending);
       let unresolved = false;
       for (const { agentId, deliveryId } of deliveries.pendingStages(row.workspaceId)) {
         const stage = pipelines.stage(agentId, deliveryId);
@@ -561,12 +618,16 @@ export const supervisionDispatchModule: ServerModule = {
         stages.add(agentId);
         pending.push(deliveryId);
       }
-      const ids = [row.chatId, ...stages];
+      const ids = [...stages];
+      if (original) ids.push(original.id);
+      if (replacement) ids.push(replacement);
       return {
+        replacement,
         ids,
         unresolved,
         failed: ids.some((id) => !!agents.get(id).deliveryError),
-        busy: busy || !!pipeline?.running || stageBusy(row.workspaceId),
+        busy:
+          !!state?.busy || !!assigned?.busy || !!pipeline?.running || stageBusy(row.workspaceId),
         pending,
         intent: pipeline?.intent,
       };
@@ -771,13 +832,14 @@ export const supervisionDispatchModule: ServerModule = {
     async function reacquire(reference: string, scheduled = false): Promise<DispatchResult> {
       const prior = claim(reference);
       if (!prior?.chatId) throw denied("Missing dispatch receipt");
-      const coverage = await prepareCoverage(prior.workspaceId, prior.chatId, true);
-      if (!coverage) throw denied("Missing dispatch claim");
+      const replacement = scheduled ? work(prior)?.replacement : undefined;
+      const coverage = await slotCoverage(prior, replacement ?? prior.chatId, true);
       return store.transaction(() => {
         coverage.recheck();
         if (scheduled) {
           const current = activity(reference);
-          if (!current?.pending || current.failed) throw denied("The pending work changed");
+          if (!current?.pending || current.failed || current.replacement !== replacement)
+            throw denied("The pending work changed");
         }
         slots.acquire(coverage.lifecycle, reference, coverage.ticket);
         return receipt(prior);
@@ -802,6 +864,7 @@ export const supervisionDispatchModule: ServerModule = {
         if (current)
           return {
             busy: current.busy,
+            replacement: current.replacement,
             pending: !!current.intent || current.pending.length > 0,
             failed: current.failed || current.unresolved,
           };
@@ -810,6 +873,7 @@ export const supervisionDispatchModule: ServerModule = {
         return {
           busy: !!pipelines.pending(row.workspaceId)?.running || stageBusy(row.workspaceId),
           pending: false,
+          replacement: undefined,
           failed: true,
         };
       }
@@ -881,7 +945,7 @@ export const supervisionDispatchModule: ServerModule = {
           if (run?.paused && pipelines.pending(workspaceId)?.intent)
             return show("waiting", "Pipeline paused");
           hold = "Return requires valid coverage and verified prerequisites";
-          const coverage = await checkCoverage(reserved, chatId);
+          const coverage = await checkCoverage(reserved, current.replacement ?? chatId);
           coverage.recheck();
           return slot?.state === "active"
             ? show("returning", "Pending input")
@@ -961,10 +1025,14 @@ export const supervisionDispatchModule: ServerModule = {
       dispatch: attempt(dispatch),
       reacquire: attempt((reference) => reacquire(reference, true)),
     });
-    host.use(BoardChangesKey)(schedule.changed);
-    questions.onDecisionChange(schedule.changed);
-    workspaces.onChange(() => schedule.changed());
-    prs.onChange(() => schedule.changed());
+    function refresh() {
+      exchanges.reconcile();
+      schedule.changed();
+    }
+    host.use(BoardChangesKey)(refresh);
+    questions.onDecisionChange(refresh);
+    workspaces.onChange(refresh);
+    prs.onChange(refresh);
     const runs = host.use(PipelinesKey);
     runs.afterRunEnded(() => schedule.changed());
     runs.onChange(() => schedule.changed(false));

@@ -4,6 +4,7 @@
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import {
+  AssignedReply,
   ProjectQuestionReceipt,
   type ProjectQuestionReceipt as ProjectReceipt,
 } from "@pi-spore/shared";
@@ -14,6 +15,18 @@ import type { BridgeClient, BridgeEnv } from "./client.js";
 const strict = { additionalProperties: false } as const;
 const requiredText = (maxLength: number, description: string) =>
   Type.String({ pattern: "\\S", maxLength, description });
+
+const InquiryParams = Type.Object(
+  {
+    versionId: requiredText(100, "Exact authorized version"),
+    cardId: requiredText(100, "Assigned card in that version"),
+    kind: StringEnum(["status", "clarification"] as const, {
+      description: "Status or one routine clarification",
+    }),
+    question: Type.Optional(requiredText(600, "Required only for clarification; omit for status")),
+  },
+  strict,
+);
 
 const AskParams = Type.Object(
   {
@@ -102,6 +115,24 @@ export function registerProjectQuestionTools(
   env: BridgeEnv,
 ): void {
   if (env.chatKind === "worker" && !env.runRole && !env.helper) {
+    pi.registerTool<typeof AssignedReply, ProjectReceipt>({
+      name: "reply_to_planner",
+      label: "Reply to assignment inquiry",
+      description:
+        "Reply once to a delivered Project Agent inquiry with its requestId, a brief factual answer and a checkable source. Check live facts and generalize private details. This grants no authority.",
+      parameters: AssignedReply,
+      async execute(receipt, body, signal) {
+        const details = await client.call(ProjectQuestionReceipt, "assigned-replies", {
+          body,
+          receipt,
+          ...(signal ? { signal } : {}),
+        });
+        return {
+          content: text(`Recorded reply to ${details.requestId}. Not permission to act.`),
+          details,
+        };
+      },
+    });
     pi.registerTool<typeof AskParams, ProjectReceipt>({
       name: "ask_project_agent",
       label: "Ask the Project Agent",
@@ -126,6 +157,27 @@ export function registerProjectQuestionTools(
   }
 
   if (env.chatKind === "planner" && !env.runRole && !env.helper) {
+    pi.registerTool<typeof InquiryParams, ProjectReceipt>({
+      name: "ask_assigned_orchestrator",
+      label: "Ask assigned orchestrator",
+      description:
+        "Only if live facts are insufficient, request status or clarify one routine point on an authorized assignment. Never send instructions. Wait for the durable reply; do not poll.",
+      parameters: InquiryParams,
+      async execute(receipt, body, signal) {
+        const details = await client.call(ProjectQuestionReceipt, "assigned-inquiries", {
+          body,
+          receipt,
+          ...(signal ? { signal } : {}),
+        });
+        return {
+          content: text(
+            `Inquiry ${details.requestId} is pending. Stop and wait for the reply; do not poll.`,
+          ),
+          details,
+          terminate: true,
+        };
+      },
+    });
     pi.registerTool<typeof AnswerParams, ProjectReceipt>({
       name: "answer_project_question",
       label: "Answer Project Agent question",
@@ -152,7 +204,7 @@ export function registerProjectQuestionTools(
           };
         return {
           content: text(
-            `Project question ${receipt.requestId} was answered. The advice was sent to the original asking chat; if that chat is inactive, it waits for reactivation. Do not poll.`,
+            `Project question ${receipt.requestId} was answered. Advice follows the assignment for supervised work, otherwise the original chat. Do not poll.`,
           ),
           details: receipt,
         };

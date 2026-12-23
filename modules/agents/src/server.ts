@@ -402,9 +402,13 @@ export function createAgentsModule(
         send: async (deliveryId, agentId, message, options) => {
           sending.add(agentId);
           try {
-            const preparing = admission?.prepare(agents.view(agentId), deliveryId);
+            const preparing = admission?.prepare(
+              agents.view(agentId),
+              deliveryId,
+              !!options?.assigned,
+            );
             const check = preparing && (await preparing);
-            if (check === false) throw new DeliveryHeld();
+            if (check === false || (options?.assigned && !check)) throw new DeliveryHeld();
             const recheck =
               check &&
               (() => {
@@ -427,9 +431,9 @@ export function createAgentsModule(
           }
         },
         changed: (agentId) => agents.deliveryChanged(agentId),
-        queued: (agentId, deliveryId) => {
+        queued: (agentId, deliveryId, assigned) => {
           agents.seen(agentId);
-          admission?.queued(agents.view(agentId), deliveryId);
+          admission?.queued(agents.view(agentId), deliveryId, assigned);
         },
       });
       host.provide(DeliveryAdmissionKey, (gate) => {
@@ -440,9 +444,11 @@ export function createAgentsModule(
             host.jobs.onChange(({ kind, state }) => {
               if (kind === DELIVERY_JOB && state !== "running") listener();
             }),
-          state: (id) => ({
+          state: (id, assignedOnly) => ({
             busy: sending.has(id) || agents.busy(id),
-            pending: queue.pendingRows(id).map((row) => row.id),
+            pending: queue
+              .pendingRows(id, assignedOnly ? "assigned" : undefined)
+              .map((row) => row.id),
           }),
           pendingStages: (workspaceId) =>
             host.store.all<{ agentId: string; deliveryId: string }>(
@@ -602,6 +608,8 @@ export function createAgentsModule(
             context && { context, whileBusy: "followUp", images: [] },
           );
         },
+        deliverAssigned: (agentId, message) =>
+          queue.add(agentId, message, { assigned: true, whileBusy: "followUp", images: [] }),
         deliveryPending: (id) => !!queue.pendingAgent(id),
         cancelDelivery: (id) => queue.cancel(id),
         dropNotices: (agentId) => queue.drop(agentId, true),
