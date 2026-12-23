@@ -35,7 +35,8 @@ const Snapshot = Type.Object({
 const read = (snapshot: string) => parse(Snapshot, JSON.parse(snapshot), "supervision version");
 const digest = (values: string[]) =>
   createHash("sha256").update(JSON.stringify(values)).digest("hex");
-const targetHash = (project: Project) => digest([project.id, project.vcs, project.path]);
+const targetHash = (project: Omit<Project, "traits">) =>
+  digest([project.id, project.vcs, project.path]);
 const scopeHash = (card: Card) => digest([card.title, card.body]);
 
 type Member = SupervisionDraft["members"][number];
@@ -169,6 +170,20 @@ export const supervisionModule: ServerModule = {
           );
           return draft;
         });
+      },
+      superseded(projectId, versionId) {
+        const versions = store.all<{ id: string; parent: string | null }>(
+          `SELECT version_id AS id, json_extract(snapshot, '$.draft.selection.revisionOf') AS parent
+           FROM supervision_versions WHERE project_id = ? ORDER BY sequence`,
+          projectId,
+        );
+        const roots = new Map<string, string>();
+        for (const { id, parent } of versions) {
+          const root = parent ? (roots.get(parent) ?? parent) : id;
+          if (roots.get(versionId) === root) return true;
+          roots.set(id, root);
+        }
+        return false;
       },
       review(project, { versionId }) {
         const { draft, targetHash: savedTarget, scopeHashes } = version(project.id, versionId);

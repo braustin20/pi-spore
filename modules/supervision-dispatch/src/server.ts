@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { AgentsKey, DeliveryAdmissionKey } from "@pi-spore/mod-agents/server";
 import {
@@ -20,8 +19,9 @@ import { SupervisionKey } from "@pi-spore/mod-supervision/server";
 import { SupervisionEvidenceKey } from "@pi-spore/mod-supervision-evidence/server";
 import { WorkspacesKey } from "@pi-spore/mod-workspaces/server";
 import { ApiError, type ServerModule } from "@pi-spore/module-api";
-import { type Project, parse, parseJsonBody } from "@pi-spore/shared";
+import { type Project, parse, parseJsonBody, SUPERVISION_APPROVAL } from "@pi-spore/shared";
 import Type, { type Static } from "typebox";
+import { Authorization, digest, registerConsent } from "./consent.js";
 import {
   type DispatchPlan,
   type DispatchResult,
@@ -35,26 +35,6 @@ export * from "./contract.js";
 
 const strict = { additionalProperties: false };
 const id = Type.String({ pattern: "^\\S+$" });
-const positive = Type.Integer({ minimum: 1 });
-const member = { projectId: id, versionId: id, cardId: id };
-const Authorization = Type.Object(
-  {
-    ...member,
-    permission: Type.Literal("start-and-plan"),
-    isolation: Type.Literal("new"),
-    base: Type.String({ pattern: "^(?![-./~])[^\\s:\\\\]+$" }),
-    model: Type.Literal("spore/auto"),
-    activeLimit: positive,
-    bindings: Type.Array(
-      Type.Union([
-        Type.Object({ ...member, workspaceId: id }, strict),
-        Type.Object({ ...member, reference: id }, strict),
-      ]),
-    ),
-    publishedWorkspaces: Type.Optional(Type.Array(id, { uniqueItems: true })),
-  },
-  strict,
-);
 const Setup = Type.Object(
   {
     updatedAt: Type.Integer(),
@@ -65,9 +45,7 @@ const Setup = Type.Object(
   strict,
 );
 
-type Authorization = Static<typeof Authorization>;
 type Setup = Static<typeof Setup>;
-const digest = (raw: string) => createHash("sha256").update(raw).digest("hex");
 const denied = (reason: string) => new ApiError(403, "supervision_denied", reason);
 class Waiting extends ApiError {
   constructor(reason: string) {
@@ -218,6 +196,7 @@ export const supervisionDispatchModule: ServerModule = {
             (supervised.affected.includes(path.cardId) ||
               path.bindings.some((b) => supervised.affected.includes(b.cardId)))
           );
+        if (approvalKind === SUPERVISION_APPROVAL) return false;
         const links = cards.forWorkspace(workspaceId);
         const [owner] = links;
         if (
@@ -282,7 +261,7 @@ export const supervisionDispatchModule: ServerModule = {
               : !["backlog", "ready"].includes(facts.column))))
       )
         throw denied("The card is not available for this work");
-      if (facts.unresolvedTarget || (plan.result.kind === "pr" && plan.result.base !== base))
+      if (facts.unresolvedTarget || plan.result.base !== base)
         throw denied("The authorized base does not match a resolved target");
       if (
         (facts.model && facts.model !== model) ||
@@ -1447,7 +1426,27 @@ export const supervisionDispatchModule: ServerModule = {
       if (kind === clarification && state === "done") schedule.changed();
     });
 
+    const requestApproval = registerConsent(host, (projectId, blocker) => {
+      const row = store.get<Claim>(
+        `SELECT * FROM supervision_dispatch_claims WHERE ${blocker.kind === "card" ? "cardId" : "workspaceId"} = ?`,
+        blocker.id,
+      );
+      if (!row?.chatId || !row.deliveryId) return;
+      const { grant, hash, path } = authorization(row.reference, true);
+      if (
+        row.grantHash !== hash ||
+        grant.projectId !== projectId ||
+        grant.cardId !== row.cardId ||
+        grant.versionId !== row.versionId
+      )
+        return;
+      return [
+        { projectId, cardId: row.cardId, versionId: row.versionId, workspaceId: row.workspaceId },
+        ...path.bindings,
+      ];
+    });
     host.provide(SupervisionDispatchKey, {
+      requestApproval,
       currentWork: schedule.currentWork,
       dispatch: attempt(dispatch),
       plan: slots.plan,

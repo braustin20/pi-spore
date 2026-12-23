@@ -96,14 +96,17 @@ export const projectsModule: ServerModule = {
       return found.filter((trait): trait is ProjectTrait => trait !== undefined);
     };
 
-    const toProject = async (row: Row): Promise<Project> => ({
+    const registration = (row: Row) => ({
       id: row.id,
       name: row.name,
       slug: row.slug,
       path: row.path,
       vcs: row.vcs,
-      traits: await detectTraits(row.path),
       createdAt: row.created_at,
+    });
+    const withTraits = async (project: Omit<Project, "traits">): Promise<Project> => ({
+      ...project,
+      traits: await detectTraits(project.path),
     });
 
     const providerOf = (kind: string): VcsProvider => {
@@ -140,16 +143,19 @@ export const projectsModule: ServerModule = {
       addRemovalGuard(guard) {
         guards.push(guard);
       },
-      async get(id) {
+      registration(id) {
         const row = host.store.get<Row>("SELECT * FROM projects_projects WHERE id = ?", id);
         if (!row) throw new ApiError(404, "project_not_found", `No project ${id}`);
-        return toProject(row);
+        return registration(row);
+      },
+      async get(id) {
+        return withTraits(projects.registration(id));
       },
       async list() {
         const rows = host.store.all<Row>(
           "SELECT * FROM projects_projects ORDER BY name COLLATE NOCASE",
         );
-        return Promise.all(rows.map(toProject));
+        return Promise.all(rows.map((row) => withTraits(registration(row))));
       },
       vcsFor(project) {
         return providerOf(project.vcs);
@@ -247,7 +253,7 @@ export const projectsModule: ServerModule = {
         row.vcs,
         row.created_at,
       );
-      return c.json({ project: await toProject(row) }, 201);
+      return c.json({ project: await withTraits(registration(row)) }, 201);
     });
 
     // The router parses its own keys, so the page shows them through the router.

@@ -30,16 +30,13 @@ const Order = Type.Object(
   },
   strict,
 );
+const Base = Type.Union([Type.String({ pattern: "^(?![-./~])[^\\s:\\\\]+$" }), Type.Null()]);
 const Result = Type.Union([
+  Type.Object({ kind: Type.Literal("pr"), summary: Summary, base: Base }, strict),
   Type.Object(
-    {
-      kind: Type.Literal("pr"),
-      summary: Summary,
-      base: Type.Union([Type.String({ pattern: "^(?![-./~])[^\\s:\\\\]+$" }), Type.Null()]),
-    },
+    { kind: Type.Literal("non-code"), summary: Summary, base: Type.Optional(Base) },
     strict,
   ),
-  Type.Object({ kind: Type.Literal("non-code"), summary: Summary }, strict),
 ]);
 const Plan = Type.Object(
   {
@@ -129,6 +126,31 @@ export const SupervisionDraft = Type.Object(
   strict,
 );
 export type SupervisionDraft = Static<typeof SupervisionDraft>;
+
+export const SUPERVISION_APPROVAL = "supervision-plan";
+export const SupervisionSubject = Type.Object(
+  {
+    ...SupervisionDraft.properties,
+    projectName: Type.String(),
+    model: Type.Literal("spore/auto"),
+    issues: Type.Array(Type.String()),
+    members: Type.Array(
+      Type.Object(
+        {
+          ...Member.properties,
+          title: Type.String(),
+          prerequisites: Type.Array(
+            Type.Object({ cardId: Id, versionId: Id, workspaceId: Type.Optional(Id) }, strict),
+          ),
+        },
+        strict,
+      ),
+      { minItems: 1 },
+    ),
+  },
+  strict,
+);
+export type SupervisionSubject = Static<typeof SupervisionSubject>;
 
 const Change = Type.Union([
   Type.Literal("missing"),

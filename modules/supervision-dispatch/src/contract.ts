@@ -1,4 +1,4 @@
-import { defineInterface } from "@pi-spore/module-api";
+import { type BridgeCaller, defineInterface } from "@pi-spore/module-api";
 
 export type DispatchResult =
   | { status: "held"; reason: string }
@@ -46,6 +46,11 @@ export interface CurrentWork extends DispatchPlan {
 }
 
 export interface SupervisionDispatch {
+  requestApproval(
+    caller: BridgeCaller,
+    versionId: string,
+    callKey: string,
+  ): Promise<{ approvalId: string }>;
   currentWork(versionId: string): Promise<CurrentWork | undefined>;
   dispatch(reference: string): Promise<DispatchResult>;
   plan(versionId: string): DispatchPlan | undefined;

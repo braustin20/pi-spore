@@ -38,8 +38,10 @@ import {
 } from "@pi-spore/mod-supervision-evidence/server";
 import { vcsGitModule } from "@pi-spore/mod-vcs-git/server";
 import { type Workspaces, WorkspacesKey, workspacesModule } from "@pi-spore/mod-workspaces/server";
+import { ApiError } from "@pi-spore/module-api";
 import { createTestServer, type TestServer } from "@pi-spore/server-core/testing";
 import {
+  Approval,
   Card,
   Inbox,
   type PipelineRun,
@@ -50,6 +52,7 @@ import {
   parse,
   Question,
   StartCardResponse,
+  SupervisionSubject,
 } from "@pi-spore/shared";
 import Type from "typebox";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -1518,7 +1521,7 @@ async function audits(independent: string[] = []) {
       plans: [
         ...[...independent, ...sources].map((id) => ({
           ...plan(id),
-          result: { kind: "non-code" as const, summary: "Audit" },
+          result: { kind: "non-code" as const, summary: "Audit", base: "main" },
         })),
         {
           ...plan(cardId),
@@ -1550,6 +1553,155 @@ async function schedule(firstId = 1000, script?: string) {
   await stop();
   await boot(firstId, script, undefined, false, true);
 }
+
+async function consent() {
+  await control("end", 1);
+  const project = await projects.get(cards.get(cardId).projectId as string);
+  const workspaceId = (await workspaces.planner(project.id)).id;
+  const caller = { workspaceId, agentId: (await chats.activeWorker(workspaceId)).id };
+  const propose = (key: string, plans: ProposeSupervisionRequest["plans"], revisionOf?: string) =>
+    drafts.propose(
+      project,
+      { key, hash: key },
+      {
+        selection: revisionOf ? { revisionOf } : { cardIds: plans.map((m) => m.cardId) },
+        plans,
+      },
+    ).versionId;
+  const file = async (id: string) => {
+    const receipt = await starts.requestApproval(caller, id, id);
+    const url = `/api/attention/approvals/${receipt.approvalId}`;
+    const read = async () =>
+      parse(
+        Type.Object({ approval: Approval }),
+        await (await server.request("GET", url)).json(),
+        "approval",
+      ).approval;
+    const subject = parse(SupervisionSubject, (await read()).subject, "subject");
+    const approve = (edit = {}, headers = {}) =>
+      server.request("POST", `${url}/approve`, { subject: { ...subject, ...edit } }, headers);
+    return { receipt, url, read, approve, subject };
+  };
+  return { project, caller, propose, file };
+}
+
+it("authorizes only the reviewed members at the chosen limit and wakes the scheduler once across replay", async () => {
+  const { project, caller, propose, file } = await consent();
+  const audit = await addCard(project.id, "Audit");
+  const other = await addCard(project.id, "Independent");
+  versionId = propose("group", [
+    { ...plan(cardId), after: [{ kind: "overlap", cardId: audit, reason: "Shared styles" }] },
+    { ...plan(audit), result: { kind: "non-code", summary: "Report", base: "main" } },
+    plan(other),
+  ]);
+  const gate = await file(versionId);
+  expect(gate.subject).toMatchObject({
+    activeLimit: 2,
+    model: "spore/auto",
+    issues: [],
+    members: [
+      { cardId, prerequisites: [{ versionId, cardId: audit }] },
+      { cardId: audit, result: { base: "main" } },
+      { cardId: other },
+    ],
+  });
+  const unrelated = propose("unrelated", [plan(await addCard(project.id, "Unrelated"))]);
+  await expect(starts.requestApproval(caller, unrelated, versionId)).rejects.toMatchObject({
+    code: "idempotency_mismatch",
+  });
+  await file(unrelated);
+  await replace(caller.agentId);
+  expect((await server.request("POST", `/api/agents/${caller.agentId}/close`, {})).status).toBe(
+    200,
+  );
+  await schedule();
+  expect((await homeItems()).filter((item) => item.kind === "approval")).toHaveLength(2);
+  expect(starts.plan(versionId)).toBeUndefined();
+  expect((await gate.approve({ activeLimit: 1 })).status).toBe(200);
+  await reconciled(() => !!cards.get(audit).workspaceId);
+  expect(await starts.currentWork(versionId)).toMatchObject({
+    activeLimit: 1,
+    working: 1,
+    next: [other],
+    members: [
+      { cardId, state: "waiting" },
+      { cardId: audit, workspaceId: cards.get(audit).workspaceId },
+      { cardId: other, state: "ready" },
+    ],
+  });
+  expect((await gate.approve()).status).toBe(409);
+  await schedule(2000);
+  await drained();
+  expect(workspaces.list().filter((w) => !w.planner)).toHaveLength(1);
+});
+
+it("rejects agent decisions and edits, then preserves decline and the original request receipt", async () => {
+  const { caller, propose, file } = await consent();
+  versionId = propose("single", [plan(cardId)]);
+  const gate = await file(versionId);
+  const token = server.agentTokens.issue(caller);
+  expect(
+    (await gate.approve({}, { "x-pi-spore-token": "", authorization: `Bearer ${token}` })).status,
+  ).toBe(401);
+  expect((await gate.approve({ activeLimit: 0 })).status).toBe(400);
+  expect(
+    (await gate.approve({ members: [{ ...gate.subject.members[0], checks: ["Skip"] }] })).status,
+  ).toBe(422);
+  const sent = nextJob(caller.agentId, "done");
+  expect((await server.request("POST", `${gate.url}/decline`, { note: "Revise" })).status).toBe(
+    200,
+  );
+  await sent;
+  await stop();
+  await boot(1000);
+  expect(await starts.requestApproval(caller, versionId, versionId)).toEqual(gate.receipt);
+  expect((await gate.read()).state).toBe("declined");
+  expect(starts.plan(versionId)).toBeUndefined();
+});
+
+it("requires revision for missing bases, unbound outside work, superseded and materially changed plans", async () => {
+  const { project, propose, file } = await consent();
+  const outside = await addCard(project.id, "Outside");
+  await server.request("PATCH", `/api/kanban/cards/${cardId}`, {
+    blockedBy: [{ kind: "card", id: outside }],
+  });
+  const missing = propose("missing", [
+    { ...plan(cardId), result: { kind: "non-code", summary: "Audit" } },
+  ]);
+  const incomplete = await file(missing);
+  expect(incomplete.subject.issues).toHaveLength(2);
+  expect((await incomplete.approve()).status).toBe(409);
+  await server.request("PATCH", `/api/kanban/cards/${cardId}`, { blockedBy: [] });
+  const first = propose("first", [plan(cardId)], missing);
+  const old = await file(first);
+  const second = propose("second", [plan(cardId)], first);
+  expect((await old.approve()).status).toBe(409);
+  const latest = await file(second);
+  await server.request("PATCH", `/api/kanban/cards/${cardId}`, { body: "Changed" });
+  expect((await latest.approve()).status).toBe(409);
+  for (const id of [missing, first, second]) expect(starts.plan(id)).toBeUndefined();
+});
+
+it("rolls back plan and decision together on failure and refuses a conflicting grant", async () => {
+  const { caller, propose, file } = await consent();
+  versionId = propose("first", [plan(cardId)]);
+  const gate = await file(versionId);
+  const conflicting = await file(propose("second", [plan(cardId)]));
+  let fail = true;
+  questions.onDecisionChange(() => {
+    if (fail && starts.plan(versionId)) throw new ApiError(409, "abort", "Abort decision");
+  });
+  expect((await gate.approve()).status).toBe(409);
+  expect((await gate.read()).state).toBe("open");
+  expect(starts.plan(versionId)).toBeUndefined();
+  fail = false;
+  const sent = nextJob(caller.agentId, "done");
+  expect((await gate.approve()).status).toBe(200);
+  await sent;
+  expect(await starts.requestApproval(caller, versionId, versionId)).toEqual(gate.receipt);
+  expect((await conflicting.approve()).status).toBe(409);
+  expect((await starts.currentWork(versionId))?.next).toEqual([cardId]);
+});
 
 function reconciled(condition: () => boolean) {
   return new Promise<void>((resolve, reject) => {

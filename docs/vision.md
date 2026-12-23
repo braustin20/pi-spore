@@ -230,8 +230,10 @@ not built in v1.
   substitutes for a code merge or grants permission to start work.
 - R11.11 Only separate user authorization for an exact version and member can cover its isolated start and
   routine plan. Recheck scope, target, model, dependencies, decisions and capacity before delivering work.
-  Retry only proven setup. A restart must not create another workspace or enqueue a second brief. The internal
-  dispatcher has no production issuer or agent entry point (ADR 0237).
+  Retry only proven setup. A restart must not create another workspace or enqueue a second brief. One user
+  decision can cover the fixed selection and its in-scope pipelines. Require explicit bases even for non-code
+  work. Reject incomplete, changed or superseded terms. Only the active limit may change on approval. The
+  issuer is internal; there is no agent entry point or dedicated review view yet (ADR 0245).
 - R11.12 Only the dispatched orchestrator can rely on live coverage instead of confirming its detailed plan
   again. Admit delegated runs and cuts only within that member's approved pipelines and model. Escalate
   ambiguity, material changes and consequential decisions. Publication still needs separate approval.
@@ -304,7 +306,7 @@ not built in v1.
   explicit closure and delivery failures are visible there too. A supervised decision follows the assignment
   across chat changes. Show the decision first, what it holds, what can continue, what happened and what was
   tried. Recommend a choice without selecting it. Record the answer once. It grants no work or publication
-  authority.
+  authority. Plan consent is a separate user approval, not an answer to a question.
 - R15.2 Desktop notifications.
 - R15.3 Park a workspace.
 

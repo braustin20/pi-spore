@@ -275,7 +275,7 @@ section, update this map in the same change.
 - [0218](decisions/0218-project-agent.md): One Project Agent per project, with separate planner chats.
   Accepted; changes the entry and identity in 0174; amended by 0219 and 0220.
 - [0219](decisions/0219-project-status.md): Planners read live project status on demand through a read-only tool.
-  Accepted; amends 0174 and 0218; amended by 0223.
+  Accepted; amends 0174 and 0218; amended by 0223 and 0245.
 - [0220](decisions/0220-portable-project-memory.md): Private Project Agent notes and explicit global preferences
   in portable Markdown. Accepted; amends 0218; amended by 0221, 0223, 0225 and 0229.
 - [0221](decisions/0221-project-agent-memory-writes.md): Scoped Project Agent memory writes with source attribution
@@ -312,9 +312,9 @@ section, update this map in the same change.
 - [0236](decisions/0236-shared-local-messaging.md): Share one credential-free loopback conversation per project.
   Accepted; amends 0226 and clarifies 0228 and 0229.
 - [0237](decisions/0237-supervised-card-start.md): One authorization for an isolated start and plan, with live
-  coverage for delegated runs and no production issuer. Accepted; amends 0100, 0162 and 0227; amended by 0238.
+  coverage for delegated runs. Accepted; amends 0100, 0162 and 0227; amended by 0238 and 0245.
 - [0238](decisions/0238-supervision-claims-and-leases.md): Separate permanent dispatch claims from reusable
-  active leases and revocable plan authority. Accepted; amends 0237.
+  active leases and revocable plan authority. Accepted; amends 0237; amended by 0245.
 - [0239](decisions/0239-assigned-inquiries.md): Bind reciprocal clarification to an exact supervised assignment.
   Accepted; amends 0008 and 0174; supersedes 0230 and 0231 in part; amended by 0240.
 - [0240](decisions/0240-resolution-reports.md): Allow one tool-free resolution report through its own hold.
@@ -327,6 +327,8 @@ section, update this map in the same change.
   Accepted; amends 0242.
 - [0244](decisions/0244-declined-workspace-pr.md): Refine a declined workspace PR and review the accumulated
   changes before resubmission and publication. Accepted.
+- [0245](decisions/0245-supervision-plan-consent.md): Issue grants only on user approval of one fixed version.
+  Accepted; amends 0219, 0237 and 0238.
 
 ## Hermes operator docs
 

@@ -338,8 +338,10 @@ export {
   PlanCoverageRequest,
   ProposeSupervisionRequest,
   ReviewSupervisionRequest,
+  SUPERVISION_APPROVAL,
   SupervisionDraft,
   SupervisionReview,
+  SupervisionSubject,
 } from "./supervision.js";
 export {
   CreateTerminalRequest,

@@ -689,7 +689,8 @@ See [ADR 0004](decisions/0004-state-in-sqlite.md).
   card, workspace, relative artifact path, fingerprint, per-card version number and Home approval ID. Only the
   decision changes. The evidence owner records it in the same transaction as the approval. It does not store
   file bodies or return notes.
-- **Supervised starts** (ADR 0238). Only tests seed `supervision_dispatch_plans` (project, version, agreed
+- **Supervised starts** (ADRs 0238, 0245). `supervision_dispatch_requests` binds an approval to one project,
+  version, workspace, agent and agent-scoped call key. User approval writes `supervision_dispatch_plans` (project, version, agreed
   limit, state and generation), `supervision_dispatch_members` (ordered cards, references and grant digests)
   and `supervision_dispatch_grants` (individual authorizations). `supervision_dispatch_claims` permanently
   reserves one workspace ID per reference and card, with grant digest, setup proof and final chat and delivery
@@ -2048,7 +2049,7 @@ See [ADR 0008](decisions/0008-questions-up-the-chain.md). Requirements R3.5, R5.
   - A kind's optional `decided(subject, approval, approved)` runs inside the transaction that stores either
     decision; a throw rolls it back and leaves the approval open. Pipelines use it for `pipeline-round-limit` and
     `pipeline-local-implementer`; runs for `lane-model` and `run-pr`; github-pr for `workspace-pr`;
-    supervision-evidence for `non-code-result` (section 12).
+    supervision-evidence for `non-code-result` and supervision-dispatch for `supervision-plan` (section 12).
   - Kinds now: `card-start` (kanban), `lane-model` and `run-pr` (runs, section 9), `workspace-pr` (github-pr,
     section 11e), `pipeline-round-limit` and `pipeline-local-implementer` (pipelines). A `pipeline-round-limit` subject is `{ runId, stage, action }` with
     `action` `fix` or `accept` (section 8). A `run-pr` subject is `{ runId, title, body, base, head }`; approve
@@ -2820,8 +2821,9 @@ explicit IDs or a project label through `CardsKey` once. Each selected card need
 version and plans for those same IDs. A different selection starts a new proposal.
 
 - Each member has an outcome, scope, checks, open decisions, slices with pipeline choices and reasons, and a
-  separate PR or non-code result. The project identifies the repository. A PR base is proposed, not verified;
-  a null base or a provider without publishing leaves the target unresolved. Each card would use a new isolated
+  separate PR or non-code result. The project identifies the repository. Both results need a checkout base
+  before consent; a PR also needs publishing support. The draft accepts a missing non-code base for compatibility.
+  Saving a draft does not verify the branch exists. Each card would use a new isolated
   workspace. The draft preserves card model choices, collects the slice pipeline IDs and defaults to two active cards.
 - Member card blockers and reasoned `after` edges (prerequisites or overlap order) form one acyclic graph.
   Two members are independent if neither depends on the other, even indirectly. Outside cards and workspaces
@@ -2835,9 +2837,7 @@ version and plans for those same IDs. A different selection starts a new proposa
 The bridge derives the registered project and agent-scoped call identity from the authenticated active planner,
 parses the shared strict schemas, and requires an `Idempotency-Key` only for proposal writes. A replay returns the
 original version before label lookup; a fresh active planner chat can read the latest or an exact project-local
-version. Saving and reviewing never change the board, file an approval, or start work. Any future consent or
-dispatch must revalidate the exact version against current facts and obtain separate permission; no such authority
-is granted by these tools.
+version. Saving and reviewing never change the board, file an approval, or start work.
 
 `supervision-evidence` provides `SupervisionEvidenceKey` downstream of supervision (ADR 0233). There is no
 production submitter, bridge tool or submission route. A trusted server caller must resolve the binding
@@ -2879,9 +2879,26 @@ that. The caller must check permission separately.
   These are point-in-time reads, not a lock across GitHub, checkout and files. Recheck at use; never cache success
   as permission.
 
+`SupervisionDispatchKey.requestApproval(caller, versionId, callKey)` is internal (ADR 0245). No planner tool
+or request route calls it yet. The dedicated Home review and Current work controls are not built yet.
+
+- Use the authenticated active planner's workspace and agent. The same agent and key return the same
+  `{ approvalId }` across restart, even after a decision. Changed reuse fails. An unrelated proposal does not
+  supersede this one. Only the latest revision in a proposal family can receive consent.
+- The `supervision-plan` subject fixes the project, version, order, card titles, draft terms, new isolated
+  targets, `spore/auto` and prerequisite identities. It lists unresolved issues. Only `activeLimit` may change
+  to another positive integer. Open plan choices, missing bases, incompatible models or pipelines, unsupported
+  targets and missing outside bindings prevent approval. Pipeline IDs must support a fresh worker on the
+  approved model. No model override. A completed dispatch claim supplies an outside assignment, not result
+  evidence. Board links alone never suffice. A pending plan request does not hold other authorized plans.
+- Recheck branches and pipelines at approval. Inside the decision transaction, resolve the original request
+  again and recheck registration, version, live card facts, bindings and conflicts with claims or unended plans.
+  Write the plan and ordered grants together with the decision. The decision listener queues reconciliation;
+  no copy setup runs before commit. Decline grants nothing. A plan approval survives a planner thread switch
+  or chat cleanup. Only an existing, unclosed origin gets a decision message.
+
 `supervision-dispatch` exposes `SupervisionDispatchKey.dispatch(reference)` to server modules (ADR 0237).
-The scheduler consumes fixture authorizations only. There is no production issuer, dispatch route or agent
-dispatch tool.
+There is no dispatch route or agent dispatch tool.
 
 - The active authorization names one project, version, member, new isolated target and explicit base,
   `spore/auto`, start and plan permission, agreed active limit and exact prerequisite bindings. The limit

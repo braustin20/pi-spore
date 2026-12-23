@@ -4,6 +4,7 @@ import { WorkspacesKey } from "@pi-spore/mod-workspaces/server";
 import { ApiError, type BridgeCaller, type ServerHost } from "@pi-spore/module-api";
 import type {
   AnswerProjectQuestionRequest,
+  Approval,
   AskProjectAgentRequest,
   AssignedInquiry,
   AssignedReply,
@@ -11,7 +12,7 @@ import type {
   ProjectQuestionReceipt,
   Question,
 } from "@pi-spore/shared";
-import { parse, ResolutionReport } from "@pi-spore/shared";
+import { parse, ResolutionReport, SUPERVISION_APPROVAL } from "@pi-spore/shared";
 import {
   type Assignment,
   type Assignments,
@@ -724,13 +725,11 @@ export function registerProjectQuestions(
     });
   });
 
-  function linkedOriginGone({
-    id,
-    agentId,
-    workspaceId,
-  }: Pick<Question, "id" | "agentId" | "workspaceId">) {
+  function linkedOriginGone(item: Question | Approval) {
+    const { id, agentId, workspaceId } = item;
     return (
-      supervised.owner(id) === "linked" &&
+      (supervised.owner(id) === "linked" ||
+        ("kind" in item && item.kind === SUPERVISION_APPROVAL)) &&
       !agents
         .inWorkspace(workspaceId)
         .some((agent) => agent.id === agentId && !agents.isClosed(agentId))

@@ -28,6 +28,7 @@ import {
   type QuestionStep,
   type RunningItem,
   type StepAnswer,
+  SUPERVISION_APPROVAL,
 } from "@pi-spore/shared";
 import {
   type ApprovalKind,
@@ -421,13 +422,11 @@ export const createAttentionModule = ({
       const all = agents.attention();
       const chats = new Map(all.map(({ agent }) => [agent.id, chatOf(agent)]));
       const open = host.store.all<Row>("SELECT * FROM attention_questions WHERE state = 'open'");
-      function decisionChat({
-        id,
-        agentId,
-        workspaceId,
-      }: Question | Approval): InboxChat | undefined {
+      function decisionChat(item: Question | Approval): InboxChat | undefined {
+        const { id, agentId, workspaceId } = item;
         const origin = chats.get(agentId);
-        if (!projectQuestions.owner(id)) return origin;
+        if (!projectQuestions.owner(id) && !("kind" in item && item.kind === SUPERVISION_APPROVAL))
+          return origin;
         return {
           id: agentId,
           kind: origin?.kind ?? "worker",
@@ -687,7 +686,12 @@ export const createAttentionModule = ({
             ? "AND id NOT IN (SELECT home_id FROM attention_supervised_decisions WHERE affected IS NOT NULL)"
             : "";
         host.store.run(`DELETE FROM attention_questions WHERE ${column} = ? ${keepLinked}`, id);
-        host.store.run(`DELETE FROM attention_approvals WHERE ${column} = ? ${keepLinked}`, id);
+        host.store.run(
+          `DELETE FROM attention_approvals WHERE ${column} = ? ${keepLinked} AND (? OR kind != ?)`,
+          id,
+          Number(column === "workspace_id"),
+          SUPERVISION_APPROVAL,
+        );
         host.store.run(`DELETE FROM attention_project_questions WHERE ${column} = ? ${filter}`, id);
       });
       decisionsChanged();
@@ -904,14 +908,17 @@ export const createAttentionModule = ({
       host.store.transaction(() => {
         const now = host.now();
         const state = approved ? "approved" : "declined";
-        host.store.run(
-          "UPDATE attention_approvals SET state = ?, subject = ?, outcome = ?, decided_at = ? WHERE id = ?",
+        const { changes } = host.store.run(
+          `UPDATE attention_approvals SET state = ?, subject = ?, outcome = ?, decided_at = ?
+           WHERE id = ? AND state = 'open' AND subject = ?`,
           state,
           subject,
           outcome === "" ? null : outcome,
           now,
           row.id,
+          row.subject,
         );
+        if (!changes) throw new ApiError(409, "approval_changed", "The approval changed");
         const decided = toApproval({
           ...row,
           state,

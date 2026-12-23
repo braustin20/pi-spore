@@ -3869,6 +3869,12 @@ export const pipelinesModule: ServerModule = {
       cut,
       recheck,
       requireModel,
+      async freshPipelines(workspaceId, model) {
+        return (await entriesOf(workspaceId)).flatMap((entry) => {
+          const worker = !("error" in entry) && entry.stages[0];
+          return worker && worker.worker !== "reuse" && modelOf(worker) === model ? [entry.id] : [];
+        });
+      },
       get: (runId) => viewOf(requireRun(runId)),
       runsOf,
       stop,
