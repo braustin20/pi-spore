@@ -1173,8 +1173,9 @@ fail_first = "artifact"
     Consecutive review and gate groups share this snapshot. No head or incomplete definitions means no automatic
     retry. A mismatch in the saved head, clean tree, pipeline source or hash, or effective actions blocks reuse.
     Restore the original inputs and Retry, or start a new run. Only a worker task, fix or polish can set a new
-    snapshot. The action runner checks the expected definition at start. A retry rechecks the snapshot before
-    launch, including after an exclusive queue wait, and before accepting a pass.
+    snapshot. Each keyed action checks the definition and snapshot before launch or reuse, including restart
+    recovery. After an exclusive queue wait the runner checks again. A rejected launch is interrupted, not a
+    failed test. The stage blocks until it can verify the original inputs and recover the unstarted action.
   - A normal nonzero exit of a repeatable test spends one automatic retry per gate position per round. `await`
     commits the failure and the place's `retry` flag together before issuing the key with suffix `:retry`.
     Later occurrences of the same action in one stage include their gate index in the key. Interruption still
@@ -3178,7 +3179,8 @@ See [ADR 0027](decisions/0027-actions.md). The `actions` module reads `[actions.
   the workspace folder.
 - Output goes to `~/.pi-spore/logs/actions/<workspace id>/<run id>.log`. Run records (status, exit code, times) are
   in the `actions_runs` table.
-- Run states: `queued`, `running`, `succeeded`, `failed`, `cancelled`, `interrupted` (the server stopped).
+- Run states: `queued`, `running`, `succeeded`, `failed`, `cancelled`, `interrupted` (the server stopped or
+  a queued gate lost its verified workspace before launch).
 - Triggers: `user`, `agent`, `create`, `archive`, `pipeline`. `ActionsKey.start(workspace, name, trigger, { key })`
   with a key the workspace used before returns that run and starts nothing. Each gate attempt has its own key.
 - Provided actions ([ADR 0156](decisions/0156-unity-test-gates.md)). `ActionsKey.provide(action)` adds an action

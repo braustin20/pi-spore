@@ -86,7 +86,7 @@ export function createActionsModule(options: ActionsModuleOptions = {}): ServerM
         trigger: ActionTrigger,
         options?: Parameters<Actions["start"]>[3],
       ): Promise<{ run: ActionRun; done: Promise<ActionRun> }> => {
-        const { key, expectedHash, beforeRepeat } = options ?? {};
+        const { key, expectedHash, repeat, checkGate } = options ?? {};
         const action = (await actionsOf(workspace)).find((candidate) => candidate.name === name);
         if (!action) {
           throw new ApiError(
@@ -95,26 +95,19 @@ export function createActionsModule(options: ActionsModuleOptions = {}): ServerM
             `No action "${name}" in this project's .pi-spore/config.toml`,
           );
         }
-        const project = await projects.get(workspace.projectId);
-        // No await between this check and the insert in runner.start, so two starts with one key cannot both pass.
-        if (key !== undefined) {
-          const existing = runner.byKey(workspace.id, key);
-          if (existing) return { run: existing, done: runner.wait(existing.id) };
-        }
         if (expectedHash && actionHash(action) !== expectedHash) {
           throw new Error(`Action "${name}" changed. Restore its definition, then Retry.`);
         }
         const provider = action.source === "default" ? provided.get(name) : undefined;
-        let prepare = provider?.prepare.bind(provider);
-        if (beforeRepeat) {
-          const argv = action.run;
-          if (!action.repeatableTest || provider || !Array.isArray(argv)) {
-            throw new Error(`Action "${name}" is not a repeatable test`);
-          }
-          prepare = async () => {
-            await beforeRepeat();
-            return { argv };
-          };
+        if (repeat && (!action.repeatableTest || provider || !Array.isArray(action.run))) {
+          throw new Error(`Action "${name}" is not a repeatable test`);
+        }
+        const project = await projects.get(workspace.projectId);
+        if (checkGate) await checkGate();
+        // No await between this check and the insert in runner.start, so two starts with one key cannot both pass.
+        if (key !== undefined) {
+          const existing = runner.byKey(workspace.id, key);
+          if (existing) return { run: existing, done: runner.wait(existing.id) };
         }
         return runner.start(
           workspace,
@@ -126,7 +119,8 @@ export function createActionsModule(options: ActionsModuleOptions = {}): ServerM
             PI_SPORE_PROJECT_ROOT: project.path,
           },
           key,
-          prepare,
+          provider?.prepare.bind(provider),
+          checkGate,
         );
       };
 

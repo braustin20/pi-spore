@@ -50,8 +50,9 @@ export interface Actions {
     options?: {
       key?: string;
       expectedHash?: string;
-      /** Only for repeatable tests. Recheck the workspace after any exclusive queue wait, before spawning. */
-      beforeRepeat?: () => Promise<void>;
+      repeat?: true;
+      /** Check the workspace before keyed reuse or launch and again after an exclusive queue wait. */
+      checkGate?: () => Promise<void>;
     },
   ): Promise<ActionRun>;
   /** Resolves when the run has ended. */

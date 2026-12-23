@@ -1852,7 +1852,7 @@ export const pipelinesModule: ServerModule = {
       }
     };
 
-    const beforeRepeat = async (run: RunRow) => {
+    const checkGate = async (run: RunRow) => {
       await verifySnapshot(run);
       if (requireRun(run.id).state !== "running") throw new Error("Pipeline is no longer running");
     };
@@ -2202,18 +2202,16 @@ export const pipelinesModule: ServerModule = {
         while (gate < gates.length) {
           const name = gates[gate] as string;
           const definition = snapshot ? snapshot.actions[name] : undefined;
-          if (retry) {
-            if (!definition?.repeatable)
-              throw new Error(`No repeatable test snapshot for "${name}"`);
-            const last = state.attempts?.at(-1);
-            if (!last?.retry || last.status === "interrupted") await verifySnapshot(run);
-          }
+          if (retry && !definition?.repeatable)
+            throw new Error(`No repeatable test snapshot for "${name}"`);
           const occurrence = gates.indexOf(name) === gate ? name : `${name}:${gate}`;
           const started = await actions
             .start(run.workspace_id, name, "pipeline", {
               key: `${run.id}:${stage.name}:${round}:${occurrence}:${attempt}${retry ? ":retry" : ""}`,
-              ...(definition ? { expectedHash: definition.hash } : {}),
-              ...(retry ? { beforeRepeat: () => beforeRepeat(run) } : {}),
+              ...(definition
+                ? { expectedHash: definition.hash, checkGate: () => checkGate(run) }
+                : {}),
+              ...(retry ? { repeat: true } : {}),
             })
             .catch(async (error: unknown) => {
               if (!(error instanceof ApiError) || error.code !== "action_not_found") throw error;
@@ -2226,18 +2224,19 @@ export const pipelinesModule: ServerModule = {
           const text = failed ? (await actions.readLog(started.id, undefined)).text : "";
           if (definition?.repeatable) {
             state.attempts = (state.attempts ?? []).filter((item) => item.runId !== started.id);
-            state.attempts.push({
-              gate,
-              action: name,
-              runId: started.id,
-              retry,
-              status: started.status,
-              ...(started.exitCode !== undefined ? { exitCode: started.exitCode } : {}),
-              ...(text ? { log: logTail(text, LOG_TAIL_CHARS) } : {}),
-            });
+            if (started.status !== "interrupted" || started.startedAt !== undefined) {
+              state.attempts.push({
+                gate,
+                action: name,
+                runId: started.id,
+                retry,
+                status: started.status,
+                ...(started.exitCode !== undefined ? { exitCode: started.exitCode } : {}),
+                ...(text ? { log: logTail(text, LOG_TAIL_CHARS) } : {}),
+              });
+            }
           }
           if (started.status === "succeeded") {
-            if (retry) await verifySnapshot(run);
             gate += 1;
             attempt = 0;
             retry = false;

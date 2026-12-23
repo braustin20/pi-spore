@@ -83,6 +83,7 @@ interface Live {
   action: ActionView;
   env: Record<string, string>;
   prepare?: ProvidedAction["prepare"];
+  checkGate?: () => Promise<void>;
   /** Aborts when the run is cancelled, so a provided action stops waiting. */
   abort: AbortController;
   child?: ChildProcess;
@@ -208,6 +209,7 @@ export class ActionRunner {
     env: Record<string, string>,
     key?: string,
     prepare?: ProvidedAction["prepare"],
+    checkGate?: () => Promise<void>,
   ): { run: ActionRun; done: Promise<ActionRun> } {
     const id = this.options.newId();
     const logPath = join(this.options.logsDir, workspace.id, `${id}.log`);
@@ -220,6 +222,7 @@ export class ActionRunner {
       action,
       env,
       ...(prepare ? { prepare } : {}),
+      ...(checkGate ? { checkGate } : {}),
       abort: new AbortController(),
       cancelled: false,
       listeners: new Set(),
@@ -467,6 +470,18 @@ export class ActionRunner {
     }
   }
 
+  private async dequeue(id: string, live: Live) {
+    try {
+      if (live.checkGate) await live.checkGate();
+    } catch (error) {
+      // No process ran. The stage must recheck before it can recover this key.
+      if (!live.cancelled)
+        this.end(id, live, { status: "interrupted", error: (error as Error).message });
+      return;
+    }
+    if (!live.cancelled) this.spawn(id, live);
+  }
+
   private end(
     id: string,
     live: Live,
@@ -493,7 +508,7 @@ export class ActionRunner {
       const nextLive = next === undefined ? undefined : this.live.get(next);
       if (next !== undefined && nextLive) {
         folder.holder = next;
-        this.spawn(next, nextLive);
+        void this.dequeue(next, nextLive);
       }
     }
     if (folder && !folder.holder && folder.waiting.length === 0)
