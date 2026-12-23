@@ -176,9 +176,11 @@ What exists now:
   also holds the new and close commands.
 - **Composer:** the rounded, translucent box floats over the conversation. A compact pill above it shows
   the current activity and elapsed time. Away from the bottom a round down arrow at the right jumps to the
-  latest message and resumes following, even when idle. On phones, scrolling up stops following immediately.
-  After half a screen of chat the box loses focus and hides, leaving activity and Abort available. Scrolling
-  back down brings the draft and images back without opening the keyboard or jumping to the bottom.
+  latest message and resumes following, even when idle. Opening or returning to a chat follows the newest
+  output as it loads. Scrolling up pauses following immediately. Scrolling back down within 80 px of the
+  bottom resumes it. Sending a message jumps to the latest and resumes following too.
+  On phones, after half a screen of upward travel the box loses focus and hides, leaving activity and Abort
+  available. Scrolling down brings the draft and images back without opening the keyboard or forcing a jump.
   On desktop the box stays visible. Abort interrupts the current turn. Stop agent ends the process and keeps
   the chat. While busy,
   the split send button offers Steer and Follow up. On a phone the Abort square replaces the model and effort
