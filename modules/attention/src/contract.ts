@@ -72,6 +72,7 @@ export interface DecisionImpact {
 
 export interface Assignments {
   impact(member: SupervisedMember): Promise<() => DecisionImpact>;
+  hold(issue: SupervisedIssue, affected: string[]): void;
   ended(versionId: string): boolean;
   resolve(
     projectId: string,
@@ -93,7 +94,7 @@ export interface ProjectQuestions {
   ensureDecision(
     issue: SupervisedIssue,
     source: { existingId: string } | { cause: ExceptionCause },
-    beforeFile?: (impact: DecisionImpact) => void,
+    beforeFile?: () => void,
   ): Promise<SupervisedDecision>;
   reconcile(): void;
   prepareDelivery(deliveryId: string, agentId: string): Promise<false | (() => boolean)>;

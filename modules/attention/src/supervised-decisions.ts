@@ -96,12 +96,25 @@ export function supervisedDecisions(
       return { id: row.id, state: row.state, ...(row.answer !== null && { answer: row.answer }) };
   };
 
+  function restoreHolds() {
+    const open = store.all<SupervisedIssue & { affected: string }>(
+      `SELECT project_id AS projectId, version_id AS versionId, card_id AS cardId,
+              issue_id AS issueId, affected FROM attention_supervised_decisions
+       WHERE affected IS NOT NULL AND home_id IN (
+         SELECT id FROM attention_questions WHERE state = 'open'
+         UNION ALL SELECT id FROM attention_approvals WHERE state = 'open'
+       )`,
+    );
+    for (const issue of open) assignments().hold(issue, JSON.parse(issue.affected));
+  }
+
   function record(
     issue: SupervisedIssue,
     homeId: string,
     impact: DecisionImpact | undefined,
     linked: boolean,
   ): SupervisedDecision {
+    const affected = impact?.held.map((card) => card.id);
     store.run(
       "INSERT INTO attention_supervised_decisions VALUES (?, ?, ?, ?, ?, ?, ?)",
       issue.projectId,
@@ -109,9 +122,10 @@ export function supervisedDecisions(
       issue.cardId,
       issue.issueId,
       homeId,
-      impact ? JSON.stringify(impact.held.map((card) => card.id)) : null,
+      affected ? JSON.stringify(affected) : null,
       Number(linked),
     );
+    if (affected) assignments().hold(issue, affected);
     return { id: homeId, state: "open" };
   }
 
@@ -175,7 +189,7 @@ export function supervisedDecisions(
       const previous = decision(issue);
       if (previous) return previous;
       const facts = impact();
-      beforeFile?.(facts);
+      beforeFile?.();
       if ("existingId" in source) {
         const places = workspaces.list({ projectId: issue.projectId });
         const workspaceId = facts.workspaceId ?? places.find((w) => w.planner)?.id;
@@ -220,5 +234,5 @@ export function supervisedDecisions(
     );
     return row && (row.linked ? "linked" : "supervised");
   }
-  return { decision, ensureDecision, file, owner };
+  return { decision, ensureDecision, file, owner, restoreHolds };
 }

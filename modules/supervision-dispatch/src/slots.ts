@@ -74,6 +74,15 @@ export const MIGRATIONS = [
     issueId TEXT NOT NULL,
     affected TEXT NOT NULL
   )`,
+  `ALTER TABLE supervision_dispatch_exceptions RENAME TO old_dispatch_exceptions;
+   CREATE TABLE supervision_dispatch_exceptions (
+     reference TEXT NOT NULL REFERENCES supervision_dispatch_members,
+     issueId TEXT NOT NULL,
+     affected TEXT NOT NULL,
+     PRIMARY KEY (reference, issueId)
+   );
+   INSERT INTO supervision_dispatch_exceptions SELECT * FROM old_dispatch_exceptions;
+   DROP TABLE old_dispatch_exceptions`,
 ];
 
 export const Control = Type.Object(
@@ -176,8 +185,8 @@ export function planSlots(store: Store) {
     );
   }
 
-  function exception(versionId: string, cardId: string) {
-    return store.get<{ reference: string; cardId: string; issueId: string }>(
+  function exceptions(versionId: string, cardId: string) {
+    return store.all<{ reference: string; cardId: string; issueId: string }>(
       `SELECT reference, cardId, issueId FROM supervision_dispatch_exceptions
        JOIN supervision_dispatch_members USING (reference) WHERE versionId = ?
        AND ? IN (SELECT value FROM json_each(affected)) ORDER BY cardId = ? DESC, position`,
@@ -187,5 +196,5 @@ export function planSlots(store: Store) {
     );
   }
 
-  return { plan, control, slot, acquire, release, queueReturn, members, dropReturn, exception };
+  return { plan, control, slot, acquire, release, queueReturn, members, dropReturn, exceptions };
 }

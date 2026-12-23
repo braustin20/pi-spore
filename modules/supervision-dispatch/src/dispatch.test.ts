@@ -700,6 +700,58 @@ it("keeps one supervised decision through closure, retention and handover withou
   expect((await bridge(workspaceId, replacement.id).coverage()).status).toBe(403);
 });
 
+it("keeps an answered adviser escalation on the same issue until live scope recovers", async () => {
+  const { workspaceId, chatId } = await delivered();
+  const { projectId } = workspaces.get(workspaceId);
+  const planner = await chats.activeWorker((await workspaces.planner(projectId)).id);
+  const sent = nextJob(planner.id, "done");
+  const ask = await exchange(
+    chatId,
+    "project-questions",
+    {
+      question: "Which guide applies?",
+      scope: "Contrast",
+      disposition: "conflict",
+    },
+    "ask",
+  );
+  const { requestId } = parse(ProjectQuestionReceipt, await ask.json(), "ask");
+  await sent;
+  const reply = await exchange(
+    planner.id,
+    "project-answers",
+    {
+      requestId,
+      kind: "escalate",
+      question: "Which guide applies?",
+      reason: "The guides disagree.",
+      tried: "Compared both guides.",
+      options: ["Current guide", "Revisit scope"],
+      recommended: 0,
+    },
+    "escalate",
+  );
+  const receipt = parse(ProjectQuestionReceipt, await reply.json(), "answer");
+  if (receipt.state !== "escalated") throw new Error("Expected a Home decision");
+  const id = receipt.homeQuestionId;
+  const edit = (body: string) => server.request("PATCH", `/api/kanban/cards/${cardId}`, { body });
+  const waiting = nextJob(chatId, "waiting");
+  await post(`/api/attention/questions/${id}/answer`, { answer: "Current guide" });
+  await waiting;
+  expect((await bridge(workspaceId, chatId).coverage()).status).toBe(403);
+  await edit("Changed scope");
+  await schedule();
+  const send = vi.spyOn(agents.manager(), "prompt");
+  await reconciled(() => starts.slot("fixture")?.state === "waiting");
+  expect((await starts.currentWork(versionId))?.members[0]?.decisionId).toBe(id);
+  expect(await homeQuestions()).toEqual([]);
+  expect(send).not.toHaveBeenCalled();
+  await edit("");
+  await reconciled(() => settled("fixture"));
+  expect(send.mock.calls.map(([id]) => id)).toEqual([chatId]);
+  await control("end", 1);
+});
+
 it("settles a pending consultation once when Home takes over and routes its answer through the lease", async () => {
   const { workspaceId, chatId } = await delivered();
   const { projectId } = workspaces.get(workspaceId);
@@ -768,6 +820,9 @@ it("reuses an exact planner decision before dispatch without holding unrelated w
   const work = await starts.currentWork(versionId);
   expect(work?.members.map((m) => m.decisionId)).toEqual([id, id, undefined]);
   expect(work?.next).toEqual([other]);
+  await post(`/api/attention/questions/${id}/answer`, { answer: "Review" });
+  expect(await dispatch()).toMatchObject({ status: "held" });
+  expect((await starts.currentWork(versionId))?.next).toEqual([other]);
 });
 
 it("scopes a server decision before dispatch to the affected path and records an answer without a chat turn", async () => {

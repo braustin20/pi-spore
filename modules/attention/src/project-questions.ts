@@ -311,6 +311,7 @@ export function registerProjectQuestions(
     },
     setAssignments(assignments) {
       owner = assignments;
+      supervised.restoreHolds();
     },
     reconcile,
     async prepareDelivery(deliveryId, agentId) {

@@ -286,8 +286,8 @@ export const supervisionDispatchModule: ServerModule = {
         throw denied("The member needs a different model or pipeline");
       if (plan.openDecisions.length) throw denied("Resolve open decisions first");
       if (decision(path)) throw new Waiting("Resolve open decisions first");
-      const issue = slots.exception(versionId, cardId);
-      if (issue && (review !== "probe" || issue.cardId !== cardId))
+      const holds = slots.exceptions(versionId, cardId);
+      if (holds.some((issue) => review !== "probe" || issue.cardId !== cardId))
         throw new Waiting("Resolve the supervised exception first");
       for (const member of slots.members(versionId)) {
         if (
@@ -472,6 +472,19 @@ export const supervisionDispatchModule: ServerModule = {
         workspaceId,
       );
     exchanges.setAssignments({
+      hold({ projectId, versionId, cardId, issueId }, affected) {
+        store.run(
+          `INSERT INTO supervision_dispatch_exceptions (reference, issueId, affected)
+           SELECT reference, ?, ? FROM supervision_dispatch_members JOIN supervision_dispatch_plans USING (versionId)
+           WHERE projectId = ? AND versionId = ? AND cardId = ? AND state != 'ended'
+           ON CONFLICT (reference, issueId) DO NOTHING`,
+          issueId,
+          JSON.stringify(affected),
+          projectId,
+          versionId,
+          cardId,
+        );
+      },
       async impact({ projectId, versionId, cardId }) {
         const plan = slots.plan(versionId);
         const members = slots.members(versionId);
@@ -1226,16 +1239,21 @@ export const supervisionDispatchModule: ServerModule = {
         reason: cause ? view.reason : "Waiting for a decision and verified recovery",
         ...(decisionId && { decisionId }),
       });
-      const prior = slots.exception(versionId, cardId);
-      if (prior) {
-        const decision = exchanges.decision({ projectId, versionId, ...prior });
+      const prior = slots.exceptions(versionId, cardId);
+      if (prior.length) {
+        if (view.decisionId) return held(view.decisionId);
+        const decisions = prior.map((issue) =>
+          exchanges.decision({ projectId, versionId, ...issue }),
+        );
+        const open = decisions.find((decision) => decision?.state === "open");
         if (
-          prior.reference !== reference ||
+          open ||
           !verified ||
           !current?.() ||
-          decision?.state !== "answered"
+          prior.some((issue) => issue.reference !== reference) ||
+          decisions.some((decision) => !decision || decision.state === "closed")
         )
-          return held(decision?.id);
+          return held(open?.id ?? decisions[0]?.id);
         store.run("DELETE FROM supervision_dispatch_exceptions WHERE reference = ?", reference);
         refresh();
       }
@@ -1246,14 +1264,8 @@ export const supervisionDispatchModule: ServerModule = {
       const issueId = request?.requestId ?? host.newId();
       const issue = { projectId, versionId, cardId, issueId };
       try {
-        const result = await exchanges.ensureDecision(issue, { cause }, ({ held }) => {
+        const result = await exchanges.ensureDecision(issue, { cause }, () => {
           if (!current()) throw denied("The exception changed during review");
-          store.run(
-            "INSERT INTO supervision_dispatch_exceptions VALUES (?, ?, ?)",
-            reference,
-            issueId,
-            JSON.stringify(held.map((card) => card.id)),
-          );
         });
         return held(result.id);
       } catch (error) {

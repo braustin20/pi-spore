@@ -2848,10 +2848,11 @@ dispatch tool.
   do not prompt the Project Agent.
 - A flagged consultation holds the path while the Project Agent prepares the decision. Allow its own
   verified planner prompt and escalation, not a work turn. If the adviser or send fails, take over that
-  request ID on Home. For a known server cause, file the fixed recommendation directly. Record the issue ID
-  and affected cards in `supervision_dispatch_exceptions` with the decision. Repeated events and restarts
-  use the same issue. Answering it does not clear the hold: check live facts again, ignoring only that
-  member's own answered hold. Remove it on verified recovery and recheck normal admission. A later incident
+  request ID on Home. For a known server cause, file the fixed recommendation directly. Each adviser filing,
+  linked gate or fallback records its issue ID and affected cards in `supervision_dispatch_exceptions` in
+  the decision transaction. Aliases share the original hold. Repeated events and restarts use the same issue.
+  Once all the member's gates are decided, check live facts again, ignoring only that member's own holds.
+  Remove them on verified recovery and recheck normal admission. A later incident
   can get a new decision. No answer starts a retry or grants authority.
 - `SupervisionDispatchKey.currentWork(versionId)` reads the plan, active limit, occupied count, card states,
   reasons, related IDs and next eligible card order from the owners. It returns no message, plan text,
