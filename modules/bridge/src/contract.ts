@@ -5,6 +5,8 @@ import type {
   OpenWorkspacePrRequest,
   PlanCoverage,
   PrState,
+  PublicationInspection,
+  PullRequest,
   ResultReceipt,
   SupervisionApprovalReceipt,
 } from "@pi-spore/shared";
@@ -46,6 +48,14 @@ export interface Bridge {
    */
   setPrRequester(
     request: (caller: BridgeCaller, request: OpenWorkspacePrRequest) => Promise<Approval>,
+    delegated: {
+      bound(workspaceId: string): boolean;
+      publish(
+        caller: BridgeCaller,
+        inspection: PublicationInspection,
+        operation: "create" | "update",
+      ): Promise<Pick<PullRequest, "url" | "number" | "headId">>;
+    },
   ): void;
 }
 

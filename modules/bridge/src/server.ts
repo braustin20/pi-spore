@@ -40,6 +40,7 @@ import {
   OpenWorkspacePrRequest,
   PlanCoverageRequest,
   ProposeSupervisionRequest,
+  PublicationInspection,
   PushLineRequest,
   parse,
   parseJsonBody,
@@ -123,6 +124,7 @@ export const bridgeModule: ServerModule = {
     workspaces.setProjectStatusReader(readProjectStatus);
     registerMemory(host, readProjectStatus);
     let requestWorkspacePr: Parameters<Bridge["setPrRequester"]>[0] | undefined;
+    let delegated: Parameters<Bridge["setPrRequester"]>[1] | undefined;
     let readCoverage: Parameters<Bridge["setCoverageReader"]>[0] | undefined;
     let requestSupervision: Parameters<Bridge["setSupervisionRequester"]>[0] | undefined;
     let submitResult: Parameters<Bridge["setResultSubmitter"]>[0] | undefined;
@@ -163,9 +165,10 @@ export const bridgeModule: ServerModule = {
           return decline;
         });
       },
-      setPrRequester: (request) => {
+      setPrRequester: (request, publication) => {
         if (requestWorkspacePr) throw new Error("The bridge module already has a PR requester");
         requestWorkspacePr = request;
+        delegated = publication;
       },
     });
 
@@ -511,11 +514,12 @@ export const bridgeModule: ServerModule = {
     host.routes.post("/workspace/pr", async (c) => {
       const caller = bridgeCaller(c);
       refuseReadOnly(caller, "open the workspace's PR");
-      const request = parseJsonBody(
-        OpenWorkspacePrRequest,
-        await c.req.text(),
-        "workspace PR request",
-      );
+      const body = await c.req.text();
+      if (delegated?.bound(caller.workspaceId)) {
+        const inspection = parseJsonBody(PublicationInspection, body, "publication inspection");
+        return c.json({ pr: await delegated.publish(caller, inspection, "create") }, 201);
+      }
+      const request = parseJsonBody(OpenWorkspacePrRequest, body, "workspace PR request");
       if (!requestWorkspacePr) {
         throw new ApiError(
           422,
@@ -531,7 +535,12 @@ export const bridgeModule: ServerModule = {
       const caller = bridgeCaller(c);
       refuseReadOnly(caller, "push the branch");
       refuseCoordinator(caller);
-      parseJsonBody(PushLineRequest, await c.req.text(), "push request");
+      const body = await c.req.text();
+      if (delegated?.bound(caller.workspaceId)) {
+        const inspection = parseJsonBody(PublicationInspection, body, "publication inspection");
+        return c.json({ pr: await delegated.publish(caller, inspection, "update") });
+      }
+      parseJsonBody(PushLineRequest, body, "push request");
       const workspace = workspaces.get(caller.workspaceId);
       const provider = projects.vcsFor(await projects.get(workspace.projectId));
       const line = workspace.line;

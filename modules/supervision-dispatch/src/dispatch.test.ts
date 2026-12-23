@@ -1627,17 +1627,49 @@ async function reviewedWorkspace() {
   const script = join(scratch, "script.json");
   writeFileSync(
     script,
-    JSON.stringify({ worker: [done], reviewer: [{ summary: "Reviewed", verdict: "approve" }] }),
+    JSON.stringify({
+      worker: [done, done, done],
+      reviewer: Array(3).fill({ summary: "Reviewed", verdict: "approve" }),
+    }),
   );
   const pushes: (readonly string[])[] = [];
+  const creates: (readonly string[])[] = [];
+  const hooks: { pushed?: () => Promise<void>; created?: () => Promise<void>; lost?: boolean } = {};
+  const pr = {
+    number: 12,
+    url: `https://${publication.repository}/pull/12`,
+    title: "Contrast",
+    body: "Tested",
+    state: "OPEN",
+    baseRefName: "main",
+    headRefName: "",
+    headRefOid: "",
+    headRepository: { url: `https://${publication.repository}` },
+    timelineItems: { totalCount: 0 },
+    isDraft: false,
+    reviewDecision: "",
+    mergeable: "UNKNOWN",
+    statusCheckRollup: [],
+  };
   const target = {
     url: `https://${publication.repository}`,
     base: { name: "main", target: { oid: "" } },
-    head: null as { name: string } | null,
-    pullRequests: { totalCount: 0 },
+    head: null as { name: string; target: { oid: string } } | null,
+    pullRequests: { totalCount: 0, nodes: [] as (typeof pr)[] },
   };
   const exec = (async (command, args, options) => {
     if (command === "gh") {
+      if (args[0] === "pr") {
+        if (args[1] === "create") {
+          creates.push(args);
+          target.pullRequests = { totalCount: 1, nodes: [pr] };
+          await hooks.created?.();
+          if (hooks.lost) return { code: 1, stdout: "", stderr: "private diagnostic" };
+          return { code: 0, stdout: pr.url, stderr: "" };
+        }
+        expect(args[1]).toBe("view");
+        return { code: 0, stdout: JSON.stringify(pr), stderr: "" };
+      }
       expect(args).toContain("github.com");
       expect(args.join(" ")).toContain("CLOSED");
       return { code: 0, stdout: JSON.stringify({ data: { repository: target } }), stderr: "" };
@@ -1646,11 +1678,20 @@ async function reviewedWorkspace() {
       pushes.push(args);
       const origin = join(scratch, "origin.git");
       execFileSync("git", ["init", "-q", "--bare", origin]);
-      return realExec(
+      const result = await realExec(
         command,
         args.map((arg) => (arg === `${target.url}.git` ? origin : arg)),
         { ...options, env: { ...options.env, GIT_ALLOW_PROTOCOL: "file" } },
       );
+      if (result.code === 0 && line) {
+        pr.headRefName = line;
+        pr.headRefOid = execFileSync("git", ["--git-dir", origin, "rev-parse", line], {
+          encoding: "utf8",
+        }).trim();
+        target.head = { name: line, target: { oid: pr.headRefOid } };
+        await hooks.pushed?.();
+      }
+      return result;
     }
     return realExec(command, args, options);
   }) as Exec;
@@ -1710,14 +1751,44 @@ gates = ["check", "test"]`,
   mkdirSync(join(project.path, ".pi-spore"), { recursive: true });
   const run = JSON.stringify([process.execPath, "-e", "process.exit(0)"]);
   writeFileSync(config, `[actions.check]\nrun = ${run}\n[actions.test]\nrun = ${run}\n`);
-  const ended = new Promise<PipelineRun>((resolve) => pipelines.afterRunEnded(resolve));
-  expect((await bridge(workspaceId, agentId).start()).status).toBe(201);
-  const reviewed = await ended;
-  expect(reviewed.state).toBe("passed");
+  async function review() {
+    const ended = new Promise<PipelineRun>((resolve) => pipelines.afterRunEnded(resolve));
+    expect((await bridge(workspaceId, agentId).start()).status).toBe(201);
+    const reviewed = await ended;
+    expect(reviewed.state).toBe("passed");
+    return reviewed;
+  }
+  const reviewed = await review();
+  const send = (route = "pr", body: unknown = inspection) =>
+    server.request("POST", `/api/bridge/workspace/${route}`, body, {
+      authorization: `Bearer ${server.agentTokens.issue(caller)}`,
+    });
   return {
     caller,
     git,
     target,
+    creates,
+    hooks,
+    pr,
+    send,
+    async restart(schedule = false) {
+      await stop();
+      await boot(2000, script, home, false, schedule, exec);
+    },
+    async followUp(change = "updated") {
+      writeFileSync(join(path, "contrast"), change);
+      git(
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.invalid",
+        "commit",
+        "-qam",
+        "Update contrast",
+      );
+      inspection.headId = git("rev-parse", "HEAD");
+      await review();
+    },
     pushes,
     inspection,
     prepare,
@@ -1730,43 +1801,76 @@ gates = ["check", "test"]`,
 it("binds a new publication to the inspected text, supervised review and current gates", {
   timeout: 15_000,
 }, async () => {
-  const { caller, inspection, prepare, reviewed, config, pushes } = await reviewedWorkspace();
+  const { caller, inspection, prepare, reviewed, pushes, creates, send, followUp, hooks } =
+    await reviewedWorkspace();
   const ready = await prepare();
   expect(ready.runId).toBe(reviewed.id);
   expect(pushes).toEqual([]);
   inspection.title = "Replacement";
   expect(ready.proposal.title).toBe("Contrast");
-  await ready.push();
+  inspection.title = ready.proposal.title;
+  expect((await send("pr", { title: "Plain", body: "Manual" })).status).toBe(400);
+  expect((await send("push", {})).status).toBe(400);
+  expect((await send("push")).status).toBe(403);
+  let duplicate = 0;
+  hooks.created = async () => {
+    duplicate = (await send()).status;
+  };
+  expect((await send()).status).toBe(201);
+  expect(duplicate).toBe(409);
+  expect(creates[0]).toEqual(
+    expect.arrayContaining([
+      `--repo=${publication.repository}`,
+      `--head=${inspection.line}`,
+      "--base=main",
+      "--title=Contrast",
+      "--body=Tested",
+    ]),
+  );
+  expect((await send()).status).toBe(201);
+  expect(creates).toHaveLength(1);
+  const status = await server.request("GET", `/api/github-pr/workspaces/${caller.workspaceId}`);
+  expect(await status.json()).toMatchObject({ watch: { state: "off" }, mergeWhenReady: false });
   expect(pushes[0]?.slice(-2)).toEqual([
     `https://${publication.repository}.git`,
     `${inspection.headId}:refs/heads/${inspection.line}`,
   ]);
-  await expect(ready.push()).rejects.toMatchObject({ code: "publication_attempted" });
+  await followUp();
+  expect((await send("push")).status).toBe(200);
+  expect(prs.storedOpen(caller.workspaceId)?.headId).toBe(inspection.headId);
+  expect(pushes).toHaveLength(2);
   await expect(
     prs.preflightPublication(caller, { ...inspection, headId: inspection.baseId }),
   ).rejects.toMatchObject({ code: "pr_review_required" });
-  writeFileSync(config, "");
-  await expect(prepare()).rejects.toMatchObject({ code: "pr_review_required" });
-  expect(pushes).toHaveLength(1);
+  await followUp("final");
+  expect((await control("end", 1)).status).toBe(200);
+  expect((await send("push")).status).toBe(403);
+  expect((await send("push", {})).status).toBe(400);
+  expect((await send("pr", { title: "Plain", body: "Manual" })).status).toBe(400);
+  expect(pushes).toHaveLength(2);
 });
 
 it("refuses the same passed revision without a clean checkout and a current assignment receipt", {
   timeout: 15_000,
 }, async () => {
-  const { caller, prepare, reviewed, pushes } = await reviewedWorkspace();
+  const { caller, prepare, reviewed, pushes, config, send } = await reviewedWorkspace();
   const dirty = join(workspaces.get(caller.workspaceId).path, "unreviewed");
   writeFileSync(dirty, "extra");
   await expect(prepare()).rejects.toMatchObject({ code: "pr_review_required" });
   rmSync(dirty);
   server.store.run("DELETE FROM supervision_dispatch_runs WHERE runId = ?", reviewed.id);
-  await expect(prepare()).rejects.toMatchObject({ code: "supervision_denied" });
+  await expect(prepare()).rejects.toMatchObject({ code: "publication_evidence" });
+  writeFileSync(config, "");
+  await expect(prepare()).rejects.toMatchObject({ code: "pr_review_required" });
+  expect((await send()).status).toBe(409);
+  expect(prs.publicationHeld(caller.workspaceId)).toBe(true);
   expect(pushes).toEqual([]);
 });
 
 it("blocks ambiguous push URLs, mismatched GitHub targets, prior PRs and revocation at dispatch", {
   timeout: 15_000,
 }, async () => {
-  const { git, inspection, target, prepare, pushes, project } = await reviewedWorkspace();
+  const { git, inspection, target, prepare, pushes, project, send } = await reviewedWorkspace();
   const invalid = { code: "publication_target" };
   const conflict = { code: "publication_conflict" };
   git("remote", "set-url", "--push", "origin", "git@github.com:example/other.git");
@@ -1780,10 +1884,10 @@ it("blocks ambiguous push URLs, mismatched GitHub targets, prior PRs and revocat
   target.pullRequests.totalCount = 1;
   await expect(prepare()).rejects.toMatchObject(conflict);
   target.pullRequests.totalCount = 0;
-  target.head = { name: inspection.line };
+  target.head = { name: inspection.line, target: { oid: inspection.headId } };
   await expect(prepare()).rejects.toMatchObject(conflict);
   target.head = null;
-  const ready = await prepare();
+  await prepare();
   const publish = projects.vcsFor(project).publish as PublishOps & ReviewedPushOps;
   const { prepareReviewedPush } = publish;
   vi.spyOn(publish, "prepareReviewedPush").mockImplementationOnce(async (...args) => {
@@ -1793,9 +1897,72 @@ it("blocks ambiguous push URLs, mismatched GitHub targets, prior PRs and revocat
       return send(recheck);
     };
   });
-  await expect(ready.push()).rejects.toMatchObject({ code: "supervision_denied" });
+  expect((await send()).status).toBe(403);
   expect(starts.plan(versionId)?.state).toBe("paused");
   expect(pushes).toEqual([]);
+});
+
+it("resumes the same pushed proposal and reconciles a late create receipt after restart", {
+  timeout: 15_000,
+}, async () => {
+  const { caller, hooks, send, restart, creates, pushes, pr, followUp } = await reviewedWorkspace();
+  hooks.pushed = async () => {
+    await control("pause", 1);
+  };
+  expect((await send()).status).toBe(403);
+  expect(creates).toHaveLength(0);
+  expect((await control("resume", 2)).status).toBe(200);
+  hooks.created = async () => {
+    await control("pause", 3);
+  };
+  expect((await send()).status).toBe(403);
+  expect(prs.storedOpen(caller.workspaceId)).toBeUndefined();
+  await restart();
+  expect((await control("resume", 4)).status).toBe(200);
+  expect((await send()).status).toBe(201);
+  expect(prs.storedOpen(caller.workspaceId)?.url).toBe(pr.url);
+  await followUp();
+  pr.timelineItems.totalCount = 1;
+  expect((await send("push")).status).toBe(409);
+  pr.timelineItems.totalCount = 0;
+  expect((await send("push")).status).toBe(409);
+  expect(pushes).toHaveLength(1);
+  expect(creates).toHaveLength(1);
+});
+
+it("will not replace the inspected text after a push even across restart", {
+  timeout: 15_000,
+}, async () => {
+  const { hooks, inspection, send, restart, creates, pushes } = await reviewedWorkspace();
+  hooks.pushed = async () => {
+    await control("pause", 1);
+  };
+  expect((await send()).status).toBe(403);
+  await restart();
+  expect((await control("resume", 2)).status).toBe(200);
+  expect((await send("pr", { ...inspection, body: "Different" })).status).toBe(409);
+  expect((await send()).status).toBe(409);
+  expect(pushes).toHaveLength(1);
+  expect(creates).toHaveLength(0);
+});
+
+it("holds a lost create response once on Home without claiming the discoverable match", {
+  timeout: 15_000,
+}, async () => {
+  const { caller, hooks, send, restart, creates, pushes } = await reviewedWorkspace();
+  hooks.lost = true;
+  const response = await send();
+  expect(response.status).toBe(409);
+  expect(await response.text()).not.toContain("private diagnostic");
+  await restart(true);
+  await reconciled(exceptionOpen);
+  await server.request("GET", `/api/github-pr/workspaces/${caller.workspaceId}?refresh=1`);
+  expect(prs.storedState(caller.workspaceId)).toBeUndefined();
+  expect((await send()).status).toBe(409);
+  await drained();
+  expect(await homeQuestions()).toHaveLength(1);
+  expect(pushes).toHaveLength(1);
+  expect(creates).toHaveLength(1);
 });
 
 async function publicationFor(id: string) {

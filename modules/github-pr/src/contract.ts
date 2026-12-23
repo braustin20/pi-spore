@@ -21,7 +21,12 @@ export type CheckPublication = (
 >;
 
 export interface PullRequests {
-  setPublicationAuthority(check: CheckPublication): void;
+  setPublicationAuthority(
+    check: CheckPublication,
+    assigned: (workspaceId: string) => string | undefined,
+  ): void;
+  publicationHeld(workspaceId: string): boolean;
+  ownsOpen(workspaceId: string): boolean;
   /** Undefined without delegation. Never fall back on denial. Recheck immediately before dispatch. */
   publicationAuthority: CheckPublication;
   preflightPublication(
@@ -33,8 +38,6 @@ export interface PullRequests {
     ticket: number;
     runId: string;
     proposal: Readonly<PublicationInspection>;
-    /** One attempt. No PR creation or recovery. */
-    push(): Promise<void>;
   }>;
   onChange(listener: (workspaceId: string) => void): void;
   storedState(workspaceId: string): PullRequest["state"] | undefined;

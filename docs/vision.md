@@ -193,8 +193,8 @@ not built in v1.
 - R9.6 Reserve delegated publication for an explicit Home choice covering one new PR per selected code card
   through pi-spore, for the exact version, project, repository, base and assigned branch. No existing, unrelated,
   reopened or replacement PRs. Pause stops new operations, Resume requires fresh checks and End permanently
-  revokes authority. Submitted effects cannot be recalled. Only the consent binding and live assignment check
-  exist; the choice and delegated operations are unavailable (ADR 0246).
+  revokes authority. Submitted effects cannot be recalled. Binding, publication and reviewed updates are
+  fixture-only. No production choice or delegated merge exists (ADR 0246).
 
 ## R10. Unity support
 

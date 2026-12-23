@@ -2261,24 +2261,33 @@ Requirements R9.
   a live assignment check through `PullRequestsKey.setPublicationAuthority`. `publicationAuthority(caller,
   target)` takes the authenticated workspace and agent and a server-supplied project ID, repository, base and
   line. Ordinary work or a live PR assignment without the separate choice returns `undefined`. A mismatched,
-  inactive, non-code or revoked assignment throws; never treat failure as absence. Require a new PR: any
-  stored PR or decline blocks this check. A match returns the reference, generation, ticket and synchronous
-  `recheck` for the last instant before a send. It checks live coverage, including the lease, and local target
-  bindings, not GitHub or the effective push destination. No production flow uses this result yet.
+  inactive, non-code or revoked assignment throws; never treat failure as absence. A decline or any PR
+  other than the original owned open PR blocks the check. A match returns the reference, generation, ticket
+  and synchronous `recheck` for the last instant before a send, including the lease and local target.
+  Only tests issue this permission.
   - `PullRequestsKey.preflightPublication(caller, inspection)` is read-only. The authenticated orchestrator
     attests to scope, plan checks and privacy for the exact diff, text and images. `PublicationInspection`
     fixes repository, base and line, base and head commit IDs, title and body. This judgment grants nothing.
     Check the live assignment and reviewed run's grant hash, refuse pending approvals and require the verified
     push target. Query github.com explicitly for the repository, base commit, absence of the assigned branch
     and zero PRs from that line across all states. Never adopt a match.
-  - The result binds the frozen proposal, run ID, reference, generation and ticket. Its single-use `push()`
-    repeats preflight and rechecks both leases, the run and local decisions synchronously at process launch.
-    No production choice or caller, creation, recovery or follow-up yet. Before use, record durable intent and
-    the one PR identity. Only trusted server evidence can permit owned recovery or updates. Hold uncertainty
-    on Home. A future combined opt-in must
-    cover merge explicitly and revalidate the original PR, reviewed head, checks, reviews and feedback before
-    head-matched dispatch. No auto-merge. Pause stops new sends, Resume requires fresh checks and End is
-    permanent. No control recalls submitted effects.
+  - The permanent claim routes bridge `workspace/pr` and `workspace/push` to creation and update respectively.
+    Both require the inspection even after revocation. No ordinary agent fallback, discovery by branch, watch
+    or merge choice. The user's manual routes and ordinary per-PR approvals are separate.
+  - `openPullRequest` runs delegated preflight internally. `github_pr_publications` binds one workspace and
+    reference to hashes of the assignment, inspection and reviewed run. Store no body or command output.
+    At Git's guarded launch and again before `gh pr create` with explicit repo and head, recheck the intent,
+    lease, generation, run and decisions and commit the submitted state synchronously. No transaction spans
+    a network call. Record each confirmed push head and exact create URL and number even if authority lapsed.
+    Re-read GitHub before creation and verify the original open PR, text, branch, head and history before
+    recording it and for every update. Only a newly reviewed head can advance the last confirmed head.
+  - Pause stops new sends. End is permanent. Resume or restart needs a fresh inspected request for the same
+    intent. Skip a confirmed push and reconcile a returned PR identity without recreating it. Never infer
+    ownership from a matching branch or PR. An interrupted submission without a receipt, ambiguous target or
+    incomplete review leaves a sticky `github_pr_holds` entry. Dispatch raises a supervised evidence exception
+    on Home. An answer alone cannot clear it. No automatic retries. A future combined opt-in must cover merge
+    explicitly and revalidate the original PR, reviewed head, checks, reviews and feedback before head-matched
+    dispatch. No auto-merge.
 - Resubmission (ADR 0244). `github_pr_declines` keeps the declined approval, requester, decision time, filed
   branch, head and base by workspace. A repeat decline replaces it; adopting a PR clears it. A bare decline
   starts no work. Only by direction, refile unchanged code with revised text without repeat review: same clean

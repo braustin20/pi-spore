@@ -25,15 +25,16 @@ Require live assignment, generation and lease checks immediately before each sen
 Resume requires fresh checks, not reuse of old handles. End permanently revokes remaining authority. Do not
 fall back to ordinary agent permissions on denial. Revocation cannot recall a submitted operation.
 
-**Implemented now:** only the durable binding and server-side eligibility check. Only tests supply an affirmative
-decision. No production choice, delegated publication or delegated merge. Keep the per-PR approval, agent merge
+**Implemented now:** internal consent binding, eligibility checks, one publication and reviewed updates.
+Only tests supply an affirmative decision. No production choice or delegated merge. Keep the per-PR approval, agent merge
 rule ([0130](0130-merge-on-the-users-word.md)), confirmed Merge ([0142](0142-merge-button.md)) and individual
 merge-when-ready choice ([0164](0164-merge-when-checks-pass.md)) in force.
 
-**Before activation:** require assigned orchestrator confirmation of the exact diff, text and images for scope
+Require assigned orchestrator confirmation of the exact diff, text and images for scope
 and privacy, independent review and passing gates on the clean outgoing head, a verified destination and a
-durable record of the one creation and PR identity. Updates must match that still-open original PR. A future
-combined Home opt-in must explicitly cover merge too. Re-read the exact PR, reviewed head, base, checks,
+durable record of the one creation and PR identity. Updates must match that still-open original PR.
+
+**Before activation:** a combined Home opt-in must explicitly cover merge too. Re-read the exact PR, reviewed head, base, checks,
 reviews, conflicts and feedback before merging; dispatch only against that head. Never enable auto-merge.
 Revalidate after Pause. Hold uncertainty on Home rather than guessing, retrying a possible effect or adopting
 a discovered match.

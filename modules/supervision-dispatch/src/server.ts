@@ -257,6 +257,7 @@ export const supervisionDispatchModule: ServerModule = {
     }
 
     function intervention(workspaceId: string, run = latest(workspaceId), recheckRunId?: string) {
+      if (prs.publicationHeld(workspaceId)) return "Inspect the delegated publication";
       if (prs.waitingForUser(workspaceId)) return "PR feedback needs intervention";
       if (
         run?.state === "failed" ||
@@ -951,6 +952,26 @@ export const supervisionDispatchModule: ServerModule = {
       return coverage?.plan ?? null;
     });
 
+    // Routing follows the permanent claim, even after revocation or manual takeover.
+    function publicationChat(workspaceId: string) {
+      const reserved = reservedFor(workspaceId);
+      if (!reserved) return;
+      const row = store.get<{ authorization: string }>(
+        "SELECT authorization FROM supervision_dispatch_grants WHERE reference = ?",
+        reserved.reference,
+      );
+      if (!row || digest(row.authorization) !== reserved.grantHash)
+        throw denied("Cannot verify the assigned publication policy");
+      const grant = parse(
+        Authorization,
+        JSON.parse(row.authorization),
+        "supervision authorization",
+      );
+      if (!grant.publication) return;
+      if (!reserved.chatId) throw denied("Missing publication assignment");
+      return reserved.chatId;
+    }
+
     prs.setPublicationAuthority(async ({ workspaceId, agentId, readOnly }, target) => {
       if (readOnly) throw denied("Publication requires the assigned orchestrator");
       // Checkout evidence can include Git diagnostics with private remote URLs.
@@ -973,8 +994,15 @@ export const supervisionDispatchModule: ServerModule = {
           target.line !== line
         )
           throw denied("The publication target does not match the approved assignment");
-        if (prs.storedState(workspaceId) || prs.declined(workspaceId))
-          throw denied("Publication requires a new pull request without prior decisions");
+        if (
+          (prs.storedState(workspaceId) && !prs.ownsOpen(workspaceId)) ||
+          prs.declined(workspaceId)
+        )
+          throw new ApiError(
+            409,
+            "publication_conflict",
+            "Publication cannot use an unrelated PR or prior decision",
+          );
       };
       recheck();
       return {
@@ -984,10 +1012,14 @@ export const supervisionDispatchModule: ServerModule = {
         recheck,
         requireRun(runId) {
           if (supervised(runId)?.grantHash !== coverage.grantHash)
-            throw denied("The reviewed run was not admitted under this assignment");
+            throw new ApiError(
+              409,
+              "publication_evidence",
+              "The reviewed run was not admitted under this assignment",
+            );
         },
       };
-    });
+    }, publicationChat);
 
     host.use(BridgeKey).setResultSubmitter(({ workspaceId, agentId }, path, key) => {
       const reserved = reservedFor(workspaceId);
@@ -1275,6 +1307,8 @@ export const supervisionDispatchModule: ServerModule = {
             reserved.versionId !== plan.versionId)
         )
           return blocked("Reservation changed", "authority");
+        if (workspaceId && prs.publicationHeld(workspaceId))
+          return blocked("Inspect the delegated publication", "evidence");
         const current = activity(reference);
         const run = workspaceId ? latest(workspaceId) : undefined;
         if (run) info.runId = run.id;

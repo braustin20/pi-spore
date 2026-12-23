@@ -26,8 +26,14 @@ const TARGET_QUERY = `query($owner:String!, $name:String!, $base:String!, $head:
   repository(owner:$owner, name:$name) {
     url
     base:ref(qualifiedName:$base) { name target { oid } }
-    head:ref(qualifiedName:$head) { name }
-    pullRequests(first:1, headRefName:$line, states:[OPEN,CLOSED,MERGED]) { totalCount }
+    head:ref(qualifiedName:$head) { name target { oid } }
+    pullRequests(first:1, headRefName:$line, states:[OPEN,CLOSED,MERGED]) {
+      totalCount
+      nodes {
+        number url title body state baseRefName headRefName headRefOid headRepository { url }
+        timelineItems(first:1, itemTypes:[CLOSED_EVENT,REOPENED_EVENT,BASE_REF_CHANGED_EVENT,HEAD_REF_FORCE_PUSHED_EVENT]) { totalCount }
+      }
+    }
   }
 }`;
 
@@ -37,8 +43,27 @@ const TargetResponse = Type.Object({
     repository: Type.Object({
       url: Type.String(),
       base: Type.Object({ name: Type.String(), target: Type.Object({ oid: Type.String() }) }),
-      head: Type.Union([Type.Null(), Type.Object({ name: Type.String() })]),
-      pullRequests: Type.Object({ totalCount: Type.Integer({ minimum: 0 }) }),
+      head: Type.Union([
+        Type.Null(),
+        Type.Object({ name: Type.String(), target: Type.Object({ oid: Type.String() }) }),
+      ]),
+      pullRequests: Type.Object({
+        totalCount: Type.Integer({ minimum: 0 }),
+        nodes: Type.Array(
+          Type.Object({
+            number: Type.Integer(),
+            url: Type.String(),
+            title: Type.String(),
+            body: Type.String(),
+            state: Type.String(),
+            baseRefName: Type.String(),
+            headRefName: Type.String(),
+            headRefOid: Type.String(),
+            headRepository: Type.Object({ url: Type.String() }),
+            timelineItems: Type.Object({ totalCount: Type.Integer({ minimum: 0 }) }),
+          }),
+        ),
+      }),
     }),
   }),
 });
@@ -273,7 +298,12 @@ export class Gh {
     }
   }
 
-  async verifyNewTarget(cwd: string, { repository, base, baseId, line }: PublicationInspection) {
+  async verifyTarget(
+    cwd: string,
+    { repository, base, baseId, line, title, body }: PublicationInspection,
+    prior?: string,
+    number?: number,
+  ) {
     const [, owner, name] = repository.split("/");
     const invalid = () =>
       new ApiError(
@@ -311,17 +341,44 @@ export class Gh {
       target.base.target.oid !== baseId
     )
       throw invalid();
-    if (target.head || target.pullRequests.totalCount !== 0)
+    const { nodes, totalCount } = target.pullRequests;
+    const [pr] = nodes;
+    const count = number === undefined ? 0 : 1;
+    if (
+      (prior === undefined
+        ? target.head !== null
+        : target.head?.name !== line || target.head.target.oid !== prior) ||
+      totalCount !== count ||
+      nodes.length !== count ||
+      (pr &&
+        (pr.number !== number ||
+          pr.url !== `${target.url}/pull/${number}` ||
+          pr.title !== title ||
+          pr.body !== body ||
+          pr.state !== "OPEN" ||
+          pr.baseRefName !== base ||
+          pr.headRepository.url !== target.url ||
+          pr.headRefName !== line ||
+          pr.headRefOid !== prior ||
+          pr.timelineItems.totalCount !== 0))
+    )
       throw new ApiError(
         409,
         "publication_conflict",
-        "The assigned GitHub branch already exists or has pull request history",
+        "The GitHub branch or pull request history conflicts with this publication",
       );
   }
 
   /** The PR of a number, URL, or branch; undefined when the branch has none. */
-  async view(cwd: string, selector: string): Promise<PrView | undefined> {
-    const result = await this.run(cwd, ["pr", "view", selector, "--json", PR_FIELDS]);
+  async view(cwd: string, selector: string, repository?: string): Promise<PrView | undefined> {
+    const result = await this.run(cwd, [
+      "pr",
+      "view",
+      selector,
+      "--json",
+      PR_FIELDS,
+      ...(repository ? [`--repo=${repository}`] : []),
+    ]);
     if (result.code !== 0) {
       if (/no pull requests found/i.test(result.stderr)) return undefined;
       const message = result.stderr.trim() || `exit code ${result.code}`;
@@ -341,11 +398,19 @@ export class Gh {
   /** `--flag=value` keeps a title or body that starts with `-` a value. */
   async create(
     cwd: string,
-    request: { line: string; base: string; title: string; body: string; draft: boolean },
+    request: {
+      line: string;
+      base: string;
+      title: string;
+      body: string;
+      draft: boolean;
+      repository?: string;
+    },
   ) {
     const output = await this.ok(cwd, [
       "pr",
       "create",
+      ...(request.repository ? [`--repo=${request.repository}`] : []),
       `--base=${request.base}`,
       `--head=${request.line}`,
       `--title=${request.title}`,
@@ -354,6 +419,11 @@ export class Gh {
     ]);
     const url = output.trim().split("\n").at(-1) ?? "";
     const number = Number(/^https:\/\/[^/\s]+\/[^/\s]+\/[^/\s]+\/pull\/([1-9]\d*)$/.exec(url)?.[1]);
+    if (
+      request.repository &&
+      (output.trim() !== url || url !== `https://${request.repository}/pull/${number}`)
+    )
+      throw new ApiError(422, "gh_failed", "Cannot confirm publication identity");
     if (!Number.isSafeInteger(number))
       throw new ApiError(422, "gh_failed", `gh pr create did not print a PR URL: ${output.trim()}`);
     return { number, url };
