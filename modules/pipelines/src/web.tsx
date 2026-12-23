@@ -351,7 +351,7 @@ function RunCard({
           </p>
           <p className="mt-1 text-fg">
             Check the logs first. You and the owning chat share one recheck on this approved
-            revision. Another failure ends the run.
+            revision. A third test failure ends the run.
           </p>
           <Button size="sm" variant="primary" disabled={busy} onClick={() => void act("recheck")}>
             Recheck test

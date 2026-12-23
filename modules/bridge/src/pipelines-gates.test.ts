@@ -589,7 +589,7 @@ describe("repeatable test gates", () => {
     });
     const { workspaceId, agentId } = await workspace(server, "persistent", {
       git: true,
-      config: commands("fail"),
+      config: commands("vitest-fail"),
     });
     userPipeline(server.paths.root, "p", `${withReview()}\n${gates}\nwith_previous = true`);
     const { run } = await json<{ run: PipelineRun }>(await startRun(server, workspaceId), 201);
@@ -603,10 +603,59 @@ describe("repeatable test gates", () => {
     expect(responses.map((r) => r.status).sort()).toEqual([200, 409]);
     const done = await untilEnded(server, run.id);
     expect(done.state).toBe("failed");
-    expect(done.gateRuns[0]?.attempts?.map((a) => a.exitCode)).toEqual([1, 1, 1]);
+    const attempts = done.gateRuns[0]?.attempts;
+    expect(attempts?.map((a) => a.exitCode)).toEqual([1, 1, 1]);
+    for (const { log } of attempts ?? []) expect(log).not.toContain("\u001b");
+    expect(done.message).toContain(attempts?.at(-1)?.log);
     expect(kinds(done)).toEqual(["task1", "review1"]);
     await json(await user(), 409);
     expect(ran()).toEqual(["check", "suite", "suite", "suite"]);
+  });
+
+  it("sends a cancelled recheck through the ordinary red gate fix and final gates", async () => {
+    const server = await start({
+      env: scriptEnv({ worker: [DONE, FIX], reviewer: [{ summary: "Good", verdict: "approve" }] }),
+    });
+    const { workspaceId } = await workspace(server, "cancel-recheck", {
+      git: true,
+      config: `${commands("fail-twice")}exclusive = true\n${config({ holder: "hang-first" })}exclusive = true\n`,
+    });
+    userPipeline(server.paths.root, "p", `${withReview()}\n${gates}\nwith_previous = true`);
+    const { run } = await json<{ run: PipelineRun }>(await startRun(server, workspaceId), 201);
+    await until(async () => !!(await getRun(server, run.id)).recheck);
+    const { run: holder } = await json<{ run: ActionRun }>(
+      await server.request("POST", `/api/actions/workspaces/${workspaceId}/runs`, {
+        action: "holder",
+      }),
+      201,
+    );
+    await json(
+      await server.request("POST", `/api/pipelines/runs/${run.id}/recheck`, {
+        failureId: (await getRun(server, run.id)).recheck?.failureId,
+      }),
+    );
+    const queued = async () =>
+      (await actionRuns(server, workspaceId)).find(
+        (a) => a.action === "suite" && a.status === "queued",
+      );
+    await until(async () => !!(await queued()));
+    await json(await server.request("POST", `/api/actions/runs/${(await queued())?.id}/cancel`));
+    await json(await server.request("POST", `/api/actions/runs/${holder.id}/cancel`));
+    const done = await untilEnded(server, run.id);
+    expect(done.state).toBe("passed");
+    expect(kinds(done)).toEqual(["task1", "review1", "fix1"]);
+    expect(done.gateRuns[0]?.attempts?.at(-1)).toMatchObject({
+      recheck: true,
+      status: "cancelled",
+    });
+    expect(ran().filter((name) => name !== "holder")).toEqual([
+      "check",
+      "suite",
+      "suite",
+      "check",
+      "suite",
+      "later",
+    ]);
   });
 
   it("refuses changed definitions, a dirty tree and a different clean head without spending the recheck", async () => {

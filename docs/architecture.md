@@ -1195,13 +1195,14 @@ fail_first = "artifact"
     `await` uses the original gate place and the `:recheck` key. The red and request stay until the result
     commits. If the requester loses ownership, the current owner or user can reclaim the same key. A finished
     action is reused, not launched again. Only an interrupted launch that never started can try again.
-    Restart and ordinary job wakes cannot
-    authorize a recheck. Both routes check the current run, active workspace, applicable owner, approvals,
-    proofs and snapshot. Only runs with a supervision receipt need live coverage and queue for capacity like
-    other returns. Dispatch and acceptance check again, including the active lease and current lane binding.
+    Restart and ordinary job wakes cannot authorize a recheck. Both routes check the current run,
+    active workspace, applicable owner, approvals, proofs and snapshot. Only runs with a supervision receipt
+    need live coverage and queue for capacity like other returns. Dispatch and acceptance check again,
+    including the active lease and current lane binding.
     A pass keeps both failures and continues to later gates, other qualifying waits and normal decisions,
-    including polish. A failed recheck ends the run `failed`. The history and end message distinguish the
-    deliberate recheck from the automatic retry.
+    including polish. A third normal nonzero exit ends the run `failed`. Launch errors, timeouts, signals,
+    cancellations and interrupted tests take the ordinary red-gate path. The history and end message
+    distinguish the deliberate recheck from the automatic retry.
   - Otherwise, in a group with a reviewer, a red gate does not stop the reviews. When the round ends, every REVISE and every
     red gate go into one fix turn: each red gate gives its headline and `Log: <path>`. After every fix the gates run
     again, with the next review round, or alone when no reviewer is open (the final gate run). A red final gate run

@@ -2406,13 +2406,11 @@ export const pipelinesModule: ServerModule = {
               round,
               stage: stage.name,
               message: gateFailureMessage(name, started.error, text),
-              ...(caller !== undefined
-                ? { final: true as const }
-                : testFailure
-                  ? {
-                      recheck: { failureId: started.id, stage: stage.name, round, action: name },
-                    }
-                  : {}),
+              ...(!testFailure
+                ? {}
+                : caller !== undefined
+                  ? { final: true as const }
+                  : { recheck: { failureId: started.id, stage: stage.name, round, action: name } }),
               ...(started.startedAt !== undefined ? { logPath: started.logPath } : {}),
             });
             break;
@@ -2519,7 +2517,11 @@ export const pipelinesModule: ServerModule = {
         },
         commit: () => {
           gated?.accept?.();
-          if (request && (gated?.accept || gated?.reds.some((red) => red.final))) {
+          if (
+            request &&
+            gated &&
+            (gated.accept || isRed(gated.reds, request.round, request.stage))
+          ) {
             const remaining = redsOf(run).filter(
               (red) => red.recheck?.failureId !== request.failureId,
             );

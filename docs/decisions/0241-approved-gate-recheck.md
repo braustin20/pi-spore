@@ -23,8 +23,9 @@ Retry cannot authorize another attempt. Check the run, ownership, supervised aut
 clean revision and definitions before dispatch and before accepting a pass. No new grants.
 
 Keep both failures visible. A green recheck is intermittent, not regression proof. Continue with later
-gates and normal review decisions, including polish. A third failure ends the run failed. A launch that
-never started may recover, but do not repeat an interrupted deliberate attempt that already started.
+gates and normal review decisions, including polish. A third normal nonzero exit ends the run failed.
+Other red outcomes follow ordinary gate rules. An interrupted launch that never started may recover,
+but do not repeat an interrupted deliberate attempt that already started.
 
 ## Consequences
 
