@@ -14,6 +14,8 @@ export interface PrDecline {
   workspaceId: string;
   approvalId: string;
   agentId: string;
+  line: string | null;
+  base: string;
   /** Only runs started strictly later can count. */
   declinedAt: number;
 }

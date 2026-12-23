@@ -12,8 +12,6 @@ export interface CachedPr {
 export type CachedPrReader = (workspaceId: string) => CachedPr | undefined;
 
 export interface DeclinedPr extends PrDecline {
-  base: string;
-  line: string | null;
   headId: string | null;
 }
 

@@ -62,7 +62,14 @@ import {
 } from "./contract.js";
 import { type AddedLines, type DiffRender, NO_DIFF, renderDiff } from "./diff.js";
 import { cutPipeline, loadPipelines, ROUTE_MODEL } from "./files.js";
-import { approved, diffDigest, type PrReview, sameRevision, supportsReview } from "./pr-review.js";
+import {
+  approved,
+  diffDigest,
+  type PrReview,
+  sameRevision,
+  sameTarget,
+  supportsReview,
+} from "./pr-review.js";
 
 export * from "./contract.js";
 
@@ -1609,8 +1616,8 @@ export const pipelinesModule: ServerModule = {
       const turnId = host.newId();
       // Even an unchanged head cannot carry approvals across a fix or polish turn.
       if (role === "worker" && kind !== "task" && run.pr_review) {
-        const { approvalId, agentId, only } = prOf(run) as PrReview;
-        savePr(run, { approvalId, agentId, only, stages: [] });
+        const { approvalId, agentId, line, base, only } = prOf(run) as PrReview;
+        savePr(run, { approvalId, agentId, line, base, only, stages: [] });
       }
       host.store.run(
         `INSERT INTO pipelines_turns (id, run_id, stage_index, stage, round, kind, role, agent_id, model_note, fix_for, attempts, created_at)
@@ -1790,7 +1797,7 @@ export const pipelinesModule: ServerModule = {
       const { workspace, project, ops, location } = await changesOf(run.workspace_id);
       const base =
         fixBase === undefined
-          ? (workspace.base ?? (await ops?.defaultBase(project)))
+          ? (prOf(run)?.base ?? workspace.base ?? (await ops?.defaultBase(project)))
           : (fixBase ?? undefined);
       return ops ? renderDiff(ops, location, base) : { text: NO_DIFF };
     };
@@ -1826,9 +1833,11 @@ export const pipelinesModule: ServerModule = {
       try {
         await check?.(review);
         const current = await cleanRevision(run.workspace_id);
-        if (review.revision && !sameRevision(review.revision, current))
+        if (!sameTarget(review, current))
+          throw new Error("PR review needs the branch and base of the declined proposal");
+        if (review.headId && review.headId !== current.headId)
           throw new Error("The workspace changed during PR review. Review the final commit again.");
-        review.revision = current;
+        review.headId = current.headId;
       } catch (error) {
         if (review.only)
           return { next: null, commit: () => endRun(run.id, "failed", (error as Error).message) };
@@ -1869,9 +1878,10 @@ export const pipelinesModule: ServerModule = {
       if (run?.state !== "passed" || run.created_at <= decline.declinedAt) return false;
       const review = prOf(run);
       if (
-        !review?.revision ||
+        !review ||
         review.approvalId !== decline.approvalId ||
-        !sameRevision(review.revision, current) ||
+        !sameTarget(decline, current) ||
+        !sameRevision(review, current) ||
         !approved(viewOf(run), review)
       )
         return false;
@@ -2644,7 +2654,7 @@ export const pipelinesModule: ServerModule = {
       const round = reviewRound(turns);
       const reviews = group.flatMap((index) => liveTurn(turns, "review", round, index) ?? []);
       const pr = prOf(run);
-      if (pr?.revision) {
+      if (pr?.headId) {
         const refused = await checkPr(run, pr, async (evidence) => {
           if (!reviews.length || liveFix(turns, round)) return;
           const models = await Promise.all(reviews.map((turn) => agents.modelsUsed(turn.agent_id)));
@@ -2656,7 +2666,7 @@ export const pipelinesModule: ServerModule = {
       }
       // Uncommitted work never passes: the throw blocks the stage until a commit and Retry.
       const uncommitted =
-        pr?.revision && run.pr_review ? [] : await uncommittedFiles(run.workspace_id);
+        pr?.headId && run.pr_review ? [] : await uncommittedFiles(run.workspace_id);
       if (uncommitted.length > 0) {
         const count = uncommitted.length === 1 ? "1 file" : `${uncommitted.length} files`;
         throw new Error(
@@ -3353,11 +3363,18 @@ export const pipelinesModule: ServerModule = {
         const id = host.newId();
         const worker = entry.stages[0];
         admit?.(id, reuse ? agents.liveState(reuse).model : worker && modelOf(worker));
-        const decline = eligible && readDecline?.(workspace.id, only);
+        const decline = eligible ? readDecline?.(workspace.id, only) : undefined;
         const createdAt = host.now();
         const review: PrReview | undefined =
-          decline && createdAt > decline.declinedAt
-            ? { approvalId: decline.approvalId, agentId: decline.agentId, only, stages: [] }
+          decline?.line && createdAt > decline.declinedAt
+            ? {
+                approvalId: decline.approvalId,
+                agentId: decline.agentId,
+                line: decline.line,
+                base: decline.base,
+                only,
+                stages: [],
+              }
             : undefined;
         if (
           request.review &&

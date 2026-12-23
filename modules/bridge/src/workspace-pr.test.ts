@@ -270,8 +270,8 @@ async function refinement(script: Record<string, unknown[]>, test = "pass") {
     git(workspace.path, "add", file);
     git(workspace.path, "commit", "-qm", file);
   };
-  const covered = () =>
-    pipelines.reviewedPr(decline, {
+  const covered = (target = decline) =>
+    pipelines.reviewedPr(target, {
       line,
       base: "main",
       headId: git(workspace.path, "rev-parse", "HEAD"),
@@ -287,7 +287,7 @@ describe("reviewing a declined PR", () => {
   it("reviews both direct edits and delegated work against the PR base without another task", {
     timeout: 15_000,
   }, async () => {
-    const { server, workspace, edit, call, run, covered } = await refinement({
+    const { server, workspace, decline, edit, call, run, covered } = await refinement({
       worker: ["hang"],
       reviewer: [approve, approve, { ...approve, model: "fake/mid" }],
       "adversarial-reviewer": [approve],
@@ -310,6 +310,8 @@ describe("reviewing a declined PR", () => {
     );
     expect((await untilEnded(server, task.run.id)).state).toBe("passed");
     expect(await covered()).toBe(true);
+    expect(await covered({ ...decline, base: "release" })).toBe(false);
+    expect(await covered({ ...decline, line: null })).toBe(false);
     edit("second");
     expect(await covered()).toBe(false);
     await json(
@@ -339,6 +341,17 @@ describe("reviewing a declined PR", () => {
     expect(await run(review)).toMatchObject({ state: "failed", turns: [] });
     writeTiers(server.paths.root, { ...TIERS, "fake/fake-1": "heavy" });
     expect((await run(review)).state).toBe("failed");
+    expect(await covered()).toBe(false);
+  });
+
+  it("refuses to certify an executable-bit change the reviewer diff cannot show", async () => {
+    const { workspace, run, covered } = await refinement({ worker: [DONE], reviewer: [approve] });
+    git(workspace.path, "checkout", "main", "--", "a.txt");
+    git(workspace.path, "config", "core.filemode", "false");
+    git(workspace.path, "update-index", "--chmod=+x", "a.txt");
+    git(workspace.path, "commit", "-qm", "Make executable");
+    expect(await run(review)).toMatchObject({ state: "failed", turns: [] });
+    expect((await run({ brief, pipeline: "light" })).state).toBe("passed");
     expect(await covered()).toBe(false);
   });
 

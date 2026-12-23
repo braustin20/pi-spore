@@ -90,7 +90,8 @@ async function section(
   let complete = expected && !listed.truncated && listed.files.length === shown.length;
   for (const file of shown) {
     const diff = await ops.diff(location, scope, file, LIMITS);
-    if (diff.note) complete = false;
+    // The hunk renderer cannot show a mode-only change.
+    if (diff.note || (file.status === "modified" && !diff.hunks.length)) complete = false;
     lines.push(...fileText(diff), "");
   }
   if (listed.truncated || listed.files.length > shown.length) {

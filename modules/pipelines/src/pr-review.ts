@@ -1,13 +1,11 @@
 import { createHash } from "node:crypto";
 import type { PipelineRun, PipelineStage } from "@pi-spore/shared";
-import type { PrRevision } from "./contract.js";
+import type { PrDecline, PrRevision } from "./contract.js";
 import type { DiffRender } from "./diff.js";
 
-export interface PrReview {
-  approvalId: string;
-  agentId: string;
+export interface PrReview extends Pick<PrDecline, "approvalId" | "agentId" | "line" | "base"> {
   only: boolean;
-  revision?: PrRevision;
+  headId?: string;
   digest?: string;
   stages: string[];
 }
@@ -23,8 +21,12 @@ export function supportsReview(stages: PipelineStage[], bugFix: boolean) {
   );
 }
 
-export function sameRevision(a: PrRevision, b: PrRevision) {
-  return a.line === b.line && a.base === b.base && a.headId === b.headId;
+export function sameTarget(a: Pick<PrDecline, "line" | "base">, b: PrRevision) {
+  return a.line === b.line && a.base === b.base;
+}
+
+export function sameRevision(a: PrReview | PrRevision, b: PrRevision) {
+  return sameTarget(a, b) && a.headId === b.headId;
 }
 
 // The same base name can resolve to a different fork after a fetch.
