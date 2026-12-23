@@ -2833,8 +2833,9 @@ API under `/api/kanban`:
 - Each card tile has a Start button (R11.4) when the card has a project, no workspace, and is not Done. One click
   sends `POST /api/kanban/cards/<id>/start` with `{ projectId, isolation: "new" }`: a new workspace on the
   project's default branch, with the card's model. A blocked card asks first and then adds `confirmBlocked: true`.
-  After the start it opens the workspace. When the start left warnings or failed steps, it opens the card instead,
-  and the card's Work section shows them, the same as after the Work section's own new-workspace form.
+  A clean start stays where it was. Warnings or failed steps still open the card, whose Work section shows them.
+  Starting from an open card leaves that card selected for every start type; workspace links remain for deliberate
+  navigation.
 - The Work section offers "Start in a new workspace" (the create form), "Start in an existing workspace" (the
   project's active workspaces), and "Start a run" (a base line, a model, and a git project when the card has none). Cards made or changed by an agent show an agent chip, and the card panel names the
   agent's workspace with a link to its chat. Home shows a `card-start` approval with the card, whether it is
