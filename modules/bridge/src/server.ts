@@ -122,7 +122,18 @@ export const bridgeModule: ServerModule = {
     registerMemory(host, readProjectStatus);
     let requestWorkspacePr: Parameters<Bridge["setPrRequester"]>[0] | undefined;
     let readCoverage: Parameters<Bridge["setCoverageReader"]>[0] | undefined;
+    let readDecline: Parameters<Bridge["setPrDeclineReader"]>[0] | undefined;
+    const isSupervised = async (caller: BridgeCaller) => !!(await readCoverage?.(caller));
+    const declinedPr: Bridge["declinedPr"] = async (caller) => {
+      if (!readDecline || caller.readOnly || (await isSupervised(caller))) return;
+      const decline = readDecline(caller.workspaceId);
+      if (decline?.agentId !== caller.agentId) return;
+      requireWorker(caller, "orchestrator");
+      return decline;
+    };
     host.provide(BridgeKey, {
+      declinedPr,
+      isSupervised,
       setCoverageReader(read) {
         if (readCoverage) throw new Error("The bridge already has a plan coverage reader");
         readCoverage = read;
@@ -130,6 +141,15 @@ export const bridgeModule: ServerModule = {
       setCachedPrReader(read) {
         if (cachedPr) throw new Error("The bridge module already has a cached PR reader");
         cachedPr = read;
+      },
+      setPrDeclineReader(read) {
+        if (readDecline) throw new Error("The bridge already has a PR decline reader");
+        readDecline = read;
+        pipelines.setPrDeclineReader((workspaceId, reviewing) => {
+          const decline = read(workspaceId);
+          if (reviewing && decline) requireWorker(decline, "orchestrator");
+          return decline;
+        });
       },
       setPrRequester: (request) => {
         if (requestWorkspacePr) throw new Error("The bridge module already has a PR requester");
@@ -396,7 +416,17 @@ export const bridgeModule: ServerModule = {
       refuseReadOnly(caller, "start pipeline runs");
       const request = parseJsonBody(BridgeStartPipelineRequest, await c.req.text(), "pipeline run");
       const brief = await readBrief(caller, request.brief);
+      const decline = request.review && (await declinedPr(caller));
+      if (request.review && !decline)
+        throw new ApiError(
+          403,
+          "review_not_allowed",
+          "Only the chat of a declined PR can request review",
+        );
       const run = await pipelines.start(caller.workspaceId, {
+        ...(decline && request.review
+          ? { review: { approvalId: decline.approvalId, tests: request.review.tests } }
+          : {}),
         pipeline: request.pipeline ?? "default",
         brief,
         askingAgentId: caller.agentId,

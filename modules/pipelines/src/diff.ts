@@ -1,5 +1,5 @@
 import type { ChangeOps, WorkspaceLocation } from "@pi-spore/mod-projects/server";
-import type { ChangeScope, DiffHunk, FileDiff } from "@pi-spore/shared";
+import type { ChangeComparison, ChangeScope, DiffHunk, DiffNote, FileDiff } from "@pi-spore/shared";
 
 /** Same bounds as the Changes tab: a larger file or list gets a note instead of its lines. */
 const MAX_FILES = 1000;
@@ -24,6 +24,11 @@ export interface AddedLines {
 export interface DiffRender {
   text: string;
   added?: AddedLines;
+  inventory?: {
+    from: string;
+    to: string;
+    omitted: (ChangeComparison["files"][number] & { reason: DiffNote | "overflow" })[];
+  };
 }
 
 const TEST_FOLDERS = ["test-fixtures", "__tests__", "Tests"];
@@ -55,16 +60,18 @@ const hunkText = (hunk: DiffHunk): string[] => {
   ];
 };
 
-const fileText = ({ file, hunks, note }: FileDiff): string[] => {
+const fileText = ({ file, hunks, note, modeHeaders = [] }: FileDiff): string[] => {
   const from = file.status === "added" ? "/dev/null" : `a/${file.oldPath ?? file.path}`;
   const to = file.status === "deleted" ? "/dev/null" : `b/${file.path}`;
-  const head = [`diff ${file.status} ${file.path}`];
+  const head = [`diff ${file.status} ${file.path}`, ...modeHeaders];
   if (note === "binary") return [...head, "(binary file: its diff is not shown)"];
   if (note === "too_large") return [...head, "(too large: its diff is not shown; read the file)"];
   return [...head, `--- ${from}`, `+++ ${to}`, ...hunks.flatMap(hunkText)];
 };
 
 interface Section {
+  complete: boolean;
+  notes: Map<string, DiffNote>;
   lines: string[];
   added: AddedLines;
 }
@@ -73,10 +80,13 @@ interface Section {
 async function section(
   ops: ChangeOps,
   location: WorkspaceLocation,
-  scope: ChangeScope,
+  scope: ChangeScope | ChangeComparison,
   title: string,
 ): Promise<Section> {
-  const listed = await ops.files(location, scope, MAX_FILES);
+  const listed =
+    "kind" in scope
+      ? await ops.files(location, scope, MAX_FILES)
+      : { files: scope.files.slice(0, MAX_FILES), truncated: scope.files.length > MAX_FILES };
   const shown = listed.files.slice(0, MAX_DIFF_FILES);
   // Every listed file counts, not only the ones whose diff is shown.
   const added: AddedLines = { tests: 0, other: 0 };
@@ -84,17 +94,28 @@ async function section(
     added[isTestPath(file.path) ? "tests" : "other"] += file.additions;
   const lines = [`## ${title}`, ""];
   if (shown.length === 0) lines.push("(no changes)", "");
+  const notes = new Map<string, DiffNote>();
+  let complete = "kind" in scope ? !listed.truncated && !shown.length : shown.length > 0;
   for (const file of shown) {
-    lines.push(...fileText(await ops.diff(location, scope, file, LIMITS)), "");
+    const diff = await ops.diff(location, scope, file, LIMITS);
+    if (diff.note) notes.set(file.path, diff.note);
+    else if (
+      !diff.hunks.length &&
+      (file.additions || file.deletions || (file.status === "modified" && !diff.modeHeaders))
+    )
+      complete = false;
+    lines.push(...fileText(diff), "");
   }
   if (listed.truncated || listed.files.length > shown.length) {
     lines.push("(more files changed than this diff holds; read the workspace for the rest)", "");
   }
-  return { lines, added };
+  return { lines, added, complete, notes };
 }
 
 /** A section with no files and no counts, for the half of the diff a workspace without a base cannot show. */
 const NO_COMMITS: Section = {
+  complete: false,
+  notes: new Map(),
   lines: [
     "## Committed changes",
     "",
@@ -112,9 +133,10 @@ export async function renderDiff(
   ops: ChangeOps,
   location: WorkspaceLocation,
   base: string | undefined,
+  comparison?: ChangeComparison,
 ): Promise<DiffRender> {
   const committed = base
-    ? await section(ops, location, { kind: "line", base }, `Committed since ${base}`)
+    ? await section(ops, location, comparison ?? { kind: "line", base }, `Committed since ${base}`)
     : NO_COMMITS;
   const uncommitted = await section(
     ops,
@@ -126,8 +148,20 @@ export async function renderDiff(
     tests: committed.added.tests + uncommitted.added.tests,
     other: committed.added.other + uncommitted.added.other,
   };
-  return {
+  const result: DiffRender = {
     text: ["# Diff", "", ...committed.lines, ...uncommitted.lines].join("\n"),
     added,
   };
+  if (comparison && committed.complete && uncommitted.complete) {
+    const { from, to, files } = comparison;
+    result.inventory = {
+      from,
+      to,
+      omitted: files.flatMap((file, index) => {
+        const reason = index >= MAX_DIFF_FILES ? "overflow" : committed.notes.get(file.path);
+        return reason ? [{ ...file, reason }] : [];
+      }),
+    };
+  }
+  return result;
 }

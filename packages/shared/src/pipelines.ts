@@ -92,17 +92,6 @@ export const StartPipelineRequest = Type.Object(
 );
 export type StartPipelineRequest = Static<typeof StartPipelineRequest>;
 
-export const BridgeStartPipelineRequest = Type.Object(
-  {
-    brief: Type.String({ minLength: 1 }),
-    pipeline: Type.Optional(Type.String({ minLength: 1 })),
-    name: RunName,
-    bugFix: Type.Optional(Type.Boolean()),
-  },
-  { additionalProperties: false },
-);
-export type BridgeStartPipelineRequest = Static<typeof BridgeStartPipelineRequest>;
-
 /** The leftover cuts of a passed run, for its worker: one removal or simplification each. */
 export const Cuts = Type.Array(Type.String({ minLength: 1, maxLength: 500 }), {
   minItems: 1,
@@ -141,6 +130,20 @@ export const TestProof = Type.Object(
 );
 export type TestProof = Static<typeof TestProof>;
 
+export const BridgeStartPipelineRequest = Type.Object(
+  {
+    brief: Type.String({ minLength: 1 }),
+    pipeline: Type.Optional(Type.String({ minLength: 1 })),
+    name: RunName,
+    bugFix: Type.Optional(Type.Boolean()),
+    review: Type.Optional(
+      Type.Object({ tests: Type.Array(TestProof) }, { additionalProperties: false }),
+    ),
+  },
+  { additionalProperties: false },
+);
+export type BridgeStartPipelineRequest = Static<typeof BridgeStartPipelineRequest>;
+
 /**
  * The worker's answer to one finding of a polish turn or a last fix, or to one cut of a cut task, by its 1-based
  * number in the prompt.
@@ -164,6 +167,8 @@ export const StageReport = Type.Object(
     /** Required for reviewer roles, refused for the worker. */
     verdict: Type.Optional(Type.Union([Type.Literal("approve"), Type.Literal("revise")])),
     findings: Type.Optional(Type.Array(Finding)),
+    /** Reviewer confirms inspection of every omission and applicable visual checks for this digest. */
+    inspectedOmissions: Type.Optional(Type.String({ pattern: "^[0-9a-f]{64}$" })),
     /** Worker only. */
     tests: Type.Optional(Type.Array(TestProof)),
     /** Polish turn, last fix, or cut task only: one response per finding or cut number. */

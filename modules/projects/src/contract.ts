@@ -1,6 +1,7 @@
 import { defineInterface, type SettingsOverride } from "@pi-spore/module-api";
 import type {
   AgentModel,
+  ChangeComparison,
   ChangedFile,
   ChangeRecord,
   ChangeScope,
@@ -57,10 +58,12 @@ export interface ChangeOps {
     scope: ChangeScope,
     limit: number,
   ): Promise<{ files: ChangedFile[]; truncated: boolean }>;
-  /** One file's diff in a scope; `file` comes from `files` for the same scope. */
+  /** The full line inventory and fixed endpoints for reviewing its files. */
+  comparison?(location: WorkspaceLocation, base: string): Promise<ChangeComparison>;
+  /** One file from the same scope or pinned comparison. */
   diff(
     location: WorkspaceLocation,
-    scope: ChangeScope,
+    scope: ChangeScope | ChangeComparison,
     file: ChangedFile,
     limits: DiffLimits,
   ): Promise<FileDiff>;
@@ -80,7 +83,11 @@ export interface ChangeOps {
 /** Sending a line to where others see it (Git: push). Never rewrites what is there. */
 export interface PublishOps {
   /** Publishes the line and remembers where it went. Throws ApiError 409 when it cannot, with the reason. */
-  push(location: WorkspaceLocation, line: string): Promise<{ remote: string }>;
+  push(
+    location: WorkspaceLocation,
+    line: string,
+    pinnedHeadId?: string,
+  ): Promise<{ remote: string }>;
 }
 
 /**

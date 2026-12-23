@@ -7,7 +7,24 @@ import type {
   PipelineTurn,
   StageQuestion,
   StageReport,
+  TestProof,
 } from "@pi-spore/shared";
+
+export interface PrDecline {
+  workspaceId: string;
+  approvalId: string;
+  agentId: string;
+  line: string | null;
+  base: string;
+  /** Only runs started strictly later can count. */
+  declinedAt: number;
+}
+
+export interface PrRevision {
+  line: string;
+  base: string;
+  headId: string;
+}
 
 export interface StartRunRequest {
   pipeline: string;
@@ -32,6 +49,8 @@ export interface StartRunRequest {
   testsFrom?: string;
   /** A cut run's cuts: its worker gets them in place of the brief and answers each one in `responses`. */
   cuts?: string[];
+  /** Only the bridge's originating chat can review a declined proposal without a worker. */
+  review?: { approvalId: string; tests: TestProof[] };
 }
 
 /** Prepare delegated starts only. The returned check runs in the insert transaction. */
@@ -85,6 +104,11 @@ export const PipelineReturnsKey = defineInterface<
 >("pipelines", "returns");
 
 export interface Pipelines {
+  setPrDeclineReader(
+    read: (workspaceId: string, reviewing: boolean) => PrDecline | undefined,
+  ): void;
+  /** The newest run independently approved and checked this clean PR diff after the decline. */
+  reviewedPr(decline: PrDecline, current: PrRevision): Promise<boolean>;
   /**
    * Starts a run as `POST /api/pipelines/workspaces/:id/runs` does, with the same errors: 409 `workspace_not_active`,
    * 409 `pipeline_running`, 404 `pipeline_not_found`, 422 `bad_pipeline`.

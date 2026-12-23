@@ -41,7 +41,7 @@ const Finding = Type.Object({
 });
 type Finding = Static<typeof Finding>;
 
-const TestProof = Type.Object({
+export const TestProof = Type.Object({
   name: Type.String({ minLength: 1, description: "The test's name" }),
   regression: Type.Optional(
     Type.Boolean({
@@ -79,6 +79,13 @@ const ReportParams = Type.Object({
     StringEnum(["approve", "revise"], { description: "Reviewers only: approve or revise" }),
   ),
   findings: Type.Optional(Type.Array(Finding, { description: "Reviewers: what you found" })),
+  inspectedOmissions: Type.Optional(
+    Type.String({
+      pattern: "^[0-9a-f]{64}$",
+      description:
+        "Reviewer only: inventory digest confirming you inspected every omitted change and completed all applicable visual checks",
+    }),
+  ),
   tests: Type.Optional(
     Type.Array(TestProof, {
       description: "Worker only: every new test and any existing regression tests",

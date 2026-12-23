@@ -832,6 +832,17 @@ export const createAttentionModule = ({
         // SAFETY: every subject is parsed with this kind's own schema before approve() sees it.
         kinds.set(kind.kind, kind as unknown as ApprovalKind);
       },
+      current: (kind) =>
+        host.store
+          .all<ApprovalRow>(
+            `SELECT * FROM (
+               SELECT *, row_number() OVER (
+                 PARTITION BY workspace_id ORDER BY decided_at DESC, rowid DESC
+               ) AS position FROM attention_approvals WHERE kind = ?
+             ) WHERE state = 'open' OR position = 1`,
+            kind,
+          )
+          .map(toApproval),
       file: (caller, request) => {
         const kind = kindOf(request.kind);
         const subject = parse(kind.subject, request.subject, `${request.kind} approval`);

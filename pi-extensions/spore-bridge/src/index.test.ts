@@ -1757,7 +1757,11 @@ describe("spore-bridge report tool", () => {
   });
 
   it.each([
-    ["an APPROVE", "reviewer", { turn: "t1", summary: "Fine", verdict: "approve" }],
+    [
+      "an APPROVE",
+      "reviewer",
+      { turn: "t1", summary: "Fine", verdict: "approve", inspectedOmissions: "a".repeat(64) },
+    ],
     ["an APPROVE that lists minor findings", "reviewer", { ...revise, verdict: "approve" }],
     ["a worker, whatever the report says", "worker", revise],
     ["a REVISE with no findings", "reviewer", { turn: "t1", summary: "Hm", verdict: "revise" }],
@@ -1767,7 +1771,7 @@ describe("spore-bridge report tool", () => {
     await fakePi().tool("report").execute("toolu_1", report, undefined, undefined, ctx);
 
     expect(calls).toHaveLength(0);
-    expect(seen[0]?.body).not.toHaveProperty("earlyStop");
+    expect(seen[0]?.body).toEqual(report);
   });
 
   it("asks Jev for an adversarial reviewer too", async () => {
@@ -2180,6 +2184,23 @@ describe("spore-bridge run tools", () => {
     await pi.tool("start_pipeline").execute("t1", { brief: "briefs/a.md", bugFix: true });
 
     expect(seen.map((entry) => entry.body)).toEqual([{ brief: "briefs/a.md", bugFix: true }]);
+  });
+
+  it("forwards the cumulative review manifest with the selected pipeline and bug flag", async () => {
+    reply("POST /api/bridge/pipelines", {
+      status: 201,
+      body: { run: { id: "pr1", pipelineId: "light", state: "running" } },
+    });
+    const tool = fakePi().tool("start_pipeline");
+    expect(tool.parameters?.properties).toHaveProperty("review");
+    const request = {
+      brief: "briefs/refine.md",
+      pipeline: "light",
+      bugFix: true,
+      review: { tests: [{ name: "preserves edits", regression: true, proof: "proof.md" }] },
+    };
+    await tool.execute("review-1", request);
+    expect(seen.map(({ receipt, body }) => [receipt, body])).toEqual([["review-1", request]]);
   });
 
   it("posts start_pipeline with the tool call id as receipt and ends the turn", async () => {

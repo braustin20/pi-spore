@@ -40,6 +40,17 @@ export const ChangedFile = Type.Object({
 });
 export type ChangedFile = Static<typeof ChangedFile>;
 
+const Revision = Type.String({ pattern: "^(?:[0-9a-f]{40}|[0-9a-f]{64})$" });
+const Mode = Type.String({ pattern: "^[0-7]{6}$" });
+
+/** Every change between two immutable revisions. A missing side has mode 000000. */
+export const ChangeComparison = Type.Object({
+  from: Revision,
+  to: Revision,
+  files: Type.Array(Type.Object({ ...ChangedFile.properties, oldMode: Mode, newMode: Mode })),
+});
+export type ChangeComparison = Static<typeof ChangeComparison>;
+
 export const DiffLineKind = Type.Union([
   Type.Literal("context"),
   Type.Literal("add"),
@@ -74,6 +85,12 @@ export type DiffNote = Static<typeof DiffNote>;
 
 export const FileDiff = Type.Object({
   file: ChangedFile,
+  modeHeaders: Type.Optional(
+    Type.Array(Type.String({ pattern: "^(old|new|new file|deleted file) mode [0-7]{6}$" }), {
+      minItems: 1,
+      maxItems: 2,
+    }),
+  ),
   hunks: Type.Array(DiffHunk),
   note: Type.Optional(DiffNote),
 });

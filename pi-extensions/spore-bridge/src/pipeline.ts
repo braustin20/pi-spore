@@ -6,6 +6,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import Type from "typebox";
 import { type BridgeClient, type BridgeEnv, QuestionAnswer } from "./client.js";
+import { TestProof } from "./report.js";
 
 const PipelineRunAnswer = Type.Object({
   run: Type.Object({ id: Type.String(), pipelineId: Type.String(), state: Type.String() }),
@@ -98,7 +99,8 @@ export function registerPipelineTools(pi: ExtensionAPI, client: BridgeClient, en
     label: "Start pipeline",
     description:
       "Send one slice through this workspace's pipeline. Its worker stage writes the code; reviewers and gates " +
-      "check it. The brief is an artifact you wrote in this workspace. One run per workspace at a time. The end " +
+      "check it. For your declined workspace PR only, review checks accumulated changes without a worker. " +
+      "The brief is an artifact you wrote in this workspace. One run per workspace at a time. The end " +
       "comes back to this chat as a message.",
     promptSnippet: "Start a pipeline run for one slice from a brief artifact",
     // Pi then runs this message's tool calls one by one, so an artifacts_write before it is done first.
@@ -117,6 +119,20 @@ export function registerPipelineTools(pi: ExtensionAPI, client: BridgeClient, en
           maxLength: 80,
           description: "Short name of this slice, such as 'push_line tool'",
         }),
+      ),
+      review: Type.Optional(
+        Type.Object(
+          {
+            tests: Type.Array(TestProof, {
+              description: "All added tests and any regression proofs",
+            }),
+          },
+          {
+            description:
+              "Independent review and gates only, with a cumulative brief after a PR decline",
+            additionalProperties: false,
+          },
+        ),
       ),
       bugFix: Type.Optional(
         Type.Boolean({

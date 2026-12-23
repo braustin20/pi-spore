@@ -1,3 +1,4 @@
+import type { DeclinedPr } from "@pi-spore/mod-bridge/server";
 import { defineInterface } from "@pi-spore/module-api";
 import type { PullRequest } from "@pi-spore/shared";
 
@@ -8,6 +9,8 @@ export type MergeProof =
 export interface PullRequests {
   onChange(listener: (workspaceId: string) => void): void;
   storedState(workspaceId: string): PullRequest["state"] | undefined;
+  /** The workspace's decline still applies while a replacement proposal awaits approval. */
+  declined(workspaceId: string): DeclinedPr | undefined;
   waitingForUser(workspaceId: string): boolean;
   /** The workspace's last observed open PR, not proof of a merge. */
   storedOpen(workspaceId: string): PullRequest | undefined;

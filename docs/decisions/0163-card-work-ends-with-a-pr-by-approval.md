@@ -1,6 +1,6 @@
 # 0163. Card work ends with a PR, opened on the user's approval
 
-- Status: Accepted
+- Status: Accepted; amended by [0244](0244-declined-workspace-pr.md) for resubmission
 - Date: 2026-11-09
 - Requirements: R9.3, R16.3
 - Extends: [ADR 0151](0151-run-cancel-handover-and-pr-approval.md)

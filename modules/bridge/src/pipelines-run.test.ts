@@ -323,6 +323,12 @@ describe("report rules", () => {
     expect(response.status).toBe(400);
     expect(await response.json()).toMatchObject({ error: { code: "bad_report" } });
     expect(await responses.json()).toMatchObject({ error: { code: "bad_report" } });
+    const inspection = await worker("POST", "reports", {
+      turn: turn.id,
+      summary: "Fine",
+      inspectedOmissions: "0".repeat(64),
+    });
+    expect(await inspection.json()).toMatchObject({ error: { code: "bad_report" } });
   });
 
   // A regression test without a proof is refused by name; a proof on any other test is taken.

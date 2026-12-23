@@ -545,6 +545,16 @@ async function scripted(text) {
   const turn = /^Turn: (\S+)$/m.exec(text)?.[1];
   if (!turn) return "no turn id in the prompt";
   const { model: switchTo, routing, ...fields } = entry;
+  if (fields.inspectedOmissions === true) {
+    const path = text.match(/pipelines\/[^/\s]+\/omitted\.json/)?.[0];
+    const response = await fetch(
+      `${process.env.PI_SPORE_URL}/api/bridge/artifacts/file?scope=workspace&path=${path}`,
+      {
+        headers: { authorization: `Bearer ${process.env.PI_SPORE_TOKEN}` },
+      },
+    );
+    fields.inspectedOmissions = JSON.parse((await response.json()).content).digest;
+  }
   if (routing) {
     const usage = join(process.env.FAKE_PI_HOME, "usage");
     mkdirSync(usage, { recursive: true });

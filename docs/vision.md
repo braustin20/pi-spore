@@ -144,6 +144,9 @@ not built in v1.
 - R6.6 Stages survive a server restart and resume from their last committed step.
 - R6.7 Verdicts and findings (blocking, important, minor) are shown on the workspace.
 - R6.8 A workspace can run a pipeline without a run.
+- R6.9 After a declined workspace PR, the requesting ordinary orchestrator can refine the work directly or by
+  pipeline under one named agreement. It can request the selected pipeline's independent review and gates on the
+  accumulated changes without a worker. Findings return to the chat. Bug-fix proof rules still apply.
 
 ## R7. Coordinator runs and lanes
 
@@ -183,6 +186,9 @@ not built in v1.
   PR's approval and the PR is ready (ADR 0164). That choice covers one PR.
 - R9.4 Verify a merge with fresh GitHub evidence for the workspace's exact repository, PR, branch and intended
   base. Identify the resulting commit even after archive. Missing or conflicting evidence is not proof.
+- R9.5 A decline authorizes nothing. For ordinary agent resubmissions, require fresh passing review and gates on
+  changed work at filing and approval, including when a normal pipeline supplied them. A title or body change alone
+  needs no repeat code review. Every resubmission needs fresh user approval. Push only the approved commit.
 
 ## R10. Unity support
 

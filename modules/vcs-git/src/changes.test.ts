@@ -239,6 +239,14 @@ describe("git changes", () => {
     ).rejects.toMatchObject({ code: "record_not_found" });
   });
 
+  it("refuses a review inventory when a Git path cannot be decoded losslessly", async () => {
+    git(repo, "checkout", "-qb", "work");
+    writeFileSync(Buffer.concat([Buffer.from(`${repo}/asset-`), Buffer.from([0xff])]), "x");
+    git(repo, "add", ".");
+    git(repo, "commit", "-qm", "asset");
+    await expect(changes.comparison?.(here(), "main")).rejects.toThrow("ambiguous");
+  });
+
   it("cuts the file list at the limit and says so", async () => {
     for (const name of ["f1", "f2", "f3"]) writeFileSync(join(repo, name), "x\n");
     const { files, truncated } = await changes.files(here(), { kind: "uncommitted" }, 2);
@@ -281,6 +289,18 @@ describe("git publish", () => {
 
     await expect(publish.push(here(), "work")).rejects.toMatchObject({ code: "push_failed" });
     expect(git(origin, "rev-parse", "work").trim()).toBe(theirs);
+  });
+
+  it("pushes only the pinned commit even if the branch advances, and sets its upstream", async () => {
+    const origin = join(root, "origin.git");
+    git(root, "init", "-q", "--bare", origin);
+    git(repo, "remote", "add", "origin", origin);
+    git(repo, "checkout", "-q", "-b", "work");
+    const approved = git(repo, "rev-parse", "HEAD").trim();
+    git(repo, "commit", "--allow-empty", "-qm", "later");
+    await publish.push(here(), "work", approved);
+    expect(git(origin, "rev-parse", "work").trim()).toBe(approved);
+    expect(git(repo, "rev-parse", "--abbrev-ref", "work@{upstream}").trim()).toBe("origin/work");
   });
 
   it("says when there is no remote", async () => {
