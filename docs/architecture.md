@@ -792,9 +792,14 @@ interface ChangeOps {
     one HTTPS or Git SSH address each, without credentials or rewrite rules. Check the assigned checkout,
     clean tree and unique fork of the verified GitHub base commit and reviewed head. Push only the pinned
     commit to the exact branch at the verified literal push address, without force, extra tags or submodule
-    pushes. Require Git to report new branch creation. GitHub reads and Git push are not atomic: even an
-    unexpected fast-forward is an uncertain effect, not evidence of ownership. Keep diagnostics private.
-    `GIT_TERMINAL_PROMPT=0`, so a missing credential fails instead of waiting.
+    pushes. At send time refuse to displace a pre-push hook, including one at a custom hooks path.
+    Set up a temporary hook for this command only, then recheck authority synchronously at launch.
+    Before Git sends an update the hook requires exactly the pinned head and branch and an advertised
+    old ID of zero (creation). Only a trusted `expectedPriorHeadId` permits a fast-forward from that
+    commit instead. No caller supplies one yet. Git still rejects races at the receiver. Require both
+    hook confirmation and matching Git porcelain. Missing evidence after launch leaves the effect
+    uncertain, not proof of ownership. Keep diagnostics private. `GIT_TERMINAL_PROMPT=0`, so a missing
+    credential fails instead of waiting.
 - Git integrate (`modules/vcs-git/src/integrate.ts`): `merge`, `commit`, and `abort` first read the copy's current
   branch and refuse with 409 `not_run_line` unless it starts with `run/`. That is the code-level rule that pi-spore
   never merges into a base line (R9.3). `merge` runs `git merge --no-ff --no-commit`.

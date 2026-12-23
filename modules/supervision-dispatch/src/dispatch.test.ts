@@ -1644,7 +1644,13 @@ async function reviewedWorkspace() {
     }
     if (command === "git" && args.includes("push")) {
       pushes.push(args);
-      return { code: 0, stdout: `*\t${args.at(-1)}\t[new branch]\n`, stderr: "" };
+      const origin = join(scratch, "origin.git");
+      execFileSync("git", ["init", "-q", "--bare", origin]);
+      return realExec(
+        command,
+        args.map((arg) => (arg === `${target.url}.git` ? origin : arg)),
+        { ...options, env: { ...options.env, GIT_ALLOW_PROTOCOL: "file" } },
+      );
     }
     return realExec(command, args, options);
   }) as Exec;

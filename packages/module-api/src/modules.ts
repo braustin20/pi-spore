@@ -55,7 +55,15 @@ export interface Exec {
 export interface ReviewedPushOps {
   prepareReviewedPush(
     path: string,
-    target: { repository: string; line: string; headId: string; baseId: string; from: string },
+    target: {
+      repository: string;
+      line: string;
+      headId: string;
+      baseId: string;
+      from: string;
+      /** Only trusted evidence of an owned branch permits a fast-forward. Omit for creation. */
+      expectedPriorHeadId?: string;
+    },
   ): Promise<(recheck: () => void) => Promise<void>>;
 }
 
