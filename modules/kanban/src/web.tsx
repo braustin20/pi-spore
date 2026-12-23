@@ -627,7 +627,6 @@ async function startInNewWorkspace(
  */
 const startNotes = new Map<string, string[]>();
 
-/** Records warnings and failed steps, opening the card when there are notes to read. */
 function afterStart(cardId: string, result: CreateWorkspaceResponse) {
   const found = [
     ...result.warnings,

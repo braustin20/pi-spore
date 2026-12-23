@@ -338,8 +338,6 @@ describe("starting from an open card", () => {
 
   it.each(["new", "existing", "run"] as const)(
     "keeps the selected card open for %s starts",
-    async (mode) => {
-      await startFromDetail(mode);
-    },
+    startFromDetail,
   );
 });
