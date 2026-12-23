@@ -3,7 +3,7 @@ import {
   type PrCheck,
   type PrMergeable,
   type PrReview,
-  type PublicationInspection,
+  PublicationInspection,
   type PullRequest,
   parse,
   stripAnsi,
@@ -40,12 +40,22 @@ const targetQuery = (
   }
 }`;
 
+const baseTarget = {
+  url: Type.String(),
+  base: Type.Object({
+    name: Type.String(),
+    target: Type.Object({ oid: PublicationInspection.properties.baseId }),
+  }),
+};
+const BaseResponse = Type.Object({
+  errors: Type.Optional(Type.Array(Type.Unknown(), { maxItems: 0 })),
+  data: Type.Object({ repository: Type.Object(baseTarget) }),
+});
 const TargetResponse = Type.Object({
   errors: Type.Optional(Type.Array(Type.Unknown(), { maxItems: 0 })),
   data: Type.Object({
     repository: Type.Object({
-      url: Type.String(),
-      base: Type.Object({ name: Type.String(), target: Type.Object({ oid: Type.String() }) }),
+      ...baseTarget,
       head: Type.Union([
         Type.Null(),
         Type.Object({ name: Type.String(), target: Type.Object({ oid: Type.String() }) }),
@@ -281,6 +291,38 @@ export class Gh {
     }
   }
 
+  private queryTarget(cwd: string, repository: string, base: string, query: string, line?: string) {
+    const [, owner, name] = repository.split("/");
+    return this.ok(cwd, [
+      "api",
+      "--hostname",
+      "github.com",
+      "graphql",
+      "-f",
+      `query=${query}`,
+      "-f",
+      `owner=${owner}`,
+      "-f",
+      `name=${name}`,
+      "-f",
+      `base=refs/heads/${base}`,
+      ...(line ? ["-f", `head=refs/heads/${line}`, "-f", `line=${line}`] : []),
+    ]);
+  }
+
+  async verifyBase(cwd: string, repository: string, base: string) {
+    const output = await this.queryTarget(
+      cwd,
+      repository,
+      base,
+      `query($owner:String!, $name:String!, $base:String!) {
+        repository(owner:$owner, name:$name) { url base:ref(qualifiedName:$base) { name target { oid } } }
+      }`,
+    );
+    const target = this.json(BaseResponse, output, "GitHub base").data.repository;
+    return target.url === `https://${repository}` && target.base.name === base;
+  }
+
   async verifyTarget(
     cwd: string,
     proposal:
@@ -290,7 +332,6 @@ export class Gh {
     number?: number,
   ) {
     const { repository, base, line } = proposal;
-    const [, owner, name] = repository.split("/");
     const inspection = "assess" in proposal ? undefined : proposal;
     const invalid = () =>
       new ApiError(
@@ -300,24 +341,13 @@ export class Gh {
       );
     let target: Static<typeof TargetResponse>["data"]["repository"];
     try {
-      const output = await this.ok(cwd, [
-        "api",
-        "--hostname",
-        "github.com",
-        "graphql",
-        "-f",
-        `query=${targetQuery(inspection ? undefined : number)}`,
-        "-f",
-        `owner=${owner}`,
-        "-f",
-        `name=${name}`,
-        "-f",
-        `base=refs/heads/${base}`,
-        "-f",
-        `head=refs/heads/${line}`,
-        "-f",
-        `line=${line}`,
-      ]);
+      const output = await this.queryTarget(
+        cwd,
+        repository,
+        base,
+        targetQuery(inspection ? undefined : number),
+        line,
+      );
       target = this.json(TargetResponse, output, "GitHub target").data.repository;
     } catch {
       throw invalid();

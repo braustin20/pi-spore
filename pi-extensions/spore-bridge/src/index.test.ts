@@ -673,8 +673,9 @@ describe("spore-bridge", () => {
       "Write the full plan with `artifacts_write` before work",
       "Only when `plan_coverage` returns no coverage, end with one final request_human_input",
       "For supervised work, verify live coverage instead.",
-      "Plan coverage never authorizes publication or merge.",
-      "Each PR still needs its own publication and merge permissions.",
+      "A plan alone never authorizes publication or merge.",
+      "use only open_supervised_pr",
+      "Only pi-spore may merge.",
       "Attach the plan, each relevant existing brief, and approved visuals",
       "optional reading",
       "self-contained Markdown",
@@ -760,7 +761,9 @@ describe("spore-bridge", () => {
     expect(options.sections[RULES_SECTION]).toBe(
       assembledRules(`${PLANNER_RULES}\n\n${PROJECT_AGENT_ANSWER_RULES}\n\n${SUPERVISION_RULES}`),
     );
-    expect(SUPERVISION_RULES).toContain("Delegated GitHub consent is unavailable. Never offer it.");
+    expect(SUPERVISION_RULES).toContain(
+      "Only the user can separately choose Open and merge eligible PRs",
+    );
     expect(PLANNER_RULES).toContain("You are the planner chat of one project");
     expect(PLANNER_RULES).toContain("write it down as kanban cards");
     expect(PLANNER_RULES).toContain("kanban_list_cards");
@@ -1524,8 +1527,44 @@ describe("supervision tools", () => {
       expect(pi.tools.has("propose_supervision"), where).toBe(expected);
       expect(pi.tools.has("review_supervision"), where).toBe(expected);
       expect(pi.tools.has("request_supervision_approval"), where).toBe(expected);
-      expect(pi.tools.has("plan_coverage"), where).toBe(Object.keys(env).length === 0);
+      for (const tool of [
+        "plan_coverage",
+        "open_supervised_pr",
+        "review_pr_feedback",
+        "update_supervised_pr",
+      ])
+        expect(pi.tools.has(tool), where).toBe(Object.keys(env).length === 0);
       expect(pi.tools.has("submit_non_code_result"), where).toBe(Object.keys(env).length === 0);
+    }
+  });
+
+  it("sends exact inspections for delegated creation and updates and stops", async () => {
+    const inspection = {
+      repository: "github.com/example/game",
+      line: "topic",
+      base: "main",
+      baseId: "a".repeat(40),
+      headId: "b".repeat(40),
+      title: "Contrast",
+      body: "Tested",
+      inspectedScopeChecksAndPrivacy: true,
+    };
+    const pr = {
+      number: 42,
+      url: `https://${inspection.repository}/pull/42`,
+      headId: inspection.headId,
+    };
+    for (const [name, route] of [
+      ["open_supervised_pr", "pr"],
+      ["update_supervised_pr", "push"],
+    ] as const) {
+      const path = `/api/bridge/workspace/${route}`;
+      reply(`POST ${path}`, { body: { pr } });
+      expect(await fakePi().tool(name).execute(name, inspection)).toMatchObject({
+        details: pr,
+        terminate: true,
+      });
+      expect(seen.at(-1)).toMatchObject({ path, body: inspection, receipt: name });
     }
   });
 

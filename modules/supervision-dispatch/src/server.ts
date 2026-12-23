@@ -124,15 +124,44 @@ export const supervisionDispatchModule: ServerModule = {
       const titles = new Map(cards.list({ projectId }).map((card) => [card.id, card.title]));
       const places = new Set(workspaces.list({ projectId }).map((w) => w.id));
       const open = new Set(questions.openDecisions(places).map((d) => d.id));
+      const notices = new Map(prs.unreconciledPublications().map((p) => [p.reference, p.detail]));
       const result: SupervisionPlans = [];
       for (const plan of plans) {
         if (!plan) continue;
-        const members = plan.members.map(({ workspaceId, decisionId, ...row }) => ({
-          ...row,
-          title: titles.get(row.cardId) ?? row.cardId,
-          ...(workspaceId && places.has(workspaceId) && { workspaceId }),
-          ...(decisionId && open.has(decisionId) && { decisionId }),
-        }));
+        const grants = store.all<{ reference: string; authorization: string; grantHash: string }>(
+          `SELECT reference, authorization, grantHash FROM supervision_dispatch_members
+           JOIN supervision_dispatch_grants USING (reference) WHERE versionId = ? ORDER BY position`,
+          plan.versionId,
+        );
+        const members = plan.members.map(({ workspaceId, decisionId, ...row }, index) => {
+          const entry = grants[index];
+          const grant =
+            entry && digest(entry.authorization) === entry.grantHash
+              ? parse(Authorization, JSON.parse(entry.authorization), "approved member")
+              : undefined;
+          const receipt = workspaceId ? prs.publicationStatus(workspaceId) : undefined;
+          const watch = entry && feedback.read(entry.reference);
+          const notice = entry && notices.get(entry.reference);
+          return {
+            ...row,
+            ...(grant?.publication &&
+              grant.cardId === row.cardId && {
+                publication: {
+                  ...grant.publication,
+                  base: grant.base,
+                  ...(receipt?.number && { number: receipt.number }),
+                  ...(receipt?.head && { head: receipt.head }),
+                  ...(watch?.checks &&
+                    receipt?.published &&
+                    receipt.head === watch.head && { checks: watch.checks }),
+                  ...(notice && { notice }),
+                },
+              }),
+            title: titles.get(row.cardId) ?? row.cardId,
+            ...(workspaceId && places.has(workspaceId) && { workspaceId }),
+            ...(decisionId && open.has(decisionId) && { decisionId }),
+          };
+        });
         result.push({ ...plan, members });
       }
       return c.json(result);
@@ -1039,7 +1068,9 @@ export const supervisionDispatchModule: ServerModule = {
       if (takenOver(workspaceId, agentId)) return null;
       const coverage = await prepareCoverage(workspaceId, agentId);
       coverage?.recheck();
-      return coverage?.plan ?? null;
+      if (!coverage) return null;
+      const { plan, publication, line } = coverage;
+      return publication ? { ...plan, publication: { ...publication, line } } : plan;
     });
 
     host.use(BridgeKey).setFeedbackReviewer(async ({ workspaceId, agentId }, request, key) => {
@@ -1574,6 +1605,8 @@ export const supervisionDispatchModule: ServerModule = {
           return show("complete", "Verified merge", true);
         }
         if (plan.state !== "active") {
+          const watch = grant.publication && feedback.read(reference);
+          if (watch?.state === "hold") return blocked(watch.reason, "publication");
           if (info.prNumber) return show("waiting", "Open PR");
           return show(slot?.state === "active" ? "active" : "waiting", `Plan ${plan.state}`);
         }
@@ -1612,6 +1645,12 @@ export const supervisionDispatchModule: ServerModule = {
                 )
               : feedback.read(reference);
           if (watch?.state === "hold") return blocked(watch.reason, cause);
+          if (
+            !poll &&
+            watch &&
+            (watch.head !== status?.head || watch.generation !== plan.generation)
+          )
+            return show("waiting", "Waiting for fresh PR evidence");
           if (watch && (!current.pending || rechecking || launch)) {
             const answering = watch.state === "triage" || watch.state === "routine";
             return show(
@@ -1735,7 +1774,15 @@ export const supervisionDispatchModule: ServerModule = {
           : host.newId());
       const issue = { projectId, versionId, cardId, issueId };
       try {
-        const result = await exchanges.ensureDecision(issue, { cause, detail: view.reason }, () => {
+        const receipt =
+          cause === "publication" && view.workspaceId
+            ? prs.publicationStatus(view.workspaceId)
+            : undefined;
+        const detail =
+          receipt?.number && receipt.head
+            ? `PR #${receipt.number} · ${receipt.head}. Merge held: ${view.reason}. Review on GitHub.`
+            : view.reason;
+        const result = await exchanges.ensureDecision(issue, { cause, detail }, () => {
           if (!current()) throw denied("The exception changed during review");
         });
         return held(result.id);
@@ -1764,7 +1811,12 @@ export const supervisionDispatchModule: ServerModule = {
     host.use(BoardChangesKey)(refresh);
     questions.onDecisionChange(refresh);
     workspaces.onChange(refresh);
-    prs.onChange(refresh);
+    prs.onChange((workspaceId) => {
+      refresh();
+      const reserved = reservedFor(workspaceId);
+      const plan = reserved && slots.plan(reserved.versionId);
+      if (plan?.state === "ended") schedule.notify(plan.projectId);
+    });
     const runs = host.use(PipelinesKey);
     runs.afterRunEnded(() => schedule.changed());
     runs.onChange(() => schedule.changed(false));

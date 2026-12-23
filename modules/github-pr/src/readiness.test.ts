@@ -168,7 +168,7 @@ async function published() {
 
 it("waits for checks and required reviews and requires the published reviewed run", async () => {
   const { assess, check, pr, review, headId } = await published();
-  expect(await assess()).toEqual({ state: "ready", number: 1, headId });
+  expect(await assess()).toEqual({ state: "ready", checks: "Passed", number: 1, headId });
   Object.assign(check, { status: "IN_PROGRESS", conclusion: null });
   pr.statusCheckRollup.state = "PENDING";
   pr.mergeStateStatus = "BLOCKED";

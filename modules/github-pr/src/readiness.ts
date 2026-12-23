@@ -173,6 +173,31 @@ export function assessOpen(
     mergeable === "CONFLICTING"
   )
     return { state: "hold", reason: "Conflicting base, head or check evidence" };
+  const failed: { name: string; required: boolean }[] = [];
+  let pending = false;
+  for (const check of checks) {
+    const result =
+      check.__typename === "StatusContext"
+        ? STATUS_STATES[check.state]
+        : check.conclusion === null
+          ? "pending"
+          : RUN_CONCLUSIONS[check.conclusion];
+    if (result === "cancelled")
+      return { state: "hold", reason: "A check was cancelled", checks: "Cancelled" };
+    if (result === "pending") pending = true;
+    if (result === "fail") failed.push({ name: check.name, required: check.isRequired });
+  }
+  const summary = rollup && STATUS_STATES[rollup.state];
+  if (summary === "pending") pending = true;
+  else if (failed.length > 0 !== (summary === "fail"))
+    return { state: "hold", reason: "Check results disagree with GitHub's summary" };
+  const status = pending
+    ? "Pending"
+    : failed.length
+      ? `${failed.length} failed`
+      : checks.length
+        ? "Passed"
+        : "None reported";
   const approvals = decisions.filter((r) => r.state === "APPROVED" && r.submittedAt);
   const outstanding = decisions.some(
     (request) =>
@@ -187,7 +212,7 @@ export function assessOpen(
       ),
   );
   if (reviewDecision === "CHANGES_REQUESTED" || outstanding)
-    return { state: "hold", reason: "Changes requested" };
+    return { state: "hold", reason: "Changes requested", checks: status };
   if (reviewDecision === "APPROVED" && !approvals.length)
     return { state: "hold", reason: "Missing approving review" };
 
@@ -200,33 +225,16 @@ export function assessOpen(
     if (!replies.length) return { state: "hold", reason: "Missing review thread comments" };
     if (thread.isResolved) items.push(...replies);
     else if (replies.some((r) => !r.bot))
-      return { state: "hold", reason: "Unresolved human review thread" };
+      return { state: "hold", reason: "Unresolved human review thread", checks: status };
     else bots.push(...replies);
   }
-  const failed: { name: string; required: boolean }[] = [];
-  let pending = false;
-  for (const check of checks) {
-    const result =
-      check.__typename === "StatusContext"
-        ? STATUS_STATES[check.state]
-        : check.conclusion === null
-          ? "pending"
-          : RUN_CONCLUSIONS[check.conclusion];
-    if (result === "cancelled") return { state: "hold", reason: "A check was cancelled" };
-    if (result === "pending") pending = true;
-    if (result === "fail") failed.push({ name: check.name, required: check.isRequired });
-  }
-  const summary = rollup && STATUS_STATES[rollup.state];
-  if (summary === "pending") pending = true;
-  else if (failed.length > 0 !== (summary === "fail"))
-    return { state: "hold", reason: "Check results disagree with GitHub's summary" };
   const feedbackId = createHash("sha256")
     .update(JSON.stringify([url, headId, reviewDecision, comments, reviews, reviewThreads]))
     .digest("hex");
   if (items.length) {
     if (feedbackId === routineBots) bots.push(...items.filter((item) => item.bot));
     else if (feedbackId !== nonblocking)
-      return { state: "triage", digest: feedbackId, feedback: items };
+      return { state: "triage", checks: status, digest: feedbackId, feedback: items };
   }
 
   if (
@@ -236,14 +244,18 @@ export function assessOpen(
     mergeable === "UNKNOWN" ||
     mergeStateStatus === "UNKNOWN"
   )
-    return { state: "pending", reason: "Waiting for checks, reviews or mergeability" };
+    return {
+      state: "pending",
+      checks: status,
+      reason: "Waiting for checks, reviews or mergeability",
+    };
   if (failed.length || bots.length) {
     const digest = createHash("sha256")
       .update(JSON.stringify([feedbackId, failed, bots]))
       .digest("hex");
-    return { state: "routine", digest, number, headId, failed, bots };
+    return { state: "routine", checks: status, digest, number, headId, failed, bots };
   }
   if (mergeStateStatus !== "CLEAN")
     return { state: "hold", reason: "GitHub has not confirmed a clean merge" };
-  return { state: "ready", number, headId };
+  return { state: "ready", checks: status, number, headId };
 }

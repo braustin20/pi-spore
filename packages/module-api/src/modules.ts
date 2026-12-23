@@ -53,6 +53,7 @@ export interface Exec {
 
 /** Optional VCS publication capability. Preparation is read-only; recheck runs at process dispatch. */
 export interface ReviewedPushOps {
+  publicationRepository(path: string): Promise<string>;
   prepareReviewedPush(
     path: string,
     target: {

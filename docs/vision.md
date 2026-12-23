@@ -184,17 +184,20 @@ not built in v1.
 - R9.3 pi-spore never merges on its own and never enables auto-merge. An agent merges a PR only when the user asks
   for that merge, or when it asks and the user says yes (ADR 0130). pi-spore merges a PR only when the user clicks
   Merge in the PR tab and confirms (ADR 0142), or when the user chose "Open and merge when checks pass" on that
-  PR's approval and the PR is ready (ADR 0164). That choice covers one PR.
+  PR's approval and the PR is ready (ADR 0164), or under explicit supervision consent (R9.6).
 - R9.4 Verify a merge with fresh GitHub evidence for the workspace's exact repository, PR, branch and intended
   base. Identify the resulting commit even after archive. Missing or conflicting evidence is not proof.
 - R9.5 A decline authorizes nothing. For ordinary agent resubmissions, require fresh passing review and gates on
   changed work at filing and approval, including when a normal pipeline supplied them. A title or body change alone
   needs no repeat code review. Every resubmission needs fresh user approval. Push only the approved commit.
-- R9.6 Reserve delegated publication for an explicit Home choice covering one new PR per selected code card
+- R9.6 Offer “Open and merge eligible PRs” unchecked on Home for one new PR per selected code card
   through pi-spore, for the exact version, project, repository, base and assigned branch. No existing, unrelated,
   reopened or replacement PRs. Pause stops new operations, Resume requires fresh checks and End permanently
-  revokes authority. Submitted effects cannot be recalled. Binding, publication and reviewed updates are
-  fixture-only. No production choice or delegated merge exists (ADR 0246).
+  revokes authority. Submitted effects cannot be recalled. Require a verified GitHub destination, inspection,
+  independent review and passing gates. Only automate routine CI or bot fixes within the watch limit. Hold
+  requested changes, unresolved human threads, conflicting or incomplete evidence and uncertain sends. Wait
+  for pending checks or reviews. Only pi-spore may merge under delegation, after fresh verification and with
+  an exact head match. Without delegation, require separate PR approval (ADRs 0246, 0247).
 
 ## R10. Unity support
 
@@ -241,13 +244,14 @@ not built in v1.
   routine plan. Recheck scope, target, model, dependencies, decisions and capacity before delivering work.
   Retry only proven setup. A restart must not create another workspace or enqueue a second brief. One user
   decision can cover the fixed selection and its in-scope pipelines. Require explicit bases even for non-code
-  work. Reject incomplete, changed or superseded terms. Only the active limit may change on approval.
+  work. Reject incomplete, changed or superseded terms. Only the active limit and the separate PR choice
+  may change on approval.
   On Home, show the exact project, revision, ordered work, checks, results and unresolved terms. Require
   revision for incomplete plans or open choices, not ordinary prerequisite waits (ADR 0245).
 - R11.12 Only the dispatched orchestrator can rely on live coverage instead of confirming its detailed plan
   again. Admit delegated runs and cuts only within that member's approved pipelines and model. Escalate
   ambiguity, material changes and consequential decisions. Plan coverage never grants publication or merge.
-  Each PR still needs separate approval (R9.6).
+  It shows the assigned chat any separate PR delegation (R9.6).
 - R11.13 Limit active cards per authorized plan (two by default, adjustable at approval). A wait can free
   capacity without losing the start receipt. Eligible returns take priority in queue order. Only the user
   can pause, resume or permanently end a plan. Preserve waiting returns across Pause, revalidate before
@@ -260,7 +264,8 @@ not built in v1.
   returns in agreed card order. Provide Current work with live counts, member states, reasons, related IDs
   and next eligible order. Verify results again; neither a column nor a start receipt proves completion.
   Show controls inline in the Project Agent chat. Explain the effects before action and confirm End.
-  Keep verified results and unresolved work visible after End.
+  Show PR permission, targets, links, heads, last observed checks and holds. Keep verified results and
+  unresolved work visible after End.
 - R11.15 Surface a supervised exception once on Home with a recommendation, even before dispatch or if
   consultation fails. Keep the affected work and dependents held across restarts and chat changes until
   the user answers and the underlying problem clears. Recheck admission without a separate release.
@@ -319,7 +324,8 @@ not built in v1.
   explicit closure and delivery failures are visible there too. A supervised decision follows the assignment
   across chat changes. Show the decision first, what it holds, what can continue, what happened and what was
   tried. Recommend a choice without selecting it. Record the answer once. It grants no work or publication
-  authority. Plan consent is a separate user approval, not an answer to a question.
+  authority. Plan consent is a separate user approval, not an answer to a question. PR rechecks cannot
+  authorize changed facts or retry an uncertain submission.
 - R15.2 Desktop notifications.
 - R15.3 Park a workspace.
 
@@ -331,7 +337,8 @@ not built in v1.
 - R16.3 Mutating agent tools are replay-safe through operation receipts keyed by the job and tool call. Project
   Agent question, inquiry and reply tools, `propose_supervision`, `request_supervision_approval` and
   `submit_non_code_result` send the tool call id as their `Idempotency-Key`; `review_supervision` and
-  `plan_coverage` are reads.
+  `plan_coverage` are reads. `review_pr_feedback`, `open_supervised_pr` and `update_supervised_pr` send
+  the tool call id too. Bind publication receipts to the exact assignment, operation and reviewed revision.
 
 ## R17. Settings
 

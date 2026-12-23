@@ -545,7 +545,49 @@ function confirmsPush(stdout: string, refspec: string, head: string, prior?: str
 /** Pushes a branch to its remote without force: a rejected push is an error, never a rewrite. */
 export function createGitPublish(exec: Exec): PublishOps & ReviewedPushOps {
   const run = runner(exec);
+  async function destination(cwd: string, line?: string) {
+    const remote = parse(
+      GitRemoteName,
+      (await run(cwd, ["remote"])).replace(/\n$/, ""),
+      "publication remote",
+    );
+    const keys = ["remote.pushDefault"];
+    if (line) keys.push(`branch.${line}.remote`, `branch.${line}.pushRemote`);
+    for (const key of keys) {
+      const configured = await run(cwd, ["config", "--get-all", key], [0, 1]);
+      if (configured && configured !== `${remote}\n`) throw new Error("Ambiguous remote");
+    }
+    // A literal push URL can itself be rewritten a second time by Git.
+    const rewrites = await run(
+      cwd,
+      ["config", "--name-only", "--get-regexp", "^url\\..*\\.(push)?insteadof$"],
+      [0, 1],
+    );
+    if (rewrites) throw new Error("Cannot verify rewritten URLs");
+    const address = async (...flags: string[]) => {
+      const output = await run(cwd, ["remote", "get-url", "--all", ...flags, remote]);
+      const url = output.slice(0, -1);
+      const match =
+        /^(?:https:\/\/github\.com\/|ssh:\/\/git@github\.com\/|git@github\.com:)([^\s]+)$/.exec(
+          url,
+        );
+      if (!output.endsWith("\n") || !match?.[1]) throw new Error("Expected one GitHub URL");
+      const repository = parse(
+        PublicationInspection.properties.repository,
+        `github.com/${match[1].replace(/\.git$/, "")}`,
+        "GitHub repository",
+      );
+      return { url, repository };
+    };
+    const fetch = await address();
+    const push = await address("--push");
+    if (fetch.repository !== push.repository) throw new Error("Push and fetch repositories differ");
+    return push;
+  }
   return {
+    async publicationRepository(cwd) {
+      return (await destination(cwd)).repository;
+    },
     async prepareReviewedPush(
       cwd,
       { repository, line, headId, baseId, from, expectedPriorHeadId },
@@ -557,48 +599,14 @@ export function createGitPublish(exec: Exec): PublishOps & ReviewedPushOps {
           "publication_target",
           "Cannot verify a single Git push destination and reviewed branch for this repository",
         );
-      let destination: string;
+      let pushUrl: string;
       try {
         if (expectedPriorHeadId !== undefined)
           parse(PublicationInspection.properties.headId, expectedPriorHeadId, "prior branch head");
         const git = (...args: string[]) => run(cwd, args);
-        const remote = parse(
-          GitRemoteName,
-          (await git("remote")).replace(/\n$/, ""),
-          "publication remote",
-        );
-        for (const key of [
-          `branch.${line}.remote`,
-          `branch.${line}.pushRemote`,
-          "remote.pushDefault",
-        ]) {
-          const configured = await run(cwd, ["config", "--get-all", key], [0, 1]);
-          if (configured && configured !== `${remote}\n`) throw invalid();
-        }
-        // A literal push URL can itself be rewritten a second time by Git.
-        const rewrites = await run(
-          cwd,
-          ["config", "--name-only", "--get-regexp", "^url\\..*\\.(push)?insteadof$"],
-          [0, 1],
-        );
-        if (rewrites) throw invalid();
-        const urls = [
-          `https://${repository}`,
-          `ssh://git@${repository}`,
-          `git@${repository.replace("/", ":")}`,
-        ];
-        const address = async (...flags: string[]) => {
-          const output = await git("remote", "get-url", "--all", ...flags, remote);
-          const url = output.slice(0, -1);
-          if (
-            !output.endsWith("\n") ||
-            !urls.some((expected) => url === expected || url === `${expected}.git`)
-          )
-            throw invalid();
-          return url;
-        };
-        await address();
-        destination = await address("--push");
+        const push = await destination(cwd, line);
+        if (push.repository !== repository) throw invalid();
+        pushUrl = push.url;
         if (
           (await git("symbolic-ref", "HEAD")) !== `${branch}\n` ||
           (await git("rev-parse", "--verify", branch)) !== `${headId}\n` ||
@@ -633,7 +641,7 @@ export function createGitPublish(exec: Exec): PublishOps & ReviewedPushOps {
               "--no-follow-tags",
               "--recurse-submodules=no",
               "--",
-              destination,
+              pushUrl,
               refspec,
             ],
             {

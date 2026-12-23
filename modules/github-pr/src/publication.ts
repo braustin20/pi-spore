@@ -606,6 +606,21 @@ export function publications(
     reconcileMerge,
     verifyMerged,
     preflightPublication,
+    async publicationRepository(projectId: string, bases: string[]) {
+      const project = await projects.get(projectId);
+      const publish: (PublishOps & Partial<ReviewedPushOps>) | undefined =
+        projects.vcsFor(project).publish;
+      if (!publish?.publicationRepository || !publish.prepareReviewedPush) return;
+      try {
+        const repository = await publish.publicationRepository(project.path);
+        for (const base of bases)
+          if (!(await gh.verifyBase(project.path, repository, base))) return;
+        return repository;
+      } catch {
+        // Unverifiable targets cannot be offered; Git diagnostics may include credentials.
+        return undefined;
+      }
+    },
     publicationHeld: held,
     publicationStatus(id: string) {
       const row = load(id);
@@ -615,6 +630,7 @@ export function publications(
           published: row.phase === "published",
           runId: row.runId,
           head: row.head,
+          number: row.number,
           mergeSubmittedAt: row.mergeSubmittedAt,
           mergeOid:
             row.mergeOid ?? (row.agentId === null ? (local.stored(id)?.mergeOid ?? null) : null),

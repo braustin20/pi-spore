@@ -17,6 +17,10 @@ export function PlanReview({
   const { members, issues, model } = plan;
   const [limit, setLimit] = useState(String(plan.activeLimit));
   const [note, setNote] = useState("");
+  const [delegate, setDelegate] = useState(false);
+  const eligible = members.flatMap(({ result }, index) =>
+    result.kind === "pr" ? [`${number(index)} → ${result.base}`] : [],
+  );
   const activeLimit = Number(limit);
   const valid = /^\d+$/.test(limit) && Number.isSafeInteger(activeLimit) && activeLimit > 0;
   const bases = new Set(members.map((m) => m.result.base));
@@ -38,8 +42,7 @@ export function PlanReview({
       <h2 className="m-0 text-base font-semibold">Start {count} under supervision?</h2>
       <p className="m-0">
         Approve isolated starts and the listed work, including pipeline runs, fixes and cuts within
-        scope. Independent cards can proceed while others wait.{" "}
-        <strong>Each PR still needs your approval.</strong> No permission to merge or change models.
+        scope. Independent cards can proceed while others wait. No model changes.
       </p>
       <div className="flex flex-wrap items-center gap-2">
         <label htmlFor={id}>Active cards at once</label>
@@ -57,6 +60,42 @@ export function PlanReview({
         />
         {!valid && <span className="text-warn">Enter a positive whole number.</span>}
       </div>
+      {plan.repository ? (
+        <div className="rounded-lg border border-line p-3">
+          <label className="flex cursor-pointer items-start gap-2 font-semibold">
+            <input
+              type="checkbox"
+              className="mt-0.5 size-4 shrink-0 accent-accent"
+              aria-describedby={`${id}-terms`}
+              checked={delegate}
+              disabled={busy || incomplete}
+              onChange={(event) => setDelegate(event.target.checked)}
+            />
+            Open and merge eligible PRs
+          </label>
+          <div id={`${id}-terms`} className="ml-6 mt-1 space-y-1">
+            <div>
+              <code>{plan.repository}</code> · {eligible.join(" · ")}
+            </div>
+            <div>One new PR per listed code card.</div>
+            {delegate ? (
+              <>
+                <div>
+                  Allow reviewed routine CI and bot fixes within the watch limit. After checks and
+                  review, pi-spore can merge without another approval.
+                </div>
+                <div className="text-warn">
+                  Pause holds PR actions. End revokes permission. Sent actions can’t be undone.
+                </div>
+              </>
+            ) : (
+              <div className="text-muted">Off: approve each PR separately.</div>
+            )}
+          </div>
+        </div>
+      ) : (
+        eligible.length > 0 && <div>PR delegation unavailable. Approve each PR separately.</div>
+      )}
       <div className="text-muted">
         New isolated {plan.vcs} checkout per card
         {bases.size === 1 && members[0]?.result.base && (
@@ -156,9 +195,9 @@ export function PlanReview({
         <Button
           variant="primary"
           disabled={busy || !valid || incomplete}
-          onClick={() => approve({ ...plan, activeLimit })}
+          onClick={() => approve({ ...plan, activeLimit, ...(delegate && { delegatePRs: true }) })}
         >
-          Approve {count}
+          {delegate ? "Start and delegate PRs" : `Start ${count}`}
         </Button>
         <Button disabled={busy} onClick={() => decline(note.trim() || undefined)}>
           Decline

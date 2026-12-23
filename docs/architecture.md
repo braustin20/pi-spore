@@ -295,12 +295,15 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     never bypass consent.
   - `open_pr` `{ title, body }`, only in the orchestrator chat (not side, stage, coordinator, or lane agents; ADR
     0163): files a `workspace-pr` approval through `POST /api/bridge/workspace/pr` and ends the turn with
-    `terminate: true`. The tool call id is the receipt (R16.3). For PR work, call it after check and the tests
+    `terminate: true`. The tool call id is the receipt (R16.3). For ordinary PRs, call it after check and the tests
     pass and report `not_supported` without a retry.
   - `submit_non_code_result` `{ path }`, only in the orchestrator chat: for a supervised non-code result,
     submit the workspace artifact instead of requesting a PR. Stop for Home review. On return, recheck
     coverage before revising and resubmitting. Leave accepted artifacts unchanged.
-  - `push_line` `{}`, only in the orchestrator chat (ADR 0164): pushes the workspace's branch through
+  - With `publication` in live `plan_coverage`, the assigned orchestrator uses `open_supervised_pr` instead
+    and stops. `review_pr_feedback` and `update_supervised_pr` handle assigned returns (section 11e).
+    No ordinary fallback or agent merge. The plan alone is never consent to use GitHub.
+  - `push_line` `{}`, only in the orchestrator chat (ADR 0164): pushes an ordinary workspace branch through
     `POST /api/bridge/workspace/push`, so the chat can push fixes for a PR that pi-spore merges when checks pass.
   - Artifact tools (ADR 0070), limited to the agent's workspace and its project: `artifacts_list` (both scopes),
     `artifacts_read` `{ scope, path }` (text only; other bytes answer 415 `not_text`), and `artifacts_write`
@@ -1007,7 +1010,7 @@ fail_first = "artifact"
     inventory and clean revision. Empty or incomplete comparisons, changed inventories, later fixes, polish, cuts,
     running or failed runs cannot supply evidence. The server does not infer bug labels, task scope, the right
     pipeline or consent from Git; those remain planning obligations.
-  - Under fixture-only publication consent, supervised admission returns the assigned line and base for
+  - Under delegated publication consent, supervised admission returns the assigned line and base for
     a qualifying normal run. Record supervised `pr_review` evidence instead of a decline ID. Snapshot all
     gate definitions and the clean head even without repeatable tests. `PipelinesKey.reviewedPublication`
     requires the asking chat's newest passed run, approvals since the last worker turn and all stages on
@@ -2222,8 +2225,8 @@ Requirements R9.
   with `-` a value), `gh api --hostname github.com graphql` to read the publication target, PR history and readiness,
   `gh run view --job <id> --log-failed`, `gh api --method=GET --paginate --slurp` for the PR's comments,
   reviews, and line comments, and
-  `gh pr merge <number> --merge --match-head-commit <sha>` from the merge route and the merge-when-ready watch
-  only (ADR 0164). It never closes, enables
+  `gh pr merge <number> --merge --match-head-commit <sha>` from the Merge route, the merge-when-ready watch
+  or delegated reconciliation (with `--repo=`, ADR 0247). It never closes, enables
   auto-merge, deletes a branch, merges with `--admin`, or force-pushes (R9.3). The tests fail on any other gh
   command.
 - Merge (ADR 0142), `confirm: true` and the head the user saw: reads the PR fresh and refuses with 409
@@ -2259,14 +2262,14 @@ Requirements R9.
   records approval, requester, branch and head at filing. The user may edit the title and body, not the workspace
   or base (422 `approval_workspace_changed`). Approval uses the Publish path. `decided` deletes the ask row.
   Nothing is pushed before approve; decline pushes nothing. Without this module the route answers 422 `not_supported`.
-- Dormant delegated publication ([ADR 0246](decisions/0246-supervised-publication.md)). Dispatch registers
+- Delegated publication (ADRs 0246, [0247](decisions/0247-eligible-pr-consent.md)). Dispatch registers
   a live assignment check through `PullRequestsKey.setPublicationAuthority`. `publicationAuthority(caller,
   target)` takes the authenticated workspace and agent and a server-supplied project ID, repository, base and
   line. Ordinary work or a live PR assignment without the separate choice returns `undefined`. A mismatched,
   inactive, non-code or revoked assignment throws; never treat failure as absence. A decline or any PR
   other than the original owned open PR blocks the check. A match returns the reference, generation, ticket
   and synchronous `recheck` for the last instant before a send, including the lease and local target.
-  Only tests issue this permission.
+  Only the separate user choice in section 12 issues this permission.
   - `PullRequestsKey.preflightPublication(caller, inspection)` is read-only. The authenticated orchestrator
     attests to scope, plan checks and privacy for the exact diff, text and images. `PublicationInspection`
     fixes repository, base and line, base and head commit IDs, title and body. This judgment grants nothing.
@@ -2301,7 +2304,7 @@ Requirements R9.
     PR instead needs the exact identity, reviewed head and merge commit, not a live checkout or unchanged
     branch tips. No assessment sends, schedules or persists anything. GitHub cannot lock feedback to a
     head match.
-  - Under fixture-only consent dispatch watches the owned PR instead of enabling the ordinary watch.
+  - Under delegation dispatch watches the owned PR instead of enabling the ordinary watch.
     `supervision-dispatch.pr-poll` wakes plan reconciliation at the watch interval, backing off on unchanged
     waits. `supervision_dispatch_feedback` keeps the head, verdict digests, delivery and fix run IDs, state
     and attempt count by permanent assignment. The existing assigned delivery queue carries the bounded
@@ -2323,7 +2326,7 @@ Requirements R9.
     on Home. An answer alone cannot clear it. After End the scheduler stays off. For a submitted operation
     still awaiting reconciliation, Home shows one read-only notice with the known outcome, including the PR
     number if confirmed, unless a supervised decision already covered it. No automatic retries.
-  - Only fixtures grant combined consent. On the active reconciliation job, `PullRequestsKey.mergePublication`
+  - On the active reconciliation job, `PullRequestsKey.mergePublication`
     checks the reviewed revision, checkout, current gates and grant. Read GitHub again after admission,
     including the original PR, base, head, checks, reviews and exact feedback verdicts. Route changed
     evidence back through the watch. At launch recheck the job, lease, assignment, scope, generation,
@@ -2338,7 +2341,7 @@ Requirements R9.
     and PR view before scheduling normal auto-archive in the same transaction. `publicationStatus` exposes
     submission and result separately. A verified result no longer needs a live chat or worktree. Dependents
     still need fresh `verifyMerge` evidence matching both commits and `verifyCheckout` ancestry of the merge
-    commit in the new checkout. Production approval remains disconnected.
+    commit in the new checkout.
 - Resubmission (ADR 0244). `github_pr_declines` keeps the declined approval, requester, decision time, filed
   branch, head and base by workspace. A repeat decline replaces it; adopting a PR clears it. A bare decline
   starts no work. Only by direction, refile unchanged code with revised text without repeat review: same clean
@@ -2423,7 +2426,8 @@ CLI: `pi-spore pr status <workspace>`, `pi-spore pr open <workspace> [--title t]
   the push is visible to others. With a PR it shows a header card (number, title, state, branch → base, review,
   conflicts), a Push… confirm when the workspace has commits the PR lacks, the checks with state chips and links,
   and the watch: state, tries, last and next look, the message, Resume and send again, Stop watching, and the tries
-  so far. A Merge button asks `Merge #n into <base> with a merge commit?` in the `useConfirm` dialog; while
+  so far. For delegated PRs, the tab points to Current work instead of offering the ordinary watch.
+  A Merge button asks `Merge #n into <base> with a merge commit?` in the `useConfirm` dialog; while
   `mergeBlocked` is set it is off, with the reason in its tooltip. The Details panel shows the number, state,
   failing checks, conflicts, and "Waiting for you". With the choice on, the watch shows "Will merge when checks
   pass" and Turn off, with no confirm. Home shows a `workspace-pr` approval with the title and description to edit,
@@ -2995,28 +2999,32 @@ that. The caller must check permission separately.
 
 Dispatch registers `requestApproval(caller, versionId, callKey)` through `BridgeKey.setSupervisionRequester`
 for the planner's approval request (ADR 0245). Its web module registers a Home review through `AttentionWebKey`.
-It reads the filed subject, not a new draft or board selection. Only the active limit is editable. Unresolved
-issues require revision. Decline can include a note.
+It reads the filed subject, not a new draft or board selection. The active limit and the optional PR
+choice are the only edits. Unresolved issues require revision. Decline can include a note.
 
 - Use the authenticated active planner's workspace and agent. The same agent and key return the same
   `{ approvalId }` across restart, even after a decision. Changed reuse fails. An unrelated proposal does not
   supersede this one. Only the latest revision in a proposal family can receive consent.
 - The `supervision-plan` subject fixes the project, version, order, card titles, draft terms, new isolated
-  targets, `spore/auto` and prerequisite identities. It lists unresolved issues. Only `activeLimit` may change
-  to another positive integer. Open plan choices, missing bases, incompatible models or pipelines, unsupported
+  targets, `spore/auto` and prerequisite identities. It lists unresolved issues. `activeLimit` must stay
+  a positive integer. Open plan choices, missing bases, incompatible models or pipelines, unsupported
   targets and missing outside bindings prevent approval. Pipeline IDs must support a fresh worker on the
   approved model. No model override. A completed dispatch claim supplies an outside assignment, not result
   evidence. Board links alone never suffice. A pending plan request does not hold other authorized plans.
-- Recheck branches and pipelines at approval. Inside the decision transaction, resolve the original request
-  again and recheck registration, version, live card facts, bindings and conflicts with claims or unended plans.
+- For PR members, `PullRequestsKey.publicationRepository` checks a single Git remote with matching fetch
+  and push URLs and no rewrites. Verify the exact repository and each named base through github.com.
+  Only success adds `repository` to the filed subject. Otherwise ordinary supervision remains available.
+  Home starts unchecked. Only the user can add `delegatePRs: true` to a subject with that offer.
+- Recheck branches, pipelines and any offered repository at approval. Inside the decision transaction,
+  resolve the original request again and recheck registration, version, live card facts, bindings and conflicts
+  with claims or unended plans.
   Write the plan and ordered grants together with the decision. The decision listener queues reconciliation;
   no copy setup runs before commit. Decline grants nothing. A plan approval survives a planner thread switch
   or chat cleanup. Only an existing, unclosed origin gets a decision message.
 - `issuePlan` can include a separate publication choice in each PR member's hashed grant in that transaction
   (section 11e). It names the repository (`github.com/owner/repo`); the same grant fixes project, version,
-  card and base, and the permanent claim supplies the isolated workspace, branch and chat. Only a test fixture
-  supplies the choice. It is absent from the approval schema, planner tools and production issuer. No old grant
-  acquires it on migration, replay or Resume.
+  card and base, and the permanent claim supplies the isolated workspace, branch and chat. The choice is
+  absent from drafts and planner tools. No old grant acquires it on migration, replay or Resume.
 
 `supervision-dispatch` exposes `SupervisionDispatchKey.dispatch(reference)` to server modules (ADR 0237).
 There is no dispatch route or agent dispatch tool.
@@ -3104,7 +3112,9 @@ There is no dispatch route or agent dispatch tool.
   This is a point-in-time read, not cached permission.
 - `GET /api/supervision-dispatch/projects/:projectId/plans` takes the user token. It calls `currentWork`
   for each authorized version in this project, including ended ones. It adds current card titles and only
-  points to existing project workspaces and open Home decisions. The bridge and `project_status` do not
+  points to existing project workspaces and open Home decisions. Delegated cards show the grant target,
+  original PR number, last confirmed head, any outstanding submission and last observed checks for that
+  published head. A missing or mismatched observation displays as unknown. The bridge and `project_status` do not
   expose this read or the plan controls.
 - `POST /api/supervision-dispatch/plans/continue` takes the user token and `{ workspaceId }` for a completed
   start after End. It releases only the pending deliveries and pipeline return intent in that workspace at
@@ -3844,12 +3854,14 @@ row and is tried again on the next sweep. Each kind of data deleted gets one log
   a grant. With supervision dispatch disabled it answers 422 `not_supported`.
 - `plan_coverage` uses `GET /api/bridge/supervision/coverage` without parameters or a receipt. Only an active
   orchestrator outside a run can read it. It returns `null` for ordinary work or the bound version and card IDs,
-  outcome, scope, checks, slices, member pipeline IDs and result. Stale or incomplete reservations fail rather
+  outcome, scope, checks, slices, member pipeline IDs and result. A separate delegation adds `publication`
+  with the repository and assigned line. Stale or incomplete reservations fail rather
   than returning `null`.
 - `review_pr_feedback` posts `{ digest, verdict }` to `/api/bridge/supervision/feedback`. The assigned
   orchestrator's tool call ID keys a receipt in `supervision_dispatch_reviews`. A replay records no new
-  judgment. `update_supervised_pr` sends the exact publication inspection to `workspace/push`. Neither
-  tool issues permission. Both end the turn.
+  judgment. `open_supervised_pr` and `update_supervised_pr` send the exact publication inspection to
+  `workspace/pr` and `workspace/push` respectively instead of the ordinary payloads below. No tool issues
+  permission. All three end the turn.
 - `submit_non_code_result` uses `POST /api/bridge/supervision/results` with only `{ path }` (a relative
   workspace artifact path) and the tool call id as `Idempotency-Key`. Only the active dispatched orchestrator
   can file a review. It answers 201 with `{ approvalId, version }` and the tool ends the turn. A replay is

@@ -21,7 +21,7 @@ export type CheckPublication = (
   | undefined
 >;
 
-export type PublicationAssessment =
+export type PublicationAssessment = { checks?: string } & (
   | { state: "hold" | "pending"; reason: string }
   | { state: "triage"; digest: string; feedback: PublicationFeedback[] }
   | {
@@ -33,7 +33,8 @@ export type PublicationAssessment =
       bots: PublicationFeedback[];
     }
   | { state: "ready"; number: number; headId: string }
-  | { state: "merged"; number: number; headId: string; mergeOid: string };
+  | { state: "merged"; number: number; headId: string; mergeOid: string }
+);
 
 export interface PublicationFeedback {
   kind: "comment" | "review" | "inline";
@@ -54,6 +55,7 @@ export interface PublicationTarget {
 }
 
 export interface PullRequests {
+  publicationRepository(projectId: string, bases: string[]): Promise<string | undefined>;
   /** Fresh evidence only, never authority. Only the assigned chat can attest to a nonblocking digest. */
   assessPublication(target: PublicationTarget): Promise<PublicationAssessment>;
   mergePublication(target: PublicationTarget, recheck: () => void): Promise<PublicationAssessment>;
@@ -65,6 +67,7 @@ export interface PullRequests {
         published: boolean;
         runId: string;
         head: string | null;
+        number: number | null;
         mergeSubmittedAt: number | null;
         mergeOid: string | null;
       }

@@ -360,12 +360,12 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
           )
           .map((entry): PrTry => ({ at: entry.at, headId: entry.head_id, summary: entry.summary }));
         const pr = row ? viewOf(row) : undefined;
-        const blocked =
-          pr && publication.bound(workspace.id)
-            ? "This PR uses supervised merging"
-            : pr
-              ? mergeBlocked(workspace, pr)
-              : undefined;
+        const supervised = pr && publication.bound(workspace.id);
+        const blocked = supervised
+          ? "This PR uses supervised merging"
+          : pr
+            ? mergeBlocked(workspace, pr)
+            : undefined;
         return {
           workspaceId: workspace.id,
           publishable: reason === undefined,
@@ -377,6 +377,7 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
           },
           ...(pr ? { pr } : {}),
           ...(blocked ? { mergeBlocked: blocked } : {}),
+          ...(supervised && { supervised }),
           mergeWhenReady: row?.merge_when_ready === 1,
           watch: {
             state: row?.watch_state ?? "off",
@@ -1151,6 +1152,7 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
         setPublicationAuthority: publication.setPublicationAuthority,
         publicationAuthority: publication.publicationAuthority,
         watchLimits: { maxTries, minInterval, maxInterval },
+        publicationRepository: publication.publicationRepository,
         publicationStatus: publication.publicationStatus,
         publicationHeld: publication.publicationHeld,
         unreconciledPublications: publication.unreconciledPublications,

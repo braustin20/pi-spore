@@ -2,8 +2,10 @@ import Type, { type Static } from "typebox";
 import { ModelRef } from "./agents.js";
 import { CardColumn } from "./kanban.js";
 import { PIPELINE_ID_PATTERN } from "./pipelines.js";
+import { PublicationInspection } from "./pull-requests.js";
 import { WorkspaceState } from "./workspaces.js";
 
+const { repository, line, headId } = PublicationInspection.properties;
 const strict = { additionalProperties: false };
 const Id = Type.String({ pattern: "^\\S+$" });
 const Summary = Type.String({ pattern: "\\S", maxLength: 1000 });
@@ -84,6 +86,7 @@ export const PlanCoverage = Type.Union([
       versionId: Id,
       ...Type.Pick(Plan, ["cardId", "outcome", "scope", "slices", "checks", "result"]).properties,
       allowedPipelines: Type.Array(Pipeline),
+      publication: Type.Optional(Type.Object({ repository, line }, strict)),
     },
     strict,
   ),
@@ -160,6 +163,8 @@ export const SupervisionSubject = Type.Object(
   {
     ...SupervisionDraft.properties,
     projectName: Type.String(),
+    repository: Type.Optional(repository),
+    delegatePRs: Type.Optional(Type.Literal(true)),
     model: Type.Literal("spore/auto"),
     issues: Type.Array(Type.String()),
     members: Type.Array(
@@ -221,7 +226,22 @@ export const SupervisionPlans = Type.Array(
   Type.Object({
     ...DispatchPlan.properties,
     working: Type.Integer(),
-    members: Type.Array(Type.Object({ ...MemberProgress.properties, title: Type.String() })),
+    members: Type.Array(
+      Type.Object({
+        ...MemberProgress.properties,
+        title: Type.String(),
+        publication: Type.Optional(
+          Type.Object({
+            repository,
+            base: Type.String(),
+            number: Type.Optional(Type.Integer()),
+            head: Type.Optional(headId),
+            checks: Type.Optional(Type.String()),
+            notice: Type.Optional(Type.String()),
+          }),
+        ),
+      }),
+    ),
     next: Type.Array(Id),
   }),
 );

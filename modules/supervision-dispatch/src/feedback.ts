@@ -22,6 +22,7 @@ interface Watch {
   generation: number;
   state: "pending" | "ready" | "hold" | "triage" | "routine" | "refresh";
   reason: string;
+  checks?: string;
   attempts: number;
   interval: number;
   nonblocking?: string;
@@ -130,6 +131,7 @@ export function publicationFeedback(host: ServerHost, changed: () => void) {
       head,
       generation,
       interval: minInterval,
+      ...(fresh.checks && { checks: fresh.checks }),
       attempts: prior?.attempts ?? 0,
       ...(prior?.nonblocking && { nonblocking: prior.nonblocking }),
       ...(prior?.routineBots && { routineBots: prior.routineBots }),
