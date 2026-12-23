@@ -3,12 +3,18 @@ import { COLUMN_TITLES, ProjectStatus, parse } from "@pi-spore/shared";
 import { Button, cn, Tooltip } from "@pi-spore/ui";
 import { ChevronRight, RefreshCw } from "lucide-react";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import type { CurrentWorkExtension } from "./web-contract.js";
 
-function useProjectStatus(projectId: string) {
+type Extra = Awaited<ReturnType<CurrentWorkExtension["read"]>>;
+
+function useProjectStatus(projectId: string, extension?: CurrentWorkExtension) {
   const api = useApi();
   const [status, setStatus] = useState<ProjectStatus | "unavailable">();
   const [refreshing, setRefreshing] = useState(false);
-  const refresh = useRef<() => void>(undefined);
+  const [extra, setExtra] = useState<Extra | "unavailable" | "loading">(
+    extension ? "loading" : undefined,
+  );
+  const refresh = useRef<() => Promise<void>>(undefined);
   useEffect(() => {
     setStatus(undefined);
     let request = 0;
@@ -23,6 +29,7 @@ function useProjectStatus(projectId: string) {
     // Subscribing sends a snapshot too. Keep existing listeners across reads.
     function follow(snapshot?: ProjectStatus) {
       const topics = new Set(["kanban:board", "workspaces:list", "attention:inbox"]);
+      if (extension) topics.add(extension.topic(projectId));
       for (const { id } of snapshot?.workspaces ?? []) {
         topics.add(`pipelines:${id}`);
         if (snapshot?.pullRequests !== "unavailable") topics.add(`github-pr:${id}`);
@@ -42,6 +49,14 @@ function useProjectStatus(projectId: string) {
       loading = true;
       dirty = false;
       const current = ++request;
+      const additional = extension?.read(projectId).then(
+        (value) => {
+          if (current === request) setExtra(value);
+        },
+        () => {
+          if (current === request) setExtra("unavailable");
+        },
+      );
       try {
         const body = await api.get(`workspaces/projects/${encodeURIComponent(projectId)}/status`);
         if (current !== request) return;
@@ -51,6 +66,7 @@ function useProjectStatus(projectId: string) {
       } catch {
         if (current === request) setStatus("unavailable");
       } finally {
+        await additional;
         if (current === request) {
           setRefreshing(false);
           loading = false;
@@ -60,17 +76,18 @@ function useProjectStatus(projectId: string) {
     }
     refresh.current = () => {
       setRefreshing(true);
-      void load();
+      return load();
     };
     follow();
     void load();
     return () => {
       request++;
+      refresh.current = undefined;
       clearTimeout(timer);
       for (const stop of subscriptions.values()) stop();
     };
-  }, [api, projectId]);
-  return { status, refreshing, refresh: () => refresh.current?.() };
+  }, [api, projectId, extension]);
+  return { status, extra, refreshing, refresh: async () => refresh.current?.() };
 }
 
 function quantity(n: number, noun: string, more = 0) {
@@ -284,8 +301,16 @@ function WorkRows({ status }: { status: ProjectStatus }) {
   );
 }
 
-export function CurrentWork({ projectId }: { projectId: string }) {
-  const { status, refreshing, refresh } = useProjectStatus(projectId);
+export function CurrentWork({
+  projectId,
+  extension,
+}: {
+  projectId: string;
+  extension: CurrentWorkExtension | undefined;
+}) {
+  const { status, extra, refreshing, refresh } = useProjectStatus(projectId, extension);
+  const ordinary = status && status !== "unavailable" && <WorkRows status={status} />;
+  const supervision = typeof extra === "object" ? extra : undefined;
   const [expanded, setExpanded] = useState(false);
   const id = useId();
   return (
@@ -306,10 +331,21 @@ export function CurrentWork({ projectId }: { projectId: string }) {
           aria-live="polite"
           className={cn(
             "min-w-0 flex-1 text-xs text-muted @max-lg:order-last @max-lg:basis-full @max-lg:px-1 @max-lg:pb-2",
-            status === "unavailable" && "text-warn",
+            (status === "unavailable" || extra === "unavailable") && "text-warn",
           )}
         >
-          {!status ? "Loading…" : status === "unavailable" ? "Unavailable" : summary(status)}
+          {supervision ? (
+            <span className="text-accent-strong">{supervision.summary}</span>
+          ) : (
+            <>
+              {extra === "unavailable" && "Supervision unavailable · "}
+              {!status || extra === "loading"
+                ? "Loading…"
+                : status === "unavailable"
+                  ? "Unavailable"
+                  : summary(status)}
+            </>
+          )}
         </span>
         <Tooltip label="Refresh current work" side="bottom">
           <Button
@@ -327,12 +363,23 @@ export function CurrentWork({ projectId }: { projectId: string }) {
       <div
         id={id}
         hidden={!expanded}
-        className="max-h-[min(30%,20rem)] overflow-y-auto overscroll-contain border-b border-line bg-panel text-sm empty:border-0 [overflow-wrap:anywhere] [scrollbar-width:thin]"
+        className="max-h-[min(36%,25rem)] overflow-y-auto overscroll-contain border-b border-line bg-panel text-sm empty:border-0 [overflow-wrap:anywhere] [scrollbar-width:thin]"
       >
-        {expanded && status && status !== "unavailable" && (
-          <div className="flex flex-col gap-2 px-4 py-3">
-            <WorkRows status={status} />
+        {supervision ? (
+          <div className="flex flex-col gap-2 px-4 py-2">
+            {supervision.details(refresh)}
+            {status === "unavailable" && (
+              <span className="text-warn">Other project activity unavailable</span>
+            )}
+            {ordinary && (
+              <details>
+                <summary className="cursor-pointer text-muted">Other project activity</summary>
+                <div className="mt-2 flex flex-col gap-2">{ordinary}</div>
+              </details>
+            )}
           </div>
+        ) : (
+          expanded && ordinary && <div className="flex flex-col gap-2 px-4 py-3">{ordinary}</div>
         )}
       </div>
     </>

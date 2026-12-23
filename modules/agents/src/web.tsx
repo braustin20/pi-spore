@@ -61,6 +61,7 @@ import { parseWorkspaceWorking, reduceAgentList, workspaceStatuses } from "./sta
 import {
   type AgentsWeb,
   AgentsWebKey,
+  type CurrentWorkExtension,
   type UseReplyFooter,
   type UserWait,
   type UseUserWaits,
@@ -493,7 +494,13 @@ function ChatView({
         </div>
       )}
 
-      {projectAgent && <CurrentWork projectId={workspace.projectId} />}
+      {projectAgent && (
+        <CurrentWork
+          key={workspace.projectId}
+          projectId={workspace.projectId}
+          extension={currentWork}
+        />
+      )}
 
       <div
         ref={follow.ref}
@@ -672,6 +679,7 @@ function ChatView({
   );
 }
 
+let currentWork: CurrentWorkExtension | undefined;
 const NO_WAITS: ReadonlyMap<string, UserWait> = new Map();
 const NO_WORKING: ReadonlyMap<string, string> = new Map();
 
@@ -721,6 +729,9 @@ export const agentsWeb: WebModule = {
   setup(host) {
     const web: AgentsWeb = {
       ModelServersSection,
+      setCurrentWork: (extension) => {
+        currentWork = extension;
+      },
       addChatPanel: (id, panel) => {
         chatPanels.set(id, panel);
       },

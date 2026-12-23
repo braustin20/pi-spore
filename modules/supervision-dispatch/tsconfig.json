@@ -11,6 +11,7 @@
   "references": [
     { "path": "../../packages/module-api" },
     { "path": "../../packages/shared" },
+    { "path": "../../packages/ui" },
     { "path": "../supervision" },
     { "path": "../supervision-evidence" },
     { "path": "../github-pr" },

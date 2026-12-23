@@ -236,7 +236,8 @@ not built in v1.
   Retry only proven setup. A restart must not create another workspace or enqueue a second brief. One user
   decision can cover the fixed selection and its in-scope pipelines. Require explicit bases even for non-code
   work. Reject incomplete, changed or superseded terms. Only the active limit may change on approval. The
-  issuer is internal; there is no agent entry point or dedicated review view yet (ADR 0245).
+  issuer is internal; there is no agent entry point yet (ADR 0245). On Home, show the exact project,
+  revision, ordered work, checks, results and unresolved terms. Require revision for incomplete plans.
 - R11.12 Only the dispatched orchestrator can rely on live coverage instead of confirming its detailed plan
   again. Admit delegated runs and cuts only within that member's approved pipelines and model. Escalate
   ambiguity, material changes and consequential decisions. Publication still needs separate approval.
@@ -251,6 +252,8 @@ not built in v1.
   the plan. Running pipelines and sends keep capacity. Idle alone is not a wait. Fill vacancies after eligible
   returns in agreed card order. Provide Current work with live counts, member states, reasons, related IDs
   and next eligible order. Verify results again; neither a column nor a start receipt proves completion.
+  Show controls inline in the Project Agent chat. Explain the effects before action and confirm End.
+  Keep verified results and unresolved work visible after End.
 - R11.15 Surface a supervised exception once on Home with a recommendation, even before dispatch or if
   consultation fails. Keep the affected work and dependents held across restarts and chat changes until
   the user answers and the underlying problem clears. Recheck admission without a separate release.

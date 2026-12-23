@@ -1966,9 +1966,9 @@ See [ADR 0008](decisions/0008-questions-up-the-chain.md). Requirements R3.5, R5.
   name, a row shows its chat's `activity` as a muted line, cut to the row's width, with the full text as its title;
   on a phone that line takes the whole row. The Home rail
   icon shows the count of items and interrupted jobs through `RailItem.useBadge`.
-- The chat page shows its own open questions and approvals at the end of the chat, except `non-code-result`,
-  which only Home presents. Its notifications omit the workspace, chat, card and file details and link to Home. The
-  agents web interface has `AgentsWebKey.addChatPanel(id, component)`: the chat page renders each added component,
+- The chat page shows its own open questions and approvals at the end of the chat, except `non-code-result`
+  and `supervision-plan`. Only Home presents those approvals. Both link to Home from notifications. Non-code
+  notifications omit the workspace, chat, card and file details. The agents web interface has `AgentsWebKey.addChatPanel(id, component)`: the chat page renders each added component,
   given the chat's id, at the end of an active chat's scrolling list, after the messages and dialogs. The user can
   scroll up to read the chat before answering. The chat follows a panel that grows (`useFollowBottom` watches the
   list's size) only while the user is at the bottom. With none added, the chat looks as before. The attention
@@ -2888,7 +2888,9 @@ that. The caller must check permission separately.
   as permission.
 
 `SupervisionDispatchKey.requestApproval(caller, versionId, callKey)` is internal (ADR 0245). No planner tool
-or request route calls it yet. The dedicated Home review and Current work controls are not built yet.
+or request route calls it yet. The dispatch web module registers a Home review through `AttentionWebKey`.
+It reads the filed subject, not a new draft or board selection. Only the active limit is editable. Unresolved
+issues require revision. Decline can include a note.
 
 - Use the authenticated active planner's workspace and agent. The same agent and key return the same
   `{ approvalId }` across restart, even after a decision. Changed reuse fails. An unrelated proposal does not
@@ -2989,6 +2991,10 @@ There is no dispatch route or agent dispatch tool.
   reasons, related IDs and next eligible card order from the owners. It returns no message, plan text,
   file contents or raw errors. Only verified merges and accepted current results count as complete.
   This is a point-in-time read, not cached permission.
+- `GET /api/supervision-dispatch/projects/:projectId/plans` takes the user token. It calls `currentWork`
+  for each authorized version in this project, including ended ones. It adds current card titles and only
+  points to existing project workspaces and open Home decisions. The bridge and `project_status` do not
+  expose this read or the plan controls.
 - `POST /api/supervision-dispatch/plans/continue` takes the user token and `{ workspaceId }` for a completed
   start after End. It releases only the pending deliveries and pipeline return intent in that workspace at
   that instant. Later input stays held. The bound chat gets no coverage and cannot start new runs or
@@ -3412,6 +3418,10 @@ collapsed with priority counts. Expand it for a scrollable list of decisions, ca
 pipelines and last-known PRs with links to their sources. The view reads project status (section 12) on open and
 on Refresh. It batches changes from `kanban:board`, `workspaces:list`, `attention:inbox` and the returned
 workspaces' `pipelines:<id>` and `github-pr:<id>` topics into fresh reads. Event payloads never supply the rows.
+`AgentsWebKey.setCurrentWork` lets dispatch add the user-only plans read and the
+`supervision-dispatch:plans:<projectId>` invalidation after reconciliation or control. The same refresh
+cycle updates both views. Controls send the displayed version and generation and refresh even on failure.
+Accepted results open in the artifact viewer. Other project activity stays available below the plans.
 
 The Agents rail entry and phone header resume the last successful view in this browser. A successful external
 thread read records its exact route separately from project recency. A project visit clears that override and
