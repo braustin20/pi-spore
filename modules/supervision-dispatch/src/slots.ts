@@ -95,6 +95,19 @@ export const MIGRATIONS = [
     UNIQUE (agentId, callKey)
   )`,
   `ALTER TABLE supervision_dispatch_slots ADD COLUMN lease INTEGER NOT NULL DEFAULT 1`,
+  `CREATE TABLE supervision_dispatch_feedback (
+     reference TEXT PRIMARY KEY REFERENCES supervision_dispatch_claims,
+     data TEXT NOT NULL
+   );
+   CREATE TABLE supervision_dispatch_reviews (
+     callKey TEXT PRIMARY KEY,
+     reference TEXT NOT NULL REFERENCES supervision_dispatch_claims,
+     digest TEXT NOT NULL,
+     verdict TEXT NOT NULL
+   )`,
+  // Previously no user approval could include publication. Keep claims bound, but deny sends.
+  `UPDATE supervision_dispatch_grants SET active = 0
+   WHERE json_type(authorization, '$.publication') IS NOT NULL`,
 ];
 
 export const Control = Type.Object(
@@ -208,8 +221,14 @@ export function planSlots(store: Store) {
   }
 
   function exceptions(versionId: string, cardId: string) {
-    return store.all<{ reference: string; cardId: string; issueId: string; observed: number }>(
-      `SELECT reference, cardId, issueId, observed FROM supervision_dispatch_exceptions
+    return store.all<{
+      reference: string;
+      cardId: string;
+      issueId: string;
+      observed: number;
+      cause: string | null;
+    }>(
+      `SELECT reference, cardId, issueId, observed, cause FROM supervision_dispatch_exceptions
        JOIN supervision_dispatch_members USING (reference) WHERE versionId = ?
        AND ? IN (SELECT value FROM json_each(affected)) ORDER BY cardId = ? DESC, position`,
       versionId,

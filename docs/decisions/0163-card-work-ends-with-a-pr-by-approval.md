@@ -1,7 +1,7 @@
 # 0163. Card work ends with a PR, opened on the user's approval
 
 - Status: Accepted; amended by [0244](0244-declined-workspace-pr.md) for resubmission and
-  [0246](0246-supervised-publication.md) for dormant delegated publication
+  [0246](0246-supervised-publication.md) and [0247](0247-eligible-pr-consent.md) for delegated PRs
 - Date: 2026-11-09
 - Requirements: R9.3, R16.3
 - Extends: [ADR 0151](0151-run-cancel-handover-and-pr-approval.md)

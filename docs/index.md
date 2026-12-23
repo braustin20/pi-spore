@@ -136,7 +136,7 @@ section, update this map in the same change.
 - [0141](decisions/0141-router-ladders.md): The router picks a rung on a ladder of cloud plans. Accepted;
   changed by 0213; eager catalog failure superseded by 0217.
 - [0142](decisions/0142-merge-button.md): pi-spore merges a PR only when the user clicks Merge and confirms.
-  Accepted; superseded in part by 0164.
+  Accepted; superseded in part by 0164 and 0247.
 - [0143](decisions/0143-phone-over-tailscale-serve.md): A phone reaches pi-spore through `tailscale serve`, checked
   by Tailscale login. Accepted; changed in part by 0202.
 - [0144](decisions/0144-routing-calibration.md): Calibrate the router's local choice from recorded outcomes.
@@ -163,9 +163,9 @@ section, update this map in the same change.
 - [0162](decisions/0162-orchestrator-starts-pipeline-runs.md): The orchestrator sends each slice through the
   workspace's pipeline. Accepted; amended by 0237 for supervised plan consent and 0244 for declined PRs.
 - [0163](decisions/0163-card-work-ends-with-a-pr-by-approval.md): Card work ends with a PR, opened on the user's
-  approval. Accepted; amended by 0244 for resubmission and 0246 for dormant delegated publication.
+  approval. Accepted; amended by 0244 for resubmission and 0246 and 0247 for delegated PRs.
 - [0164](decisions/0164-merge-when-checks-pass.md): "Open and merge when checks pass" on the workspace PR approval.
-  Accepted.
+  Accepted; amended by 0247 for delegated PRs.
 - [0165](decisions/0165-finished-run-pushes-each-merge.md): A merge into a finished run is pushed to its open PR.
   Accepted.
 - [0166](decisions/0166-settings-overrides-at-creation.md): A workspace or run gets its settings override when it
@@ -312,7 +312,7 @@ section, update this map in the same change.
 - [0236](decisions/0236-shared-local-messaging.md): Share one credential-free loopback conversation per project.
   Accepted; amends 0226 and clarifies 0228 and 0229.
 - [0237](decisions/0237-supervised-card-start.md): One authorization for an isolated start and plan, with live
-  coverage for delegated runs. Accepted; amends 0100, 0162 and 0227; amended by 0238, 0245 and 0246.
+  coverage for delegated runs. Accepted; amends 0100, 0162 and 0227; amended by 0238, 0245, 0246 and 0247.
 - [0238](decisions/0238-supervision-claims-and-leases.md): Separate permanent dispatch claims from reusable
   active leases and revocable plan authority. Accepted; amends 0237; amended by 0245; extended by 0246.
 - [0239](decisions/0239-assigned-inquiries.md): Bind reciprocal clarification to an exact supervised assignment.
@@ -328,9 +328,11 @@ section, update this map in the same change.
 - [0244](decisions/0244-declined-workspace-pr.md): Refine a declined workspace PR and review the accumulated
   changes before resubmission and publication. Accepted.
 - [0245](decisions/0245-supervision-plan-consent.md): Issue grants only on user approval of one fixed version.
-  Accepted; amends 0219, 0237 and 0238; amended by 0246.
+  Accepted; amends 0219, 0237 and 0238; amended by 0246 and 0247.
 - [0246](decisions/0246-supervised-publication.md): Bind optional publication consent to one new PR per code
-  card. Accepted, dormant; amends 0163, 0237 and 0245; extends 0238.
+  card. Accepted; amends 0163, 0237 and 0245; extends 0238; activated and amended by 0247.
+- [0247](decisions/0247-eligible-pr-consent.md): Delegate eligible PRs on the supervision approval.
+  Accepted; amends 0142, 0163, 0164, 0237, 0245 and 0246.
 
 ## Hermes operator docs
 

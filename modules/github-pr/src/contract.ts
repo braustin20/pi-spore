@@ -14,13 +14,64 @@ export type CheckPublication = (
       reference: string;
       generation: number;
       ticket: number;
+      update?: { runId: string; digest: string; nonblocking?: string; routineBots?: string };
       recheck(): void;
       requireRun(runId: string): void;
     }
   | undefined
 >;
 
+export type PublicationAssessment = { checks?: string } & (
+  | { state: "hold" | "pending"; reason: string }
+  | { state: "triage"; digest: string; feedback: PublicationFeedback[] }
+  | {
+      state: "routine";
+      digest: string;
+      number: number;
+      headId: string;
+      failed: { name: string; required: boolean }[];
+      bots: PublicationFeedback[];
+    }
+  | { state: "ready"; number: number; headId: string }
+  | { state: "merged"; number: number; headId: string; mergeOid: string }
+);
+
+export interface PublicationFeedback {
+  kind: "comment" | "review" | "inline";
+  bot: boolean;
+  body: string;
+  url: string;
+}
+
+export interface PublicationTarget {
+  workspaceId: string;
+  agentId: string;
+  reference: string;
+  repository: string;
+  base: string;
+  line: string;
+  nonblocking?: string;
+  routineBots?: string;
+}
+
 export interface PullRequests {
+  publicationRepository(projectId: string, bases: string[]): Promise<string | undefined>;
+  /** Fresh evidence only, never authority. Only the assigned chat can attest to a nonblocking digest. */
+  assessPublication(target: PublicationTarget): Promise<PublicationAssessment>;
+  mergePublication(target: PublicationTarget, recheck: () => void): Promise<PublicationAssessment>;
+  reconcileMerge(workspaceId: string): Promise<PublicationAssessment>;
+  watchLimits: { maxTries: number; minInterval: number; maxInterval: number };
+  publicationStatus(workspaceId: string):
+    | {
+        busy: boolean;
+        published: boolean;
+        runId: string;
+        head: string | null;
+        number: number | null;
+        mergeSubmittedAt: number | null;
+        mergeOid: string | null;
+      }
+    | undefined;
   setPublicationAuthority(
     check: CheckPublication,
     assigned: (workspaceId: string) => string | undefined,

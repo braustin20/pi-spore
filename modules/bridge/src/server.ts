@@ -40,6 +40,7 @@ import {
   OpenWorkspacePrRequest,
   PlanCoverageRequest,
   ProposeSupervisionRequest,
+  PublicationFeedbackReview,
   PublicationInspection,
   PushLineRequest,
   parse,
@@ -125,6 +126,7 @@ export const bridgeModule: ServerModule = {
     registerMemory(host, readProjectStatus);
     let requestWorkspacePr: Parameters<Bridge["setPrRequester"]>[0] | undefined;
     let delegated: Parameters<Bridge["setPrRequester"]>[1] | undefined;
+    let reviewFeedback: Parameters<Bridge["setFeedbackReviewer"]>[0] | undefined;
     let readCoverage: Parameters<Bridge["setCoverageReader"]>[0] | undefined;
     let requestSupervision: Parameters<Bridge["setSupervisionRequester"]>[0] | undefined;
     let submitResult: Parameters<Bridge["setResultSubmitter"]>[0] | undefined;
@@ -140,6 +142,10 @@ export const bridgeModule: ServerModule = {
     host.provide(BridgeKey, {
       declinedPr,
       isSupervised,
+      setFeedbackReviewer(review) {
+        if (reviewFeedback) throw new Error("The bridge already has a feedback reviewer");
+        reviewFeedback = review;
+      },
       setCoverageReader(read) {
         if (readCoverage) throw new Error("The bridge already has a plan coverage reader");
         readCoverage = read;
@@ -517,7 +523,8 @@ export const bridgeModule: ServerModule = {
       const body = await c.req.text();
       if (delegated?.bound(caller.workspaceId)) {
         const inspection = parseJsonBody(PublicationInspection, body, "publication inspection");
-        return c.json({ pr: await delegated.publish(caller, inspection, "create") }, 201);
+        const call = projectCall(caller, c.req.header("idempotency-key"), body);
+        return c.json({ pr: await delegated.publish(caller, inspection, "create", call) }, 201);
       }
       const request = parseJsonBody(OpenWorkspacePrRequest, body, "workspace PR request");
       if (!requestWorkspacePr) {
@@ -538,7 +545,8 @@ export const bridgeModule: ServerModule = {
       const body = await c.req.text();
       if (delegated?.bound(caller.workspaceId)) {
         const inspection = parseJsonBody(PublicationInspection, body, "publication inspection");
-        return c.json({ pr: await delegated.publish(caller, inspection, "update") });
+        const call = projectCall(caller, c.req.header("idempotency-key"), body);
+        return c.json({ pr: await delegated.publish(caller, inspection, "update", call) });
       }
       parseJsonBody(PushLineRequest, body, "push request");
       const workspace = workspaces.get(caller.workspaceId);
@@ -664,6 +672,17 @@ export const bridgeModule: ServerModule = {
       parse(PlanCoverageRequest, c.req.query(), "plan coverage");
       c.header("Cache-Control", "no-store");
       return c.json(readCoverage ? await readCoverage(caller) : null);
+    });
+    host.routes.post("/supervision/feedback", async (c) => {
+      const caller = bridgeCaller(c);
+      requireWorker(caller, "orchestrator");
+      const body = await c.req.text();
+      const { key } = projectCall(caller, c.req.header("idempotency-key"), body);
+      const request = parseJsonBody(PublicationFeedbackReview, body, "PR feedback review");
+      if (!reviewFeedback)
+        throw new ApiError(422, "not_supported", "Supervision dispatch is disabled");
+      await reviewFeedback(caller, request, key);
+      return c.json(request);
     });
     host.routes.post("/supervision/results", async (c) => {
       const caller = bridgeCaller(c);

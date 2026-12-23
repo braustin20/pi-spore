@@ -99,6 +99,7 @@ export const PrStatus = Type.Object({
   mergeBlocked: Type.Optional(Type.String()),
   /** The user chose that the watch merges this PR when it is ready. */
   mergeWhenReady: Type.Boolean(),
+  supervised: Type.Optional(Type.Boolean()),
   watch: Type.Object({
     state: PrWatchState,
     tries: Type.Integer(),

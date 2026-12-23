@@ -10,14 +10,14 @@ import { attentionModule } from "@pi-spore/mod-attention/server";
 import { bridgeModule } from "@pi-spore/mod-bridge/server";
 import { kanbanModule } from "@pi-spore/mod-kanban/server";
 import { memoryModule } from "@pi-spore/mod-memory/server";
-import { pipelinesModule } from "@pi-spore/mod-pipelines/server";
+import { type Pipelines, PipelinesKey, pipelinesModule } from "@pi-spore/mod-pipelines/server";
 import { projectsModule } from "@pi-spore/mod-projects/server";
 import { runsModule } from "@pi-spore/mod-runs/server";
 import { supervisionModule } from "@pi-spore/mod-supervision/server";
 import { vcsFolderModule } from "@pi-spore/mod-vcs-folder/server";
 import { vcsGitModule } from "@pi-spore/mod-vcs-git/server";
 import { WorkspacesKey, workspacesModule } from "@pi-spore/mod-workspaces/server";
-import type { JobTimer, ServerModule } from "@pi-spore/module-api";
+import type { Exec, JobTimer, ServerModule } from "@pi-spore/module-api";
 import { createTestServer, type TestServer } from "@pi-spore/server-core/testing";
 import type { PrStatus, Workspace } from "@pi-spore/shared";
 import { expect } from "vitest";
@@ -36,6 +36,7 @@ export let agents: ReturnType<typeof createAgentsModule>;
 let ghState: string;
 
 export let pullRequests: PullRequests;
+export let pipelines: Pipelines;
 
 /** Polls the runner scheduled, run by `tick`. */
 export let timers: { run: () => Promise<void>; ms: number; cancelled: boolean }[];
@@ -101,10 +102,11 @@ export function holdCopyRemoval(): () => void {
 /** Keeps the interface the runs module will call, and holds copy removals when a test asks. */
 const probe: ServerModule = {
   id: "github-pr-probe",
-  requires: ["github-pr", "workspaces"],
+  requires: ["github-pr", "workspaces", "pipelines"],
   core: false,
   setup(host) {
     pullRequests = host.use(PullRequestsKey);
+    pipelines = host.use(PipelinesKey);
     host.use(WorkspacesKey).beforeRemoveCopy(async () => {
       hold.entered = true;
       await hold.wait;
@@ -113,7 +115,7 @@ const probe: ServerModule = {
   },
 };
 
-export async function makeServer(home?: string, startAt?: number, firstId = 1000) {
+export async function makeServer(home?: string, startAt?: number, firstId = 1000, exec?: Exec) {
   agents = createAgentsModule({
     pi: { command: process.execPath, args: [FAKE_PI] },
     resourceArgs: async () => ["--no-extensions"],
@@ -139,22 +141,29 @@ export async function makeServer(home?: string, startAt?: number, firstId = 1000
       bridgeModule,
       kanbanModule,
       createGithubPrModule({
-        gh: { command: process.execPath, args: [FAKE_GH, ghState] },
+        ...(exec ? {} : { gh: { command: process.execPath, args: [FAKE_GH, ghState] } }),
         discoverIntervalMs: DISCOVER_MS,
       }),
       probe,
     ],
-    { timer, ...(home ? { home, firstId } : {}), ...(startAt ? { startAt } : {}) },
+    {
+      timer,
+      ...(exec && { exec }),
+      ...(home ? { home, firstId } : {}),
+      ...(startAt ? { startAt } : {}),
+    },
   );
 }
 
-export const openServer = async () => {
+export const openServer = () => openServerWithExec();
+
+export const openServerWithExec = async (exec?: Exec) => {
   scratch = realpathSync(mkdtempSync(join(tmpdir(), "pi-spore-pr-")));
   ghState = join(scratch, "gh.json");
   writeFileSync(ghState, JSON.stringify({ prs: [] }));
   timers = [];
   hold = { entered: false, wait: Promise.resolve(), release: () => {} };
-  server = await makeServer();
+  server = await makeServer(undefined, undefined, 1000, exec);
 };
 
 export const closeServer = async () => {

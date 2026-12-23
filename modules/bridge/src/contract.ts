@@ -1,3 +1,4 @@
+import type { ProjectCall } from "@pi-spore/mod-attention/server";
 import type { PrDecline } from "@pi-spore/mod-pipelines/server";
 import { type BridgeCaller, defineInterface } from "@pi-spore/module-api";
 import type {
@@ -5,6 +6,7 @@ import type {
   OpenWorkspacePrRequest,
   PlanCoverage,
   PrState,
+  PublicationFeedbackReview,
   PublicationInspection,
   PullRequest,
   ResultReceipt,
@@ -31,6 +33,13 @@ export interface Bridge {
   /** Only the requesting ordinary chat, with no new approval pending. Not consent to edit. */
   declinedPr(caller: BridgeCaller): Promise<DeclinedPr | undefined>;
   setCoverageReader(read: (caller: BridgeCaller) => Promise<PlanCoverage>): void;
+  setFeedbackReviewer(
+    review: (
+      caller: BridgeCaller,
+      request: PublicationFeedbackReview,
+      key: string,
+    ) => Promise<void>,
+  ): void;
   setSupervisionRequester(
     request: (
       caller: BridgeCaller,
@@ -54,6 +63,7 @@ export interface Bridge {
         caller: BridgeCaller,
         inspection: PublicationInspection,
         operation: "create" | "update",
+        call: ProjectCall,
       ): Promise<Pick<PullRequest, "url" | "number" | "headId">>;
     },
   ): void;

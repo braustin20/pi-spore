@@ -73,6 +73,9 @@ function Controls({ plan, refresh }: { plan: Plan; refresh: () => Promise<void> 
     }
   }
   const done = completed(plan);
+  const targets = new Set(
+    plan.members.flatMap(({ publication: p }) => (p ? [`${p.repository} → ${p.base}`] : [])),
+  );
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -97,11 +100,29 @@ function Controls({ plan, refresh }: { plan: Plan; refresh: () => Promise<void> 
         )}
       </div>
       {error && <Notice tone="fail">{error}</Notice>}
-      {state !== "ended" && (
+      <div className="my-1 text-[13px]">
+        {targets.size ? (
+          <>
+            <strong>
+              {state === "ended"
+                ? "PR delegation revoked"
+                : paused
+                  ? "PR actions paused"
+                  : done === plan.members.length
+                    ? "Delegated PRs complete"
+                    : "PR delegation active"}
+            </strong>
+            {" · "}
+            {[...targets].join(" · ")}
+          </>
+        ) : (
+          "PRs require separate approval"
+        )}
+      </div>
+      {state !== "ended" && done !== plan.members.length && (
         <p className="my-1.5 text-[13px] text-muted">
-          No new starts, returns or delegated publishing or merging while paused. Resume rechecks
-          eligibility. End permanently revokes permission. Pause and End leave local work and
-          submitted operations intact.
+          Pause holds starts, returns and delegated PR actions. Resume rechecks eligibility. End
+          revokes permission. Local work continues. Sent actions can’t be undone.
         </p>
       )}
       {dialog}
@@ -119,17 +140,21 @@ export function Progress({
   ArtifactView: ComponentType<{ source: string; name: string }>;
 }) {
   const [result, setResult] = useState<string>();
-  function row({
-    cardId,
-    title,
-    workspaceId,
-    decisionId,
-    approvalId,
-    prNumber,
-    slot,
-    state,
-    reason,
-  }: Member) {
+  function row(
+    {
+      cardId,
+      title,
+      workspaceId,
+      decisionId,
+      approvalId,
+      prNumber,
+      publication,
+      slot,
+      state,
+      reason,
+    }: Member,
+    index: number,
+  ) {
     const workspace = workspaceId && `#/workspaces/${workspaceId}`;
     return (
       <div
@@ -143,12 +168,38 @@ export function Progress({
             (state === "waiting" || state === "blocked") && "text-warn",
           )}
         >
-          {labels[state]}
+          {state === "blocked" && publication ? "Held" : labels[state]}
         </span>
         <div>
           <span title={cardId} className="font-medium">
-            {title}
+            {String(index + 1).padStart(2, "0")}　{title}
           </span>
+          {publication && (
+            <div className="flex flex-wrap items-baseline gap-x-2 text-[13px]">
+              {publication.number && (
+                <a
+                  href={`https://${publication.repository}/pull/${publication.number}`}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  #{publication.number} ↗
+                </a>
+              )}
+              {publication.head && (
+                <details>
+                  <summary className="cursor-pointer font-mono" title={publication.head}>
+                    {publication.head.slice(0, 7)}
+                  </summary>
+                  <code>{publication.head}</code>
+                </details>
+              )}
+              <span className="text-muted">
+                → {publication.base}
+                {publication.number && ` · Last checks: ${publication.checks ?? "Unknown"}`}
+              </span>
+            </div>
+          )}
+          {publication?.notice && <div className="text-warn">{publication.notice}</div>}
           <div className="text-[13px] text-muted">
             {reason}
             {slot &&
@@ -159,7 +210,9 @@ export function Progress({
         </div>
         <div className="flex flex-wrap gap-x-3">
           {workspace && <a href={workspace}>Workspace</a>}
-          {workspace && prNumber && <a href={`${workspace}?pane=pr`}>PR #{prNumber}</a>}
+          {workspace && !publication && prNumber && (
+            <a href={`${workspace}?pane=pr`}>PR #{prNumber}</a>
+          )}
           {decisionId && <a href="#/">Home decision</a>}
           {approvalId && state === "complete" && (
             <button
@@ -175,19 +228,21 @@ export function Progress({
     );
   }
   const done = plan.members.filter((m) => m.state === "complete");
+  const merged = done.filter((m) => m.prNumber).length;
+  const reports = done.length - merged;
   return (
-    <section className="rounded-lg border border-line bg-raised px-3 py-2">
+    <section className="min-w-0 rounded-lg border border-line bg-raised px-3 py-2 [overflow-wrap:anywhere]">
       <Controls plan={plan} refresh={refresh} />
-      {plan.members.filter((m) => m.state !== "complete").map(row)}
-      {done.length > 0 &&
-        (plan.state === "ended" || done.length === plan.members.length ? (
-          <details className="mt-1">
-            <summary className="cursor-pointer text-ok">Verified results ({done.length})</summary>
-            {done.map(row)}
-          </details>
-        ) : (
-          done.map(row)
-        ))}
+      {plan.members.map((m, i) => m.state !== "complete" && row(m, i))}
+      {done.length > 0 && (
+        <details className="mt-1" open={done.length === plan.members.length}>
+          <summary className="cursor-pointer text-ok">
+            {done.length} verified · {merged} merged · {reports}{" "}
+            {reports === 1 ? "report" : "reports"}
+          </summary>
+          {plan.members.map((m, i) => m.state === "complete" && row(m, i))}
+        </details>
+      )}
       {plan.next.length > 0 && (
         <div className="border-t border-line pt-2">
           Next ·{" "}

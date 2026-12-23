@@ -322,15 +322,17 @@ describe("git publish", () => {
         args.map((arg) => (arg === url ? origin : arg)),
         {
           ...options,
-          env: { ...options.env, GIT_ALLOW_PROTOCOL: "file" },
+          env: { ...options.env, GIT_ALLOW_PROTOCOL: "file", SPORE_PUSH_URL: origin },
         },
       )) as Exec;
     const target = { repository, line: "work", baseId, headId, from: baseId };
-    const prepare = (expectedPriorHeadId?: string) =>
-      createGitPublish(local).prepareReviewedPush(
+    const prepare = async (expectedPriorHeadId?: string) => {
+      const send = await createGitPublish(local).prepareReviewedPush(
         repo,
         expectedPriorHeadId === undefined ? target : { ...target, expectedPriorHeadId },
       );
+      return (submit: () => void) => send(async () => {}, submit);
+    };
     return { origin, baseId, headId, prepare };
   }
 
@@ -358,6 +360,31 @@ describe("git publish", () => {
     expect(git(origin, "rev-parse", "work").trim()).toBe(baseId);
     await update(() => {});
     expect(git(origin, "rev-parse", "work").trim()).toBe(headId);
+  });
+
+  it("refuses URL rewrites both after preparation and at Git launch", async () => {
+    const { origin, prepare } = reviewedPush();
+    const other = join(root, "other.git");
+    git(root, "init", "-q", "--bare", other);
+    const send = await prepare();
+    const redirect = () => git(repo, "config", `url.${other}.insteadOf`, origin);
+    redirect();
+    let submitted = false;
+    await expect(
+      send(() => {
+        submitted = true;
+      }),
+    ).rejects.toMatchObject({ code: "push_failed" });
+    expect(submitted).toBe(false);
+    git(repo, "config", "--unset", `url.${other}.insteadOf`);
+    await expect(
+      send(() => {
+        redirect();
+        git(repo, "config", "hook.pre-push.enabled", "false");
+      }),
+    ).rejects.toMatchObject({ code: "push_failed" });
+    expect(git(other, "for-each-ref")).toBe("");
+    expect(git(origin, "for-each-ref")).toBe("");
   });
 
   it("refuses to displace a custom pre-push hook installed after preparation", async () => {

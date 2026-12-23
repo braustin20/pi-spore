@@ -1,6 +1,6 @@
 # 0164. "Open and merge when checks pass" on the workspace PR approval
 
-- Status: Accepted
+- Status: Accepted; amended by [0247](0247-eligible-pr-consent.md) for delegated PRs
 - Date: 2026-11-09
 - Requirements: R9.2, R9.3
 - Supersedes in part: [ADR 0142](0142-merge-button.md) ("No merge after checks pass. The PR watch never merges.")

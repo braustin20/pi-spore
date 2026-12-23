@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { ApiError, type ServerHost } from "@pi-spore/module-api";
-import type { SupervisionSubject } from "@pi-spore/shared";
+import { PublicationInspection, type SupervisionSubject } from "@pi-spore/shared";
 import Type, { type Static } from "typebox";
 
 const strict = { additionalProperties: false };
@@ -8,7 +8,7 @@ const id = Type.String({ pattern: "^\\S+$" });
 const member = { projectId: id, versionId: id, cardId: id };
 export const model = "spore/auto";
 const Publication = Type.Object(
-  { repository: Type.String({ pattern: "^github\\.com/[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$" }) },
+  { repository: PublicationInspection.properties.repository },
   strict,
 );
 export const Authorization = Type.Object(
@@ -43,8 +43,15 @@ export function required<T>(members: Map<string, T>, cardId: string) {
 
 export function issuePlan(
   host: ServerHost,
-  { versionId, projectId, members, activeLimit, isolation }: SupervisionSubject,
-  publication?: Static<typeof Publication>,
+  {
+    versionId,
+    projectId,
+    members,
+    activeLimit,
+    isolation,
+    repository,
+    delegatePRs,
+  }: SupervisionSubject,
 ) {
   const { store } = host;
   const references = new Map(members.map((m) => [m.cardId, host.newId()]));
@@ -64,7 +71,7 @@ export function issuePlan(
       model,
       isolation,
       permission: "start-and-plan",
-      ...(result.kind === "pr" && publication && { publication }),
+      ...(result.kind === "pr" && delegatePRs && repository && { publication: { repository } }),
       base: result.base,
       bindings: prerequisites.map(({ cardId, workspaceId, versionId }) =>
         workspaceId

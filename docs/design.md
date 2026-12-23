@@ -128,8 +128,10 @@ What exists now:
   44 px button says “2 workspaces” with the full accessible label. “No running work” is plain text.
   A supervision approval shows one requested version, not a live card selection. Shared terms sit above
   ordered cards. Each shows its outcome, result and waits.
-  Expand a card for scope, pipeline reasons and checks. Only the active limit can change. Blockers use the
-  usual Home question or approval, not a progress panel.
+  Expand a card for scope, pipeline reasons and checks. Beside the active limit, show “Open and merge
+  eligible PRs” unchecked only for a verified destination. Name the repository, numbered code cards and
+  bases. Selection explains reviewed fixes, merge, Pause, End and irreversible sends and changes Start to
+  “Start and delegate PRs”. Blockers use the usual Home question or approval, not a progress panel.
 - **Agents:** the centered directory and the switcher group Projects and External. Each external row shows
   the assistant above the project. The list sits beside the conversation, without workspace rows or Details.
   On phones it opens from the header as a bottom sheet and closes on selection. The bot stays lit. The rail
@@ -141,7 +143,9 @@ What exists now:
   New chat is visible at both widths. An older conversation shows Make active in place of the composer.
   **Current work** keeps counts visible when folded. Supervised plans expand above other project activity
   with status, reasons, links, next order and Pause or Resume. End opens a confirmation. Verified results
-  fold together at the end, leaving unresolved rows visible. On phones the rows stack and the panel scrolls
+  fold together at the end, leaving unresolved rows visible. Open the final tally when all results verify.
+  Show PR permission and targets above cards. Keep exact PR links, expandable heads, last observed checks,
+  uncertain submissions and Home links on the relevant row. On phones the rows stack and the panel scrolls
   separately from the conversation.
 - **Memory:** beside Chat, which opens first. The privacy notice explains what outside Git means and who may
   receive answers based on the notes. On wide screens the list sits beside the reader or editor. In narrow panes

@@ -1,15 +1,15 @@
 import { ApiError, type Exec } from "@pi-spore/module-api";
 import {
   type PrCheck,
-  type PrCheckState,
   type PrMergeable,
   type PrReview,
-  type PublicationInspection,
+  PublicationInspection,
   type PullRequest,
   parse,
   stripAnsi,
 } from "@pi-spore/shared";
 import Type, { type Static, type TSchema } from "typebox";
+import { RUN_CONCLUSIONS, readinessFields, STATUS_STATES } from "./readiness.js";
 
 /** How to run `gh`. Tests point it at a fake. */
 export interface GhCommand {
@@ -22,7 +22,9 @@ export interface PrView {
   mergeOid: string | null;
 }
 
-const TARGET_QUERY = `query($owner:String!, $name:String!, $base:String!, $head:String!, $line:String!) {
+const targetQuery = (
+  assess?: number,
+) => `query($owner:String!, $name:String!, $base:String!, $head:String!, $line:String!) {
   repository(owner:$owner, name:$name) {
     url
     base:ref(qualifiedName:$base) { name target { oid } }
@@ -32,17 +34,28 @@ const TARGET_QUERY = `query($owner:String!, $name:String!, $base:String!, $head:
       nodes {
         number url title body state baseRefName headRefName headRefOid headRepository { url }
         timelineItems(first:1, itemTypes:[CLOSED_EVENT,REOPENED_EVENT,BASE_REF_CHANGED_EVENT,HEAD_REF_FORCE_PUSHED_EVENT]) { totalCount }
+        ${assess === undefined ? "" : readinessFields(assess)}
       }
     }
   }
 }`;
 
+const baseTarget = {
+  url: Type.String(),
+  base: Type.Object({
+    name: Type.String(),
+    target: Type.Object({ oid: PublicationInspection.properties.baseId }),
+  }),
+};
+const BaseResponse = Type.Object({
+  errors: Type.Optional(Type.Array(Type.Unknown(), { maxItems: 0 })),
+  data: Type.Object({ repository: Type.Object(baseTarget) }),
+});
 const TargetResponse = Type.Object({
   errors: Type.Optional(Type.Array(Type.Unknown(), { maxItems: 0 })),
   data: Type.Object({
     repository: Type.Object({
-      url: Type.String(),
-      base: Type.Object({ name: Type.String(), target: Type.Object({ oid: Type.String() }) }),
+      ...baseTarget,
       head: Type.Union([
         Type.Null(),
         Type.Object({ name: Type.String(), target: Type.Object({ oid: Type.String() }) }),
@@ -153,26 +166,6 @@ export interface BotComment {
   path?: string;
   line?: number;
 }
-
-const RUN_CONCLUSIONS: Record<string, PrCheckState> = {
-  SUCCESS: "pass",
-  FAILURE: "fail",
-  TIMED_OUT: "fail",
-  STARTUP_FAILURE: "fail",
-  ACTION_REQUIRED: "fail",
-  CANCELLED: "cancelled",
-  SKIPPED: "skipped",
-  NEUTRAL: "neutral",
-  STALE: "neutral",
-};
-
-const STATUS_STATES: Record<string, PrCheckState> = {
-  SUCCESS: "pass",
-  FAILURE: "fail",
-  ERROR: "fail",
-  PENDING: "pending",
-  EXPECTED: "pending",
-};
 
 const REVIEWS: Record<string, PrReview> = {
   "": "none",
@@ -298,13 +291,48 @@ export class Gh {
     }
   }
 
+  private queryTarget(cwd: string, repository: string, base: string, query: string, line?: string) {
+    const [, owner, name] = repository.split("/");
+    return this.ok(cwd, [
+      "api",
+      "--hostname",
+      "github.com",
+      "graphql",
+      "-f",
+      `query=${query}`,
+      "-f",
+      `owner=${owner}`,
+      "-f",
+      `name=${name}`,
+      "-f",
+      `base=refs/heads/${base}`,
+      ...(line ? ["-f", `head=refs/heads/${line}`, "-f", `line=${line}`] : []),
+    ]);
+  }
+
+  async verifyBase(cwd: string, repository: string, base: string) {
+    const output = await this.queryTarget(
+      cwd,
+      repository,
+      base,
+      `query($owner:String!, $name:String!, $base:String!) {
+        repository(owner:$owner, name:$name) { url base:ref(qualifiedName:$base) { name target { oid } } }
+      }`,
+    );
+    const target = this.json(BaseResponse, output, "GitHub base").data.repository;
+    return target.url === `https://${repository}` && target.base.name === base;
+  }
+
   async verifyTarget(
     cwd: string,
-    { repository, base, baseId, line, title, body }: PublicationInspection,
+    proposal:
+      | PublicationInspection
+      | { repository: string; base: string; line: string; assess: true },
     prior?: string,
     number?: number,
   ) {
-    const [, owner, name] = repository.split("/");
+    const { repository, base, line } = proposal;
+    const inspection = "assess" in proposal ? undefined : proposal;
     const invalid = () =>
       new ApiError(
         409,
@@ -313,24 +341,13 @@ export class Gh {
       );
     let target: Static<typeof TargetResponse>["data"]["repository"];
     try {
-      const output = await this.ok(cwd, [
-        "api",
-        "--hostname",
-        "github.com",
-        "graphql",
-        "-f",
-        `query=${TARGET_QUERY}`,
-        "-f",
-        `owner=${owner}`,
-        "-f",
-        `name=${name}`,
-        "-f",
-        `base=refs/heads/${base}`,
-        "-f",
-        `head=refs/heads/${line}`,
-        "-f",
-        `line=${line}`,
-      ]);
+      const output = await this.queryTarget(
+        cwd,
+        repository,
+        base,
+        targetQuery(inspection ? undefined : number),
+        line,
+      );
       target = this.json(TargetResponse, output, "GitHub target").data.repository;
     } catch {
       throw invalid();
@@ -338,24 +355,25 @@ export class Gh {
     if (
       target.url !== `https://${repository}` ||
       target.base.name !== base ||
-      target.base.target.oid !== baseId
+      (inspection && target.base.target.oid !== inspection.baseId)
     )
       throw invalid();
     const { nodes, totalCount } = target.pullRequests;
     const [pr] = nodes;
     const count = number === undefined ? 0 : 1;
+    const merged = !inspection && pr?.state === "MERGED";
     if (
-      (prior === undefined
-        ? target.head !== null
-        : target.head?.name !== line || target.head.target.oid !== prior) ||
+      (target.head && target.head.name !== line) ||
+      (!merged && target.head?.target.oid !== prior) ||
       totalCount !== count ||
       nodes.length !== count ||
       (pr &&
         (pr.number !== number ||
           pr.url !== `${target.url}/pull/${number}` ||
-          pr.title !== title ||
-          pr.body !== body ||
-          pr.state !== "OPEN" ||
+          (inspection &&
+            (pr.title !== inspection.title ||
+              pr.body !== inspection.body ||
+              pr.state !== "OPEN")) ||
           pr.baseRefName !== base ||
           pr.headRepository.url !== target.url ||
           pr.headRefName !== line ||
@@ -367,6 +385,7 @@ export class Gh {
         "publication_conflict",
         "The GitHub branch or pull request history conflicts with this publication",
       );
+    return { pr, baseId: target.base.target.oid };
   }
 
   /** The PR of a number, URL, or branch; undefined when the branch has none. */
@@ -430,8 +449,18 @@ export class Gh {
   }
 
   /** Merges with a merge commit if the PR head is still `headId`; the branch stays. */
-  async merge(cwd: string, number: number, headId: string): Promise<void> {
-    await this.ok(cwd, ["pr", "merge", String(number), "--merge", "--match-head-commit", headId]);
+  async merge(
+    cwd: string,
+    number: number,
+    headId: string,
+    delegated?: { repository: string; submit(): void },
+  ): Promise<void> {
+    const args = ["pr", "merge", String(number), "--merge", "--match-head-commit", headId];
+    if (delegated) {
+      args.push(`--repo=${delegated.repository}`);
+      delegated.submit();
+    }
+    await this.ok(cwd, args);
   }
 
   /** The failed steps' log of a job, or the reason it could not be read. */

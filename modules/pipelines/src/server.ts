@@ -1,3 +1,4 @@
+import { statSync } from "node:fs";
 import { join } from "node:path";
 import { ActionsKey } from "@pi-spore/mod-actions/server";
 import { AgentsKey } from "@pi-spore/mod-agents/server";
@@ -3904,8 +3905,25 @@ export const pipelinesModule: ServerModule = {
           !approved(run)
         )
           throw missing();
-        const recheck = () => requireNewest(run);
         try {
+          // GitHub must be read last. Refuse edits to gate inputs during that read without another await.
+          const { project } = await changesOf(workspaceId);
+          const dir = join(project.path, ".pi-spore");
+          const files = [
+            join(dir, "config.toml"),
+            join(dir, "config.local.toml"),
+            join(dir, "pipelines", `${run.pipeline_id}.toml`),
+            join(userDir, `${run.pipeline_id}.toml`),
+          ];
+          const stamp = (path: string) => {
+            const stat = statSync(path, { bigint: true, throwIfNoEntry: false });
+            return stat && `${stat.ino}:${stat.ctimeNs}`;
+          };
+          const before = files.map(stamp);
+          const recheck = () => {
+            requireNewest(run);
+            if (files.some((path, i) => stamp(path) !== before[i])) throw missing();
+          };
           const from = await verifyPr(run, review);
           await verifySnapshot(run);
           for (const stage of stagesOf(run)) if (await missingProof(run, stage)) throw missing();

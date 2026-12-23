@@ -110,7 +110,7 @@ function mount(inbox: Inbox, get: ApiClient["get"], send: ApiClient["send"]) {
   };
 }
 
-it("reviews fixed Home terms, changes only the limit and requires revision for unresolved issues", async () => {
+it("reviews fixed Home terms, starts delegation off and requires revision for unresolved issues", async () => {
   const subject: SupervisionSubject = {
     versionId: "v3",
     projectId: "p",
@@ -146,27 +146,35 @@ it("reviews fixed Home terms, changes only the limit and requires revision for u
       },
     ],
   };
+  const offered = {
+    ...subject,
+    versionId: "v5",
+    repository: "github.com/example/orchard",
+    members: subject.members.map((m) => ({ ...m, result: { ...m.result, kind: "pr" as const } })),
+  };
   const inbox: Inbox = {
     interrupted: [],
     running: [],
-    items: [subject, { ...subject, versionId: "v4", issues: ["Missing base"] }].map((plan) => ({
-      kind: "approval",
-      at: 1,
-      agentId: "a",
-      chat: { id: "a", kind: "worker", active: true },
-      workspace: { id: "w", name: "Planner", projectName: "Orchard", state: "active" },
-      approval: {
-        id: plan.versionId,
-        kind: SUPERVISION_APPROVAL,
+    items: [subject, { ...subject, versionId: "v4", issues: ["Missing base"] }, offered].map(
+      (plan) => ({
+        kind: "approval",
+        at: 1,
         agentId: "a",
-        workspaceId: "w",
-        state: "open",
-        createdAt: 1,
-        title: "Review",
-        reason: "Start",
-        subject: plan,
-      },
-    })),
+        chat: { id: "a", kind: "worker", active: true },
+        workspace: { id: "w", name: "Planner", projectName: "Orchard", state: "active" },
+        approval: {
+          id: plan.versionId,
+          kind: SUPERVISION_APPROVAL,
+          agentId: "a",
+          workspaceId: "w",
+          state: "open",
+          createdAt: 1,
+          title: "Review",
+          reason: "Start",
+          subject: plan,
+        },
+      }),
+    ),
   };
   const send = vi.fn(async (_method: string, path: string) => {
     if (path.endsWith("/approve")) throw new Error("Revision changed");
@@ -177,9 +185,18 @@ it("reviews fixed Home terms, changes only the limit and requires revision for u
     expect(container.textContent).toContain("Stored records");
     expect(container.textContent).toContain("Non-code result for Home review: Audit");
     const approvals = [...container.querySelectorAll("button")].filter(
-      (b) => b.textContent === "Approve 1 card",
+      (b) => b.textContent === "Start 1 card",
     );
-    expect(approvals.map((b) => b.disabled)).toEqual([false, true]);
+    expect(approvals.map((b) => b.disabled)).toEqual([false, true, false]);
+    const choices = container.querySelectorAll<HTMLInputElement>("input[type=checkbox]");
+    expect(choices).toHaveLength(1);
+    expect(choices[0]?.checked).toBe(false);
+    expect(container.textContent).toContain("github.com/example/orchard · 01 → main");
+    await act(async () => choices[0]?.click());
+    await click("Start and delegate PRs");
+    expect(send).toHaveBeenCalledWith("POST", "attention/approvals/v5/approve", {
+      subject: { ...offered, delegatePRs: true },
+    });
     const input = container.querySelector("input[type=number]");
     const set = (value: string) =>
       act(async () => {
@@ -192,7 +209,7 @@ it("reviews fixed Home terms, changes only the limit and requires revision for u
     await set("1.5");
     expect(approvals[0]?.disabled).toBe(true);
     await set("3");
-    await click("Approve 1 card");
+    await click("Start 1 card");
     expect(send).toHaveBeenCalledWith("POST", "attention/approvals/v3/approve", {
       subject: { ...subject, activeLimit: 3 },
     });
@@ -230,6 +247,27 @@ it("shows return priority, refreshes a stale control and confirms permanent End 
         reason: "Verified merge",
         workspaceId: "filter",
         prNumber: 42,
+        publication: {
+          repository: "github.com/example/orchard",
+          base: "main",
+          number: 42,
+          head: "b".repeat(40),
+          checks: "Passed",
+        },
+      },
+      {
+        cardId: "f",
+        title: "Styles",
+        state: "blocked",
+        reason: "Changes requested",
+        decisionId: "q",
+        publication: {
+          repository: "github.com/example/orchard",
+          base: "main",
+          number: 43,
+          head: "c".repeat(40),
+          notice: "Merge submitted. Do not retry.",
+        },
       },
     ],
     next: ["d", "c"],
@@ -265,11 +303,19 @@ it("shows return priority, refreshes a stale control and confirms permanent End 
     expect(container.textContent).toContain("1 / 2 active");
     await click("Current work");
     expect(container.textContent).toContain("Next · Export → Import");
-    expect(container.querySelector('a[href="#/workspaces/filter?pane=pr"]')?.textContent).toBe(
-      "PR #42",
-    );
+    expect(
+      container
+        .querySelector('a[href="https://github.com/example/orchard/pull/42"]')
+        ?.closest("details")?.open,
+    ).toBe(false);
+    expect(container.textContent).toContain("Last checks: Passed");
+    expect(container.textContent).toContain("Last checks: Unknown");
+    expect(container.textContent).toContain("Changes requested");
+    expect(container.textContent).toContain("Merge submitted. Do not retry.");
+    expect(container.textContent).toContain("PR delegation active");
     await click("Pause");
     expect(container.textContent).toContain("Refresh the plan");
+    expect(container.textContent).toContain("PR actions paused");
     await click("Resume");
     expect(send).toHaveBeenLastCalledWith("POST", "supervision-dispatch/plans/control", {
       versionId: "v3",
@@ -279,7 +325,8 @@ it("shows return priority, refreshes a stale control and confirms permanent End 
     await click("End…");
     expect(plan.generation).toBe(3);
     await click("End supervision");
-    expect(container.textContent).toContain("Ended · 1 of 3 complete");
+    expect(container.textContent).toContain("Ended · 1 of 4 complete");
+    expect(container.textContent).toContain("PR delegation revoked");
     expect(button("End…")).toBeUndefined();
     await show("other");
     expect(get).toHaveBeenCalledWith("supervision-dispatch/projects/other/plans");

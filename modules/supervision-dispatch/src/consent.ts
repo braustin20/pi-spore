@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { AgentsKey } from "@pi-spore/mod-agents/server";
 import { ApprovalsKey } from "@pi-spore/mod-attention/server";
+import { PullRequestsKey } from "@pi-spore/mod-github-pr/server";
 import { CardsKey } from "@pi-spore/mod-kanban/server";
 import { PipelinesKey } from "@pi-spore/mod-pipelines/server";
 import { ProjectsKey } from "@pi-spore/mod-projects/server";
@@ -32,6 +33,7 @@ export function registerConsent(
   const projects = host.use(ProjectsKey);
   const drafts = host.use(SupervisionKey);
   const pipelines = host.use(PipelinesKey);
+  const prs = host.use(PullRequestsKey);
 
   function planner(caller: BridgeCaller) {
     const chat = agents.get(caller.agentId);
@@ -117,7 +119,12 @@ export function registerConsent(
     return { ...draft, members, projectName: project.name, model, issues: [...issues] };
   }
 
-  async function availability(projectId: string, workspaceId: string, versionId: string) {
+  async function availability(
+    projectId: string,
+    workspaceId: string,
+    versionId: string,
+    verifyRepository = true,
+  ) {
     const project = await projects.get(projectId);
     const vcs = projects.vcsFor(project);
     const [lines, available] = await Promise.all([
@@ -134,6 +141,15 @@ export function registerConsent(
     for (const pipeline of subject.allowedPipelines) {
       if (!available.includes(pipeline))
         subject.issues.push(`Pipeline ${pipeline} cannot start a new ${model} worker`);
+    }
+    const bases = new Set(
+      subject.members.flatMap(({ result }) =>
+        result.kind === "pr" && result.base ? [result.base] : [],
+      ),
+    );
+    if (verifyRepository && !subject.issues.length && bases.size) {
+      const repository = await prs.publicationRepository(projectId, [...bases]);
+      if (repository) subject.repository = repository;
     }
     return subject;
   }
@@ -159,19 +175,28 @@ export function registerConsent(
     async approve(subject, approval) {
       const { projectId, versionId, workspaceId } = binding(approval);
       const original = parse(SupervisionSubject, approval.subject, "supervision approval");
-      if (!isDeepStrictEqual({ ...original, activeLimit: subject.activeLimit }, subject))
-        throw new ApiError(422, "plan_edited", "Only the active limit can change on approval");
-      const fresh = await availability(projectId, workspaceId, versionId);
+      const { delegatePRs, ...terms } = subject;
+      if (
+        (delegatePRs && !original.repository) ||
+        !isDeepStrictEqual({ ...original, activeLimit: subject.activeLimit }, terms)
+      )
+        throw new ApiError(
+          422,
+          "plan_edited",
+          "Only the active limit and offered PR choice can change",
+        );
+      const fresh = await availability(projectId, workspaceId, versionId, !!original.repository);
       if (fresh.issues.length || !isDeepStrictEqual(fresh, approval.subject)) throw stale();
-      return `Approved supervision version ${versionId} with up to ${subject.activeLimit} active cards.`;
+      return `Approved supervision version ${versionId} with up to ${subject.activeLimit} active cards. ${delegatePRs ? `Delegated eligible PRs on ${subject.repository} to pi-spore.` : "Each PR needs separate approval."}`;
     },
     decided(subject, approval, approved) {
       if (!approved) return;
       const { projectId, versionId } = binding(approval);
+      const { repository, delegatePRs, ...terms } = subject;
       const fresh = review(projectId, versionId);
-      fresh.activeLimit = subject.activeLimit;
-      if (fresh.issues.length || !isDeepStrictEqual(fresh, subject)) throw stale();
-      issuePlan(host, fresh);
+      fresh.activeLimit = terms.activeLimit;
+      if (fresh.issues.length || !isDeepStrictEqual(fresh, terms)) throw stale();
+      issuePlan(host, subject);
     },
   });
 
@@ -214,7 +239,7 @@ export function registerConsent(
         subject,
         title: `Supervise ${subject.members.length} cards in ${subject.projectName}`,
         reason:
-          "Allow isolated starts and in-scope pipelines. Publication and merge still need separate approval.",
+          "Allow isolated starts and in-scope pipelines. Each PR needs separate approval unless you delegate it here.",
       });
       store.run(
         `INSERT INTO supervision_dispatch_requests (approvalId, projectId, versionId, workspaceId, agentId, callKey)

@@ -62,7 +62,14 @@ export interface SupervisedDecision {
   answer?: string;
 }
 
-export type ExceptionCause = "authority" | "scope" | "failure" | "evidence" | "delivery";
+export const RECHECK_PUBLICATION = "Recheck after review";
+export type ExceptionCause =
+  | "authority"
+  | "scope"
+  | "failure"
+  | "evidence"
+  | "delivery"
+  | "publication";
 
 export interface ExceptionFact {
   cause: ExceptionCause;
@@ -107,7 +114,7 @@ export interface ProjectQuestions {
     | undefined;
   ensureDecision(
     issue: SupervisedIssue,
-    source: { existingId: string } | { cause: ExceptionCause },
+    source: { existingId: string } | { cause: ExceptionCause; detail?: string },
     beforeFile?: () => void,
   ): Promise<SupervisedDecision>;
   reconcile(): void;

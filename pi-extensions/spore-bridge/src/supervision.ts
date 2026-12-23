@@ -3,6 +3,9 @@ import {
   PlanCoverage,
   PlanCoverageRequest,
   ProposeSupervisionRequest,
+  PublicationFeedbackReview,
+  PublicationInspection,
+  PullRequest,
   ResultReceipt,
   ReviewSupervisionRequest,
   SubmitNonCodeRequest,
@@ -11,6 +14,7 @@ import {
   SupervisionDraft,
   SupervisionReview,
 } from "@pi-spore/shared";
+import Type from "typebox";
 import type { BridgeClient, BridgeEnv } from "./client.js";
 
 const text = (value: string) => [{ type: "text" as const, text: value }];
@@ -40,6 +44,51 @@ export function registerSupervisionTools(
         };
       },
     });
+    pi.registerTool({
+      name: "review_pr_feedback",
+      label: "Classify supervised PR feedback",
+      description:
+        "Only for a supervised feedback prompt. Classify that exact digest. Choose routine-bots only for routine bot issues with all human comments nonblocking. Hold human requests, new scope or uncertainty. Never edit from this prompt. Call alone and stop.",
+      parameters: PublicationFeedbackReview,
+      async execute(toolCallId, params, signal) {
+        const receipt = await client.call(PublicationFeedbackReview, "supervision/feedback", {
+          body: params,
+          receipt: toolCallId,
+          ...(signal ? { signal } : {}),
+        });
+        return {
+          content: text("Classification recorded. Stop here."),
+          details: receipt,
+          terminate: true,
+        };
+      },
+    });
+    for (const create of [true, false]) {
+      pi.registerTool({
+        name: create ? "open_supervised_pr" : "update_supervised_pr",
+        label: create ? "Open supervised PR" : "Update supervised PR",
+        description:
+          (create
+            ? "Open the one new PR only with publication in live plan_coverage."
+            : "Update only for an assigned routine PR fix, using the original PR text.") +
+          " Require full passing review and gates. Inspect the exact outgoing diff, text and images for scope, checks and privacy. Supply the approved repository, line, base and full base and reviewed head commit IDs. Never retry an uncertain send. Call alone and stop.",
+        parameters: PublicationInspection,
+        async execute(toolCallId, params, signal) {
+          const { pr } = await client.call(
+            Type.Object({ pr: Type.Pick(PullRequest, ["number", "url", "headId"]) }),
+            create ? "workspace/pr" : "workspace/push",
+            { body: params, receipt: toolCallId, ...(signal ? { signal } : {}) },
+          );
+          return {
+            content: text(
+              `${create ? "Opened" : "Updated"} PR #${pr.number} (${pr.url}). Stop here.`,
+            ),
+            details: pr,
+            terminate: true,
+          };
+        },
+      });
+    }
     pi.registerTool({
       name: "submit_non_code_result",
       label: "Submit non-code result",
