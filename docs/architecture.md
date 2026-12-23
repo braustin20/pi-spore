@@ -2288,7 +2288,9 @@ Requirements R9.
     base commit, current clean checkout, verified Git destination and same passing supervised review. Require
     GitHub's clean merge state and complete passing head checks. A null rollup means no checks; a missing
     field is incomplete evidence. Pending checks or reviews defer routine fixes even with failed CI or
-    open bot-only threads. Those fixes carry the assessed PR number and head. Hold unresolved human
+    open bot-only threads. Those fixes carry the assessed PR number and head. Use the ordinary watch's
+    check classifications: startup failures and action-required runs fail, stale runs are neutral and
+    cancelled runs block readiness without triggering a routine fix. Hold unresolved human
     threads and requested changes. A later approval by the same reviewer supersedes their earlier request,
     but never overrides a current changes-requested decision. Other comments and review text need triage, even on
     green checks. Only a trusted caller can supply the assigned chat's nonblocking digest for that PR,

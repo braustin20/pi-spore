@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { PublicationInspection, parse } from "@pi-spore/shared";
+import { type PrCheckState, PublicationInspection, parse } from "@pi-spore/shared";
 import Type, { type Static, type TSchema } from "typebox";
 import type { PublicationAssessment, PublicationFeedback } from "./contract.js";
 
@@ -54,7 +54,27 @@ const message = {
   author: actor,
   editor: Type.Union([actor, Type.Null()]),
 };
-const status = Type.Enum(["SUCCESS", "FAILURE", "ERROR", "PENDING", "EXPECTED"]);
+export const RUN_CONCLUSIONS: Record<string, PrCheckState> = {
+  SUCCESS: "pass",
+  FAILURE: "fail",
+  TIMED_OUT: "fail",
+  STARTUP_FAILURE: "fail",
+  ACTION_REQUIRED: "fail",
+  CANCELLED: "cancelled",
+  SKIPPED: "skipped",
+  NEUTRAL: "neutral",
+  STALE: "neutral",
+};
+
+export const STATUS_STATES: Record<string, PrCheckState> = {
+  SUCCESS: "pass",
+  FAILURE: "fail",
+  ERROR: "fail",
+  PENDING: "pending",
+  EXPECTED: "pending",
+};
+
+const status = Type.Enum(Object.keys(STATUS_STATES));
 const check = { id: text, name: text, isRequired: Type.Boolean() };
 const context = Type.Union([
   Type.Object({ ...check, __typename: Type.Literal("StatusContext"), state: status }),
@@ -68,7 +88,7 @@ const context = Type.Union([
     ...check,
     __typename: Type.Literal("CheckRun"),
     status: Type.Literal("COMPLETED"),
-    conclusion: Type.Enum(["SUCCESS", "NEUTRAL", "SKIPPED", "FAILURE", "TIMED_OUT"]),
+    conclusion: Type.Enum(Object.keys(RUN_CONCLUSIONS)),
   }),
 ]);
 
@@ -186,13 +206,19 @@ export function assessOpen(
   const failed: { name: string; required: boolean }[] = [];
   let pending = false;
   for (const check of checks) {
-    const result = check.__typename === "StatusContext" ? check.state : check.conclusion;
-    if (!result || result === "PENDING" || result === "EXPECTED") pending = true;
-    else if (result === "FAILURE" || result === "ERROR" || result === "TIMED_OUT")
-      failed.push({ name: check.name, required: check.isRequired });
+    const result =
+      check.__typename === "StatusContext"
+        ? STATUS_STATES[check.state]
+        : check.conclusion === null
+          ? "pending"
+          : RUN_CONCLUSIONS[check.conclusion];
+    if (result === "cancelled") return { state: "hold", reason: "A check was cancelled" };
+    if (result === "pending") pending = true;
+    if (result === "fail") failed.push({ name: check.name, required: check.isRequired });
   }
-  if (rollup?.state === "PENDING" || rollup?.state === "EXPECTED") pending = true;
-  else if (failed.length > 0 !== (rollup?.state === "FAILURE" || rollup?.state === "ERROR"))
+  const summary = rollup && STATUS_STATES[rollup.state];
+  if (summary === "pending") pending = true;
+  else if (failed.length > 0 !== (summary === "fail"))
     return { state: "hold", reason: "Check results disagree with GitHub's summary" };
   const feedbackId = createHash("sha256")
     .update(JSON.stringify([url, headId, reviewDecision, comments, reviews, reviewThreads]))

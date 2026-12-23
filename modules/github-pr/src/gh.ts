@@ -1,7 +1,6 @@
 import { ApiError, type Exec } from "@pi-spore/module-api";
 import {
   type PrCheck,
-  type PrCheckState,
   type PrMergeable,
   type PrReview,
   type PublicationInspection,
@@ -10,7 +9,7 @@ import {
   stripAnsi,
 } from "@pi-spore/shared";
 import Type, { type Static, type TSchema } from "typebox";
-import { readinessFields } from "./readiness.js";
+import { RUN_CONCLUSIONS, readinessFields, STATUS_STATES } from "./readiness.js";
 
 /** How to run `gh`. Tests point it at a fake. */
 export interface GhCommand {
@@ -157,26 +156,6 @@ export interface BotComment {
   path?: string;
   line?: number;
 }
-
-const RUN_CONCLUSIONS: Record<string, PrCheckState> = {
-  SUCCESS: "pass",
-  FAILURE: "fail",
-  TIMED_OUT: "fail",
-  STARTUP_FAILURE: "fail",
-  ACTION_REQUIRED: "fail",
-  CANCELLED: "cancelled",
-  SKIPPED: "skipped",
-  NEUTRAL: "neutral",
-  STALE: "neutral",
-};
-
-const STATUS_STATES: Record<string, PrCheckState> = {
-  SUCCESS: "pass",
-  FAILURE: "fail",
-  ERROR: "fail",
-  PENDING: "pending",
-  EXPECTED: "pending",
-};
 
 const REVIEWS: Record<string, PrReview> = {
   "": "none",

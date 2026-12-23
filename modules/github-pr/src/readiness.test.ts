@@ -205,6 +205,22 @@ it("waits for checks and required reviews and requires the published reviewed ru
   expect(await assess()).toMatchObject({ state: "hold" });
 });
 
+it("routes known check failures, distinguishes stale and cancelled runs and holds unknown conclusions", async () => {
+  const { assess, check, pr } = await published();
+  pr.statusCheckRollup.state = "FAILURE";
+  for (const conclusion of ["STARTUP_FAILURE", "ACTION_REQUIRED"]) {
+    check.conclusion = conclusion;
+    expect(await assess()).toMatchObject({ state: "routine", failed: [{ name: check.name }] });
+  }
+  pr.statusCheckRollup.state = "SUCCESS";
+  check.conclusion = "STALE";
+  expect(await assess()).toMatchObject({ state: "ready" });
+  check.conclusion = "CANCELLED";
+  expect(await assess()).toMatchObject({ state: "hold", reason: "A check was cancelled" });
+  check.conclusion = "UNKNOWN";
+  expect(await assess()).toMatchObject({ state: "hold" });
+});
+
 it("clears a change request only on a later approval by that reviewer", async () => {
   const { assess, pr } = await published();
   const request = {
