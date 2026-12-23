@@ -42,22 +42,33 @@ export interface PublicationFeedback {
   url: string;
 }
 
+export interface PublicationTarget {
+  workspaceId: string;
+  agentId: string;
+  reference: string;
+  repository: string;
+  base: string;
+  line: string;
+  nonblocking?: string;
+  routineBots?: string;
+}
+
 export interface PullRequests {
   /** Fresh evidence only, never authority. Only the assigned chat can attest to a nonblocking digest. */
-  assessPublication(target: {
-    workspaceId: string;
-    agentId: string;
-    reference: string;
-    repository: string;
-    base: string;
-    line: string;
-    nonblocking?: string;
-    routineBots?: string;
-  }): Promise<PublicationAssessment>;
+  assessPublication(target: PublicationTarget): Promise<PublicationAssessment>;
+  mergePublication(target: PublicationTarget, recheck: () => void): Promise<PublicationAssessment>;
+  reconcileMerge(workspaceId: string): Promise<PublicationAssessment>;
   watchLimits: { maxTries: number; minInterval: number; maxInterval: number };
-  publicationStatus(
-    workspaceId: string,
-  ): { busy: boolean; published: boolean; runId: string; head: string | null } | undefined;
+  publicationStatus(workspaceId: string):
+    | {
+        busy: boolean;
+        published: boolean;
+        runId: string;
+        head: string | null;
+        mergeSubmittedAt: number | null;
+        mergeOid: string | null;
+      }
+    | undefined;
   setPublicationAuthority(
     check: CheckPublication,
     assigned: (workspaceId: string) => string | undefined,

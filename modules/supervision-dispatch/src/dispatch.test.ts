@@ -1620,9 +1620,9 @@ const feedbackMessages = () =>
     "SELECT message, agent_id FROM agents_deliveries WHERE message LIKE 'Supervised PR feedback.%' AND state = 'done' ORDER BY rowid",
   );
 
-async function reviewedWorkspace(independent = false) {
+async function reviewedWorkspace(next?: "independent" | "dependent") {
   const project = await projects.get(cards.get(cardId).projectId as string);
-  const other = independent ? await addCard(project.id, "Independent") : undefined;
+  const other = next ? await addCard(project.id, "Next") : undefined;
   const ids = other ? [cardId, other] : [cardId];
   versionId = drafts.propose(
     project,
@@ -1630,12 +1630,27 @@ async function reviewedWorkspace(independent = false) {
     {
       selection: { cardIds: ids },
       activeLimit: 1,
-      plans: ids.map(plan),
+      plans: ids.map((id) =>
+        id === other && next === "dependent"
+          ? { ...plan(id), after: [{ kind: "prerequisite", cardId, reason: "Needs contrast" }] }
+          : plan(id),
+      ),
     },
   ).versionId;
   authorize(versionId, [
     { cardId, publication },
-    ...(other ? [{ cardId: other, reference: "other" }] : []),
+    ...(other
+      ? [
+          {
+            cardId: other,
+            reference: "other",
+            bindings:
+              next === "dependent"
+                ? [{ cardId, projectId: project.id, versionId, reference: "fixture" }]
+                : [],
+          },
+        ]
+      : []),
   ]);
   await stop();
   const script = join(scratch, "script.json");
@@ -1648,13 +1663,22 @@ async function reviewedWorkspace(independent = false) {
   );
   const pushes: (readonly string[])[] = [];
   const creates: (readonly string[])[] = [];
-  const hooks: { pushed?: () => Promise<void>; created?: () => Promise<void>; lost?: boolean } = {};
+  const merges: (readonly string[])[] = [];
+  const hooks: {
+    pushed?: () => Promise<void>;
+    created?: () => Promise<void>;
+    assess?: () => void;
+    merging?: () => Promise<void>;
+    lost?: boolean;
+    uncertain?: boolean;
+  } = {};
   const pr = {
     number: 12,
     url: `https://${publication.repository}/pull/12`,
     title: "Contrast",
     body: "Tested",
     state: "OPEN",
+    mergeCommit: null as { oid: string } | null,
     baseRefName: "main",
     headRefName: "",
     headRefOid: "",
@@ -1673,7 +1697,6 @@ async function reviewedWorkspace(independent = false) {
   const checks = { state: "SUCCESS" };
   const evidence = {
     merged: false,
-    mergeCommit: null,
     isInMergeQueue: false,
     isMergeQueueEnabled: false,
     autoMergeRequest: null,
@@ -1700,6 +1723,29 @@ async function reviewedWorkspace(independent = false) {
           if (hooks.lost) return { code: 1, stdout: "", stderr: "private diagnostic" };
           return { code: 0, stdout: pr.url, stderr: "" };
         }
+        if (args[1] === "merge") {
+          merges.push(args);
+          if (hooks.uncertain) throw new Error("Timeout");
+          git(
+            "-C",
+            project.path,
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "merge",
+            "--no-ff",
+            "-qm",
+            "Merge contrast",
+            pr.headRefOid,
+          );
+          target.base.target.oid = git("rev-parse", "main");
+          pr.state = "MERGED";
+          pr.mergeCommit = { oid: target.base.target.oid };
+          evidence.merged = true;
+          await hooks.merging?.();
+          return { code: 0, stdout: "", stderr: "" };
+        }
         expect(args[1]).toBe("view");
         if (args[2] !== String(pr.number) && args[2] !== pr.url)
           return { code: 1, stdout: "", stderr: "no pull requests found" };
@@ -1707,28 +1753,29 @@ async function reviewedWorkspace(independent = false) {
       }
       expect(args).toContain("github.com");
       expect(args.join(" ")).toContain("CLOSED");
-      const repository =
-        args.join(" ").includes("reviewThreads") && target.pullRequests.totalCount
-          ? {
-              ...target,
-              pullRequests: page({
-                ...pr,
-                ...evidence,
-                baseRefOid: target.base.target.oid,
-                statusCheckRollup: {
+      const assessing = args.join(" ").includes("reviewThreads") && target.pullRequests.totalCount;
+      if (assessing) hooks.assess?.();
+      const repository = assessing
+        ? {
+            ...target,
+            pullRequests: page({
+              ...pr,
+              ...evidence,
+              baseRefOid: target.base.target.oid,
+              statusCheckRollup: {
+                ...checks,
+                commit: { oid: pr.headRefOid },
+                contexts: page({
+                  __typename: "StatusContext",
+                  id: "ci",
+                  name: "test",
+                  isRequired: true,
                   ...checks,
-                  commit: { oid: pr.headRefOid },
-                  contexts: page({
-                    __typename: "StatusContext",
-                    id: "ci",
-                    name: "test",
-                    isRequired: true,
-                    ...checks,
-                  }),
-                },
-              }),
-            }
-          : target;
+                }),
+              },
+            }),
+          }
+        : target;
       return { code: 0, stdout: JSON.stringify({ data: { repository } }), stderr: "" };
     }
     if (command === "git" && args.includes("push")) {
@@ -1848,6 +1895,7 @@ gates = ["check", "test"]`,
     page,
     checks,
     creates,
+    merges,
     hooks,
     pr,
     send,
@@ -1941,6 +1989,117 @@ it("binds a new publication to the inspected text, supervised review and current
   expect(pushes).toHaveLength(2);
 });
 
+it("merges one reviewed fix and starts its dependent on the verified result after archive", {
+  timeout: 20_000,
+}, async () => {
+  const { caller, other, send, followUp, hooks, checks, merges, inspection, pr, restart, project } =
+    await reviewedWorkspace("dependent");
+  if (!other) throw new Error("Missing dependent");
+  expect((await send()).status).toBe(201);
+  await followUp();
+  expect(cards.get(other).workspaceId).toBeUndefined();
+  hooks.pushed = async () => {
+    checks.state = "SUCCESS";
+  };
+  hooks.merging = async () => {
+    await control("pause", 1);
+    await server.request("GET", `/api/github-pr/workspaces/${caller.workspaceId}?refresh=1`);
+  };
+  expect((await send("push")).status).toBe(200);
+  await reconciled(() => workspaces.get(caller.workspaceId).state === "archived");
+  expect(cards.get(other).workspaceId).toBeUndefined();
+  expect(prs.publicationStatus(caller.workspaceId)).toMatchObject({
+    head: inspection.headId,
+    mergeOid: pr.mergeCommit?.oid,
+    mergeSubmittedAt: expect.any(Number),
+  });
+  await restart(true);
+  await control("resume", 2);
+  await reconciled(() => settled("other"));
+  const id = cards.get(other).workspaceId;
+  if (!id || !pr.mergeCommit) throw new Error("Missing dependent checkout or merge");
+  const cwd = workspaces.get(id).path;
+  expect(execFileSync("git", ["rev-parse", "HEAD"], { cwd, encoding: "utf8" }).trim()).toBe(
+    pr.mergeCommit.oid,
+  );
+  expect(merges).toEqual([
+    [
+      "pr",
+      "merge",
+      "12",
+      "--merge",
+      "--match-head-commit",
+      inspection.headId,
+      `--repo=${publication.repository}`,
+    ],
+  ]);
+  expect((await starts.currentWork(versionId))?.members[0]?.state).toBe("complete");
+  pr.headRefOid = inspection.baseId;
+  expect(
+    await prs.verifyMerge({ projectId: project.id, workspaceId: caller.workspaceId }),
+  ).toMatchObject({ ok: false });
+});
+
+it.each(["changes requested", "revocation"])(
+  "blocks a merge on last-read %s",
+  { timeout: 15_000 },
+  async (change) => {
+    const { send, hooks, evidence, restart, merges } = await reviewedWorkspace();
+    expect((await send()).status).toBe(201);
+    let reads = 0;
+    hooks.assess = () => {
+      if (++reads !== 3) return;
+      if (change === "revocation") activate(false);
+      else evidence.reviewDecision = "CHANGES_REQUESTED";
+    };
+    await restart(true);
+    await drained();
+    expect(reads).toBeGreaterThanOrEqual(3);
+    expect(merges).toEqual([]);
+    expect((await starts.currentWork(versionId))?.members[0]?.state).toBe("blocked");
+  },
+);
+
+it("holds an ambiguous merge once across restart without delaying independent work", {
+  timeout: 15_000,
+}, async () => {
+  const { send, hooks, restart, merges, other, caller, pr, evidence } =
+    await reviewedWorkspace("independent");
+  expect((await send()).status).toBe(201);
+  hooks.uncertain = true;
+  await restart(true);
+  await reconciled(() => exceptionOpen() && settled("other"));
+  expect(other && cards.get(other).workspaceId).toBeTruthy();
+  const questions = await homeQuestions();
+  expect(questions).toHaveLength(1);
+  expect(questions[0]?.question).toContain("Do not retry");
+  hooks.uncertain = false;
+  await restart(true);
+  await drained();
+  expect(await homeQuestions()).toEqual(questions);
+  await post(`/api/attention/questions/${questions[0]?.id}/answer`, {
+    answer: "Recheck after review",
+  });
+  await drained();
+  expect((await starts.currentWork(versionId))?.members[0]?.state).toBe("blocked");
+  expect(await homeQuestions()).toEqual([]);
+  await control("end", 1);
+  expect(await publicationNotices()).toEqual([]);
+  pr.state = "MERGED";
+  evidence.merged = true;
+  pr.mergeCommit = { oid: "c".repeat(40) };
+  await restart(true);
+  await new Promise<void>((resolve) => {
+    const check = () => {
+      if (prs.publicationStatus(caller.workspaceId)?.mergeOid === pr.mergeCommit?.oid) resolve();
+    };
+    prs.onChange(check);
+    check();
+  });
+  expect(starts.plan(versionId)?.state).toBe("ended");
+  expect(merges).toHaveLength(1);
+});
+
 const note = (url: string, type = "User") => ({
   id: "note",
   url: `${url}#note`,
@@ -1954,14 +2113,18 @@ const note = (url: string, type = "User") => ({
 it("routes edited feedback once to the assigned chat and rejects stale or human-driven fixes", {
   timeout: 15_000,
 }, async () => {
-  const { caller, send, evidence, page, restart, pr } = await reviewedWorkspace();
+  const { caller, send, evidence, page, restart, pr, merges, hooks } = await reviewedWorkspace();
   const comment = note(pr.url);
-  evidence.comments = page(comment);
+  let reads = 0;
+  hooks.assess = () => {
+    if (++reads === 3) evidence.comments = page(comment);
+  };
   expect((await send()).status).toBe(201);
   await restart(true);
   const wait = (count: number) =>
     reconciled(() => feedbackMessages().length === count && settled("fixture"));
   await wait(1);
+  expect(merges).toEqual([]);
   const classify = (key: string, verdict: string) =>
     server.request(
       "POST",
@@ -1984,17 +2147,17 @@ it("routes edited feedback once to the assigned chat and rejects stale or human-
   await drained();
   expect(feedbackMessages()).toHaveLength(2);
   expect((await classify("fresh", "nonblocking")).status).toBe(200);
-  await reconciled(() => !starts.slot("fixture"));
+  await reconciled(() => merges.length === 1 && !starts.slot("fixture"));
   expect((await classify("fresh", "nonblocking")).status).toBe(200);
-  expect((await starts.currentWork(versionId))?.members[0]?.reason).toBe("PR ready");
+  expect((await starts.currentWork(versionId))?.members[0]?.state).toBe("complete");
   expect(exceptionOpen()).toBe(false);
 });
 
 it("isolates one PR decision across restart and rechecks only the original head after review", {
   timeout: 15_000,
 }, async () => {
-  const { evidence, other, target, inspection, send, restart, page, pr } =
-    await reviewedWorkspace(true);
+  const { evidence, other, target, inspection, send, restart, page, pr, checks } =
+    await reviewedWorkspace("independent");
   evidence.reviewDecision = "CHANGES_REQUESTED";
   expect((await send()).status).toBe(201);
   await restart(true);
@@ -2016,10 +2179,11 @@ it("isolates one PR decision across restart and rechecks only the original head 
   expect((await starts.currentWork(versionId))?.members[0]?.state).toBe("blocked");
   expect(await homeQuestions()).toEqual([]);
   target.head.target.oid = inspection.headId;
+  checks.state = "PENDING";
   await control("pause", 1);
   await control("resume", 2);
   await drained();
-  expect((await starts.currentWork(versionId))?.members[0]?.reason).toBe("PR ready");
+  expect((await starts.currentWork(versionId))?.members[0]?.reason).toContain("Waiting for checks");
   evidence.comments = page(note(pr.url, "Bot"));
   await control("pause", 3);
   await control("resume", 4);

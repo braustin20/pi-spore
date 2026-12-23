@@ -100,6 +100,9 @@ const MIGRATIONS = [
      WHERE workspace_id = github_pr_asks.workspace_id);`,
   migration,
   "ALTER TABLE github_pr_publications ADD COLUMN submittedAt INTEGER NOT NULL DEFAULT 0",
+  `ALTER TABLE github_pr_publications ADD COLUMN agentId TEXT;
+   ALTER TABLE github_pr_publications ADD COLUMN mergeSubmittedAt INTEGER;
+   ALTER TABLE github_pr_publications ADD COLUMN mergeOid TEXT;`,
 ];
 
 interface PrRow {
@@ -749,12 +752,30 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
        * Used by a refresh and a push.
        */
       const refreshView = async (workspace: Workspace, row: PrRow): Promise<void> => {
-        const owned = publication.ownsOpen(workspace.id);
+        const owned = publication.publicationStatus(workspace.id);
+        if (owned && (!owned.published || owned.mergeOid)) return;
         try {
           const view = await gh.view(workspace.path, owned ? row.url : String(row.number));
           if (!view) throw new ApiError(404, "pr_not_found", `PR #${row.number} is gone`);
           const { pr, mergeOid } = view;
-          if (owned && (pr.url !== row.url || pr.number !== row.number)) throw staleProposal();
+          if (owned) {
+            const now = publication.publicationStatus(workspace.id);
+            if (now?.mergeOid || !now?.published || now.head !== owned.head) return;
+            if (
+              pr.url !== row.url ||
+              pr.number !== row.number ||
+              pr.base !== row.published_base ||
+              pr.line !== workspace.line ||
+              pr.headId !== owned.head
+            )
+              throw staleProposal();
+            if (pr.state === "merged") {
+              const result = await publication.reconcileMerge(workspace.id);
+              if (result.state !== "merged") throw staleProposal();
+              await publishStatus(workspace.id);
+              return;
+            }
+          }
           stateChanged(workspace.id, viewOf(row), pr);
           update(workspace.id, {
             view: JSON.stringify(pr),
@@ -1013,6 +1034,20 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
           if (base !== undefined && base !== intended)
             return hold(`PR #${number} was published into ${intended}, not ${base}`);
 
+          const owned = publication.publicationStatus(workspaceId);
+          if (owned) {
+            if (
+              !owned.mergeOid ||
+              publication.publicationHeld(workspaceId) ||
+              owned.mergeOid !== row.merge_oid ||
+              viewOf(row).state !== "merged"
+            )
+              return hold(`No verified merge for PR #${number}`);
+            const { result, pr } = await publication.verifyMerged(workspaceId);
+            if (pr.line !== line || result.mergeOid !== owned.mergeOid)
+              return hold("Merge evidence changed");
+            return { ok: true, number, url, line, base: intended, mergeOid: result.mergeOid };
+          }
           const project = await projects.get(projectId);
           const fresh = await gh.view(project.path, String(number));
           if (!fresh) return hold(`PR #${number} not found`);
@@ -1082,6 +1117,17 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
         changed: (id) => {
           for (const listener of listeners) listener(id);
         },
+        merged(id, pr, mergeOid) {
+          const merged = { ...pr, state: "merged" } as const;
+          update(id, {
+            view: JSON.stringify(merged),
+            merge_oid: mergeOid,
+            watch_state: "done",
+            polled_at: host.now(),
+            message: null,
+          });
+          stateChanged(id, pr, merged);
+        },
         record(workspace, view) {
           if (load(workspace.id))
             update(workspace.id, { view: JSON.stringify(view.pr), polled_at: host.now() });
@@ -1099,6 +1145,8 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
         ownsOpen: publication.ownsOpen,
         preflightPublication: publication.preflightPublication,
         assessPublication: publication.assessPublication,
+        mergePublication: publication.mergePublication,
+        reconcileMerge: publication.reconcileMerge,
         open: openPullRequest,
         declined,
         onChange: (listener) => listeners.push(listener),
@@ -1283,6 +1331,10 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
         {
           name: "look",
           run: async () => {
+            for (const receipt of publication.unreconciledPublications()) {
+              if (publication.publicationStatus(receipt.workspaceId)?.published)
+                await publication.reconcileMerge(receipt.workspaceId);
+            }
             for (const workspace of workspaces.list({ state: "active" })) await look(workspace.id);
             return { next: "look", after: discoverInterval };
           },
@@ -1374,7 +1426,9 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
       host.routes.post("/workspaces/:id/push", async (c) => {
         parseJsonBody(PushRequest, await c.req.text(), "push request");
         const { workspace, push, line } = await publishable(c.req.param("id"));
-        await push({ path: workspace.path, line }, line);
+        await publication.manualSend(workspace.id, () =>
+          push({ path: workspace.path, line }, line),
+        );
         const row = load(workspace.id);
         if (row) await refreshView(workspace, row);
         return c.json(await status(workspace.id));
@@ -1399,7 +1453,9 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
             `PR #${row.number} has new commits since you looked. Look again.`,
           );
         }
-        await gh.merge(workspace.path, row.number, request.headId);
+        await publication.manualSend(workspace.id, () =>
+          gh.merge(workspace.path, row.number, request.headId),
+        );
         host.log.info("PR merged by the user", { workspace: workspace.id, number: row.number });
         await refreshView(workspace, row);
         return c.json(await status(workspace.id));

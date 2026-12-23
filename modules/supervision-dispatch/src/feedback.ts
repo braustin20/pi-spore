@@ -1,19 +1,17 @@
 import { isDeepStrictEqual } from "node:util";
 import { AgentsKey } from "@pi-spore/mod-agents/server";
-import { type PublicationAssessment, PullRequestsKey } from "@pi-spore/mod-github-pr/server";
+import {
+  type PublicationAssessment,
+  type PublicationTarget,
+  PullRequestsKey,
+} from "@pi-spore/mod-github-pr/server";
 import { ApiError, type ServerHost } from "@pi-spore/module-api";
 import type { PublicationFeedbackReview } from "@pi-spore/shared";
 
 const tick = "supervision-dispatch.pr-poll";
 const stale = () => new ApiError(409, "feedback_changed", "No matching current PR feedback");
 
-type Target = {
-  reference: string;
-  workspaceId: string;
-  agentId: string;
-  repository: string;
-  line: string;
-  base: string;
+type Target = PublicationTarget & {
   generation: number;
   recheck(): void;
 };
@@ -81,18 +79,22 @@ export function publicationFeedback(host: ServerHost, changed: () => void) {
     const watch = read(reference);
     if (end && watch?.deliveryId) agents.cancelDelivery(watch.deliveryId);
   }
-  const assess = (target: Target, prior?: Watch) =>
-    prs.assessPublication({
-      ...target,
-      ...(prior?.nonblocking && { nonblocking: prior.nonblocking }),
-      ...(prior?.routineBots && { routineBots: prior.routineBots }),
-    });
+  const withVerdicts = (target: Target, prior?: Watch) => ({
+    ...target,
+    ...(prior?.nonblocking && { nonblocking: prior.nonblocking }),
+    ...(prior?.routineBots && { routineBots: prior.routineBots }),
+  });
   function assertCurrent(target: Target, prior?: Watch) {
     target.recheck();
     if (!isDeepStrictEqual(prior, read(target.reference))) throw stale();
   }
 
-  async function poll(target: Target, current: () => boolean, rechecking: boolean) {
+  async function poll(
+    target: Target,
+    current: () => boolean,
+    rechecking: boolean,
+    launch?: () => void,
+  ) {
     const { reference, workspaceId, agentId, generation } = target;
     const status = prs.publicationStatus(workspaceId);
     if (status?.busy) return;
@@ -105,12 +107,23 @@ export function publicationFeedback(host: ServerHost, changed: () => void) {
     if (
       same &&
       prior.state !== "refresh" &&
+      prior.state !== "ready" &&
       (!rechecking || prior.state === "hold") &&
       timers(reference).length
     )
       return prior;
     if (prior?.state === "hold" && !rechecking) return prior;
-    const fresh = await assess(target, prior);
+    const request = withVerdicts(target, prior);
+    const fresh =
+      launch && !rechecking && prior?.state === "ready" && prior.head === head
+        ? await prs.mergePublication(request, () => {
+            if (!current()) throw stale();
+            assertCurrent(target, prior);
+            launch();
+          })
+        : await prs.assessPublication(request);
+    if (fresh.state === "merged" && !prs.publicationStatus(workspaceId)?.mergeOid)
+      await prs.reconcileMerge(workspaceId);
     if (!current() || prs.publicationStatus(workspaceId)?.busy) return;
     assertCurrent(target, prior);
     const base = {
@@ -129,12 +142,19 @@ export function publicationFeedback(host: ServerHost, changed: () => void) {
       };
       if (fresh.state === "hold") return hold(fresh.reason, prior?.digest);
       if (fresh.state === "merged") return hold("Verify the completed merge before continuing");
-      if (fresh.state === "pending" || fresh.state === "ready") {
-        const reason = fresh.state === "pending" ? fresh.reason : "PR ready";
+      if (fresh.state === "ready") {
+        const watch = save(reference, { ...base, state: "ready", reason: "PR ready" });
+        if (!rechecking) changed();
+        return watch;
+      }
+      if (fresh.state === "pending") {
+        const reason = fresh.reason;
         const interval =
           same && prior.reason === reason ? Math.min(maxInterval, prior.interval * 2) : minInterval;
         jobs.start(tick, { reference }, { key: reference, after: interval });
-        return save(reference, { ...base, state: fresh.state, reason, interval });
+        const watch = save(reference, { ...base, state: fresh.state, reason, interval });
+        if (launch) changed();
+        return watch;
       }
       if (fresh.state !== "triage" && fresh.state !== "routine") throw stale();
       const { digest, state } = fresh;
@@ -172,7 +192,7 @@ export function publicationFeedback(host: ServerHost, changed: () => void) {
 
   async function validate(target: Target, prior: Watch) {
     assertCurrent(target, prior);
-    const fresh = await assess(target, prior);
+    const fresh = await prs.assessPublication(withVerdicts(target, prior));
     assertCurrent(target, prior);
     if (
       (fresh.state !== "triage" && fresh.state !== "routine") ||

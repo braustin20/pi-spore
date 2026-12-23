@@ -2303,7 +2303,8 @@ Requirements R9.
     `supervision-dispatch.pr-poll` wakes plan reconciliation at the watch interval, backing off on unchanged
     waits. `supervision_dispatch_feedback` keeps the head, verdict digests, delivery and fix run IDs, state
     and attempt count by permanent assignment. The existing assigned delivery queue carries the bounded
-    untrusted data. A pending check or review spends no attempts. Ready is a status, not a merge operation.
+    untrusted data. A pending check or review spends no attempts. Ready queues a candidate for an active
+    slot, with the same return priority as other pending work. Reading Current work never submits it.
   - Recheck the assigned lease and fresh assessment at delivery and classification. Only that orchestrator
     can classify human or bot comments as nonblocking, flag routine bot issues when human feedback is
     nonblocking, or request a hold. Never forward a human request for automatic edits. Only a routine
@@ -2320,8 +2321,20 @@ Requirements R9.
     on Home. An answer alone cannot clear it. After End the scheduler stays off. For a submitted operation
     still awaiting reconciliation, Home shows one read-only notice with the known outcome, including the PR
     number if confirmed, unless a supervised decision already covered it. No automatic retries.
-    A future combined opt-in must cover merge explicitly and revalidate the original PR, reviewed head,
-    checks, reviews and feedback before head-matched dispatch. No auto-merge.
+  - Only fixtures grant combined consent. On the active reconciliation job, `PullRequestsKey.mergePublication`
+    checks the reviewed revision, checkout, current gates and grant. Read GitHub again after admission,
+    including the original PR, base, head, checks, reviews and exact feedback verdicts. Route changed
+    evidence back through the watch. At launch recheck the job, lease, assignment, scope, generation,
+    decisions and review. Commit `mergeSubmittedAt` on the publication before `gh pr merge` with explicit
+    repository, number and `--match-head-commit`. Never enable auto-merge or resubmit, even on timeout.
+  - A command exit is not proof. `reconcileMerge` checks the original binding and reviewed head against
+    fresh GitHub merge evidence from the project folder. The stored agent ID identifies the publication
+    even after End. The discover job also reconciles outstanding submissions read-only across restarts.
+    Refresh cannot replace the head or undo a verified result. Record `mergeOid` with the publication
+    and PR view before scheduling normal auto-archive in the same transaction. `publicationStatus` exposes
+    submission and result separately. A verified result no longer needs a live chat or worktree. Dependents
+    still need fresh `verifyMerge` evidence matching both commits and `verifyCheckout` ancestry of the merge
+    commit in the new checkout. Production approval remains disconnected.
 - Resubmission (ADR 0244). `github_pr_declines` keeps the declined approval, requester, decision time, filed
   branch, head and base by workspace. A repeat decline replaces it; adopting a PR clears it. A bare decline
   starts no work. Only by direction, refile unchanged code with revised text without repeat review: same clean

@@ -419,8 +419,18 @@ export class Gh {
   }
 
   /** Merges with a merge commit if the PR head is still `headId`; the branch stays. */
-  async merge(cwd: string, number: number, headId: string): Promise<void> {
-    await this.ok(cwd, ["pr", "merge", String(number), "--merge", "--match-head-commit", headId]);
+  async merge(
+    cwd: string,
+    number: number,
+    headId: string,
+    delegated?: { repository: string; submit(): void },
+  ): Promise<void> {
+    const args = ["pr", "merge", String(number), "--merge", "--match-head-commit", headId];
+    if (delegated) {
+      args.push(`--repo=${delegated.repository}`);
+      delegated.submit();
+    }
+    await this.ok(cwd, args);
   }
 
   /** The failed steps' log of a job, or the reason it could not be read. */

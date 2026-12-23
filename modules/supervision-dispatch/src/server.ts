@@ -145,7 +145,7 @@ export const supervisionDispatchModule: ServerModule = {
           feedback.cancel(reference, plan?.state === "ended");
       exchanges.reconcile();
       schedule.control(request.versionId);
-      if (plan?.state === "ended") home.changed();
+      home.changed();
       if (plan) schedule.notify(plan.projectId);
       return c.json(plan);
     });
@@ -154,7 +154,7 @@ export const supervisionDispatchModule: ServerModule = {
       store.get<Claim>("SELECT * FROM supervision_dispatch_claims WHERE reference = ?", reference);
 
     const publicationIssue = (id: string) => `publication:${id}`;
-    // End stops the scheduler permanently. Surface late receipts without offering to resume work.
+    // A stopped plan cannot raise a decision for a late receipt.
     home.register("supervision-dispatch", () =>
       prs.unreconciledPublications().flatMap(({ workspaceId, reference, at, detail }) => {
         const reserved = claim(reference);
@@ -162,7 +162,12 @@ export const supervisionDispatchModule: ServerModule = {
         const { versionId, cardId } = reserved;
         const plan = slots.plan(versionId);
         if (
-          plan?.state !== "ended" ||
+          !plan ||
+          (plan.state !== "ended" &&
+            !(
+              plan.state === "paused" &&
+              prs.publicationStatus(workspaceId)?.mergeSubmittedAt != null
+            )) ||
           exchanges.decision({
             projectId: plan.projectId,
             versionId,
@@ -175,7 +180,7 @@ export const supervisionDispatchModule: ServerModule = {
           {
             id: workspaceId,
             at,
-            title: "Check GitHub after supervision ended",
+            title: `Check GitHub after supervision ${plan.state}`,
             detail,
             href: `#/workspaces/${workspaceId}`,
           },
@@ -1347,17 +1352,28 @@ export const supervisionDispatchModule: ServerModule = {
       if (!row?.chatId || !row.deliveryId) return;
       try {
         const current = work(row);
-        if (current)
+        if (current) {
+          const pending = !!current.intent || current.pending.length > 0;
+          const status = prs.publicationStatus(row.workspaceId);
+          const merge =
+            !pending &&
+            status?.published &&
+            !status.mergeOid &&
+            status.mergeSubmittedAt === null &&
+            feedback.read(reference)?.state === "ready";
           return {
             busy: current.busy,
             replacement: current.replacement,
-            pending: !!current.intent || current.pending.length > 0,
+            merge,
+            pending: pending || !!merge,
             failed: current.failed || current.unresolved,
           };
+        }
       } catch (error) {
         if (!(error instanceof ApiError && error.code === "agent_not_found")) throw error;
         return {
           busy: !!pipelines.pending(row.workspaceId)?.running || stageBusy(row.workspaceId),
+          merge: false,
           pending: false,
           replacement: undefined,
           failed: true,
@@ -1371,7 +1387,7 @@ export const supervisionDispatchModule: ServerModule = {
     function awaitingResult(path: Path) {
       return path.bindings.some((binding) => {
         const id = binding.workspaceId;
-        if (prs.storedOpen(id)) return true;
+        if (workspaces.archiving().has(id) || prs.storedOpen(id)) return true;
         const submission = evidence.submission(binding);
         if (submission) return submission.returned;
         return !prs.storedState(id) && cards.get(binding.cardId).column !== "done";
@@ -1385,6 +1401,7 @@ export const supervisionDispatchModule: ServerModule = {
       rechecking = false,
     ): Promise<Observation> {
       const reserved = claim(reference);
+      const lease = slots.lease(reference);
       const slot = slots.slot(reference);
       const workspaceId = reserved?.workspaceId;
       const chat =
@@ -1489,6 +1506,21 @@ export const supervisionDispatchModule: ServerModule = {
           return blocked("Workspace binding changed", "scope");
         if (pr && (pr.base !== grant.base || pr.line !== copy.line))
           return blocked("PR target changed", "scope");
+        const status = grant.publication && prs.publicationStatus(workspaceId);
+        if (status && (status.mergeOid || status.mergeSubmittedAt !== null)) {
+          cause = "publication";
+          if (status.busy) return show("active", "Verifying submitted merge");
+          if (!status.mergeOid && poll?.()) await prs.reconcileMerge(workspaceId);
+          const proof = await prs.verifyMerge({
+            projectId: plan.projectId,
+            workspaceId,
+            base: grant.base,
+          });
+          if (!proof.ok || supervised(status.runId)?.grantHash !== reserved.grantHash)
+            return blocked("Verify the merge on GitHub. Do not retry the submission.", cause);
+          info.prNumber = proof.number;
+          return show("complete", "Verified merge", true);
+        }
         const failure = intervention(workspaceId, run);
         if (failure) return blocked(failure, "failure");
         if (run?.paused || run?.state === "waiting_user")
@@ -1557,12 +1589,30 @@ export const supervisionDispatchModule: ServerModule = {
             return show("waiting", "Waiting for fresh PR evidence");
           cause = "publication";
           hold = "Cannot verify the supervised PR";
+          const launch =
+            current.merge && lease?.state === "active"
+              ? () => {
+                  const live = activity(reference);
+                  if (
+                    !live?.merge ||
+                    live.busy ||
+                    live.failed ||
+                    !isDeepStrictEqual(lease, slots.lease(reference))
+                  )
+                    throw denied("The merge assignment or lease changed");
+                }
+              : undefined;
           const watch =
-            !current.busy && (!current.pending || rechecking) && poll?.()
-              ? await feedback.poll(feedbackTarget(workspaceId, chatId, coverage), poll, rechecking)
+            !current.busy && (!current.pending || rechecking || launch) && poll?.()
+              ? await feedback.poll(
+                  feedbackTarget(workspaceId, chatId, coverage),
+                  poll,
+                  rechecking,
+                  launch,
+                )
               : feedback.read(reference);
           if (watch?.state === "hold") return blocked(watch.reason, cause);
-          if (watch && (!current.pending || rechecking)) {
+          if (watch && (!current.pending || rechecking || launch)) {
             const answering = watch.state === "triage" || watch.state === "routine";
             return show(
               answering && slot?.state === "active" ? "active" : "waiting",
@@ -1678,7 +1728,9 @@ export const supervisionDispatchModule: ServerModule = {
       if (!cause || plan.state !== "active" || !current?.()) return view;
       const issueId =
         request?.requestId ??
-        (view.workspaceId && prs.publicationHeld(view.workspaceId)
+        (view.workspaceId &&
+        (prs.publicationHeld(view.workspaceId) ||
+          prs.publicationStatus(view.workspaceId)?.mergeSubmittedAt != null)
           ? publicationIssue(view.workspaceId)
           : host.newId());
       const issue = { projectId, versionId, cardId, issueId };
@@ -1698,7 +1750,10 @@ export const supervisionDispatchModule: ServerModule = {
       slots,
       inspect,
       work: activity,
-      wake: (reference) => wake(reference, true),
+      wake: (reference) => {
+        if (activity(reference)?.merge) schedule.changed(false);
+        else wake(reference, true);
+      },
       dispatch: attempt(dispatch),
       reacquire: attempt((reference) => reacquire(reference, true)),
     });

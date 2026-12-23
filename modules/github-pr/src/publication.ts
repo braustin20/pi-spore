@@ -11,7 +11,12 @@ import {
   type ServerHost,
 } from "@pi-spore/module-api";
 import { PublicationInspection, type PullRequest, parse, type Workspace } from "@pi-spore/shared";
-import type { CheckPublication, PullRequests } from "./contract.js";
+import type {
+  CheckPublication,
+  PublicationAssessment,
+  PublicationTarget,
+  PullRequests,
+} from "./contract.js";
 import type { Gh, PrView } from "./gh.js";
 import { assessOpen, MergeEvidence } from "./readiness.js";
 
@@ -26,6 +31,9 @@ interface Publication {
   workspaceId: string;
   reference: string;
   submittedAt: number;
+  agentId: string | null;
+  mergeSubmittedAt: number | null;
+  mergeOid: string | null;
   binding: string;
   intent: string;
   runId: string;
@@ -63,6 +71,7 @@ export function publications(
     refusePending(id: string): void;
     changed(id: string): void;
     record(workspace: Workspace, view: PrView): void;
+    merged(id: string, pr: PullRequest, mergeOid: string): void;
   },
 ) {
   const { store } = host;
@@ -87,20 +96,23 @@ export function publications(
 
   function unreconciledPublications() {
     return store
-      .all<Publication>("SELECT * FROM github_pr_publications WHERE phase != 'published'")
+      .all<Publication>(`SELECT * FROM github_pr_publications WHERE phase != 'published'
+        OR (mergeSubmittedAt IS NOT NULL AND mergeOid IS NULL)`)
       .filter(({ workspaceId }) => !busy.has(workspaceId))
-      .map(({ workspaceId, reference, submittedAt: at, phase, number }) => ({
+      .map(({ workspaceId, reference, submittedAt, mergeSubmittedAt, phase, number }) => ({
         workspaceId,
         reference,
-        at,
+        at: mergeSubmittedAt ?? submittedAt,
         detail:
-          phase === "confirmed"
-            ? `GitHub PR #${number} needs verification.`
-            : phase === "pushed"
-              ? "The branch was pushed. No PR was requested."
-              : phase === "creating"
-                ? "PR creation was submitted but could not be confirmed."
-                : "The push was submitted but could not be confirmed.",
+          mergeSubmittedAt !== null
+            ? `Merge submitted for PR #${number}. Verify it on GitHub before continuing. Do not retry.`
+            : phase === "confirmed"
+              ? `GitHub PR #${number} needs verification.`
+              : phase === "pushed"
+                ? "The branch was pushed. No PR was requested."
+                : phase === "creating"
+                  ? "PR creation was submitted but could not be confirmed."
+                  : "The push was submitted but could not be confirmed.",
       }));
   }
 
@@ -135,37 +147,51 @@ export function publications(
     });
   }
 
-  const assessPublication: PullRequests["assessPublication"] = async ({
-    workspaceId: id,
-    agentId,
-    reference,
-    repository,
-    line,
-    base,
-    nonblocking,
-    routineBots,
-  }) => {
+  async function inspect(
+    target: PublicationTarget,
+    launch?: () => void,
+  ): Promise<PublicationAssessment> {
+    const {
+      workspaceId: id,
+      agentId,
+      reference,
+      repository,
+      line,
+      base,
+      nonblocking,
+      routineBots,
+    } = target;
     try {
       const row = load(id);
-      if (row?.phase !== "published" || !row.number || !row.head || row.reference !== reference)
+      if (
+        row?.phase !== "published" ||
+        !row.number ||
+        !row.head ||
+        row.reference !== reference ||
+        row.agentId !== agentId
+      )
         throw uncertain();
       const { number, url, head: headId, binding, runId } = row;
       if (url !== `https://${repository}/pull/${number}`) throw uncertain();
       const workspace = workspaces.get(id);
       const { projectId } = workspace;
       const project = await projects.get(projectId);
-      const { pr, baseId } = await gh.verifyTarget(
-        project.path,
-        { repository, line, base, assess: true },
-        headId,
-        number,
-      );
-      if (
-        !pr ||
-        binding !==
-          digest(projectId, id, agentId, reference, repository, line, base, pr.title, pr.body)
-      )
-        throw uncertain();
+      const remote = async () => {
+        const { pr, baseId } = await gh.verifyTarget(
+          project.path,
+          { repository, line, base, assess: true },
+          headId,
+          number,
+        );
+        if (
+          !pr ||
+          binding !==
+            digest(projectId, id, agentId, reference, repository, line, base, pr.title, pr.body)
+        )
+          throw uncertain();
+        return { pr, baseId };
+      };
+      const { pr, baseId } = await remote();
 
       function current() {
         const view = local.stored(id);
@@ -193,40 +219,146 @@ export function publications(
         if (
           stored.pr.state === "closed" ||
           (stored.pr.state === "merged" && !stored.mergeOid) ||
-          (stored.mergeOid && stored.mergeOid !== mergeOid)
+          (stored.mergeOid && stored.mergeOid !== mergeOid) ||
+          (row.mergeOid && row.mergeOid !== mergeOid)
         )
           throw uncertain();
         return { state: "merged", number, headId, mergeOid };
       }
 
-      if (pr.state !== "OPEN" || !matchesRevision(row, baseId)) throw uncertain();
+      if (
+        pr.state !== "OPEN" ||
+        row.mergeSubmittedAt !== null ||
+        row.mergeOid ||
+        !matchesRevision(row, baseId)
+      )
+        throw uncertain();
       const result = assessOpen(pr, baseId, nonblocking, routineBots);
+      const authority =
+        launch && result.state === "ready"
+          ? await check?.({ workspaceId: id, agentId }, { projectId, repository, base, line })
+          : undefined;
       const review = await pipelines.reviewedPublication?.(
         { workspaceId: id, agentId },
         { base, line, headId },
       );
       if (review?.runId !== runId) throw uncertain();
       await reviewedTarget(workspace, { repository, line, headId, baseId }, review.from);
-      review.recheck();
-      local.refusePending(id);
-      const stored = current();
-      if (
-        held(id) ||
-        busy.has(id) ||
-        stored.pr.state !== "open" ||
-        stored.mergeOid ||
-        stored.workspace.state !== "active" ||
-        stored.workspace.path !== workspace.path
-      )
-        throw uncertain();
-      return result;
+      const recheck = () => {
+        review.recheck();
+        local.refusePending(id);
+        const stored = current();
+        if (
+          held(id) ||
+          busy.has(id) ||
+          stored.pr.state !== "open" ||
+          stored.mergeOid ||
+          stored.workspace.state !== "active" ||
+          stored.workspace.path !== workspace.path
+        )
+          throw uncertain();
+      };
+      recheck();
+      if (!launch || result.state !== "ready") return result;
+      if (!authority || authority.reference !== reference) throw denied();
+      const fresh = await remote();
+      if (fresh.pr.state !== "OPEN" || fresh.baseId !== baseId) throw uncertain();
+      const final = assessOpen(fresh.pr, baseId, nonblocking, routineBots);
+      if (final.state !== "ready") return final;
+      let submitted = false;
+      try {
+        await gh
+          .merge(project.path, number, headId, {
+            repository,
+            submit() {
+              store.transaction(() => {
+                recheck();
+                authority.recheck();
+                authority.requireRun(runId);
+                launch();
+                store.run(
+                  "UPDATE github_pr_publications SET mergeSubmittedAt = ? WHERE workspaceId = ?",
+                  host.now(),
+                  id,
+                );
+              });
+              submitted = true;
+              busy.add(id);
+            },
+          })
+          .catch(() => {
+            if (!submitted) throw uncertain();
+          });
+        // Even a timeout may have merged. Only an exact read can settle this submission.
+        return await reconcileMerge(id);
+      } finally {
+        if (submitted) {
+          busy.delete(id);
+          local.changed(id);
+          home.changed();
+        }
+      }
     } catch {
       return {
         state: "hold",
         reason: "Cannot verify the owned PR, reviewed revision and GitHub evidence",
       };
     }
-  };
+  }
+
+  async function verifyMerged(id: string) {
+    const row = load(id);
+    const pr = local.stored(id)?.pr;
+    if (!row?.agentId || !pr || !row.url) throw uncertain();
+    const result = await inspect({
+      workspaceId: id,
+      agentId: row.agentId,
+      reference: row.reference,
+      repository: row.url.slice("https://".length, row.url.lastIndexOf("/pull/")),
+      line: pr.line,
+      base: pr.base,
+    });
+    if (result.state !== "merged" || !isDeepStrictEqual(row, load(id))) throw uncertain();
+    return { result, pr };
+  }
+
+  async function reconcileMerge(id: string): Promise<PublicationAssessment> {
+    try {
+      const { result, pr } = await verifyMerged(id);
+      store.transaction(() => {
+        const row = load(id);
+        if (row?.mergeOid === result.mergeOid) return;
+        if (
+          row?.phase !== "published" ||
+          row.head !== result.headId ||
+          row.mergeOid ||
+          !ownsOpen(id)
+        )
+          throw uncertain();
+        store.run(
+          "UPDATE github_pr_publications SET mergeOid = ? WHERE workspaceId = ?",
+          result.mergeOid,
+          id,
+        );
+        local.merged(id, pr, result.mergeOid);
+      });
+      return result;
+    } catch {
+      return { state: "hold", reason: "Verify the merge on GitHub. Do not retry the submission." };
+    }
+  }
+
+  async function manualSend<T>(id: string, send: () => Promise<T>) {
+    if (!load(id) && !assigned?.(id)) return send();
+    if (busy.has(id) || load(id)?.mergeSubmittedAt != null) throw uncertain();
+    busy.add(id);
+    try {
+      return await send();
+    } finally {
+      busy.delete(id);
+      local.changed(id);
+    }
+  }
 
   async function prepare(caller: BridgeCaller, proposal: PublicationInspection, row?: Publication) {
     const { workspaceId } = caller;
@@ -234,7 +366,8 @@ export function publications(
     const workspace = workspaces.get(workspaceId);
     const { projectId, path } = workspace;
     const authority = await check?.(caller, { projectId, repository, base, line });
-    if (!authority || held(workspaceId)) throw denied();
+    if (!authority || held(workspaceId) || load(workspaceId)?.mergeSubmittedAt != null)
+      throw denied();
     if (!pipelines.reviewedPublication)
       throw new ApiError(422, "not_supported", "No supervised review evidence provider");
     const review = await pipelines.reviewedPublication(caller, { base, line, headId });
@@ -290,7 +423,7 @@ export function publications(
   async function execute({ caller, operation, inspection }: Delegated): Promise<PullRequest> {
     const { workspaceId: id, agentId } = caller;
     if (caller.readOnly || !agentId || assigned?.(id) !== agentId) throw denied();
-    if (held(id)) throw uncertain();
+    if (held(id) || load(id)?.mergeSubmittedAt != null) throw uncertain();
     if (busy.has(id))
       throw new ApiError(409, "publication_busy", "Publication already in progress");
     const proposal = Object.freeze({ ...inspection });
@@ -334,7 +467,7 @@ export function publications(
       }
       function save(next: Publication) {
         store.run(
-          `INSERT INTO github_pr_publications VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          `INSERT INTO github_pr_publications VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL)
           ON CONFLICT(workspaceId) DO UPDATE SET intent=excluded.intent, runId=excluded.runId,
           phase=excluded.phase, head=excluded.head, number=excluded.number, url=excluded.url,
           submittedAt=excluded.submittedAt`,
@@ -348,6 +481,7 @@ export function publications(
           next.number,
           next.url,
           next.submittedAt,
+          agentId,
         );
         row = next;
       }
@@ -355,6 +489,9 @@ export function publications(
         const pushing: Publication = {
           workspaceId: id,
           reference,
+          agentId,
+          mergeSubmittedAt: null,
+          mergeOid: null,
           binding,
           intent,
           runId,
@@ -434,7 +571,11 @@ export function publications(
   }
   return {
     execute,
-    assessPublication,
+    manualSend,
+    assessPublication: (target: PublicationTarget) => inspect(target),
+    mergePublication: inspect,
+    reconcileMerge,
+    verifyMerged,
     preflightPublication,
     publicationHeld: held,
     publicationStatus(id: string) {
@@ -445,6 +586,8 @@ export function publications(
           published: row.phase === "published",
           runId: row.runId,
           head: row.head,
+          mergeSubmittedAt: row.mergeSubmittedAt,
+          mergeOid: row.mergeOid,
         };
     },
     unreconciledPublications,
