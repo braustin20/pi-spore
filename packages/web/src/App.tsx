@@ -1,8 +1,12 @@
 import { useApi, type WebPage } from "@pi-spore/module-api";
 import {
+  Button,
   cn,
+  Dialog,
   EmptyState,
   Page,
+  PhoneHeaderSlot,
+  SectionLabel,
   SporeLogo,
   ThemeMenu,
   Toaster,
@@ -10,16 +14,16 @@ import {
   TooltipProvider,
   usePhone,
 } from "@pi-spore/ui";
-import { MapPinOff } from "lucide-react";
+import { ChevronRight, MapPinOff, Menu, WifiOff, X } from "lucide-react";
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { findPage, railActive, useHashPath } from "./router.js";
 import { lockDocumentScroll } from "./scroll-lock.js";
 import { followVisualViewport } from "./viewport-inset.js";
 
 const HEALTH_EVERY_MS = 30_000;
 
-/** A dot in the top bar: green while the server answers /health, red when it does not. */
-function ServerStatus() {
+function useServerHealth() {
   const api = useApi();
   const [ok, setOk] = useState<boolean | undefined>();
   useEffect(() => {
@@ -36,10 +40,18 @@ function ServerStatus() {
       clearInterval(timer);
     };
   }, [api]);
+  return ok;
+}
+
+function ServerStatus({ ok }: { ok: boolean | undefined }) {
   const label =
     ok === undefined ? "Checking the server" : ok ? "Server connected" : "Server not reachable";
   return (
-    <span role="status" title={label} className="flex items-center gap-1.5 px-2 text-xs text-muted">
+    <span
+      role="status"
+      title={label}
+      className="flex items-center gap-1.5 px-2 text-xs text-muted max-md:gap-3 max-md:px-4 max-md:text-sm"
+    >
       <span
         aria-hidden="true"
         className={cn(
@@ -47,7 +59,7 @@ function ServerStatus() {
           ok === undefined ? "bg-muted" : ok ? "bg-ok" : "bg-fail",
         )}
       />
-      <span className="sr-only">{label}</span>
+      <span className="md:sr-only">{label}</span>
     </span>
   );
 }
@@ -56,60 +68,79 @@ const noBadge = () => 0;
 const alwaysVisible = () => true;
 const noHref = () => undefined;
 
-/** Follows the visual viewport on phones. See the phone rules in packages/ui/src/styles.css. */
-function useKeyboardInset() {
-  const phone = usePhone();
+function useKeyboardInset(phone: boolean) {
   useEffect(() => (phone ? lockDocumentScroll(document) : undefined), [phone]);
   // iOS Safari does not shrink the layout or dvh for the on-screen keyboard, so the composer would sit under it.
   useEffect(() => (phone ? followVisualViewport(window) : undefined), [phone]);
 }
 
-/** `inHeader` is the phone row in the top bar: bigger touch targets, and the lit mark sits under the icon. */
+function Badge({ count, inline = false }: { count: number; inline?: boolean }) {
+  if (count <= 0) return null;
+  return (
+    <span
+      aria-hidden="true"
+      className={cn(
+        "rounded-full bg-accent px-1 text-center font-mono font-semibold text-on-accent",
+        inline
+          ? "min-w-5 text-xs leading-5"
+          : "absolute -top-0.5 -right-0.5 min-w-4 text-[10px] leading-4",
+      )}
+    >
+      {count > 99 ? "99+" : count}
+    </span>
+  );
+}
+
 function RailLink({
   page,
   path,
-  inHeader = false,
+  drawer,
 }: {
   page: WebPage;
   path: string;
-  inHeader?: boolean;
+  drawer?: HTMLElement | null;
 }) {
   const Icon = page.rail?.icon;
   // The page list never changes after load, so each link always calls the same hooks.
   const count = (page.rail?.useBadge ?? noBadge)();
   const visible = (page.rail?.useVisible ?? alwaysVisible)();
   const href = (page.rail?.useHref ?? noHref)();
+  if (drawer === null) return null;
   const active = railActive(page.path, path);
-  if (!visible) return null;
   const label = count > 0 ? `${page.title} (${count})` : page.title;
-  return (
-    <Tooltip label={label}>
-      <a
-        href={href ?? `#${page.path}`}
-        aria-label={label}
-        aria-current={active ? "page" : undefined}
-        className={cn(
-          "relative flex items-center justify-center rounded-lg text-muted hover:bg-raised hover:text-fg",
-          inHeader ? "size-11 shrink-0" : "size-10",
-          active &&
-            "bg-raised text-accent-strong before:absolute before:rounded-full before:bg-accent hover:text-accent-strong",
-          active &&
-            (inHeader
-              ? "before:inset-x-2 before:bottom-0 before:h-0.5"
-              : "before:inset-y-2 before:-left-2 before:w-0.5"),
-        )}
-      >
-        {Icon && <Icon className="size-5" />}
-        {count > 0 && (
-          <span
-            aria-hidden="true"
-            className="absolute -top-0.5 -right-0.5 min-w-4 rounded-full bg-accent px-1 text-center font-mono text-[10px] leading-4 font-semibold text-on-accent"
-          >
-            {count > 99 ? "99+" : count}
-          </span>
-        )}
-      </a>
-    </Tooltip>
+  const link = (
+    <a
+      href={href ?? `#${page.path}`}
+      aria-label={label}
+      aria-current={active ? "page" : undefined}
+      className={cn(
+        "relative flex items-center rounded-lg hover:bg-raised",
+        drawer
+          ? "min-h-12 gap-3 px-3 font-medium text-fg no-underline"
+          : "size-10 justify-center text-muted hover:text-fg",
+        active && "bg-raised text-accent-strong hover:text-accent-strong",
+        active &&
+          !drawer &&
+          "before:absolute before:inset-y-2 before:-left-2 before:w-0.5 before:rounded-full before:bg-accent",
+      )}
+    >
+      {Icon && <Icon className={cn("size-5 shrink-0", drawer && !active && "text-muted")} />}
+      {drawer && <span className="min-w-0 flex-1 truncate">{page.title}</span>}
+      <Badge count={count} inline={!!drawer} />
+      {drawer &&
+        (active ? (
+          <span className="text-xs font-semibold">Viewing</span>
+        ) : (
+          <ChevronRight className="size-4 shrink-0 text-muted" />
+        ))}
+    </a>
+  );
+  if (!drawer) return visible ? <Tooltip label={label}>{link}</Tooltip> : null;
+  return createPortal(
+    <div className="border-b border-line last:border-0 empty:hidden">
+      {visible && <Dialog.Close asChild>{link}</Dialog.Close>}
+    </div>,
+    drawer,
   );
 }
 
@@ -119,17 +150,78 @@ function railItems(pages: readonly WebPage[]): WebPage[] {
     .sort((a, b) => (a.rail?.order ?? 0) - (b.rail?.order ?? 0));
 }
 
-/** The rail on wide screens. Phones get the same links in the top bar instead. */
-function Rail({ items, path }: { items: readonly WebPage[]; path: string }) {
+function PhoneMenu({
+  items,
+  path,
+  ok,
+}: {
+  items: readonly WebPage[];
+  path: string;
+  ok: boolean | undefined;
+}) {
+  const [open, setOpen] = useState(false);
+  const [drawer, setDrawer] = useState<HTMLElement | null>(null);
+  const count = (items.find((page) => page.path === "/")?.rail?.useBadge ?? noBadge)();
+  useEffect(() => {
+    const close = () => setOpen(false);
+    window.addEventListener("hashchange", close);
+    return () => window.removeEventListener("hashchange", close);
+  }, []);
   return (
-    <nav
-      aria-label="Main"
-      className="flex w-14 shrink-0 flex-col items-center gap-1 border-r border-line bg-panel py-2 max-md:hidden"
-    >
+    <Dialog.Root open={open} onOpenChange={setOpen}>
+      <Dialog.Trigger asChild>
+        <Button
+          variant="ghost"
+          size="icon"
+          className="relative text-fg [&_svg]:size-6"
+          aria-label={count > 0 ? `Menu, Home (${count})` : "Menu"}
+        >
+          <Menu />
+          <Badge count={count} />
+        </Button>
+      </Dialog.Trigger>
+      {/* Keep async resume destinations ready before the drawer opens. */}
       {items.map((page) => (
-        <RailLink key={page.path} page={page} path={path} />
+        <RailLink key={page.path} page={page} path={path} drawer={drawer} />
       ))}
-    </nav>
+      <Dialog.Portal>
+        <Dialog.Overlay className="fixed inset-0 z-50 bg-bg/75" />
+        <Dialog.Content
+          aria-describedby={undefined}
+          className="fixed top-[var(--app-top,0px)] left-0 z-50 h-[var(--app-height,100dvh)] w-[84%] overflow-y-auto rounded-r-2xl border-r border-line bg-panel pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]"
+          onPointerDownOutside={(event) => {
+            // Radix sees the portaled links as outside its React tree.
+            if (event.target instanceof Node && drawer?.contains(event.target))
+              event.preventDefault();
+          }}
+        >
+          <div className="flex h-14 items-center justify-between border-b border-line pr-2 pl-5">
+            <Dialog.Title className="flex items-center gap-2 text-base font-semibold">
+              <SporeLogo className="size-6 text-accent" />
+              pi-spore<span className="sr-only"> menu</span>
+            </Dialog.Title>
+            <Dialog.Close asChild>
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label="Close menu"
+                className="[&_svg]:size-5"
+              >
+                <X />
+              </Button>
+            </Dialog.Close>
+          </div>
+          <nav ref={setDrawer} aria-label="Main" className="p-2" />
+          <div className="border-y border-line px-2 py-3">
+            <SectionLabel className="mb-1 px-3">Appearance</SectionLabel>
+            <ThemeMenu drawer />
+          </div>
+          <div className="p-4">
+            <ServerStatus ok={ok} />
+          </div>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 }
 
@@ -137,46 +229,68 @@ export function App({ pages }: { pages: readonly WebPage[] }) {
   const path = useHashPath();
   const found = findPage(pages, path);
   const items = railItems(pages);
-  useKeyboardInset();
+  const phone = usePhone();
+  const [slot, setSlot] = useState<HTMLDivElement | null>(null);
+  const ok = useServerHealth();
+  useKeyboardInset(phone);
   return (
     <TooltipProvider delayDuration={300}>
       <div className="flex h-full flex-col">
-        <header
-          data-hide-while-typing
-          className="flex h-11 shrink-0 items-center gap-3 border-b border-line bg-panel pr-2 pl-4 max-md:h-12 max-md:gap-1 max-md:pl-1"
-        >
-          {/* Phones: the Home link in the row below takes the logo's place, so all links fit. */}
-          <a
-            href="#/"
-            className="flex items-center gap-2 font-semibold text-fg no-underline max-md:hidden"
-          >
-            <SporeLogo className="size-5 text-accent" />
-            pi-spore
-          </a>
-          <nav
-            aria-label="Main"
-            className="relative flex min-w-0 flex-1 items-center overflow-x-auto [scrollbar-width:none] md:hidden"
-          >
-            {items.map((page) => (
-              <RailLink key={page.path} page={page} path={path} inHeader />
-            ))}
-          </nav>
-          <div className="flex-1 max-md:hidden" />
-          <ThemeMenu />
-          <ServerStatus />
-        </header>
-        <div className="flex min-h-0 flex-1">
-          <Rail items={items} path={path} />
-          <main className="min-w-0 flex-1">
-            {found ? (
-              <found.page.component params={found.params} />
-            ) : (
-              <Page>
-                <EmptyState icon={MapPinOff} title="No page here">
-                  Nothing lives at <code>{path}</code>. Pick a page in the rail.
-                </EmptyState>
-              </Page>
+        {phone ? (
+          <div className="shrink-0 bg-panel pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]">
+            <header className="flex h-14 items-center gap-2 border-b border-line px-2">
+              <PhoneMenu items={items} path={path} ok={ok} />
+              <div ref={setSlot} className="min-w-0 flex-1">
+                <div className="hidden truncate text-base font-semibold only:block">
+                  {found?.page.title ?? "No page here"}
+                </div>
+              </div>
+            </header>
+            {ok === false && (
+              <div
+                role="status"
+                className="flex min-h-8 items-center justify-center gap-2 border-b border-fail bg-raised px-2 text-sm font-medium text-fail"
+              >
+                <WifiOff className="size-4 shrink-0" />
+                Server not reachable. Retrying…
+              </div>
             )}
+          </div>
+        ) : (
+          <header className="flex h-11 shrink-0 items-center gap-3 border-b border-line bg-panel pr-2 pl-4">
+            <a href="#/" className="flex items-center gap-2 font-semibold text-fg no-underline">
+              <SporeLogo className="size-5 text-accent" />
+              pi-spore
+            </a>
+            <div className="flex-1" />
+            <ThemeMenu />
+            <ServerStatus ok={ok} />
+          </header>
+        )}
+        <div className="flex min-h-0 flex-1">
+          {!phone && (
+            <nav
+              aria-label="Main"
+              className="flex w-14 shrink-0 flex-col items-center gap-1 border-r border-line bg-panel py-2"
+            >
+              {items.map((page) => (
+                <RailLink key={page.path} page={page} path={path} />
+              ))}
+            </nav>
+          )}
+          <main className="min-w-0 flex-1">
+            <PhoneHeaderSlot value={slot}>
+              {found ? (
+                <found.page.component params={found.params} />
+              ) : (
+                <Page>
+                  <EmptyState icon={MapPinOff} title="No page here">
+                    Nothing lives at <code>{path}</code>. Pick a page in the{" "}
+                    {phone ? "menu" : "rail"}.
+                  </EmptyState>
+                </Page>
+              )}
+            </PhoneHeaderSlot>
           </main>
         </div>
       </div>

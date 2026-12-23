@@ -18,6 +18,7 @@ export { ModelPicker, ModelPickerList, type PickerModel } from "./components/mod
 export { Notice } from "./components/notice.js";
 export { Page, PageHeader } from "./components/page.js";
 export { Panel, PanelHeader } from "./components/panel.js";
+export { PhoneHeader, PhoneHeaderSlot } from "./components/phone-header.js";
 export { isPanelResizing, onPanelResizeEnd, ResizeHandle } from "./components/resize-handle.js";
 export { SectionLabel } from "./components/section-label.js";
 export { Spinner } from "./components/spinner.js";

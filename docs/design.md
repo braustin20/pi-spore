@@ -24,7 +24,7 @@ Colors are swappable. The look of the components (shapes, spacing, type, layout)
 - In Tailwind classes the tokens are colors with the same names, except `--text` is `fg` and `--text-muted` is
   `muted`: `bg-panel`, `text-fg`, `text-muted`, `border-line`, `bg-accent text-on-accent`. The default Tailwind
   palette is removed, so a raw color class does not exist.
-- A theme menu (top bar and Settings) lists the themes with a color preview and applies the choice at once,
+- A theme menu (desktop top bar, phone drawer and Settings) lists the themes with a color preview and applies the choice at once,
   without a reload.
 - v1 keeps the choice in the browser (`localStorage`). When the settings module lands, it moves to
   `~/.pi-spore/settings.json`, so the CLI and every browser share it.
@@ -107,8 +107,13 @@ later):
 
 What exists now:
 
-- **Rail:** Home, Board, Runs, Workspaces, Agents, Usage and Settings. The phone header has the same links.
-  A module adds an entry with `rail: { order, icon }` on its page.
+- **Rail:** Home, Board, Runs, Workspaces, Agents, Usage and Settings. A module adds an entry with
+  `rail: { order, icon }` on its page.
+- **Phone navigation:** a 56 px bar below the safe inset stays visible while typing. Menu shows the Home
+  count when positive. The page title fills the remaining space unless the page supplies its own title,
+  second line and actions. Each line truncates separately. A server outage adds a retry strip below the bar.
+  Menu opens a left drawer over the dimmed page. The drawer lists the rail destinations by name, marks the
+  current one and shows the theme and server status. It scrolls on short screens.
 - **Settings:** full-width Projects and External agents links with icons and trailing chevrons sit above Global
   settings. Settings stays lit on their pages. Model servers comes directly before Role models.
   There are no Providers or Hermes panels or reserved spaces for them.
@@ -135,7 +140,7 @@ What exists now:
 - **Agents:** the centered directory and the switcher group Projects and External. Each external row shows
   the assistant above the project. The list sits beside the conversation, without workspace rows or Details.
   On phones it opens from the header as a bottom sheet and closes on selection. The bot stays lit. The rail
-  and phone header resume the last successful view or open the directory if it is no longer available.
+  and phone drawer resume the last successful view or open the directory if it is no longer available.
   An external header names both assistant and project. Plain messages distinguish the assistant, the project's
   agent and you. Reply opens a composer for that message with the destination and original text.
 - **Project Agent:** open from Agents or Workspaces. The header names the project and Project Agent. Status belongs
@@ -229,7 +234,7 @@ What exists now:
   Graph appears after Agents only for a lane fork or join or a parallel stage group. Compact pods show names,
   outcomes and waits in words. Dashed lines show ownership; arrows point from prerequisites to the work that
   needs them. A legend sits below the graph. Wide groups scroll inside it, including on phones.
-- **Top bar:** brand, theme menu, server status dot. The command bar comes later. The brand is the spore logo in
+- **Desktop top bar:** brand, theme menu, server status dot. The command bar comes later. The brand is the spore logo in
   `--accent` before the "pi-spore" name.
 - **Icons:** the favicon is the spore logo in the theme's `--accent`. The page redraws it when the theme changes.
   `/icon.svg` is the static fallback, in the Spore Night accent. The home screen and PWA icons are fixed PNGs: the
@@ -257,6 +262,7 @@ In `@pi-spore/ui` (`packages/ui/src/components`):
 | `Field`, `Input`, `Textarea`, `Select`, `Checkbox` | form controls, 8 px radius; `Select` is native |
 | `Table`, `TableHead`, `TableCell` | dense tables |
 | `Page`, `PageHeader` | a full page inside the shell |
+| `PhoneHeader` | page title, optional subtitle and trailing actions in the phone app bar |
 | `ImageViewer` | a full-size image over a dimmed page (Radix Dialog); Escape or the close button closes it |
 | `SporeLogo` | the pi-spore logo in the text color; `working` turns it and pops its spores; `sporeLogoSvg(color)` gives it as a standalone SVG |
 | `HelpTip` | a muted help icon (44 px below md); its text opens on hover, keyboard focus, and tap (Radix Popover) and closes on leave, blur, Escape, or a second tap |
