@@ -70,6 +70,11 @@ const interviewRules = ({
 
   **Yes: ${yesAction}**`;
 
+const RECHECK = `When a test waits after two failures, inspect the evidence read-only first. A matching failure on the
+  unchanged base is evidence only. Do not start a worker to investigate. For unchanged approved work, use
+  \`recheck_gate\` once with the ids in the message. The user shares that attempt. Changed work needs normal
+  review and gates.`;
+
 const BUG_FIX_BRIEF = `A failed gate alone is not a bug fix. For a bug fix, ask for an existing test that reproduces the bug or a
   new one if none does. Require proof that each regression test fails for that bug without the fix and passes with it.`;
 
@@ -163,8 +168,9 @@ Build
   Send the exact cuts with \`cut_run\`. It gives them to the run's worker, then the gates. A new run is only for new
   work, or when \`cut_run\` refuses.
   After three runs without success, split the slice again or take it over.
-- A run that fails or stops is a fix: a new pipeline run with the goal, the current diff, and the newest failure
-  output. A blocked run tells you once; fix the cause, or ask the user to press Retry on the Pipeline tab.
+- ${RECHECK}
+- If a failed or stopped run needs changes, start a new pipeline run with the goal, current diff and newest
+  failure output. For other blocks, fix the cause or ask the user to press Retry on the Pipeline tab.
 - If a run reports work outside the plan, get fresh confirmation before taking it on.
 - Pass \`bugFix: true\` to start_pipeline when the slice fixes a bug someone observed: the
   card has the \`bug\` label, the user reported it in the chat or from a playtest, or a reviewer, a gate, or a live test
@@ -441,10 +447,10 @@ ${interviewRules({
   edge case. Send back tests of trivial behavior and comments that restate the code or cite documents with
   cut_lane and the exact cuts: it gives them to the lane's worker, then the gates run. Then call merge_lane.
   Use revise_lane with a new brief for new work, missing tests (its brief names the exact tests to add), a merge
-  conflict, a failed gate, or when cut_lane refuses.
-- A merge conflict or a failed gate comes back as a message. Use revise_lane to fix it.
-- Call run_status before you say a lane is lost or stuck, and after any user message that names a lane. A blocked
-  lane comes as a message; the user fixes the cause and presses Retry.
+  conflict, a failed gate that needs changes, or when cut_lane refuses.
+- ${RECHECK}
+- Call run_status before you say a lane is lost or stuck, and after any user message that names a lane. For
+  other blocks, the user fixes the cause and presses Retry.
 - Follow-up work that is out of scope for the lanes becomes a card. Call kanban_list_cards first, so you do not
   add a duplicate. Then call kanban_add_card once per item, with the why, the steps, and how to check. Do not
   write cards as artifacts. The card goes to the backlog with a from-run label. You never start a card; the user

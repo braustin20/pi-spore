@@ -11,6 +11,7 @@ import {
   git,
   laneOf,
   launchOf,
+  newWorkerChat,
   openApprovals,
   project,
   projects,
@@ -18,6 +19,7 @@ import {
   setUp,
   start,
   startLane,
+  stopped,
   tearDown,
   workspaceOf,
 } from "./runs-testing.js";
@@ -220,6 +222,37 @@ describe("revising a lane", () => {
     expect(await coordinatorSaid("automatic retry passed (intermittent)")).toHaveLength(1);
     expect(await coordinatorSaid("gate output: boom")).toEqual([]);
     expect(await coordinatorSaid("worker chat is gone")).toEqual([]);
+  });
+
+  it("accepts a waiting lane's recheck only from its current coordinator and reports the result there", async () => {
+    const { server, run, revise, untilLane, coordinatorSaid, pipelineRuns } = await passedLane(
+      "handover",
+      {
+        worker: [DONE, FIX],
+        reviewer: [LOOKS_FINE, APPROVE],
+      },
+    );
+    const project = await projects.get(run.projectId);
+    writeFileSync(
+      join(project.path, ".pi-spore", "config.local.toml"),
+      `${gateConfig({ test: "fail-twice" })}repeatable_test = true\n`,
+    );
+    const revised = await revise();
+    await until(async () => (await coordinatorSaid("recheck_gate")).length === 1);
+    const body = { failureId: (await pipelineRuns())[0]?.recheck?.failureId };
+    await stopped(server, run.coordinatorAgentId);
+    const next = await newWorkerChat(server, run.workspaceId);
+    const request = (chat: string) =>
+      asAgent(server, chat, run.workspaceId)("POST", `pipelines/${revised.id}/recheck`, body);
+    await json(await request(run.coordinatorAgentId), 403);
+    await json(await request(next));
+    await untilLane("passed");
+    await until(async () =>
+      (await chat(server, next)).some((m) =>
+        m.includes("deliberate recheck passed (intermittent)"),
+      ),
+    );
+    expect(counterLines()).toEqual(["check", "test", "test", "test"]);
   });
 
   it("makes one last fix after a REVISE, with no second reviewer and no approval", async () => {

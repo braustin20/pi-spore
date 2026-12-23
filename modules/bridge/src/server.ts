@@ -41,6 +41,7 @@ import {
   PushLineRequest,
   parse,
   parseJsonBody,
+  RecheckGateRequest,
   ReviewSupervisionRequest,
   ReviseLaneRequest,
   StageReport,
@@ -401,6 +402,13 @@ export const bridgeModule: ServerModule = {
         ...(request.bugFix === undefined ? {} : { bugFix: request.bugFix }),
       });
       return c.json({ run }, 201);
+    });
+
+    host.routes.post("/pipelines/:id/recheck", async (c) => {
+      const caller = bridgeCaller(c);
+      refuseReadOnly(caller, "recheck tests");
+      const { failureId } = parseJsonBody(RecheckGateRequest, await c.req.text(), "gate recheck");
+      return c.json({ run: await pipelines.recheck(c.req.param("id"), failureId, caller) });
     });
 
     host.routes.post("/pipelines/:id/cut", async (c) => {

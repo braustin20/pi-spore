@@ -59,6 +59,7 @@ export function fakePipelines(): {
   const implementation: Pipelines = {
     start: THROWS,
     cut: THROWS,
+    recheck: THROWS,
     requireModel: THROWS,
     report: THROWS,
     askStage: THROWS,

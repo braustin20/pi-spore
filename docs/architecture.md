@@ -358,6 +358,9 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
   - `cut_run` `{ run, cuts }`, in the same chats as `start_pipeline`, sends leftover cuts of a passed run to that
     run's worker, then the gates (section 15). The rules say to send leftover cuts with it, and to start a new run
     only for new work or when it refuses.
+  - `recheck_gate` `{ run, failureId }` is for the orchestrator and the lane coordinator, not helpers.
+    Inspect the evidence read-only first. A matching failure on the unchanged base is evidence only. A failed
+    gate alone is not a bug fix. Changed work needs normal review and gates.
   - Stage questions (ADR 0179). A stage agent outside a lane gets `ask_orchestrator` `{ question }` in place of
     `request_human_input`. It posts `POST /api/bridge/stage-questions` with the tool call id as receipt and ends the
     turn with `terminate: true`. The orchestrator chat (the chats that get `start_pipeline`) gets `answer_stage`
@@ -1181,9 +1184,23 @@ fail_first = "artifact"
     Later occurrences of the same action in one stage include their gate index in the key. Interruption still
     increments `attempt` independently. The round's `attempts` holds action run IDs, outcomes and folded log
     tails for repeatable tests. The first failure is history, not a red. An intermittent pass continues to the
-    next gate. The asking chat or lane coordinator gets the retry outcome without the historical log. A second
-    failure follows the normal red-gate rules.
-  - In a group with a reviewer, a red gate does not stop the reviews. When the round ends, every REVISE and every
+    next gate. The asking chat or lane coordinator gets the retry outcome without the historical log.
+  - **Deliberate recheck** ([ADR 0241](decisions/0241-approved-gate-recheck.md)). After two normal failing
+    exits, `decide` waits red if every declared reviewer approved since the last worker turn, with no blocking
+    findings, and every red in the round qualifies. A separate review group counts. No reviews, an unreviewed
+    fix or polish, a REVISE or another blocker takes the ordinary path. The run stays `running` and `blocked`.
+    Setting `gate_recheck` and notifying the asking chat or current lane coordinator commit together. The view
+    has `recheck` with the stage, round, action and `failureId` (the second action run ID).
+  - The user and the owner share one request per occurrence per round. The request names that exact failure.
+    `decide` transfers the requester to the gate's place and clears only that red. `await` uses the `:recheck`
+    key. Only an interrupted launch that never started can try again. Restart and ordinary job wakes cannot
+    authorize a recheck. Both routes check the current run, active workspace, applicable owner, approvals,
+    proofs and snapshot. A supervised request needs live coverage for that run and queues for capacity like
+    other returns. Dispatch and acceptance check again, including the active lease and current lane binding.
+    A pass keeps both failures and continues to later gates, other qualifying waits and normal decisions,
+    including polish. A failed recheck ends the run `failed`. The history and end message distinguish the
+    deliberate recheck from the automatic retry.
+  - Otherwise, in a group with a reviewer, a red gate does not stop the reviews. When the round ends, every REVISE and every
     red gate go into one fix turn: each red gate gives its headline and `Log: <path>`. After every fix the gates run
     again, with the next review round, or alone when no reviewer is open (the final gate run). A red final gate run
     ends the run `failed`, with no fix.
@@ -1203,6 +1220,7 @@ fail_first = "artifact"
 | `POST /api/pipelines/workspaces/:id/runs` `{ pipeline, brief, name?, bugFix? }` | Starts a run (201). |
 | `GET /api/pipelines/workspaces/:id/runs` | `{ runs }`, newest first, each with its turns and `blocked`. |
 | `GET /api/pipelines/runs/:id` | `{ run }` |
+| `POST /api/pipelines/runs/:id/recheck` `{ failureId }` | Requests the waiting test's one deliberate recheck. |
 | `POST /api/pipelines/runs/:id/retry` | Runs the run's waiting step now (409 `run_not_waiting`). A turn whose agent failed: the same agent continues (ADR 0198). |
 | `POST /api/pipelines/runs/:id/fresh` | The same, but a turn whose agent failed gets a fresh agent (409 `run_not_waiting`). |
 | `POST /api/pipelines/runs/:id/pause` | Pauses a `running` run (409 `run_not_running`). A repeat does nothing. |
@@ -1220,7 +1238,8 @@ fail_first = "artifact"
   state and counts (a click opens the timeline and scrolls to the stage; a parallel group is one box with its
   members side by side). Folding the timeline keeps the header, steps, Home decision, action errors, failure
   headline and failed tests (message up to `GATE_LOG_HEADING`), and `blocked` with Retry and, for an open turn,
-  Fresh agent. The numbered timeline shows every turn by `createdAt`, plus a Gates row that holds a failed
+  Fresh agent. A red recheck wait shows Recheck test and Cancel instead, even when folded. Each test attempt
+  keeps its own folded log tail. The numbered timeline shows every turn by `createdAt`, plus a Gates row that holds a failed
   gate's log in a closed block, ANSI codes removed. Older logs without a heading also stay in this block. A fix or polish row belongs to the worker stage and names the stages it answers; a polish row or a last fix row lists each
   response (`<n>. Fixed` or `<n>. Declined: <reason>`), and the worker step counts it as `polishing` or `polished`. Each row is one line (kind and
   round, verdict, finding counts, `model`, duration, `attempt N` from 2) and opens to the summary, findings by severity (minor closed),
@@ -1272,7 +1291,7 @@ The `runs` module (not core, requires `projects`, `workspaces`, `agents`, `artif
   the run's settings override (section 13); the run workspace and every lane workspace get it, with source `run`.
 - **Coordinator.** A launch hook gives a `worker`-kind chat in a run workspace `PI_SPORE_RUN_ROLE=coordinator` and
   the allowlist `read,grep,find,ls,request_human_input,artifacts_list,artifacts_read,artifacts_write,
-  kanban_list_cards,kanban_read_card,kanban_add_card,start_lane,revise_lane,cut_lane,merge_lane,decline_lane,
+  kanban_list_cards,kanban_read_card,kanban_add_card,start_lane,revise_lane,cut_lane,recheck_gate,merge_lane,decline_lane,
   answer_lane,open_run_pr,run_status,start_helper`: no write or shell tools, and no `subagent` (ADR 0194). Its token is not read-only, so it writes artifacts and calls the
   run routes. The hook also gives `role: "coordinator"` (`LaunchContext.role`, ADR 0181), so the coordinator starts
   on `subagents.agentOverrides.coordinator`, else `orchestrator`, else Pi's default. The chat row's role stays
@@ -3567,6 +3586,9 @@ row and is tried again on the next sweep. Each kind of data deleted gets one log
 - CLI for approvals: `pi-spore approvals list [--all]`, `pi-spore approvals approve <id>`, `pi-spore approvals
   decline <id> [--note text]`.
 - `POST /api/bridge/reports` takes a stage agent's `report` (section 8), read-only callers included.
+- `POST /api/bridge/pipelines/:id/recheck` `{ failureId }` requests a single recheck (section 8) and returns
+  `{ run }`. Only the active asking chat in its workspace or the current coordinator of that running lane
+  may call it. Read-only callers are refused. The tool call ID is the receipt.
 - `POST /api/bridge/pipelines/:id/cut` `{ cuts }` (1 to 20 cuts, each 1 to 500 characters) sends leftover cuts of a
   passed run to its worker through `PipelinesKey.cut` (section 8, "Cut run") and answers 201 `{ run }`. It refuses a
   read-only chat (403 `read_only_chat`), a run of another workspace (404 `run_not_found`), and a run another chat

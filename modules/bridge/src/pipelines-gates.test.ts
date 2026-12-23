@@ -511,7 +511,7 @@ describe("repeatable test gates", () => {
     expect(ending()).not.toContain("gate output: boom");
   });
 
-  it("recovers a second failure across restart without launching a third test", async () => {
+  it("recovers a second failure and its red wait across restarts, then rechecks only that test", async () => {
     const home = join(scratch, "home");
     const env = scriptEnv({ worker: [DONE], reviewer: [{ summary: "Good", verdict: "approve" }] });
     const crash: ServerModule = {
@@ -532,9 +532,9 @@ describe("repeatable test gates", () => {
       },
     };
     const first = await start({ home, env, extraModules: [crash] });
-    const { workspaceId } = await workspace(first, "restart", {
+    const { workspaceId, agentId } = await workspace(first, "restart", {
       git: true,
-      config: commands("fail"),
+      config: commands("fail-twice"),
     });
     userPipeline(home, "p", `${withReview()}\n${gates}`);
     const { run } = await json<{ run: PipelineRun }>(await startRun(first, workspaceId), 201);
@@ -545,10 +545,133 @@ describe("repeatable test gates", () => {
     entry?.server.close();
     const second = await start({ home, env, firstId: 1_000 });
     await json(await second.request("POST", `/api/pipelines/runs/${run.id}/retry`));
-    const done = await untilEnded(second, run.id);
-    expect(done.state).toBe("failed");
+    await until(async () => !!(await getRun(second, run.id)).recheck);
+    const waiting = await getRun(second, run.id);
+    const body = { failureId: waiting.recheck?.failureId };
+    expect(waiting).toMatchObject({
+      state: "running",
+      recheck: { stage: "gates", action: "suite" },
+      gateRuns: [{ state: "failed" }],
+    });
+    await until(() => said(second, agentId).some((m) => m.includes("recheck_gate")));
+    for (const action of ["retry", "fresh", "resume", "pause"])
+      await json(await second.request("POST", `/api/pipelines/runs/${run.id}/${action}`), 409);
+    const previous = servers.pop();
+    await previous?.agents.manager().stopAll();
+    previous?.server.close();
+    const third = await start({ home, env, firstId: 2_000 });
+    expect((await getRun(third, run.id)).recheck).toEqual(waiting.recheck);
+    const path = `pipelines/${run.id}/recheck`;
+    await json(
+      await asAgent(third, waiting.workerAgentId as string, workspaceId)("POST", path, body),
+      403,
+    );
+    const owner = asAgent(third, agentId, workspaceId);
+    await json(await owner("POST", path, body));
+    const done = await untilEnded(third, run.id);
+    expect(done.state).toBe("passed");
     expect(kinds(done)).toEqual(["task1", "review1"]);
-    expect(done.gateRuns[0]?.attempts?.map((a) => a.exitCode)).toEqual([1, 1]);
+    expect(done.gateRuns[0]?.attempts).toMatchObject([
+      { exitCode: 1, log: expect.stringContaining("boom") },
+      { exitCode: 1, log: expect.stringContaining("boom"), runId: body.failureId },
+      { exitCode: 0, recheck: true },
+    ]);
+    expect(ran()).toEqual(["check", "suite", "suite", "suite", "later"]);
+    await until(() =>
+      said(third, agentId).some((m) => m.includes("deliberate recheck passed (intermittent)")),
+    );
+    expect(said(third, agentId).some((m) => m.includes("recheck_gate"))).toBe(false);
+  });
+
+  it("shares one attempt between racing requests and fails on a third red without a fix", async () => {
+    const server = await start({
+      env: scriptEnv({ worker: [DONE], reviewer: [{ summary: "Good", verdict: "approve" }] }),
+    });
+    const { workspaceId, agentId } = await workspace(server, "persistent", {
+      git: true,
+      config: commands("fail"),
+    });
+    userPipeline(server.paths.root, "p", `${withReview()}\n${gates}\nwith_previous = true`);
+    const { run } = await json<{ run: PipelineRun }>(await startRun(server, workspaceId), 201);
+    await until(async () => !!(await getRun(server, run.id)).recheck);
+    const body = { failureId: (await getRun(server, run.id)).recheck?.failureId };
+    const user = () => server.request("POST", `/api/pipelines/runs/${run.id}/recheck`, body);
+    const responses = await Promise.all([
+      user(),
+      asAgent(server, agentId, workspaceId)("POST", `pipelines/${run.id}/recheck`, body),
+    ]);
+    expect(responses.map((r) => r.status).sort()).toEqual([200, 409]);
+    const done = await untilEnded(server, run.id);
+    expect(done.state).toBe("failed");
+    expect(done.gateRuns[0]?.attempts?.map((a) => a.exitCode)).toEqual([1, 1, 1]);
+    expect(kinds(done)).toEqual(["task1", "review1"]);
+    await json(await user(), 409);
+    expect(ran()).toEqual(["check", "suite", "suite", "suite"]);
+  });
+
+  it("refuses changed definitions, a dirty tree and a different clean head without spending the recheck", async () => {
+    const server = await start({
+      env: scriptEnv({ worker: [DONE], reviewer: [{ summary: "Good", verdict: "approve" }] }),
+    });
+    const { workspaceId, folder } = await workspace(server, "stale", {
+      git: true,
+      config: commands("fail"),
+    });
+    const pipeline = `${withReview()}\n${gates}`;
+    userPipeline(server.paths.root, "p", pipeline);
+    const { run } = await json<{ run: PipelineRun }>(await startRun(server, workspaceId), 201);
+    await until(async () => !!(await getRun(server, run.id)).recheck);
+    const body = { failureId: (await getRun(server, run.id)).recheck?.failureId };
+    const refused = async () =>
+      json(await server.request("POST", `/api/pipelines/runs/${run.id}/recheck`, body), 409);
+    userPipeline(server.paths.root, "p", pipeline.replace("later", "extra"));
+    await refused();
+    userPipeline(server.paths.root, "p", pipeline);
+    writeFileSync(join(folder, ".git/info/exclude"), ".pi-spore/config.local.toml\n");
+    const local = join(folder, ".pi-spore/config.local.toml");
+    writeFileSync(local, config({ check: "fail" }));
+    await refused();
+    rmSync(local);
+    writeFileSync(join(folder, "a.txt"), "changed");
+    await refused();
+    execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "change"], {
+      cwd: folder,
+    });
+    await refused();
+    expect((await getRun(server, run.id)).recheck).toMatchObject(body);
+    await json(await server.request("POST", `/api/pipelines/runs/${run.id}/cancel`));
+    expect(ran()).toEqual(["check", "suite", "suite"]);
+  });
+
+  it("keeps REVISE on the fix path and never offers a recheck for the unreviewed final fix", async () => {
+    const server = await start({
+      env: scriptEnv({ worker: [DONE, LAST_FIX], reviewer: [REVISE] }),
+    });
+    const { workspaceId } = await workspace(server, "unapproved", {
+      git: true,
+      config: commands("fail"),
+    });
+    userPipeline(
+      server.paths.root,
+      "p",
+      `${withReview("fix_passes = 1")}\n${gates}\nwith_previous = true`,
+    );
+    const { run } = await json<{ run: PipelineRun }>(await startRun(server, workspaceId), 201);
+    const done = await untilEnded(server, run.id);
+    expect(done.state).toBe("failed");
+    expect(kinds(done)).toEqual(["task1", "review1", "fix1"]);
+    expect(ran()).toEqual(["check", "suite", "suite", "check", "suite", "suite"]);
+  });
+
+  it("does not infer approval for a gate-only pipeline", async () => {
+    const server = await start({ env: scriptEnv({ worker: [DONE] }) });
+    const { workspaceId } = await workspace(server, "no-review", {
+      git: true,
+      config: commands("fail"),
+    });
+    userPipeline(server.paths.root, "p", `${IMPLEMENT}\n${gates}`);
+    const { run } = await json<{ run: PipelineRun }>(await startRun(server, workspaceId), 201);
+    expect((await untilEnded(server, run.id)).state).toBe("failed");
     expect(ran()).toEqual(["check", "suite", "suite"]);
   });
 

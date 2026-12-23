@@ -65,6 +65,7 @@ export const COORDINATOR_TOOLS: readonly string[] = [
   "start_lane",
   "revise_lane",
   "cut_lane",
+  "recheck_gate",
   "merge_lane",
   "decline_lane",
   "answer_lane",
@@ -1744,11 +1745,14 @@ export const runsModule: ServerModule = {
     pipelines.setLaneLookup((workspaceId) => {
       const lane = laneByWorkspace(workspaceId);
       if (!lane) return undefined;
+      const run = requireRun(lane.run_id);
       return {
         laneId: lane.id,
         lane: lane.name,
-        coordinatorAgentId: coordinatorOf(lane.run_id),
-        runWorkspaceId: requireRun(lane.run_id).workspace_id,
+        coordinatorAgentId: run.coordinator_agent_id,
+        runningPipelineId:
+          run.state !== "cancelled" && lane.state === "running" ? lane.pipeline_run_id : null,
+        runWorkspaceId: run.workspace_id,
         openQuestion: (agentId, since) =>
           host.store.get<QuestionRow>(
             `SELECT * FROM runs_questions WHERE lane_id = ? AND agent_id = ? AND state = 'open' AND created_at >= ?

@@ -302,6 +302,7 @@ export const PipelineGateRun = Type.Object({
         action: Type.String(),
         runId: Type.String(),
         retry: Type.Boolean(),
+        recheck: Type.Optional(Type.Literal(true)),
         status: ActionRunStatus,
         exitCode: Type.Optional(Type.Integer()),
         log: Type.Optional(Type.String()),
@@ -310,6 +311,19 @@ export const PipelineGateRun = Type.Object({
   ),
 });
 export type PipelineGateRun = Static<typeof PipelineGateRun>;
+
+export const RecheckGateRequest = Type.Object(
+  { failureId: Type.String({ minLength: 1 }) },
+  { additionalProperties: false },
+);
+
+const GateRecheck = Type.Object({
+  failureId: Type.String(),
+  stage: Type.String(),
+  round: Type.Integer(),
+  action: Type.String(),
+});
+export type GateRecheck = Static<typeof GateRecheck>;
 
 /** One execution of a pipeline on a workspace. `stages` and `hash` are those of the file when the run started. */
 export const PipelineRun = Type.Object({
@@ -332,6 +346,7 @@ export const PipelineRun = Type.Object({
   message: Type.Optional(Type.String()),
   /** Why a running run does not move: the error of its stage job, which waits for a fix and a retry. */
   blocked: Type.Optional(Type.String()),
+  recheck: Type.Optional(GateRecheck),
   /** The user paused the run. Set only on a `running` run. */
   paused: Type.Optional(Type.Literal(true)),
   /** The run fixes an observed bug, so its regression tests need fail-first proofs. Set only when true. */

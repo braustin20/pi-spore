@@ -168,7 +168,7 @@ export function registerRunTools(pi: ExtensionAPI, client: BridgeClient, env: Br
       bugFix: Type.Optional(
         Type.Boolean({
           description:
-            "true when this lane fixes a bug someone observed. Require proof of failure for that bug and success with the fix. Ask for a new regression test if no existing test reproduces it. Default: true when the lane's card has the bug label, else false",
+            "true when this lane fixes a bug someone observed. A failed gate alone is not a bug fix. Require proof of failure for that bug and success with the fix. Ask for a new regression test if no existing test reproduces it. Default: true when the lane's card has the bug label, else false",
         }),
       ),
     }),
@@ -190,7 +190,7 @@ export function registerRunTools(pi: ExtensionAPI, client: BridgeClient, env: Br
     promptSnippet: "Send a lane back with a new brief",
     executionMode: "sequential",
     promptGuidelines: [
-      "Use revise_lane for a small, exact change: a conflict, a red gate. Name each ask in the brief, since the reviewer checks the brief's asks.",
+      "Use revise_lane for a small, exact change, not to investigate or recheck a failed test. Name each ask in the brief, since the reviewer checks the brief's asks.",
     ],
     parameters: Type.Object({
       laneId: Type.String({ minLength: 1 }),

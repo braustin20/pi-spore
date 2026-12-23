@@ -318,7 +318,9 @@ section, update this map in the same change.
 - [0239](decisions/0239-existing-regression-tests.md): Existing tests count with proof of failure for the bug
   and success with the fix. Accepted; amends 0206.
 - [0240](decisions/0240-repeatable-test-gates.md): Retry a repeatable test gate once on unchanged work.
-  Accepted; amends 0178.
+  Accepted; amends 0178, amended by 0241.
+- [0241](decisions/0241-approved-gate-recheck.md): Share one deliberate recheck of an approved test gate.
+  Accepted; amends 0240.
 
 ## Hermes operator docs
 

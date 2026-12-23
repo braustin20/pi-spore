@@ -1,6 +1,6 @@
 # 0240. Retry a repeatable test gate once on unchanged work
 
-- Status: Accepted
+- Status: Accepted; amended by [0241](0241-approved-gate-recheck.md) for a second failure on approved work
 - Date: 2026-12-22
 - Requirements: R6.5, R6.6
 - Amends [0178](0178-parallel-reviews-and-early-gates.md)

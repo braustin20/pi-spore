@@ -54,7 +54,11 @@ const STATES: Record<PipelineRunState, { text: string; tone: Tone }> = {
 
 /** The run's chip. A paused run is still `running`; only its flag says so. */
 const shownState = (run: PipelineRun) =>
-  run.paused ? { text: "Paused", tone: "warn" as const } : STATES[run.state];
+  run.recheck
+    ? { text: "Waiting for recheck", tone: "fail" as const }
+    : run.paused
+      ? { text: "Paused", tone: "warn" as const }
+      : STATES[run.state];
 
 /** The workspace's runs, newest first: the topic sends the snapshot, then every change. */
 function useRuns(workspaceId: string): PipelineRun[] | undefined {
@@ -248,7 +252,9 @@ function RunCard({
   // A step click on a closed card opens it; the row exists only after that render.
   const [pendingStep, setPendingStep] = useState<number | undefined>();
   const shown =
-    run.blocked && !run.paused ? { text: "Stuck", tone: "warn" as const } : shownState(run);
+    run.blocked && !run.paused && !run.recheck
+      ? { text: "Stuck", tone: "warn" as const }
+      : shownState(run);
 
   useEffect(() => {
     if (pendingStep === undefined) return;
@@ -258,11 +264,15 @@ function RunCard({
     setPendingStep(undefined);
   }, [pendingStep, run.id]);
 
-  const act = async (action: "retry" | "fresh" | "cancel" | "pause" | "resume") => {
+  const act = async (action: "retry" | "fresh" | "cancel" | "pause" | "resume" | "recheck") => {
     setBusy(true);
     setError(undefined);
     try {
-      await api.send("POST", `pipelines/runs/${run.id}/${action}`);
+      await api.send(
+        "POST",
+        `pipelines/runs/${run.id}/${action}`,
+        action === "recheck" ? { failureId: run.recheck?.failureId } : undefined,
+      );
     } catch (caught) {
       setError(message(caught));
     }
@@ -301,7 +311,7 @@ function RunCard({
           <span className="text-xs text-muted">{elapsed(run, now)}</span>
           {isActive(run) && (
             <div className="ml-auto flex flex-wrap gap-2">
-              {run.state === "running" && (
+              {run.state === "running" && !run.recheck && (
                 <Button
                   size="sm"
                   disabled={busy}
@@ -334,7 +344,21 @@ function RunCard({
           <span className="whitespace-pre-wrap">{notice}</span>
         </Notice>
       )}
-      {run.blocked && (
+      {run.recheck && (
+        <Notice tone="fail" className="bg-panel">
+          <p className="m-0 font-medium">
+            {run.recheck.stage}, round {run.recheck.round}: {run.recheck.action} failed twice.
+          </p>
+          <p className="mt-1 text-fg">
+            Check the logs first. You and the owning chat share one recheck on this approved
+            revision. Another failure ends the run.
+          </p>
+          <Button size="sm" variant="primary" disabled={busy} onClick={() => void act("recheck")}>
+            Recheck test
+          </Button>
+        </Notice>
+      )}
+      {run.blocked && !run.recheck && (
         <Notice tone="warn" className="bg-panel">
           <p className="m-0 font-medium">The run is stuck</p>
           <p className="mt-1 text-fg">{run.blocked}</p>
@@ -475,7 +499,7 @@ function PipelinePanel({ workspace, onLoaded }: { workspace: Workspace; onLoaded
             ?.map((index) => run.stages[index]?.name)
             .join(", ")}
         </Chip>
-        {run.blocked && <Chip tone="warn">Stuck</Chip>}
+        {run.blocked && !run.recheck && <Chip tone="warn">Stuck</Chip>}
       </div>
       {counts && (
         <div className="mt-1.5 flex flex-wrap gap-1.5">

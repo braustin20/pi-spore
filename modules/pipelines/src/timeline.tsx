@@ -78,7 +78,7 @@ function stepState(run: PipelineRun, index: number): StepState {
   );
   const reported = live.length > 0 && live.every((turn) => turn.reportedAt !== undefined);
   if ((groups[own]?.length ?? 0) > 1 && isActive(run) && reported) return "done";
-  if (run.state === "failed") return "failed";
+  if (run.state === "failed" || run.recheck?.stage === run.stages[index]?.name) return "failed";
   if (run.state === "stopped") return "stopped";
   if (run.blocked) return "blocked";
   if (run.paused) return "paused";
@@ -404,7 +404,12 @@ function GatesBody({ run, stage, state }: { run: PipelineRun; stage: string; sta
         attempts?.map((attempt) => (
           <div key={attempt.runId}>
             Round {round}, gate {attempt.gate + 1}: {attempt.action} ·{" "}
-            {attempt.retry ? "Automatic retry" : "First attempt"} · {attempt.status}
+            {attempt.recheck
+              ? "Deliberate recheck"
+              : attempt.retry
+                ? "Automatic retry"
+                : "First attempt"}{" "}
+            · {attempt.status}
             {attempt.exitCode !== undefined && ` (exit ${attempt.exitCode})`}
             {attempt.retry && attempt.status === "succeeded" && " · Intermittent failure"}
             {attempt.log && <GateLog text={attempt.log} />}
