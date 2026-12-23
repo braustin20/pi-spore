@@ -74,6 +74,12 @@ export type DiffNote = Static<typeof DiffNote>;
 
 export const FileDiff = Type.Object({
   file: ChangedFile,
+  modeHeaders: Type.Optional(
+    Type.Array(Type.String({ pattern: "^(old|new|new file|deleted file) mode [0-7]{6}$" }), {
+      minItems: 1,
+      maxItems: 2,
+    }),
+  ),
   hunks: Type.Array(DiffHunk),
   note: Type.Optional(DiffNote),
 });

@@ -9,7 +9,7 @@ import {
   type ChangeStatus,
   type DiffHunk,
   type DiffLine,
-  type FileDiff,
+  FileDiff,
   parse,
 } from "@pi-spore/shared";
 
@@ -129,8 +129,9 @@ function parseNameStatus(
 
 const HUNK_HEADER = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@ ?(.*)$/;
 
-/** Reads the hunks of a one-file `git diff`. Lines before the first hunk are headers. Anything else unknown throws. */
-export function parseHunks(patch: string): DiffHunk[] {
+/** Lines before the first hunk of a one-file `git diff` are headers. */
+function parsePatch(file: ChangedFile, patch: string): FileDiff {
+  const modeHeaders: string[] = [];
   const hunks: DiffHunk[] = [];
   let hunk: DiffHunk | undefined;
   let oldLine = 0;
@@ -147,7 +148,10 @@ export function parseHunks(patch: string): DiffHunk[] {
       hunks.push(hunk);
       continue;
     }
-    if (!hunk) continue;
+    if (!hunk) {
+      if (/^(old|new|new file|deleted file) mode /.test(text)) modeHeaders.push(text);
+      continue;
+    }
     const marker = text[0];
     const body = text.slice(1);
     let line: DiffLine;
@@ -162,7 +166,11 @@ export function parseHunks(patch: string): DiffHunk[] {
     } else throw new Error(`git diff gave a line it cannot read: ${text.slice(0, 80)}`);
     hunk.lines.push(line);
   }
-  return hunks;
+  return parse(
+    FileDiff,
+    { file, hunks, ...(modeHeaders.length ? { modeHeaders } : {}) },
+    "git diff",
+  );
 }
 
 /** Runs `work` over `items`, `limit` at a time, keeping the order. */
@@ -365,13 +373,13 @@ export function createGitChanges(exec: Exec): ChangeOps {
     },
 
     async diff(location, scope, file, limits) {
-      const result = (hunks: DiffHunk[], note?: FileDiff["note"]): FileDiff => ({
+      const omitted = (note: NonNullable<FileDiff["note"]>): FileDiff => ({
         file,
-        hunks,
-        ...(note ? { note } : {}),
+        hunks: [],
+        note,
       });
-      if (file.binary) return result([], "binary");
-      if (file.additions + file.deletions > limits.maxLines) return result([], "too_large");
+      if (file.binary) return omitted("binary");
+      if (file.additions + file.deletions > limits.maxLines) return omitted("too_large");
       const cwd = location.path;
       const isNew =
         scope.kind === "uncommitted" &&
@@ -386,11 +394,11 @@ export function createGitChanges(exec: Exec): ChangeOps {
             ...(file.oldPath ? [file.oldPath] : []),
             file.path,
           ]);
-      if (Buffer.byteLength(patch) > limits.maxBytes) return result([], "too_large");
+      if (Buffer.byteLength(patch) > limits.maxBytes) return omitted("too_large");
       if (/^Binary files .* differ$/m.test(patch) && !patch.includes("\n@@")) {
-        return result([], "binary");
+        return omitted("binary");
       }
-      return result(parseHunks(patch));
+      return parsePatch(file, patch);
     },
 
     async content(location, scope, file, side, maxBytes) {

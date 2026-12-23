@@ -206,7 +206,12 @@ async function chatOf(server: TestServer, workspaceId: string) {
 }
 
 /** A Git project with a bare `origin`, and a workspace on its own branch with one commit. */
-async function branchWorkspace(server: TestServer, name: string, gates?: Record<string, string>) {
+async function branchWorkspace(
+  server: TestServer,
+  name: string,
+  gates?: Record<string, string>,
+  existingLine?: string,
+) {
   const repo = join(scratch, name);
   const origin = join(scratch, `${name}-origin.git`);
   git(scratch, "init", "-q", "--bare", origin);
@@ -220,6 +225,7 @@ async function branchWorkspace(server: TestServer, name: string, gates?: Record<
   git(repo, "commit", "-q", "-m", "init");
   git(repo, "remote", "add", "origin", origin);
   git(repo, "push", "-q", "origin", "main");
+  if (existingLine) git(repo, "branch", existingLine);
   const { project } = await json<{ project: { id: string } }>(
     await server.request("POST", "/api/projects", { path: repo }),
     201,
@@ -228,7 +234,7 @@ async function branchWorkspace(server: TestServer, name: string, gates?: Record<
     await server.request("POST", "/api/workspaces", {
       projectId: project.id,
       name,
-      isolation: "new",
+      ...(existingLine ? { isolation: "existing", line: existingLine } : { isolation: "new" }),
     }),
     201,
   );
@@ -248,10 +254,12 @@ const approve = { summary: "Checked", verdict: "approve" };
 async function refinement(script: Record<string, unknown[]>, test = "pass") {
   const server = await start({ script });
   writeTiers(server.paths.root, { ...TIERS, "fake/fake-1": "medium" });
-  const { workspace, line, call } = await branchWorkspace(server, "refine", {
-    check: "pass",
-    test,
-  });
+  const { workspace, line, call } = await branchWorkspace(
+    server,
+    "refine",
+    { check: "pass", test },
+    "topic",
+  );
   await json(
     await call("POST", "artifacts", {
       scope: "workspace",
@@ -344,14 +352,36 @@ describe("reviewing a declined PR", () => {
     expect(await covered()).toBe(false);
   });
 
-  it("refuses to certify an executable-bit change the reviewer diff cannot show", async () => {
-    const { workspace, run, covered } = await refinement({ worker: [DONE], reviewer: [approve] });
-    git(workspace.path, "checkout", "main", "--", "a.txt");
-    git(workspace.path, "config", "core.filemode", "false");
-    git(workspace.path, "update-index", "--chmod=+x", "a.txt");
-    git(workspace.path, "commit", "-qm", "Make executable");
-    expect(await run(review)).toMatchObject({ state: "failed", turns: [] });
-    expect((await run({ brief, pipeline: "light" })).state).toBe("passed");
+  it.each(["alone", "with edits", "with a rename"])(
+    "shows an executable-bit change %s in the certified review diff",
+    async (change) => {
+      const { workspace, call, run, covered } = await refinement({ reviewer: [approve] });
+      const { path } = workspace;
+      if (change !== "with edits") git(path, "checkout", "main", "--", "a.txt");
+      const file = change === "with a rename" ? "renamed.txt" : "a.txt";
+      if (file !== "a.txt") git(path, "mv", "a.txt", file);
+      git(path, "config", "core.filemode", "false");
+      git(path, "update-index", "--chmod=+x", file);
+      git(path, "commit", "-qm", "Make executable");
+      const checked = await run(review);
+      const diff = await json<{ content: string }>(
+        await call(
+          "GET",
+          `artifacts/file?scope=workspace&path=pipelines/${checked.id}/review-1.diff`,
+        ),
+      );
+      expect(diff.content).toContain("old mode 100644\nnew mode 100755");
+      if (change === "with edits") expect(diff.content).toContain("+two");
+      if (change === "with a rename") expect(diff.content).toContain("diff renamed renamed.txt");
+      expect(await covered()).toBe(true);
+    },
+  );
+
+  it("refuses review before dispatch when the default PR base changed after decline", async () => {
+    const { workspace, run, covered } = await refinement({ reviewer: [approve] });
+    git(workspace.path, "update-ref", "refs/remotes/origin/release", "main");
+    git(workspace.path, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/release");
+    expect(await run(review)).toMatchObject({ state: "failed", turns: [], gateRuns: [] });
     expect(await covered()).toBe(false);
   });
 

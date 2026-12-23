@@ -56,10 +56,10 @@ const hunkText = (hunk: DiffHunk): string[] => {
   ];
 };
 
-const fileText = ({ file, hunks, note }: FileDiff): string[] => {
+const fileText = ({ file, hunks, note, modeHeaders = [] }: FileDiff): string[] => {
   const from = file.status === "added" ? "/dev/null" : `a/${file.oldPath ?? file.path}`;
   const to = file.status === "deleted" ? "/dev/null" : `b/${file.path}`;
-  const head = [`diff ${file.status} ${file.path}`];
+  const head = [`diff ${file.status} ${file.path}`, ...modeHeaders];
   if (note === "binary") return [...head, "(binary file: its diff is not shown)"];
   if (note === "too_large") return [...head, "(too large: its diff is not shown; read the file)"];
   return [...head, `--- ${from}`, `+++ ${to}`, ...hunks.flatMap(hunkText)];
@@ -90,8 +90,8 @@ async function section(
   let complete = expected && !listed.truncated && listed.files.length === shown.length;
   for (const file of shown) {
     const diff = await ops.diff(location, scope, file, LIMITS);
-    // The hunk renderer cannot show a mode-only change.
-    if (diff.note || (file.status === "modified" && !diff.hunks.length)) complete = false;
+    if (diff.note || (file.status === "modified" && !diff.hunks.length && !diff.modeHeaders))
+      complete = false;
     lines.push(...fileText(diff), "");
   }
   if (listed.truncated || listed.files.length > shown.length) {
