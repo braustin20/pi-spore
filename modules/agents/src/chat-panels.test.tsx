@@ -492,6 +492,31 @@ describe("chat panels", () => {
     expect(geometry.writes).toBe(0);
   });
 
+  it.each(["touch", "scrollbar"])(
+    "keeps a quick %s move released before scroll delivery",
+    async (input) => {
+      const phone = input === "touch";
+      const { scroller, update } = await renderChat([], phone);
+      const geometry = scrollGeometry(scroller, () => 1400);
+      update([]);
+      const mouse = { bubbles: true, pointerType: "mouse" };
+      act(() => {
+        scroller.dispatchEvent(
+          phone
+            ? new Event("touchmove", { bubbles: true })
+            : new PointerEvent("pointerdown", mouse),
+        );
+        geometry.move(990);
+        scroller.dispatchEvent(
+          phone ? new Event("touchend", { bubbles: true }) : new PointerEvent("pointerup", mouse),
+        );
+        scroller.dispatchEvent(new Event("scroll"));
+      });
+      update([]);
+      expect(geometry.top).toBe(990);
+    },
+  );
+
   it("resumes a phone return when growth precedes the scroll event", async () => {
     const { scroller, update } = await renderChat([], true);
     let height = 1400;
@@ -506,9 +531,14 @@ describe("chat panels", () => {
     act(() => {
       scroller.dispatchEvent(new Event("scroll"));
     });
-    update([{ role: "user", content: "After the return" }]);
-
     expect(geometry.top).toBe(1200);
+
+    // Layout clamps then grows again before scrollend for the return.
+    height -= 120;
+    geometry.move(geometry.top);
+    height += 160;
+    update([{ role: "user", content: "After the return" }]);
+    expect(geometry.top).toBe(1240);
   });
 
   async function attachImage(section: HTMLElement) {

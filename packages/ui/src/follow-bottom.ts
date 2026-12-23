@@ -22,10 +22,6 @@ export function useFollowBottom(phone = false, output?: unknown) {
   const start = () => {
     gesture.current ??= "pending";
   };
-  const release = () => {
-    // A drag that never scrolled won't send scrollend. Otherwise keep counting momentum.
-    if (gesture.current === "pending") gesture.current = null;
-  };
 
   const measure = useCallback(
     (action?: "details" | "jump") => {
@@ -46,10 +42,10 @@ export function useFollowBottom(phone = false, output?: unknown) {
       const delta = gesture.current ? top - Math.min(previous?.top ?? bottom, bottom) : 0;
       if (action === "details") stick.current = bottom - top <= 1 && !hidden;
       if (delta) {
-        gesture.current = "moving";
         // Output may already have grown past the end the reader scrolled toward.
         const end = Math.min(previous?.bottom ?? bottom, bottom);
         stick.current = delta > 0 && end - top <= 80;
+        gesture.current = stick.current ? null : "moving";
       }
 
       if (stick.current || !phone) {
@@ -78,6 +74,11 @@ export function useFollowBottom(phone = false, output?: unknown) {
     [phone, hidden],
   );
 
+  const release = () => {
+    // Release may precede the first scroll event. Keep counting momentum if the drag moved.
+    if (gesture.current) measure();
+    if (gesture.current === "pending") gesture.current = null;
+  };
   const follow = useCallback(() => measure(), [measure]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: follow new output, not a render that shows the jump button.
   useLayoutEffect(follow, [follow, output]);
