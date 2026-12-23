@@ -24,7 +24,12 @@ import { githubPrModule, type PullRequests, PullRequestsKey } from "@pi-spore/mo
 import { type Cards, CardsKey, kanbanModule } from "@pi-spore/mod-kanban/server";
 import { memoryModule } from "@pi-spore/mod-memory/server";
 import { type Pipelines, PipelinesKey, pipelinesModule } from "@pi-spore/mod-pipelines/server";
-import { type Projects, ProjectsKey, projectsModule } from "@pi-spore/mod-projects/server";
+import {
+  type Projects,
+  ProjectsKey,
+  type PublishOps,
+  projectsModule,
+} from "@pi-spore/mod-projects/server";
 import { runsModule } from "@pi-spore/mod-runs/server";
 import {
   type Supervision,
@@ -38,7 +43,7 @@ import {
 } from "@pi-spore/mod-supervision-evidence/server";
 import { vcsGitModule } from "@pi-spore/mod-vcs-git/server";
 import { type Workspaces, WorkspacesKey, workspacesModule } from "@pi-spore/mod-workspaces/server";
-import { ApiError, type Exec } from "@pi-spore/module-api";
+import { ApiError, type Exec, type ReviewedPushOps } from "@pi-spore/module-api";
 import { exec as realExec } from "@pi-spore/server-core";
 import { createTestServer, type TestServer } from "@pi-spore/server-core/testing";
 import {
@@ -1631,7 +1636,6 @@ async function reviewedWorkspace() {
     head: null as { name: string } | null,
     pullRequests: { totalCount: 0 },
   };
-  let revoke = false;
   const exec = (async (command, args, options) => {
     if (command === "gh") {
       expect(args).toContain("github.com");
@@ -1642,10 +1646,7 @@ async function reviewedWorkspace() {
       pushes.push(args);
       return { code: 0, stdout: `*\t${args.at(-1)}\t[new branch]\n`, stderr: "" };
     }
-    const result = await realExec(command, args, options);
-    if (revoke && args.includes("--ignore-submodules=none") && args.includes("status"))
-      activate(false);
-    return result;
+    return realExec(command, args, options);
   }) as Exec;
   await boot(1000, script, join(scratch, "home"), false, false, exec);
   const { workspaceId, chatId: agentId } = await delivered();
@@ -1716,9 +1717,7 @@ gates = ["check", "test"]`,
     prepare,
     reviewed,
     config,
-    revokeOnCheck: () => {
-      revoke = true;
-    },
+    project,
   };
 }
 
@@ -1761,7 +1760,7 @@ it("refuses the same passed revision without a clean checkout and a current assi
 it("blocks ambiguous push URLs, mismatched GitHub targets, prior PRs and revocation at dispatch", {
   timeout: 15_000,
 }, async () => {
-  const { git, inspection, target, prepare, pushes, revokeOnCheck } = await reviewedWorkspace();
+  const { git, inspection, target, prepare, pushes, project } = await reviewedWorkspace();
   const invalid = { code: "publication_target" };
   const conflict = { code: "publication_conflict" };
   git("remote", "set-url", "--push", "origin", "git@github.com:example/other.git");
@@ -1779,8 +1778,17 @@ it("blocks ambiguous push URLs, mismatched GitHub targets, prior PRs and revocat
   await expect(prepare()).rejects.toMatchObject(conflict);
   target.head = null;
   const ready = await prepare();
-  revokeOnCheck();
+  const publish = projects.vcsFor(project).publish as PublishOps & ReviewedPushOps;
+  const { prepareReviewedPush } = publish;
+  vi.spyOn(publish, "prepareReviewedPush").mockImplementationOnce(async (...args) => {
+    const send = await prepareReviewedPush(...args);
+    return async (recheck) => {
+      expect((await control("pause", 1)).status).toBe(200);
+      return send(recheck);
+    };
+  });
   await expect(ready.push()).rejects.toMatchObject({ code: "supervision_denied" });
+  expect(starts.plan(versionId)?.state).toBe("paused");
   expect(pushes).toEqual([]);
 });
 

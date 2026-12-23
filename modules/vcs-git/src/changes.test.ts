@@ -3,9 +3,11 @@ import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ChangeOps, PublishOps } from "@pi-spore/mod-projects/server";
+import type { Exec } from "@pi-spore/module-api";
 import { exec } from "@pi-spore/server-core";
 import type { ChangedFile, Project } from "@pi-spore/shared";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { createGitPublish } from "./changes.js";
 import { createGitProvider } from "./server.js";
 
 let root: string;
@@ -301,6 +303,39 @@ describe("git publish", () => {
     await publish.push(here(), "work", approved);
     expect(git(origin, "rev-parse", "work").trim()).toBe(approved);
     expect(git(repo, "rev-parse", "--abbrev-ref", "work@{upstream}").trim()).toBe("origin/work");
+  });
+
+  it("creates only the reviewed Git branch at the pinned commit and rejects an up-to-date push as creation", async () => {
+    const origin = join(root, "origin.git");
+    git(root, "init", "-q", "--bare", origin);
+    const repository = "github.com/example/game";
+    const url = `https://${repository}.git`;
+    git(repo, "remote", "add", "origin", url);
+    const baseId = git(repo, "rev-parse", "main").trim();
+    git(repo, "checkout", "-qb", "work");
+    git(repo, "commit", "--allow-empty", "-qm", "reviewed");
+    const headId = git(repo, "rev-parse", "HEAD").trim();
+    // Substitute only the transport at launch. Git still parses the push and writes its own porcelain.
+    const local = (async (command, args, options) =>
+      exec(
+        command,
+        args.map((arg) => (arg === url ? origin : arg)),
+        {
+          ...options,
+          env: { ...options.env, GIT_ALLOW_PROTOCOL: "file" },
+        },
+      )) as Exec;
+    const send = await createGitPublish(local).prepareReviewedPush(repo, {
+      repository,
+      line: "work",
+      baseId,
+      headId,
+      from: baseId,
+    });
+    git(repo, "commit", "--allow-empty", "-qm", "later");
+    await send(() => {});
+    expect(git(origin, "show-ref").trim()).toBe(`${headId} refs/heads/work`);
+    await expect(send(() => {})).rejects.toMatchObject({ code: "push_failed" });
   });
 
   it("says when there is no remote", async () => {
