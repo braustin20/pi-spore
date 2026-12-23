@@ -220,8 +220,9 @@ not built in v1.
   evidence and confirmed global preferences without adding them to the card. Missing knowledge must not block
   work. Keep Git authoritative. Relay only the necessary technical requirement to workers and reviewers. Stop
   for a decision if approved scope would change (ADR 0225).
-- R11.8 The planner may save and review inert supervision proposals for exact card selections. These versions
-  never edit the board, file approvals, or start work.
+- R11.8 The planner may save and review supervision proposals for exact card selections. Neither operation
+  edits the board, files an approval, or starts work. A separate internal request can file an approval for
+  one exact version.
 - R11.9 A code dependency needs both a verified merge and the resulting commit in the dependent checkout's
   history. Done is not proof. Outside blockers need their own evidence, not the dependent's target. These
   checks grant no authority.
