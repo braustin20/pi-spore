@@ -67,6 +67,15 @@ export const ResultReceipt = Type.Object(
 );
 export type ResultReceipt = Static<typeof ResultReceipt>;
 
+export const PublicationFeedbackReview = Type.Object(
+  {
+    digest: Type.String({ pattern: "^[a-f0-9]{64}$" }),
+    verdict: Type.Enum(["nonblocking", "routine-bots", "hold"]),
+  },
+  strict,
+);
+export type PublicationFeedbackReview = Static<typeof PublicationFeedbackReview>;
+
 export const PlanCoverageRequest = Type.Object({}, strict);
 export const PlanCoverage = Type.Union([
   Type.Null(),

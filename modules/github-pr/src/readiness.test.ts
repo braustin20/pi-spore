@@ -149,12 +149,13 @@ async function published() {
     head,
     headId,
     review,
-    assess: (nonblocking?: string) =>
+    assess: (nonblocking?: string, routineBots?: string) =>
       pullRequests.assessPublication({
         ...target,
         ...caller,
         reference,
         ...(nonblocking && { nonblocking }),
+        ...(routineBots && { routineBots }),
       }),
     offline: () => {
       unavailable = true;
@@ -236,11 +237,19 @@ it("invalidates nonblocking triage on edits and new reviews and holds unresolved
   if (edited.state !== "triage") throw new Error(edited.state);
   const bot = { ...comment, id: "review", author: { __typename: "Bot", login: "bot" } };
   pr.reviews = page({ ...bot, state: "COMMENTED" });
-  expect(await assess(edited.digest)).toMatchObject({
-    state: "triage",
-    feedback: [{ bot: false }, { bot: true }],
+  const mixed = await assess(edited.digest);
+  if (mixed.state !== "triage") throw new Error(mixed.state);
+  expect(mixed.feedback).toMatchObject([{ bot: false }, { bot: true }]);
+  expect(await assess(undefined, mixed.digest)).toMatchObject({
+    state: "routine",
+    bots: [{ bot: true, kind: "review" }],
   });
   pr.reviews = page();
+  pr.comments = page(bot);
+  expect(await assess(undefined, mixed.digest)).toMatchObject({
+    state: "triage",
+    feedback: [{ bot: true, kind: "comment" }],
+  });
   pr.comments = page();
   const thread = {
     id: "thread",

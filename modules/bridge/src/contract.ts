@@ -5,6 +5,7 @@ import type {
   OpenWorkspacePrRequest,
   PlanCoverage,
   PrState,
+  PublicationFeedbackReview,
   PublicationInspection,
   PullRequest,
   ResultReceipt,
@@ -31,6 +32,13 @@ export interface Bridge {
   /** Only the requesting ordinary chat, with no new approval pending. Not consent to edit. */
   declinedPr(caller: BridgeCaller): Promise<DeclinedPr | undefined>;
   setCoverageReader(read: (caller: BridgeCaller) => Promise<PlanCoverage>): void;
+  setFeedbackReviewer(
+    review: (
+      caller: BridgeCaller,
+      request: PublicationFeedbackReview,
+      key: string,
+    ) => Promise<void>,
+  ): void;
   setSupervisionRequester(
     request: (
       caller: BridgeCaller,

@@ -343,6 +343,7 @@ export {
   PlanCoverage,
   PlanCoverageRequest,
   ProposeSupervisionRequest,
+  PublicationFeedbackReview,
   ResultReceipt,
   ReviewSupervisionRequest,
   SUPERVISION_APPROVAL,

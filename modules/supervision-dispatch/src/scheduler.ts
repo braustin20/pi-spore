@@ -57,9 +57,11 @@ export function scheduler({ store, jobs, onStarted, events }: ServerHost, api: S
     for (const job of jobs.list({ kind, key: versionId, states: live })) jobs.cancel(job.id);
   }
 
-  async function reconcile(plan: DispatchPlan) {
+  async function reconcile(plan: DispatchPlan, jobId: string) {
     const { versionId, generation } = plan;
-    const current = () => slots.plan(versionId)?.generation === generation;
+    const current = () =>
+      slots.plan(versionId)?.generation === generation &&
+      jobs.list({ kind, key: versionId, states: ["running"] }).some((job) => job.id === jobId);
     const recheckInput = refresh.delete(versionId);
     const members = slots.members(versionId);
     const fresh: Member[] = [];
@@ -123,10 +125,10 @@ export function scheduler({ store, jobs, onStarted, events }: ServerHost, api: S
   jobs.define<{ versionId: string }, never>(kind, [
     {
       name: "reconcile",
-      async run({ subject: { versionId } }) {
+      async run({ id, subject: { versionId } }) {
         const plan = slots.plan(versionId);
         if (!plan || !authorized().some((p) => p.versionId === versionId)) return { next: null };
-        await reconcile(plan);
+        await reconcile(plan, id);
         notify(plan.projectId);
         return { wait: true };
       },

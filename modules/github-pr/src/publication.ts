@@ -43,6 +43,13 @@ export interface Delegated {
 
 const digest = (...fields: string[]) =>
   createHash("sha256").update(JSON.stringify(fields)).digest("hex");
+function matchesRevision(row: Publication, baseId: string) {
+  const { head, binding, runId, intent } = row;
+  return (
+    head && ["create", "update"].some((op) => digest(binding, op, baseId, head, runId) === intent)
+  );
+}
+
 const denied = () =>
   new ApiError(403, "publication_denied", "No live delegation for this publication");
 const uncertain = () =>
@@ -136,6 +143,7 @@ export function publications(
     line,
     base,
     nonblocking,
+    routineBots,
   }) => {
     try {
       const row = load(id);
@@ -191,14 +199,8 @@ export function publications(
         return { state: "merged", number, headId, mergeOid };
       }
 
-      if (
-        pr.state !== "OPEN" ||
-        !["create", "update"].some(
-          (op) => digest(binding, op, baseId, headId, runId) === row.intent,
-        )
-      )
-        throw uncertain();
-      const result = assessOpen(pr, baseId, nonblocking);
+      if (pr.state !== "OPEN" || !matchesRevision(row, baseId)) throw uncertain();
+      const result = assessOpen(pr, baseId, nonblocking, routineBots);
       const review = await pipelines.reviewedPublication?.(
         { workspaceId: id, agentId },
         { base, line, headId },
@@ -240,11 +242,33 @@ export function publications(
       local.refusePending(workspaceId);
       authority.recheck();
       authority.requireRun(review.runId);
+      if (row?.phase === "published") authority.requireRun(row.runId);
       review.recheck();
     };
     recheck();
     const send = await reviewedTarget(workspace, proposal, review.from, row?.head ?? undefined);
-    await gh.verifyTarget(path, proposal, row?.head ?? undefined, row?.number ?? undefined);
+    if (row?.phase === "published" && row.head !== headId) {
+      const { update } = authority;
+      if (!update || update.runId !== review.runId || !row.head || !row.number) throw uncertain();
+      const { pr, baseId } = await gh.verifyTarget(
+        path,
+        { repository, line, base, assess: true },
+        row.head,
+        row.number,
+      );
+      if (
+        pr?.state !== "OPEN" ||
+        pr.title !== proposal.title ||
+        pr.body !== proposal.body ||
+        baseId !== proposal.baseId ||
+        !matchesRevision(row, baseId)
+      )
+        throw uncertain();
+      const fresh = assessOpen(pr, baseId, update.nonblocking, update.routineBots);
+      if (fresh.state !== "routine" || fresh.digest !== update.digest) throw uncertain();
+    } else {
+      await gh.verifyTarget(path, proposal, row?.head ?? undefined, row?.number ?? undefined);
+    }
     recheck();
     return { authority, runId: review.runId, send, recheck, workspace };
   }
@@ -413,6 +437,16 @@ export function publications(
     assessPublication,
     preflightPublication,
     publicationHeld: held,
+    publicationStatus(id: string) {
+      const row = load(id);
+      if (row)
+        return {
+          busy: busy.has(id),
+          published: row.phase === "published",
+          runId: row.runId,
+          head: row.head,
+        };
+    },
     unreconciledPublications,
     ownsOpen,
     bound: (id: string) => !!load(id) || held(id) || !!assigned?.(id),

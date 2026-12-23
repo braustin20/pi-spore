@@ -125,6 +125,7 @@ export function assessOpen(
   pr: { number: number; url: string; headRefOid: string },
   baseId: string,
   nonblocking?: string,
+  routineBots?: string,
 ): PublicationAssessment {
   const { number, url, headRefOid: headId } = pr;
   const {
@@ -171,14 +172,21 @@ export function assessOpen(
   }
   if (failed.length > 0 !== (rollup.state === "FAILURE" || rollup.state === "ERROR"))
     return { state: "hold", reason: "Check results disagree with GitHub's summary" };
+  const feedbackId = createHash("sha256")
+    .update(JSON.stringify([url, headId, reviewDecision, comments, reviews, reviewThreads]))
+    .digest("hex");
   if (items.length) {
-    const digest = createHash("sha256")
-      .update(JSON.stringify([url, headId, reviewDecision, comments, reviews, reviewThreads]))
-      .digest("hex");
-    if (digest !== nonblocking) return { state: "triage", digest, feedback: items };
+    if (feedbackId === routineBots) bots.push(...items.filter((item) => item.bot));
+    else if (feedbackId !== nonblocking)
+      return { state: "triage", digest: feedbackId, feedback: items };
   }
 
-  if (failed.length || bots.length) return { state: "routine", number, headId, failed, bots };
+  if (failed.length || bots.length) {
+    const digest = createHash("sha256")
+      .update(JSON.stringify([feedbackId, failed, bots]))
+      .digest("hex");
+    return { state: "routine", digest, number, headId, failed, bots };
+  }
   if (
     pending ||
     rollup.state === "PENDING" ||

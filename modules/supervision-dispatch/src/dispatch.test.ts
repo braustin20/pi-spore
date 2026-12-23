@@ -20,7 +20,11 @@ import {
   QuestionsKey,
 } from "@pi-spore/mod-attention/server";
 import { bridgeModule } from "@pi-spore/mod-bridge/server";
-import { githubPrModule, type PullRequests, PullRequestsKey } from "@pi-spore/mod-github-pr/server";
+import {
+  createGithubPrModule,
+  type PullRequests,
+  PullRequestsKey,
+} from "@pi-spore/mod-github-pr/server";
 import { type Cards, CardsKey, kanbanModule } from "@pi-spore/mod-kanban/server";
 import { memoryModule } from "@pi-spore/mod-memory/server";
 import { type Pipelines, PipelinesKey, pipelinesModule } from "@pi-spore/mod-pipelines/server";
@@ -143,7 +147,7 @@ async function boot(
       kanbanModule,
       supervisionModule,
       bridgeModule,
-      githubPrModule,
+      createGithubPrModule({ maxTries: 1 }),
       supervisionEvidenceModule,
       ...(holdUnbound ? [] : [scheduling ? supervisionDispatchModule : manualDispatch]),
       {
@@ -1611,18 +1615,28 @@ async function consent() {
 
 const publication = { repository: "github.com/example/game" };
 
-async function reviewedWorkspace() {
+const feedbackMessages = () =>
+  server.store.all<{ message: string; agent_id: string }>(
+    "SELECT message, agent_id FROM agents_deliveries WHERE message LIKE 'Supervised PR feedback.%' AND state = 'done' ORDER BY rowid",
+  );
+
+async function reviewedWorkspace(independent = false) {
   const project = await projects.get(cards.get(cardId).projectId as string);
+  const other = independent ? await addCard(project.id, "Independent") : undefined;
+  const ids = other ? [cardId, other] : [cardId];
   versionId = drafts.propose(
     project,
     { key: "publish", hash: "publish" },
     {
-      selection: { cardIds: [cardId] },
+      selection: { cardIds: ids },
       activeLimit: 1,
-      plans: [plan(cardId)],
+      plans: ids.map(plan),
     },
   ).versionId;
-  authorize(versionId, [{ cardId, publication }]);
+  authorize(versionId, [
+    { cardId, publication },
+    ...(other ? [{ cardId: other, reference: "other" }] : []),
+  ]);
   await stop();
   const script = join(scratch, "script.json");
   writeFileSync(
@@ -1651,6 +1665,25 @@ async function reviewedWorkspace() {
     mergeable: "UNKNOWN",
     statusCheckRollup: [],
   };
+  const page = <T>(...nodes: T[]) => ({
+    totalCount: nodes.length,
+    pageInfo: { hasNextPage: false },
+    nodes,
+  });
+  const checks = { state: "SUCCESS" };
+  const evidence = {
+    merged: false,
+    mergeCommit: null,
+    isInMergeQueue: false,
+    isMergeQueueEnabled: false,
+    autoMergeRequest: null,
+    mergeable: "MERGEABLE",
+    mergeStateStatus: "CLEAN",
+    reviewDecision: null as string | null,
+    comments: page(),
+    reviews: page(),
+    reviewThreads: page(),
+  };
   const target = {
     url: `https://${publication.repository}`,
     base: { name: "main", target: { oid: "" } },
@@ -1668,11 +1701,35 @@ async function reviewedWorkspace() {
           return { code: 0, stdout: pr.url, stderr: "" };
         }
         expect(args[1]).toBe("view");
+        if (args[2] !== String(pr.number) && args[2] !== pr.url)
+          return { code: 1, stdout: "", stderr: "no pull requests found" };
         return { code: 0, stdout: JSON.stringify(pr), stderr: "" };
       }
       expect(args).toContain("github.com");
       expect(args.join(" ")).toContain("CLOSED");
-      return { code: 0, stdout: JSON.stringify({ data: { repository: target } }), stderr: "" };
+      const repository =
+        args.join(" ").includes("reviewThreads") && target.pullRequests.totalCount
+          ? {
+              ...target,
+              pullRequests: page({
+                ...pr,
+                ...evidence,
+                baseRefOid: target.base.target.oid,
+                statusCheckRollup: {
+                  ...checks,
+                  commit: { oid: pr.headRefOid },
+                  contexts: page({
+                    __typename: "StatusContext",
+                    id: "ci",
+                    name: "test",
+                    isRequired: true,
+                    ...checks,
+                  }),
+                },
+              }),
+            }
+          : target;
+      return { code: 0, stdout: JSON.stringify({ data: { repository } }), stderr: "" };
     }
     if (command === "git" && args.includes("push")) {
       pushes.push(args);
@@ -1751,31 +1808,10 @@ gates = ["check", "test"]`,
   mkdirSync(join(project.path, ".pi-spore"), { recursive: true });
   const run = JSON.stringify([process.execPath, "-e", "process.exit(0)"]);
   writeFileSync(config, `[actions.check]\nrun = ${run}\n[actions.test]\nrun = ${run}\n`);
-  async function review() {
+  async function review(change?: string) {
     const ended = new Promise<PipelineRun>((resolve) => pipelines.afterRunEnded(resolve));
     expect((await bridge(workspaceId, agentId).start()).status).toBe(201);
-    const reviewed = await ended;
-    expect(reviewed.state).toBe("passed");
-    return reviewed;
-  }
-  const reviewed = await review();
-  const send = (route = "pr", body: unknown = inspection) =>
-    server.request("POST", `/api/bridge/workspace/${route}`, body, {
-      authorization: `Bearer ${server.agentTokens.issue(caller)}`,
-    });
-  return {
-    caller,
-    git,
-    target,
-    creates,
-    hooks,
-    pr,
-    send,
-    async restart(schedule = false) {
-      await stop();
-      await boot(2000, script, home, false, schedule, exec);
-    },
-    async followUp(change = "updated") {
+    if (change) {
       writeFileSync(join(path, "contrast"), change);
       git(
         "-c",
@@ -1787,7 +1823,41 @@ gates = ["check", "test"]`,
         "Update contrast",
       );
       inspection.headId = git("rev-parse", "HEAD");
-      await review();
+    }
+    const reviewed = await ended;
+    expect(reviewed.state).toBe("passed");
+    return reviewed;
+  }
+  const reviewed = await review();
+  const send = (route = "pr", body: unknown = inspection) =>
+    server.request("POST", `/api/bridge/workspace/${route}`, body, {
+      authorization: `Bearer ${server.agentTokens.issue(caller)}`,
+    });
+  let firstId = 1000;
+  async function restart(schedule = false) {
+    await stop();
+    firstId += 1000;
+    await boot(firstId, script, home, false, schedule, exec);
+  }
+  return {
+    caller,
+    git,
+    target,
+    other,
+    evidence,
+    page,
+    checks,
+    creates,
+    hooks,
+    pr,
+    send,
+    restart,
+    async followUp() {
+      checks.state = "FAILURE";
+      await restart(true);
+      await reconciled(() => feedbackMessages().length === 1 && settled("fixture"));
+      await review("updated");
+      await reconciled(() => settled("fixture"));
     },
     pushes,
     inspection,
@@ -1801,8 +1871,19 @@ gates = ["check", "test"]`,
 it("binds a new publication to the inspected text, supervised review and current gates", {
   timeout: 15_000,
 }, async () => {
-  const { caller, inspection, prepare, reviewed, pushes, creates, send, followUp, hooks } =
-    await reviewedWorkspace();
+  const {
+    caller,
+    inspection,
+    prepare,
+    reviewed,
+    pushes,
+    creates,
+    send,
+    followUp,
+    hooks,
+    checks,
+    restart,
+  } = await reviewedWorkspace();
   const ready = await prepare();
   expect(ready.runId).toBe(reviewed.id);
   expect(pushes).toEqual([]);
@@ -1835,19 +1916,118 @@ it("binds a new publication to the inspected text, supervised review and current
     `https://${publication.repository}.git`,
     `${inspection.headId}:refs/heads/${inspection.line}`,
   ]);
-  await followUp();
-  expect((await send("push")).status).toBe(200);
-  expect(prs.storedOpen(caller.workspaceId)?.headId).toBe(inspection.headId);
-  expect(pushes).toHaveLength(2);
   await expect(
     prs.preflightPublication(caller, { ...inspection, headId: inspection.baseId }),
   ).rejects.toMatchObject({ code: "pr_review_required" });
-  await followUp("final");
+  await followUp();
+  expect(feedbackMessages()[0]?.message).toContain("Routine fix 1 of 1");
+  expect((await send("push")).status).toBe(200);
+  await reconciled(exceptionOpen);
+  expect(feedbackMessages()).toHaveLength(1);
+  const [limit] = await homeQuestions();
+  expect(limit?.question).toContain("limit reached");
+  checks.state = "SUCCESS";
+  await post(`/api/attention/questions/${limit?.id}/answer`, { answer: "Keep on hold" });
+  await restart(true);
+  await drained();
+  expect((await starts.currentWork(versionId))?.members[0]?.state).toBe("blocked");
+  expect(await homeQuestions()).toEqual([]);
+  expect(prs.storedOpen(caller.workspaceId)?.headId).toBe(inspection.headId);
+  expect(pushes).toHaveLength(2);
   expect((await control("end", 1)).status).toBe(200);
   expect((await send("push")).status).toBe(403);
   expect((await send("push", {})).status).toBe(400);
   expect((await send("pr", { title: "Plain", body: "Manual" })).status).toBe(400);
   expect(pushes).toHaveLength(2);
+});
+
+const note = (url: string, type = "User") => ({
+  id: "note",
+  url: `${url}#note`,
+  author: { __typename: type, login: "reviewer" },
+  body: "Thanks",
+  updatedAt: "2026-01-01",
+  lastEditedAt: null,
+  editor: null,
+});
+
+it("routes edited feedback once to the assigned chat and rejects stale or human-driven fixes", {
+  timeout: 15_000,
+}, async () => {
+  const { caller, send, evidence, page, restart, pr } = await reviewedWorkspace();
+  const comment = note(pr.url);
+  evidence.comments = page(comment);
+  expect((await send()).status).toBe(201);
+  await restart(true);
+  const wait = (count: number) =>
+    reconciled(() => feedbackMessages().length === count && settled("fixture"));
+  await wait(1);
+  const classify = (key: string, verdict: string) =>
+    server.request(
+      "POST",
+      "/api/bridge/supervision/feedback",
+      {
+        digest: feedbackMessages()
+          .at(-1)
+          ?.message.match(/Digest: (\w+)/)?.[1],
+        verdict,
+      },
+      { authorization: `Bearer ${server.agentTokens.issue(caller)}`, "idempotency-key": key },
+    );
+  expect(feedbackMessages()[0]?.agent_id).toBe(caller.agentId);
+  expect((await classify("bot", "routine-bots")).status).toBe(409);
+  expect((await bridge(caller.workspaceId, caller.agentId).start()).status).toBe(409);
+  comment.body = "Looks good";
+  expect((await classify("old", "nonblocking")).status).toBe(409);
+  await wait(2);
+  await restart(true);
+  await drained();
+  expect(feedbackMessages()).toHaveLength(2);
+  expect((await classify("fresh", "nonblocking")).status).toBe(200);
+  await reconciled(() => !starts.slot("fixture"));
+  expect((await classify("fresh", "nonblocking")).status).toBe(200);
+  expect((await starts.currentWork(versionId))?.members[0]?.reason).toBe("PR ready");
+  expect(exceptionOpen()).toBe(false);
+});
+
+it("isolates one PR decision across restart and rechecks only the original head after review", {
+  timeout: 15_000,
+}, async () => {
+  const { evidence, other, target, inspection, send, restart, page, pr } =
+    await reviewedWorkspace(true);
+  evidence.reviewDecision = "CHANGES_REQUESTED";
+  expect((await send()).status).toBe(201);
+  await restart(true);
+  await reconciled(() => exceptionOpen() && settled("other"));
+  expect(other && cards.get(other).workspaceId).toBeTruthy();
+  const [decision] = await homeQuestions();
+  expect(decision).toMatchObject({
+    choices: ["Keep on hold", "Recheck after review"],
+    recommended: 0,
+  });
+  await restart(true);
+  await drained();
+  expect(await homeQuestions()).toEqual([decision]);
+  evidence.reviewDecision = null;
+  if (!target.head) throw new Error("Missing test branch");
+  target.head.target.oid = "a".repeat(40);
+  await post(`/api/attention/questions/${decision?.id}/answer`, { answer: "Recheck after review" });
+  await drained();
+  expect((await starts.currentWork(versionId))?.members[0]?.state).toBe("blocked");
+  expect(await homeQuestions()).toEqual([]);
+  target.head.target.oid = inspection.headId;
+  await control("pause", 1);
+  await control("resume", 2);
+  await drained();
+  expect((await starts.currentWork(versionId))?.members[0]?.reason).toBe("PR ready");
+  evidence.comments = page(note(pr.url, "Bot"));
+  await control("pause", 3);
+  await control("resume", 4);
+  await reconciled(() => starts.slot("fixture")?.state === "queued");
+  expect(starts.work("fixture")?.pending).toBe(true);
+  await control("end", 5);
+  expect(starts.work("fixture")?.pending).toBe(false);
+  expect(feedbackMessages()).toHaveLength(0);
 });
 
 it("refuses the same passed revision without a clean checkout and a current assignment receipt", {

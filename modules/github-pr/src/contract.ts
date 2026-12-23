@@ -14,6 +14,7 @@ export type CheckPublication = (
       reference: string;
       generation: number;
       ticket: number;
+      update?: { runId: string; digest: string; nonblocking?: string; routineBots?: string };
       recheck(): void;
       requireRun(runId: string): void;
     }
@@ -25,6 +26,7 @@ export type PublicationAssessment =
   | { state: "triage"; digest: string; feedback: PublicationFeedback[] }
   | {
       state: "routine";
+      digest: string;
       number: number;
       headId: string;
       failed: { name: string; required: boolean }[];
@@ -50,7 +52,12 @@ export interface PullRequests {
     base: string;
     line: string;
     nonblocking?: string;
+    routineBots?: string;
   }): Promise<PublicationAssessment>;
+  watchLimits: { maxTries: number; minInterval: number; maxInterval: number };
+  publicationStatus(
+    workspaceId: string,
+  ): { busy: boolean; published: boolean; runId: string; head: string | null } | undefined;
   setPublicationAuthority(
     check: CheckPublication,
     assigned: (workspaceId: string) => string | undefined,

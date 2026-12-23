@@ -3,6 +3,9 @@ import {
   PlanCoverage,
   PlanCoverageRequest,
   ProposeSupervisionRequest,
+  PublicationFeedbackReview,
+  PublicationInspection,
+  PullRequest,
   ResultReceipt,
   ReviewSupervisionRequest,
   SubmitNonCodeRequest,
@@ -11,6 +14,7 @@ import {
   SupervisionDraft,
   SupervisionReview,
 } from "@pi-spore/shared";
+import Type from "typebox";
 import type { BridgeClient, BridgeEnv } from "./client.js";
 
 const text = (value: string) => [{ type: "text" as const, text: value }];
@@ -37,6 +41,48 @@ export function registerSupervisionTools(
         return {
           content: text(plan ? JSON.stringify(plan) : "No coverage. Confirm the plan on Home."),
           details: plan,
+        };
+      },
+    });
+    pi.registerTool({
+      name: "review_pr_feedback",
+      label: "Classify supervised PR feedback",
+      description:
+        "Only for a supervised feedback prompt. Classify that exact digest. Choose routine-bots only for routine bot issues with all human comments nonblocking. Hold human requests, new scope or uncertainty. Never edit from this prompt. Call alone and stop.",
+      parameters: PublicationFeedbackReview,
+      async execute(toolCallId, params, signal) {
+        const receipt = await client.call(PublicationFeedbackReview, "supervision/feedback", {
+          body: params,
+          receipt: toolCallId,
+          ...(signal ? { signal } : {}),
+        });
+        return {
+          content: text("Classification recorded. Stop here."),
+          details: receipt,
+          terminate: true,
+        };
+      },
+    });
+    pi.registerTool({
+      name: "update_supervised_pr",
+      label: "Update supervised PR",
+      description:
+        "Only after an assigned routine PR fix and full passing review. Inspect the outgoing diff, text and images for scope, checks and privacy first. Supply the original PR text and exact revision. Never retry an uncertain send. Call alone and stop.",
+      parameters: PublicationInspection,
+      async execute(toolCallId, params, signal) {
+        const { pr } = await client.call(
+          Type.Object({ pr: Type.Pick(PullRequest, ["number", "url", "headId"]) }),
+          "workspace/push",
+          {
+            body: params,
+            receipt: toolCallId,
+            ...(signal ? { signal } : {}),
+          },
+        );
+        return {
+          content: text(`Updated PR #${pr.number}. Stop here.`),
+          details: pr,
+          terminate: true,
         };
       },
     });

@@ -12,6 +12,7 @@ import type {
   SupervisedDecision,
   SupervisedIssue,
 } from "./contract.js";
+import { RECHECK_PUBLICATION } from "./contract.js";
 
 export const SUPERVISED_DECISIONS = `CREATE TABLE attention_supervised_decisions (
   project_id TEXT NOT NULL,
@@ -35,6 +36,7 @@ WHERE rowid IN (SELECT min(rowid) FROM attention_supervised_decisions GROUP BY h
 type Escalation = Extract<AnswerProjectQuestionRequest, { kind: "escalate" }>;
 
 const reasons: Record<ExceptionCause, string> = {
+  publication: "The supervised PR needs review.",
   authority: "The authorization for this work could not be verified.",
   scope: "The current work no longer matches the approved plan.",
   failure: "The work failed and cannot continue automatically.",
@@ -42,7 +44,16 @@ const reasons: Record<ExceptionCause, string> = {
   delivery: "A message could not reach the assigned agent.",
 };
 
-function fallback(cause: ExceptionCause) {
+function fallback(cause: ExceptionCause, detail?: string) {
+  if (cause === "publication")
+    return {
+      question: "What should happen to this supervised PR?",
+      reason: detail ?? reasons.publication,
+      tried:
+        "Checked publication evidence. Keep on hold until resolved. Rechecking cannot adopt a new head, retry a send or expand permission.",
+      options: ["Keep on hold", RECHECK_PUBLICATION],
+      recommended: 0,
+    };
   return {
     question: "How should we resolve this blocker?",
     reason: reasons[cause],
@@ -224,7 +235,7 @@ export function supervisedDecisions(
         issue,
         facts,
         origin,
-        fallback(source.cause),
+        fallback(source.cause, source.detail),
         request?.disposition,
         source.cause,
       );

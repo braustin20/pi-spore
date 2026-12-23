@@ -2295,6 +2295,20 @@ Requirements R9.
     PR instead needs the exact identity, reviewed head and merge commit, not a live checkout or unchanged
     branch tips. No assessment sends, schedules or persists anything. GitHub cannot lock feedback to a
     head match.
+  - Under fixture-only consent dispatch watches the owned PR instead of enabling the ordinary watch.
+    `supervision-dispatch.pr-poll` wakes plan reconciliation at the watch interval, backing off on unchanged
+    waits. `supervision_dispatch_feedback` keeps the head, verdict digests, delivery and fix run IDs, state
+    and attempt count by permanent assignment. The existing assigned delivery queue carries the bounded
+    untrusted data. A pending check or review spends no attempts. Ready is a status, not a merge operation.
+  - Recheck the assigned lease and fresh assessment at delivery and classification. Only that orchestrator
+    can classify human or bot comments as nonblocking, flag routine bot issues when human feedback is
+    nonblocking, or request a hold. Never forward a human request for automatic edits. Only a routine
+    return can start a new supervised fix pipeline after publication. Count each routine return against
+    the watch limit across updates. Require its reviewed run and a fresh matching GitHub assessment before
+    the inspected update. Reassess the new head; never carry a classification over to another revision.
+  - Uncertainty, conflicts, requested changes, unresolved human threads and exhausted attempts stop that
+    assignment and its dependents on Home. Keep on hold leaves the exception in place. Recheck after review
+    needs fresh evidence of resolution against the same binding; it cannot clear an uncertain submission.
   - Pause stops new sends. End is permanent. Resume or restart needs a fresh inspected request for the same
     intent. Skip a confirmed push and reconcile a returned PR identity without recreating it. Never infer
     ownership from a matching branch or PR. An interrupted submission without a receipt, ambiguous target or
@@ -3811,6 +3825,10 @@ row and is tried again on the next sweep. Each kind of data deleted gets one log
   orchestrator outside a run can read it. It returns `null` for ordinary work or the bound version and card IDs,
   outcome, scope, checks, slices, member pipeline IDs and result. Stale or incomplete reservations fail rather
   than returning `null`.
+- `review_pr_feedback` posts `{ digest, verdict }` to `/api/bridge/supervision/feedback`. The assigned
+  orchestrator's tool call ID keys a receipt in `supervision_dispatch_reviews`. A replay records no new
+  judgment. `update_supervised_pr` sends the exact publication inspection to `workspace/push`. Neither
+  tool issues permission. Both end the turn.
 - `submit_non_code_result` uses `POST /api/bridge/supervision/results` with only `{ path }` (a relative
   workspace artifact path) and the tool call id as `Idempotency-Key`. Only the active dispatched orchestrator
   can file a review. It answers 201 with `{ approvalId, version }` and the tool ends the turn. A replay is

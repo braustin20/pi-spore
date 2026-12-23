@@ -1092,6 +1092,8 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
       host.provide(PullRequestsKey, {
         setPublicationAuthority: publication.setPublicationAuthority,
         publicationAuthority: publication.publicationAuthority,
+        watchLimits: { maxTries, minInterval, maxInterval },
+        publicationStatus: publication.publicationStatus,
         publicationHeld: publication.publicationHeld,
         unreconciledPublications: publication.unreconciledPublications,
         ownsOpen: publication.ownsOpen,
@@ -1416,6 +1418,8 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
         const workspace = workspaces.get(c.req.param("id"));
         const row = load(workspace.id);
         if (!row) throw new ApiError(404, "no_pr", "The workspace has no PR to watch");
+        if (publication.bound(workspace.id))
+          throw new ApiError(409, "publication_bound", "This PR uses supervised feedback");
         if (viewOf(row).state !== "open") {
           throw new ApiError(409, "pr_not_open", `PR #${row.number} is ${viewOf(row).state}`);
         }
