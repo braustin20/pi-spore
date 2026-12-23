@@ -637,6 +637,41 @@ it("holds a status inquiry revoked during startup and never treats its receipt a
   expect(result.status).toBe(409);
 });
 
+it("rejects a reply when the inbound inquiry delivery is missing", async () => {
+  const { workspaceId, chatId } = await delivered();
+  const planner = await workspaces.planner(workspaces.get(workspaceId).projectId);
+  const adviser = (await chats.activeWorker(planner.id)).id;
+  server.services.jobs.stop();
+  const response = await exchange(
+    adviser,
+    "assigned-inquiries",
+    { versionId, cardId, kind: "status" },
+    "inquiry",
+  );
+  const { requestId } = parse(ProjectQuestionReceipt, await response.json(), "inquiry");
+  const stored = server.store.get<{ delivery_id: string }>(
+    "SELECT delivery_id FROM attention_project_questions WHERE id = ?",
+    requestId,
+  );
+  if (!stored?.delivery_id) throw new Error("Missing inquiry delivery");
+  chats.dropDeliveries(chatId);
+  expect(chats.deliveryPending(stored.delivery_id)).toBe(false);
+  const reply = await exchange(
+    chatId,
+    "assigned-replies",
+    { requestId, answer: "Ready", source: "Report" },
+    "reply",
+  );
+  expect(reply.status).toBe(409);
+  expect(await reply.json()).toMatchObject({ error: { code: "assignment_changed" } });
+  expect(
+    server.store.get<{ state: string; outbound: string | null }>(
+      "SELECT state, outbound FROM attention_project_questions WHERE id = ?",
+      requestId,
+    ),
+  ).toMatchObject({ state: "pending", outbound: null });
+});
+
 it("requeues an assigned reply when its delivery is dropped before restart", async () => {
   const { workspaceId, chatId } = await delivered();
   const planner = await workspaces.planner(workspaces.get(workspaceId).projectId);

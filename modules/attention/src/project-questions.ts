@@ -418,7 +418,7 @@ export function registerProjectQuestions(
         if (
           !row.delivery_id ||
           row.delivery_id !== original.delivery_id ||
-          agents.deliveryPending(row.delivery_id)
+          agents.deliveryState(row.delivery_id) !== "done"
         )
           throw unavailable();
       }
