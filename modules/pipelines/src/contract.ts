@@ -48,6 +48,13 @@ export const PipelineAdmissionKey = defineInterface<(prepare: PipelineAdmission)
 
 export interface PipelineReturns {
   governed(runId: string): boolean;
+  prepareRecheck(
+    workspaceId: string,
+    chatId: string,
+    runId: string,
+    pipeline: string,
+    requesting: boolean,
+  ): Promise<(() => void) | undefined>;
   queued(workspaceId: string): void;
   pendingDelivery(agentId: string): boolean;
   prepare(
@@ -90,6 +97,7 @@ export interface Pipelines {
    * when a later run of the workspace started and 409 `worker_gone` when its worker agent was deleted or closed.
    */
   cut(runId: string, cuts: string[], askingAgentId: string): Promise<PipelineRun>;
+  recheck(runId: string, failureId: string, caller: BridgeCaller): Promise<PipelineRun>;
   /**
    * Refuses a model (`provider/id`) Pi cannot run: 400 `unknown_model`, naming the model and any model Pi has with
    * the same id under another provider. `spore/auto` always passes. Pi's 502 `models_unavailable` goes up as it is.
@@ -104,7 +112,7 @@ export interface Pipelines {
    * Runs for every run that ends (passed, failed, or stopped), inside the transaction that ends it, with the run as it
    * is after the update. A throw rolls the end back.
    */
-  afterRunEnded(listener: (run: PipelineRun) => void): void;
+  afterRunEnded(listener: (run: PipelineRun, retrySummary?: string) => void): void;
   /**
    * Runs whenever a workspace's runs change as the browser sees them, `blocked` included. It may run inside a
    * transaction.
@@ -157,6 +165,7 @@ export interface Pipelines {
           laneId: string;
           lane: string;
           coordinatorAgentId: string;
+          runningPipelineId: string | null;
           runWorkspaceId: string;
           openQuestion(
             agentId: string,

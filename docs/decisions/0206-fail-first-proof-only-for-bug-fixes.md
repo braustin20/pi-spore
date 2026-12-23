@@ -1,6 +1,6 @@
 # 0206. A fail-first proof is needed only for the regression test of a bug fix
 
-- Status: Accepted
+- Status: Accepted; amended by [0241](0241-existing-regression-tests.md) (existing tests and proof of both runs)
 - Date: 2026-12-05
 - Requirements: R6.5
 - Changes: [0016](0016-fail-first-proof.md) and [0199](0199-proof-by-breaking-the-code.md) (which tests need a

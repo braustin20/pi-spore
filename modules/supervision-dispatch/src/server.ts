@@ -74,7 +74,7 @@ class Waiting extends ApiError {
     super(403, "supervision_denied", reason);
   }
 }
-type Review = "probe" | { consultation?: string; resolution?: string };
+type Review = "probe" | { consultation?: string; resolution?: string; recheckRunId?: string };
 const clarification = "supervision-dispatch.clarify";
 
 interface Claim {
@@ -241,11 +241,14 @@ export const supervisionDispatchModule: ServerModule = {
       });
     }
 
-    function intervention(workspaceId: string, run = latest(workspaceId)) {
+    function intervention(workspaceId: string, run = latest(workspaceId), recheckRunId?: string) {
       if (prs.waitingForUser(workspaceId)) return "PR feedback needs intervention";
       if (
         run?.state === "failed" ||
-        (run?.blocked && !run.paused && !pipelines.pending(workspaceId)?.intent)
+        (run?.blocked &&
+          run.id !== recheckRunId &&
+          !run.paused &&
+          !pipelines.pending(workspaceId)?.intent)
       )
         return "Pipeline needs intervention";
     }
@@ -447,7 +450,11 @@ export const supervisionDispatchModule: ServerModule = {
         )
           throw denied("The dispatched chat or its model changed");
         checkCopy();
-        const failure = intervention(workspaceId);
+        const failure = intervention(
+          workspaceId,
+          latest(workspaceId),
+          review === "probe" ? undefined : review?.recheckRunId,
+        );
         if (failure) throw denied(failure);
         if (work(reserved)?.failed) throw denied("Delivery failed or needs inspection");
         const pr = prs.storedOpen(workspaceId);
@@ -704,6 +711,24 @@ export const supervisionDispatchModule: ServerModule = {
     }
     const pipelines = host.use(PipelineReturnsKey)({
       governed: (id) => !!supervised(id),
+      async prepareRecheck(workspaceId, chatId, runId, pipeline, requesting) {
+        const receipt = supervised(runId);
+        if (!receipt) return;
+        const row = reservedFor(workspaceId);
+        if (!row || row.chatId !== chatId || receipt.grantHash !== row.grantHash)
+          throw denied("This run was not admitted under this plan");
+        // Intent can queue for capacity. Dispatch and acceptance need the active lease.
+        const coverage = requesting
+          ? await checkCoverage(row, chatId, { recheckRunId: runId })
+          : await prepareCoverage(workspaceId, chatId);
+        if (!coverage?.plan.allowedPipelines.includes(pipeline))
+          throw denied("This pipeline is outside the approved member pipelines");
+        return () => {
+          coverage.recheck();
+          if (supervised(runId)?.grantHash !== coverage.grantHash)
+            throw denied("The pipeline admission changed");
+        };
+      },
       pendingDelivery: (id): boolean => deliveries.state(id).pending.length > 0,
       queued,
       prepare: prepareReturn,

@@ -8,6 +8,7 @@ export const ActionView = Type.Object({
   run: Type.Union([Type.String(), Type.Array(Type.String())]),
   shell: Type.Boolean(),
   exclusive: Type.Boolean(),
+  repeatableTest: Type.Optional(Type.Literal(true)),
   description: Type.Optional(Type.String()),
   source: SettingSource,
 });
@@ -17,8 +18,8 @@ export const ActionList = Type.Object({ actions: Type.Array(ActionView) });
 export type ActionList = Static<typeof ActionList>;
 
 /**
- * `queued` waits for an exclusive run in the same folder to end. `interrupted` means the server stopped while the
- * run was queued or running.
+ * `queued` waits for an exclusive run in the same folder to end. `interrupted` means the server stopped
+ * or the queued gate lost its verified workspace before launch.
  */
 export const ActionRunStatus = Type.Union([
   Type.Literal("queued"),

@@ -82,8 +82,8 @@ interface Live {
   workspace: Workspace;
   action: ActionView;
   env: Record<string, string>;
-  /** The module that decides when this run starts and what it runs, for a provided action. */
-  provided?: ProvidedAction;
+  prepare?: ProvidedAction["prepare"];
+  checkGate?: () => Promise<void>;
   /** Aborts when the run is cancelled, so a provided action stops waiting. */
   abort: AbortController;
   child?: ChildProcess;
@@ -208,7 +208,8 @@ export class ActionRunner {
     trigger: ActionTrigger,
     env: Record<string, string>,
     key?: string,
-    provided?: ProvidedAction,
+    prepare?: ProvidedAction["prepare"],
+    checkGate?: () => Promise<void>,
   ): { run: ActionRun; done: Promise<ActionRun> } {
     const id = this.options.newId();
     const logPath = join(this.options.logsDir, workspace.id, `${id}.log`);
@@ -220,7 +221,8 @@ export class ActionRunner {
       workspace,
       action,
       env,
-      ...(provided ? { provided } : {}),
+      ...(prepare ? { prepare } : {}),
+      ...(checkGate ? { checkGate } : {}),
       abort: new AbortController(),
       cancelled: false,
       listeners: new Set(),
@@ -351,9 +353,18 @@ export class ActionRunner {
   }
 
   private spawn(id: string, live: Live): void {
+    let fd: number | undefined;
+    try {
+      fd = openSync(this.get(id).logPath, "a");
+      this.startProcess(id, live, fd);
+    } catch (error) {
+      if (fd !== undefined) closeSync(fd);
+      this.end(id, live, { status: "failed", error: (error as Error).message });
+    }
+  }
+
+  private startProcess(id: string, live: Live, fd: number): void {
     const { action, workspace } = live;
-    const run = this.get(id);
-    const fd = openSync(run.logPath, "a");
     const write = (data: string | Buffer) => {
       if (typeof data === "string") writeSync(fd, data);
       else writeSync(fd, data);
@@ -442,8 +453,8 @@ export class ActionRunner {
       });
     };
 
-    if (live.provided) {
-      live.provided
+    if (live.prepare) {
+      live
         .prepare({ workspace, runId: id, log: write, signal: live.abort.signal })
         .then(
           (prepared) => {
@@ -466,6 +477,18 @@ export class ActionRunner {
         typeof action.run === "string" ? action.run : action.run.join(" "),
       );
     }
+  }
+
+  private async dequeue(id: string, live: Live) {
+    try {
+      if (live.checkGate) await live.checkGate();
+    } catch (error) {
+      // No process ran. The stage must recheck before it can recover this key.
+      if (!live.cancelled)
+        this.end(id, live, { status: "interrupted", error: (error as Error).message });
+      return;
+    }
+    if (!live.cancelled) this.spawn(id, live);
   }
 
   private end(
@@ -494,7 +517,7 @@ export class ActionRunner {
       const nextLive = next === undefined ? undefined : this.live.get(next);
       if (next !== undefined && nextLive) {
         folder.holder = next;
-        this.spawn(next, nextLive);
+        void this.dequeue(next, nextLive);
       }
     }
     if (folder && !folder.holder && folder.waiting.length === 0)

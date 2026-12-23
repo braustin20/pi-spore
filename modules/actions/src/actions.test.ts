@@ -147,7 +147,7 @@ const isAlive = (pid: number) => {
 describe("action config", () => {
   it("lists actions with their source; the local override replaces a whole action", async () => {
     const workspace = await inPlaceWorkspace(
-      `[actions.test]\nrun = ["npm", "test"]\nexclusive = true\n\n[actions.dev]\nrun = "npm run dev"\nshell = true\ndescription = "Dev server"\n`,
+      `[actions.test]\nrun = ["npm", "test"]\nexclusive = true\nrepeatable_test = true\n\n[actions.dev]\nrun = "npm run dev"\nshell = true\ndescription = "Dev server"\n`,
       `[actions.test]\nrun = ["npm", "run", "test:fast"]\n`,
     );
     const body = parse(
@@ -178,6 +178,11 @@ describe("action config", () => {
     ['[actions.dev]\nrun = "npm run dev"\n', "needs shell = true"],
     ['[actions.dev]\nrun = ["npm"]\nshell = true\n', 'needs "run" as one string'],
     ['[actions.dev]\nrun = ["npm"]\ncwd = "x"\n', "Invalid"],
+    ['[actions.dev]\nrun = ["npm"]\nrepeatable_test = "yes"\n', "Invalid"],
+    [
+      '[actions.dev]\nrun = "npm test"\nshell = true\nrepeatable_test = true\n',
+      "needs an argv array",
+    ],
     ["[actions.dev]\nrun = []\n", "Invalid"],
     ['[actions.Dev]\nrun = ["npm"]\n', "names use lowercase"],
     ['[actions.dev]\nrun = ["pi"]\nmodel = "x"\n', 'sets "actions.dev.model"'],

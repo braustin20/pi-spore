@@ -50,7 +50,7 @@ agents across Git projects, with first-class Unity support. Read these before ch
   results are not grants. No coverage means ordinary confirmation. Stop for user review on denial, ambiguity,
   changed scope, design, checks or pipeline, or consequential choices. A chat answer cannot override a denial.
 - One brief per run: one outcome, the files it may edit, one example of the pattern, the invariants, a short Out of
-  scope part (trust boundary, defences and features not to add, code to match), the tests to add (few), one pass or
+  scope part (trust boundary, defences and features not to add, code to match), the tests (few), one pass or
   fail command. One run per workspace at a time; wait for its end message.
 - After each run that passes, read the real diff and check it for conciseness: extra validation, duplicated types,
   code that skips an existing seam, changes outside the brief, tests of trivial behavior, and comments that restate
@@ -122,7 +122,10 @@ node scripts/check-workspace-viewport.mjs
   or every input combination. Prefer one test of a whole flow over many tiny ones. Reuse existing fixtures.
 - Test code should rarely outgrow the code it tests. When it does, the report says why.
 - Test behavior through public interfaces, not private helpers.
-- A bug fix comes with a test that fails without the fix; save that proof. Other tests need no proof (ADR 0206).
+- For a bug fix, use an existing test that reproduces the observed bug. If none does, add one. Save proof for each
+  regression test: failure for that bug before the fix or with the fix deliberately reverted, then the same test
+  passing with the fix in place. Restore any reverted fix. Report each regression test, existing or new, with
+  `regression: true` and the workspace artifact path as `proof`. Other tests need no proof (ADR 0241).
 
 ## Commit rules
 

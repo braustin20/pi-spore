@@ -304,8 +304,8 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     chats (`PI_SPORE_CHAT_KIND=side`) get side chat rules instead (ADR 0033), and planner chats
     (`PI_SPORE_CHAT_KIND=planner`) get planner rules (ADR 0174). Stage agents get stage worker or stage
     reviewer rules: end every turn with `report`, and, on a bug-fix run, record a fail-first proof for each
-    regression test (ADR 0206; ADR 0199: a failing run before the fix, or with the fix reverted on purpose and
-    restored). The reviewers check that the brief's tests are there and that each proof fails for the right reason. The stage worker runs `check`, then
+    regression test, existing or new (ADR 0241). Reviewers check the brief's tests and the evidence of failure
+    without the fix and success with it (section 8). The stage worker runs `check`, then
     the full `run_action test`, before every `report`, and puts both results in it, so a break shows up before the
     reviewers, not at the final gates. The orchestrator rules say to start
     every subagent with `async: true`, because a foreground child does not load the chat's extensions (ADR 0120),
@@ -315,7 +315,7 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     the user about a file it cannot place. It never commits secrets, `.env` files, `config.local.toml`, build
     output, or files the project's AGENTS.md rules out, and never deletes or reverts a file without the user's
     yes. `open_run_pr` refuses a run workspace with uncommitted files, and a coordinator cannot commit, so its rules
-    make it ask the user, with the folder and the list. The orchestrator and coordinator rules name the tests to add
+    make it ask the user, with the folder and the list. The orchestrator and coordinator rules name the tests
     in each brief and check them when the work comes back (ADR 0199).
     The orchestrator, planner, and coordinator rules share one interview block (`interviewRules` in
     `pi-extensions/spore-bridge/src/rules.ts`; [ADR 0227](decisions/0227-confirm-the-named-action.md)). They investigate
@@ -362,6 +362,9 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
   - `cut_run` `{ run, cuts }`, in the same chats as `start_pipeline`, sends leftover cuts of a passed run to that
     run's worker, then the gates (section 15). The rules say to send leftover cuts with it, and to start a new run
     only for new work or when it refuses.
+  - `recheck_gate` `{ run, failureId }` is for the orchestrator and the lane coordinator, not helpers.
+    Inspect the evidence read-only first. A matching failure on the unchanged base is evidence only. A failed
+    gate alone is not a bug fix. Changed work needs normal review and gates.
   - Stage questions (ADR 0179). A stage agent outside a lane gets `ask_orchestrator` `{ question }` in place of
     `request_human_input`. It posts `POST /api/bridge/stage-questions` with the tool call id as receipt and ends the
     turn with `terminate: true`. The orchestrator chat (the chats that get `start_pipeline`) gets `answer_stage`
@@ -370,9 +373,10 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     `contact_supervisor`; do not guess. Section 8 has the server side.
   - `report` `{ turn, summary, verdict?, findings?, tests? }`, only in stage agents (R6.7): ends a pipeline turn with
     `terminate: true` through `POST /api/bridge/reports` (open to read-only reviewers). Reviewers give a verdict
-    (`approve`, `revise`) and findings (`blocking`, `important`, `minor`); the worker lists each new test as
-    `{ name, regression?, proof? }`: a regression test (`regression: true`, a bug-fix run only) needs `proof`, the
-    artifact path of its failing run, or the report answers 400 `bad_report` (ADR 0206). For a reviewer's REVISE with findings but none blocking, the tool first asks
+    (`approve`, `revise`) and findings (`blocking`, `important`, `minor`); the worker lists new tests and existing
+    regression tests as `{ name, regression?, proof? }`. A test marked `regression: true` needs `proof`, the
+    workspace artifact path for both runs, or the report answers 400 `bad_report`. For a reviewer's REVISE with
+    findings but none blocking, the tool first asks
     the Jev classifier (`router.classifier`, through `ctx.modelRegistry.classify`) whether another round is worth
     it, and adds `earlyStop: { stop, probability }` (stop at P >= 0.7), or `{ stop: false, error }` when the
     classifier fails (ADR 0140).
@@ -776,7 +780,8 @@ interface ChangeOps {
 
 See [ADR 0006](decisions/0006-declared-pipelines.md), [ADR 0015](decisions/0015-review-rounds.md),
 [ADR 0016](decisions/0016-fail-first-proof.md), [ADR 0199](decisions/0199-proof-by-breaking-the-code.md),
-[ADR 0206](decisions/0206-fail-first-proof-only-for-bug-fixes.md), [ADR 0140](decisions/0140-pipeline-stage-agents.md),
+[ADR 0206](decisions/0206-fail-first-proof-only-for-bug-fixes.md), [ADR 0241](decisions/0241-existing-regression-tests.md),
+[ADR 0140](decisions/0140-pipeline-stage-agents.md),
 [ADR 0158](decisions/0158-revise-lane-is-a-fix-pass.md), [ADR 0162](decisions/0162-orchestrator-starts-pipeline-runs.md),
 [ADR 0178](decisions/0178-parallel-reviews-and-early-gates.md), and [ADR 0187](decisions/0187-pause-and-resume-a-pipeline-run.md). Requirements R6, R4.4,
 R4.9.
@@ -978,15 +983,21 @@ fail_first = "artifact"
 - **Reports.** The bridge passes `report` calls to `PipelinesKey.report`. Only the turn's agent may report (403
   `not_your_turn`), once per turn (a repeat returns the stored turn; an older turn is 409 `turn_closed`; the other reviews of the same group
   round do not close a turn). Reviewers
-  must give a verdict and no tests; the worker gives no verdict. Worker tests join the run's manifest by name, so a
-  later report never drops a test.
+  must give a verdict and no tests; the worker gives no verdict. Worker tests join the run's manifest by name. A
+  later report cannot drop a test or clear its regression flag. It keeps a proof path unless it replaces it.
+- **Regression tests** (R6.5, ADR 0241). A bug-fix run needs a test that reproduces the observed bug. The worker
+  can use an existing test and must add one if none reproduces it. For each regression test the worker saves the
+  failure before the fix or with the fix deliberately reverted, restores any reverted fix and records the same test
+  passing with the fix. The worker reports these tests alongside all new tests, with `regression: true` and the
+  workspace artifact path for both runs as `proof`. Other tests need no proof.
 - **Uncommitted work** (ADR 0195). A worker's report is checked against the workspace's uncommitted, staged, and
   untracked files, read through `ChangeOps.files` (gitignored files do not count; a project without `ChangeOps` skips
   the check). The first report of a turn with such files is refused with 409 `uncommitted_changes`, which names the
   paths and says to commit, then report again. Column `commit_reminded` on the turn records it, also across a
   restart. A later report is taken. `decide` checks the workspace each time it runs, so after every report, review
   round, and gate round, and before `passed`. Files there block the stage with
-  `uncommitted changes in <workspace>: <n> files (<first paths>). Commit them, then Retry.` Retry runs `decide` again.
+  `uncommitted changes in <workspace>: <n> files (<first paths>). Commit them, then Retry.` With a pinned gate
+  snapshot, restore the clean revision instead. Retry runs `decide` again.
 - **Restarts** (R6.6). The `await` step keeps the server's boot id in its checkpoint. After a restart it sees another
   one and tells each agent of an open turn once to continue and call `report`. Turns that reported do not run again.
   If an agent ends its turn without a report, the step reminds it once per turn (column `reminded` on the turn, also
@@ -1061,7 +1072,8 @@ fail_first = "artifact"
 - **Review rounds** (R6.3, R6.4). Round r starts a fresh reviewer with the brief, the manifest with proof paths, and
   a diff artifact `pipelines/<run>/<stage>-<r>.diff` (commits since the base, then uncommitted and untracked files,
   from the provider's `changes`). The prompt names the run's kind (bug fix or not) and asks for each test the brief
-  suggests; on a bug-fix run it also asks for a proof that shows each regression test can fail (ADR 0206). Both
+  suggests. On a bug-fix run reviewers open each proof and check both runs. Missing regression coverage, missing
+  proof, unrelated or intermittent failures and a missing pass for the same test are blocking findings. Both
   prompts name the brief's Out of scope part (the trust boundary, the defences and features not to add, the code to
   match) and treat code the brief did not ask for as `important`, with a revise verdict. The adversarial prompt also
   asks for real harm within the brief's scope that is not handled or not tested, never for a defence the brief puts
@@ -1155,7 +1167,8 @@ fail_first = "artifact"
   each gate member's place (`places`: gate and attempt, by stage name). With `fail_first = "artifact"` on a bug-fix
   run (ADR 0206), the manifest needs at least one regression test, else the member is red with
   `bug fix run lists no regression test`, and each regression test needs a non-empty proof artifact, else
-  `missing fail-first proof for <test> (<proof>)`. It is checked every gate round because fixes add tests. A red
+  `missing fail-first proof for <test> (<proof>)`. Reviewers judge the proof's contents, not the gate. The gate
+  checks the manifest every gate round because fixes can add tests. A red
   check runs none of the member's actions. On a run that is not a bug fix, `fail_first` checks nothing. `await`
   drives the gates without blocking, next to the open review turns: each gate runs through
   `ActionsKey.start(..., "pipeline", { key })` with the key `<run>:<stage>:<round>:<action>:<attempt>`, so a step that
@@ -1168,7 +1181,39 @@ fail_first = "artifact"
   of the log, with no color codes.
   `gate_runs` (the run view's `gateRuns`) holds each member's state per gate round: `running` from when the round
   opens until its gates end, then `passed` or `failed`.
-  - In a group with a reviewer, a red gate does not stop the reviews. When the round ends, every REVISE and every
+  - **Repeatable tests** ([ADR 0242](decisions/0242-repeatable-test-gates.md)). For an opted-in test,
+    `decide` after a worker turn pins the clean head and hashes of all effective gate actions in `gate_snapshot`.
+    Consecutive review and gate groups share this snapshot. No head or incomplete definitions means no automatic
+    retry. A mismatch in the saved head, clean tree, pipeline source or hash, or effective actions blocks reuse.
+    Restore the original inputs and Retry, or start a new run. Only a worker task, fix or polish can set a new
+    snapshot. Each keyed action checks the definition and snapshot before launch or reuse, including restart
+    recovery. After an exclusive queue wait the runner checks again. A rejected launch is interrupted, not a
+    failed test. The stage blocks until it can verify the original inputs and recover the unstarted action.
+  - A normal nonzero exit of a repeatable test spends one automatic retry per gate position per round. `await`
+    commits the failure and the place's `retry` flag together before issuing the key with suffix `:retry`.
+    Later occurrences of the same action in one stage include their gate index in the key. Interruption still
+    increments `attempt` independently. The round's `attempts` holds action run IDs, outcomes and folded log
+    tails for repeatable tests. The first failure is history, not a red. An intermittent pass continues to the
+    next gate. The asking chat or lane coordinator gets the retry outcome without the historical log.
+  - **Deliberate recheck** ([ADR 0243](decisions/0243-approved-gate-recheck.md)). After two normal failing
+    exits, `decide` waits red if every declared reviewer approved since the last worker turn, with no blocking
+    findings, and every red in the round qualifies. A separate review group counts. No reviews, an unreviewed
+    fix or polish, a REVISE or another blocker takes the ordinary path. The run stays `running` and `blocked`.
+    Setting `gate_recheck` and notifying the asking chat or current lane coordinator commit together. The view
+    has `recheck` with the stage, round, action and `failureId` (the second action run ID).
+  - The user and the owner share one request per occurrence per round. The request names that exact failure.
+    `await` uses the original gate place and the `:recheck` key. The red and request stay until the result
+    commits. If the requester loses ownership, the current owner or user can reclaim the same key. A finished
+    action is reused, not launched again. Only an interrupted launch that never started can try again.
+    Restart and ordinary job wakes cannot authorize a recheck. Both routes check the current run,
+    active workspace, applicable owner, approvals, proofs and snapshot. Only runs with a supervision receipt
+    need live coverage and queue for capacity like other returns. Dispatch and acceptance check again,
+    including the active lease and current lane binding.
+    A pass keeps both failures and continues to later gates, other qualifying waits and normal decisions,
+    including polish. A third normal nonzero exit ends the run `failed`. Launch errors, timeouts, signals,
+    cancellations and interrupted tests take the ordinary red-gate path. The history and end message
+    distinguish the deliberate recheck from the automatic retry.
+  - Otherwise, in a group with a reviewer, a red gate does not stop the reviews. When the round ends, every REVISE and every
     red gate go into one fix turn: each red gate gives its headline and `Log: <path>`. After every fix the gates run
     again, with the next review round, or alone when no reviewer is open (the final gate run). A red final gate run
     ends the run `failed`, with no fix.
@@ -1188,6 +1233,7 @@ fail_first = "artifact"
 | `POST /api/pipelines/workspaces/:id/runs` `{ pipeline, brief, name?, bugFix? }` | Starts a run (201). |
 | `GET /api/pipelines/workspaces/:id/runs` | `{ runs }`, newest first, each with its turns and `blocked`. |
 | `GET /api/pipelines/runs/:id` | `{ run }` |
+| `POST /api/pipelines/runs/:id/recheck` `{ failureId }` | Requests the waiting test's one deliberate recheck. |
 | `POST /api/pipelines/runs/:id/retry` | Runs the run's waiting step now (409 `run_not_waiting`). A turn whose agent failed: the same agent continues (ADR 0198). |
 | `POST /api/pipelines/runs/:id/fresh` | The same, but a turn whose agent failed gets a fresh agent (409 `run_not_waiting`). |
 | `POST /api/pipelines/runs/:id/pause` | Pauses a `running` run (409 `run_not_running`). A repeat does nothing. |
@@ -1205,7 +1251,8 @@ fail_first = "artifact"
   state and counts (a click opens the timeline and scrolls to the stage; a parallel group is one box with its
   members side by side). Folding the timeline keeps the header, steps, Home decision, action errors, failure
   headline and failed tests (message up to `GATE_LOG_HEADING`), and `blocked` with Retry and, for an open turn,
-  Fresh agent. The numbered timeline shows every turn by `createdAt`, plus a Gates row that holds a failed
+  Fresh agent. A red recheck wait shows Recheck test and Cancel instead, even when folded. Each test attempt
+  keeps its own folded log tail. The numbered timeline shows every turn by `createdAt`, plus a Gates row that holds a failed
   gate's log in a closed block, ANSI codes removed. Older logs without a heading also stay in this block. A fix or polish row belongs to the worker stage and names the stages it answers; a polish row or a last fix row lists each
   response (`<n>. Fixed` or `<n>. Declined: <reason>`), and the worker step counts it as `polishing` or `polished`. Each row is one line (kind and
   round, verdict, finding counts, `model`, duration, `attempt N` from 2) and opens to the summary, findings by severity (minor closed),
@@ -1257,7 +1304,7 @@ The `runs` module (not core, requires `projects`, `workspaces`, `agents`, `artif
   the run's settings override (section 13); the run workspace and every lane workspace get it, with source `run`.
 - **Coordinator.** A launch hook gives a `worker`-kind chat in a run workspace `PI_SPORE_RUN_ROLE=coordinator` and
   the allowlist `read,grep,find,ls,request_human_input,artifacts_list,artifacts_read,artifacts_write,
-  kanban_list_cards,kanban_read_card,kanban_add_card,start_lane,revise_lane,cut_lane,merge_lane,decline_lane,
+  kanban_list_cards,kanban_read_card,kanban_add_card,start_lane,revise_lane,cut_lane,recheck_gate,merge_lane,decline_lane,
   answer_lane,open_run_pr,run_status,start_helper`: no write or shell tools, and no `subagent` (ADR 0194). Its token is not read-only, so it writes artifacts and calls the
   run routes. The hook also gives `role: "coordinator"` (`LaunchContext.role`, ADR 0181), so the coordinator starts
   on `subagents.agentOverrides.coordinator`, else `orchestrator`, else Pi's default. The chat row's role stays
@@ -3190,6 +3237,7 @@ run = ["./tools/setup.sh"]
 [actions.test]
 run = ["npm", "test"]
 exclusive = true
+repeatable_test = true
 
 [actions.dev]
 run = "npm run dev -- --port 4000"
@@ -3206,6 +3254,7 @@ See [ADR 0027](decisions/0027-actions.md). The `actions` module reads `[actions.
 | `run` | argv array, or string | The command. A string needs `shell = true`; an array must not have it. |
 | `shell` | bool, default false | Run `run` as `/bin/sh -c <run>`. |
 | `exclusive` | bool, default false | At most one exclusive run per folder; others wait in line (R12.2). |
+| `repeatable_test` | bool, default false | Allow one automatic pipeline retry after a nonzero test exit. Only for argv tests safe to repeat without fresh permission. |
 | `description` | string | Shown in the UI and CLI. |
 
 - Names are lowercase letters, digits, `-` and `_` (up to 64). Other keys and model keys are rejected with 422
@@ -3218,10 +3267,10 @@ See [ADR 0027](decisions/0027-actions.md). The `actions` module reads `[actions.
   the workspace folder.
 - Output goes to `~/.pi-spore/logs/actions/<workspace id>/<run id>.log`. Run records (status, exit code, times) are
   in the `actions_runs` table.
-- Run states: `queued`, `running`, `succeeded`, `failed`, `cancelled`, `interrupted` (the server stopped).
+- Run states: `queued`, `running`, `succeeded`, `failed`, `cancelled`, `interrupted` (the server stopped or
+  a queued gate lost its verified workspace before launch).
 - Triggers: `user`, `agent`, `create`, `archive`, `pipeline`. `ActionsKey.start(workspace, name, trigger, { key })`
-  with a key the workspace used before returns that run and starts nothing, so a pipeline gate never runs a check
-  twice.
+  with a key the workspace used before returns that run and starts nothing. Each gate attempt has its own key.
 - Provided actions ([ADR 0156](decisions/0156-unity-test-gates.md)). `ActionsKey.provide(action)` adds an action
   for projects with a trait; the unity module's test gates are the first. It is listed with source `default` and
   is exclusive per folder. A run is an ordinary run, except that the module's `prepare` step runs first (wait, then
@@ -3610,6 +3659,9 @@ row and is tried again on the next sweep. Each kind of data deleted gets one log
 - CLI for approvals: `pi-spore approvals list [--all]`, `pi-spore approvals approve <id>`, `pi-spore approvals
   decline <id> [--note text]`.
 - `POST /api/bridge/reports` takes a stage agent's `report` (section 8), read-only callers included.
+- `POST /api/bridge/pipelines/:id/recheck` `{ failureId }` requests a single recheck (section 8) and returns
+  `{ run }`. Only the active asking chat in its workspace or the current coordinator of that running lane
+  may call it. Read-only callers are refused. The tool call ID is the receipt.
 - `POST /api/bridge/pipelines/:id/cut` `{ cuts }` (1 to 20 cuts, each 1 to 500 characters) sends leftover cuts of a
   passed run to its worker through `PipelinesKey.cut` (section 8, "Cut run") and answers 201 `{ run }`. It refuses a
   read-only chat (403 `read_only_chat`), a run of another workspace (404 `run_not_found`), and a run another chat

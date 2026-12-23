@@ -2321,6 +2321,63 @@ it("holds legacy stage input across ordinary reuse, restart and raw retry until 
   expect(chats.deliveryPending(id)).toBe(false);
 });
 
+it.each(["supervised", "ordinary"])(
+  "applies live supervision to gate rechecks by run receipt in a claimed workspace: %s run",
+  async (kind) => {
+    const { workspaceId, chatId, script } = await workerRun([done]);
+    writeFileSync(
+      script,
+      JSON.stringify({ worker: [done], reviewer: [{ summary: "Good", verdict: "approve" }] }),
+    );
+    writeFileSync(
+      join(server.paths.root, "pipelines", "default.toml"),
+      `id = "default"
+[[stage]]
+name = "implement"
+role = "worker"
+tier = "route"
+[[stage]]
+name = "review"
+role = "reviewer"
+[[stage]]
+name = "gates"
+gates = ["test"]`,
+    );
+    const dir = join(scratch, "repo", ".pi-spore");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, "config.toml"),
+      `[actions.test]\nrepeatable_test = true\nrun = ${JSON.stringify([process.execPath, "-e", "process.exit(1)"])}\n`,
+    );
+    const waiting = new Promise<PipelineRun>((resolve) =>
+      pipelines.onChange(() => {
+        const [run] = pipelines.runsOf(workspaceId);
+        if (run?.recheck) resolve(run);
+      }),
+    );
+    const started =
+      kind === "supervised"
+        ? await bridge(workspaceId, chatId).start()
+        : await userRun(workspaceId);
+    expect(started.status).toBe(201);
+    const run = await waiting;
+    const failureId = run.recheck?.failureId as string;
+    const user = () =>
+      server.request("POST", `/api/pipelines/runs/${run.id}/recheck`, { failureId });
+    activate(false);
+    if (kind === "supervised") {
+      await expect(
+        pipelines.recheck(run.id, failureId, { workspaceId, agentId: chatId }),
+      ).rejects.toMatchObject({ code: "supervision_denied" });
+      expect((await user()).status).toBe(403);
+      activate(true);
+    }
+    const ended = new Promise<PipelineRun>((resolve) => pipelines.afterRunEnded(resolve));
+    expect((await user()).status).toBe(200);
+    expect((await ended).gateRuns[0]?.attempts).toHaveLength(3);
+  },
+);
+
 it("allows cuts only on supervised runs, not user runs reporting to the same chat", async () => {
   const setup = vi.spyOn(pipelinesModule, "setup");
   const { workspaceId, chatId } = await workerRun([done, done]);

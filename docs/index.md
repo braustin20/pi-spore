@@ -192,7 +192,7 @@ section, update this map in the same change.
 - [0177](decisions/0177-unity-worktree-library-drops-bee.md): A Unity worktree gets a copied Library without
   `Library/Bee`. Accepted.
 - [0178](decisions/0178-parallel-reviews-and-early-gates.md): Read-only stages of a pipeline run together in a
-  parallel group. Proposed.
+  parallel group. Accepted; amended by 0242.
 - [0179](decisions/0179-stage-agents-ask-the-asking-chat.md): A stage agent asks the chat that started its
   pipeline, and the stage waits for the answer. Accepted.
 - [0180](decisions/0180-lanes-name-their-card.md): A lane names its card, and pi-spore moves the card with the run.
@@ -247,7 +247,7 @@ section, update this map in the same change.
 - [0205](decisions/0205-provider-apply-and-rollback.md): pi-spore probes a manifest's provider, applies it to Pi
   after one yes, routes to it after a second. Changed by 0212; superseded by 0222 and 0235.
 - [0206](decisions/0206-fail-first-proof-only-for-bug-fixes.md): A fail-first proof is needed only for the
-  regression test of a bug fix. Accepted.
+  regression test of a bug fix. Accepted; amended by 0241.
 - [0207](decisions/0207-lean-tests-and-lean-comments.md): Few, targeted tests and brief comments with no document
   references; reviewers check both. Accepted.
 - [0208](decisions/0208-model-call-metrics.md): Record every model call (tokens, times, speeds) in a usage table,
@@ -319,6 +319,12 @@ section, update this map in the same change.
   Accepted; amends 0008 and 0174; supersedes 0230 and 0231 in part; amended by 0240.
 - [0240](decisions/0240-resolution-reports.md): Allow one tool-free resolution report through its own hold.
   Accepted; amends 0239.
+- [0241](decisions/0241-existing-regression-tests.md): Existing tests count with proof of failure for the bug
+  and success with the fix. Accepted; amends 0206.
+- [0242](decisions/0242-repeatable-test-gates.md): Retry a repeatable test gate once on unchanged work.
+  Accepted; amends 0178, amended by 0243.
+- [0243](decisions/0243-approved-gate-recheck.md): Share one deliberate recheck of an approved test gate.
+  Accepted; amends 0242.
 
 ## Hermes operator docs
 
