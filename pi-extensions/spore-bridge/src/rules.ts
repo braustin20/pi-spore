@@ -312,9 +312,9 @@ export const PROJECT_AGENT_ANSWER_RULES = `Project Agent questions
   include tried: checks or fixes attempted, or why none were safe. Home adds the affected cards. Never include raw
   errors or private notes. Omit internal requests, scope reports, ids, flags, instructions and repeated rationale.
   This files one Home question. Do not also call request_human_input or answer again. Stop after an escalated receipt.
-- Pending requests follow the active planner. Ordinary results stay with the original asking chat; a linked Home question stays
-  open on Home, and its answer waits for that chat's reactivation. Explicit closure is a failure, not a reason to forward
-  them.`;
+- Pending requests follow the active planner. For ordinary consultations, advice and Home answers wait for the original
+  asking chat. Explicit closure is a failure, not a reason to forward them. Supervised decisions survive chat closure.
+  Home records the answer once. Only a verified chat on the same assignment can receive an assigned return.`;
 
 export const SUPERVISION_RULES = `Supervision proposals
 - Use propose_supervision only for an explicit user request to propose delegated work. Read the exact cards with

@@ -67,7 +67,7 @@ export type ExceptionCause = "authority" | "scope" | "failure" | "evidence" | "d
 export interface DecisionImpact {
   workspaceId?: string;
   held: { id: string; title: string }[];
-  continuing: { id: string; title: string }[];
+  continuing(): { id: string; title: string }[];
 }
 
 export interface Assignments {

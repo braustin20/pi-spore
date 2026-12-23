@@ -457,27 +457,29 @@ export const supervisionDispatchModule: ServerModule = {
             id,
             title: live.get(id) ? cards.get(id).title : "Missing card",
           });
-          const continuing = members.flatMap(({ reference, cardId }) => {
-            if (affected.has(cardId)) return [];
-            try {
-              const { path } = authorization(reference);
-              const reserved = claim(reference);
-              if (reserved && (!reserved.deliveryId || activity(reference)?.failed)) return [];
-              checkMember(project, path, reserved?.workspaceId);
-              const run = reserved && latest(reserved.workspaceId);
-              if (
-                run &&
-                (run.paused ||
-                  run.blocked ||
-                  ["failed", "stopped", "waiting_user"].includes(run.state))
-              )
-                return [];
-              return [link(cardId)];
-            } catch (error) {
-              if (error instanceof ApiError) return [];
-              throw error;
-            }
-          });
+          // Only new questions need this list. A planner gate being linked still blocks the whole plan here.
+          const continuing = () =>
+            members.flatMap(({ reference, cardId }) => {
+              if (affected.has(cardId)) return [];
+              try {
+                const { path } = authorization(reference);
+                const reserved = claim(reference);
+                if (reserved && (!reserved.deliveryId || activity(reference)?.failed)) return [];
+                checkMember(project, path, reserved?.workspaceId);
+                const run = reserved && latest(reserved.workspaceId);
+                if (
+                  run &&
+                  (run.paused ||
+                    run.blocked ||
+                    ["failed", "stopped", "waiting_user"].includes(run.state))
+                )
+                  return [];
+                return [link(cardId)];
+              } catch (error) {
+                if (error instanceof ApiError) return [];
+                throw error;
+              }
+            });
           const workspaceId = claim(root.reference)?.workspaceId;
           return { ...(workspaceId && { workspaceId }), held: [...affected].map(link), continuing };
         };

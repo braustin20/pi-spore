@@ -132,7 +132,7 @@ export function supervisedDecisions(
       );
     const question = [
       plain(request.question),
-      `Held: ${links(impact.held, " → ")}   Can continue: ${links(impact.continuing, ", ")}`,
+      `Held: ${links(impact.held, " → ")}   Can continue: ${links(impact.continuing(), ", ")}`,
       plain(request.reason),
       `Tried: ${plain(request.tried)}`,
       `[Project Agent](#/project-agents/${issue.projectId}) · Answering does not approve work or PRs.`,
@@ -177,6 +177,7 @@ export function supervisedDecisions(
       const facts = impact();
       if ("existingId" in source) {
         const places = workspaces.list({ projectId: issue.projectId });
+        const workspaceId = facts.workspaceId ?? places.find((w) => w.planner)?.id;
         const open = questions
           .openDecisions(new Set(places.map((w) => w.id)))
           .find((d) => d.id === source.existingId);
@@ -186,7 +187,7 @@ export function supervisedDecisions(
           (open.supervised
             ? open.supervised.versionId !== issue.versionId ||
               open.supervised.cardId !== issue.cardId
-            : open.workspaceId !== facts.workspaceId)
+            : open.workspaceId !== workspaceId)
         )
           throw new ApiError(409, "decision_changed", "No matching open decision for this member");
         // One scope per Home ID, even when several issue keys point to it.

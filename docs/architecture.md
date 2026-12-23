@@ -1810,19 +1810,19 @@ See [ADR 0008](decisions/0008-questions-up-the-chain.md). Requirements R3.5, R5.
   - `attention_supervised_decisions` keys one Home ID by project, version, card and issue. For a consultation
     the issue is its request ID. `ProjectQuestionsKey.decision` reads the state and recorded answer.
     `ensureDecision` links a known open ID on the same member without taking over that gate, or files a
-    fixed public question for a typed cause. A linked question or approval retains its own decision handler,
-    but gains the member's scope and survives chat cleanup. If its original chat is gone, record the decision
-    without delivering to another chat. Taking over a pending consultation cancels its outstanding
-    delivery. Without a consultation the planner workspace hosts the decision even before card dispatch;
-    no prompt is sent for filing or answering it. These are server hooks, not automatic exception detection.
+    fixed public question for a typed cause. Before the member has a workspace, the server may link an exact
+    open ID in the same project's planner workspace. A linked question or approval retains its own decision
+    handler, but gains the member's scope and survives chat cleanup. If its original chat is gone, record the
+    decision without delivering to another chat. Taking over a pending consultation cancels its outstanding
+    delivery. For a new fallback without a consultation, the planner workspace hosts the question even before
+    dispatch. Filing or answering that fallback sends no prompt. These are server hooks, not automatic detection.
   - A supervised question stays actionable on Home across chat closure, retention and restart. Only a verified
     replacement gets the assigned question. Store the Home answer once in the same transaction as the assigned
     return. That return needs normal live checks and a slot. No answer approves work, retries or publication.
   - Pending questions follow the active planner, including after a restart or planner switch, without reopening a closed
-    chat. Outside supervised assignments a result stays with the original asking chat until reactivation.
-    A linked Home question remains open and its answer waits for that chat. Explicit closure or archival
-    surfaces the existing failure notice instead. Existing chat deliveries and Home controls are the only
-    surfaces; no new UI or approval gate is added.
+    chat. For ordinary consultations only, advice and Home answers wait for the original asking chat to be
+    reactivated. Explicit closure or archival of that ordinary origin surfaces a failure instead. Existing
+    chat deliveries and Home controls are the only surfaces; no new UI or approval gate is added.
   - All four operations send the tool call id as `Idempotency-Key` and return a `ProjectQuestionReceipt`. The prompts
     require minimized, generalized private evidence and shared privacy guidance; they do not add a content filter or a
     new permission mechanism.

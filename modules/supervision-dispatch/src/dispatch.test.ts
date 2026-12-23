@@ -737,7 +737,7 @@ it("settles a pending consultation once when Home takes over and routes its answ
   ]);
 });
 
-it("scopes a server decision before dispatch to the affected path and records an answer without a chat turn", async () => {
+async function beforeDispatch() {
   const other = await addCard(cards.get(cardId).projectId as string, "Independent");
   const audit = await audits([other]);
   versionId = audit.versionId;
@@ -748,6 +748,26 @@ it("scopes a server decision before dispatch to the affected path and records an
     { cardId: other, reference: "other" },
   ]);
   const issue = { projectId: audit.project.id, versionId, cardId: root, issueId: "blocked-once" };
+  return { issue, root, other };
+}
+
+it("reuses an exact planner decision before dispatch without holding unrelated work", async () => {
+  const { issue, other } = await beforeDispatch();
+  const planner = await workspaces.planner(issue.projectId);
+  const id = await ask(planner.id, (await chats.activeWorker(planner.id)).id);
+  expect((await starts.currentWork(versionId))?.next).toEqual([]);
+  expect(await exchanges.ensureDecision(issue, { existingId: id })).toEqual({ id, state: "open" });
+  await stop();
+  await boot(1000);
+  expect(await exchanges.ensureDecision(issue, { cause: "scope" })).toEqual({ id, state: "open" });
+  expect(await homeQuestions()).toMatchObject([{ id }]);
+  const work = await starts.currentWork(versionId);
+  expect(work?.members.map((m) => m.decisionId)).toEqual([id, id, undefined]);
+  expect(work?.next).toEqual([other]);
+});
+
+it("scopes a server decision before dispatch to the affected path and records an answer without a chat turn", async () => {
+  const { issue, root, other } = await beforeDispatch();
   const ensure = () => exchanges.ensureDecision(issue, { cause: "evidence" });
   const decision = await ensure();
   await stop();

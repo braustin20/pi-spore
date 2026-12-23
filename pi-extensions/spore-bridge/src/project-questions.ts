@@ -203,7 +203,7 @@ export function registerProjectQuestionTools(
         if (receipt.state === "escalated")
           return {
             content: text(
-              `Project question ${receipt.requestId} was escalated to Home (question ${receipt.homeQuestionId}). Stop now. The user's answer goes to the original asking chat; do not file another question or poll.`,
+              `Project question ${receipt.requestId} was escalated to Home (question ${receipt.homeQuestionId}). Stop now; do not file another question or poll.`,
             ),
             details: receipt,
             terminate: true,
