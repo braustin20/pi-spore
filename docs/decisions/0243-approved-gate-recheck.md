@@ -1,9 +1,9 @@
-# 0241. Share one deliberate recheck of an approved test gate
+# 0243. Share one deliberate recheck of an approved test gate
 
 - Status: Accepted
 - Date: 2026-12-22
 - Requirements: R6.5, R6.6
-- Amends [0240](0240-repeatable-test-gates.md)
+- Amends [0242](0242-repeatable-test-gates.md)
 
 ## Context
 

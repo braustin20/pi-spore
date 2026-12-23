@@ -3,6 +3,8 @@ import type {
   AnswerProjectQuestionRequest,
   Approval,
   AskProjectAgentRequest,
+  AssignedInquiry,
+  AssignedReply,
   FileQuestionRequest,
   HomeNotice,
   ProjectQuestionReceipt,
@@ -15,6 +17,7 @@ export interface OpenDecision {
   workspaceId: string;
   kind: "question" | "approval";
   approvalKind: string | null;
+  supervised?: { versionId: string; cardId: string; affected: string[] };
 }
 
 /** Questions agents file for the user, for the bridge module. */
@@ -35,19 +38,102 @@ export interface ProjectCall {
   hash: string;
 }
 
+export interface Assignment {
+  workspaceId: string;
+  versionId: string;
+  cardId: string;
+  reference: string;
+  grantHash: string;
+}
+
+export interface SupervisedMember {
+  projectId: string;
+  versionId: string;
+  cardId: string;
+}
+
+export interface SupervisedIssue extends SupervisedMember {
+  issueId: string;
+}
+
+export interface SupervisedDecision {
+  id: string;
+  state: Question["state"] | Approval["state"];
+  answer?: string;
+}
+
+export type ExceptionCause = "authority" | "scope" | "failure" | "evidence" | "delivery";
+
+export interface ExceptionFact {
+  cause: ExceptionCause;
+  observed: boolean;
+}
+
+export interface DecisionImpact {
+  workspaceId?: string;
+  held: { id: string; title: string }[];
+  continuing(): { id: string; title: string }[];
+}
+
+export interface Assignments {
+  impact(member: SupervisedMember): Promise<() => DecisionImpact>;
+  hold(issue: SupervisedIssue, affected: string[], fact?: ExceptionFact): void;
+  ended(versionId: string): boolean;
+  resolve(
+    projectId: string,
+    target: { workspaceId: string; newAsk?: true } | AssignedInquiry,
+  ): Assignment | undefined;
+  verify(
+    assignment: Assignment,
+    agentId: string,
+    sendingToWorker: boolean,
+    consultation?: string,
+  ): Promise<() => void>;
+}
+
 export interface ProjectQuestions {
+  setWorkerCheck(check: (caller: BridgeCaller, role: "planner" | "orchestrator") => void): void;
+  setAssignments(owner: Assignments): void;
+  consultation(reference: string): { requestId?: string; failed: boolean } | undefined;
+  decision(issue: SupervisedIssue): SupervisedDecision | undefined;
+  resolution(issue: SupervisedIssue):
+    | {
+        state: "needed" | "reported" | "unresolved";
+        deliveryId: string;
+        agentId: string;
+        message: string;
+        record(promptId: string, reply?: string): void;
+      }
+    | undefined;
+  ensureDecision(
+    issue: SupervisedIssue,
+    source: { existingId: string } | { cause: ExceptionCause },
+    beforeFile?: () => void,
+  ): Promise<SupervisedDecision>;
+  reconcile(): void;
+  prepareDelivery(deliveryId: string, agentId: string): Promise<false | (() => boolean)>;
+  inquire(
+    caller: BridgeCaller,
+    request: AssignedInquiry,
+    call: ProjectCall,
+  ): Promise<ProjectQuestionReceipt>;
+  reply(
+    caller: BridgeCaller,
+    request: AssignedReply,
+    call: ProjectCall,
+  ): Promise<ProjectQuestionReceipt>;
   replayAsk(call: ProjectCall): ProjectQuestionReceipt | undefined;
   ask(
     caller: BridgeCaller,
     plannerId: string,
     request: AskProjectAgentRequest,
     call: ProjectCall,
-  ): ProjectQuestionReceipt;
+  ): Promise<ProjectQuestionReceipt>;
   answer(
     caller: BridgeCaller,
     request: AnswerProjectQuestionRequest,
     call: ProjectCall,
-  ): ProjectQuestionReceipt;
+  ): Promise<ProjectQuestionReceipt>;
 }
 
 export const ProjectQuestionsKey = defineInterface<ProjectQuestions>(

@@ -13,8 +13,11 @@ const BUILTIN_EXTENSIONS = ["mcp", "llama.cpp", "codemode", "tool-search"];
 export const CATALOG_EXTENSION = fileURLToPath(
   new URL("../../../pi-extensions/catalog", import.meta.url),
 );
+export const ROUTER_EXTENSION = fileURLToPath(
+  new URL("../../../pi-extensions/router", import.meta.url),
+);
 export const SPORE_EXTENSIONS: readonly string[] = [
-  fileURLToPath(new URL("../../../pi-extensions/router", import.meta.url)),
+  ROUTER_EXTENSION,
   fileURLToPath(new URL("../../../pi-extensions/spore-bridge", import.meta.url)),
   CATALOG_EXTENSION,
 ];
@@ -52,7 +55,7 @@ export const SIDE_CHAT_TOOLS: readonly string[] = [
  */
 export const PLANNER_CHAT_TOOLS: readonly string[] = [
   "--tools",
-  "read,grep,find,ls,request_human_input,artifacts_list,artifacts_read,project_status,answer_project_question,propose_supervision,review_supervision,knowledge_search,knowledge_read,memory_list,memory_read,memory_save,memory_correct,memory_forget,kanban_list_cards,kanban_read_card,kanban_add_card,kanban_update_card,web_search,fetch_content,get_search_content,start_helper",
+  "read,grep,find,ls,request_human_input,artifacts_list,artifacts_read,project_status,answer_project_question,ask_assigned_orchestrator,propose_supervision,review_supervision,knowledge_search,knowledge_read,memory_list,memory_read,memory_save,memory_correct,memory_forget,kanban_list_cards,kanban_read_card,kanban_add_card,kanban_update_card,web_search,fetch_content,get_search_content,start_helper",
   "--exclude-tools",
   "mcp__*",
 ];

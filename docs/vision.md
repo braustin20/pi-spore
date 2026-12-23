@@ -64,7 +64,8 @@ not built in v1.
   (R14.6–7), not change project files or start work. It may answer workspace questions with cited advice, a reversible
   local choice, or one Home escalation; those answers grant no authority. On an explicit proposal request it can
   save an immutable, inert supervision version and re-read versions in chat; saving or reviewing one is not consent
-  or authority.
+  or authority. If live facts are insufficient it may ask for status or clarification on an exact supervised
+  assignment, never address an arbitrary chat or send work instructions.
   A fresh chat gets current project knowledge but inherits no conversation. Earlier open chats stay readable. Only
   one is active, and continuing an earlier one requires making it active (ADR 0174, ADR 0218).
 
@@ -157,10 +158,13 @@ not built in v1.
 - R7.5 Questions go up the chain. A lane asks its coordinator. The coordinator answers from the spec or escalates
   to the user's inbox. No lane-to-lane messages. An ordinary orchestrator outside a run may ask its Project Agent;
   the planner answers from evidence or a reversible local choice, or escalates to the user's inbox. Other outside-run
-  agents ask the user.
+  agents ask the user. Only the current orchestrator of a verified assignment can reply to the planner's
+  `ask_assigned_orchestrator` inquiry with `reply_to_planner` and the request ID.
 - R7.6 A question is a durable delivery: it wakes the coordinator or active planner (or reaches the inbox) without
   polling and survives restarts. Pending Project Agent questions follow planner switches. Results stay with the
-  original asking chat until it is reactivated; explicit closure shows a failure.
+  original asking chat until it is reactivated; explicit closure shows a failure. Only supervised exchanges
+  follow a verified replacement on the same work. Deduplicate pending inquiries. Asking for status does not
+  hold a card or grant permission.
 
 ## R8. Changes and review
 
@@ -236,6 +240,13 @@ not built in v1.
   the plan. Running pipelines and sends keep capacity. Idle alone is not a wait. Fill vacancies after eligible
   returns in agreed card order. Provide Current work with live counts, member states, reasons, related IDs
   and next eligible order. Verify results again; neither a column nor a start receipt proves completion.
+- R11.15 Surface a supervised exception once on Home with a recommendation, even before dispatch or if
+  consultation fails. Keep the affected work and dependents held across restarts and chat changes until
+  the user answers and the underlying problem clears. Recheck admission without a separate release.
+  For a conversation-only conflict, the assigned orchestrator may explain how the Home answer resolves
+  it within the approved plan. Require an isolated turn without tools, a reason, a checkable source and
+  fresh scheduler checks. Neither the answer nor the report grants permission to work.
+  Ordinary waits and status requests alone need no escalation.
 
 ## R12. Actions
 
@@ -283,8 +294,11 @@ not built in v1.
   dialogs, failures, and running work. Home links to every Project Agent in this browser's visit order, including
   read-only visits. Unvisited projects follow in directory order. Each project shows its agent's status separately
   from the count of running workspaces, which expand in place. Background activity never reorders projects. A
-  Project Agent escalation is one Home question linked to the original asking chat; explicit closure and delivery
-  failures are visible there too.
+  Project Agent escalation for ordinary work is one Home question linked to the original asking chat;
+  explicit closure and delivery failures are visible there too. A supervised decision follows the assignment
+  across chat changes. Show the decision first, what it holds, what can continue, what happened and what was
+  tried. Recommend a choice without selecting it. Record the answer once. It grants no work or publication
+  authority.
 - R15.2 Desktop notifications.
 - R15.3 Park a workspace.
 
@@ -294,7 +308,7 @@ not built in v1.
   only the messaging peer API.
 - R16.2 Mutating requests are idempotent through client-supplied keys.
 - R16.3 Mutating agent tools are replay-safe through operation receipts keyed by the job and tool call. Project
-  Agent question and answer tools and `propose_supervision` send the tool call id as their `Idempotency-Key`;
+  Agent question, inquiry and reply tools and `propose_supervision` send the tool call id as their `Idempotency-Key`;
   `review_supervision` and `plan_coverage` are reads.
 
 ## R17. Settings

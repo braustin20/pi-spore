@@ -125,7 +125,7 @@ node scripts/check-workspace-viewport.mjs
 - For a bug fix, use an existing test that reproduces the observed bug. If none does, add one. Save proof for each
   regression test: failure for that bug before the fix or with the fix deliberately reverted, then the same test
   passing with the fix in place. Restore any reverted fix. Report each regression test, existing or new, with
-  `regression: true` and the workspace artifact path as `proof`. Other tests need no proof (ADR 0239).
+  `regression: true` and the workspace artifact path as `proof`. Other tests need no proof (ADR 0241).
 
 ## Commit rules
 

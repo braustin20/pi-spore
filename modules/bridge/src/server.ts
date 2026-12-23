@@ -17,6 +17,8 @@ import {
   AskCoordinatorRequest,
   AskProjectAgentRequest,
   AskStageRequest,
+  AssignedInquiry,
+  AssignedReply,
   BridgeAddCardRequest,
   type BridgeArtifactFile,
   type BridgeArtifactList,
@@ -554,6 +556,23 @@ export const bridgeModule: ServerModule = {
         throw new ApiError(403, "wrong_chat", `This requires an active ${role} chat outside a run`);
       return workspace;
     };
+    projectQuestions.setWorkerCheck(requireWorker);
+    host.routes.post("/assigned-inquiries", async (c) => {
+      const caller = bridgeCaller(c);
+      const body = await c.req.text();
+      requireWorker(caller, "planner");
+      const call = projectCall(caller, c.req.header("idempotency-key"), body);
+      const request = parseJsonBody(AssignedInquiry, body, "assignment inquiry");
+      return c.json(await projectQuestions.inquire(caller, request, call), 201);
+    });
+    host.routes.post("/assigned-replies", async (c) => {
+      const caller = bridgeCaller(c);
+      const body = await c.req.text();
+      requireWorker(caller, "orchestrator");
+      const call = projectCall(caller, c.req.header("idempotency-key"), body);
+      const request = parseJsonBody(AssignedReply, body, "assignment reply");
+      return c.json(await projectQuestions.reply(caller, request, call));
+    });
     const linkedCard = (workspaceId: string, cardId?: string) => {
       const linked = cards.forWorkspace(workspaceId);
       if (cardId && !linked.some((card) => card.id === cardId))
@@ -578,7 +597,7 @@ export const bridgeModule: ServerModule = {
       requireWorker({ agentId: agent.id, workspaceId: planner.id }, "planner");
       const cardId = linkedCard(workspace.id, request.cardId);
       if (cardId) request.cardId = cardId;
-      return c.json(projectQuestions.ask(caller, agent.id, request, call), 201);
+      return c.json(await projectQuestions.ask(caller, agent.id, request, call), 201);
     });
     host.routes.post("/project-answers", async (c) => {
       const caller = bridgeCaller(c);
@@ -586,7 +605,7 @@ export const bridgeModule: ServerModule = {
       requireWorker(caller, "planner");
       const call = projectCall(caller, c.req.header("idempotency-key"), body);
       const request = parseJsonBody(AnswerProjectQuestionRequest, body, "project answer");
-      return c.json(projectQuestions.answer(caller, request, call));
+      return c.json(await projectQuestions.answer(caller, request, call));
     });
     host.routes.get("/supervision/coverage", async (c) => {
       const caller = bridgeCaller(c);

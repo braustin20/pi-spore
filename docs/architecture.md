@@ -117,7 +117,7 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     worker-kind chats with role `planner`: they start on `subagents.agentOverrides.planner`, else
     `agentOverrides.orchestrator` (ADR 0175), launch with
     `PLANNER_CHAT_TOOLS` (the side chat tools plus `project_status`, `answer_project_question`,
-    `propose_supervision`, `review_supervision`, `knowledge_search`, `knowledge_read`,
+    `ask_assigned_orchestrator`, `propose_supervision`, `review_supervision`, `knowledge_search`, `knowledge_read`,
     `memory_list`, `memory_read`, `memory_save`,
     `memory_correct`, `memory_forget`, `kanban_list_cards`, `kanban_read_card`, `kanban_add_card`,
     `kanban_update_card`, `web_search`, `fetch_content`, `get_search_content`, `start_helper`
@@ -265,9 +265,13 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     `POST /api/bridge/project-answers` with the tool call id as receipt. Send `requestId` and `kind` plus the fields
     for that kind: `sourced` takes `answer` and checkable `sources`, `reversible` takes `answer` and `reason` for a
     local choice within the reported scope, and `escalate` requires a public `question`, `reason`, `options` and
-    zero-based `recommended` index. Flagged consequential, uncertain or conflict requests allow only escalation.
+    zero-based `recommended` index. A supervised escalation also requires `tried`, a public summary of attempted
+    fixes. Flagged consequential, uncertain or conflict requests allow only escalation.
     Advice grants no approval or execution authority; stop after
     an escalated receipt and do not file a duplicate human question.
+  - `ask_assigned_orchestrator`, only in the planner chat: after checking live facts, ask for status or one
+    clarification on a supervised assignment, then stop. Only its current ordinary orchestrator outside a run
+    can use `reply_to_planner` with the request ID and a sourced report. Neither tool is available to helpers.
   - `propose_supervision` and `review_supervision`, only in the active planner chat and not in helpers or isolated
     answer contexts: post the shared strict request to `/api/bridge/supervision/propose` or
     `/api/bridge/supervision/review`. The proposal sends the tool call id as its receipt and saves an immutable,
@@ -300,7 +304,7 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     chats (`PI_SPORE_CHAT_KIND=side`) get side chat rules instead (ADR 0033), and planner chats
     (`PI_SPORE_CHAT_KIND=planner`) get planner rules (ADR 0174). Stage agents get stage worker or stage
     reviewer rules: end every turn with `report`, and, on a bug-fix run, record a fail-first proof for each
-    regression test, existing or new (ADR 0239). Reviewers check the brief's tests and the evidence of failure
+    regression test, existing or new (ADR 0241). Reviewers check the brief's tests and the evidence of failure
     without the fix and success with it (section 8). The stage worker runs `check`, then
     the full `run_action test`, before every `report`, and puts both results in it, so a break shows up before the
     reviewers, not at the final gates. The orchestrator rules say to start
@@ -660,6 +664,9 @@ See [ADR 0004](decisions/0004-state-in-sqlite.md).
     images, slash commands and the steer choice. The same job checks authority before startup and rechecks
     after waits and before sending. Denial leaves the row pending without a failed send or an attempt. Job
     retries, restarts and reactivations go through that check too.
+  - `AgentsKey.deliverAssigned` marks both directions of supervised questions in delivery options. Without a
+    registered admission check these rows wait. Held worker input keeps its delivery and return ticket when
+    a live check temporarily fails. No assignment text appears in delivery errors.
   - Delivery is at least once: a crash between Pi's accept and the `done` write can repeat a prompt.
 - **Idempotency.** Mutating API requests carry an `Idempotency-Key`. The response is stored and replayed for a repeat
   of the same key. Server errors (5xx) are not stored, so a retry runs again. Retention deletes stored responses
@@ -689,7 +696,8 @@ See [ADR 0004](decisions/0004-state-in-sqlite.md).
   controls and changes to cards, decisions (including result approvals), workspaces, PRs, pipelines, chats
   and deliveries wake it. The job waits between events. The runner serializes by version and latches wakes
   during a pass. A restart scans the grants again. Drafts, legacy claims and plans without active grants
-  cannot schedule work. End cancels the plan job, not the workspace jobs.
+  cannot schedule work. Keep checking an enrolled version for lost authority even when its last grant
+  becomes inactive. End cancels the plan job, not the workspace jobs.
 - This is weaker than Pi Durable in one place: a model turn cut off by a crash is not replayed token by token. Pi's
   session file keeps everything up to the last completed message, and the job decides how to continue.
 
@@ -772,7 +780,7 @@ interface ChangeOps {
 
 See [ADR 0006](decisions/0006-declared-pipelines.md), [ADR 0015](decisions/0015-review-rounds.md),
 [ADR 0016](decisions/0016-fail-first-proof.md), [ADR 0199](decisions/0199-proof-by-breaking-the-code.md),
-[ADR 0206](decisions/0206-fail-first-proof-only-for-bug-fixes.md), [ADR 0239](decisions/0239-existing-regression-tests.md),
+[ADR 0206](decisions/0206-fail-first-proof-only-for-bug-fixes.md), [ADR 0241](decisions/0241-existing-regression-tests.md),
 [ADR 0140](decisions/0140-pipeline-stage-agents.md),
 [ADR 0158](decisions/0158-revise-lane-is-a-fix-pass.md), [ADR 0162](decisions/0162-orchestrator-starts-pipeline-runs.md),
 [ADR 0178](decisions/0178-parallel-reviews-and-early-gates.md), and [ADR 0187](decisions/0187-pause-and-resume-a-pipeline-run.md). Requirements R6, R4.4,
@@ -928,8 +936,10 @@ fail_first = "artifact"
   A pending delivery stays bound to its original run even when another run reuses
   the stage agent. For a delivery without a saved binding, check the agent's run history. If it could
   belong to more than one run including a supervised one, hold it for explicit manual release after End.
-  Only the original orchestrator receives delegated plan coverage. Replacement worker chats use ordinary
-  prompt delivery.
+  Only the original orchestrator receives delegated plan coverage. Replacement chats use ordinary prompt
+  delivery except for verified assignment exchanges (section 11b), which still need a lease. Track the
+  last assigned prompt through Pi's follow-up queue until its run settles. An unrelated replacement
+  dialog or later ordinary follow-up does not keep that lease.
 - The scheduler reads `PipelineReturnsKey.pending` and the delivery owner's pending IDs and busy flags.
   A running supervised pipeline keeps its lease even when its chat is idle or a PR opens. After a run
   stops, its stage agents can still be busy. A stopped run or a blocked step without a continuation
@@ -975,7 +985,7 @@ fail_first = "artifact"
   round do not close a turn). Reviewers
   must give a verdict and no tests; the worker gives no verdict. Worker tests join the run's manifest by name. A
   later report cannot drop a test or clear its regression flag. It keeps a proof path unless it replaces it.
-- **Regression tests** (R6.5, ADR 0239). A bug-fix run needs a test that reproduces the observed bug. The worker
+- **Regression tests** (R6.5, ADR 0241). A bug-fix run needs a test that reproduces the observed bug. The worker
   can use an existing test and must add one if none reproduces it. For each regression test the worker saves the
   failure before the fix or with the fix deliberately reverted, restores any reverted fix and records the same test
   passing with the fix. The worker reports these tests alongside all new tests, with `regression: true` and the
@@ -1171,7 +1181,7 @@ fail_first = "artifact"
   of the log, with no color codes.
   `gate_runs` (the run view's `gateRuns`) holds each member's state per gate round: `running` from when the round
   opens until its gates end, then `passed` or `failed`.
-  - **Repeatable tests** ([ADR 0240](decisions/0240-repeatable-test-gates.md)). For an opted-in test,
+  - **Repeatable tests** ([ADR 0242](decisions/0242-repeatable-test-gates.md)). For an opted-in test,
     `decide` after a worker turn pins the clean head and hashes of all effective gate actions in `gate_snapshot`.
     Consecutive review and gate groups share this snapshot. No head or incomplete definitions means no automatic
     retry. A mismatch in the saved head, clean tree, pipeline source or hash, or effective actions blocks reuse.
@@ -1185,7 +1195,7 @@ fail_first = "artifact"
     increments `attempt` independently. The round's `attempts` holds action run IDs, outcomes and folded log
     tails for repeatable tests. The first failure is history, not a red. An intermittent pass continues to the
     next gate. The asking chat or lane coordinator gets the retry outcome without the historical log.
-  - **Deliberate recheck** ([ADR 0241](decisions/0241-approved-gate-recheck.md)). After two normal failing
+  - **Deliberate recheck** ([ADR 0243](decisions/0243-approved-gate-recheck.md)). After two normal failing
     exits, `decide` waits red if every declared reviewer approved since the last worker turn, with no blocking
     findings, and every red in the round qualifies. A separate review group counts. No reviews, an unreviewed
     fix or polish, a REVISE or another blocker takes the ordinary path. The run stays `running` and `blocked`.
@@ -1816,32 +1826,59 @@ See [ADR 0008](decisions/0008-questions-up-the-chain.md). Requirements R3.5, R5.
   `attention_project_questions` owns the durable exchange. The bridge derives the caller and project, checks the active
   role and state, validates the linked card, and enforces escalation-only answers for a flagged disposition. The ordinary
   orchestrator's `ask_project_agent` call creates a pending request and delivers it to this project's active planner;
-  the planner's `answer_project_question` call is the only reply path. There is no caller-selected destination, reciprocal
-  ask, polling, or transcript dump.
+  the planner replies with `answer_project_question`. There is no caller-selected chat, polling or transcript dump.
+  - **Assigned clarification** ([ADR 0239](decisions/0239-assigned-inquiries.md)). Dispatch registers its resolver
+    and live checks with `ProjectQuestionsKey`. Only an exact completed claim can bind a question in either
+    direction. Store the version, card, workspace, reference and grant digest with the project and request.
+    One planner inquiry may be pending per assignment. Equivalent calls share a request; `attention_inquiry_calls`
+    keeps the extra call receipts. A different inquiry gets 409. A status request is not a decision or a hold.
+  - Check both active roles, the linked work and live authorization on submission, reply and delivery. Restart
+    and handover reconcile pending requests and unsent results against the same binding. Do not forward to
+    an arbitrary chat or grant a replacement delegated plan coverage. Worker deliveries wait for normal slot
+    admission and recheck after startup. Planner messages do not consume a worker lease. Only test fixtures
+    supply authorizations. New consultations after End or loss of the grant use ordinary origin-bound routing.
+    Replaying or answering an existing assigned exchange never downgrades it to ordinary routing.
   - Direct feedback, including a PR decline note, stays in the requesting workspace. Answer directly or ask once via
     `request_human_input` for a user preference, scope or design decision. Consult for project evidence, reversible
     gaps in approved work or explicitly delegated coordination, not to relay feedback. A card, decline or idle chat
     does not delegate coordination. A decline grants nothing; confirm new work by name and publication separately.
   - `sourced` returns an answer with one to six checkable sources. `reversible` returns an answer and reason only for a
     reversible gap inside the reported approved scope; the reason belongs on the work, not as a permanent rule. Reports
-    are evidence of reports, not verified decisions. Both are delivered to the original asking chat as advice, never as
-    user permission or approval.
+    are evidence of reports, not verified decisions. Both return advice, never user permission or approval.
   - During consultation, conflicts, missing context, consequential decisions and flagged requests use `escalate`
     once, never a duplicate `request_human_input`. New filings show the public question first, one trade-off as the
     reason, then a Project Agent link and a reminder that answering approves neither work nor publication. The internal
     handoff is not used. The ordinary question card shows two to eight short distinct choices, a recommendation without
-    preselection and a free-text alternative. The answer goes only to the original chat (ADR 0231).
+    preselection and a free-text alternative (ADR 0231).
+  - **Supervised decisions.** The planner explains what happened in `reason` and gives `tried` (up to 400
+    characters): checks, attempted fixes or why none were safe. Dispatch supplies card links from the agreed
+    order and board dependencies, plus other members that pass current card and decision checks. Home shows
+    these after the question, before the explanation. The Project Agent link follows the project, not a chat.
+    No internal request, raw error or note is a source for the public text.
+  - `attention_supervised_decisions` keys one Home ID by project, version, card and issue. For a consultation
+    the issue is its request ID. `ProjectQuestionsKey.decision` reads the state and recorded answer.
+    `ensureDecision` links a known open ID on the same member without taking over that gate, or files a
+    fixed public question for a typed cause. Before the member has a workspace, the server may link an exact
+    open ID in the same project's planner workspace. A linked question or approval retains its own decision
+    handler, but gains the member's scope and survives chat cleanup. If its original chat is gone, record the
+    decision without delivering to another chat. Taking over a pending consultation cancels its outstanding
+    delivery. For a new fallback without a consultation, the planner workspace hosts the question even before
+    dispatch. Filing or answering that fallback sends no prompt. Dispatch uses these hooks for exceptions
+    found during reconciliation (section 12).
+  - A supervised question stays actionable on Home across chat closure, retention and restart. Only a verified
+    replacement gets the assigned question. Store the Home answer once in the same transaction as the assigned
+    return. That return needs normal live checks and a slot. No answer approves work, retries or publication.
   - Pending questions follow the active planner, including after a restart or planner switch, without reopening a closed
-    chat. A result stays with the original asking chat until that chat is reactivated; a linked Home question remains
-    open on Home, and its answer is queued for that chat rather than forwarded to another chat. Explicit closure or
-    archival surfaces the existing failure notice instead. Existing chat deliveries and Home controls are the only
-    surfaces; no new UI or approval gate is added.
-  - Both bridge operations send the tool call id as `Idempotency-Key` and return a `ProjectQuestionReceipt`. The prompts
+    chat. For ordinary consultations only, advice and Home answers wait for the original asking chat to be
+    reactivated. Explicit closure or archival of that ordinary origin surfaces a failure instead. Existing
+    chat deliveries and Home controls are the only surfaces; no new UI or approval gate is added.
+  - All four operations send the tool call id as `Idempotency-Key` and return a `ProjectQuestionReceipt`. The prompts
     require minimized, generalized private evidence and shared privacy guidance; they do not add a content filter or a
     new permission mechanism.
 - `GET /api/attention/inbox` and topic `attention:inbox` give the inbox. The topic sends the whole inbox on subscribe
   and after every change (at most once per tick). It has:
   - Every agent item names its chat (`chat`: id, title, kind, active) and links to `#/workspaces/<id>/chats/<chat>`.
+    A supervised decision whose chat is unavailable omits the chat link and directs notifications to Home.
   - `items`, newest first: open questions; open extension dialogs of running agents; failed agents with their error;
     agents whose last run ended and that wait for the user (`finished`), unless they have an open question or a
     running helper. Pipeline stage agents are never `finished`: their pipeline reads the report and moves on. `notice` items
@@ -2809,8 +2846,9 @@ dispatch tool.
   name only pipelines from the version's `allowedPipelines`, have no conflicting model and still be unchanged,
   unlinked and in Backlog or Ready.
   Open blockers and member decisions hold the affected path. Use the single card linked to the asking
-  workspace to scope questions and workspace approvals to that card and its dependents. Planner, shared,
-  unowned or unknown decisions hold the plan. Never infer scope from text. Check outside dependencies and
+  workspace to scope questions and workspace approvals to that card and its dependents. A supervised question
+  uses its recorded version and affected cards even in a planner workspace. Other planner, shared, unowned
+  or unknown decisions hold the plan. Never infer scope from text. Check outside dependencies and
   ordered overlaps too. Read the latest run by insertion order, not timestamp or ID. Failed or unfinished
   prerequisite runs, changed bindings and unverified results hold their path, not unrelated work.
   The provider must support branch, head and checkout verification.
@@ -2850,6 +2888,34 @@ dispatch tool.
   quiet, release for an open PR, decision, failed or blocked work or verified result. Keep the same
   ticket while input is pending, even across Pause, failed sends and other holds. Admit eligible returns first,
   then fill vacancies in agreed member order. No waves, planner session, polling or extra retry loop.
+- Check all members, including those without a lease, for lost authority, scope or target conflicts,
+  interrupted setup, failed deliveries, exhausted work and uncertain results. Use owner facts, never the
+  text of a failure. A PR watch waiting for the user needs intervention; an open PR, checks in progress
+  and feedback still within the watch's retry budget do not. Ordinary dependencies, queues and idle chats
+  do not prompt the Project Agent.
+- A flagged consultation holds the path while the Project Agent prepares the decision. Allow its own
+  verified planner prompt and escalation, not a work turn. If the adviser or send fails, take over that
+  request ID on Home. For a known server cause, file the fixed recommendation directly. Each adviser filing,
+  linked gate or fallback records its issue ID and affected cards in `supervision_dispatch_exceptions` in
+  the decision transaction. Aliases share the original hold. Repeated events and restarts use the same issue.
+  Store the cause separately from whether the server observed it. Match reported conflicts and consequential
+  changes to scope problems, uncertainty to evidence. A failed consultation send does not clear either.
+  An untyped gate can bind to an observed problem on the member while open, not to an unrelated incident
+  after the answer. A linked result approval has its own acceptance proof. No answer starts a retry or
+  grants authority.
+- **Conversation-only recovery** (ADR 0240). If the only hold is an answered adviser escalation and no
+  matching failure was observed, use the assigned return's ticket and an active slot for a
+  `supervision-dispatch.clarify` job. Leave the normal queue untouched. `AgentsKey.clarify` takes a live
+  process slot and starts a sessionless `spore/auto` process for the current orchestrator. Load only the
+  router and catalog, exclude all tools and MCP, and give it no bridge token. Check the assignment and require
+  Pi's `pi-virtual` API for `spore/auto` before sending the approved member and Home exchange. A physical
+  model with the same name does not qualify. Accept only the final RPC reply to that started
+  prompt, never a transcript or chat submission.
+  `attention_resolution_reports` records one outcome per assigned return, with the prompt, request, Home
+  and participant IDs. Only a matching prompt ID, reason and source count as a report. Inconclusive turns
+  stay held. A verified replacement gets its own return. The scheduler checks the live assignment, holds,
+  scope and evidence again before clearing the issue. Observed problems still require actual recovery.
+  Normal delivery and pipeline checks still apply. A later incident can get a new decision.
 - `SupervisionDispatchKey.currentWork(versionId)` reads the plan, active limit, occupied count, card states,
   reasons, related IDs and next eligible card order from the owners. It returns no message, plan text,
   file contents or raw errors. Only verified merges and accepted current results count as complete.
@@ -3533,7 +3599,8 @@ With `retention.days = N` (N > 0), it deletes data older than N days:
   questions, approvals, review comments, PR records, action runs and logs, and Unity lease, then its row. A `removed` event on
   `workspaces:list` drops it from the list.
 - a closed chat, counted from `closed_at`: its session file, deliveries, questions, approvals, and row. The server
-  forgets it too, so its id answers 404. A closed chat stays while an open fork of it has not started.
+  forgets it too, so its id answers 404. Supervised decisions belong to the assignment and survive chat cleanup.
+  A closed chat stays while an open fork of it has not started.
 - action runs that ended before the limit, in any workspace, with their logs;
 - lines of `usage/routing.jsonl` with an older `at` (unreadable lines stay), and `usage_outcomes` rows that ended
   before the limit;
@@ -3574,6 +3641,9 @@ row and is tried again on the next sweep. Each kind of data deleted gets one log
   orchestrator outside a run and answers 201 with a `ProjectQuestionReceipt`. `POST /api/bridge/project-answers` accepts
   the planner's `sourced`, `reversible`, or `escalate` request and answers with that receipt. Both require the tool call
   id as `Idempotency-Key`; role, project, card, state, and flagged-escalation checks are described in section 11b.
+- `POST /api/bridge/assigned-inquiries` takes `{ versionId, cardId, kind }` for `status`; `clarification` also
+  requires `question` (600 characters at most). `POST /api/bridge/assigned-replies` takes `{ requestId, answer,
+  source }` (800 characters for the answer and 300 for the source). Same receipts and statuses as project questions.
 - `POST /api/bridge/supervision/propose` accepts the strict proposal request from an active planner and answers
   201 with the saved `SupervisionDraft`; it requires the tool call id as `Idempotency-Key`. `POST
   /api/bridge/supervision/review` accepts `{ versionId? }` from the same caller and answers the saved draft with

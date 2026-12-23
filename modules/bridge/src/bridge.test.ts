@@ -421,6 +421,9 @@ describe("request_human_input", () => {
     // Put the store back to the one of the release before this column: attention at version 7.
     const db = new DatabaseSync(server.paths.database);
     db.exec(`
+      DROP TABLE attention_resolution_reports;
+      DROP TABLE attention_supervised_decisions;
+      DROP TABLE attention_inquiry_calls;
       DROP TABLE attention_project_questions;
       ALTER TABLE attention_questions DROP COLUMN artifacts;
       DELETE FROM core_migrations WHERE module = 'attention' AND version >= 8;

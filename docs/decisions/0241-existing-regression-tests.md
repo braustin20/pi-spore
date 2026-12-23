@@ -1,4 +1,4 @@
-# 0239. Existing tests count with proof of failure and success
+# 0241. Existing tests count with proof of failure and success
 
 - Status: Accepted
 - Date: 2026-12-22
