@@ -368,7 +368,10 @@ export function registerProjectQuestions(
     },
     async ask(caller, plannerId, request, call) {
       const workspace = workspaces.get(caller.workspaceId);
-      const assignment = owner?.resolve(workspace.projectId, caller);
+      const assignment = owner?.resolve(workspace.projectId, {
+        workspaceId: caller.workspaceId,
+        newAsk: true,
+      });
       const check =
         assignment && (await verify(workspace.projectId, assignment, caller.agentId, plannerId));
       return store.transaction(() => {
@@ -518,6 +521,7 @@ export function registerProjectQuestions(
   }
 
   function fail(row: Row, reason: string) {
+    if (row.state === "escalated" && row.home_id && supervised.owner(row.home_id)) return;
     const cancelled = row.delivery_id && agents.cancelDelivery(row.delivery_id);
     if (row.state === "answered" && !cancelled) return;
     if (row.home_id)
@@ -615,23 +619,35 @@ export function registerProjectQuestions(
     });
   });
 
+  function linkedOriginGone({
+    id,
+    agentId,
+    workspaceId,
+  }: Pick<Question, "id" | "agentId" | "workspaceId">) {
+    return (
+      supervised.owner(id) === "linked" &&
+      !agents
+        .inWorkspace(workspaceId)
+        .some((agent) => agent.id === agentId && !agents.isClosed(agentId))
+    );
+  }
+
   return {
+    owner: supervised.owner,
+    linkedOriginGone,
     answerHome(question: Question, answer: string) {
       const row = store.get<Row>(
         "SELECT * FROM attention_project_questions WHERE home_id = ?",
         question.id,
       );
-      if (!row)
-        return !!store.get(
-          "SELECT 1 FROM attention_supervised_decisions WHERE home_id = ? AND affected IS NOT NULL",
-          question.id,
-        );
-      if (!row.assignment && agents.isClosed(row.agent_id))
+      const retired = linkedOriginGone(question);
+      if (!row) return retired || supervised.owner(question.id) === "supervised";
+      if (!retired && !row.assignment && agents.isClosed(row.agent_id))
         throw new ApiError(409, "question_closed", "The asking chat is closed");
       const message = `The user answered on Home (${question.id}).\n${question.question}\nAnswer: ${answer}`;
       store.run(
         "UPDATE attention_project_questions SET state = 'answered', delivery_id = ?, outbound = ?, updated_at = ? WHERE id = ?",
-        row.assignment ? null : agents.deliver(row.agent_id, message),
+        row.assignment || retired ? null : agents.deliver(row.agent_id, message),
         row.assignment ? message : null,
         now(),
         row.id,

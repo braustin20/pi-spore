@@ -496,7 +496,21 @@ export const supervisionDispatchModule: ServerModule = {
               );
         if (!row) return;
         const { reference, grantHash, workspaceId, cardId, versionId } = row;
-        const { auth, check } = assignmentFor(row, true);
+        let assignment: ReturnType<typeof assignmentFor>;
+        try {
+          assignment = assignmentFor(row, true);
+        } catch (error) {
+          // A former claim is not a binding for a new ask. Never downgrade an existing exchange.
+          if (
+            "newAsk" in target &&
+            target.newAsk &&
+            error instanceof ApiError &&
+            error.code === "supervision_denied"
+          )
+            return;
+          throw error;
+        }
+        const { auth, check } = assignment;
         if (auth.grant.projectId !== projectId)
           throw denied("Not an assigned card in this project");
         check();

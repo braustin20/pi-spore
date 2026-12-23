@@ -550,12 +550,86 @@ it("reacquires a slot for one assigned clarification through handover and restar
   expect(send).toHaveBeenCalledTimes(2);
 });
 
-async function homeQuestions() {
+async function homeItems() {
   const response = await server.request("GET", "/api/attention/inbox");
-  return parse(Inbox, await response.json(), "inbox").items.flatMap((item) =>
-    item.kind === "question" ? [item.question] : [],
-  );
+  return parse(Inbox, await response.json(), "inbox").items;
 }
+
+async function homeQuestions() {
+  return (await homeItems()).flatMap((item) => (item.kind === "question" ? [item.question] : []));
+}
+
+it("keeps linked questions and approvals actionable and scoped after their chat is deleted", async () => {
+  const audit = await audits();
+  versionId = audit.versionId;
+  const root = audit.sources[0] as string;
+  authorize(versionId, [{ cardId: root }, { cardId, reference: "dependent" }]);
+  const { workspaceId, chatId } = await delivered();
+  const member = { projectId: audit.project.id, versionId, cardId: root };
+  const binding = { ...member, workspaceId };
+  const question = await ask(workspaceId, chatId);
+  await audit.write(workspaceId, "Audit report");
+  const { approvalId } = await evidence.submit(binding, "audit.md", "submit");
+  const link = (existingId: string) =>
+    exchanges.ensureDecision({ ...member, issueId: existingId }, { existingId });
+  await link(question);
+  await link(approvalId);
+  await chats.stop(chatId);
+  expect((await server.request("POST", `/api/agents/${chatId}/close`, {})).status).toBe(200);
+  await stop();
+  writeFileSync(join(scratch, "home", "settings.json"), JSON.stringify({ retention: { days: 1 } }));
+  await boot(200_000_000);
+  expect(() => chats.get(chatId)).toThrow();
+  expect(await link(question)).toEqual({ id: question, state: "open" });
+  expect(await link(approvalId)).toEqual({ id: approvalId, state: "open" });
+  expect((await homeItems()).map((item) => item.kind)).toEqual(["approval", "question"]);
+  const dependentGate = async () => (await starts.currentWork(versionId))?.members[1]?.decisionId;
+  expect(await dependentGate()).toBe(approvalId);
+  expect(
+    (await server.request("POST", `/api/attention/approvals/${approvalId}/approve`, {})).status,
+  ).toBe(200);
+  expect((await evidence.verifyAcceptance(binding)).ok).toBe(true);
+  expect(await dependentGate()).toBe(question);
+  await post(`/api/attention/questions/${question}/answer`, { answer: "Blue" });
+  expect(await link(question)).toEqual({ id: question, state: "answered", answer: "Blue" });
+  expect(await link(approvalId)).toEqual({ id: approvalId, state: "approved" });
+});
+
+it.each(["ended", "revoked"])(
+  "keeps new consultations origin-bound after supervision is %s",
+  async (state) => {
+    const { workspaceId, chatId } = await delivered();
+    const { projectId } = workspaces.get(workspaceId);
+    const planner = await chats.activeWorker((await workspaces.planner(projectId)).id);
+    if (state === "ended") expect((await control("end", 1)).status).toBe(200);
+    else activate(false);
+    const sent = nextJob(planner.id, "done");
+    const response = await exchange(
+      chatId,
+      "project-questions",
+      { question: "Which color?", scope: "Contrast" },
+      "ordinary",
+    );
+    const { requestId } = parse(ProjectQuestionReceipt, await response.json(), "ask");
+    await sent;
+    await replace(chatId);
+    const answer = await exchange(
+      planner.id,
+      "project-answers",
+      {
+        requestId,
+        kind: "escalate",
+        question: "Which color?",
+        reason: "Two choices meet the guide.",
+        options: ["Blue", "Green"],
+        recommended: 0,
+      },
+      "answer",
+    );
+    expect(answer.status).toBe(200);
+    expect(await homeQuestions()).toMatchObject([{ agentId: chatId }]);
+  },
+);
 
 it("keeps one supervised decision through closure, retention and handover without reviving revoked work", async () => {
   const { workspaceId, chatId } = await delivered();

@@ -1788,7 +1788,8 @@ See [ADR 0008](decisions/0008-questions-up-the-chain.md). Requirements R3.5, R5.
     and handover reconcile pending requests and unsent results against the same binding. Do not forward to
     an arbitrary chat or grant a replacement delegated plan coverage. Worker deliveries wait for normal slot
     admission and recheck after startup. Planner messages do not consume a worker lease. Only test fixtures
-    supply authorizations.
+    supply authorizations. New consultations after End or loss of the grant use ordinary origin-bound routing.
+    Replaying or answering an existing assigned exchange never downgrades it to ordinary routing.
   - Direct feedback, including a PR decline note, stays in the requesting workspace. Answer directly or ask once via
     `request_human_input` for a user preference, scope or design decision. Consult for project evidence, reversible
     gaps in approved work or explicitly delegated coordination, not to relay feedback. A card, decline or idle chat
@@ -1809,7 +1810,9 @@ See [ADR 0008](decisions/0008-questions-up-the-chain.md). Requirements R3.5, R5.
   - `attention_supervised_decisions` keys one Home ID by project, version, card and issue. For a consultation
     the issue is its request ID. `ProjectQuestionsKey.decision` reads the state and recorded answer.
     `ensureDecision` links a known open ID on the same member without taking over that gate, or files a
-    fixed public question for a typed cause. Taking over a pending consultation cancels its outstanding
+    fixed public question for a typed cause. A linked question or approval retains its own decision handler,
+    but gains the member's scope and survives chat cleanup. If its original chat is gone, record the decision
+    without delivering to another chat. Taking over a pending consultation cancels its outstanding
     delivery. Without a consultation the planner workspace hosts the decision even before card dispatch;
     no prompt is sent for filing or answering it. These are server hooks, not automatic exception detection.
   - A supervised question stays actionable on Home across chat closure, retention and restart. Only a verified

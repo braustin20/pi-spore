@@ -27,6 +27,10 @@ SELECT project_id, json_extract(assignment,'$.versionId'), json_extract(assignme
        id, home_id, json_array(json_extract(assignment,'$.cardId'))
 FROM attention_project_questions WHERE assignment IS NOT NULL AND home_id IS NOT NULL`;
 
+export const LINKED_DECISIONS = `ALTER TABLE attention_supervised_decisions ADD COLUMN linked INTEGER NOT NULL DEFAULT 0;
+UPDATE attention_supervised_decisions SET linked = 1, affected = json_array(card_id)
+WHERE rowid IN (SELECT min(rowid) FROM attention_supervised_decisions GROUP BY home_id HAVING count(affected) = 0)`;
+
 type Escalation = Extract<AnswerProjectQuestionRequest, { kind: "escalate" }>;
 
 const reasons: Record<ExceptionCause, string> = {
@@ -95,16 +99,18 @@ export function supervisedDecisions(
   function record(
     issue: SupervisedIssue,
     homeId: string,
-    impact?: DecisionImpact,
+    impact: DecisionImpact | undefined,
+    linked: boolean,
   ): SupervisedDecision {
     store.run(
-      "INSERT INTO attention_supervised_decisions VALUES (?, ?, ?, ?, ?, ?)",
+      "INSERT INTO attention_supervised_decisions VALUES (?, ?, ?, ?, ?, ?, ?)",
       issue.projectId,
       issue.versionId,
       issue.cardId,
       issue.issueId,
       homeId,
       impact ? JSON.stringify(impact.held.map((card) => card.id)) : null,
+      Number(linked),
     );
     return { id: homeId, state: "open" };
   }
@@ -138,7 +144,7 @@ export function supervisedDecisions(
       choices: request.options,
       recommended: request.recommended,
     });
-    return record(issue, home.id, impact);
+    return record(issue, home.id, impact, false);
   }
 
   const ensureDecision: ProjectQuestions["ensureDecision"] = async (issue, source) => {
@@ -183,8 +189,10 @@ export function supervisedDecisions(
             : open.workspaceId !== facts.workspaceId)
         )
           throw new ApiError(409, "decision_changed", "No matching open decision for this member");
-        // Linking an existing gate never changes its owner or how its answer is handled.
-        return record(issue, open.id);
+        // One scope per Home ID, even when several issue keys point to it.
+        const result = record(issue, open.id, open.supervised ? undefined : facts, true);
+        if (!open.supervised) changed();
+        return result;
       }
       if (!origin) throw new Error("Missing Project Agent workspace");
       if (request && (request.state !== "pending" || request.workspaceId !== facts.workspaceId))
@@ -203,5 +211,12 @@ export function supervisedDecisions(
       return result;
     });
   };
-  return { decision, ensureDecision, file };
+  function owner(id: string) {
+    const row = store.get<{ linked: number }>(
+      "SELECT linked FROM attention_supervised_decisions WHERE home_id = ? AND affected IS NOT NULL",
+      id,
+    );
+    return row && (row.linked ? "linked" : "supervised");
+  }
+  return { decision, ensureDecision, file, owner };
 }

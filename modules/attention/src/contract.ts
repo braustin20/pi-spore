@@ -75,7 +75,7 @@ export interface Assignments {
   ended(versionId: string): boolean;
   resolve(
     projectId: string,
-    target: { workspaceId: string } | AssignedInquiry,
+    target: { workspaceId: string; newAsk?: true } | AssignedInquiry,
   ): Assignment | undefined;
   verify(assignment: Assignment, agentId: string, sendingToWorker: boolean): Promise<() => void>;
 }
