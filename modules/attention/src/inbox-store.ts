@@ -1,11 +1,11 @@
 import type { UserWait } from "@pi-spore/mod-agents/web";
 import type { ApiClient } from "@pi-spore/module-api";
 import {
+  homeApproval,
   type Inbox,
   InboxEvent,
   type InboxItem,
   itemKey,
-  NON_CODE_APPROVAL,
   parse,
 } from "@pi-spore/shared";
 
@@ -22,7 +22,7 @@ export function chatAsks(
   return (inbox?.items ?? []).filter(
     (item): item is Extract<InboxItem, { kind: "question" | "approval" }> =>
       (item.kind === "question" ||
-        (item.kind === "approval" && item.approval.kind !== NON_CODE_APPROVAL)) &&
+        (item.kind === "approval" && !homeApproval(item.approval.kind))) &&
       item.chat.id === chatId,
   );
 }

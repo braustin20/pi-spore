@@ -53,6 +53,7 @@ import {
   Question,
   ResultReceipt,
   StartCardResponse,
+  SupervisionPlans,
   SupervisionSubject,
 } from "@pi-spore/shared";
 import Type from "typebox";
@@ -1585,6 +1586,44 @@ async function consent() {
   };
   return { project, caller, propose, file };
 }
+
+it("reads authorized progress and ended plans only for the user's selected project", async () => {
+  const { project, caller, propose, file } = await consent();
+  const revision = propose("new", [plan(cardId)]);
+  const gate = await file(revision);
+  const read = (id: string) => `/api/supervision-dispatch/projects/${id}/plans`;
+  const plans = async () =>
+    parse(SupervisionPlans, await (await server.request("GET", read(project.id))).json(), "plans");
+  const token = server.agentTokens.issue(caller);
+  expect(
+    (
+      await server.request("GET", read(project.id), undefined, {
+        "x-pi-spore-token": "",
+        authorization: `Bearer ${token}`,
+      })
+    ).status,
+  ).toBe(401);
+  expect(await plans()).toMatchObject([{ versionId, state: "ended" }]);
+  expect((await gate.approve()).status).toBe(200);
+  expect(await plans()).toMatchObject([
+    {
+      versionId: revision,
+      generation: 1,
+      state: "active",
+      next: [cardId],
+      members: [{ title: "Improve contrast", state: "ready" }],
+    },
+    { versionId, state: "ended" },
+  ]);
+  const other = join(scratch, "other");
+  execFileSync("git", ["init", "-q", other]);
+  const second = parse(
+    Type.Object({ project: Project }),
+    await post("/api/projects", { path: other }),
+    "project",
+  );
+  expect(await (await server.request("GET", read(second.project.id))).json()).toEqual([]);
+});
 
 it("authorizes only the reviewed members at the chosen limit and wakes the scheduler once across replay", async () => {
   const { project, caller, propose, file } = await consent();

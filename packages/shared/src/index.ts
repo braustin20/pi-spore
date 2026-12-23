@@ -85,6 +85,7 @@ export {
   DeclineRequest,
   FileQuestionRequest,
   HomeNotice,
+  homeApproval,
   Inbox,
   InboxChat,
   InboxEvent,
@@ -332,6 +333,9 @@ export {
 } from "./runs.js";
 export { slugify } from "./slug.js";
 export {
+  type DispatchPlan,
+  type DispatchSlot,
+  type MemberProgress,
   NON_CODE_APPROVAL,
   NonCodeSubject,
   PlanCoverage,
@@ -342,6 +346,7 @@ export {
   SUPERVISION_APPROVAL,
   SubmitNonCodeRequest,
   SupervisionDraft,
+  SupervisionPlans,
   SupervisionReview,
   SupervisionSubject,
 } from "./supervision.js";

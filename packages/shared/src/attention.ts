@@ -5,7 +5,7 @@ import { ArtifactScope } from "./artifacts.js";
 import { Job } from "./jobs.js";
 import { MEMORY_APPROVAL } from "./memory.js";
 import { MessagingProblem } from "./messaging.js";
-import { NON_CODE_APPROVAL } from "./supervision.js";
+import { NON_CODE_APPROVAL, SUPERVISION_APPROVAL } from "./supervision.js";
 import { WorkspaceState } from "./workspaces.js";
 
 /** One option of a `select` or `multiselect` step. `description` and `preview` are Markdown. */
@@ -418,12 +418,13 @@ export function notification(item: InboxItem): { title: string; body: string } {
   }
 }
 
+export function homeApproval(kind: string) {
+  return kind === NON_CODE_APPROVAL || kind === SUPERVISION_APPROVAL;
+}
+
 export function itemHref(item: InboxItem): string {
   if (item.kind === "notice") return item.href;
-  if (
-    item.chat.unavailable ||
-    (item.kind === "approval" && item.approval.kind === NON_CODE_APPROVAL)
-  )
+  if (item.chat.unavailable || (item.kind === "approval" && homeApproval(item.approval.kind)))
     return "#/";
   return `#/workspaces/${item.workspace.id}/chats/${item.chat.id}`;
 }

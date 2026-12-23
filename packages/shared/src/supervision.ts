@@ -167,6 +167,53 @@ export const SupervisionSubject = Type.Object(
 );
 export type SupervisionSubject = Static<typeof SupervisionSubject>;
 
+const DispatchPlan = Type.Object({
+  projectId: Id,
+  versionId: Id,
+  activeLimit: ActiveLimit,
+  state: Type.Enum(["active", "paused", "ended"] as const),
+  generation: Type.Integer({ minimum: 1 }),
+});
+export type DispatchPlan = Static<typeof DispatchPlan>;
+
+const DispatchSlot = Type.Object({
+  ticket: Type.Integer(),
+  state: Type.Enum(["active", "queued", "waiting"] as const),
+});
+export type DispatchSlot = Static<typeof DispatchSlot>;
+
+const MemberProgress = Type.Object({
+  cardId: Id,
+  workspaceId: Type.Optional(Id),
+  chatId: Type.Optional(Id),
+  runId: Type.Optional(Id),
+  decisionId: Type.Optional(Id),
+  approvalId: Type.Optional(Id),
+  prNumber: Type.Optional(Type.Integer()),
+  slot: Type.Optional(DispatchSlot),
+  state: Type.Enum([
+    "active",
+    "queued",
+    "returning",
+    "ready",
+    "waiting",
+    "blocked",
+    "complete",
+  ] as const),
+  reason: Type.String(),
+});
+export type MemberProgress = Static<typeof MemberProgress>;
+
+export const SupervisionPlans = Type.Array(
+  Type.Object({
+    ...DispatchPlan.properties,
+    working: Type.Integer(),
+    members: Type.Array(Type.Object({ ...MemberProgress.properties, title: Type.String() })),
+    next: Type.Array(Id),
+  }),
+);
+export type SupervisionPlans = Static<typeof SupervisionPlans>;
+
 const Change = Type.Union([
   Type.Literal("missing"),
   Type.Literal("scope"),

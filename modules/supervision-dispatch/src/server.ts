@@ -19,7 +19,13 @@ import { SupervisionKey } from "@pi-spore/mod-supervision/server";
 import { SupervisionEvidenceKey } from "@pi-spore/mod-supervision-evidence/server";
 import { WorkspacesKey } from "@pi-spore/mod-workspaces/server";
 import { ApiError, type ServerModule } from "@pi-spore/module-api";
-import { type Project, parse, parseJsonBody, SUPERVISION_APPROVAL } from "@pi-spore/shared";
+import {
+  type Project,
+  parse,
+  parseJsonBody,
+  SUPERVISION_APPROVAL,
+  type SupervisionPlans,
+} from "@pi-spore/shared";
 import Type, { type Static } from "typebox";
 import { Authorization, digest, registerConsent } from "./consent.js";
 import {
@@ -97,11 +103,40 @@ export const supervisionDispatchModule: ServerModule = {
     const latest = host.use(LatestPipelineKey);
 
     const slots = planSlots(store);
+    host.routes.get("/projects/:projectId/plans", async (c) => {
+      const projectId = parse(id, c.req.param("projectId"), "project id");
+      projects.registration(projectId);
+      const versions = store.all<{ versionId: string }>(
+        `SELECT versionId FROM supervision_dispatch_plans WHERE projectId = ?
+         ORDER BY state = 'ended', rowid DESC`,
+        projectId,
+      );
+      if (!versions.length) return c.json([]);
+      const plans = await Promise.all(
+        versions.map(({ versionId }) => schedule.currentWork(versionId)),
+      );
+      const titles = new Map(cards.list({ projectId }).map((card) => [card.id, card.title]));
+      const places = new Set(workspaces.list({ projectId }).map((w) => w.id));
+      const open = new Set(questions.openDecisions(places).map((d) => d.id));
+      const result: SupervisionPlans = [];
+      for (const plan of plans) {
+        if (!plan) continue;
+        const members = plan.members.map(({ workspaceId, decisionId, ...row }) => ({
+          ...row,
+          title: titles.get(row.cardId) ?? row.cardId,
+          ...(workspaceId && places.has(workspaceId) && { workspaceId }),
+          ...(decisionId && open.has(decisionId) && { decisionId }),
+        }));
+        result.push({ ...plan, members });
+      }
+      return c.json(result);
+    });
     host.routes.post("/plans/control", async (c) => {
       const request = parseJsonBody(Control, await c.req.text(), "supervision plan control");
       const plan = slots.control(request);
       exchanges.reconcile();
       schedule.control(request.versionId);
+      if (plan) schedule.notify(plan.projectId);
       return c.json(plan);
     });
 

@@ -1,21 +1,11 @@
 import { type BridgeCaller, defineInterface } from "@pi-spore/module-api";
+import type { DispatchPlan, DispatchSlot, MemberProgress } from "@pi-spore/shared";
+
+export type { DispatchPlan, DispatchSlot, MemberProgress };
 
 export type DispatchResult =
   | { status: "held"; reason: string }
   | { status: "started"; workspaceId: string; chatId: string; deliveryId: string };
-
-export interface DispatchPlan {
-  projectId: string;
-  versionId: string;
-  activeLimit: number;
-  state: "active" | "paused" | "ended";
-  generation: number;
-}
-
-export interface DispatchSlot {
-  ticket: number;
-  state: "active" | "queued" | "waiting";
-}
 
 export interface DispatchAuthority {
   reference: string;
@@ -24,19 +14,6 @@ export interface DispatchAuthority {
   generation: number;
   ticket: number;
   recheck(): void;
-}
-
-export interface MemberProgress {
-  cardId: string;
-  workspaceId?: string;
-  chatId?: string;
-  runId?: string;
-  decisionId?: string;
-  approvalId?: string;
-  prNumber?: number;
-  slot?: DispatchSlot;
-  state: "active" | "queued" | "returning" | "ready" | "waiting" | "blocked" | "complete";
-  reason: string;
 }
 
 export interface CurrentWork extends DispatchPlan {
