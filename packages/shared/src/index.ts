@@ -345,6 +345,8 @@ export {
   ReviewSupervisionRequest,
   SUPERVISION_APPROVAL,
   SubmitNonCodeRequest,
+  SupervisionApprovalReceipt,
+  SupervisionApprovalRequest,
   SupervisionDraft,
   SupervisionPlans,
   SupervisionReview,

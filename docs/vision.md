@@ -64,7 +64,8 @@ not built in v1.
   (R14.6–7), not change project files or start work. It may answer workspace questions with cited advice, a reversible
   local choice, or one Home escalation; those answers grant no authority. On an explicit proposal request it can
   save an immutable, inert supervision version and re-read versions in chat; saving or reviewing one is not consent
-  or authority. If live facts are insufficient it may ask for status or clarification on an exact supervised
+  or authority. On an explicit request to delegate, the active planner may request user approval on Home.
+  If live facts are insufficient it may ask for status or clarification on an exact supervised
   assignment, never address an arbitrary chat or send work instructions.
   A fresh chat gets current project knowledge but inherits no conversation. Earlier open chats stay readable. Only
   one is active, and continuing an earlier one requires making it active (ADR 0174, ADR 0218).
@@ -221,8 +222,8 @@ not built in v1.
   work. Keep Git authoritative. Relay only the necessary technical requirement to workers and reviewers. Stop
   for a decision if approved scope would change (ADR 0225).
 - R11.8 The planner may save and review supervision proposals for exact card selections. Neither operation
-  edits the board, files an approval, or starts work. A separate internal request can file an approval for
-  one exact version.
+  edits the board, files an approval, or starts work. Request approval separately for one exact reviewed
+  version, never a label or the latest version by default. Stop and wait for the user's decision.
 - R11.9 A code dependency needs both a verified merge and the resulting commit in the dependent checkout's
   history. Done is not proof. Outside blockers need their own evidence, not the dependent's target. These
   checks grant no authority.
@@ -235,9 +236,9 @@ not built in v1.
   routine plan. Recheck scope, target, model, dependencies, decisions and capacity before delivering work.
   Retry only proven setup. A restart must not create another workspace or enqueue a second brief. One user
   decision can cover the fixed selection and its in-scope pipelines. Require explicit bases even for non-code
-  work. Reject incomplete, changed or superseded terms. Only the active limit may change on approval. The
-  issuer is internal; there is no agent entry point yet (ADR 0245). On Home, show the exact project,
-  revision, ordered work, checks, results and unresolved terms. Require revision for incomplete plans.
+  work. Reject incomplete, changed or superseded terms. Only the active limit may change on approval.
+  On Home, show the exact project, revision, ordered work, checks, results and unresolved terms. Require
+  revision for incomplete plans or open choices, not ordinary prerequisite waits (ADR 0245).
 - R11.12 Only the dispatched orchestrator can rely on live coverage instead of confirming its detailed plan
   again. Admit delegated runs and cuts only within that member's approved pipelines and model. Escalate
   ambiguity, material changes and consequential decisions. Publication still needs separate approval.
@@ -322,8 +323,9 @@ not built in v1.
   only the messaging peer API.
 - R16.2 Mutating requests are idempotent through client-supplied keys.
 - R16.3 Mutating agent tools are replay-safe through operation receipts keyed by the job and tool call. Project
-  Agent question, inquiry and reply tools, `propose_supervision` and `submit_non_code_result` send the tool
-  call id as their `Idempotency-Key`; `review_supervision` and `plan_coverage` are reads.
+  Agent question, inquiry and reply tools, `propose_supervision`, `request_supervision_approval` and
+  `submit_non_code_result` send the tool call id as their `Idempotency-Key`; `review_supervision` and
+  `plan_coverage` are reads.
 
 ## R17. Settings
 

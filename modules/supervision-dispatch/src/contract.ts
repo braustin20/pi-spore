@@ -1,5 +1,10 @@
 import { type BridgeCaller, defineInterface } from "@pi-spore/module-api";
-import type { DispatchPlan, DispatchSlot, MemberProgress } from "@pi-spore/shared";
+import type {
+  DispatchPlan,
+  DispatchSlot,
+  MemberProgress,
+  SupervisionApprovalReceipt,
+} from "@pi-spore/shared";
 
 export type { DispatchPlan, DispatchSlot, MemberProgress };
 
@@ -27,7 +32,7 @@ export interface SupervisionDispatch {
     caller: BridgeCaller,
     versionId: string,
     callKey: string,
-  ): Promise<{ approvalId: string }>;
+  ): Promise<SupervisionApprovalReceipt>;
   currentWork(versionId: string): Promise<CurrentWork | undefined>;
   dispatch(reference: string): Promise<DispatchResult>;
   plan(versionId: string): DispatchPlan | undefined;

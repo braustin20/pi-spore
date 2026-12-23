@@ -53,6 +53,8 @@ import {
   Question,
   ResultReceipt,
   StartCardResponse,
+  SupervisionApprovalReceipt,
+  SupervisionDraft,
   SupervisionPlans,
   SupervisionSubject,
 } from "@pi-spore/shared";
@@ -488,8 +490,8 @@ it("rechecks startup and releases only the user's snapshot after End without res
 });
 
 function exchange(agentId: string, route: string, body: unknown, key: string) {
-  const { workspaceId } = chats.get(agentId);
-  const token = server.agentTokens.issue({ workspaceId, agentId });
+  const { workspaceId, role } = chats.get(agentId);
+  const token = server.agentTokens.issue({ workspaceId, agentId, readOnly: role === "planner" });
   return server.request("POST", `/api/bridge/${route}`, body, {
     authorization: `Bearer ${token}`,
     "idempotency-key": key,
@@ -1623,6 +1625,20 @@ it("reads authorized progress and ended plans only for the user's selected proje
     "project",
   );
   expect(await (await server.request("GET", read(second.project.id))).json()).toEqual([]);
+  const foreign = await chats.activeWorker((await workspaces.planner(second.project.id)).id);
+  const response = await exchange(
+    foreign.id,
+    "supervision/request-approval",
+    { versionId: revision },
+    "foreign",
+  );
+  expect(response.status).toBe(404);
+  versionId = revision;
+  expect((await control("end", 1)).status).toBe(200);
+  await schedule();
+  expect(starts.plan(versionId)?.state).toBe("ended");
+  expect(server.services.jobs.list({ kind: reconcile, key: versionId })).toHaveLength(0);
+  expect(cards.get(cardId).workspaceId).toBeUndefined();
 });
 
 it("authorizes only the reviewed members at the chosen limit and wakes the scheduler once across replay", async () => {
@@ -1670,9 +1686,18 @@ it("authorizes only the reviewed members at the chosen limit and wakes the sched
     ],
   });
   expect((await gate.approve()).status).toBe(409);
+  await control("pause", 1);
+  await server.request("PATCH", `/api/kanban/cards/${other}`, { body: "Different outcome" });
   await schedule(2000);
-  await drained();
+  await control("resume", 2);
+  await reconciled(exceptionOpen);
+  expect((await starts.currentWork(versionId))?.members[2]).toMatchObject({
+    state: "blocked",
+    reason: "Card, blockers, dependencies or target changed",
+    decisionId: expect.any(String),
+  });
   expect(workspaces.list().filter((w) => !w.planner)).toHaveLength(1);
+  await control("end", 3);
 });
 
 it("rejects agent decisions and edits, then preserves decline and the original request receipt", async () => {
@@ -1785,6 +1810,86 @@ const settled = (reference: string) => {
   const work = starts.work(reference);
   return !!work && !work.busy && !work.pending;
 };
+
+it("delegates one exact draft, fills freed capacity and verifies accepted results after a paused restart", async () => {
+  const { project, caller, propose } = await consent();
+  await schedule();
+  const second = await addCard(project.id, "Focus");
+  const third = await addCard(project.id, "Labels");
+  const cardIds = [cardId, second, third];
+  const proposal: ProposeSupervisionRequest = {
+    selection: { cardIds },
+    plans: cardIds.map((id) => ({
+      ...plan(id),
+      result: { kind: "non-code", summary: "Audit", base: "main" },
+    })),
+  };
+  const saved = await exchange(caller.agentId, "supervision/propose", proposal, "call");
+  versionId = parse(SupervisionDraft, await saved.json(), "draft").versionId;
+  propose("unrelated", [plan(await addCard(project.id, "Not selected"))]);
+  const planner = await replace(caller.agentId);
+  const request = async () => {
+    const result = await exchange(planner, "supervision/request-approval", { versionId }, "call");
+    expect(result.status).toBe(201);
+    return parse(SupervisionApprovalReceipt, await result.json(), "receipt");
+  };
+  const gate = await request();
+  expect(await request()).toEqual(gate);
+  expect((await homeItems()).filter((item) => item.kind === "approval")).toHaveLength(1);
+  expect(starts.plan(versionId)).toBeUndefined();
+  const approve = (id: string) =>
+    server.request("POST", `/api/attention/approvals/${id}/approve`, {});
+  expect((await approve(gate.approvalId)).status).toBe(200);
+  await reconciled(() => !!cards.get(second).workspaceId);
+  expect(await starts.currentWork(versionId)).toMatchObject({ working: 2, next: [third] });
+  expect(cards.get(third).workspaceId).toBeUndefined();
+
+  async function submit(id: string) {
+    const workspaceId = cards.get(id).workspaceId;
+    if (!workspaceId) throw new Error("Missing dispatch");
+    const chatId = (await chats.activeWorker(workspaceId)).id;
+    const grant = await starts.authority(workspaceId, chatId);
+    if (!grant) throw new Error("Missing coverage");
+    await reconciled(() => settled(grant.reference));
+    const path = "audit.md";
+    await artifacts.write({ scope: "workspace", id: workspaceId }, path, "Report");
+    const response = await exchange(chatId, "supervision/results", { path }, "submit");
+    const { approvalId } = parse(ResultReceipt, await response.json(), "submission");
+    await reconciled(() => !starts.slot(grant.reference));
+    return { approvalId, reference: grant.reference, workspaceId };
+  }
+  const first = await submit(cardId);
+  await reconciled(() => !!cards.get(third).workspaceId);
+  expect(await starts.currentWork(versionId)).toMatchObject({
+    working: 2,
+    members: [
+      { state: "waiting", decisionId: first.approvalId },
+      { cardId: second },
+      { cardId: third },
+    ],
+  });
+  const results = [first, await submit(second), await submit(third)];
+  expect((await control("pause", 1)).status).toBe(200);
+  for (const { approvalId } of results) expect((await approve(approvalId)).status).toBe(200);
+  await drained();
+  await schedule(31 * 86_400_000);
+  await reconciled(() => results.every(({ reference }) => starts.work(reference)?.pending));
+  expect(await request()).toEqual(gate);
+  expect(await starts.currentWork(versionId)).toMatchObject({ state: "paused", working: 0 });
+  expect((await control("resume", 2)).status).toBe(200);
+  await reconciled(() =>
+    results.every(({ reference }) => settled(reference) && !starts.slot(reference)),
+  );
+  expect(await starts.currentWork(versionId)).toMatchObject({
+    working: 0,
+    members: results.map((result) => ({
+      workspaceId: result.workspaceId,
+      approvalId: result.approvalId,
+      state: "complete",
+    })),
+  });
+  expect(workspaces.list().filter((w) => !w.planner)).toHaveLength(3);
+});
 
 it("replays a waiting review and resumes a returned result before releasing its dependent", async () => {
   const { project, propose } = await consent();

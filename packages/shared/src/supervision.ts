@@ -94,6 +94,10 @@ export type ProposeSupervisionRequest = Static<typeof ProposeSupervisionRequest>
 export const ReviewSupervisionRequest = Type.Object({ versionId: Type.Optional(Id) }, strict);
 export type ReviewSupervisionRequest = Static<typeof ReviewSupervisionRequest>;
 
+export const SupervisionApprovalRequest = Type.Object({ versionId: Id }, strict);
+export const SupervisionApprovalReceipt = Type.Object({ approvalId: Id }, strict);
+export type SupervisionApprovalReceipt = Static<typeof SupervisionApprovalReceipt>;
+
 const Blocker = Type.Union([
   Type.Object(
     {

@@ -6,6 +6,7 @@ import type {
   PlanCoverage,
   PrState,
   ResultReceipt,
+  SupervisionApprovalReceipt,
 } from "@pi-spore/shared";
 
 export interface CachedPr {
@@ -28,6 +29,13 @@ export interface Bridge {
   /** Only the requesting ordinary chat, with no new approval pending. Not consent to edit. */
   declinedPr(caller: BridgeCaller): Promise<DeclinedPr | undefined>;
   setCoverageReader(read: (caller: BridgeCaller) => Promise<PlanCoverage>): void;
+  setSupervisionRequester(
+    request: (
+      caller: BridgeCaller,
+      versionId: string,
+      key: string,
+    ) => Promise<SupervisionApprovalReceipt>,
+  ): void;
   setResultSubmitter(
     submit: (caller: BridgeCaller, path: string, key: string) => Promise<ResultReceipt>,
   ): void;

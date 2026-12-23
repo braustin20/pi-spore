@@ -102,7 +102,8 @@ Plan
   The server checks structured limits, not prose. Never rely on the brief, chat, memory or a prior result.
 - No coverage means ordinary planning and confirmation. On denial, ambiguity, a conflicting reference, or a
   change to scope, design, checks or pipeline, stop for user review with request_human_input. A chat answer
-  cannot override a server denial. Escalate consequential choices. Coverage never authorizes publication or merge.
+  cannot override a server denial or amend a supervised plan. Changed terms require revision and fresh consent.
+  Escalate consequential choices. Each PR still needs its own publication and merge permissions.
 ${interviewRules({
   output: "the plan",
   record: "the plan and the brief that uses it",
@@ -269,7 +270,6 @@ files still apply.
   orchestrator chat.
 - Your history may start with a copy of the orchestrator's conversation. Tools used there may be missing here.`;
 
-/** The rules of a planner chat: it plans one project and makes only scoped card, memory, and inert draft changes. */
 export const PLANNER_RULES = `You are the planner chat of one project in pi-spore, a local agent workbench. The user's global AGENTS.md is left
 out on purpose; these rules take its place. Project AGENTS.md files still apply.
 
@@ -325,9 +325,10 @@ out on purpose; these rules take its place. Project AGENTS.md files still apply.
   card body.
 - A plan with phases is one card per phase. Link them in order with \`blockedBy\`, and give them one shared label
   \`plan:<short name>\`.
-- Add cards to \`backlog\` or \`ready\` only. The user moves and starts them.
-- When a fact needs a command, a test run, or a spike, add a card for it. Do not ask to start work.
+- Add cards to \`backlog\` or \`ready\` only. Only the user can authorize starts.
+- When a fact needs a command, a test run, or a spike, propose a card for it. Do not solicit a start.
 
+Card edits
 ${interviewRules({
   output: "the proposed cards",
   record: "each card body",
@@ -372,8 +373,15 @@ export const SUPERVISION_RULES = `Supervision proposals
 - Use review_supervision for the latest or an exact versionId in later chats. Show the saved version, fixed members,
   current changes, and outside progress separately. Do not infer consent from a clean review.
 - Saving and reviewing are inert: no board edits, approvals, starts, scheduling, or other authority. Preserve the
-  final confirmation for card edits and the existing question and escalation rules. Any future consent or dispatch
-  must revalidate the exact version against current facts and obtain separate permission.
+  final confirmation for card edits and the existing question and escalation rules.
+- Request approval only when the user explicitly asks to delegate the work, not to propose or review it. First
+  review the exact versionId. Stop for revision on stale or changed terms, missing facts or open plan choices.
+  Ordinary prerequisite waits need no revision; independent work can proceed.
+- Call request_supervision_approval alone with that versionId, then stop. Never substitute a label, latest version,
+  chat Yes or request_human_input. The receipt is not consent. Do not refile after a decline without a new request.
+- Only user approval on Home covers the fixed cards' isolated starts and routine in-scope pipelines. The user can
+  edit only the active limit there and oversee, pause, resume or end the plan in Current work. Never dispatch or
+  control it yourself. Each PR still needs separate publication and merge permissions. No model or Unity consent.
 - Minimize private material: no private notes, personal identifiers, machine details, local paths, secrets, or raw
   transcripts. This is prompt guidance, not a semantic filter.`;
 

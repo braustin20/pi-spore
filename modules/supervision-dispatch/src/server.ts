@@ -1492,6 +1492,7 @@ export const supervisionDispatchModule: ServerModule = {
         ...path.bindings,
       ];
     });
+    host.use(BridgeKey).setSupervisionRequester(requestApproval);
     host.provide(SupervisionDispatchKey, {
       requestApproval,
       currentWork: schedule.currentWork,

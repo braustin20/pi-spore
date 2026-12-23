@@ -6,6 +6,8 @@ import {
   ResultReceipt,
   ReviewSupervisionRequest,
   SubmitNonCodeRequest,
+  SupervisionApprovalReceipt,
+  SupervisionApprovalRequest,
   SupervisionDraft,
   SupervisionReview,
 } from "@pi-spore/shared";
@@ -97,7 +99,7 @@ export function registerSupervisionTools(
     promptSnippet: "Review the latest or an exact inert supervision version",
     promptGuidelines: [
       "Show the saved version and fixed members, current changes separately from blocker progress, and any unresolved decisions or targets.",
-      "Do not treat a saved version or a clean review as approval. Future consent or dispatch would require fresh revalidation and separate permission.",
+      "A clean review is not approval. Stop for revision on material changes, missing terms or open choices.",
     ],
     parameters: ReviewSupervisionRequest,
     async execute(_toolCallId, params: ReviewSupervisionRequest, signal) {
@@ -110,6 +112,32 @@ export function registerSupervisionTools(
           `Supervision review of version ${review.draft.versionId}; current changes are shown separately and nothing was changed. This is not consent.\n${JSON.stringify(review)}`,
         ),
         details: review,
+      };
+    },
+  });
+
+  pi.registerTool({
+    name: "request_supervision_approval",
+    label: "Request supervision approval",
+    description:
+      "Only when the user explicitly asks to delegate the reviewed work, file a Home approval for one exact versionId. Call alone and stop. This request does not authorize work.",
+    parameters: SupervisionApprovalRequest,
+    async execute(toolCallId, params, signal) {
+      const receipt = await client.call(
+        SupervisionApprovalReceipt,
+        "supervision/request-approval",
+        {
+          body: params,
+          receipt: toolCallId,
+          ...(signal ? { signal } : {}),
+        },
+      );
+      return {
+        content: text(
+          `Home approval ${receipt.approvalId} for version ${params.versionId}. This receipt is not consent. Stop now.`,
+        ),
+        details: receipt,
+        terminate: true,
       };
     },
   });

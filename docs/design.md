@@ -126,7 +126,8 @@ What exists now:
   agent. The status sits beside the name on desktop and below it on phones. The running workspace count opens
   an indented list with workspace and chat links, extra chat count, activity, status and time. On phones the
   44 px button says “2 workspaces” with the full accessible label. “No running work” is plain text.
-  A supervision approval groups shared terms above ordered cards. Each shows its outcome, result and waits.
+  A supervision approval shows one requested version, not a live card selection. Shared terms sit above
+  ordered cards. Each shows its outcome, result and waits.
   Expand a card for scope, pipeline reasons and checks. Only the active limit can change. Blockers use the
   usual Home question or approval, not a progress panel.
 - **Agents:** the centered directory and the switcher group Projects and External. Each external row shows

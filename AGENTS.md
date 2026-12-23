@@ -41,9 +41,13 @@ agents across Git projects, with first-class Unity support. Read these before ch
 - `scout` and `researcher` remain read-only helpers; a `reviewer` is not a routine plan prerequisite and runs when
   explicitly requested. After drafting the full plan with `artifacts_write`, ask once on Home with one final bulleted
   shared-understanding confirm. The plan's Yes covers implementation, runs, fixes, and cuts within its named scope,
-  even small jobs; No starts nothing. Reconfirm only material scope, design, or pipeline changes. Planner and
-  coordinator use the same confirm for their explicitly named action. Pipeline reviews, tests, gates, required visual
-  comparisons, and separate GitHub, model, and Unity permissions remain in force.
+  even small jobs; No starts nothing. Reconfirm only material scope, design, or pipeline changes. Planner card
+  edits and coordinator actions use the same confirm. Pipeline reviews, tests, gates, required visual comparisons,
+  and separate GitHub, model, and Unity permissions remain in force.
+- Only on an explicit user request to delegate may the active Project Agent use `request_supervision_approval`.
+  Review the exact version first. Stop for revision on changed or missing terms or open choices. File the Home
+  approval and stop. Proposing, reviewing, requesting and answering questions never authorize work. Only user
+  approval covers the fixed selection's isolated starts and routine in-scope pipelines (ADR 0245).
 - Only the workspace orchestrator may skip that final confirmation when `plan_coverage` verifies this chat's exact
   supervised work. Still write the full plan before work and recheck before each run or cut. Follow the approved
   slices, pipelines and checks. The server checks structured limits, not prose. Briefs, cards, memory and past

@@ -117,13 +117,13 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     worker-kind chats with role `planner`: they start on `subagents.agentOverrides.planner`, else
     `agentOverrides.orchestrator` (ADR 0175), launch with
     `PLANNER_CHAT_TOOLS` (the side chat tools plus `project_status`, `answer_project_question`,
-    `ask_assigned_orchestrator`, `propose_supervision`, `review_supervision`, `knowledge_search`, `knowledge_read`,
-    `memory_list`, `memory_read`, `memory_save`,
+    `ask_assigned_orchestrator`, `propose_supervision`, `review_supervision`, `request_supervision_approval`,
+    `knowledge_search`, `knowledge_read`, `memory_list`, `memory_read`, `memory_save`,
     `memory_correct`, `memory_forget`, `kanban_list_cards`, `kanban_read_card`, `kanban_add_card`,
     `kanban_update_card`, `web_search`, `fetch_content`, `get_search_content`, `start_helper`
     (ADR 0194); no
-    `subagent`; `--exclude-tools 'mcp__*'`), a read-only token with the scoped card, memory, and inert
-    supervision-draft exceptions below, and `PI_SPORE_CHAT_KIND=planner`. A launch hook that
+    `subagent`; `--exclude-tools 'mcp__*'`), a read-only token with the scoped card, memory, supervision draft
+    and approval request exceptions below, and `PI_SPORE_CHAT_KIND=planner`. A launch hook that
     gives one tools fails the launch. Side chats in it answer 409 `planner_no_side_chats`. The bridge lets a planner
     token add and edit cards, move them only between `backlog` and `ready`, and make scoped memory changes only
     through the consent rules below. Rename, park, resume, and archive of
@@ -278,6 +278,10 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     inert version; review reads the latest or an exact `versionId` and returns current material changes. Use full
     Kanban records for exact selection, never re-expand a saved label, and do not edit the board or start work.
     Saving or reviewing is not consent or execution authority.
+  - `request_supervision_approval` `{ versionId }`, only in that active planner chat: on an explicit user request
+    to delegate, review the exact version first. Stop for revision on material changes, missing terms or open
+    choices. Otherwise file one Home approval and end the turn. No extra confirmation question. The explicit
+    request rule is prompt guidance; the server requires the user's approval before authorizing work.
   - `knowledge_search` `{ query, baseline? }` and `knowledge_read` `{ path, offset? }`, only in the planner chat:
     find passages and inspect eligible docs. Use `memory_read` for original notes and `project_status` to refresh
     live facts. Cite checkout paths and lines or note scope, ID, status, source and conditions. Check originals,
@@ -328,8 +332,8 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     `pi-extensions/spore-bridge/src/rules.ts`; [ADR 0227](decisions/0227-confirm-the-named-action.md)). They investigate
     directly with available tools and ask only for decisions. Clarification may take rounds, each one
     `request_human_input` with independent open decisions and recommendations; more than about 4 rounds means split
-    first. A plan needing consent ends with one `request_human_input` on Home containing one confirm step, as the last tool
-    call, then stop. Its self-contained Markdown prompt uses **Is this the shared understanding?**, **Outcome** with
+    first. For ordinary plans, end with one `request_human_input` on Home containing one confirm step, then
+    stop. Its self-contained Markdown prompt uses **Is this the shared understanding?**, **Outcome** with
     short `-` bullets, separate **Decisions** and **Assumptions**, and **Implementation and checks** when relevant,
     omitting empty groups and ending with a bold role-specific Yes action. Attachments are optional reading through
     the existing Read controls. The workspace writes the full plan before asking, attaches it with relevant briefs and
@@ -2838,7 +2842,7 @@ version and plans for those same IDs. A different selection starts a new proposa
   schedules work or grants permission.
 
 The bridge derives the registered project and agent-scoped call identity from the authenticated active planner,
-parses the shared strict schemas, and requires an `Idempotency-Key` only for proposal writes. A replay returns the
+parses the shared strict schemas, and requires an `Idempotency-Key` for proposals but not reviews. A replay returns the
 original version before label lookup; a fresh active planner chat can read the latest or an exact project-local
 version. Saving and reviewing never change the board, file an approval, or start work.
 
@@ -2887,8 +2891,8 @@ that. The caller must check permission separately.
   These are point-in-time reads, not a lock across GitHub, checkout and files. Recheck at use; never cache success
   as permission.
 
-`SupervisionDispatchKey.requestApproval(caller, versionId, callKey)` is internal (ADR 0245). No planner tool
-or request route calls it yet. The dispatch web module registers a Home review through `AttentionWebKey`.
+Dispatch registers `requestApproval(caller, versionId, callKey)` through `BridgeKey.setSupervisionRequester`
+for the planner's approval request (ADR 0245). Its web module registers a Home review through `AttentionWebKey`.
 It reads the filed subject, not a new draft or board selection. Only the active limit is editable. Unresolved
 issues require revision. Decline can include a note.
 
@@ -3728,6 +3732,9 @@ row and is tried again on the next sweep. Each kind of data deleted gets one log
   /api/bridge/supervision/review` accepts `{ versionId? }` from the same caller and answers the saved draft with
   current changes, latest when the id is omitted. Both derive the project from the authenticated planner workspace
   and refuse other or inactive chats. Neither route changes the board or grants consent.
+- `POST /api/bridge/supervision/request-approval` takes only `{ versionId }` from the active planner and
+  requires the tool call id as `Idempotency-Key`. It answers 201 with `{ approvalId }`, not a decision or
+  a grant. With supervision dispatch disabled it answers 422 `not_supported`.
 - `plan_coverage` uses `GET /api/bridge/supervision/coverage` without parameters or a receipt. Only an active
   orchestrator outside a run can read it. It returns `null` for ordinary work or the bound version and card IDs,
   outcome, scope, checks, slices, member pipeline IDs and result. Stale or incomplete reservations fail rather
@@ -3736,9 +3743,9 @@ row and is tried again on the next sweep. Each kind of data deleted gets one log
   workspace artifact path) and the tool call id as `Idempotency-Key`. Only the active dispatched orchestrator
   can file a review. It answers 201 with `{ approvalId, version }` and the tool ends the turn. A replay is
   scoped to the chat, binding and path. The receipt is not acceptance or permission.
-  The extension does not register `plan_coverage`, `submit_non_code_result`, `start_pipeline` or `cut_run`
-  for helpers. This restricts tool availability, not HTTP access: direct requests with the inherited bridge
-  token authenticate as the parent chat.
+  The extension does not register `request_supervision_approval`, `plan_coverage`, `submit_non_code_result`,
+  `start_pipeline` or `cut_run` for helpers. This restricts tool availability, not HTTP access: direct requests
+  with the inherited bridge token authenticate as the parent chat.
 - Planner orientation, knowledge, memory and report routes under `/api/bridge/memory` are in section 14.
 - CLI for approvals: `pi-spore approvals list [--all]`, `pi-spore approvals approve <id>`, `pi-spore approvals
   decline <id> [--note text]`.

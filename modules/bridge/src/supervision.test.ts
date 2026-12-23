@@ -180,4 +180,15 @@ it("rejects wrong, inactive, and foreign callers without accepting project or ac
     400,
   );
   await json(await post(server, fresh, "supervision/propose", proposal), 400);
+
+  const route = "supervision/request-approval";
+  const exact = { versionId: saved.versionId };
+  await json(await post(server, origin, route, exact, "wrong"), 403);
+  await json(await post(server, target, route, exact, "inactive-request"), 403);
+  await json(await post(server, fresh, route, exact), 400);
+  await json(await post(server, fresh, route, {}, "latest"), 400);
+  await json(await post(server, fresh, route, { ...exact, activeLimit: 1 }, "edit"), 400);
+  expect(await json(await post(server, fresh, route, exact, "disabled"), 422)).toMatchObject({
+    error: { code: "not_supported" },
+  });
 });
