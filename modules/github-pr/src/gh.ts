@@ -352,10 +352,10 @@ export class Gh {
     const { nodes, totalCount } = target.pullRequests;
     const [pr] = nodes;
     const count = number === undefined ? 0 : 1;
+    const merged = !inspection && pr?.state === "MERGED";
     if (
-      (target.head
-        ? target.head.name !== line || target.head.target.oid !== prior
-        : prior !== undefined && pr?.state !== "MERGED") ||
+      (target.head && target.head.name !== line) ||
+      (!merged && target.head?.target.oid !== prior) ||
       totalCount !== count ||
       nodes.length !== count ||
       (pr &&

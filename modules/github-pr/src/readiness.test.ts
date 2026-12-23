@@ -59,7 +59,7 @@ async function published() {
             repository: {
               url,
               base: { name: "main", target: { oid: baseId } },
-              head: pushed ? { name: line, target: { oid: headId } } : null,
+              head: pushed ? head : null,
               pullRequests: created ? page(pr) : page(),
             },
           },
@@ -80,6 +80,7 @@ async function published() {
   if (!line) throw new Error("Missing test branch");
   git(path, "remote", "set-url", "origin", url);
   const headId = git(path, "rev-parse", "HEAD").trim();
+  const head = { name: line, target: { oid: headId } };
   let baseId = git(path, "rev-parse", "main").trim();
   let unavailable = false;
   const target = { repository: "github.com/example/game", line, base: "main" };
@@ -145,6 +146,7 @@ async function published() {
   return {
     pr,
     check,
+    head,
     headId,
     review,
     assess: (nonblocking?: string) =>
@@ -252,7 +254,7 @@ it("invalidates nonblocking triage on edits and new reviews and holds unresolved
 });
 
 it("rejects a moved base for readiness but can prove the exact merge without live gates", async () => {
-  const { assess, pr, advanceBase, review, headId } = await published();
+  const { assess, pr, advanceBase, review, head, headId } = await published();
   advanceBase();
   expect(await assess()).toMatchObject({ state: "hold" });
   review.mockRejectedValue(new Error("Workspace archived"));
@@ -261,5 +263,8 @@ it("rejects a moved base for readiness but can prove the exact merge without liv
   expect(await assess()).toMatchObject({ state: "hold" });
   const mergeOid = "d".repeat(40);
   pr.mergeCommit = { oid: mergeOid };
+  head.target.oid = "e".repeat(40);
   expect(await assess()).toEqual({ state: "merged", number: 1, headId, mergeOid });
+  pr.headRefOid = head.target.oid;
+  expect(await assess()).toMatchObject({ state: "hold" });
 });

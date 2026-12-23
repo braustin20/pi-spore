@@ -2292,8 +2292,9 @@ Requirements R9.
     green checks. Only a trusted caller can supply the assigned chat's nonblocking digest for that PR,
     head and exact feedback including edits.
     Missing, inconsistent or truncated evidence (including any connection over 100 items) holds. A merged
-    PR instead needs the exact identity and merge commit, not a live checkout or unchanged base tip. No
-    assessment sends, schedules or persists anything. GitHub cannot lock feedback to a head match.
+    PR instead needs the exact identity, reviewed head and merge commit, not a live checkout or unchanged
+    branch tips. No assessment sends, schedules or persists anything. GitHub cannot lock feedback to a
+    head match.
   - Pause stops new sends. End is permanent. Resume or restart needs a fresh inspected request for the same
     intent. Skip a confirmed push and reconcile a returned PR identity without recreating it. Never infer
     ownership from a matching branch or PR. An interrupted submission without a receipt, ambiguous target or
