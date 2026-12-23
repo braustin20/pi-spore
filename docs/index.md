@@ -67,7 +67,7 @@ section, update this map in the same change.
 - [0006](decisions/0006-declared-pipelines.md): Declared review pipelines in TOML, user and project. Accepted.
 - [0007](decisions/0007-coordinator-runs.md): Coordinator runs over lanes in waves. Accepted.
 - [0008](decisions/0008-questions-up-the-chain.md): Questions go up the chain as durable deliveries. Accepted;
-  amended by 0230 for ordinary orchestrator Project Agent questions and 0239 for supervised inquiries.
+  amended by 0230 for ordinary orchestrator questions, 0239 for supervised inquiries and 0248 for planned ordinary inquiries.
 - [0009](decisions/0009-model-routing.md): A router virtual model sends bounded tasks to local models. Accepted;
   superseded in part by 0141.
 - [0010](decisions/0010-local-model-queue.md): Local models run one job at a time; others wait. Accepted.
@@ -119,7 +119,7 @@ section, update this map in the same change.
   files from the workspace. Accepted.
 - [0061](decisions/0061-remote-images-load-on-click.md): Remote images in the chat load only on a click. Accepted.
 - [0070](decisions/0070-artifacts-per-workspace-and-project.md): Artifacts per workspace and per project, outside
-  Git. Accepted.
+  Git. Accepted; amended by 0248.
 - [0090](decisions/0090-changes-and-pull-requests.md): Changes and pull requests: two modules on provider
   capabilities. Accepted.
 - [0100](decisions/0100-agent-cards-and-approvals.md): Agents make and start cards; starts by an agent need an
@@ -184,7 +184,7 @@ section, update this map in the same change.
   Accepted; superseded in part by 0224.
 - [0173](decisions/0173-explore-visual-tasks.md): Explore also sends visual pipeline worker tasks local. Accepted.
 - [0174](decisions/0174-project-planner-chat.md): Each project has a planner chat that reads and adds cards.
-  Accepted; superseded in part by 0175, 0194, 0218 and 0219; amended by 0221, 0223, 0230, 0232 and 0239.
+  Accepted; superseded in part by 0175, 0194, 0218 and 0219; amended by 0221, 0223, 0230, 0232, 0239 and 0248.
 - [0175](decisions/0175-planner-model-and-early-picks.md): The planner falls back to the orchestrator model, and a
   pick before the first message is kept. Accepted.
 - [0176](decisions/0176-live-agent-graph.md): The workspaces landing page is a live graph of all agents. Accepted;
@@ -273,7 +273,7 @@ section, update this map in the same change.
 - [0217](decisions/0217-validate-the-selected-route.md): Warn about stale router entries and fail only on selection.
   Accepted; changes 0141.
 - [0218](decisions/0218-project-agent.md): One Project Agent per project, with separate planner chats.
-  Accepted; changes the entry and identity in 0174; amended by 0219 and 0220.
+  Accepted; changes the entry and identity in 0174; amended by 0219, 0220 and 0248.
 - [0219](decisions/0219-project-status.md): Planners read live project status on demand through a read-only tool.
   Accepted; amends 0174 and 0218; amended by 0223 and 0245.
 - [0220](decisions/0220-portable-project-memory.md): Private Project Agent notes and explicit global preferences
@@ -283,7 +283,7 @@ section, update this map in the same change.
 - [0222](decisions/0222-trusted-model-servers.md): Trust one model server rather than approving each model.
   Accepted; supersedes 0204, 0205 and 0212 for trusted servers; clarified by 0235.
 - [0223](decisions/0223-planner-knowledge.md): First-task orientation and scoped planner knowledge tools.
-  Accepted; amends 0174, 0219 and 0220.
+  Accepted; amends 0174, 0219 and 0220; amended by 0248.
 - [0224](decisions/0224-workspace-viewport-check.md): One standalone Chromium test for desktop workspace scrolling.
   Accepted; supersedes only the screenshots-only rule in 0172.
 - [0225](decisions/0225-private-card-context.md): Private evidence in orchestrator card prompts and durable
@@ -298,9 +298,9 @@ section, update this map in the same change.
   questions. Accepted; amends 0226 and 0220; clarified by 0236.
 - [0230](decisions/0230-project-agent-questions.md): Durable Project Agent questions return advice or one Home
   escalation without granting authority. Accepted; amends 0008 and 0174; preserves 0179 and 0202 as amended;
-  amended by 0231 and superseded in part by 0239.
+  amended by 0231 and 0248 and superseded in part by 0239.
 - [0231](decisions/0231-workspace-feedback-and-public-escalations.md): Keep direct feedback in the workspace and
-  require separate public escalation fields. Accepted; amends 0230; superseded in part by 0239.
+  require separate public escalation fields. Accepted; amends 0230; superseded in part by 0239; amended by 0248.
 - [0232](decisions/0232-planner-supervision-drafts.md): Planners can save and review inert supervision versions
   without gaining authority. Accepted; amends 0174.
 - [0233](decisions/0233-non-code-result-evidence.md): Bind Home acceptance to one current non-code result.
@@ -316,7 +316,7 @@ section, update this map in the same change.
 - [0238](decisions/0238-supervision-claims-and-leases.md): Separate permanent dispatch claims from reusable
   active leases and revocable plan authority. Accepted; amends 0237; amended by 0245; extended by 0246.
 - [0239](decisions/0239-assigned-inquiries.md): Bind reciprocal clarification to an exact supervised assignment.
-  Accepted; amends 0008 and 0174; supersedes 0230 and 0231 in part; amended by 0240.
+  Accepted; amends 0008 and 0174; supersedes 0230 and 0231 in part; amended by 0240 and 0248.
 - [0240](decisions/0240-resolution-reports.md): Allow one tool-free resolution report through its own hold.
   Accepted; amends 0239.
 - [0241](decisions/0241-existing-regression-tests.md): Existing tests count with proof of failure for the bug
@@ -333,6 +333,8 @@ section, update this map in the same change.
   card. Accepted; amends 0163, 0237 and 0245; extends 0238; activated and amended by 0247.
 - [0247](decisions/0247-eligible-pr-consent.md): Delegate eligible PRs on the supervision approval.
   Accepted; amends 0142, 0163, 0164, 0237, 0245 and 0246.
+- [0248](decisions/0248-workspace-evidence.md): On-demand project workspace evidence and planned ordinary inquiries.
+  Accepted; amends 0008, 0070, 0174, 0218, 0223, 0230, 0231 and 0239.
 
 ## Hermes operator docs
 

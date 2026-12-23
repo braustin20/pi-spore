@@ -1,5 +1,14 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -1222,6 +1231,159 @@ describe("project status from a planner", () => {
       expect(response.status).toBe(403);
       expect(await response.json()).toMatchObject({ error: { code: "not_a_planner" } });
     }
+  });
+});
+
+describe("planner workspace evidence", () => {
+  async function setup() {
+    const launches = join(scratch, "launches");
+    const server = await start({ env: { FAKE_PI_RECORD: launches } });
+    const home = await workspace(server, "home");
+    const plan = await plannerChat(server, home.workspaceId);
+    await json(
+      await server.request("POST", `/api/agents/${plan.agentId}/prompt`, { message: "hello" }),
+    );
+    await until(() => said(server, plan.agentId).includes("assistant: echo: hello"));
+    const { env } = JSON.parse(readFileSync(launches, "utf8"));
+    const token = server.agentTokens.issue({ ...plan, readOnly: true });
+    const get = (route: string, input: unknown) =>
+      server.request(
+        "GET",
+        `/api/bridge/workspace-evidence/${route}?${new URLSearchParams({ input: JSON.stringify(input) })}`,
+        undefined,
+        {
+          "x-pi-spore-token": "",
+          authorization: `Bearer ${token}`,
+          "x-spore-evidence": env.PI_SPORE_EVIDENCE_KEY,
+        },
+      );
+    return { server, home, plan, get, launches };
+  }
+
+  it("finds and pages archived design evidence after the copy is gone without starting another agent", async () => {
+    const { server, home, get, launches } = await setup();
+    const {
+      workspace: { projectId },
+    } = await json<{ workspace: { projectId: string } }>(
+      await server.request("GET", `/api/workspaces/${home.workspaceId}`),
+    );
+    const {
+      workspace: { id: workspaceId, path },
+    } = await json<{ workspace: { id: string; path: string } }>(
+      await server.request("POST", "/api/workspaces", {
+        projectId,
+        name: "Design",
+        isolation: "new",
+      }),
+      201,
+    );
+    const root = join(server.paths.artifacts, "workspaces", workspaceId);
+    mkdirSync(root, { recursive: true });
+    const image = "R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==";
+    writeFileSync(join(root, "mockup.gif"), Buffer.from(image, "base64"));
+    const note = `${"a".repeat(8191)}🌿done`;
+    writeFileSync(join(root, "notes.md"), note);
+    await json(
+      await server.request("POST", `/api/workspaces/${workspaceId}/archive`, { force: true }),
+    );
+    expect(existsSync(path)).toBe(false);
+    const workspace = {
+      id: workspaceId,
+      projectId,
+      name: "Design",
+      state: "archived",
+      planner: false,
+    };
+    expect(await json(await get("workspaces", { query: "design", state: "archived" }))).toEqual({
+      projectId,
+      workspaces: [workspace],
+      total: 1,
+      offset: 0,
+    });
+    expect(
+      await json(await get("workspaces", { query: workspaceId, state: "active" })),
+    ).toMatchObject({ total: 0, workspaces: [] });
+    const page = await json(await get("artifacts", { workspaceId, limit: 1 }));
+    expect(page).toMatchObject({
+      workspace,
+      total: 2,
+      nextOffset: 1,
+      artifacts: [{ path: "mockup.gif" }],
+    });
+    expect(
+      await json(await get("artifacts", { workspaceId, offset: page.nextOffset })),
+    ).toMatchObject({ artifacts: [{ path: "notes.md" }] });
+    expect(await json(await get("file", { workspaceId, path: "mockup.gif" }))).toMatchObject({
+      workspace,
+      image: { data: image, mimeType: "image/gif" },
+    });
+    const file = { workspaceId, path: "notes.md" };
+    const first = await json(await get("file", file));
+    const next = { ...file, offset: first.nextOffset, sha256: first.sha256 };
+    const last = await json(await get("file", next));
+    expect(`${first.text}${last.text}`).toBe(note);
+    expect(last).not.toHaveProperty("nextOffset");
+    writeFileSync(join(root, "notes.md"), "changed");
+    expect((await get("file", next)).status).toBe(409);
+    expect(readFileSync(launches, "utf8").trim().split("\n")).toHaveLength(1);
+    expect(existsSync(join(server.paths.artifacts, "projects", projectId, "mockup.gif"))).toBe(
+      false,
+    );
+  });
+
+  it("refuses inherited tokens, other roles, foreign workspaces and inactive planners even on continuation", async () => {
+    const { server, home, plan, get } = await setup();
+    const foreign = await workspace(server, "foreign");
+    expect(await json(await get("workspaces", { query: foreign.workspaceId }))).toMatchObject({
+      workspaces: [],
+    });
+    expect((await get("artifacts", { workspaceId: foreign.workspaceId })).status).toBe(404);
+    expect(
+      (await get("file", { workspaceId: foreign.workspaceId, path: "file.md", offset: 1 })).status,
+    ).toBe(404);
+    for (const chat of [home, plan]) {
+      const call = asAgent(server, chat.agentId, chat.workspaceId, chat === plan);
+      expect((await call("GET", "workspace-evidence/workspaces")).status).toBe(403);
+    }
+    await json(
+      await server.request("POST", "/api/agents/chats", {
+        workspaceId: plan.workspaceId,
+        kind: "worker",
+      }),
+      201,
+    );
+    expect((await get("artifacts", { workspaceId: home.workspaceId, offset: 1 })).status).toBe(403);
+  });
+
+  it("withholds unsafe files and refuses invalid or oversized images without leaking disk paths", async () => {
+    const { server, home, plan, get } = await setup();
+    const { workspaceId } = home;
+    const root = join(server.paths.artifacts, "workspaces", workspaceId);
+    mkdirSync(root, { recursive: true });
+    writeFileSync(join(root, ".env"), "hidden");
+    symlinkSync(join(root, ".env"), join(root, "link.md"));
+    writeFileSync(join(home.folder, "notes.md"), "not an artifact");
+    symlinkSync(home.folder, join(root, "outside"));
+    writeFileSync(join(root, "fake.png"), "not a PNG");
+    writeFileSync(join(root, "big.png"), Buffer.alloc(3 * 1024 * 1024 + 1));
+    const list = await json(await get("artifacts", { workspaceId }));
+    expect(list).toMatchObject({ omitted: 3, total: 2 });
+    expect(JSON.stringify(list)).not.toContain(".env");
+    for (const [path, status] of [
+      ["../escape", 400],
+      [".env", 400],
+      ["link.md", 403],
+      ["outside/notes.md", 403],
+      ["fake.png", 415],
+      ["big.png", 413],
+      ["missing.md", 404],
+    ] as const) {
+      const response = await get("file", { workspaceId, path });
+      expect(response.status, path).toBe(status);
+      expect(await response.text()).not.toContain(server.paths.root);
+    }
+    writeFileSync(join(server.paths.artifacts, "workspaces", plan.workspaceId), "not a folder");
+    expect((await get("artifacts", { workspaceId: plan.workspaceId })).status).toBe(503);
   });
 });
 

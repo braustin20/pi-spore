@@ -36,6 +36,7 @@ interface Seen {
   method: string;
   path: string;
   auth: string | undefined;
+  evidenceKey?: string;
   receipt: string | undefined;
   body: unknown;
 }
@@ -64,6 +65,9 @@ beforeEach(async () => {
       method: request.method ?? "",
       path: `${url.pathname}${url.search}`,
       auth: request.headers.authorization,
+      ...(request.headers["x-spore-evidence"]
+        ? { evidenceKey: String(request.headers["x-spore-evidence"]) }
+        : {}),
       receipt: request.headers["idempotency-key"] as string | undefined,
       body: await readBody(request),
     };
@@ -810,6 +814,31 @@ describe("spore-bridge", () => {
     expect(pi.tools.has("request_human_input")).toBe(true);
   });
 
+  it("returns a workspace mockup as Pi image content with a checkable source, not encoded text", async () => {
+    vi.stubEnv("PI_SPORE_CHAT_KIND", "planner");
+    vi.stubEnv("PI_SPORE_EVIDENCE_KEY", "parent-only");
+    const pi = fakePi();
+    expect(process.env.PI_SPORE_EVIDENCE_KEY).toBeUndefined();
+    const source = {
+      workspace: { id: "w1", name: "Design", projectId: "p1", state: "archived", planner: false },
+      artifact: { path: "mockup.gif", bytes: 34, updatedAt: 1 },
+      sha256: "a".repeat(64),
+    };
+    const image = {
+      mimeType: "image/gif",
+      data: "R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==",
+    };
+    reply("GET /api/bridge/workspace-evidence/file", { body: { ...source, image } });
+    const result = await pi
+      .tool("workspace_artifacts_read")
+      .execute("call", { workspaceId: "w1", path: "mockup.gif" });
+    expect(seen[0]?.evidenceKey).toBe("parent-only");
+    expect(result.content).toEqual([
+      { type: "text", text: JSON.stringify(source) },
+      { type: "image", ...image },
+    ]);
+  });
+
   it("registers project_status only for planners and returns its compact JSON", async () => {
     vi.stubEnv("PI_SPORE_CHAT_KIND", "planner");
     const pi = fakePi();
@@ -1322,6 +1351,12 @@ describe("project agent tools", () => {
       expect(pi.tools.has("ask_project_agent"), where).toBe(test.ask);
       expect(pi.tools.has("answer_project_question"), where).toBe(test.answer);
       expect(pi.tools.has("ask_assigned_orchestrator"), where).toBe(test.answer);
+      for (const name of [
+        "find_workspaces",
+        "workspace_artifacts_list",
+        "workspace_artifacts_read",
+      ])
+        expect(pi.tools.has(name), where).toBe(test.answer);
       expect(pi.tools.has("reply_to_planner"), where).toBe(test.ask);
       expect(rules.includes("Use ask_project_agent for a narrow question"), where).toBe(
         test.askRules,

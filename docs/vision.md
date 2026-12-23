@@ -64,7 +64,8 @@ not built in v1.
   (R14.6–7), not change project files or start work. It may answer workspace questions with cited advice, a reversible
   local choice, or one Home escalation; those answers grant no authority. On an explicit proposal request it can
   save an immutable, inert supervision version and re-read versions in chat; saving or reviewing one is not consent
-  or authority. On an explicit request to delegate, the active planner may request user approval on Home.
+  or authority. The active planner may find retained workspaces and inspect their artifacts on demand (R14.4).
+  On an explicit request to delegate, the active planner may request user approval on Home.
   If live facts are insufficient it may ask for status or clarification on an exact supervised
   assignment, never address an arbitrary chat or send work instructions.
   A fresh chat gets current project knowledge but inherits no conversation. Earlier open chats stay readable. Only
@@ -294,6 +295,10 @@ not built in v1.
   Markdown and image files inside the repository.
 - R14.3 Artifacts are kept after archive.
 - R14.4 Agents write, read, and list artifacts through tools, limited to their own workspace and its project.
+  Only the active Project Agent can also list and read artifacts of other retained workspaces in that project,
+  including parked and archived workspaces. No promotion, working copy or per-lookup approval is required.
+  Minimize retrieval and verify and cite the evidence. Private text and images may reach the provider and persist
+  in the session. They never confer permission (ADR 0248).
 - R14.5 The user can inspect, create, correct and forget private Project Agent notes without starting a model.
   Portable Markdown outside Git survives chat and workspace cleanup. A note belongs to one project unless written
   explicitly as a global development preference for every project. Keep the source and distinguish user corrections

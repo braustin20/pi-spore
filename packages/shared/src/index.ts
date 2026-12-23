@@ -407,6 +407,14 @@ export {
 } from "./usage.js";
 export { parse, parseJsonBody, ValidationError } from "./validate.js";
 export {
+  FindWorkspaces,
+  FoundWorkspaces,
+  ListWorkspaceArtifacts,
+  ReadWorkspaceArtifact,
+  WorkspaceArtifact,
+  WorkspaceArtifacts,
+} from "./workspace-evidence.js";
+export {
   ArchiveWorkspaceRequest,
   ArchiveWorkspaceResponse,
   CreateWorkspaceRequest,

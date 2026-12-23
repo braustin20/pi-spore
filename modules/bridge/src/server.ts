@@ -60,6 +60,7 @@ import { type Bridge, BridgeKey, type CachedPrReader } from "./contract.js";
 import { registerMemory } from "./memory.js";
 import { digest } from "./memory-consent.js";
 import { projectStatus } from "./project-status.js";
+import { registerWorkspaceEvidence } from "./workspace-evidence.js";
 
 export * from "./contract.js";
 
@@ -615,6 +616,7 @@ export const bridgeModule: ServerModule = {
         throw new ApiError(403, "wrong_chat", `This requires an active ${role} chat outside a run`);
       return workspace;
     };
+    registerWorkspaceEvidence(host, requireWorker);
     projectQuestions.setWorkerCheck(requireWorker);
     host.routes.post("/assigned-inquiries", async (c) => {
       const caller = bridgeCaller(c);

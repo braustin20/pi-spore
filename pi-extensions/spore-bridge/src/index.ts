@@ -26,6 +26,7 @@ import { applyRules } from "./rules.js";
 import { registerRunTools } from "./runs.js";
 import { registerProjectStatusTool } from "./status.js";
 import { registerSupervisionTools } from "./supervision.js";
+import { registerWorkspaceEvidence } from "./workspace-evidence.js";
 
 /** How long one wait for a run may hold a request; the server caps it at 30 s. */
 const WAIT_MS = 25_000;
@@ -181,6 +182,9 @@ export default function sporeBridge(pi: ExtensionAPI) {
     });
     return;
   }
+  // A spawned helper may inherit the bridge token, never the planner's evidence key.
+  const evidenceKey = process.env.PI_SPORE_EVIDENCE_KEY;
+  delete process.env.PI_SPORE_EVIDENCE_KEY;
   const client = new BridgeClient(env);
   registerServerGuard(pi, env);
 
@@ -280,6 +284,8 @@ export default function sporeBridge(pi: ExtensionAPI) {
   registerCardTools(pi, client, env);
   registerProjectStatusTool(pi, client, env);
   registerProjectQuestionTools(pi, client, env);
+  if (env.chatKind === "planner" && !env.runRole && !env.helper)
+    registerWorkspaceEvidence(pi, client, evidenceKey);
   registerSupervisionTools(pi, client, env);
   registerKnowledge(pi, client, env);
   registerMemoryTools(pi, client, env);

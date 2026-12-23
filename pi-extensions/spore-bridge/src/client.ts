@@ -133,7 +133,7 @@ export class BridgeClient {
   async call<const S extends TSchema>(
     schema: S,
     path: string,
-    options: { body?: unknown; receipt?: string; signal?: AbortSignal } = {},
+    options: { body?: unknown; receipt?: string; signal?: AbortSignal; evidenceKey?: string } = {},
   ): Promise<Static<S>> {
     const post = options.body !== undefined;
     let response: Response;
@@ -144,6 +144,7 @@ export class BridgeClient {
           authorization: `Bearer ${this.env.token}`,
           ...(post ? { "content-type": "application/json" } : {}),
           ...(options.receipt ? { "idempotency-key": options.receipt } : {}),
+          ...(options.evidenceKey ? { "x-spore-evidence": options.evidenceKey } : {}),
         },
         ...(post ? { body: JSON.stringify(options.body) } : {}),
         ...(options.signal ? { signal: options.signal } : {}),
