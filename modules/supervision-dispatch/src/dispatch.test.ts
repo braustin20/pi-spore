@@ -1882,9 +1882,11 @@ gates = ["check", "test"]`,
     return reviewed;
   }
   const reviewed = await review();
-  const send = (route = "pr", body: unknown = inspection) =>
+  let calls = 0;
+  const send = (route = "pr", body: unknown = inspection, key = `call-${++calls}`) =>
     server.request("POST", `/api/bridge/workspace/${route}`, body, {
       authorization: `Bearer ${server.agentTokens.issue(caller)}`,
+      ...(key && { "idempotency-key": key }),
     });
   let firstId = 1000;
   async function restart(schedule = false) {
@@ -1998,6 +2000,36 @@ it("binds a new publication to the inspected text, supervised review and current
   expect((await send("push")).status).toBe(403);
   expect((await send("push", {})).status).toBe(400);
   expect((await send("pr", { title: "Plain", body: "Manual" })).status).toBe(400);
+  expect(pushes).toHaveLength(2);
+});
+
+it("binds delegated tool calls before a send and replays each exact result after cache expiry", {
+  timeout: 20_000,
+}, async () => {
+  const { send, inspection, creates, pushes, followUp, restart } = await reviewedWorkspace();
+  const original = { ...inspection };
+  const expire = () => server.store.run("DELETE FROM core_idempotency");
+  expect((await send("pr", original, "")).status).toBe(400);
+  expect((await send("push", original, "")).status).toBe(400);
+  await control("pause", 1);
+  expect((await send("pr", original, "paused")).status).toBe(403);
+  expire();
+  await control("resume", 2);
+  expect((await send("pr", { ...original, title: "Different" }, "paused")).status).toBe(422);
+  expect(pushes).toHaveLength(0);
+  const created = await send("pr", original, "open");
+  expect(created.status).toBe(201);
+  await followUp();
+  expire();
+  expect((await send("push", inspection, "open")).status).toBe(422);
+  const updated = await send("push", inspection, "update");
+  expect(updated.status).toBe(200);
+  await reconciled(exceptionOpen);
+  expire();
+  await restart();
+  expect(await (await send("pr", original, "open")).json()).toEqual(await created.json());
+  expect(await (await send("push", inspection, "update")).json()).toEqual(await updated.json());
+  expect(creates).toHaveLength(1);
   expect(pushes).toHaveLength(2);
 });
 
@@ -2140,6 +2172,39 @@ it.each(["changes requested", "revocation", "head substitution", "gate change"])
     expect(reads).toBeGreaterThanOrEqual(3);
     expect(merges).toEqual([]);
     expect((await starts.currentWork(versionId))?.members[0]?.state).toBe("blocked");
+  },
+);
+
+it.each(["create", "merge"])(
+  "refuses a moved base during the final %s review",
+  { timeout: 15_000 },
+  async (step) => {
+    const { send, hooks, target, creates, merges, restart } = await reviewedWorkspace();
+    let reviews = 0;
+    function moveDuringVerification() {
+      const read = pipelines.reviewedPublication;
+      if (!read) throw new Error("Missing publication review");
+      vi.spyOn(pipelines, "reviewedPublication").mockImplementation(async (...args) => {
+        const result = await read(...args);
+        if (++reviews === 2) target.base.target.oid = "b".repeat(40);
+        return result;
+      });
+    }
+    if (step === "create") {
+      hooks.pushed = async () => moveDuringVerification();
+      expect((await send()).status).toBe(409);
+      expect(creates).toHaveLength(0);
+    } else {
+      expect((await send()).status).toBe(201);
+      let reads = 0;
+      hooks.assess = () => {
+        if (++reads === 2) moveDuringVerification();
+      };
+      await restart(true);
+      await drained();
+      expect(merges).toHaveLength(0);
+    }
+    expect(reviews).toBeGreaterThanOrEqual(2);
   },
 );
 

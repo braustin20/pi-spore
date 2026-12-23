@@ -638,6 +638,8 @@ export function createGitPublish(exec: Exec): PublishOps & ReviewedPushOps {
               "--no-replace-objects",
               "-c",
               `core.hooksPath=${hooks}`,
+              "-c",
+              "hook.pre-push.enabled=true",
               "push",
               "--verify",
               "--porcelain",

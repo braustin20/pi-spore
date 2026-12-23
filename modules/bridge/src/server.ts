@@ -523,7 +523,8 @@ export const bridgeModule: ServerModule = {
       const body = await c.req.text();
       if (delegated?.bound(caller.workspaceId)) {
         const inspection = parseJsonBody(PublicationInspection, body, "publication inspection");
-        return c.json({ pr: await delegated.publish(caller, inspection, "create") }, 201);
+        const call = projectCall(caller, c.req.header("idempotency-key"), body);
+        return c.json({ pr: await delegated.publish(caller, inspection, "create", call) }, 201);
       }
       const request = parseJsonBody(OpenWorkspacePrRequest, body, "workspace PR request");
       if (!requestWorkspacePr) {
@@ -544,7 +545,8 @@ export const bridgeModule: ServerModule = {
       const body = await c.req.text();
       if (delegated?.bound(caller.workspaceId)) {
         const inspection = parseJsonBody(PublicationInspection, body, "publication inspection");
-        return c.json({ pr: await delegated.publish(caller, inspection, "update") });
+        const call = projectCall(caller, c.req.header("idempotency-key"), body);
+        return c.json({ pr: await delegated.publish(caller, inspection, "update", call) });
       }
       parseJsonBody(PushLineRequest, body, "push request");
       const workspace = workspaces.get(caller.workspaceId);

@@ -139,7 +139,7 @@ async function published() {
         body: pr.body,
         inspectedScopeChecksAndPrivacy: true,
       },
-      { authorization: `Bearer ${server.agentTokens.issue(caller)}` },
+      { authorization: `Bearer ${server.agentTokens.issue(caller)}`, "idempotency-key": "create" },
     ),
     201,
   );

@@ -377,7 +377,12 @@ describe("git publish", () => {
     ).rejects.toMatchObject({ code: "push_failed" });
     expect(submitted).toBe(false);
     git(repo, "config", "--unset", `url.${other}.insteadOf`);
-    await expect(send(redirect)).rejects.toMatchObject({ code: "push_failed" });
+    await expect(
+      send(() => {
+        redirect();
+        git(repo, "config", "hook.pre-push.enabled", "false");
+      }),
+    ).rejects.toMatchObject({ code: "push_failed" });
     expect(git(other, "for-each-ref")).toBe("");
     expect(git(origin, "for-each-ref")).toBe("");
   });

@@ -103,6 +103,9 @@ const MIGRATIONS = [
   `ALTER TABLE github_pr_publications ADD COLUMN agentId TEXT;
    ALTER TABLE github_pr_publications ADD COLUMN mergeSubmittedAt INTEGER;
    ALTER TABLE github_pr_publications ADD COLUMN mergeOid TEXT;`,
+  `CREATE TABLE github_pr_calls (
+    callKey TEXT PRIMARY KEY, request TEXT NOT NULL, intent TEXT, number INTEGER
+  )`,
 ];
 
 interface PrRow {
@@ -1232,12 +1235,11 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
       const bridge = host.use(BridgeKey);
       bridge.setPrRequester(requestWorkspacePr, {
         bound: publication.bound,
-        async publish(caller, inspection, operation) {
-          const { number, url, headId } = await openPullRequest(caller.workspaceId, {
-            caller,
-            inspection,
-            operation,
-          });
+        async publish(caller, inspection, operation, call) {
+          const request = { caller, inspection, operation, call };
+          const replay = publication.receipt(request);
+          if (replay) return replay;
+          const { number, url, headId } = await openPullRequest(caller.workspaceId, request);
           return { number, url, headId };
         },
       });

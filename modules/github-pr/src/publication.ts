@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { HomeItemsKey } from "@pi-spore/mod-attention/server";
+import { HomeItemsKey, type ProjectCall } from "@pi-spore/mod-attention/server";
 import { PipelinesKey } from "@pi-spore/mod-pipelines/server";
 import { ProjectsKey, type PublishOps } from "@pi-spore/mod-projects/server";
 import { WorkspacesKey } from "@pi-spore/mod-workspaces/server";
@@ -47,6 +47,7 @@ export interface Delegated {
   caller: BridgeCaller;
   inspection: PublicationInspection;
   operation: "create" | "update";
+  call: ProjectCall;
 }
 
 const digest = (...fields: string[]) =>
@@ -60,6 +61,8 @@ function matchesRevision(row: Publication, baseId: string) {
 
 const denied = () =>
   new ApiError(403, "publication_denied", "No live delegation for this publication");
+const mismatch = () =>
+  new ApiError(422, "idempotency_mismatch", "This tool call belongs to another publication");
 const uncertain = () =>
   new ApiError(409, "publication_held", "Publication needs inspection on Home");
 
@@ -275,11 +278,11 @@ export function publications(
       recheck();
       if (!launch || result.state !== "ready") return result;
       if (!authority || authority.reference !== reference) throw denied();
+      await review.verify();
       const fresh = await remote();
       if (fresh.pr.state !== "OPEN" || fresh.baseId !== baseId) throw uncertain();
       const final = assessOpen(fresh.pr, baseId, nonblocking, routineBots);
       if (final.state !== "ready") return final;
-      await review.verify();
       let submitted = false;
       try {
         await gh
@@ -442,6 +445,7 @@ export function publications(
       const fresh = assessOpen(pr, baseId, update.nonblocking, update.routineBots);
       if (fresh.state !== "routine" || fresh.digest !== update.digest) throw uncertain();
     } else {
+      if (row?.phase === "pushed") await review.verify();
       await gh.verifyTarget(path, proposal, row?.head ?? undefined, row?.number ?? undefined);
     }
     recheck();
@@ -462,7 +466,27 @@ export function publications(
     return { reference, generation, ticket, runId, proposal };
   };
 
-  async function execute({ caller, operation, inspection }: Delegated): Promise<PullRequest> {
+  // The HTTP response cache can expire or miss a crash before the response was written.
+  function receipt({ caller, operation, inspection, call }: Delegated) {
+    const request = digest(caller.workspaceId, operation, call.hash);
+    const prior = store.get<{ request: string; number: number | null }>(
+      "SELECT request, number FROM github_pr_calls WHERE callKey = ?",
+      call.key,
+    );
+    if (!prior) {
+      store.run("INSERT INTO github_pr_calls (callKey, request) VALUES (?, ?)", call.key, request);
+      return;
+    }
+    if (prior.request !== request) throw mismatch();
+    if (prior.number)
+      return {
+        number: prior.number,
+        url: `https://${inspection.repository}/pull/${prior.number}`,
+        headId: inspection.headId,
+      };
+  }
+
+  async function execute({ caller, operation, inspection, call }: Delegated): Promise<PullRequest> {
     const { workspaceId: id, agentId } = caller;
     if (caller.readOnly || !agentId || assigned?.(id) !== agentId) throw denied();
     if (held(id) || load(id)?.mergeSubmittedAt != null) throw uncertain();
@@ -493,6 +517,15 @@ export function publications(
         body,
       );
       const intent = digest(binding, operation, baseId, headId, runId);
+      if (
+        !store.run(
+          "UPDATE github_pr_calls SET intent = ? WHERE callKey = ? AND (intent IS NULL OR intent = ?)",
+          intent,
+          call.key,
+          intent,
+        ).changes
+      )
+        throw mismatch();
       const update = operation === "update" && row?.phase === "published" && row.head !== headId;
       if (
         row &&
@@ -556,7 +589,6 @@ export function publications(
       if (!row || row.head !== headId) throw uncertain();
       if (row.phase === "pushed") {
         const ready = await prepare(caller, proposal, row);
-        await ready.verify();
         const creating = { ...row, phase: "creating", submittedAt: host.now() } as const;
         store.transaction(() => {
           recheck();
@@ -595,10 +627,12 @@ export function publications(
       store.transaction(() => {
         recheck();
         save(published);
+        store.run("UPDATE github_pr_calls SET number = ? WHERE callKey = ?", number, call.key);
         local.record(workspace, view);
       });
       return pr;
     } catch (error) {
+      if (error instanceof ApiError && error.code === "idempotency_mismatch") throw error;
       if (
         error instanceof ApiError &&
         error.code === "supervision_denied" &&
@@ -614,6 +648,7 @@ export function publications(
     }
   }
   return {
+    receipt,
     execute,
     manualSend,
     assessPublication: (target: PublicationTarget) => inspect(target),

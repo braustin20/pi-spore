@@ -797,7 +797,8 @@ interface ChangeOps {
     commit to the exact branch at the verified literal push address, without force, extra tags or submodule
     pushes. At send time refuse to displace a pre-push hook, including one at a custom hooks path.
     Set up a temporary hook for this command only, revalidate the destination and review evidence,
-    then recheck authority synchronously at launch. Before Git sends an update the hook requires
+    then recheck authority synchronously at launch. Pin the hooks path and enable the pre-push hook
+    in the command so a late configuration change cannot turn it off. Before Git sends an update it requires
     the exact push URL, pinned head and branch and an advertised old ID of zero (creation).
     For updates require `expectedPriorHeadId` from a confirmed push on the owned publication record.
     Git still rejects races at the receiver. Require hook confirmation and matching Git porcelain. Missing
@@ -2281,10 +2282,15 @@ Requirements R9.
     or merge choice. Refuse the manual Merge route for a bound workspace. Cancel persisted ordinary
     watches on its PR at startup and check the binding again when a watch runs. Unbound PRs keep their
     ordinary per-PR approvals, manual Merge and watch controls.
+  - Delegated creation and updates require the agent's tool-call `Idempotency-Key`. Before preflight,
+    `github_pr_calls` binds that agent-scoped key to a hash of the workspace, operation and inspection.
+    Before sending, pin the intent with the assignment and reviewed run. Record the confirmed PR number
+    with publication. An exact replay can return that result even after the HTTP cache expires.
   - `openPullRequest` runs delegated preflight internally. `github_pr_publications` binds one workspace and
     reference to hashes of the assignment, inspection and reviewed run. Store no body or command output.
-    After setup and GitHub reads, repeat the full review, gate snapshot, proof and clean checkout checks
-    before each push, create or merge. At Git's guarded launch and again before `gh pr create` with
+    Repeat the full review, gate snapshot, proof and clean checkout checks before each push, create or
+    merge. For create and merge, read GitHub last and recheck the run and gate file metadata synchronously
+    at dispatch. At Git's guarded launch and again before `gh pr create` with
     explicit repo and head, recheck the intent, lease, generation, run and decisions and commit the
     submitted state synchronously. No transaction spans a network call. Record each confirmed push head
     and exact create URL and number even if authority lapsed.

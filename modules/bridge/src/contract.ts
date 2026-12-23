@@ -1,3 +1,4 @@
+import type { ProjectCall } from "@pi-spore/mod-attention/server";
 import type { PrDecline } from "@pi-spore/mod-pipelines/server";
 import { type BridgeCaller, defineInterface } from "@pi-spore/module-api";
 import type {
@@ -62,6 +63,7 @@ export interface Bridge {
         caller: BridgeCaller,
         inspection: PublicationInspection,
         operation: "create" | "update",
+        call: ProjectCall,
       ): Promise<Pick<PullRequest, "url" | "number" | "headId">>;
     },
   ): void;
