@@ -2221,7 +2221,10 @@ export const pipelinesModule: ServerModule = {
               );
             });
           const failed = started.status === "failed" || started.status === "cancelled";
-          const text = failed ? (await actions.readLog(started.id, undefined)).text : "";
+          const text =
+            failed && started.startedAt !== undefined
+              ? (await actions.readLog(started.id, undefined)).text
+              : "";
           if (definition?.repeatable) {
             state.attempts = (state.attempts ?? []).filter((item) => item.runId !== started.id);
             if (started.status !== "interrupted" || started.startedAt !== undefined) {
@@ -2261,7 +2264,7 @@ export const pipelinesModule: ServerModule = {
               round,
               stage: stage.name,
               message: gateFailureMessage(name, started.error, text),
-              logPath: started.logPath,
+              ...(started.startedAt !== undefined ? { logPath: started.logPath } : {}),
             });
             break;
           } else {

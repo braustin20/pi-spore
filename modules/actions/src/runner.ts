@@ -353,9 +353,18 @@ export class ActionRunner {
   }
 
   private spawn(id: string, live: Live): void {
+    let fd: number | undefined;
+    try {
+      fd = openSync(this.get(id).logPath, "a");
+      this.startProcess(id, live, fd);
+    } catch (error) {
+      if (fd !== undefined) closeSync(fd);
+      this.end(id, live, { status: "failed", error: (error as Error).message });
+    }
+  }
+
+  private startProcess(id: string, live: Live, fd: number): void {
     const { action, workspace } = live;
-    const run = this.get(id);
-    const fd = openSync(run.logPath, "a");
     const write = (data: string | Buffer) => {
       if (typeof data === "string") writeSync(fd, data);
       else writeSync(fd, data);

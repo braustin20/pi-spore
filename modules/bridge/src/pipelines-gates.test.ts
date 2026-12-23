@@ -552,6 +552,36 @@ describe("repeatable test gates", () => {
     expect(ran()).toEqual(["check", "suite", "suite"]);
   });
 
+  it("fails a queued test once when spawning throws before the process starts", async () => {
+    const server = await start({ env: scriptEnv({ worker: [DONE] }) });
+    const { workspaceId } = await workspace(server, "queued-launch", {
+      git: true,
+      config: `${config({ holder: "hang-first" })}exclusive = true\n[actions.suite]\nrun = ${JSON.stringify([process.execPath, "\0"])}\nexclusive = true\nrepeatable_test = true\n`,
+    });
+    const { run: holder } = await json<{ run: ActionRun }>(
+      await server.request("POST", `/api/actions/workspaces/${workspaceId}/runs`, {
+        action: "holder",
+      }),
+      201,
+    );
+    userPipeline(
+      server.paths.root,
+      "p",
+      `${IMPLEMENT}\n[[stage]]\nname = "gates"\ngates = ["suite"]`,
+    );
+    const { run } = await json<{ run: PipelineRun }>(await startRun(server, workspaceId), 201);
+    const suite = async () =>
+      (await actionRuns(server, workspaceId)).filter((a) => a.action === "suite");
+    await until(async () => (await suite())[0]?.status === "queued");
+    await json(await server.request("POST", `/api/actions/runs/${holder.id}/cancel`));
+    const done = await untilEnded(server, run.id);
+    expect(done.state).toBe("failed");
+    const attempts = await suite();
+    expect(attempts).toMatchObject([{ status: "failed", error: expect.any(String) }]);
+    expect(attempts[0]?.exitCode).toBeUndefined();
+    expect(done.gateRuns[0]?.attempts).toMatchObject([{ status: "failed", retry: false }]);
+  });
+
   it("blocks a queued retry on changed work and runs it after restore without a red gate", async () => {
     const queue: ServerModule = {
       id: "queue-retry",
