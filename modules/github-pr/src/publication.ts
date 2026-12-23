@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
+import { HomeItemsKey } from "@pi-spore/mod-attention/server";
 import { PipelinesKey } from "@pi-spore/mod-pipelines/server";
 import { ProjectsKey, type PublishOps } from "@pi-spore/mod-projects/server";
 import { WorkspacesKey } from "@pi-spore/mod-workspaces/server";
@@ -23,6 +24,7 @@ CREATE TABLE github_pr_holds (workspaceId TEXT PRIMARY KEY);`;
 interface Publication {
   workspaceId: string;
   reference: string;
+  submittedAt: number;
   binding: string;
   intent: string;
   runId: string;
@@ -56,6 +58,7 @@ export function publications(
   },
 ) {
   const { store } = host;
+  const home = host.use(HomeItemsKey);
   const pipelines = host.use(PipelinesKey);
   const projects = host.use(ProjectsKey);
   const workspaces = host.use(WorkspacesKey);
@@ -73,6 +76,25 @@ export function publications(
   // A process may have died after submission and before saving the receipt.
   store.run(`INSERT OR IGNORE INTO github_pr_holds SELECT workspaceId FROM github_pr_publications
     WHERE phase IN ('pushing', 'creating')`);
+
+  function unreconciledPublications() {
+    return store
+      .all<Publication>("SELECT * FROM github_pr_publications WHERE phase != 'published'")
+      .filter(({ workspaceId }) => !busy.has(workspaceId))
+      .map(({ workspaceId, reference, submittedAt: at, phase, number }) => ({
+        workspaceId,
+        reference,
+        at,
+        detail:
+          phase === "confirmed"
+            ? `GitHub PR #${number} needs verification.`
+            : phase === "pushed"
+              ? "The branch was pushed. No PR was requested."
+              : phase === "creating"
+                ? "PR creation was submitted but could not be confirmed."
+                : "The push was submitted but could not be confirmed.",
+      }));
+  }
 
   function ownsOpen(id: string) {
     const row = load(id);
@@ -175,9 +197,10 @@ export function publications(
       }
       function save(next: Publication) {
         store.run(
-          `INSERT INTO github_pr_publications VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+          `INSERT INTO github_pr_publications VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(workspaceId) DO UPDATE SET intent=excluded.intent, runId=excluded.runId,
-          phase=excluded.phase, head=excluded.head, number=excluded.number, url=excluded.url`,
+          phase=excluded.phase, head=excluded.head, number=excluded.number, url=excluded.url,
+          submittedAt=excluded.submittedAt`,
           id,
           reference,
           binding,
@@ -187,6 +210,7 @@ export function publications(
           next.head,
           next.number,
           next.url,
+          next.submittedAt,
         );
         row = next;
       }
@@ -198,6 +222,7 @@ export function publications(
           intent,
           runId,
           phase: "pushing",
+          submittedAt: host.now(),
           head: row?.head ?? null,
           number: row?.number ?? null,
           url: row?.url ?? null,
@@ -214,7 +239,7 @@ export function publications(
       if (!row || row.head !== headId) throw uncertain();
       if (row.phase === "pushed") {
         const ready = await prepare(caller, proposal, row);
-        const creating = { ...row, phase: "creating" } as const;
+        const creating = { ...row, phase: "creating", submittedAt: host.now() } as const;
         store.transaction(() => {
           recheck();
           ready.recheck();
@@ -267,12 +292,14 @@ export function publications(
       throw uncertain();
     } finally {
       busy.delete(id);
+      if (row && row.phase !== "published") home.changed();
     }
   }
   return {
     execute,
     preflightPublication,
     publicationHeld: held,
+    unreconciledPublications,
     ownsOpen,
     bound: (id: string) => !!load(id) || held(id) || !!assigned?.(id),
     setPublicationAuthority(authority: CheckPublication, chat: NonNullable<typeof assigned>) {

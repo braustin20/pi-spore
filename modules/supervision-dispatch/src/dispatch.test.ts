@@ -1930,6 +1930,40 @@ it("resumes the same pushed proposal and reconciles a late create receipt after 
   expect(creates).toHaveLength(1);
 });
 
+async function publicationNotices() {
+  return (await homeItems()).filter(
+    (item) => item.kind === "notice" && item.source === "supervision-dispatch",
+  );
+}
+
+it.each(["confirmed", "lost"])(
+  "shows a %s create result on Home when supervision ends during submission",
+  { timeout: 15_000 },
+  async (outcome) => {
+    const { caller, hooks, send, restart, creates, pushes, pr } = await reviewedWorkspace();
+    hooks.lost = outcome === "lost";
+    hooks.created = async () => {
+      await control("end", 1);
+    };
+    expect((await send()).status).toBe(hooks.lost ? 409 : 403);
+    const evidence = await publicationNotices();
+    expect(evidence).toMatchObject([
+      {
+        href: `#/workspaces/${caller.workspaceId}`,
+        detail: hooks.lost
+          ? expect.stringContaining("could not be confirmed")
+          : expect.stringContaining(`#${pr.number}`),
+      },
+    ]);
+    await restart(true);
+    expect((await send()).status).toBe(hooks.lost ? 409 : 403);
+    expect(await publicationNotices()).toEqual(evidence);
+    expect(prs.storedState(caller.workspaceId)).toBeUndefined();
+    expect(pushes).toHaveLength(1);
+    expect(creates).toHaveLength(1);
+  },
+);
+
 it("will not replace the inspected text after a push even across restart", {
   timeout: 15_000,
 }, async () => {
@@ -1961,6 +1995,8 @@ it("holds a lost create response once on Home without claiming the discoverable 
   expect((await send()).status).toBe(409);
   await drained();
   expect(await homeQuestions()).toHaveLength(1);
+  expect((await control("end", 1)).status).toBe(200);
+  expect(await publicationNotices()).toEqual([]);
   expect(pushes).toHaveLength(1);
   expect(creates).toHaveLength(1);
 });

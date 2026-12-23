@@ -243,9 +243,9 @@ export function tail(text: string, lines: number, chars: number): string {
 }
 
 /**
- * The only gh commands pi-spore runs: read a PR, open one, merge one, read a failed job's log, and GET comment
- * lists. It merges only from the merge route, only in the one form of `merge` below. Nothing here closes,
- * enables auto-merge, deletes a branch, or pushes.
+ * Query targets and PR history with GraphQL, view or create PRs (explicit repo for delegated publication),
+ * read failed jobs and comments, and merge at an exact head from the merge route or approved watch.
+ * Nothing here closes, enables auto-merge, deletes a branch, or pushes.
  */
 export class Gh {
   constructor(

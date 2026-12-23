@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import { AgentsKey, DeliveryAdmissionKey } from "@pi-spore/mod-agents/server";
 import {
   type ExceptionCause,
+  HomeItemsKey,
   ProjectQuestionsKey,
   QuestionsKey,
 } from "@pi-spore/mod-attention/server";
@@ -95,6 +96,7 @@ export const supervisionDispatchModule: ServerModule = {
     const cards = host.use(CardsKey);
     const prs = host.use(PullRequestsKey);
     const startIsolated = host.use(IsolatedStartKey);
+    const home = host.use(HomeItemsKey);
     const questions = host.use(QuestionsKey);
     const exchanges = host.use(ProjectQuestionsKey);
     const projects = host.use(ProjectsKey);
@@ -137,12 +139,43 @@ export const supervisionDispatchModule: ServerModule = {
       const plan = slots.control(request);
       exchanges.reconcile();
       schedule.control(request.versionId);
+      if (plan?.state === "ended") home.changed();
       if (plan) schedule.notify(plan.projectId);
       return c.json(plan);
     });
 
     const claim = (reference: string) =>
       store.get<Claim>("SELECT * FROM supervision_dispatch_claims WHERE reference = ?", reference);
+
+    const publicationIssue = (id: string) => `publication:${id}`;
+    // End stops the scheduler permanently. Surface late receipts without offering to resume work.
+    home.register("supervision-dispatch", () =>
+      prs.unreconciledPublications().flatMap(({ workspaceId, reference, at, detail }) => {
+        const reserved = claim(reference);
+        if (reserved?.workspaceId !== workspaceId) return [];
+        const { versionId, cardId } = reserved;
+        const plan = slots.plan(versionId);
+        if (
+          plan?.state !== "ended" ||
+          exchanges.decision({
+            projectId: plan.projectId,
+            versionId,
+            cardId,
+            issueId: publicationIssue(workspaceId),
+          })
+        )
+          return [];
+        return [
+          {
+            id: workspaceId,
+            at,
+            title: "Check GitHub after supervision ended",
+            detail,
+            href: `#/workspaces/${workspaceId}`,
+          },
+        ];
+      }),
+    );
 
     function authorization(reference: string, reading = false) {
       const read = () =>
@@ -1508,7 +1541,11 @@ export const supervisionDispatchModule: ServerModule = {
       if (request && !cause)
         return { ...view, state: "waiting", reason: "Waiting for a supervised decision" };
       if (!cause || plan.state !== "active" || !current?.()) return view;
-      const issueId = request?.requestId ?? host.newId();
+      const issueId =
+        request?.requestId ??
+        (view.workspaceId && prs.publicationHeld(view.workspaceId)
+          ? publicationIssue(view.workspaceId)
+          : host.newId());
       const issue = { projectId, versionId, cardId, issueId };
       try {
         const result = await exchanges.ensureDecision(issue, { cause }, () => {

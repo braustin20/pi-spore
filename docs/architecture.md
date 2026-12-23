@@ -796,10 +796,10 @@ interface ChangeOps {
     Set up a temporary hook for this command only, then recheck authority synchronously at launch.
     Before Git sends an update the hook requires exactly the pinned head and branch and an advertised
     old ID of zero (creation). Only a trusted `expectedPriorHeadId` permits a fast-forward from that
-    commit instead. No caller supplies one yet. Git still rejects races at the receiver. Require both
-    hook confirmation and matching Git porcelain. Missing evidence after launch leaves the effect
-    uncertain, not proof of ownership. Keep diagnostics private. `GIT_TERMINAL_PROMPT=0`, so a missing
-    credential fails instead of waiting.
+    commit instead. Only the owned publication record supplies it, from a confirmed push. Git still
+    rejects races at the receiver. Require both hook confirmation and matching Git porcelain. Missing
+    evidence after launch leaves the effect uncertain, not proof of ownership. Keep diagnostics private.
+    `GIT_TERMINAL_PROMPT=0`, so a missing credential fails instead of waiting.
 - Git integrate (`modules/vcs-git/src/integrate.ts`): `merge`, `commit`, and `abort` first read the copy's current
   branch and refuse with 409 `not_run_line` unless it starts with `run/`. That is the code-level rule that pi-spore
   never merges into a base line (R9.3). `merge` runs `git merge --no-ff --no-commit`.
@@ -2217,9 +2217,11 @@ Requirements R9.
   `bridge`) talks to GitHub only
   through `gh`, run with `execFile`, `GH_PROMPT_DISABLED=1`, and `--json` where gh has it. Output is checked with
   TypeBox; a value it does not know (a new check conclusion) is a 422 `gh_failed`, not a guess.
-- The only gh commands it runs: `gh pr view <number|branch> --json ...`, `gh pr create --base= --head= --title=
-  --body= [--draft]` (the `=` form keeps a title starting with `-` a value), `gh run view --job <id>
-  --log-failed`, `gh api --method=GET --paginate --slurp` for the PR's comments, reviews, and line comments, and
+- The only gh commands it runs: `gh pr view <number|branch|url> --json ... [--repo=]`,
+  `gh pr create [--repo=] --base= --head= --title= --body= [--draft]` (the `=` form keeps a title starting
+  with `-` a value), `gh api --hostname github.com graphql` to read the publication target and PR history,
+  `gh run view --job <id> --log-failed`, `gh api --method=GET --paginate --slurp` for the PR's comments,
+  reviews, and line comments, and
   `gh pr merge <number> --merge --match-head-commit <sha>` from the merge route and the merge-when-ready watch
   only (ADR 0164). It never closes, enables
   auto-merge, deletes a branch, merges with `--admin`, or force-pushes (R9.3). The tests fail on any other gh
@@ -2285,9 +2287,11 @@ Requirements R9.
     intent. Skip a confirmed push and reconcile a returned PR identity without recreating it. Never infer
     ownership from a matching branch or PR. An interrupted submission without a receipt, ambiguous target or
     incomplete review leaves a sticky `github_pr_holds` entry. Dispatch raises a supervised evidence exception
-    on Home. An answer alone cannot clear it. No automatic retries. A future combined opt-in must cover merge
-    explicitly and revalidate the original PR, reviewed head, checks, reviews and feedback before head-matched
-    dispatch. No auto-merge.
+    on Home. An answer alone cannot clear it. After End the scheduler stays off. For a submitted operation
+    still awaiting reconciliation, Home shows one read-only notice with the known outcome, including the PR
+    number if confirmed, unless a supervised decision already covered it. No automatic retries.
+    A future combined opt-in must cover merge explicitly and revalidate the original PR, reviewed head,
+    checks, reviews and feedback before head-matched dispatch. No auto-merge.
 - Resubmission (ADR 0244). `github_pr_declines` keeps the declined approval, requester, decision time, filed
   branch, head and base by workspace. A repeat decline replaces it; adopting a PR clears it. A bare decline
   starts no work. Only by direction, refile unchanged code with revised text without repeat review: same clean

@@ -26,6 +26,12 @@ export interface PullRequests {
     assigned: (workspaceId: string) => string | undefined,
   ): void;
   publicationHeld(workspaceId: string): boolean;
+  unreconciledPublications(): {
+    workspaceId: string;
+    reference: string;
+    at: number;
+    detail: string;
+  }[];
   ownsOpen(workspaceId: string): boolean;
   /** Undefined without delegation. Never fall back on denial. Recheck immediately before dispatch. */
   publicationAuthority: CheckPublication;

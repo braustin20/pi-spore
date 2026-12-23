@@ -99,6 +99,7 @@ const MIGRATIONS = [
    UPDATE github_pr_asks SET refines = (SELECT approval_id FROM github_pr_declines
      WHERE workspace_id = github_pr_asks.workspace_id);`,
   migration,
+  "ALTER TABLE github_pr_publications ADD COLUMN submittedAt INTEGER NOT NULL DEFAULT 0",
 ];
 
 interface PrRow {
@@ -1092,6 +1093,7 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
         setPublicationAuthority: publication.setPublicationAuthority,
         publicationAuthority: publication.publicationAuthority,
         publicationHeld: publication.publicationHeld,
+        unreconciledPublications: publication.unreconciledPublications,
         ownsOpen: publication.ownsOpen,
         preflightPublication: publication.preflightPublication,
         open: openPullRequest,
