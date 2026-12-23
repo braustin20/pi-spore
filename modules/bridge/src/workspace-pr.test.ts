@@ -547,6 +547,32 @@ describe("reviewing a declined PR", () => {
     expect(await openApprovals(server)).toEqual([]);
   });
 
+  it("ignores a worker that crashed before replying but still requires the replacement's model", async () => {
+    const { server, call, run, covered, edit } = await refinement({
+      worker: ["crash", DONE],
+      reviewer: [approve, approve],
+    });
+    edit("refined");
+    const { run: task } = await json<{ run: PipelineRun }>(
+      await call("POST", "pipelines", { brief, pipeline: "light" }),
+      201,
+    );
+    await until(() => !!pipelines.get(task.id).blocked);
+    await json(await server.request("POST", `/api/pipelines/runs/${task.id}/fresh`));
+    const passed = await untilEnded(server, task.id);
+    expect(passed.state).toBe("passed");
+    expect(await covered()).toBe(true);
+    edit("another");
+    expect((await run(review)).state).toBe("passed");
+    expect(await covered()).toBe(true);
+
+    const { sessionFile } =
+      (await servers[0]?.agents.manager().handoff(passed.workerAgentId as string)) ?? {};
+    if (!sessionFile) throw new Error("Missing worker session");
+    rmSync(sessionFile);
+    expect(await run(review)).toMatchObject({ state: "failed", turns: [] });
+  });
+
   it("checks actual delegated author strength and never counts a last fix with only green gates", {
     timeout: 15_000,
   }, async () => {

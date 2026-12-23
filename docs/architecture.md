@@ -955,7 +955,9 @@ fail_first = "artifact"
   - A qualifying normal pipeline can supply the same evidence without changing its own pass rules. `pr_review`
     binds the decline ID and author to the clean branch, base, head and stages checked. Check reviewer strength
     before dispatch and against actual models used, including the original chat, asking chat and workspace
-    pipeline workers as possible authors. Equal cloud tiers count; local authors require stronger reviewers.
+    pipeline workers as possible authors. Include failed workers that used a model. A worker with no recorded
+    model, report, assistant text or tool call can have failed before its first reply and does not count.
+    Equal cloud tiers count; local authors require stronger reviewers.
   - Compare immutable Git commits from the resolved fork to the proposed head. Include mode changes and renames.
     Hash the rendered diff and inventory, including both commit IDs. For binary, oversized and overflow changes,
     `pipelines/<run>/omitted.json` lists every omission, even beyond the file list limit, with status, paths,

@@ -1858,19 +1858,23 @@ export const pipelinesModule: ServerModule = {
 
     // Any worker in the workspace may have contributed to the full diff, even one whose turn failed.
     const checkStrength = async (run: RunRow, review: PrReview, models: string[]) => {
-      const workers = host.store.all<{ agent_id: string }>(
-        `SELECT DISTINCT t.agent_id FROM pipelines_turns t JOIN pipelines_runs r ON r.id = t.run_id
-         WHERE r.workspace_id = ? AND t.role = 'worker'`,
+      const workers = host.store.all<{ agent_id: string; reports: number }>(
+        `SELECT t.agent_id, COUNT(t.report) AS reports
+         FROM pipelines_turns t JOIN pipelines_runs r ON r.id = t.run_id
+         WHERE r.workspace_id = ? AND t.role = 'worker' GROUP BY t.agent_id`,
         run.workspace_id,
       );
-      const authors = new Set([
-        review.agentId,
-        run.asking_agent_id,
-        ...workers.map((worker) => worker.agent_id),
-      ]);
+      const needsModel = new Map(workers.map(({ agent_id, reports }) => [agent_id, reports > 0]));
+      needsModel.set(review.agentId, true);
+      needsModel.set(run.asking_agent_id, true);
       const used = new Set<string>();
-      for (const id of authors) {
+      for (const [id, required] of needsModel) {
         const actual = await agents.modelsUsed(id);
+        if (!actual.length && !required) {
+          // Pi records the assistant message before running a tool. A launch can fail before either.
+          const { lastText, toolCalls } = await agents.handoff(id);
+          if (!lastText && !toolCalls.length) continue;
+        }
         if (!actual.length) throw new Error(`Pi recorded no model for author ${id}`);
         for (const model of actual) used.add(model);
       }
