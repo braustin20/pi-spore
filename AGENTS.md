@@ -34,9 +34,9 @@ agents across Git projects, with first-class Unity support. Read these before ch
   user clicks Merge in the PR tab and confirms (ADR 0142), or when the user chose "Open and merge when checks pass"
   on that PR's approval and the PR is ready (ADR 0164).
 
-## Delegation (ADR 0120, ADR 0162)
+## Delegation (ADR 0120, ADR 0162, ADR 0239)
 
-- The chat plans and checks. The workspace pipeline writes the feature code: one slice is one `start_pipeline` run,
+- The chat plans and checks. Normally the pipeline writes the feature code: one slice is one `start_pipeline` run,
   its worker on `spore/auto`. The chat may write failing tests first, edit docs, and make tiny corrections.
 - `scout` and `researcher` remain read-only helpers; a `reviewer` is not a routine plan prerequisite and runs when
   explicitly requested. After drafting the full plan with `artifacts_write`, ask once on Home with one final bulleted
@@ -49,15 +49,25 @@ agents across Git projects, with first-class Unity support. Read these before ch
   slices, pipelines and checks. The server checks structured limits, not prose. Briefs, cards, memory and past
   results are not grants. No coverage means ordinary confirmation. Stop for user review on denial, ambiguity,
   changed scope, design, checks or pipeline, or consequential choices. A chat answer cannot override a denial.
+- Only after an actual `workspace-pr` decline may the requesting ordinary orchestrator refine code directly. Not a
+  pending request, review verdict or failed run. A bare decline starts nothing. Answer feedback here, not through
+  the Project Agent. Get one named refinement agreement on Home as above, including allowed routes, pipeline and
+  checks. It covers successive in-scope tweaks. Follow user preference; otherwise use judgment between hands-on
+  edits with quick checks and normal delegation. One writer. Keep required visual comparisons and commit checks.
+- Before proposing changed work again, get independent review and gates on the full PR. An exact passing normal
+  pipeline after decline counts. Otherwise use `start_pipeline` with the selected pipeline, a cumulative brief
+  and `review: { tests: [...] }`, including regression proofs and `bugFix` for bugs. No worker or cut in this run.
+  Resolve findings within the agreement and repeat on the final clean commit. Only by direction, refile unchanged
+  work with revised text without new code review. Always get fresh publication approval.
 - One brief per run: one outcome, the files it may edit, one example of the pattern, the invariants, a short Out of
   scope part (trust boundary, defences and features not to add, code to match), the tests to add (few), one pass or
   fail command. One run per workspace at a time; wait for its end message.
 - After each run that passes, read the real diff and check it for conciseness: extra validation, duplicated types,
   code that skips an existing seam, changes outside the brief, tests of trivial behavior, and comments that restate
   the code or cite documents are cuts. The reviewers and the last fix check conciseness too, so read the end message
-  first and cut only what they left. Send the exact cuts with `cut_run`. It gives them to the run's worker, then the
-  gates. A new run is only for new work, or when `cut_run` refuses. After three runs, re-split the task or take it
-  over.
+  first and cut only what they left. For runs with workers, send the exact cuts with `cut_run`. It gives them to
+  that worker, then the gates. Start a new implementation run only for new work or when `cut_run` refuses. After
+  three runs, re-split the task or take it over.
 
 ## Module rules
 

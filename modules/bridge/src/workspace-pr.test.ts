@@ -255,7 +255,7 @@ const inspected = { ...approve, inspectedOmissions: true };
 async function refinement(script: Record<string, unknown[]>, test = "pass") {
   const server = await start({ script });
   writeTiers(server.paths.root, { ...TIERS, "fake/fake-1": "medium" });
-  const { workspace, line, call } = await branchWorkspace(
+  const { workspace, line, call, origin } = await branchWorkspace(
     server,
     "refine",
     { check: "pass", test },
@@ -289,10 +289,61 @@ async function refinement(script: Record<string, unknown[]>, test = "pass") {
     const started = await json<{ run: PipelineRun }>(await call("POST", "pipelines", body), 201);
     return untilEnded(server, started.run.id);
   };
-  return { server, workspace, call, decline, edit, covered, run };
+  return { server, workspace, line, origin, call, decline, edit, covered, run };
 }
 
 describe("reviewing a declined PR", () => {
+  it("blocks stale reviews at filing and changed proposals at approval", {
+    timeout: 15_000,
+  }, async () => {
+    const { server, workspace, line, origin, call, edit, run } = await refinement({
+      reviewer: [approve, approve],
+    });
+    edit("first");
+    expect((await run(review)).state).toBe("passed");
+    edit("second");
+    await json(await ask(call), 409);
+    expect(await openApprovals(server)).toEqual([]);
+    expect((await run(review)).state).toBe("passed");
+    const { approval } = await json<{ approval: Approval }>(await ask(call), 201);
+    writeFileSync(join(workspace.path, "dirty"), "uncommitted");
+    await json(await decide(server, approval.id, "approve", {}), 409);
+    rmSync(join(workspace.path, "dirty"));
+    edit("third");
+    expect(await json(await decide(server, approval.id, "approve", {}), 409)).toMatchObject({
+      error: { code: "stale_proposal" },
+    });
+    expect(remoteHas(origin, line)).toBe(false);
+    expect(prCreates()).toEqual([]);
+  });
+
+  it.each(["review only", "normal pipeline"])(
+    "publishes the exact result of one %s on fresh approval",
+    async (route) => {
+      const { server, workspace, line, origin, call, edit, run } = await refinement({
+        worker: [DONE],
+        reviewer: [approve],
+      });
+      edit("refined");
+      const checked = await run(route === "review only" ? review : { brief, pipeline: "light" });
+      expect(checked.state).toBe("passed");
+      const { approval } = await json<{ approval: Approval }>(await ask(call), 201);
+      expect(remoteHas(origin, line)).toBe(false);
+      await json(
+        await decide(server, approval.id, "approve", {
+          subject: {
+            ...(approval.subject as WorkspacePrSubject),
+            body: "Revised",
+            mergeWhenReady: true,
+          },
+        }),
+      );
+      expect(prCreates()[0]).toContain("--body=Revised");
+      expect(git(origin, "rev-parse", line)).toBe(git(workspace.path, "rev-parse", "HEAD"));
+      expect(pipelines.runsOf(workspace.id)).toHaveLength(1);
+    },
+  );
+
   it("reviews both direct edits and delegated work against the PR base without another task", {
     timeout: 15_000,
   }, async () => {
@@ -435,7 +486,7 @@ describe("reviewing a declined PR", () => {
   it("requires each inspection for PR coverage without changing ordinary run outcomes", {
     timeout: 15_000,
   }, async () => {
-    const { workspace, call, run, covered } = await refinement({
+    const { server, workspace, call, run, covered, origin, line } = await refinement({
       worker: [DONE, DONE],
       reviewer: [inspected, { ...approve, inspectedOmissions: "0".repeat(64) }, inspected],
       "adversarial-reviewer": [approve],
@@ -453,6 +504,7 @@ describe("reviewing a declined PR", () => {
     const checked = await run({ brief, pipeline: "light" });
     expect(checked.state).toBe("passed");
     expect(await covered()).toBe(true);
+    const { approval } = await json<{ approval: Approval }>(await ask(call), 201);
     await json(
       await call("POST", "artifacts", {
         scope: "workspace",
@@ -461,6 +513,11 @@ describe("reviewing a declined PR", () => {
       }),
     );
     expect(await covered()).toBe(false);
+    expect(await json(await decide(server, approval.id, "approve", {}), 409)).toMatchObject({
+      error: { code: "pr_review_required" },
+    });
+    expect(remoteHas(origin, line)).toBe(false);
+    expect(prCreates()).toEqual([]);
   });
 
   it("refuses review before dispatch when the default PR base changed after decline", async () => {
@@ -472,10 +529,11 @@ describe("reviewing a declined PR", () => {
   });
 
   it("returns a revise and a red gate to the chat without fixes, polish or acceptance", async () => {
-    const { server, decline, run, covered } = await refinement(
+    const { server, decline, run, covered, edit, call } = await refinement(
       { reviewer: [REVISE, approve] },
       "pass-first",
     );
+    edit("refined");
     const revised = await run(review);
     expect(revised.state).toBe("failed");
     expect(kinds(revised)).toEqual(["review1"]);
@@ -484,6 +542,7 @@ describe("reviewing a declined PR", () => {
     expect(failed).toMatchObject({ state: "failed", gateRuns: [{ state: "failed" }] });
     expect(kinds(failed)).toEqual(["review1"]);
     expect(await covered()).toBe(false);
+    await json(await ask(call), 409);
     expect(await openApprovals(server)).toEqual([]);
   });
 
@@ -623,6 +682,8 @@ describe("a chat asks to open its workspace's PR", () => {
       await bridge.declinedPr({ workspaceId: workspace.id, agentId: agent.id }),
     ).toBeUndefined();
     expect(prs.declined(workspace.id)).toEqual(decline);
+    await json(await ask(asAgent(server, agent.id, workspace.id)), 409);
+    expect(await openApprovals(server)).toEqual([]);
   });
 
   it("recovers a repeat decline made while the PR module was disabled without leaving a pending ask", async () => {

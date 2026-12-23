@@ -3,6 +3,7 @@ import { AgentsKey } from "@pi-spore/mod-agents/server";
 import { ApprovalsKey, HomeItemsKey } from "@pi-spore/mod-attention/server";
 import { BridgeKey, type DeclinedPr } from "@pi-spore/mod-bridge/server";
 import { CardsKey } from "@pi-spore/mod-kanban/server";
+import { PipelinesKey } from "@pi-spore/mod-pipelines/server";
 import { ProjectsKey, type VcsProvider } from "@pi-spore/mod-projects/server";
 import { RunsKey } from "@pi-spore/mod-runs/server";
 import { WorkspacesKey } from "@pi-spore/mod-workspaces/server";
@@ -93,6 +94,9 @@ const MIGRATIONS = [
     line TEXT,
     head_id TEXT
   )`,
+  `ALTER TABLE github_pr_asks ADD COLUMN refines TEXT;
+   UPDATE github_pr_asks SET refines = (SELECT approval_id FROM github_pr_declines
+     WHERE workspace_id = github_pr_asks.workspace_id);`,
 ];
 
 interface PrRow {
@@ -184,11 +188,21 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
   const discoverInterval = options.discoverIntervalMs ?? 5 * 60_000;
   return {
     id: "github-pr",
-    requires: ["projects", "workspaces", "agents", "attention", "kanban", "runs", "bridge"],
+    requires: [
+      "projects",
+      "workspaces",
+      "agents",
+      "attention",
+      "kanban",
+      "runs",
+      "bridge",
+      "pipelines",
+    ],
     core: false,
     setup(host) {
       host.store.migrate("github-pr", MIGRATIONS);
       const projects = host.use(ProjectsKey);
+      const pipelines = host.use(PipelinesKey);
       const workspaces = host.use(WorkspacesKey);
       const agents = host.use(AgentsKey);
       const cards = host.use(CardsKey);
@@ -854,11 +868,17 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
         const project = await projects.get(workspace.projectId);
         const { changes, lines } = projects.vcsFor(project);
         if (!changes) return null;
-        const paths = (
-          await changes.files({ path: workspace.path }, { kind: "uncommitted" }, UNCOMMITTED_LIMIT)
-        ).files
-          .map((file) => file.path)
-          .sort();
+        const { files } = await changes.files(
+          workspace,
+          { kind: "uncommitted" },
+          UNCOMMITTED_LIMIT,
+        );
+        // A staged edit undone only in the working copy is invisible against HEAD.
+        const dirty =
+          !files.length && changes.scopes.includes("staged")
+            ? (await changes.files(workspace, { kind: "staged" }, UNCOMMITTED_LIMIT)).files
+            : files;
+        const paths = dirty.map((file) => file.path).sort();
         if (paths.length === 0) {
           const checkout = await lines?.list({ ...project, path: workspace.path });
           if (checkout?.current !== line) return null;
@@ -871,8 +891,33 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
         throw new ApiError(
           409,
           "uncommitted_changes",
-          `The workspace has uncommitted files: ${listed}. Commit them, or ask the user about them, then call open_pr again.`,
+          `The workspace has uncommitted files: ${listed}. Decline any pending request. Commit the work or ask the user about it before a fresh open_pr.`,
         );
+      };
+
+      const staleProposal = () =>
+        new ApiError(
+          409,
+          "stale_proposal",
+          "The workspace no longer matches the PR proposal. Decline any pending request and ask for a fresh proposal on the original branch and base.",
+        );
+      const requireReview = async (
+        decline: DeclinedPr,
+        line: string,
+        base: string,
+        headId: string | null,
+      ) => {
+        if (!headId || decline.line !== line || decline.base !== base) throw staleProposal();
+        if (
+          decline.headId !== headId &&
+          !(await pipelines.reviewedPr(decline, { line, base, headId }))
+        )
+          throw new ApiError(
+            409,
+            "pr_review_required",
+            "Changes since the declined PR need passing independent review and gates on the final commit. Decline any pending request, review the accumulated changes and file a fresh proposal.",
+          );
+        return headId;
       };
 
       /** The one path for the publish route and the `PullRequestsKey` interface. */
@@ -885,10 +930,29 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
           draft?: boolean;
           mergeWhenReady?: boolean;
         },
+        approval?: Approval,
       ): Promise<PullRequest> => {
         const { workspace, push, line } = await publishable(workspaceId);
+        let pinned: string | undefined;
+        if (approval) {
+          const ask = pending(workspaceId);
+          if (ask?.approval_id !== approval.id || ask.agent_id !== approval.agentId)
+            throw staleProposal();
+          if (ask.refines) {
+            const decline = declined(workspaceId);
+            const headId = await cleanHead(workspace, line);
+            if (
+              decline?.approvalId !== ask.refines ||
+              ask.line !== line ||
+              ask.head_id !== headId ||
+              request.base !== (await baseOf(workspace))
+            )
+              throw staleProposal();
+            pinned = await requireReview(decline, line, request.base, headId);
+          }
+        }
         const existing = refuseOpenPr(workspace.id);
-        const { remote } = await push({ path: workspace.path, line }, line);
+        const { remote } = await push({ path: workspace.path, line }, line, pinned);
         const base = request.base.startsWith(`${remote}/`)
           ? request.base.slice(remote.length + 1)
           : request.base;
@@ -960,10 +1024,22 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
       };
 
       const pending = (workspaceId: string) =>
-        host.store.get<{ approval_id: string; line: string | null; head_id: string | null }>(
-          "SELECT * FROM github_pr_asks WHERE workspace_id = ?",
-          workspaceId,
-        );
+        host.store.get<{
+          approval_id: string;
+          agent_id: string;
+          line: string | null;
+          head_id: string | null;
+          refines: string | null;
+        }>("SELECT * FROM github_pr_asks WHERE workspace_id = ?", workspaceId);
+      const refusePending = (workspaceId: string) => {
+        const asked = pending(workspaceId);
+        if (asked)
+          throw new ApiError(
+            409,
+            "workspace_pr_asked",
+            `Approval ${asked.approval_id} already asks the user to open the PR of workspace ${workspaceId}`,
+          );
+      };
       const declined = (workspaceId: string) =>
         host.store.get<DeclinedPr>(
           `SELECT workspace_id AS workspaceId, approval_id AS approvalId, agent_id AS agentId,
@@ -996,6 +1072,7 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
       ): Promise<Approval> => {
         const { workspace, line } = await publishable(caller.workspaceId);
         refuseOpenPr(workspace.id);
+        refusePending(workspace.id);
         const headId = await cleanHead(workspace, line);
         const base = await baseOf(workspace);
         if (!base) {
@@ -1005,15 +1082,13 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
             "The workspace has no base branch to open a PR into",
           );
         }
+        const decline = declined(workspace.id);
+        // Supervised work can release its slot while the approval is on Home.
+        const refinement = decline && !(await bridge.isSupervised(caller)) ? decline : undefined;
+        if (refinement) await requireReview(refinement, line, base, headId);
+        if (declined(workspace.id)?.approvalId !== decline?.approvalId) throw staleProposal();
         refuseOpenPr(workspace.id);
-        const asked = pending(workspace.id);
-        if (asked) {
-          throw new ApiError(
-            409,
-            "workspace_pr_asked",
-            `Approval ${asked.approval_id} already asks the user to open the PR of workspace ${workspace.id}`,
-          );
-        }
+        refusePending(workspace.id);
         return host.store.transaction(() => {
           const filed = approvals.file(caller, {
             kind: WORKSPACE_PR,
@@ -1028,13 +1103,14 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
             } satisfies WorkspacePrSubject,
           });
           host.store.run(
-            `INSERT INTO github_pr_asks (workspace_id, approval_id, agent_id, line, head_id)
-             VALUES (?, ?, ?, ?, ?)`,
+            `INSERT INTO github_pr_asks (workspace_id, approval_id, agent_id, line, head_id, refines)
+             VALUES (?, ?, ?, ?, ?, ?)`,
             workspace.id,
             filed.id,
             filed.agentId,
             line,
             headId,
+            refinement?.approvalId ?? null,
           );
           return filed;
         });
@@ -1110,12 +1186,7 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
               "Approve can change the title and body, not the workspace or base",
             );
           }
-          const pr = await openPullRequest(subject.workspaceId, {
-            title: subject.title,
-            body: subject.body,
-            base: subject.base,
-            mergeWhenReady: subject.mergeWhenReady === true,
-          });
+          const pr = await openPullRequest(subject.workspaceId, subject, approval);
           return subject.mergeWhenReady === true
             ? `Opened PR #${pr.number} (${pr.url}) into ${subject.base}. pi-spore merges the PR when checks pass and it has no conflicts. If the watch sends you failures or conflicts, fix them and push with push_line. pi-spore never turns on auto-merge.`
             : `Opened PR #${pr.number} (${pr.url}) into ${subject.base}. A human merges it; pi-spore never merges it and never turns on auto-merge.`;

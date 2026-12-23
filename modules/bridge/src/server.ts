@@ -120,8 +120,9 @@ export const bridgeModule: ServerModule = {
     let requestWorkspacePr: Parameters<Bridge["setPrRequester"]>[0] | undefined;
     let readCoverage: Parameters<Bridge["setCoverageReader"]>[0] | undefined;
     let readDecline: Parameters<Bridge["setPrDeclineReader"]>[0] | undefined;
+    const isSupervised = async (caller: BridgeCaller) => !!(await readCoverage?.(caller));
     const declinedPr: Bridge["declinedPr"] = async (caller) => {
-      if (!readDecline || caller.readOnly || (await readCoverage?.(caller))) return;
+      if (!readDecline || caller.readOnly || (await isSupervised(caller))) return;
       const decline = readDecline(caller.workspaceId);
       if (decline?.agentId !== caller.agentId) return;
       requireWorker(caller, "orchestrator");
@@ -129,6 +130,7 @@ export const bridgeModule: ServerModule = {
     };
     host.provide(BridgeKey, {
       declinedPr,
+      isSupervised,
       setCoverageReader(read) {
         if (readCoverage) throw new Error("The bridge already has a plan coverage reader");
         readCoverage = read;

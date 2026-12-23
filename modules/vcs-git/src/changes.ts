@@ -498,7 +498,7 @@ export function createGitChanges(exec: Exec): ChangeOps {
 export function createGitPublish(exec: Exec): PublishOps {
   const run = runner(exec);
   return {
-    async push(location: WorkspaceLocation, line: string) {
+    async push(location: WorkspaceLocation, line: string, pinnedHeadId?: string) {
       const cwd = location.path;
       const configured = await exec("git", ["config", "--get", `branch.${line}.remote`], {
         cwd,
@@ -519,14 +519,20 @@ export function createGitPublish(exec: Exec): PublishOps {
           );
         }
       }
+      const branch = `refs/heads/${line}`;
       const result = await exec(
         "git",
-        ["push", "--porcelain", "--set-upstream", remote, `refs/heads/${line}:refs/heads/${line}`],
+        ["push", "--porcelain", "--set-upstream", remote, `${pinnedHeadId ?? branch}:${branch}`],
         { cwd, timeoutMs: 300_000, env: { GIT_TERMINAL_PROMPT: "0" } },
       );
       if (result.code !== 0) {
         const message = result.stderr.trim() || result.stdout.trim();
         throw new ApiError(409, "push_failed", `git push to ${remote} failed: ${message}`);
+      }
+      // Git cannot infer the local branch for --set-upstream from a commit refspec.
+      if (pinnedHeadId) {
+        await run(cwd, ["config", `branch.${line}.remote`, remote]);
+        await run(cwd, ["config", "--replace-all", `branch.${line}.merge`, branch]);
       }
       return { remote };
     },

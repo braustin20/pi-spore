@@ -2181,6 +2181,23 @@ describe("spore-bridge run tools", () => {
     expect(seen.map((entry) => entry.body)).toEqual([{ brief: "briefs/a.md", bugFix: true }]);
   });
 
+  it("forwards the cumulative review manifest with the selected pipeline and bug flag", async () => {
+    reply("POST /api/bridge/pipelines", {
+      status: 201,
+      body: { run: { id: "pr1", pipelineId: "light", state: "running" } },
+    });
+    const tool = fakePi().tool("start_pipeline");
+    expect(tool.parameters?.properties).toHaveProperty("review");
+    const request = {
+      brief: "briefs/refine.md",
+      pipeline: "light",
+      bugFix: true,
+      review: { tests: [{ name: "preserves edits", regression: true, proof: "proof.md" }] },
+    };
+    await tool.execute("review-1", request);
+    expect(seen.map(({ receipt, body }) => [receipt, body])).toEqual([["review-1", request]]);
+  });
+
   it("posts start_pipeline with the tool call id as receipt and ends the turn", async () => {
     reply("POST /api/bridge/pipelines", {
       status: 201,

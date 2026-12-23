@@ -297,10 +297,13 @@ export function registerCardTools(pi: ExtensionAPI, client: BridgeClient, env: B
     label: "Ask to open the workspace's PR",
     description:
       "Ask the user to open the PR of this workspace, then end your turn. Nothing is pushed until the user " +
-      "approves on pi-spore's Home page; they may edit the title and body or decline. It never merges the PR. " +
+      "approves on Home; they may edit the title and body, choose merge when ready or decline. " +
       "The decision arrives as a new user message.",
     promptSnippet: "Ask the user to open this workspace's PR when the work is done",
-    promptGuidelines: ["Call open_pr alone, as the last tool call of your turn, then stop."],
+    promptGuidelines: [
+      "After a decline, refile only by direction. Changed work needs independent review and gates on the final commit. Never push instead.",
+      "Call open_pr alone, as the last tool call of your turn, then stop.",
+    ],
     parameters: Type.Object({
       title: Type.String({ minLength: 1, maxLength: 256, description: "The PR title" }),
       body: Type.String({

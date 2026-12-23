@@ -41,7 +41,7 @@ const Finding = Type.Object({
 });
 type Finding = Static<typeof Finding>;
 
-const TestProof = Type.Object({
+export const TestProof = Type.Object({
   name: Type.String({ minLength: 1, description: "The test's name" }),
   regression: Type.Optional(
     Type.Boolean({

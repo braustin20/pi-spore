@@ -305,8 +305,12 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     the full `run_action test`, before every `report`, and puts both results in it, so a break shows up before the
     reviewers, not at the final gates. The orchestrator rules say to start
     every subagent with `async: true`, because a foreground child does not load the chat's extensions (ADR 0120),
-    and to send each slice of feature code through the workspace pipeline, not a `worker` subagent (ADR 0162). They
-    also make the chat look at the worktree after every run ends and before every `open_pr`: commit each file that
+    and to send implementation slices through the workspace pipeline, not a `worker` subagent (ADR 0162).
+    Only the requesting ordinary orchestrator can refine code directly after a `workspace-pr` decline (ADR 0239).
+    It answers feedback locally and confirms a named refinement on Home before edits. One agreement covers
+    successive in-scope tweaks. Within the agreed routes, follow user preference; otherwise choose hands-on edits
+    with quick checks or normal delegation by judgment. Keep one writer, stricter project rules and visual checks.
+    The chat checks the worktree after every run ends and before every `open_pr`: commit each file that
     belongs to the work or that a project tool changed because of it, in its own commit when a tool made it, and ask
     the user about a file it cannot place. It never commits secrets, `.env` files, `config.local.toml`, build
     output, or files the project's AGENTS.md rules out, and never deletes or reverts a file without the user's
@@ -347,8 +351,9 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     reverse, surprising without context, and a real trade-off; other decisions go in the card, the brief, the PR,
     or the architecture doc; a project with no ADR folder gets none. The orchestrator, coordinator, planner, stage
     worker, and reviewer rules each point at those tests.
-  - `start_pipeline` `{ brief, pipeline?, name?, bugFix? }`, only in the orchestrator chat (`worker` kind, no run
-    role; ADR 0162). `bugFix` (default `false`) marks a slice that fixes an observed bug (ADR 0206). It
+  - `start_pipeline` `{ brief, pipeline?, name?, bugFix?, review? }`, only in the orchestrator chat (`worker` kind,
+    no run role; ADR 0162). `bugFix` (default `false`) marks a slice that fixes an observed bug (ADR 0206).
+    `review: { tests: TestProof[] }` requests only review and gates for a declined PR (section 8). The tool
     posts `POST /api/bridge/pipelines` with the tool call id as receipt and ends the turn with `terminate: true`.
     The run's end arrives later as a message (section 8). `start_pipeline`, `start_lane`, and `revise_lane` read a
     brief artifact, so they are registered with `executionMode: "sequential"`. Pi then runs every tool call of that
@@ -759,6 +764,8 @@ interface ChangeOps {
     `master`.
   - `push`: the branch's configured remote, else `origin`, else the only remote. `git push --set-upstream <remote>
     refs/heads/<line>:refs/heads/<line>`, never `--force`; a rejected push is 409 `push_failed` with git's message.
+    With a pinned commit, use its ID instead of the source ref and set the branch's remote and merge ref after
+    success. Moving the local branch during publication cannot substitute another commit.
     `GIT_TERMINAL_PROMPT=0`, so a missing credential fails instead of waiting.
 - Git integrate (`modules/vcs-git/src/integrate.ts`): `merge`, `commit`, and `abort` first read the copy's current
   branch and refuse with 409 `not_run_line` unless it starts with `run/`. That is the code-level rule that pi-spore
@@ -937,6 +944,28 @@ fail_first = "artifact"
   turn or a last fix covered ends with `. Fixed`, `. Declined: <reason>`, or `. No response` (ADR 0209, ADR 0214). A passed run's message
   says to read the diff. A lane run gets none: the
   runs module tells its coordinator (section 9).
+- **Review of a declined PR** ([ADR 0239](decisions/0239-declined-workspace-pr.md)). Only the requesting
+  ordinary orchestrator, with no replacement approval pending, may pass `review` through the bridge. The server
+  checks the actual decline and rejects supervised admission. No skip option on user runs. The selected declared
+  pipeline must have a fresh-worker definition, reviewer, check and test gates, and artifact proofs for bug fixes.
+  Use a cumulative brief and seed the test manifest with all added tests and regression proofs. Start at stage 1,
+  not the worker at 0. Run the declared read-only groups once. A revision request or red gate fails the run and
+  returns findings to the chat. No task, fix, polish, cut, round-limit acceptance or worker calibration. Resolve
+  findings within the agreement and review the final commit again.
+  - A qualifying normal pipeline can supply the same evidence without changing its own pass rules. `pr_review`
+    binds the decline ID and author to the clean branch, base, head and stages checked. Check reviewer strength
+    before dispatch and against actual models used, including the original chat, asking chat and workspace
+    pipeline workers as possible authors. Equal cloud tiers count; local authors require stronger reviewers.
+  - Compare immutable Git commits from the resolved fork to the proposed head. Include mode changes and renames.
+    Hash the rendered diff and inventory, including both commit IDs. For binary, oversized and overflow changes,
+    `pipelines/<run>/omitted.json` lists every omission, even beyond the file list limit, with status, paths,
+    modes, reason and digest. Each reviewer must inspect the omitted changes and perform applicable visual checks
+    before reporting that digest as `inspectedOmissions`. This is an attestation, not proof that they looked.
+  - `PipelinesKey.reviewedPr` requires the newest workspace run to have started strictly after this decline and
+    passed with every declared review approving and every gate green on that result. It rechecks the comparison,
+    inventory and clean revision. Empty or incomplete comparisons, changed inventories, later fixes, polish, cuts,
+    running or failed runs cannot supply evidence. The server does not infer bug labels, task scope, the right
+    pipeline or consent from Git; those remain planning obligations.
 - **Reuse** (ADR 0158). `PipelinesKey.start` takes `previousRunId`, a run of the same workspace with a worker. A
   pipeline whose worker stage has `worker = "reuse"` needs it (400 otherwise), refuses `workerModel`, and any other
   pipeline refuses `previousRunId`. The run stores it and the workspace head at start (`fix_base`). Its worker stage
@@ -2106,12 +2135,20 @@ Requirements R9.
   the bridge does not depend on it. `open_pr` (bridge `POST /api/bridge/workspace/pr`, not for read-only callers)
   refuses, before it files anything, a workspace that cannot be published or has no base (422 `not_supported`), an
   open PR (409 `pr_exists`), and an open request (409 `workspace_pr_asked`, naming it). A worktree with uncommitted
-  files is 409 `uncommitted_changes`, which names them; gitignored files do not count. The check runs when the chat
-  asks, not when the user approves, and pi-spore never commits, stages, or reverts those files itself. Otherwise it
-  files a `workspace-pr` approval with the base the tab shows (the workspace's base, else the project's default) and
-  records it in `github_pr_asks`. On approve, where the user may edit only the title and body (422
-  `approval_workspace_changed`), it opens the PR through the Publish path. `decided` deletes the ask row. Nothing is
-  pushed before approve; decline pushes nothing. Without this module the route answers 422 `not_supported`.
+  files is 409 `uncommitted_changes`, which names them; gitignored files do not count. Otherwise it files a
+  `workspace-pr` approval with the base the tab shows (workspace base, else project default). `github_pr_asks`
+  records approval, requester, branch and head at filing. The user may edit the title and body, not the workspace
+  or base (422 `approval_workspace_changed`). Approval uses the Publish path. `decided` deletes the ask row.
+  Nothing is pushed before approve; decline pushes nothing. Without this module the route answers 422 `not_supported`.
+- Resubmission (ADR 0239). `github_pr_declines` keeps the declined approval, requester, decision time, filed
+  branch, head and base by workspace. A repeat decline replaces it; adopting a PR clears it. A bare decline
+  starts no work. Only by direction, refile unchanged code with revised text without repeat review: same clean
+  commit, branch and base, never a guess from missing history. Always file a fresh approval.
+  - For ordinary resubmissions, even from another chat, `github-pr` checks changed commits with `reviewedPr`
+    (section 8) before filing and again before pushing. The ask's `refines` links the decision; approval checks
+    the filed branch, base and commit again and pins the push. A mismatch or missing evidence refuses publication
+    (409 `stale_proposal` or `pr_review_required`). Decline a stale request and submit a fresh one. Initial,
+    supervised, run and manual publications do not use the refinement check.
 - Merge when checks pass (ADR 0164). The user may approve a `workspace-pr` approval with `mergeWhenReady: true`
   ("Open and merge when checks pass"); the filed subject never has it. The PR row stores it (`merge_when_ready`).
   For such a PR, each poll reads the row again after it reads GitHub and, while the choice and the watch are on and

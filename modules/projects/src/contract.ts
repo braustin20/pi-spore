@@ -83,7 +83,11 @@ export interface ChangeOps {
 /** Sending a line to where others see it (Git: push). Never rewrites what is there. */
 export interface PublishOps {
   /** Publishes the line and remembers where it went. Throws ApiError 409 when it cannot, with the reason. */
-  push(location: WorkspaceLocation, line: string): Promise<{ remote: string }>;
+  push(
+    location: WorkspaceLocation,
+    line: string,
+    pinnedHeadId?: string,
+  ): Promise<{ remote: string }>;
 }
 
 /**
