@@ -314,7 +314,9 @@ export const PROJECT_AGENT_ANSWER_RULES = `Project Agent questions
   This files one Home question. Do not also call request_human_input or answer again. Stop after an escalated receipt.
 - Pending requests follow the active planner. For ordinary consultations, advice and Home answers wait for the original
   asking chat. Explicit closure is a failure, not a reason to forward them. Supervised decisions survive chat closure.
-  Home records the answer once. Only a verified chat on the same assignment can receive an assigned return.`;
+  Home records the answer once. Only a verified chat on the same assignment can receive an assigned return.
+- Do not repeat an exception already on Home. Its answer is not a release or retry. The affected path waits for
+  verified recovery and fresh admission. Unrelated work can continue.`;
 
 export const SUPERVISION_RULES = `Supervision proposals
 - Use propose_supervision only for an explicit user request to propose delegated work. Read the exact cards with

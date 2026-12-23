@@ -16,6 +16,8 @@ import {
   attentionModule,
   type ProjectQuestions,
   ProjectQuestionsKey,
+  type Questions,
+  QuestionsKey,
 } from "@pi-spore/mod-attention/server";
 import { bridgeModule } from "@pi-spore/mod-bridge/server";
 import { githubPrModule, type PullRequests, PullRequestsKey } from "@pi-spore/mod-github-pr/server";
@@ -74,6 +76,7 @@ let evidence: SupervisionEvidence;
 let drafts: Supervision;
 let starts: SupervisionDispatch;
 let exchanges: ProjectQuestions;
+let questions: Questions;
 let cardId: string;
 let versionId: string;
 const dispatch = () => starts.dispatch("fixture");
@@ -147,6 +150,7 @@ async function boot(
         setup(host) {
           chats = host.use(AgentsKey);
           exchanges = host.use(ProjectQuestionsKey);
+          questions = host.use(QuestionsKey);
           pipelines = host.use(PipelinesKey);
           prs = host.use(PullRequestsKey);
           artifacts = host.use(ArtifactsKey);
@@ -1076,10 +1080,15 @@ it("preserves a held inquiry's return ticket across revocation, refresh and rest
   await ask(b.workspaceId, b.chatId);
   expect(starts.work("fixture")?.pending).toBe(true);
   await schedule();
-  await reconciled(() => !starts.slot("second"));
+  await reconciled(() => !starts.slot("second") && exceptionOpen());
   expect(starts.slot("fixture")).toEqual({ state: "waiting", ticket });
+  const [lost] = await homeQuestions();
+  if (!lost) throw new Error("Missing authority decision");
   activate(true);
   await addCard(workspaces.get(a.workspaceId).projectId, "Refresh");
+  await reconciled(() => true);
+  expect(starts.work("fixture")?.pending).toBe(true);
+  await post(`/api/attention/questions/${lost.id}/answer`, { answer: "Check again" });
   await reconciled(() => settled("fixture"));
   expect(starts.slot("fixture")).toEqual({ state: "active", ticket });
 });
@@ -1405,10 +1414,120 @@ async function ask(workspaceId: string, agentId: string) {
   return parse(Type.Object({ question: Question }), await response.json(), "question").question.id;
 }
 
+function exceptionOpen() {
+  const projectId = cards.get(cardId).projectId as string;
+  const ids = workspaces.list({ projectId }).map((w) => w.id);
+  return questions.openDecisions(new Set(ids)).some((d) => d.supervised?.versionId === versionId);
+}
+
 const settled = (reference: string) => {
   const work = starts.work(reference);
   return !!work && !work.busy && !work.pending;
 };
+
+it("holds a changed member and its dependent through restart and answer until the original scope returns", async () => {
+  const other = await addCard(cards.get(cardId).projectId as string, "Independent");
+  const audit = await audits([other]);
+  versionId = audit.versionId;
+  const [root, waiting] = audit.sources as [string, string];
+  const sources = [
+    { cardId: root, reference: "fixture" },
+    { cardId: waiting, reference: "waiting" },
+  ];
+  authorize(
+    versionId,
+    [
+      ...sources,
+      {
+        cardId,
+        reference: "dependent",
+        bindings: sources.map((m) => ({ ...m, projectId: audit.project.id, versionId })),
+      },
+      { cardId: other, reference: "other" },
+    ],
+    3,
+  );
+  const edit = (body: string) => server.request("PATCH", `/api/kanban/cards/${root}`, { body });
+  await edit("Private change");
+  await schedule();
+  await reconciled(() => settled("other") && settled("waiting") && exceptionOpen());
+  const [question] = await homeQuestions();
+  if (!question) throw new Error("Missing scope decision");
+  expect(question.question).not.toContain("Private");
+  expect(question.recommended).toBe(0);
+  await schedule(2000);
+  const send = vi.spyOn(chats, "deliverAssigned");
+  await edit("Another change");
+  await reconciled(() => true);
+  expect(await homeQuestions()).toMatchObject([{ id: question.id }]);
+  await post(`/api/attention/questions/${question.id}/answer`, { answer: "Restore the plan" });
+  await reconciled(() => true);
+  expect((await starts.currentWork(versionId))?.members.map((m) => m.decisionId)).toEqual([
+    question.id,
+    undefined,
+    question.id,
+    undefined,
+  ]);
+  expect(cards.get(root).workspaceId).toBeUndefined();
+  await edit("");
+  await reconciled(() => settled("fixture"));
+  expect(cards.get(cardId).workspaceId).toBeUndefined();
+  expect(await homeQuestions()).toEqual([]);
+  expect(send).not.toHaveBeenCalled();
+  await control("end", 1);
+});
+
+it("takes a failed consultation to Home once and rejects the late adviser reply", async () => {
+  const { workspaceId, chatId } = await delivered();
+  const { projectId } = workspaces.get(workspaceId);
+  const planner = await chats.activeWorker((await workspaces.planner(projectId)).id);
+  await schedule();
+  await reconciled(() => true);
+  const send = vi
+    .spyOn(agents.manager(), "prompt")
+    .mockRejectedValueOnce(new Error("Private send failure"));
+  const response = await exchange(
+    chatId,
+    "project-questions",
+    {
+      question: "Private question",
+      scope: "Private scope",
+      disposition: "conflict",
+    },
+    "ask",
+  );
+  const { requestId } = parse(ProjectQuestionReceipt, await response.json(), "ask");
+  const issue = { projectId, versionId, cardId, issueId: requestId };
+  await reconciled(() => !!exchanges.decision(issue));
+  const [question] = await homeQuestions();
+  if (!question) throw new Error("Missing consultation decision");
+  expect(question.question).not.toContain("Private");
+  expect(exchanges.decision(issue)?.id).toBe(question.id);
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(
+    (
+      await exchange(
+        planner.id,
+        "project-answers",
+        {
+          kind: "sourced",
+          requestId,
+          answer: "Continue",
+          sources: ["Guide"],
+        },
+        "late",
+      )
+    ).status,
+  ).toBe(409);
+  expect(starts.slot("fixture")).toBeUndefined();
+  await post(`/api/attention/questions/${question.id}/answer`, { answer: "Review first" });
+  await reconciled(() => settled("fixture") && send.mock.calls.length === 2);
+  expect(send.mock.calls.at(-1)?.slice(0, 2)).toEqual([
+    chatId,
+    expect.stringContaining("Review first"),
+  ]);
+  await control("end", 1);
+});
 
 it("fills two slots, retains running work and admits queued PR feedback before fresh work", async () => {
   const project = await projects.get(cards.get(cardId).projectId as string);
@@ -1455,7 +1574,10 @@ it("fills two slots, retains running work and admits queued PR feedback before f
           headId: "head",
           review: "none",
           mergeable: "unknown",
-          checks: [],
+          checks: [
+            { name: "Build", state: "fail" },
+            { name: "Tests", state: "pending" },
+          ],
         }
       : undefined,
   );
@@ -1479,6 +1601,16 @@ it("fills two slots, retains running work and admits queued PR feedback before f
   expect(send.mock.calls.map(([id]) => id)).toEqual([a.chatId, expect.any(String)]);
   expect(send).toHaveBeenCalledBefore(create);
   expect(workspaces.list()).toHaveLength(4);
+  expect(exceptionOpen()).toBe(false);
+  vi.spyOn(prs, "waitingForUser").mockImplementation((id) => id === a.workspaceId);
+  await addCard(project.id, "Refresh");
+  await reconciled(exceptionOpen);
+  expect((await starts.currentWork(versionId))?.members[0]).toMatchObject({
+    state: "blocked",
+    prNumber: 1,
+    decisionId: expect.any(String),
+  });
+  expect(send).toHaveBeenCalledTimes(2);
   expect(server.services.jobs.list({ kind: reconcile })).toHaveLength(1);
   await control("end", 1);
 });
@@ -1576,9 +1708,17 @@ it("passes a blocked older return after Pause and admits a failed send only on r
   const send = vi.spyOn(agents.manager(), "prompt").mockRejectedValueOnce(new Error("Failed send"));
   await control("resume", 2);
   await reconciled(
-    () => !!chats.get(b.chatId).deliveryError && starts.slot("second")?.state === "waiting",
+    () =>
+      !!chats.get(b.chatId).deliveryError &&
+      starts.slot("second")?.state === "waiting" &&
+      exceptionOpen(),
   );
   expect(starts.slot("second")?.ticket).toBe(retryTicket);
+  expect(send).toHaveBeenCalledTimes(1);
+  const [failure] = (await homeQuestions()).filter((q) => q.recommended !== undefined);
+  if (!failure) throw new Error("Missing send failure");
+  await post(`/api/attention/questions/${failure.id}/answer`, { answer: "Check delivery" });
+  await reconciled(() => true);
   expect(send).toHaveBeenCalledTimes(1);
   server.services.jobs.retry(id);
   await reconciled(() => settled("second"));
@@ -1627,9 +1767,12 @@ it("holds unknown decisions globally, scopes owned questions and verifies outsid
   expect((await starts.currentWork(versionId))?.members[0]?.decisionId).toBe(scoped);
   await audit.write(first.workspaceId, "Changed");
   await answer(scoped);
-  await reconciled(() => true);
+  await reconciled(exceptionOpen);
   expect((await starts.currentWork(versionId))?.members[0]?.state).toBe("blocked");
   expect(cards.get(cardId).workspaceId).toBeUndefined();
+  const [uncertain] = await homeQuestions();
+  if (!uncertain) throw new Error("Missing evidence decision");
+  await answer(uncertain.id);
   await audit.accept(first.cardId, first.workspaceId, "replacement");
   await reconciled(() => settled("fixture"));
   expect(cards.get(cardId).workspaceId).toBeDefined();

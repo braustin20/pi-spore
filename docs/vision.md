@@ -239,6 +239,10 @@ not built in v1.
   the plan. Running pipelines and sends keep capacity. Idle alone is not a wait. Fill vacancies after eligible
   returns in agreed card order. Provide Current work with live counts, member states, reasons, related IDs
   and next eligible order. Verify results again; neither a column nor a start receipt proves completion.
+- R11.15 Surface a supervised exception once on Home with a recommendation, even before dispatch or if
+  consultation fails. Keep the affected work and dependents held across restarts and chat changes until
+  the user answers and the underlying problem clears. Recheck admission without a separate release.
+  Ordinary waits and status requests alone need no escalation.
 
 ## R12. Actions
 

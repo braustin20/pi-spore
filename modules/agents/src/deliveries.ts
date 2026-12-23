@@ -132,10 +132,10 @@ export class Deliveries {
     )?.agent_id;
   }
 
-  deliveryState(id: string): "pending" | "done" | "missing" {
+  deliveryState(id: string): "pending" | "failed" | "done" | "missing" {
     return (
-      this.options.store.get<{ state: "pending" | "done" }>(
-        "SELECT state FROM agents_deliveries WHERE id = ?",
+      this.options.store.get<{ state: "pending" | "failed" | "done" }>(
+        "SELECT CASE WHEN error IS NOT NULL THEN 'failed' ELSE state END AS state FROM agents_deliveries WHERE id = ?",
         id,
       )?.state ?? "missing"
     );

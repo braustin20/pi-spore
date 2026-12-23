@@ -147,7 +147,7 @@ export function supervisedDecisions(
     return record(issue, home.id, impact, false);
   }
 
-  const ensureDecision: ProjectQuestions["ensureDecision"] = async (issue, source) => {
+  const ensureDecision: ProjectQuestions["ensureDecision"] = async (issue, source, beforeFile) => {
     const previous = decision(issue);
     if (previous) return previous;
     const impact = await assignments().impact(issue);
@@ -175,6 +175,7 @@ export function supervisedDecisions(
       const previous = decision(issue);
       if (previous) return previous;
       const facts = impact();
+      beforeFile?.(facts);
       if ("existingId" in source) {
         const places = workspaces.list({ projectId: issue.projectId });
         const workspaceId = facts.workspaceId ?? places.find((w) => w.planner)?.id;

@@ -69,6 +69,11 @@ export const MIGRATIONS = [
     deliveries TEXT NOT NULL,
     intent TEXT
   )`,
+  `CREATE TABLE supervision_dispatch_exceptions (
+    reference TEXT PRIMARY KEY REFERENCES supervision_dispatch_members,
+    issueId TEXT NOT NULL,
+    affected TEXT NOT NULL
+  )`,
 ];
 
 export const Control = Type.Object(
@@ -171,5 +176,16 @@ export function planSlots(store: Store) {
     );
   }
 
-  return { plan, control, slot, acquire, release, queueReturn, members, dropReturn };
+  function exception(versionId: string, cardId: string) {
+    return store.get<{ reference: string; cardId: string; issueId: string }>(
+      `SELECT reference, cardId, issueId FROM supervision_dispatch_exceptions
+       JOIN supervision_dispatch_members USING (reference) WHERE versionId = ?
+       AND ? IN (SELECT value FROM json_each(affected)) ORDER BY cardId = ? DESC, position`,
+      versionId,
+      cardId,
+      cardId,
+    );
+  }
+
+  return { plan, control, slot, acquire, release, queueReturn, members, dropReturn, exception };
 }

@@ -77,16 +77,23 @@ export interface Assignments {
     projectId: string,
     target: { workspaceId: string; newAsk?: true } | AssignedInquiry,
   ): Assignment | undefined;
-  verify(assignment: Assignment, agentId: string, sendingToWorker: boolean): Promise<() => void>;
+  verify(
+    assignment: Assignment,
+    agentId: string,
+    sendingToWorker: boolean,
+    consultation?: string,
+  ): Promise<() => void>;
 }
 
 export interface ProjectQuestions {
   setWorkerCheck(check: (caller: BridgeCaller, role: "planner" | "orchestrator") => void): void;
   setAssignments(owner: Assignments): void;
+  consultation(reference: string): { requestId?: string; failed: boolean } | undefined;
   decision(issue: SupervisedIssue): SupervisedDecision | undefined;
   ensureDecision(
     issue: SupervisedIssue,
     source: { existingId: string } | { cause: ExceptionCause },
+    beforeFile?: (impact: DecisionImpact) => void,
   ): Promise<SupervisedDecision>;
   reconcile(): void;
   prepareDelivery(deliveryId: string, agentId: string): Promise<false | (() => boolean)>;

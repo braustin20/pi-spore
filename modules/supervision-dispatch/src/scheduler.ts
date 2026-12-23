@@ -10,7 +10,7 @@ type Work = { busy: boolean; pending: boolean; failed: boolean };
 
 interface Scheduler extends Pick<SupervisionDispatch, "dispatch" | "reacquire" | "wake"> {
   slots: ReturnType<typeof planSlots>;
-  inspect(plan: DispatchPlan, member: Member): Promise<MemberProgress>;
+  inspect(plan: DispatchPlan, member: Member, current?: () => boolean): Promise<MemberProgress>;
   work(reference: string): Work | undefined;
 }
 
@@ -25,13 +25,22 @@ export function scheduler({ store, jobs, onStarted }: ServerHost, api: Scheduler
   // Only a change to admission facts should wake an existing lease's held jobs. Their own
   // settle notifications also reconcile capacity, but must not wake them in a loop.
   const refresh = new Set<string>();
+  let revision = 0;
   const authorized = () =>
-    store.all<{ versionId: string }>(
-      `SELECT DISTINCT versionId FROM supervision_dispatch_plans
-     JOIN supervision_dispatch_members USING (versionId)
-     JOIN supervision_dispatch_grants USING (reference) WHERE active = 1 AND state != 'ended'`,
-    );
+    store
+      .all<{ versionId: string; enrolled: number }>(
+        `SELECT versionId, max(active OR workspaceId IS NOT NULL) AS enrolled FROM supervision_dispatch_plans
+       JOIN supervision_dispatch_members USING (versionId)
+       JOIN supervision_dispatch_grants USING (reference)
+       LEFT JOIN supervision_dispatch_claims USING (reference, versionId, cardId)
+       WHERE state != 'ended' GROUP BY versionId`,
+      )
+      .filter(
+        ({ versionId, enrolled }) =>
+          enrolled || jobs.list({ kind, key: versionId, states: live }).length,
+      );
   function changed(recheckInput = true) {
+    revision++;
     for (const { versionId: key } of authorized()) {
       if (recheckInput) refresh.add(key);
       if (jobs.list({ kind, key, states: live }).length) jobs.wake(kind, key);
@@ -56,8 +65,12 @@ export function scheduler({ store, jobs, onStarted }: ServerHost, api: Scheduler
       const { reference } = member;
       const slot = slots.slot(reference);
       const work = api.work(reference);
+      const snapshot = revision;
+      const row = await api.inspect(plan, member, () => current() && snapshot === revision);
+      if (!current()) return;
+      if (!isDeepStrictEqual(slot, slots.slot(reference))) continue;
       if (!work) {
-        fresh.push(member);
+        if (row.state === "ready") fresh.push(member);
         continue;
       }
       if (slot?.state !== "active" && !work.pending) {
@@ -65,9 +78,6 @@ export function scheduler({ store, jobs, onStarted }: ServerHost, api: Scheduler
         continue;
       }
       if (slot?.state === "active" && work.busy && !(work.pending && recheckInput)) continue;
-      const row = await api.inspect(plan, member);
-      if (!current()) return;
-      if (!isDeepStrictEqual(slot, slots.slot(reference))) continue;
       if (row.state === "returning") {
         if (recheckInput) api.wake(reference);
         continue;

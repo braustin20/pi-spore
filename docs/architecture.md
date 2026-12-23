@@ -692,7 +692,8 @@ See [ADR 0004](decisions/0004-state-in-sqlite.md).
   controls and changes to cards, decisions (including result approvals), workspaces, PRs, pipelines, chats
   and deliveries wake it. The job waits between events. The runner serializes by version and latches wakes
   during a pass. A restart scans the grants again. Drafts, legacy claims and plans without active grants
-  cannot schedule work. End cancels the plan job, not the workspace jobs.
+  cannot schedule work. Keep checking an enrolled version for lost authority even when its last grant
+  becomes inactive. End cancels the plan job, not the workspace jobs.
 - This is weaker than Pi Durable in one place: a model turn cut off by a crash is not replayed token by token. Pi's
   session file keeps everything up to the last completed message, and the job decides how to continue.
 
@@ -1815,7 +1816,8 @@ See [ADR 0008](decisions/0008-questions-up-the-chain.md). Requirements R3.5, R5.
     handler, but gains the member's scope and survives chat cleanup. If its original chat is gone, record the
     decision without delivering to another chat. Taking over a pending consultation cancels its outstanding
     delivery. For a new fallback without a consultation, the planner workspace hosts the question even before
-    dispatch. Filing or answering that fallback sends no prompt. These are server hooks, not automatic detection.
+    dispatch. Filing or answering that fallback sends no prompt. Dispatch uses these hooks for exceptions
+    found during reconciliation (section 12).
   - A supervised question stays actionable on Home across chat closure, retention and restart. Only a verified
     replacement gets the assigned question. Store the Home answer once in the same transaction as the assigned
     return. That return needs normal live checks and a slot. No answer approves work, retries or publication.
@@ -2839,6 +2841,18 @@ dispatch tool.
   quiet, release for an open PR, decision, failed or blocked work or verified result. Keep the same
   ticket while input is pending, even across Pause, failed sends and other holds. Admit eligible returns first,
   then fill vacancies in agreed member order. No waves, planner session, polling or extra retry loop.
+- Check all members, including those without a lease, for lost authority, scope or target conflicts,
+  interrupted setup, failed deliveries, exhausted work and uncertain results. Use owner facts, never the
+  text of a failure. A PR watch waiting for the user needs intervention; an open PR, checks in progress
+  and feedback still within the watch's retry budget do not. Ordinary dependencies, queues and idle chats
+  do not prompt the Project Agent.
+- A flagged consultation holds the path while the Project Agent prepares the decision. Allow its own
+  verified planner prompt and escalation, not a work turn. If the adviser or send fails, take over that
+  request ID on Home. For a known server cause, file the fixed recommendation directly. Record the issue ID
+  and affected cards in `supervision_dispatch_exceptions` with the decision. Repeated events and restarts
+  use the same issue. Answering it does not clear the hold: check live facts again, ignoring only that
+  member's own answered hold. Remove it on verified recovery and recheck normal admission. A later incident
+  can get a new decision. No answer starts a retry or grants authority.
 - `SupervisionDispatchKey.currentWork(versionId)` reads the plan, active limit, occupied count, card states,
   reasons, related IDs and next eligible card order from the owners. It returns no message, plan text,
   file contents or raw errors. Only verified merges and accepted current results count as complete.

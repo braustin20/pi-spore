@@ -158,8 +158,9 @@ export function registerProjectQuestions(
     agentId: string,
     plannerId: string,
     sendingToWorker = false,
+    consultation?: string,
   ) {
-    const check = await assignments().verify(assignment, agentId, sendingToWorker);
+    const check = await assignments().verify(assignment, agentId, sendingToWorker, consultation);
     return () => {
       check();
       const live = participants(projectId, assignment);
@@ -282,6 +283,27 @@ export function registerProjectQuestions(
   }
 
   host.provide(ProjectQuestionsKey, {
+    consultation(reference) {
+      const rows = store.all<
+        Pick<Row, "id" | "project_id" | "delivery_id" | "inquiry"> & { flagged: number }
+      >(
+        `SELECT id, project_id, delivery_id, inquiry, json_extract(request, '$.disposition') IS NOT NULL AS flagged
+         FROM attention_project_questions WHERE json_extract(assignment, '$.reference') = ?
+         AND ((state = 'pending' AND inquiry = 0) OR (state = 'answered' AND inquiry = 1)) ORDER BY inquiry, rowid`,
+        reference,
+      );
+      for (const row of rows) {
+        const refused = !!row.delivery_id && agents.deliveryState(row.delivery_id) === "failed";
+        if (row.inquiry) {
+          if (refused) return { failed: true };
+          continue;
+        }
+        const planner = workspaces.list({ projectId: row.project_id }).find((w) => w.planner);
+        const adviser = planner && active(planner.id);
+        const failed = !adviser || adviser.status === "failed" || refused;
+        if (failed || row.flagged) return { requestId: row.id, failed };
+      }
+    },
     decision: supervised.decision,
     ensureDecision: supervised.ensureDecision,
     setWorkerCheck(check) {
@@ -310,6 +332,7 @@ export function registerProjectQuestions(
           row.agent_id,
           row.planner_id,
           agentId === row.agent_id,
+          !row.inquiry && row.state === "pending" ? row.id : undefined,
         );
         return () => {
           try {
@@ -439,7 +462,14 @@ export function registerProjectQuestions(
     const impact = issue && (await assignments().impact(issue));
     const check =
       assignment &&
-      (await verify(original.project_id, assignment, original.agent_id, original.planner_id));
+      (await verify(
+        original.project_id,
+        assignment,
+        original.agent_id,
+        original.planner_id,
+        false,
+        issue?.issueId,
+      ));
     return store.transaction(() => {
       const replay = replayAnswer();
       if (replay) return replay;
