@@ -268,12 +268,17 @@ async function check(browser) {
   pi({ type: "message_start", message: { role: "assistant", content: [] } });
   let text = "";
   for (const [label, delta] of [
-    ["following", -40],
+    ["paused", -40],
+    ["following", 0],
     ["reading", -640],
   ]) {
-    await wheel(page, "chat", delta);
+    if (label === "following") {
+      const { gap } = await measure(page, "returning", initial);
+      await wheel(page, "chat", gap - 40);
+    } else await wheel(page, "chat", delta);
     const before = await measure(page, label, initial);
-    assert.equal(before.gap, -delta);
+    if (label === "following") assert(before.gap <= 40);
+    else assert.equal(before.gap, -delta);
     const chunk = `${label}\n\n`.repeat(8);
     text += chunk;
     pi({

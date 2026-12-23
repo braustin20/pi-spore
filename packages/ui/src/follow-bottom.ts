@@ -1,77 +1,84 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  type PointerEvent,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 
-type Geometry = { height: number; top: number; viewport: number };
+type Position = { bottom: number; top: number };
 
-/** Follow output at the bottom. Desktop allows an 80 px gap; phones allow only rounding. */
+/** Follow until the reader scrolls up. Proximity matters only on the way back. */
 export function useFollowBottom(phone = false, output?: unknown) {
   const ref = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
-  const last = useRef<Geometry | undefined>(undefined);
-  const scrolling = useRef(false);
+  const last = useRef<Position | undefined>(undefined);
+  const gesture = useRef<"pending" | "moving" | null>(null);
   const travel = useRef(0);
   const [hidden, setHidden] = useState(false);
   const [away, setAway] = useState(false);
 
   const start = () => {
-    scrolling.current = true;
+    gesture.current ??= "pending";
+  };
+  const release = () => {
+    // A drag that never scrolled won't send scrollend. Otherwise keep counting momentum.
+    if (gesture.current === "pending") gesture.current = null;
   };
 
   const measure = useCallback(
-    (cause: "output" | "scroll" | "details" | "jump") => {
+    (action?: "details" | "jump") => {
       const box = ref.current;
       const content = box?.firstElementChild;
       if (!box || !(content instanceof HTMLElement)) return;
-      if (cause === "details" || cause === "jump") content.style.minHeight = "";
-      const height = box.scrollHeight;
+      if (action) {
+        gesture.current = null;
+        content.style.minHeight = "";
+      }
+      if (action === "jump") stick.current = true;
       const viewport = box.clientHeight;
       if (!viewport) return;
-      // Ignore rubber-band overscroll and the bounce back on touch screens.
-      let top = Math.max(0, Math.min(box.scrollTop, height - viewport));
+      let bottom = box.scrollHeight - viewport;
+      let top = Math.max(0, Math.min(box.scrollTop, bottom));
       const previous = last.current;
-      const gap = height - viewport - top;
-      const delta = previous ? top - previous.top : 0;
-      const resized = previous && previous.viewport !== viewport;
-      const clamped = previous && height < previous.height && gap <= 1;
-      if (cause === "details" || resized || clamped || !phone) scrolling.current = false;
-      // Growth can arrive before the scroll event for a return to the old bottom.
-      const returned =
-        phone && previous && !resized && delta > 0 && top + viewport >= previous.height - 1;
-      const near = gap <= (phone ? 1 : 80) || !!returned;
+      // A render or resize can see a gesture before scroll does. Exclude layout clamps and bounce.
+      const delta = gesture.current ? top - Math.min(previous?.top ?? bottom, bottom) : 0;
+      if (action === "details") stick.current = bottom - top <= 1 && !hidden;
+      if (delta) {
+        gesture.current = "moving";
+        // Output may already have grown past the end the reader scrolled toward.
+        const end = Math.min(previous?.bottom ?? bottom, bottom);
+        stick.current = delta > 0 && end - top <= 80;
+      }
 
-      // A render can precede the scroll event. Count the move once, whichever arrives first.
-      if (cause === "jump" || !phone) {
+      if (stick.current || !phone) {
         travel.current = 0;
         setHidden(false);
-      } else if (scrolling.current && delta) {
+      } else if (delta) {
         travel.current = Math.max(0, travel.current + (hidden ? delta : -delta));
-        if (near || travel.current >= (hidden ? 24 : viewport / 2)) {
-          setHidden(!near && !hidden);
+        if (travel.current >= (hidden ? 24 : viewport / 2)) {
+          setHidden(!hidden);
           travel.current = 0;
         }
       }
 
-      if (cause === "jump") {
-        stick.current = true;
-      } else if (cause === "details") {
-        stick.current = near && !hidden;
-      } else if ((!previous && cause === "scroll") || (delta && !resized && !clamped)) {
-        stick.current = near && (!hidden || scrolling.current);
-      }
-      if ((cause === "output" || cause === "jump") && stick.current && gap > 1) {
-        scrolling.current = false;
-        box.scrollTop = height;
+      if (stick.current && (bottom - top > 1 || content.style.minHeight)) {
+        content.style.minHeight = "";
+        bottom = box.scrollHeight - viewport;
+        box.scrollTop = bottom;
         top = box.scrollTop;
       }
-      last.current = { height, top, viewport };
-      const away = height - viewport - top > 1;
+      last.current = { bottom, top };
+      const away = bottom - top > 1;
       // Keep the scroll range before a taller viewport or shorter footer can clamp the reader.
-      content.style.minHeight = away ? `calc(100% + ${height - viewport}px)` : "";
+      content.style.minHeight = away ? `calc(100% + ${bottom}px)` : "";
       setAway(away);
     },
     [phone, hidden],
   );
 
-  const follow = useCallback(() => measure("output"), [measure]);
+  const follow = useCallback(() => measure(), [measure]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: follow new output, not a render that shows the jump button.
   useLayoutEffect(follow, [follow, output]);
   // A panel can grow independently, and the keyboard can resize the list itself.
@@ -91,15 +98,23 @@ export function useFollowBottom(phone = false, output?: unknown) {
     hidden: phone && hidden,
     events: {
       onTouchMove: start,
-      onWheel: start,
-      onKeyDown: ({ key }: { key: string }) => {
-        if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(key))
-          start();
+      onTouchEnd: release,
+      onTouchCancel: release,
+      onWheel: ({ deltaY }: { deltaY: number }) => {
+        if (deltaY < 0 || (deltaY > 0 && !stick.current)) start();
+      },
+      onPointerDown: (event: PointerEvent<HTMLDivElement>) => {
+        if (event.pointerType === "mouse" && event.target === event.currentTarget) start();
+      },
+      onPointerUp: release,
+      onKeyDown: ({ key, shiftKey }: { key: string; shiftKey: boolean }) => {
+        const up = ["ArrowUp", "PageUp", "Home"].includes(key) || (key === " " && shiftKey);
+        if (up || (!stick.current && ["ArrowDown", "PageDown", "End", " "].includes(key))) start();
       },
       onScrollEnd: () => {
-        scrolling.current = false;
+        gesture.current = null;
       },
-      onScroll: () => measure("scroll"),
+      onScroll: follow,
     },
     onDetailsToggle: () => measure("details"),
     toBottom: () => measure("jump"),

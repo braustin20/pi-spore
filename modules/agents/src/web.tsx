@@ -665,6 +665,7 @@ function ChatView({
             controls={<ChatPicker state={state} agentId={agentId} active={active} />}
             imageInput={state.model?.input?.includes("image")}
             onSend={async (text, whileBusy, images) => {
+              follow.toBottom();
               await call("POST", "prompt", {
                 message: text,
                 ...(images.length > 0 ? { images } : {}),
