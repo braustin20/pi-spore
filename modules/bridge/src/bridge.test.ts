@@ -1386,6 +1386,36 @@ describe("planner workspace evidence", () => {
     expect(JSON.stringify(unavailable)).not.toContain(scratch);
   });
 
+  it("binds chat searches and message reads to the active planner and its project", async () => {
+    const { server, home, plan, get } = await setup();
+    const foreign = await workspace(server, "foreign");
+    const search = { workspaceId: plan.workspaceId, query: "hello" };
+    const { matches } = await json<{ matches: { reference: unknown }[] }>(
+      await get("chats", search),
+    );
+    const read = {
+      workspaceId: plan.workspaceId,
+      chatId: plan.agentId,
+      reference: matches[0]?.reference,
+    };
+    expect((await get("message", read)).status).toBe(200);
+    expect((await get("message", { ...read, chatId: foreign.agentId })).status).toBe(404);
+    expect((await get("chats", { ...search, chatId: foreign.agentId })).status).toBe(404);
+    expect((await get("chats", { ...search, workspaceId: foreign.workspaceId })).status).toBe(404);
+    for (const chat of [home, plan]) {
+      const call = asAgent(server, chat.agentId, chat.workspaceId, chat === plan);
+      expect((await call("GET", "workspace-evidence/chats")).status).toBe(403);
+    }
+    await json(
+      await server.request("POST", "/api/agents/chats", {
+        workspaceId: plan.workspaceId,
+        kind: "worker",
+      }),
+      201,
+    );
+    expect((await get("message", read)).status).toBe(403);
+  });
+
   it("finds and pages archived design evidence after the copy is gone without starting another agent", async () => {
     const { server, home, get, launches } = await setup();
     const {
@@ -1463,17 +1493,6 @@ describe("planner workspace evidence", () => {
     expect(await json(await get("workspaces", { query: foreign.workspaceId }))).toMatchObject({
       workspaces: [],
     });
-    const search = { workspaceId: plan.workspaceId, query: "hello" };
-    const { matches } = await json<{ matches: { reference: unknown }[] }>(
-      await get("chats", search),
-    );
-    const read = {
-      workspaceId: home.workspaceId,
-      chatId: foreign.agentId,
-      reference: matches[0]?.reference,
-    };
-    expect((await get("message", read)).status).toBe(404);
-    expect((await get("chats", { ...search, chatId: foreign.agentId })).status).toBe(404);
     expect((await get("artifacts", { workspaceId: foreign.workspaceId })).status).toBe(404);
     expect(
       (await get("file", { workspaceId: foreign.workspaceId, path: "file.md", offset: 1 })).status,
@@ -1481,7 +1500,6 @@ describe("planner workspace evidence", () => {
     for (const chat of [home, plan]) {
       const call = asAgent(server, chat.agentId, chat.workspaceId, chat === plan);
       expect((await call("GET", "workspace-evidence/workspaces")).status).toBe(403);
-      expect((await call("GET", "workspace-evidence/chats")).status).toBe(403);
     }
     await json(
       await server.request("POST", "/api/agents/chats", {
@@ -1491,10 +1509,6 @@ describe("planner workspace evidence", () => {
       201,
     );
     expect((await get("artifacts", { workspaceId: home.workspaceId, offset: 1 })).status).toBe(403);
-    expect(
-      (await get("message", { ...read, workspaceId: plan.workspaceId, chatId: plan.agentId }))
-        .status,
-    ).toBe(403);
   });
 
   it("withholds unsafe files and refuses invalid or oversized images without leaking disk paths", async () => {
