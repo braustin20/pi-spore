@@ -11,6 +11,7 @@ import type {
   ProjectQuestionReceipt,
   Question,
 } from "@pi-spore/shared";
+import { parse, ResolutionReport } from "@pi-spore/shared";
 import {
   type Assignment,
   type Assignments,
@@ -282,7 +283,80 @@ export function registerProjectQuestions(
     return { requestId: id, state: "pending" };
   }
 
+  const resolution: ProjectQuestions["resolution"] = (issue) => {
+    const decision = supervised.decision(issue);
+    if (decision?.state !== "answered" || !decision.answer) return;
+    const row = store.get<Row>(
+      `SELECT * FROM attention_project_questions WHERE id = ? AND project_id = ? AND home_id = ?
+       AND state = 'answered' AND inquiry = 0 AND json_extract(resolution, '$.kind') = 'escalate'`,
+      issue.issueId,
+      issue.projectId,
+      decision.id,
+    );
+    if (
+      !row?.assignment ||
+      !row.delivery_id ||
+      !row.outbound ||
+      agents.deliveryState(row.delivery_id) !== "pending"
+    )
+      return;
+    const deliveryId = row.delivery_id;
+    try {
+      const { assignment, agent_id, planner_id } = resolve(row);
+      if (
+        assignment.versionId !== issue.versionId ||
+        assignment.cardId !== issue.cardId ||
+        agent_id !== row.agent_id ||
+        planner_id !== row.planner_id
+      )
+        return;
+    } catch (error) {
+      if (error instanceof ApiError) return;
+      throw error;
+    }
+    const receipt = store.get<{ reason: string | null }>(
+      `SELECT reason FROM attention_resolution_reports WHERE delivery_id = ? AND request_id = ?
+       AND home_id = ? AND agent_id = ? AND planner_id = ?`,
+      deliveryId,
+      row.id,
+      decision.id,
+      row.agent_id,
+      row.planner_id,
+    );
+    return {
+      state: !receipt ? "needed" : receipt.reason ? "reported" : "unresolved",
+      deliveryId,
+      agentId: row.agent_id,
+      message: row.outbound,
+      record(promptId, reply) {
+        if (resolution(issue)?.deliveryId !== deliveryId) throw unavailable();
+        let report: ResolutionReport | undefined;
+        if (reply) {
+          try {
+            const result = parse(ResolutionReport, JSON.parse(reply), "resolution report");
+            if (result.promptId === promptId) report = result;
+          } catch {
+            // Invalid or inconclusive replies spend the turn but never release the hold.
+          }
+        }
+        store.run(
+          `INSERT INTO attention_resolution_reports VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT (delivery_id) DO NOTHING`,
+          deliveryId,
+          row.id,
+          decision.id,
+          row.agent_id,
+          row.planner_id,
+          promptId,
+          report?.reason ?? null,
+          report?.source ?? null,
+        );
+      },
+    };
+  };
+
   host.provide(ProjectQuestionsKey, {
+    resolution,
     consultation(reference) {
       const rows = store.all<
         Pick<Row, "id" | "project_id" | "delivery_id" | "inquiry"> & { flagged: number }

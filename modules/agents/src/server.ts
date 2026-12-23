@@ -56,7 +56,7 @@ import {
 } from "./launch.js";
 import { AgentManager, type AgentRecord, type ManagerOptions } from "./manager.js";
 import { ModelCatalog } from "./model-catalog.js";
-import { answerQuestion } from "./question.js";
+import { answerQuestion, clarify } from "./question.js";
 import { FALLBACK_ROLES, listRoleModels, writeRoleModel } from "./role-models.js";
 import type { PiCommand } from "./rpc.js";
 import { declareAgentSettings } from "./settings.js";
@@ -633,6 +633,21 @@ export function createAgentsModule(
         availableModels: (callerAgentId) => agents.availableModels(callerAgentId),
         checkModelSelection,
         refreshModelServer: async (name) => structuredClone(await catalog.refresh(name, true)),
+        clarify: (agentId, message, recheck) =>
+          agents.withQuestionSlot(async () => {
+            recheck();
+            const agent = agents.view(agentId);
+            if (agent.kind !== "worker" || agent.role !== "orchestrator" || !agent.active)
+              throw new Error("Expected an active orchestrator");
+            const env = agentEnv(options.baseEnv ?? process.env, {
+              PI_SPORE_HOME: host.home.root,
+              PI_SPORE_AGENT_ID: agentId,
+              PI_SPORE_WORKSPACE_ID: agent.workspaceId,
+            });
+            delete env.PI_SPORE_TOKEN;
+            delete env.PI_SPORE_URL;
+            return clarify(pi, host.home.root, env, message, recheck);
+          }, false),
         answerProjectQuestion: (checkAccess, dispatch) =>
           agents.withQuestionSlot(async () => {
             await checkAccess();

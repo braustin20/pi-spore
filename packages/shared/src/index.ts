@@ -103,6 +103,7 @@ export {
   QuestionArtifact,
   QuestionOption,
   QuestionStep,
+  ResolutionReport,
   RunningItem,
   StartBridgeRunRequest,
   StepAnswer,

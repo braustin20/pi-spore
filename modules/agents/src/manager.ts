@@ -922,8 +922,8 @@ export class AgentManager {
     }
   }
 
-  async withQuestionSlot(run: () => Promise<string>): Promise<string> {
-    await this.acquireSlot(undefined, true);
+  async withQuestionSlot(run: () => Promise<string>, quiet = true): Promise<string> {
+    await this.acquireSlot(undefined, quiet);
     try {
       return await run();
     } finally {

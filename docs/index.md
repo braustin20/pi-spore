@@ -316,7 +316,9 @@ section, update this map in the same change.
 - [0238](decisions/0238-supervision-claims-and-leases.md): Separate permanent dispatch claims from reusable
   active leases and revocable plan authority. Accepted; amends 0237.
 - [0239](decisions/0239-assigned-inquiries.md): Bind reciprocal clarification to an exact supervised assignment.
-  Accepted; amends 0008 and 0174; supersedes 0230 and 0231 in part.
+  Accepted; amends 0008 and 0174; supersedes 0230 and 0231 in part; amended by 0240.
+- [0240](decisions/0240-resolution-reports.md): Allow one tool-free resolution report through its own hold.
+  Accepted; amends 0239.
 
 ## Hermes operator docs
 

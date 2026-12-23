@@ -96,6 +96,15 @@ export interface ProjectQuestions {
   setAssignments(owner: Assignments): void;
   consultation(reference: string): { requestId?: string; failed: boolean } | undefined;
   decision(issue: SupervisedIssue): SupervisedDecision | undefined;
+  resolution(issue: SupervisedIssue):
+    | {
+        state: "needed" | "reported" | "unresolved";
+        deliveryId: string;
+        agentId: string;
+        message: string;
+        record(promptId: string, reply?: string): void;
+      }
+    | undefined;
   ensureDecision(
     issue: SupervisedIssue,
     source: { existingId: string } | { cause: ExceptionCause },

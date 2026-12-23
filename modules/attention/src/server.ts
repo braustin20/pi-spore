@@ -104,6 +104,16 @@ const MIGRATIONS = [
    )`,
   SUPERVISED_DECISIONS,
   LINKED_DECISIONS,
+  `CREATE TABLE attention_resolution_reports (
+    delivery_id TEXT PRIMARY KEY,
+    request_id TEXT NOT NULL REFERENCES attention_project_questions(id) ON DELETE CASCADE,
+    home_id TEXT NOT NULL,
+    agent_id TEXT NOT NULL,
+    planner_id TEXT NOT NULL,
+    prompt_id TEXT NOT NULL UNIQUE,
+    reason TEXT,
+    source TEXT
+  )`,
 ];
 
 interface SubscriptionRow {

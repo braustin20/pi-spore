@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -108,7 +108,10 @@ async function boot(
 ) {
   const fake = fileURLToPath(new URL("../../agents/test-fixtures/fake-pi.mjs", import.meta.url));
   agents = createAgentsModule({
-    pi: { command: process.execPath, args: [fake] },
+    pi: {
+      command: process.execPath,
+      args: [fake, "--record-question", join(scratch, "questions")],
+    },
     resourceArgs: resources,
     roleDefaults: async () => ({}),
     baseEnv: { PATH: process.env.PATH, FAKE_PI_SCRIPT: script },
@@ -700,7 +703,7 @@ it("keeps one supervised decision through closure, retention and handover withou
   expect((await bridge(workspaceId, replacement.id).coverage()).status).toBe(403);
 });
 
-it("keeps an answered adviser escalation on the same issue until live scope recovers", async () => {
+async function escalateConflict() {
   const { workspaceId, chatId } = await delivered();
   const { projectId } = workspaces.get(workspaceId);
   const planner = await chats.activeWorker((await workspaces.planner(projectId)).id);
@@ -733,15 +736,115 @@ it("keeps an answered adviser escalation on the same issue until live scope reco
   );
   const receipt = parse(ProjectQuestionReceipt, await reply.json(), "answer");
   if (receipt.state !== "escalated") throw new Error("Expected a Home decision");
-  const id = receipt.homeQuestionId;
-  const edit = (body: string) => server.request("PATCH", `/api/kanban/cards/${cardId}`, { body });
   await schedule();
   await reconciled(() => !starts.slot("fixture"));
+  return { id: receipt.homeQuestionId, chatId, workspaceId };
+}
+
+const clarification = "supervision-dispatch.clarify";
+
+function deferReport() {
+  const started = Promise.withResolvers<string>();
+  const reply = Promise.withResolvers<string>();
+  const turn = vi.spyOn(chats, "clarify").mockImplementationOnce((_agent, message) => {
+    started.resolve(message.split("\n")[0]?.slice("Prompt ID: ".length) ?? "");
+    return reply.promise;
+  });
+  return { turn, started: started.promise, reply: reply.resolve };
+}
+
+it("requests an isolated resolution for an answered conflict even without a board change", async () => {
+  const { id, chatId, workspaceId } = await escalateConflict();
+  const send = vi.spyOn(agents.manager(), "prompt");
+  const { turn, reply } = deferReport();
+  const waiting = nextJob(chatId, "waiting");
+  chats.deliver(chatId, "Earlier input");
+  await waiting;
+  await post(`/api/attention/questions/${id}/answer`, { answer: "Current guide" });
+  await drained();
+  expect(send).not.toHaveBeenCalled();
+  expect((await bridge(workspaceId, chatId).start()).status).toBe(403);
+  const jobs = server.services.jobs.list({ kind: clarification, key: "fixture" });
+  expect(jobs).toHaveLength(1);
+  expect(starts.slot("fixture")?.state).toBe("active");
+  const promptId = jobs[0]?.id;
+  reply(JSON.stringify({ promptId, reason: "The current guide covers contrast", source: id }));
+  await reconciled(() => settled("fixture"));
+  expect(turn).toHaveBeenCalledExactlyOnceWith(
+    chatId,
+    expect.stringContaining(`Prompt ID: ${promptId}`),
+    expect.any(Function),
+  );
+  expect(send.mock.calls.map(([, message]) => message)).toEqual([
+    "Earlier input",
+    expect.stringContaining("Current guide"),
+  ]);
+  expect((await bridge(workspaceId, chatId).coverage()).status).toBe(200);
+});
+
+it("rejects a stale resolution across handover and keeps a reply without a source held across restart", async () => {
+  const { id, chatId } = await escalateConflict();
+  const { turn, reply, started } = deferReport();
+  turn.mockImplementationOnce(async (_, message) => {
+    const promptId = message.split("\n")[0]?.slice("Prompt ID: ".length);
+    return JSON.stringify({ promptId, reason: "Resolved" });
+  });
+  await post(`/api/attention/questions/${id}/answer`, { answer: "Current guide" });
+  const promptId = await started;
+  const replacement = await replace(chatId);
+  reply(JSON.stringify({ promptId, reason: "Resolved", source: id }));
+  await reconciled(
+    () => turn.mock.calls.length === 2 && starts.slot("fixture")?.state === "waiting",
+  );
+  expect(turn.mock.calls.map(([agent]) => agent)).toEqual([chatId, replacement]);
+  await schedule(2000);
+  const retry = vi.spyOn(chats, "clarify");
+  await drained();
+  expect(retry).not.toHaveBeenCalled();
+  expect((await starts.currentWork(versionId))?.members[0]?.decisionId).toBe(id);
+});
+
+it("cannot use a resolution report to clear a scope failure observed during the turn", async () => {
+  const { id } = await escalateConflict();
+  const send = vi.spyOn(agents.manager(), "prompt");
+  const { reply, started } = deferReport();
+  await post(`/api/attention/questions/${id}/answer`, { answer: "Current guide" });
+  const promptId = await started;
+  const edit = (body: string) => server.request("PATCH", `/api/kanban/cards/${cardId}`, { body });
+  await edit("Changed scope");
+  await drained();
+  reply(JSON.stringify({ promptId, reason: "Resolved", source: id }));
+  await reconciled(() => starts.slot("fixture")?.state === "waiting");
+  expect(send).not.toHaveBeenCalled();
+  await edit("");
+  await reconciled(() => settled("fixture"));
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(server.services.jobs.list({ kind: clarification })).toHaveLength(1);
+});
+
+it("keeps an answered adviser escalation on the same issue until live scope recovers", async () => {
+  const { chatId, id } = await escalateConflict();
+  const edit = (body: string) => server.request("PATCH", `/api/kanban/cards/${cardId}`, { body });
   const send = vi.spyOn(agents.manager(), "prompt");
   const waiting = nextJob(chatId, "waiting");
+  const clarified = nextJob("fixture", "done", clarification);
   await post(`/api/attention/questions/${id}/answer`, { answer: "Current guide" });
   await waiting;
+  await clarified;
   await drained();
+  const launch = JSON.parse(readFileSync(join(scratch, "questions"), "utf8"));
+  expect(launch.argv).toEqual(
+    expect.arrayContaining([
+      "--no-session",
+      "--no-tools",
+      "--no-mcp",
+      "--no-extensions",
+      "--exclude-tools",
+      "*",
+    ]),
+  );
+  expect(launch.env).not.toContain("PI_SPORE_TOKEN");
+  expect(launch.text).toContain("Answer: Current guide");
   expect((await starts.currentWork(versionId))?.members[0]?.decisionId).toBe(id);
   expect(starts.slot("fixture")?.state).toBe("waiting");
   expect(send).not.toHaveBeenCalled();
@@ -751,6 +854,7 @@ it("keeps an answered adviser escalation on the same issue until live scope reco
   expect(starts.slot("fixture")?.state).toBe("waiting");
   await edit("Changed scope");
   await drained();
+  expect(server.services.jobs.list({ kind: clarification })).toHaveLength(1);
   expect(await homeQuestions()).toEqual([]);
   expect(resumed).not.toHaveBeenCalled();
   await edit("");

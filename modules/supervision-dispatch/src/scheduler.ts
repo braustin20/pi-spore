@@ -79,7 +79,7 @@ export function scheduler({ store, jobs, onStarted }: ServerHost, api: Scheduler
       }
       if (slot?.state === "active" && work.busy && !(work.pending && recheckInput)) continue;
       if (row.state === "returning") {
-        if (recheckInput) api.wake(reference);
+        if (recheckInput || row.decisionId) api.wake(reference);
         continue;
       }
       if (!isDeepStrictEqual(work, api.work(reference))) continue;

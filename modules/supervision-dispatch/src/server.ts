@@ -74,7 +74,8 @@ class Waiting extends ApiError {
     super(403, "supervision_denied", reason);
   }
 }
-type Review = "probe" | { consultation: string };
+type Review = "probe" | { consultation?: string; resolution?: string };
+const clarification = "supervision-dispatch.clarify";
 
 interface Claim {
   reference: string;
@@ -288,7 +289,13 @@ export const supervisionDispatchModule: ServerModule = {
       if (plan.openDecisions.length) throw denied("Resolve open decisions first");
       if (decision(path, review === "probe")) throw new Waiting("Resolve open decisions first");
       const holds = slots.exceptions(versionId, cardId);
-      if (holds.some((issue) => review !== "probe" || issue.cardId !== cardId))
+      if (
+        holds.some(
+          (issue) =>
+            issue.cardId !== cardId ||
+            (review !== "probe" && (issue.observed || review?.resolution !== issue.issueId)),
+        )
+      )
         throw new Waiting("Resolve the supervised exception first");
       for (const member of slots.members(versionId)) {
         if (
@@ -371,12 +378,21 @@ export const supervisionDispatchModule: ServerModule = {
       return slotCoverage(reserved, agentId);
     }
 
-    async function slotCoverage(reserved: Claim, agentId: string, returning = false) {
+    async function slotCoverage(
+      reserved: Claim,
+      agentId: string,
+      returning = false,
+      resolution?: string,
+    ) {
       const { reference } = reserved;
       const slot = slots.slot(reference);
       if (slot?.state !== (returning ? "queued" : "active"))
         throw denied("The workspace does not hold the required slot");
-      const checked = await checkCoverage(reserved, agentId);
+      const checked = await checkCoverage(
+        reserved,
+        agentId,
+        resolution ? { resolution } : undefined,
+      );
       return {
         ...checked,
         ticket: slot.ticket,
@@ -746,6 +762,19 @@ export const supervisionDispatchModule: ServerModule = {
         .inWorkspace(workspaceId)
         .some((agent) => agent.kind === "stage" && deliveries.state(agent.id).busy);
 
+    function resolution(row: Claim) {
+      const { versionId, cardId, reference } = row;
+      const plan = slots.plan(versionId);
+      if (plan?.state !== "active" || exchanges.consultation(reference)) return;
+      const holds = slots.exceptions(versionId, cardId);
+      const [issue] = holds;
+      if (holds.length !== 1 || !issue || issue.reference !== reference || issue.observed) return;
+      const report = exchanges.resolution({ projectId: plan.projectId, versionId, ...issue });
+      if (report) return { ...report, issueId: issue.issueId };
+    }
+    const clarifying = (reference: string) =>
+      host.jobs.list({ kind: clarification, key: reference, states: ["running"] }).length > 0;
+
     function work(row: Claim) {
       if (!row.chatId || !row.deliveryId) return;
       const pipeline = pipelines.pending(row.workspaceId);
@@ -785,18 +814,64 @@ export const supervisionDispatchModule: ServerModule = {
         ids,
         unresolved,
         failed: pending.some((id) => agents.deliveryState(id) === "failed"),
-        busy: busy || !!pipeline?.running || stageBusy(row.workspaceId),
+        busy:
+          busy || !!pipeline?.running || stageBusy(row.workspaceId) || clarifying(row.reference),
         pending,
         intent: pipeline?.intent,
       };
     }
-    function wake(reference: string) {
+    function wake(reference: string, scheduled = false) {
       const row = claim(reference);
       const current = row && work(row);
       if (!current || !row) return;
+      const report = scheduled && resolution(row);
+      if (report && report.state === "needed") {
+        if (!current.busy && slots.slot(reference)?.state === "active")
+          host.jobs.start(
+            clarification,
+            { reference, deliveryId: report.deliveryId },
+            { key: reference },
+          );
+        return;
+      }
       for (const id of current.ids) deliveries.wake(id);
       if (current.intent) pipelines.wake(row.workspaceId);
     }
+    host.jobs.define<{ reference: string; deliveryId: string }, never>(clarification, [
+      {
+        name: "clarify",
+        async run({ id, subject: { reference, deliveryId } }) {
+          const row = claim(reference);
+          const report = row && resolution(row);
+          if (!row || report?.state !== "needed" || report.deliveryId !== deliveryId)
+            return { next: null };
+          const coverage = await slotCoverage(row, report.agentId, false, report.issueId).catch(
+            () => undefined,
+          );
+          if (!coverage) return { next: null };
+          const recheck = () => {
+            coverage.recheck();
+            if (resolution(row)?.deliveryId !== deliveryId)
+              throw denied("The consultation changed");
+          };
+          const message = `Prompt ID: ${id}\nConsultation: ${report.issueId}\nApproved member: ${JSON.stringify(coverage.plan)}\n${report.message}`;
+          const reply = await agents
+            .clarify(report.agentId, message, recheck)
+            .catch(() => undefined);
+          return {
+            next: null,
+            commit() {
+              try {
+                recheck();
+              } catch {
+                return;
+              }
+              report.record(id, reply);
+            },
+          };
+        },
+      },
+    ]);
     host.routes.post("/plans/continue", async (c) => {
       const { workspaceId } = parseJsonBody(
         Type.Object({ workspaceId: id }, strict),
@@ -996,7 +1071,13 @@ export const supervisionDispatchModule: ServerModule = {
       const prior = claim(reference);
       if (!prior?.chatId) throw denied("Missing dispatch receipt");
       const replacement = scheduled ? work(prior)?.replacement : undefined;
-      const coverage = await slotCoverage(prior, replacement ?? prior.chatId, true);
+      const report = scheduled ? resolution(prior) : undefined;
+      const coverage = await slotCoverage(
+        prior,
+        replacement ?? prior.chatId,
+        true,
+        report?.state === "needed" ? report.issueId : undefined,
+      );
       return store.transaction(() => {
         coverage.recheck();
         if (scheduled) {
@@ -1264,8 +1345,20 @@ export const supervisionDispatchModule: ServerModule = {
             );
           }
         }
-        if (view.decisionId) return held(view.decisionId);
+        if (view.decisionId || clarifying(reference))
+          return held(view.decisionId ?? decisions[0]?.id);
         const open = decisions.find((decision) => decision?.state === "open");
+        const row =
+          verified && current?.() && (view.state === "queued" || view.state === "returning")
+            ? claim(reference)
+            : undefined;
+        const report = row && resolution(row);
+        if (report?.state === "needed" && decisions[0])
+          return {
+            ...view,
+            decisionId: decisions[0].id,
+            reason: "Waiting for a resolution report",
+          };
         if (
           open ||
           !verified ||
@@ -1273,7 +1366,9 @@ export const supervisionDispatchModule: ServerModule = {
           prior.some(
             (issue, index) =>
               issue.reference !== reference ||
-              (!issue.observed && decisions[index]?.id !== view.approvalId),
+              (!issue.observed &&
+                decisions[index]?.id !== view.approvalId &&
+                report?.state !== "reported"),
           ) ||
           decisions.some((decision) => !decision || decision.state === "closed")
         )
@@ -1303,7 +1398,7 @@ export const supervisionDispatchModule: ServerModule = {
       slots,
       inspect,
       work: activity,
-      wake,
+      wake: (reference) => wake(reference, true),
       dispatch: attempt(dispatch),
       reacquire: attempt((reference) => reacquire(reference, true)),
     });
@@ -1323,6 +1418,9 @@ export const supervisionDispatchModule: ServerModule = {
         schedule.changed(change === "chat" || change === "model");
     });
     deliveries.onSettled(() => schedule.changed(false));
+    host.jobs.onChange(({ kind, state }) => {
+      if (kind === clarification && state === "done") schedule.changed();
+    });
 
     host.provide(SupervisionDispatchKey, {
       currentWork: schedule.currentWork,

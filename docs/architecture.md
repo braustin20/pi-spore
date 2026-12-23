@@ -2851,13 +2851,23 @@ dispatch tool.
   request ID on Home. For a known server cause, file the fixed recommendation directly. Each adviser filing,
   linked gate or fallback records its issue ID and affected cards in `supervision_dispatch_exceptions` in
   the decision transaction. Aliases share the original hold. Repeated events and restarts use the same issue.
-  Store the cause separately from whether the server observed it. A reported conflict or consequential
-  change needs an observed scope problem; uncertainty needs a problem with evidence. A failed consultation
-  send does not clear either. An untyped gate can bind to an observed problem on the member while open,
-  not to an unrelated incident after the answer. A linked result approval has its own acceptance proof.
-  A healthy check alone cannot clear an unverified report. Once all gates are decided and the observed
-  problems have cleared, recheck normal admission. A later incident can get a new decision. No answer
-  starts a retry or grants authority.
+  Store the cause separately from whether the server observed it. Match reported conflicts and consequential
+  changes to scope problems, uncertainty to evidence. A failed consultation send does not clear either.
+  An untyped gate can bind to an observed problem on the member while open, not to an unrelated incident
+  after the answer. A linked result approval has its own acceptance proof. No answer starts a retry or
+  grants authority.
+- **Conversation-only recovery** (ADR 0240). If the only hold is an answered adviser escalation and no
+  matching failure was observed, use the assigned return's ticket and an active slot for a
+  `supervision-dispatch.clarify` job. Leave the normal queue untouched. `AgentsKey.clarify` takes a live
+  process slot and starts a sessionless `spore/auto` process for the current orchestrator. Load only the
+  router and catalog, exclude all tools and MCP, and give it no bridge token. Check the model and assignment
+  before sending the approved member and Home exchange. Accept only the final RPC reply to that started
+  prompt, never a transcript or chat submission.
+  `attention_resolution_reports` records one outcome per assigned return, with the prompt, request, Home
+  and participant IDs. Only a matching prompt ID, reason and source count as a report. Inconclusive turns
+  stay held. A verified replacement gets its own return. The scheduler checks the live assignment, holds,
+  scope and evidence again before clearing the issue. Observed problems still require actual recovery.
+  Normal delivery and pipeline checks still apply. A later incident can get a new decision.
 - `SupervisionDispatchKey.currentWork(versionId)` reads the plan, active limit, occupied count, card states,
   reasons, related IDs and next eligible card order from the owners. It returns no message, plan text,
   file contents or raw errors. Only verified merges and accepted current results count as complete.

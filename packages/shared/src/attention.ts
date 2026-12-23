@@ -93,6 +93,12 @@ export const AssignedReply = Type.Object(
 );
 export type AssignedReply = Static<typeof AssignedReply>;
 
+export const ResolutionReport = Type.Object(
+  { promptId: requestId, reason: requiredText(800), source: requiredText(300) },
+  strict,
+);
+export type ResolutionReport = Static<typeof ResolutionReport>;
+
 export const AskProjectAgentRequest = Type.Object(
   {
     question: requiredText(1_500),

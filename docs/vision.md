@@ -242,6 +242,9 @@ not built in v1.
 - R11.15 Surface a supervised exception once on Home with a recommendation, even before dispatch or if
   consultation fails. Keep the affected work and dependents held across restarts and chat changes until
   the user answers and the underlying problem clears. Recheck admission without a separate release.
+  For a conversation-only conflict, the assigned orchestrator may explain how the Home answer resolves
+  it within the approved plan. Require an isolated turn without tools, a reason, a checkable source and
+  fresh scheduler checks. Neither the answer nor the report grants permission to work.
   Ordinary waits and status requests alone need no escalation.
 
 ## R12. Actions

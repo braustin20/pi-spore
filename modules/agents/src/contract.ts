@@ -153,6 +153,8 @@ export class QuestionInterrupted extends Error {}
 export type DispatchQuestion = (send: (evidence: string) => Promise<string>) => Promise<string>;
 
 export interface Agents {
+  /** One tool-free orchestrator turn. Returns only the final reply to an accepted prompt. */
+  clarify(agentId: string, message: string, recheck: () => void): Promise<string>;
   answerProjectQuestion(
     checkAccess: () => Promise<void>,
     dispatch: DispatchQuestion,
