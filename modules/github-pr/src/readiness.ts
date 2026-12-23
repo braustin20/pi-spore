@@ -219,23 +219,19 @@ export function assessOpen(
   const items = complete(comments).map((c) => feedback("comment", c));
   for (const review of decisions)
     if (review.body || review.lastEditedAt) items.push(feedback("review", review));
-  const bots: PublicationFeedback[] = [];
   for (const thread of complete(reviewThreads)) {
     const replies = complete(thread.comments).map((c) => feedback("inline", c));
     if (!replies.length) return { state: "hold", reason: "Missing review thread comments" };
-    if (thread.isResolved) items.push(...replies);
-    else if (replies.some((r) => !r.bot))
+    if (!thread.isResolved && replies.some((r) => !r.bot))
       return { state: "hold", reason: "Unresolved human review thread", checks: status };
-    else bots.push(...replies);
+    items.push(...replies);
   }
   const feedbackId = createHash("sha256")
     .update(JSON.stringify([url, headId, reviewDecision, comments, reviews, reviewThreads]))
     .digest("hex");
-  if (items.length) {
-    if (feedbackId === routineBots) bots.push(...items.filter((item) => item.bot));
-    else if (feedbackId !== nonblocking)
-      return { state: "triage", checks: status, digest: feedbackId, feedback: items };
-  }
+  if (items.length && feedbackId !== routineBots && feedbackId !== nonblocking)
+    return { state: "triage", checks: status, digest: feedbackId, feedback: items };
+  const bots = feedbackId === routineBots ? items.filter((item) => item.bot) : [];
 
   if (
     pending ||

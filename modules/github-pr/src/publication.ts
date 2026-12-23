@@ -147,6 +147,23 @@ export function publications(
     });
   }
 
+  async function reviewRevision(
+    caller: BridgeCaller,
+    { base, line, headId }: Pick<PublicationInspection, "base" | "line" | "headId">,
+  ) {
+    const read = pipelines.reviewedPublication;
+    if (!read) throw new ApiError(422, "not_supported", "No supervised review evidence provider");
+    const revision = { base, line, headId };
+    const review = await read(caller, revision);
+    return {
+      ...review,
+      async verify() {
+        const fresh = await read(caller, revision);
+        if (fresh.runId !== review.runId || fresh.from !== review.from) throw uncertain();
+      },
+    };
+  }
+
   async function inspect(
     target: PublicationTarget,
     launch?: () => void,
@@ -238,11 +255,8 @@ export function publications(
         launch && result.state === "ready"
           ? await check?.({ workspaceId: id, agentId }, { projectId, repository, base, line })
           : undefined;
-      const review = await pipelines.reviewedPublication?.(
-        { workspaceId: id, agentId },
-        { base, line, headId },
-      );
-      if (review?.runId !== runId) throw uncertain();
+      const review = await reviewRevision({ workspaceId: id, agentId }, { base, line, headId });
+      if (review.runId !== runId) throw uncertain();
       await reviewedTarget(workspace, { repository, line, headId, baseId }, review.from);
       const recheck = () => {
         review.recheck();
@@ -265,6 +279,7 @@ export function publications(
       if (fresh.pr.state !== "OPEN" || fresh.baseId !== baseId) throw uncertain();
       const final = assessOpen(fresh.pr, baseId, nonblocking, routineBots);
       if (final.state !== "ready") return final;
+      await review.verify();
       let submitted = false;
       try {
         await gh
@@ -397,9 +412,7 @@ export function publications(
     const authority = await check?.(caller, { projectId, repository, base, line });
     if (!authority || held(workspaceId) || load(workspaceId)?.mergeSubmittedAt != null)
       throw denied();
-    if (!pipelines.reviewedPublication)
-      throw new ApiError(422, "not_supported", "No supervised review evidence provider");
-    const review = await pipelines.reviewedPublication(caller, { base, line, headId });
+    const review = await reviewRevision(caller, proposal);
     const recheck = () => {
       local.refusePending(workspaceId);
       authority.recheck();
@@ -432,7 +445,7 @@ export function publications(
       await gh.verifyTarget(path, proposal, row?.head ?? undefined, row?.number ?? undefined);
     }
     recheck();
-    return { authority, runId: review.runId, send, recheck, workspace };
+    return { authority, runId: review.runId, send, verify: review.verify, recheck, workspace };
   }
 
   const preflightPublication: PullRequests["preflightPublication"] = async (
@@ -458,7 +471,8 @@ export function publications(
     const proposal = Object.freeze({ ...inspection });
     const { repository, line, base, baseId, headId, title, body } = proposal;
     let row = load(id);
-    if (operation === "update" && !row?.number) throw denied();
+    if ((row && row.agentId !== agentId) || (operation === "update" && !row?.number))
+      throw denied();
     busy.add(id);
     try {
       const first = await prepare(caller, proposal, row);
@@ -530,7 +544,7 @@ export function publications(
           number: row?.number ?? null,
           url: row?.url ?? null,
         };
-        await first.send(() =>
+        await first.send(first.verify, () =>
           store.transaction(() => {
             recheck();
             save(pushing);
@@ -542,6 +556,7 @@ export function publications(
       if (!row || row.head !== headId) throw uncertain();
       if (row.phase === "pushed") {
         const ready = await prepare(caller, proposal, row);
+        await ready.verify();
         const creating = { ...row, phase: "creating", submittedAt: host.now() } as const;
         store.transaction(() => {
           recheck();

@@ -105,6 +105,9 @@ export const MIGRATIONS = [
      digest TEXT NOT NULL,
      verdict TEXT NOT NULL
    )`,
+  // Previously no user approval could include publication. Keep claims bound, but deny sends.
+  `UPDATE supervision_dispatch_grants SET active = 0
+   WHERE json_type(authorization, '$.publication') IS NOT NULL`,
 ];
 
 export const Control = Type.Object(

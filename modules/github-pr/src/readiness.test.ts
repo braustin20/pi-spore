@@ -42,7 +42,7 @@ async function published() {
         args.map((arg) => (arg === url ? origin : arg)),
         {
           ...options,
-          env: { ...options.env, GIT_ALLOW_PROTOCOL: "file" },
+          env: { ...options.env, GIT_ALLOW_PROTOCOL: "file", SPORE_PUSH_URL: origin },
         },
       );
       pushed = true;
@@ -321,10 +321,21 @@ it("invalidates nonblocking triage on edits and new reviews and holds unresolved
     comments: page({ ...bot, state: "SUBMITTED" }),
   };
   pr.reviewThreads = page(thread);
+  const inline = await assess();
+  if (inline.state !== "triage") throw new Error(inline.state);
+  expect(inline.feedback).toMatchObject([{ bot: true, kind: "inline" }]);
   pr.statusCheckRollup.state = "PENDING";
-  expect(await assess()).toMatchObject({ state: "pending" });
+  expect(await assess(undefined, inline.digest)).toMatchObject({ state: "pending" });
   pr.statusCheckRollup.state = "SUCCESS";
-  expect(await assess()).toMatchObject({ state: "routine", bots: [{ bot: true }] });
+  expect(await assess(undefined, inline.digest)).toMatchObject({
+    state: "routine",
+    bots: [{ bot: true }],
+  });
+  pr.comments = page(comment);
+  const combined = await assess(undefined, inline.digest);
+  if (combined.state !== "triage") throw new Error(combined.state);
+  expect(combined.feedback).toMatchObject([{ bot: false }, { bot: true, kind: "inline" }]);
+  expect(await assess(combined.digest)).toMatchObject({ state: "ready" });
   thread.comments = page({ ...bot, state: "SUBMITTED" }, { ...comment, state: "SUBMITTED" });
   expect(await assess(edited.digest)).toMatchObject({ state: "hold" });
 });

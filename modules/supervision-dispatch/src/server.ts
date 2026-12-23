@@ -183,7 +183,6 @@ export const supervisionDispatchModule: ServerModule = {
       store.get<Claim>("SELECT * FROM supervision_dispatch_claims WHERE reference = ?", reference);
 
     const publicationIssue = (id: string) => `publication:${id}`;
-    // A stopped plan cannot raise a decision for a late receipt.
     home.register("supervision-dispatch", () =>
       prs.unreconciledPublications().flatMap(({ workspaceId, reference, at, detail }) => {
         const reserved = claim(reference);
@@ -192,11 +191,6 @@ export const supervisionDispatchModule: ServerModule = {
         const plan = slots.plan(versionId);
         if (
           !plan ||
-          (plan.state !== "ended" &&
-            !(
-              plan.state === "paused" &&
-              prs.publicationStatus(workspaceId)?.mergeSubmittedAt != null
-            )) ||
           exchanges.decision({
             projectId: plan.projectId,
             versionId,
@@ -209,7 +203,10 @@ export const supervisionDispatchModule: ServerModule = {
           {
             id: workspaceId,
             at,
-            title: `Check GitHub after supervision ${plan.state}`,
+            title:
+              plan.state === "active"
+                ? "Check the submitted GitHub operation"
+                : `Check GitHub after supervision ${plan.state}`,
             detail,
             href: `#/workspaces/${workspaceId}`,
           },

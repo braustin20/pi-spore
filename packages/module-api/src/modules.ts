@@ -51,7 +51,7 @@ export interface Exec {
   (command: string, args: readonly string[], options: ExecOptions): Promise<ExecResult>;
 }
 
-/** Optional VCS publication capability. Preparation is read-only; recheck runs at process dispatch. */
+/** Preparation is read-only. Verify evidence after setup, then submit synchronously at dispatch. */
 export interface ReviewedPushOps {
   publicationRepository(path: string): Promise<string>;
   prepareReviewedPush(
@@ -65,7 +65,7 @@ export interface ReviewedPushOps {
       /** Only trusted evidence of an owned branch permits a fast-forward. Omit for creation. */
       expectedPriorHeadId?: string;
     },
-  ): Promise<(recheck: () => void) => Promise<void>>;
+  ): Promise<(verify: () => Promise<void>, submit: () => void) => Promise<void>>;
 }
 
 export interface HomePaths {

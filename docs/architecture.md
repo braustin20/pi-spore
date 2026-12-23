@@ -796,11 +796,11 @@ interface ChangeOps {
     clean tree and unique fork of the verified GitHub base commit and reviewed head. Push only the pinned
     commit to the exact branch at the verified literal push address, without force, extra tags or submodule
     pushes. At send time refuse to displace a pre-push hook, including one at a custom hooks path.
-    Set up a temporary hook for this command only, then recheck authority synchronously at launch.
-    Before Git sends an update the hook requires exactly the pinned head and branch and an advertised
-    old ID of zero (creation). Only a trusted `expectedPriorHeadId` permits a fast-forward from that
-    commit instead. Only the owned publication record supplies it, from a confirmed push. Git still
-    rejects races at the receiver. Require both hook confirmation and matching Git porcelain. Missing
+    Set up a temporary hook for this command only, revalidate the destination and review evidence,
+    then recheck authority synchronously at launch. Before Git sends an update the hook requires
+    the exact push URL, pinned head and branch and an advertised old ID of zero (creation).
+    For updates require `expectedPriorHeadId` from a confirmed push on the owned publication record.
+    Git still rejects races at the receiver. Require hook confirmation and matching Git porcelain. Missing
     evidence after launch leaves the effect uncertain, not proof of ownership. Keep diagnostics private.
     `GIT_TERMINAL_PROMPT=0`, so a missing credential fails instead of waiting.
 - Git integrate (`modules/vcs-git/src/integrate.ts`): `merge`, `commit`, and `abort` first read the copy's current
@@ -2283,9 +2283,11 @@ Requirements R9.
     ordinary per-PR approvals, manual Merge and watch controls.
   - `openPullRequest` runs delegated preflight internally. `github_pr_publications` binds one workspace and
     reference to hashes of the assignment, inspection and reviewed run. Store no body or command output.
-    At Git's guarded launch and again before `gh pr create` with explicit repo and head, recheck the intent,
-    lease, generation, run and decisions and commit the submitted state synchronously. No transaction spans
-    a network call. Record each confirmed push head and exact create URL and number even if authority lapsed.
+    After setup and GitHub reads, repeat the full review, gate snapshot, proof and clean checkout checks
+    before each push, create or merge. At Git's guarded launch and again before `gh pr create` with
+    explicit repo and head, recheck the intent, lease, generation, run and decisions and commit the
+    submitted state synchronously. No transaction spans a network call. Record each confirmed push head
+    and exact create URL and number even if authority lapsed.
     Re-read GitHub before creation and verify the original open PR, text, branch, head and history before
     recording it and for every update. Only a newly reviewed head can advance the last confirmed head.
   - `PullRequestsKey.assessPublication` is a fresh read, not a grant. Given the assignment, repository, line
@@ -2298,8 +2300,9 @@ Requirements R9.
     cancelled runs block readiness without triggering a routine fix. Hold unresolved human
     threads and requested changes. A later approval by the same reviewer supersedes their earlier request,
     but never overrides a current changes-requested decision. Other comments and review text need triage, even on
-    green checks. Only a trusted caller can supply the assigned chat's nonblocking digest for that PR,
-    head and exact feedback including edits.
+    green checks. Include unresolved bot-only threads in the same triage. Only the assigned chat's
+    routine-bots verdict permits automated bot fixes. A nonblocking verdict clears all comments for
+    that PR, head and exact feedback including edits.
     Missing, inconsistent or truncated evidence (including any connection over 100 items) holds. A merged
     PR instead needs the exact identity, reviewed head and merge commit, not a live checkout or unchanged
     branch tips. No assessment sends, schedules or persists anything. GitHub cannot lock feedback to a
@@ -2323,9 +2326,9 @@ Requirements R9.
     intent. Skip a confirmed push and reconcile a returned PR identity without recreating it. Never infer
     ownership from a matching branch or PR. An interrupted submission without a receipt, ambiguous target or
     incomplete review leaves a sticky `github_pr_holds` entry. Dispatch raises a supervised evidence exception
-    on Home. An answer alone cannot clear it. After End the scheduler stays off. For a submitted operation
-    still awaiting reconciliation, Home shows one read-only notice with the known outcome, including the PR
-    number if confirmed, unless a supervised decision already covered it. No automatic retries.
+    on Home. An answer alone cannot clear it. After End the scheduler stays off. In every plan state,
+    Home shows a read-only notice for an unreconciled submission with the known outcome, including
+    the PR number if confirmed, unless a supervised decision already covered it. No automatic retries.
   - On the active reconciliation job, `PullRequestsKey.mergePublication`
     checks the reviewed revision, checkout, current gates and grant. Read GitHub again after admission,
     including the original PR, base, head, checks, reviews and exact feedback verdicts. Route changed
@@ -2334,8 +2337,10 @@ Requirements R9.
     repository, number and `--match-head-commit`. Never enable auto-merge or resubmit, even on timeout.
   - A command exit is not proof. `reconcileMerge` checks the original binding and reviewed head against
     fresh GitHub merge evidence from the project folder. The stored agent ID identifies the publication
-    even after End. Older publications without the agent ID cannot authorize a merge. They retain read-only
-    verification by PR URL, number, line, base, published head and merge commit through archive.
+    even after End. Upgrade deactivates publication grants issued before opt-in was available, keeping
+    their workspace bindings. Receipts without the assigned agent ID cannot authorize any send.
+    They retain read-only verification by PR URL, number, line, base, published head and merge commit
+    through archive.
     The discover job also reconciles outstanding submissions read-only across restarts.
     Refresh cannot replace the head or undo a verified result. Record `mergeOid` with the publication
     and PR view before scheduling normal auto-archive in the same transaction. `publicationStatus` exposes

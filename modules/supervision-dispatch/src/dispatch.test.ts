@@ -1648,6 +1648,8 @@ async function reviewedWorkspace(next?: "independent" | "dependent") {
   const creates: (readonly string[])[] = [];
   const merges: (readonly string[])[] = [];
   const hooks: {
+    guardingPush?: () => void;
+    preparingCreate?: () => void;
     pushed?: () => Promise<void>;
     created?: () => Promise<void>;
     assess?: () => void;
@@ -1738,6 +1740,7 @@ async function reviewedWorkspace(next?: "independent" | "dependent") {
       if (args.join(" ").includes("pullRequests")) expect(args.join(" ")).toContain("CLOSED");
       const assessing = args.join(" ").includes("reviewThreads") && target.pullRequests.totalCount;
       if (assessing) hooks.assess?.();
+      if (target.head && !target.pullRequests.totalCount) hooks.preparingCreate?.();
       const repository = assessing
         ? {
             ...target,
@@ -1761,6 +1764,7 @@ async function reviewedWorkspace(next?: "independent" | "dependent") {
         : target;
       return { code: 0, stdout: JSON.stringify({ data: { repository } }), stderr: "" };
     }
+    if (command === "git" && args.includes("hooks/pre-push")) hooks.guardingPush?.();
     if (command === "git" && args.includes("push")) {
       pushes.push(args);
       const origin = join(scratch, "origin.git");
@@ -1768,7 +1772,7 @@ async function reviewedWorkspace(next?: "independent" | "dependent") {
       const result = await realExec(
         command,
         args.map((arg) => (arg === `${target.url}.git` ? origin : arg)),
-        { ...options, env: { ...options.env, GIT_ALLOW_PROTOCOL: "file" } },
+        { ...options, env: { ...options.env, GIT_ALLOW_PROTOCOL: "file", SPORE_PUSH_URL: origin } },
       );
       if (result.code === 0 && line) {
         pr.headRefName = line;
@@ -2116,16 +2120,18 @@ it("cancels a persisted ordinary watch and refuses a manual merge before a possi
   expect(merges).toEqual([]);
 });
 
-it.each(["changes requested", "revocation", "head substitution"])(
+it.each(["changes requested", "revocation", "head substitution", "gate change"])(
   "blocks a merge on last-read %s",
   { timeout: 15_000 },
   async (change) => {
-    const { send, hooks, evidence, restart, merges, pr, reference } = await reviewedWorkspace();
+    const { send, hooks, evidence, restart, merges, pr, reference, config } =
+      await reviewedWorkspace();
     expect((await send()).status).toBe(201);
     let reads = 0;
     hooks.assess = () => {
       if (++reads !== 3) return;
-      if (change === "revocation") activate(false, reference);
+      if (change === "gate change") writeFileSync(config, "");
+      else if (change === "revocation") activate(false, reference);
       else if (change === "head substitution") pr.headRefOid = "b".repeat(40);
       else evidence.reviewDecision = "CHANGES_REQUESTED";
     };
@@ -2341,14 +2347,59 @@ it("blocks ambiguous push URLs, mismatched GitHub targets, prior PRs and revocat
   const { prepareReviewedPush } = publish;
   vi.spyOn(publish, "prepareReviewedPush").mockImplementationOnce(async (...args) => {
     const send = await prepareReviewedPush(...args);
-    return async (recheck) => {
+    return async (verify, submit) => {
       expect((await control("pause", 1)).status).toBe(200);
-      return send(recheck);
+      return send(verify, submit);
     };
   });
   expect((await send()).status).toBe(403);
   expect(starts.plan(versionId)?.state).toBe("paused");
   expect(pushes).toEqual([]);
+});
+
+it.each(["push", "create"])(
+  "blocks a gate change during final %s preparation",
+  { timeout: 15_000 },
+  async (step) => {
+    const { send, pushes, creates, hooks, config } = await reviewedWorkspace();
+    hooks[step === "push" ? "guardingPush" : "preparingCreate"] = () => writeFileSync(config, "");
+    expect((await send()).status).toBe(409);
+    expect(pushes).toHaveLength(step === "push" ? 0 : 1);
+    expect(creates).toHaveLength(0);
+  },
+);
+
+it("revokes pre-activation publication grants without reopening ordinary routes", {
+  timeout: 15_000,
+}, async () => {
+  const { send, pushes, restart } = await reviewedWorkspace();
+  server.store.run(
+    "DELETE FROM core_migrations WHERE module = 'supervision-dispatch' AND version = 12",
+  );
+  await restart();
+  expect((await send()).status).toBe(403);
+  expect((await send("pr", { title: "Replacement", body: "" })).status).toBe(400);
+  expect((await send("push", {})).status).toBe(400);
+  expect(pushes).toHaveLength(0);
+});
+
+it("never creates from a pushed receipt missing the assigned agent", {
+  timeout: 15_000,
+}, async () => {
+  const { send, hooks, caller, restart, pushes, creates } = await reviewedWorkspace();
+  hooks.pushed = async () => {
+    await control("pause", 1);
+  };
+  expect((await send()).status).toBe(403);
+  server.store.run(
+    "UPDATE github_pr_publications SET agentId = NULL WHERE workspaceId = ?",
+    caller.workspaceId,
+  );
+  await restart();
+  await control("resume", 2);
+  expect((await send()).status).toBe(403);
+  expect(pushes).toHaveLength(1);
+  expect(creates).toHaveLength(0);
 });
 
 it("resumes the same pushed proposal and reconciles a late create receipt after restart", {
@@ -2360,6 +2411,9 @@ it("resumes the same pushed proposal and reconciles a late create receipt after 
   };
   expect((await send()).status).toBe(403);
   expect(creates).toHaveLength(0);
+  expect(await publicationNotices()).toMatchObject([
+    { detail: expect.stringContaining("branch was pushed") },
+  ]);
   expect((await control("resume", 2)).status).toBe(200);
   hooks.created = async () => {
     await control("pause", 3);
@@ -2367,6 +2421,9 @@ it("resumes the same pushed proposal and reconciles a late create receipt after 
   expect((await send()).status).toBe(403);
   expect(prs.storedOpen(caller.workspaceId)).toBeUndefined();
   await restart();
+  expect(await publicationNotices()).toMatchObject([
+    { detail: expect.stringContaining(`#${pr.number}`) },
+  ]);
   expect((await control("resume", 4)).status).toBe(200);
   expect((await send()).status).toBe(201);
   expect(prs.storedOpen(caller.workspaceId)?.url).toBe(pr.url);

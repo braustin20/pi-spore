@@ -502,7 +502,8 @@ export function createGitChanges(exec: Exec): ChangeOps {
 // Compare the whole input: Git must propose exactly one update, including the advertised old OID.
 const PRE_PUSH = `#!/usr/bin/env node
 const fs = require('node:fs');
-if (!fs.readFileSync(0).equals(Buffer.from(process.env.SPORE_PUSH_UPDATE))) process.exit(1);
+if (process.argv[3] !== process.env.SPORE_PUSH_URL ||
+    !fs.readFileSync(0).equals(Buffer.from(process.env.SPORE_PUSH_UPDATE))) process.exit(1);
 fs.writeFileSync(process.argv[1] + '.ok', '', { flag: 'wx' });
 `;
 
@@ -618,7 +619,7 @@ export function createGitPublish(exec: Exec): PublishOps & ReviewedPushOps {
       } catch {
         throw invalid();
       }
-      return async (recheck) => {
+      return async (verify, submit) => {
         const failed = () => {
           throw new ApiError(409, "push_failed", "Reviewed push failed or could not be confirmed");
         };
@@ -628,7 +629,9 @@ export function createGitPublish(exec: Exec): PublishOps & ReviewedPushOps {
           await installPushGuard(run, cwd, hook).catch(failed);
           const refspec = `${headId}:${branch}`;
           const old = expectedPriorHeadId ?? "0".repeat(headId.length);
-          recheck();
+          if ((await destination(cwd, line).catch(failed)).url !== pushUrl) failed();
+          await verify();
+          submit();
           const result = await exec(
             "git",
             [
@@ -650,6 +653,7 @@ export function createGitPublish(exec: Exec): PublishOps & ReviewedPushOps {
               env: {
                 GIT_TERMINAL_PROMPT: "0",
                 LC_ALL: "C",
+                SPORE_PUSH_URL: pushUrl,
                 SPORE_PUSH_UPDATE: `${headId} ${headId} ${branch} ${old}\n`,
               },
             },
