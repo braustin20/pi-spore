@@ -17,7 +17,7 @@ export const readinessFields = (number: number) => `
       ... on StatusContext { id name:context state isRequired(pullRequestNumber:${number}) }
     } }
   }
-  reviews(first:100) { ${page} nodes { ${comment} state } }
+  reviews(first:100) { ${page} nodes { ${comment} state submittedAt } }
   comments(first:100) { ${page} nodes { ${comment} } }
   reviewThreads(first:100) { ${page} nodes {
     id isResolved comments(first:100) { ${page} nodes { ${comment} state } }
@@ -91,15 +91,22 @@ const OpenEvidence = Type.Object({
     Type.Null(),
     Type.Enum(["APPROVED", "CHANGES_REQUESTED", "REVIEW_REQUIRED"]),
   ]),
-  statusCheckRollup: Type.Object({
-    commit: Type.Object({ oid }),
-    state: status,
-    contexts: connection(context),
-  }),
+  statusCheckRollup: Type.Union([
+    Type.Null(),
+    Type.Object({
+      commit: Type.Object({ oid }),
+      state: status,
+      contexts: connection(context),
+    }),
+  ]),
   comments: connection(Type.Object(message)),
   reviews: connection(
     Type.Object({
       ...message,
+      submittedAt: Type.Union([
+        Type.Null(),
+        Type.String({ pattern: "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?Z$" }),
+      ]),
       state: Type.Enum(["APPROVED", "CHANGES_REQUESTED", "COMMENTED", "DISMISSED", "PENDING"]),
     }),
   ),
@@ -138,16 +145,30 @@ export function assessOpen(
     reviews,
     reviewThreads,
   } = parse(OpenEvidence, pr, "PR evidence");
-  const checks = complete(rollup.contexts);
+  const checks = rollup ? complete(rollup.contexts) : [];
   const decisions = complete(reviews);
-  if (baseRefOid !== baseId || rollup.commit.oid !== headId || mergeable === "CONFLICTING")
-    return { state: "hold", reason: "Conflicting base, head or check evidence" };
   if (
-    reviewDecision === "CHANGES_REQUESTED" ||
-    decisions.some((r) => r.state === "CHANGES_REQUESTED")
+    baseRefOid !== baseId ||
+    (rollup && rollup.commit.oid !== headId) ||
+    mergeable === "CONFLICTING"
   )
+    return { state: "hold", reason: "Conflicting base, head or check evidence" };
+  const approvals = decisions.filter((r) => r.state === "APPROVED" && r.submittedAt);
+  const outstanding = decisions.some(
+    (request) =>
+      request.state === "CHANGES_REQUESTED" &&
+      !approvals.some(
+        (approval) =>
+          approval.author.__typename === request.author.__typename &&
+          approval.author.login === request.author.login &&
+          approval.submittedAt &&
+          request.submittedAt &&
+          Date.parse(approval.submittedAt) > Date.parse(request.submittedAt),
+      ),
+  );
+  if (reviewDecision === "CHANGES_REQUESTED" || outstanding)
     return { state: "hold", reason: "Changes requested" };
-  if (reviewDecision === "APPROVED" && !decisions.some((r) => r.state === "APPROVED"))
+  if (reviewDecision === "APPROVED" && !approvals.length)
     return { state: "hold", reason: "Missing approving review" };
 
   const items = complete(comments).map((c) => feedback("comment", c));
@@ -170,7 +191,8 @@ export function assessOpen(
     else if (result === "FAILURE" || result === "ERROR" || result === "TIMED_OUT")
       failed.push({ name: check.name, required: check.isRequired });
   }
-  if (failed.length > 0 !== (rollup.state === "FAILURE" || rollup.state === "ERROR"))
+  if (rollup?.state === "PENDING" || rollup?.state === "EXPECTED") pending = true;
+  else if (failed.length > 0 !== (rollup?.state === "FAILURE" || rollup?.state === "ERROR"))
     return { state: "hold", reason: "Check results disagree with GitHub's summary" };
   const feedbackId = createHash("sha256")
     .update(JSON.stringify([url, headId, reviewDecision, comments, reviews, reviewThreads]))
@@ -181,23 +203,21 @@ export function assessOpen(
       return { state: "triage", digest: feedbackId, feedback: items };
   }
 
-  if (failed.length || bots.length) {
-    const digest = createHash("sha256")
-      .update(JSON.stringify([feedbackId, failed, bots]))
-      .digest("hex");
-    return { state: "routine", digest, number, headId, failed, bots };
-  }
   if (
     pending ||
-    rollup.state === "PENDING" ||
-    rollup.state === "EXPECTED" ||
     reviewDecision === "REVIEW_REQUIRED" ||
     decisions.some((r) => r.state === "PENDING") ||
     mergeable === "UNKNOWN" ||
     mergeStateStatus === "UNKNOWN"
   )
     return { state: "pending", reason: "Waiting for checks, reviews or mergeability" };
-  if (rollup.state !== "SUCCESS" || mergeStateStatus !== "CLEAN")
+  if (failed.length || bots.length) {
+    const digest = createHash("sha256")
+      .update(JSON.stringify([feedbackId, failed, bots]))
+      .digest("hex");
+    return { state: "routine", digest, number, headId, failed, bots };
+  }
+  if (mergeStateStatus !== "CLEAN")
     return { state: "hold", reason: "GitHub has not confirmed a clean merge" };
   return { state: "ready", number, headId };
 }

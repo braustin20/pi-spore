@@ -2286,9 +2286,11 @@ Requirements R9.
   - `PullRequestsKey.assessPublication` is a fresh read, not a grant. Given the assignment, repository, line
     and base, match the one published receipt, text, PR history and head. An open PR needs the inspected
     base commit, current clean checkout, verified Git destination and same passing supervised review. Require
-    GitHub's clean merge state and complete passing head checks. Pending checks or required reviews wait.
-    Changes requested or an unresolved human thread hold. Failed CI and open bot-only threads return routine
-    feedback with the assessed PR number and head. Other comments and review text need triage, even on
+    GitHub's clean merge state and complete passing head checks. A null rollup means no checks; a missing
+    field is incomplete evidence. Pending checks or reviews defer routine fixes even with failed CI or
+    open bot-only threads. Those fixes carry the assessed PR number and head. Hold unresolved human
+    threads and requested changes. A later approval by the same reviewer supersedes their earlier request,
+    but never overrides a current changes-requested decision. Other comments and review text need triage, even on
     green checks. Only a trusted caller can supply the assigned chat's nonblocking digest for that PR,
     head and exact feedback including edits.
     Missing, inconsistent or truncated evidence (including any connection over 100 items) holds. A merged

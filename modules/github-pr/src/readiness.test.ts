@@ -175,6 +175,20 @@ it("waits for checks and required reviews and requires the published reviewed ru
   expect(await assess()).toMatchObject({ state: "pending" });
   Object.assign(check, { status: "COMPLETED", conclusion: "FAILURE" });
   pr.statusCheckRollup.state = "FAILURE";
+  pr.statusCheckRollup.contexts = page(check, {
+    ...check,
+    id: "waiting",
+    status: "QUEUED",
+    conclusion: null,
+  });
+  expect(await assess()).toMatchObject({ state: "pending" });
+  pr.statusCheckRollup.contexts = page(check);
+  pr.reviewDecision = "REVIEW_REQUIRED";
+  expect(await assess()).toMatchObject({ state: "pending" });
+  pr.reviewDecision = null;
+  pr.reviews = page({ ...comment, body: "", state: "PENDING", submittedAt: null });
+  expect(await assess()).toMatchObject({ state: "pending" });
+  pr.reviews = page();
   expect(await assess()).toMatchObject({
     state: "routine",
     number: 1,
@@ -191,6 +205,40 @@ it("waits for checks and required reviews and requires the published reviewed ru
   expect(await assess()).toMatchObject({ state: "hold" });
 });
 
+it("clears a change request only on a later approval by that reviewer", async () => {
+  const { assess, pr } = await published();
+  const request = {
+    ...comment,
+    body: "",
+    state: "CHANGES_REQUESTED",
+    submittedAt: comment.updatedAt,
+  };
+  const approval = {
+    ...request,
+    id: "approval",
+    state: "APPROVED",
+    submittedAt: "2026-01-02T00:00:00Z",
+  };
+  pr.reviewDecision = "APPROVED";
+  pr.reviews = page(request, { ...approval, author: { ...author, login: "another" } });
+  expect(await assess()).toMatchObject({ state: "hold" });
+  pr.reviews = page(approval, request);
+  expect(await assess()).toMatchObject({ state: "ready" });
+  pr.reviewDecision = "CHANGES_REQUESTED";
+  expect(await assess()).toMatchObject({ state: "hold" });
+});
+
+it("accepts no check rollup only with affirmative merge readiness", async () => {
+  const { assess, pr } = await published();
+  Object.assign(pr, { statusCheckRollup: null });
+  expect(await assess()).toMatchObject({ state: "ready" });
+  pr.mergeStateStatus = "BLOCKED";
+  expect(await assess()).toMatchObject({ state: "hold" });
+  pr.mergeStateStatus = "CLEAN";
+  Reflect.deleteProperty(pr, "statusCheckRollup");
+  expect(await assess()).toMatchObject({ state: "hold" });
+});
+
 it("holds incomplete, conflicting and unavailable evidence even with green checks", async () => {
   const { assess, pr, check, headId, offline } = await published();
   pr.statusCheckRollup.commit.oid = "a".repeat(40);
@@ -202,7 +250,7 @@ it("holds incomplete, conflicting and unavailable evidence even with green check
   pr.timelineItems.totalCount = 1;
   expect(await assess()).toMatchObject({ state: "hold" });
   pr.timelineItems.totalCount = 0;
-  pr.reviews = page({ ...comment, state: "CHANGES_REQUESTED" });
+  pr.reviews = page({ ...comment, state: "CHANGES_REQUESTED", submittedAt: comment.updatedAt });
   expect(await assess()).toMatchObject({ state: "hold" });
   pr.reviews = page();
   pr.statusCheckRollup.contexts.totalCount++;
@@ -236,7 +284,7 @@ it("invalidates nonblocking triage on edits and new reviews and holds unresolved
   const edited = await assess(first.digest);
   if (edited.state !== "triage") throw new Error(edited.state);
   const bot = { ...comment, id: "review", author: { __typename: "Bot", login: "bot" } };
-  pr.reviews = page({ ...bot, state: "COMMENTED" });
+  pr.reviews = page({ ...bot, state: "COMMENTED", submittedAt: bot.updatedAt });
   const mixed = await assess(edited.digest);
   if (mixed.state !== "triage") throw new Error(mixed.state);
   expect(mixed.feedback).toMatchObject([{ bot: false }, { bot: true }]);
@@ -257,6 +305,9 @@ it("invalidates nonblocking triage on edits and new reviews and holds unresolved
     comments: page({ ...bot, state: "SUBMITTED" }),
   };
   pr.reviewThreads = page(thread);
+  pr.statusCheckRollup.state = "PENDING";
+  expect(await assess()).toMatchObject({ state: "pending" });
+  pr.statusCheckRollup.state = "SUCCESS";
   expect(await assess()).toMatchObject({ state: "routine", bots: [{ bot: true }] });
   thread.comments = page({ ...bot, state: "SUBMITTED" }, { ...comment, state: "SUBMITTED" });
   expect(await assess(edited.digest)).toMatchObject({ state: "hold" });
