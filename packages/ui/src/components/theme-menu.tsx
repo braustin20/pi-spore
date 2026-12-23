@@ -49,7 +49,12 @@ export function ThemeMenu({ drawer = false }: { drawer?: boolean }) {
           align={drawer ? "center" : "end"}
           collisionPadding={drawer ? 12 : 0}
           sideOffset={6}
-          className="z-50 max-h-[var(--radix-dropdown-menu-content-available-height)] min-w-56 overflow-y-auto rounded-xl border border-line bg-panel p-1 text-sm text-fg"
+          className={cn(
+            "z-50 min-w-56 overflow-y-auto rounded-xl border border-line bg-panel p-1 text-sm text-fg",
+            "max-h-[var(--radix-dropdown-menu-content-available-height)]",
+            drawer &&
+              "data-[side=top]:max-h-[calc(var(--radix-dropdown-menu-content-available-height)-env(safe-area-inset-top))] data-[side=bottom]:max-h-[calc(var(--radix-dropdown-menu-content-available-height)-env(safe-area-inset-bottom))]",
+          )}
         >
           <DropdownMenu.Label className="px-2 py-1.5 text-[11px] font-semibold tracking-wider text-muted uppercase">
             Theme

@@ -199,4 +199,25 @@ describe("the rail", () => {
     expect(status?.textContent).toContain("connected");
     expect(app.querySelector('[role="status"]')).toBeNull();
   });
+
+  it("keeps the drawer theme menu clear of phone safe areas", async () => {
+    phone();
+    const app = await renderApp();
+    await act(async () => app.querySelector<HTMLButtonElement>("header button")?.click());
+    const theme = document.querySelector<HTMLButtonElement>(
+      '[role="dialog"] button[aria-haspopup="menu"]',
+    );
+    await act(async () => {
+      theme?.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 }));
+    });
+    const menu = document.querySelector<HTMLElement>('[role="menu"]');
+    expect(menu).not.toBeNull();
+    expect(document.querySelectorAll('[role="menuitemradio"]')).toHaveLength(13);
+    expect(menu?.className).toContain(
+      "data-[side=top]:max-h-[calc(var(--radix-dropdown-menu-content-available-height)-env(safe-area-inset-top))]",
+    );
+    expect(menu?.className).toContain(
+      "data-[side=bottom]:max-h-[calc(var(--radix-dropdown-menu-content-available-height)-env(safe-area-inset-bottom))]",
+    );
+  });
 });
