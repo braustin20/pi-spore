@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { AgentsKey } from "@pi-spore/mod-agents/server";
 import { ApprovalsKey, HomeItemsKey } from "@pi-spore/mod-attention/server";
-import { BridgeKey } from "@pi-spore/mod-bridge/server";
+import { BridgeKey, type DeclinedPr } from "@pi-spore/mod-bridge/server";
 import { CardsKey } from "@pi-spore/mod-kanban/server";
 import { ProjectsKey, type VcsProvider } from "@pi-spore/mod-projects/server";
 import { RunsKey } from "@pi-spore/mod-runs/server";
@@ -81,6 +81,18 @@ const MIGRATIONS = [
   "ALTER TABLE github_pr_prs ADD COLUMN archive_message TEXT",
   "ALTER TABLE github_pr_prs ADD COLUMN published_base TEXT",
   "ALTER TABLE github_pr_prs ADD COLUMN merge_oid TEXT",
+  `ALTER TABLE github_pr_asks ADD COLUMN agent_id TEXT;
+   ALTER TABLE github_pr_asks ADD COLUMN line TEXT;
+   ALTER TABLE github_pr_asks ADD COLUMN head_id TEXT;`,
+  `CREATE TABLE github_pr_declines (
+    workspace_id TEXT PRIMARY KEY,
+    approval_id TEXT NOT NULL,
+    agent_id TEXT NOT NULL,
+    declined_at INTEGER NOT NULL,
+    base TEXT NOT NULL,
+    line TEXT,
+    head_id TEXT
+  )`,
 ];
 
 interface PrRow {
@@ -747,21 +759,24 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
         { pr, mergeOid }: PrView,
         publication?: { base: string; mergeWhenReady: boolean },
       ) => {
-        host.store.run(
-          `INSERT INTO github_pr_prs (workspace_id, number, url, view, watch_state, tries, interval_ms, created_at,
-             merge_when_ready, published_base, merge_oid)
-           VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)`,
-          workspace.id,
-          pr.number,
-          pr.url,
-          JSON.stringify(pr),
-          pr.state !== "open" ? "done" : publication ? "watching" : "off",
-          minInterval,
-          host.now(),
-          publication?.mergeWhenReady ? 1 : 0,
-          publication?.base ?? null,
-          mergeOid,
-        );
+        host.store.transaction(() => {
+          host.store.run(
+            `INSERT INTO github_pr_prs (workspace_id, number, url, view, watch_state, tries, interval_ms, created_at,
+               merge_when_ready, published_base, merge_oid)
+             VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)`,
+            workspace.id,
+            pr.number,
+            pr.url,
+            JSON.stringify(pr),
+            pr.state !== "open" ? "done" : publication ? "watching" : "off",
+            minInterval,
+            host.now(),
+            publication?.mergeWhenReady ? 1 : 0,
+            publication?.base ?? null,
+            mergeOid,
+          );
+          host.store.run("DELETE FROM github_pr_declines WHERE workspace_id = ?", workspace.id);
+        });
         for (const listener of listeners) listener(workspace.id);
         stateChanged(workspace.id, undefined, pr);
         if (publication && pr.state === "open") startWatch(workspace.id, minInterval);
@@ -834,19 +849,21 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
         return existing;
       };
 
-      /**
-       * Refuse with 409 `uncommitted_changes` while the worktree holds files no commit names, and name them. None
-       * without a VCS that shows them.
-       */
-      const refuseUncommitted = async (workspace: Workspace): Promise<void> => {
-        const changes = (await providerOf(workspace)).changes;
-        if (!changes) return;
+      /** Dirty work blocks filing. A missing or mismatched checkout cannot prove an unchanged proposal. */
+      const cleanHead = async (workspace: Workspace, line: string) => {
+        const project = await projects.get(workspace.projectId);
+        const { changes, lines } = projects.vcsFor(project);
+        if (!changes) return null;
         const paths = (
           await changes.files({ path: workspace.path }, { kind: "uncommitted" }, UNCOMMITTED_LIMIT)
         ).files
           .map((file) => file.path)
           .sort();
-        if (paths.length === 0) return;
+        if (paths.length === 0) {
+          const checkout = await lines?.list({ ...project, path: workspace.path });
+          if (checkout?.current !== line) return null;
+          return (await changes.head(workspace)) ?? null;
+        }
         const listed =
           paths.length > LISTED_FILES
             ? `${paths.slice(0, LISTED_FILES).join(", ")} and ${paths.length - LISTED_FILES} more`
@@ -942,8 +959,21 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
         }
       };
 
+      const pending = (workspaceId: string) =>
+        host.store.get<{ approval_id: string; line: string | null; head_id: string | null }>(
+          "SELECT * FROM github_pr_asks WHERE workspace_id = ?",
+          workspaceId,
+        );
+      const declined = (workspaceId: string) =>
+        host.store.get<DeclinedPr>(
+          `SELECT workspace_id AS workspaceId, approval_id AS approvalId, agent_id AS agentId,
+             declined_at AS declinedAt, line, head_id AS headId, base
+           FROM github_pr_declines WHERE workspace_id = ?`,
+          workspaceId,
+        );
       host.provide(PullRequestsKey, {
         open: openPullRequest,
+        declined,
         onChange: (listener) => listeners.push(listener),
         storedState(workspaceId) {
           const row = load(workspaceId);
@@ -964,9 +994,9 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
         caller: BridgeCaller,
         request: OpenWorkspacePrRequest,
       ): Promise<Approval> => {
-        const { workspace } = await publishable(caller.workspaceId);
+        const { workspace, line } = await publishable(caller.workspaceId);
         refuseOpenPr(workspace.id);
-        await refuseUncommitted(workspace);
+        const headId = await cleanHead(workspace, line);
         const base = await baseOf(workspace);
         if (!base) {
           throw new ApiError(
@@ -975,10 +1005,8 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
             "The workspace has no base branch to open a PR into",
           );
         }
-        const asked = host.store.get<{ approval_id: string }>(
-          "SELECT approval_id FROM github_pr_asks WHERE workspace_id = ?",
-          workspace.id,
-        );
+        refuseOpenPr(workspace.id);
+        const asked = pending(workspace.id);
         if (asked) {
           throw new ApiError(
             409,
@@ -1000,15 +1028,20 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
             } satisfies WorkspacePrSubject,
           });
           host.store.run(
-            "INSERT INTO github_pr_asks (workspace_id, approval_id) VALUES (?, ?)",
+            `INSERT INTO github_pr_asks (workspace_id, approval_id, agent_id, line, head_id)
+             VALUES (?, ?, ?, ?, ?)`,
             workspace.id,
             filed.id,
+            filed.agentId,
+            line,
+            headId,
           );
           return filed;
         });
       };
       const bridge = host.use(BridgeKey);
       bridge.setPrRequester(requestWorkspacePr);
+      bridge.setPrDeclineReader((id) => (pending(id) ? undefined : declined(id)));
       bridge.setCachedPrReader((workspaceId) => {
         const row = load(workspaceId);
         if (!row) return undefined;
@@ -1016,6 +1049,53 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
         const checkedAt = row.polled_at ?? row.created_at;
         const stale = row.message !== null || host.now() - checkedAt > maxInterval;
         return { number, state, checkedAt, stale };
+      });
+
+      const recordDecline = (approval: Approval) => {
+        const { id, workspaceId, agentId, decidedAt } = approval;
+        // A PR published separately while the question was open supersedes the proposal.
+        const pr = load(workspaceId);
+        if (pr && pr.created_at >= approval.createdAt) return;
+        const ask = pending(workspaceId);
+        const filed = ask?.approval_id === id ? ask : undefined;
+        if (!filed && declined(workspaceId)) return;
+        host.store.run(
+          `INSERT OR REPLACE INTO github_pr_declines
+             (workspace_id, approval_id, agent_id, declined_at, base, line, head_id)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          workspaceId,
+          id,
+          agentId,
+          decidedAt as number,
+          (approval.subject as WorkspacePrSubject).base,
+          filed?.line ?? null,
+          filed?.head_id ?? null,
+        );
+      };
+
+      // Recover older declines and decisions taken while this module was disabled. Never sample Git here.
+      host.store.transaction(() => {
+        const open = new Map<string, string>();
+        for (const approval of approvals.current(WORKSPACE_PR)) {
+          if (approval.state === "open") open.set(approval.id, approval.agentId);
+          if (approval.state === "declined") recordDecline(approval);
+        }
+        for (const ask of host.store.all<{ approval_id: string; agent_id: string | null }>(
+          "SELECT approval_id, agent_id FROM github_pr_asks",
+        )) {
+          const agent = open.get(ask.approval_id);
+          if (!agent)
+            host.store.run("DELETE FROM github_pr_asks WHERE approval_id = ?", ask.approval_id);
+          else if (!ask.agent_id)
+            host.store.run(
+              "UPDATE github_pr_asks SET agent_id = ? WHERE approval_id = ?",
+              agent,
+              ask.approval_id,
+            );
+        }
+      });
+      agents.beforeDeleteChat((id) => {
+        host.store.run("DELETE FROM github_pr_asks WHERE agent_id = ?", id);
       });
 
       approvals.register({
@@ -1040,7 +1120,8 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
             ? `Opened PR #${pr.number} (${pr.url}) into ${subject.base}. pi-spore merges the PR when checks pass and it has no conflicts. If the watch sends you failures or conflicts, fix them and push with push_line. pi-spore never turns on auto-merge.`
             : `Opened PR #${pr.number} (${pr.url}) into ${subject.base}. A human merges it; pi-spore never merges it and never turns on auto-merge.`;
         },
-        decided: (subject, approval) => {
+        decided: (subject, approval, approved) => {
+          if (!approved) recordDecline(approval);
           host.store.run(
             "DELETE FROM github_pr_asks WHERE workspace_id = ? AND approval_id = ?",
             subject.workspaceId,
@@ -1130,6 +1211,8 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
         host.store.run("DELETE FROM github_pr_prs WHERE workspace_id = ?", workspace.id);
         host.store.run("DELETE FROM github_pr_sent WHERE workspace_id = ?", workspace.id);
         host.store.run("DELETE FROM github_pr_tries WHERE workspace_id = ?", workspace.id);
+        host.store.run("DELETE FROM github_pr_asks WHERE workspace_id = ?", workspace.id);
+        host.store.run("DELETE FROM github_pr_declines WHERE workspace_id = ?", workspace.id);
       });
 
       host.routes.get("/workspaces/:id", async (c) => {

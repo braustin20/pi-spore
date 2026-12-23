@@ -119,7 +119,16 @@ export const bridgeModule: ServerModule = {
     registerMemory(host, readProjectStatus);
     let requestWorkspacePr: Parameters<Bridge["setPrRequester"]>[0] | undefined;
     let readCoverage: Parameters<Bridge["setCoverageReader"]>[0] | undefined;
+    let readDecline: Parameters<Bridge["setPrDeclineReader"]>[0] | undefined;
+    const declinedPr: Bridge["declinedPr"] = async (caller) => {
+      if (!readDecline || caller.readOnly || (await readCoverage?.(caller))) return;
+      const decline = readDecline(caller.workspaceId);
+      if (decline?.agentId !== caller.agentId) return;
+      requireWorker(caller, "orchestrator");
+      return decline;
+    };
     host.provide(BridgeKey, {
+      declinedPr,
       setCoverageReader(read) {
         if (readCoverage) throw new Error("The bridge already has a plan coverage reader");
         readCoverage = read;
@@ -127,6 +136,10 @@ export const bridgeModule: ServerModule = {
       setCachedPrReader(read) {
         if (cachedPr) throw new Error("The bridge module already has a cached PR reader");
         cachedPr = read;
+      },
+      setPrDeclineReader(read) {
+        if (readDecline) throw new Error("The bridge already has a PR decline reader");
+        readDecline = read;
       },
       setPrRequester: (request) => {
         if (requestWorkspacePr) throw new Error("The bridge module already has a PR requester");

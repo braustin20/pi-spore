@@ -16,7 +16,11 @@ import { actionsModule } from "@pi-spore/mod-actions/server";
 import { createAgentsModule } from "@pi-spore/mod-agents/server";
 import { artifactsModule } from "@pi-spore/mod-artifacts/server";
 import { attentionModule } from "@pi-spore/mod-attention/server";
-import { createGithubPrModule } from "@pi-spore/mod-github-pr/server";
+import {
+  createGithubPrModule,
+  type PullRequests,
+  PullRequestsKey,
+} from "@pi-spore/mod-github-pr/server";
 import { kanbanModule } from "@pi-spore/mod-kanban/server";
 import { memoryModule } from "@pi-spore/mod-memory/server";
 import { pipelinesModule } from "@pi-spore/mod-pipelines/server";
@@ -26,6 +30,7 @@ import { supervisionModule } from "@pi-spore/mod-supervision/server";
 import { vcsFolderModule } from "@pi-spore/mod-vcs-folder/server";
 import { vcsGitModule } from "@pi-spore/mod-vcs-git/server";
 import { workspacesModule } from "@pi-spore/mod-workspaces/server";
+import type { ServerModule } from "@pi-spore/module-api";
 import { createTestServer, type TestServer } from "@pi-spore/server-core/testing";
 import {
   type Approval,
@@ -39,13 +44,25 @@ import {
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { IMPLEMENT, startRun, userPipeline } from "./pipelines-testing.js";
 import { deliveredWith } from "./runs-testing.js";
-import { bridgeModule } from "./server.js";
+import { type Bridge, BridgeKey, bridgeModule } from "./server.js";
 import { json } from "./testing.js";
 
 const FAKE_PI = fileURLToPath(new URL("../../agents/test-fixtures/fake-pi.mjs", import.meta.url));
 const FAKE_GH = fileURLToPath(
   new URL("../../github-pr/test-fixtures/fake-gh.mjs", import.meta.url),
 );
+
+let bridge: Bridge;
+let prs: PullRequests;
+const probe: ServerModule = {
+  id: "pr-probe",
+  requires: ["bridge", "github-pr"],
+  core: false,
+  setup(host) {
+    bridge = host.use(BridgeKey);
+    prs = host.use(PullRequestsKey);
+  },
+};
 
 let scratch: string;
 let servers: { server: TestServer; agents: ReturnType<typeof createAgentsModule> }[];
@@ -54,19 +71,22 @@ beforeEach(() => {
   scratch = realpathSync(mkdtempSync(join(tmpdir(), "pi-spore-workspace-pr-")));
   servers = [];
 });
+async function stop() {
+  const last = servers.pop();
+  if (!last) return;
+  // The PR watch job of an approved PR must not fire after the store closes.
+  last.server.services.jobs.stop();
+  await last.agents.manager().stopAll();
+  last.server.close();
+}
 afterEach(async () => {
-  for (const { server, agents } of servers) {
-    // The PR watch job of an approved PR must not fire after the store closes.
-    server.services.jobs.stop();
-    await agents.manager().stopAll();
-    server.close();
-  }
+  while (servers.length) await stop();
   rmSync(scratch, { recursive: true, force: true, maxRetries: 3 });
 });
 
 const ghState = () => join(scratch, "gh.json");
 
-async function start(options: { withoutGithubPr?: boolean } = {}) {
+async function start(options: { withoutGithubPr?: boolean; home?: string; firstId?: number } = {}) {
   if (!existsSync(ghState())) writeFileSync(ghState(), JSON.stringify({ prs: [] }));
   const agents = createAgentsModule({
     pi: { command: process.execPath, args: [FAKE_PI] },
@@ -93,6 +113,7 @@ async function start(options: { withoutGithubPr?: boolean } = {}) {
             createGithubPrModule({
               gh: { command: process.execPath, args: [FAKE_GH, ghState()] },
             }),
+            probe,
           ]),
       pipelinesModule,
       runsModule,
@@ -100,7 +121,7 @@ async function start(options: { withoutGithubPr?: boolean } = {}) {
       supervisionModule,
       bridgeModule,
     ],
-    { listen: true },
+    { listen: true, ...options },
   );
   servers.push({ server, agents });
   return server;
@@ -235,6 +256,71 @@ describe("a chat asks to open its workspace's PR", () => {
     expect(remoteHas(origin, line)).toBe(false);
     const again = await json<{ approval: Approval }>(await ask(call, "Better"), 201);
     expect(again.approval.id).not.toBe(approval.id);
+    expect(await bridge.declinedPr(approval)).toBeUndefined();
+    expect(prs.declined(approval.workspaceId)?.approvalId).toBe(approval.id);
+    await json(await decide(server, again.approval.id, "approve", {}));
+    expect(prs.declined(approval.workspaceId)).toBeUndefined();
+  });
+
+  it("records the filed revision only on a real decline and never transfers it to another chat", async () => {
+    const server = await start();
+    const { call, origin, workspace, line } = await branchWorkspace(server, "bare");
+    const headId = git(workspace.path, "rev-parse", "HEAD");
+    const { approval } = await json<{ approval: Approval }>(await ask(call), 201);
+    expect(await bridge.declinedPr(approval)).toBeUndefined();
+    expect(prs.declined(workspace.id)).toBeUndefined();
+    git(workspace.path, "commit", "--allow-empty", "-qm", "later");
+    const { approval: decision } = await json<{ approval: Approval }>(
+      await decide(server, approval.id, "decline", {}),
+    );
+    const decline = {
+      workspaceId: workspace.id,
+      agentId: approval.agentId,
+      approvalId: approval.id,
+      declinedAt: decision.decidedAt,
+      base: "main",
+      line,
+      headId,
+    };
+    expect(await bridge.declinedPr(approval)).toEqual(decline);
+    expect(
+      await json(await server.request("GET", `/api/pipelines/workspaces/${workspace.id}/runs`)),
+    ).toEqual({ runs: [] });
+    expect(prCreates()).toEqual([]);
+    expect(remoteHas(origin, line)).toBe(false);
+
+    const { agent } = await json<{ agent: { id: string } }>(
+      await server.request("POST", "/api/agents/chats", {
+        workspaceId: workspace.id,
+        kind: "worker",
+      }),
+      201,
+    );
+    expect(
+      await bridge.declinedPr({ workspaceId: workspace.id, agentId: agent.id }),
+    ).toBeUndefined();
+    expect(prs.declined(workspace.id)).toEqual(decline);
+  });
+
+  it("recovers a repeat decline made while the PR module was disabled without leaving a pending ask", async () => {
+    const home = join(scratch, "home");
+    const server = await start({ home });
+    const { call, workspace } = await branchWorkspace(server, "repeat");
+    const first = await json<{ approval: Approval }>(await ask(call), 201);
+    await json(await decide(server, first.approval.id, "decline", {}));
+    const { approval } = await json<{ approval: Approval }>(await ask(call, "Revised"), 201);
+    await stop();
+    const disabled = await start({ home, withoutGithubPr: true, firstId: 1000 });
+    disabled.advance(10_000);
+    await json(await decide(disabled, approval.id, "decline", {}));
+    await stop();
+    const restarted = await start({ home, firstId: 2000 });
+    expect(await bridge.declinedPr(approval)).toMatchObject({
+      approvalId: approval.id,
+      headId: git(workspace.path, "rev-parse", "HEAD"),
+    });
+    const retry = asAgent(restarted, approval.agentId, workspace.id);
+    await json(await ask(retry, "Final"), 201);
   });
 
   it("answers 422 not_supported for a workspace that cannot be published, and files nothing", async () => {
@@ -280,6 +366,8 @@ describe("a chat asks to open its workspace's PR", () => {
   it("answers 409 pr_exists when the workspace's PR is open, and files nothing", async () => {
     const server = await start();
     const { call, workspace } = await branchWorkspace(server, "exists");
+    const { approval } = await json<{ approval: Approval }>(await ask(call), 201);
+    await json(await decide(server, approval.id, "decline", {}));
     await json(
       await server.request("POST", `/api/github-pr/workspaces/${workspace.id}/publish`, {
         title: "Already",
@@ -295,6 +383,7 @@ describe("a chat asks to open its workspace's PR", () => {
     expect(response.status).toBe(409);
     expect(await response.json()).toMatchObject({ error: { code: "pr_exists" } });
     expect(await openApprovals(server)).toEqual([]);
+    expect(prs.declined(workspace.id)).toBeUndefined();
   });
 
   it("answers 409 uncommitted_changes naming the files, and files and pushes nothing", async () => {

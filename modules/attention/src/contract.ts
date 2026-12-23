@@ -78,6 +78,8 @@ export interface ApprovalKind<S extends TSchema = TSchema> {
 /** Decision gates on Home. Only the user decides them, through the attention routes. */
 export interface Approvals {
   register<S extends TSchema>(kind: ApprovalKind<S>): void;
+  /** Open approvals and the last decision per workspace, for a returning gate owner. */
+  current(kind: string): Approval[];
   /** Files an open approval for the calling agent. The kind must be registered; its schema checks the subject. */
   file<S extends TSchema>(
     caller: BridgeCaller,
