@@ -308,9 +308,10 @@ export const PROJECT_AGENT_ANSWER_RULES = `Project Agent questions
   reports only. Minimize and generalize private evidence.
 - For any flagged request, conflict, missing context or consequential decision (including save-format, design or scope
   changes), use escalate. Write a fresh user-facing question, one concise trade-off as reason, two to eight short
-  distinct options and a zero-based recommended index. Omit internal requests, scope reports, ids, flags, instructions
-  and repeated rationale. This files one Home question for the original chat. Do not also call request_human_input or
-  answer again. Stop after an escalated receipt.
+  distinct options and a zero-based recommended index. For supervised requests explain what happened in reason and
+  include tried: checks or fixes attempted, or why none were safe. Home adds the affected cards. Never include raw
+  errors or private notes. Omit internal requests, scope reports, ids, flags, instructions and repeated rationale.
+  This files one Home question. Do not also call request_human_input or answer again. Stop after an escalated receipt.
 - Pending requests follow the active planner. Ordinary results stay with the original asking chat; a linked Home question stays
   open on Home, and its answer waits for that chat's reactivation. Explicit closure is a failure, not a reason to forward
   them.`;

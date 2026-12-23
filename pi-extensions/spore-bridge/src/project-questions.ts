@@ -81,6 +81,12 @@ const AnswerParams = Type.Object(
         "A fresh user-facing question for escalation, never the internal handoff",
       ),
     ),
+    tried: Type.Optional(
+      requiredText(
+        400,
+        "For supervised escalation only: public summary of checks or fixes attempted, or why none were safe",
+      ),
+    ),
     recommended: Type.Optional(
       Type.Integer({ minimum: 0, description: "Zero-based index into options for escalation" }),
     ),
@@ -182,10 +188,10 @@ export function registerProjectQuestionTools(
       name: "answer_project_question",
       label: "Answer Project Agent question",
       description:
-        "Answer one question delivered from a workspace orchestrator with its requestId. Use sourced for checkable evidence, reversible for a local reversible choice within the reported approved scope, or escalate for a conflict, missing context, or consequential design and scope choice. Advice is not user permission or approval. Escalation files the single Home question for the original chat; do not file a duplicate human question or ask the origin to come back.",
+        "Answer one question delivered from a workspace orchestrator with its requestId. Use sourced for checkable evidence, reversible for a local reversible choice within the reported approved scope, or escalate for a conflict, missing context, or consequential design and scope choice. Advice is not user permission or approval. Escalation files one Home question; do not file a duplicate human question or ask the origin to come back.",
       promptSnippet: "Answer or escalate a delivered Project Agent question once",
       promptGuidelines: [
-        "Always escalate flagged requests. Write a fresh public question, one concise trade-off as reason, short options and a zero-based recommended index. Never repeat internal details. Stop after the escalated receipt.",
+        "Always escalate flagged requests. Write a fresh public question, one concise trade-off as reason, short options and a zero-based recommended index. For supervised requests include what happened in reason and attempted fixes in tried. Never repeat internal details. Stop after the escalated receipt.",
       ],
       parameters: AnswerParams,
       async execute(toolCallId, params: AnswerParams, signal) {

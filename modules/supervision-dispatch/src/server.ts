@@ -198,7 +198,13 @@ export const supervisionDispatchModule: ServerModule = {
     function decision(path: Path) {
       const places = workspaces.list({ projectId: path.projectId });
       const open = questions.openDecisions(new Set(places.map((w) => w.id)));
-      return open.find(({ workspaceId, approvalKind }) => {
+      return open.find(({ workspaceId, approvalKind, supervised }) => {
+        if (supervised)
+          return (
+            supervised.versionId === path.versionId &&
+            (supervised.affected.includes(path.cardId) ||
+              path.bindings.some((b) => supervised.affected.includes(b.cardId)))
+          );
         const links = cards.forWorkspace(workspaceId);
         const [owner] = links;
         if (
@@ -414,6 +420,68 @@ export const supervisionDispatchModule: ServerModule = {
         workspaceId,
       );
     exchanges.setAssignments({
+      async impact({ projectId, versionId, cardId }) {
+        const plan = slots.plan(versionId);
+        const members = slots.members(versionId);
+        const root = members.find((m) => m.cardId === cardId);
+        if (!root || plan?.projectId !== projectId || plan.state === "ended")
+          throw denied("No matching supervised member");
+        const project = await projects.get(projectId);
+        return () => {
+          if (
+            !isDeepStrictEqual(plan, slots.plan(versionId)) ||
+            !isDeepStrictEqual(members, slots.members(versionId))
+          )
+            throw denied("The supervised plan changed");
+          const { draft, current } = supervision.review(project, { versionId });
+          const live = new Map(current.map((m) => [m.cardId, m.facts]));
+          if (!live.has(cardId)) throw denied("The member does not belong to this version");
+          const affected = new Set([cardId]);
+          // Include both the agreed edges and any new board dependencies.
+          for (const parent of affected) {
+            for (const member of draft.members) {
+              const blockers = [
+                ...member.facts.blockers,
+                ...(live.get(member.cardId)?.blockers ?? []),
+              ];
+              if (
+                member.after.some((edge) => edge.cardId === parent) ||
+                blockers.some(
+                  (b) => b.id === (b.kind === "card" ? parent : live.get(parent)?.workspaceId),
+                )
+              )
+                affected.add(member.cardId);
+            }
+          }
+          const link = (id: string) => ({
+            id,
+            title: live.get(id) ? cards.get(id).title : "Missing card",
+          });
+          const continuing = members.flatMap(({ reference, cardId }) => {
+            if (affected.has(cardId)) return [];
+            try {
+              const { path } = authorization(reference);
+              const reserved = claim(reference);
+              if (reserved && (!reserved.deliveryId || activity(reference)?.failed)) return [];
+              checkMember(project, path, reserved?.workspaceId);
+              const run = reserved && latest(reserved.workspaceId);
+              if (
+                run &&
+                (run.paused ||
+                  run.blocked ||
+                  ["failed", "stopped", "waiting_user"].includes(run.state))
+              )
+                return [];
+              return [link(cardId)];
+            } catch (error) {
+              if (error instanceof ApiError) return [];
+              throw error;
+            }
+          });
+          const workspaceId = claim(root.reference)?.workspaceId;
+          return { ...(workspaceId && { workspaceId }), held: [...affected].map(link), continuing };
+        };
+      },
       ended: (versionId) => slots.plan(versionId)?.state === "ended",
       resolve(projectId, target) {
         if ("versionId" in target && slots.plan(target.versionId)?.projectId !== projectId)

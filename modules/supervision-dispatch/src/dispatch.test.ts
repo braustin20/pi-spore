@@ -12,7 +12,11 @@ import {
   DeliveryAdmissionKey,
 } from "@pi-spore/mod-agents/server";
 import { type Artifacts, ArtifactsKey, artifactsModule } from "@pi-spore/mod-artifacts/server";
-import { attentionModule } from "@pi-spore/mod-attention/server";
+import {
+  attentionModule,
+  type ProjectQuestions,
+  ProjectQuestionsKey,
+} from "@pi-spore/mod-attention/server";
 import { bridgeModule } from "@pi-spore/mod-bridge/server";
 import { githubPrModule, type PullRequests, PullRequestsKey } from "@pi-spore/mod-github-pr/server";
 import { type Cards, CardsKey, kanbanModule } from "@pi-spore/mod-kanban/server";
@@ -35,6 +39,7 @@ import { type Workspaces, WorkspacesKey, workspacesModule } from "@pi-spore/mod-
 import { createTestServer, type TestServer } from "@pi-spore/server-core/testing";
 import {
   Card,
+  Inbox,
   type PipelineRun,
   PlanCoverage,
   Project,
@@ -68,6 +73,7 @@ let projects: Projects;
 let evidence: SupervisionEvidence;
 let drafts: Supervision;
 let starts: SupervisionDispatch;
+let exchanges: ProjectQuestions;
 let cardId: string;
 let versionId: string;
 const dispatch = () => starts.dispatch("fixture");
@@ -128,6 +134,7 @@ async function boot(
         requires: [
           "agents",
           "artifacts",
+          "attention",
           "github-pr",
           "kanban",
           "pipelines",
@@ -139,6 +146,7 @@ async function boot(
         ],
         setup(host) {
           chats = host.use(AgentsKey);
+          exchanges = host.use(ProjectQuestionsKey);
           pipelines = host.use(PipelinesKey);
           prs = host.use(PullRequestsKey);
           artifacts = host.use(ArtifactsKey);
@@ -540,6 +548,153 @@ it("reacquires a slot for one assigned clarification through handover and restar
   expect(await (await reply(replacement, "reply")).json()).toEqual(answered);
   expect((await reply(replacement, "another")).status).toBe(409);
   expect(send).toHaveBeenCalledTimes(2);
+});
+
+async function homeQuestions() {
+  const response = await server.request("GET", "/api/attention/inbox");
+  return parse(Inbox, await response.json(), "inbox").items.flatMap((item) =>
+    item.kind === "question" ? [item.question] : [],
+  );
+}
+
+it("keeps one supervised decision through closure, retention and handover without reviving revoked work", async () => {
+  const { workspaceId, chatId } = await delivered();
+  const { projectId } = workspaces.get(workspaceId);
+  const planner = await chats.activeWorker((await workspaces.planner(projectId)).id);
+  const sent = nextJob(planner.id, "done");
+  const asked = await exchange(
+    chatId,
+    "project-questions",
+    {
+      question: "Internal question",
+      scope: "Private instructions",
+      disposition: "conflict",
+    },
+    "ask",
+  );
+  const { requestId } = parse(ProjectQuestionReceipt, await asked.json(), "ask");
+  await sent;
+  const escalation = {
+    requestId,
+    kind: "escalate",
+    question: "Which color should we use?",
+    reason: "The mockup and the guide disagree.",
+    options: ["Keep blue", "Review green"],
+    recommended: 0,
+  };
+  expect((await exchange(planner.id, "project-answers", escalation, "missing")).status).toBe(400);
+  const file = () =>
+    exchange(planner.id, "project-answers", { ...escalation, tried: "Checked the guide." }, "file");
+  const receipt = parse(ProjectQuestionReceipt, await (await file()).json(), "answer");
+  if (receipt.state !== "escalated") throw new Error("Expected a Home decision");
+  const id = receipt.homeQuestionId;
+  const issue = { projectId, versionId, cardId, issueId: "related" };
+  expect(await exchanges.ensureDecision(issue, { existingId: id })).toEqual({ id, state: "open" });
+  await chats.stop(chatId);
+  expect((await server.request("POST", `/api/agents/${chatId}/close`, {})).status).toBe(200);
+  expect(await homeQuestions()).toMatchObject([{ id }]);
+  await stop();
+  writeFileSync(join(scratch, "home", "settings.json"), JSON.stringify({ retention: { days: 1 } }));
+  await boot(200_000_000);
+  expect(() => chats.get(chatId)).toThrow();
+  expect(await (await file()).json()).toEqual(receipt);
+  const replacement = await chats.activeWorker(workspaceId, { model: "spore/auto" });
+  const open = await homeQuestions();
+  expect(open).toMatchObject([
+    { id, agentId: replacement.id, recommended: 0, choices: escalation.options },
+  ]);
+  expect(open[0]?.question).toBe(
+    [
+      escalation.question,
+      `Held: [Improve contrast](#/board/${cardId})   Can continue: None confirmed`,
+      escalation.reason,
+      "Tried: Checked the guide.",
+      `[Project Agent](#/project-agents/${projectId}) · Answering does not approve work or PRs.`,
+    ].join("\n\n"),
+  );
+  activate(false);
+  const answer = () =>
+    server.request("POST", `/api/attention/questions/${id}/answer`, { answer: "Keep blue" });
+  expect((await answer()).status).toBe(200);
+  expect((await answer()).status).toBe(409);
+  expect(exchanges.decision(issue)).toEqual({ id, state: "answered", answer: "Keep blue" });
+  expect(starts.work("fixture")?.pending).toBe(false);
+  expect((await bridge(workspaceId, replacement.id).coverage()).status).toBe(403);
+});
+
+it("settles a pending consultation once when Home takes over and routes its answer through the lease", async () => {
+  const { workspaceId, chatId } = await delivered();
+  const { projectId } = workspaces.get(workspaceId);
+  const planner = await chats.activeWorker((await workspaces.planner(projectId)).id);
+  const sent = nextJob(planner.id, "done");
+  const ask = await exchange(
+    chatId,
+    "project-questions",
+    { question: "Internal question", scope: "Private notes" },
+    "ask",
+  );
+  const { requestId } = parse(ProjectQuestionReceipt, await ask.json(), "ask");
+  await sent;
+  const issue = { projectId, versionId, cardId, issueId: requestId };
+  const { id } = await exchanges.ensureDecision(issue, { cause: "delivery" });
+  const late = await exchange(
+    planner.id,
+    "project-answers",
+    {
+      requestId,
+      kind: "sourced",
+      answer: "Blue",
+      sources: ["Guide"],
+    },
+    "late",
+  );
+  expect(late.status).toBe(409);
+  expect(await homeQuestions()).toMatchObject([{ id }]);
+  const replacement = await replace(chatId);
+  expect(release("fixture")).toBe(true);
+  const held = nextJob(replacement, "waiting");
+  await post(`/api/attention/questions/${id}/answer`, { answer: "Check the guide" });
+  await held;
+  await schedule();
+  const send = vi.spyOn(agents.manager(), "prompt");
+  await reconciled(() => settled("fixture"));
+  expect(send.mock.calls.map(([id, message]) => [id, message])).toEqual([
+    [replacement, expect.stringContaining("Check the guide")],
+  ]);
+});
+
+it("scopes a server decision before dispatch to the affected path and records an answer without a chat turn", async () => {
+  const other = await addCard(cards.get(cardId).projectId as string, "Independent");
+  const audit = await audits([other]);
+  versionId = audit.versionId;
+  const root = audit.sources[0] as string;
+  authorize(versionId, [
+    { cardId: root },
+    { cardId, reference: "dependent" },
+    { cardId: other, reference: "other" },
+  ]);
+  const issue = { projectId: audit.project.id, versionId, cardId: root, issueId: "blocked-once" };
+  const ensure = () => exchanges.ensureDecision(issue, { cause: "evidence" });
+  const decision = await ensure();
+  await stop();
+  await boot(1000);
+  expect(await ensure()).toEqual(decision);
+  const open = await homeQuestions();
+  expect(open).toMatchObject([{ id: decision.id, recommended: 0 }]);
+  expect(open[0]?.question).toContain(
+    `Held: [Contrast audit](#/board/${root}) → [Improve contrast](#/board/${cardId})   Can continue: [Independent](#/board/${other})`,
+  );
+  expect((await starts.currentWork(versionId))?.members.map((m) => m.decisionId)).toEqual([
+    decision.id,
+    decision.id,
+    undefined,
+  ]);
+  const send = vi.spyOn(chats, "deliver");
+  const assigned = vi.spyOn(chats, "deliverAssigned");
+  await post(`/api/attention/questions/${decision.id}/answer`, { answer: "Review" });
+  expect(await ensure()).toEqual({ id: decision.id, state: "answered", answer: "Review" });
+  expect(send).not.toHaveBeenCalled();
+  expect(assigned).not.toHaveBeenCalled();
 });
 
 it("holds assigned advice across a switch and rejects foreign and revoked replies", async () => {

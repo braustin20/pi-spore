@@ -287,7 +287,9 @@ not built in v1.
   read-only visits. Unvisited projects follow in directory order. Each project shows its agent's status separately
   from the count of running workspaces, which expand in place. Background activity never reorders projects. A
   Project Agent escalation is one Home question linked to the original asking chat; explicit closure and delivery
-  failures are visible there too.
+  failures are visible there too. A supervised decision follows the assignment across chat changes. Show the
+  decision first, what it holds, what can continue, what happened and what was tried. Recommend a choice without
+  selecting it. Record the answer once. It grants no work or publication authority.
 - R15.2 Desktop notifications.
 - R15.3 Park a workspace.
 

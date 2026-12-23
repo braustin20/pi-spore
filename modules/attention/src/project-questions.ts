@@ -19,6 +19,7 @@ import {
   ProjectQuestionsKey,
   type Questions,
 } from "./contract.js";
+import { supervisedDecisions } from "./supervised-decisions.js";
 
 export const PROJECT_QUESTIONS = `CREATE TABLE attention_project_questions (
   id TEXT PRIMARY KEY,
@@ -79,6 +80,11 @@ const plannerMessage = (row: Origin) =>
     "Cite checkable sources, or explain a reversible choice within approved scope. Generalize private context.",
     "Escalate flagged requests, conflicts, missing context and consequential choices once. Do not file a separate Home question.",
     "Write a fresh public question, one concise trade-off as reason, 2–8 short distinct options and a zero-based recommended index. Never copy the internal handoff.",
+    ...(row.assignment
+      ? [
+          "For this supervised escalation explain what happened in reason and include tried: attempted fixes or why none were safe. Omit private notes and raw errors. Home adds the affected cards.",
+        ]
+      : []),
   ].join("\n");
 
 function inquiryMessage(id: string, request: AssignedInquiry) {
@@ -122,6 +128,11 @@ export function registerProjectQuestions(
   let checkWorker: Parameters<ProjectQuestions["setWorkerCheck"]>[0] | undefined;
   const unavailable = () =>
     new ApiError(409, "assignment_changed", "No matching active assignment");
+  const assignments = () => {
+    if (!owner) throw unavailable();
+    return owner;
+  };
+  const supervised = supervisedDecisions(host, questions, assignments, changed);
   const active = (workspaceId: string) =>
     agents.inWorkspace(workspaceId).find((a) => a.active && a.kind === "worker");
 
@@ -148,8 +159,7 @@ export function registerProjectQuestions(
     plannerId: string,
     sendingToWorker = false,
   ) {
-    if (!owner) throw unavailable();
-    const check = await owner.verify(assignment, agentId, sendingToWorker);
+    const check = await assignments().verify(assignment, agentId, sendingToWorker);
     return () => {
       check();
       const live = participants(projectId, assignment);
@@ -173,7 +183,7 @@ export function registerProjectQuestions(
     store.transaction(() => {
       for (const row of store.all<Row & { assignment: string }>(
         `SELECT * FROM attention_project_questions WHERE assignment IS NOT NULL
-         AND state IN ('pending','answered')`,
+         AND state IN ('pending','answered','escalated')`,
       )) {
         const deliveryState = row.delivery_id ? agents.deliveryState(row.delivery_id) : "missing";
         const accepted = deliveryState === "done";
@@ -187,6 +197,21 @@ export function registerProjectQuestions(
           const { versionId } = JSON.parse(row.assignment) as Assignment;
           if (accepted || destination(row) === row.planner_id || owner?.ended(versionId))
             detach(row);
+          continue;
+        }
+        if (row.state === "escalated") {
+          if (row.agent_id !== live.agent_id) {
+            store.run(
+              "UPDATE attention_questions SET agent_id = ? WHERE id = ?",
+              live.agent_id,
+              row.home_id,
+            );
+            store.run(
+              "UPDATE attention_project_questions SET agent_id = ? WHERE id = ?",
+              live.agent_id,
+              row.id,
+            );
+          }
           continue;
         }
         const next = { ...row, agent_id: live.agent_id, planner_id: live.planner_id };
@@ -257,6 +282,8 @@ export function registerProjectQuestions(
   }
 
   host.provide(ProjectQuestionsKey, {
+    decision: supervised.decision,
+    ensureDecision: supervised.ensureDecision,
     setWorkerCheck(check) {
       checkWorker = check;
     },
@@ -401,14 +428,15 @@ export function registerProjectQuestions(
       return row;
     };
     const original = pending();
+    const assignment = original.assignment && resolve(original).assignment;
+    const issue =
+      assignment && "kind" in request && request.kind === "escalate"
+        ? { ...assignment, projectId: original.project_id, issueId: requestId }
+        : undefined;
+    const impact = issue && (await assignments().impact(issue));
     const check =
-      original.assignment &&
-      (await verify(
-        original.project_id,
-        resolve(original).assignment,
-        original.agent_id,
-        original.planner_id,
-      ));
+      assignment &&
+      (await verify(original.project_id, assignment, original.agent_id, original.planner_id));
     return store.transaction(() => {
       const replay = replayAnswer();
       if (replay) return replay;
@@ -443,14 +471,18 @@ export function registerProjectQuestions(
           `Source: ${request.source}`,
         ].join("\n");
       } else if (request.kind === "escalate") {
-        homeId = questions.file(
-          { agentId: row.agent_id, workspaceId: row.workspace_id },
-          {
+        const origin = { agentId: row.agent_id, workspaceId: row.workspace_id };
+        if (issue && impact) {
+          homeId = supervised.file(issue, impact(), origin, request).id;
+        } else {
+          if (request.tried !== undefined)
+            throw new ApiError(400, "bad_escalation", "Use tried only for a supervised request");
+          homeId = questions.file(origin, {
             question: `${request.question}\n\n${request.reason}\n\n${source} · Your answer doesn’t approve work or publication.`,
             choices: request.options,
             recommended: request.recommended,
-          },
-        ).id;
+          }).id;
+        }
       } else {
         message = [
           `${source} advice. Not approval or permission to act.`,
@@ -589,7 +621,11 @@ export function registerProjectQuestions(
         "SELECT * FROM attention_project_questions WHERE home_id = ?",
         question.id,
       );
-      if (!row) return false;
+      if (!row)
+        return !!store.get(
+          "SELECT 1 FROM attention_supervised_decisions WHERE home_id = ? AND affected IS NOT NULL",
+          question.id,
+        );
       if (!row.assignment && agents.isClosed(row.agent_id))
         throw new ApiError(409, "question_closed", "The asking chat is closed");
       const message = `The user answered on Home (${question.id}).\n${question.question}\nAnswer: ${answer}`;

@@ -42,6 +42,7 @@ import {
 } from "./contract.js";
 import { PROJECT_QUESTIONS, registerProjectQuestions } from "./project-questions.js";
 import { ensureVapidKeys, type PushSender, sendWebPush } from "./push.js";
+import { SUPERVISED_DECISIONS } from "./supervised-decisions.js";
 
 export * from "./contract.js";
 export type { PushSender } from "./push.js";
@@ -101,6 +102,7 @@ const MIGRATIONS = [
      ask_key TEXT PRIMARY KEY, ask_hash TEXT NOT NULL,
      request_id TEXT NOT NULL REFERENCES attention_project_questions(id) ON DELETE CASCADE
    )`,
+  SUPERVISED_DECISIONS,
 ];
 
 interface SubscriptionRow {
@@ -407,12 +409,14 @@ export const createAttentionModule = ({
       );
       const all = agents.attention();
       const chats = new Map(all.map(({ agent }) => [agent.id, chatOf(agent)]));
-      const open = host.store
-        .all<Row>("SELECT * FROM attention_questions WHERE state = 'open'")
-        .map(toQuestion);
+      const open = host.store.all<Row & { supervised: number }>(
+        `SELECT q.*, d.home_id IS NOT NULL AS supervised FROM attention_questions q
+         LEFT JOIN attention_supervised_decisions d ON d.home_id = q.id AND d.affected IS NOT NULL
+         WHERE q.state = 'open'`,
+      );
       // An open question or approval already says why the agent stopped.
       const asking = new Set([
-        ...open.map((question) => question.agentId),
+        ...open.map((row) => row.agent_id),
         ...host.store
           .all<{ agent_id: string }>(
             `SELECT agent_id FROM attention_approvals WHERE state = 'open'
@@ -421,10 +425,23 @@ export const createAttentionModule = ({
           .map((row) => row.agent_id),
       ]);
       const items: InboxItem[] = [];
-      for (const question of open) {
+      for (const row of open) {
+        const question = toQuestion(row);
         const workspace = places.get(question.workspaceId);
-        const chat = chats.get(question.agentId);
-        if (workspace && chat)
+        if (!workspace) continue;
+        const origin = chats.get(question.agentId);
+        const chat: InboxChat | undefined = row.supervised
+          ? {
+              id: question.agentId,
+              kind: "worker",
+              title: workspaces.get(question.workspaceId).planner
+                ? "Project Agent"
+                : "Assigned chat",
+              active: origin?.active ?? false,
+              unavailable: !origin,
+            }
+          : origin;
+        if (chat)
           items.push({
             kind: "question",
             at: question.createdAt,
@@ -620,7 +637,8 @@ export const createAttentionModule = ({
     const closeQuestions = (agentId: string) => {
       const { changes } = host.store.run(
         `UPDATE attention_questions SET state = 'closed' WHERE agent_id = ? AND state = 'open'
-         AND NOT EXISTS (SELECT 1 FROM attention_project_questions WHERE home_id = attention_questions.id)`,
+         AND NOT EXISTS (SELECT 1 FROM attention_project_questions WHERE home_id = attention_questions.id)
+         AND NOT EXISTS (SELECT 1 FROM attention_supervised_decisions WHERE home_id = attention_questions.id AND affected IS NOT NULL)`,
         agentId,
       );
       if (changes > 0)
@@ -652,7 +670,13 @@ export const createAttentionModule = ({
           id,
         );
         for (const { delivery_id } of rows) if (delivery_id) agents.cancelDelivery(delivery_id);
-        host.store.run(`DELETE FROM attention_questions WHERE ${column} = ?`, id);
+        host.store.run(
+          `DELETE FROM attention_questions WHERE ${column} = ?
+           AND (? = 'workspace_id' OR NOT EXISTS (SELECT 1 FROM attention_supervised_decisions
+                WHERE home_id = attention_questions.id AND affected IS NOT NULL))`,
+          id,
+          column,
+        );
         host.store.run(`DELETE FROM attention_approvals WHERE ${column} = ?`, id);
         host.store.run(`DELETE FROM attention_project_questions WHERE ${column} = ? ${filter}`, id);
       });
@@ -671,22 +695,27 @@ export const createAttentionModule = ({
       onDecisionChange: (listener) => decisionListeners.push(listener),
       openDecisions(workspaceIds) {
         // Approval titles can embed the names of blockers from other projects.
-        const rows = host.store.all<OpenDecision & { agentId: string }>(
+        const rows = host.store.all<OpenDecision & { agentId: string; scope: string | null }>(
           `WITH places AS (SELECT value FROM json_each(?))
            SELECT id, workspace_id AS workspaceId, agent_id AS agentId, 'question' AS kind,
-                  NULL AS approvalKind, created_at FROM attention_questions
+                  NULL AS approvalKind, created_at, CASE WHEN d.home_id IS NOT NULL THEN
+                  json_object('versionId', d.version_id, 'cardId', d.card_id, 'affected', json(d.affected)) END AS scope
+           FROM attention_questions q LEFT JOIN attention_supervised_decisions d ON d.home_id = q.id AND d.affected IS NOT NULL
            WHERE state = 'open' AND workspace_id IN places
            UNION ALL
-           SELECT id, workspace_id, agent_id, 'approval', kind, created_at FROM attention_approvals
+           SELECT id, workspace_id, agent_id, 'approval', kind, created_at, NULL FROM attention_approvals
            WHERE state = 'open' AND workspace_id IN places
            ORDER BY created_at DESC, id DESC`,
           JSON.stringify([...workspaceIds]),
         );
-        return rows.filter(({ agentId }) => {
+        return rows.flatMap(({ scope, agentId, ...row }): OpenDecision[] => {
+          if (scope) return [{ ...row, supervised: JSON.parse(scope) }];
           try {
-            return workspaceIds.has(agents.get(agentId).workspaceId) && !agents.isClosed(agentId);
+            return workspaceIds.has(agents.get(agentId).workspaceId) && !agents.isClosed(agentId)
+              ? [row]
+              : [];
           } catch (error) {
-            if (error instanceof ApiError && error.code === "agent_not_found") return false;
+            if (error instanceof ApiError && error.code === "agent_not_found") return [];
             throw error;
           }
         });
@@ -752,11 +781,18 @@ export const createAttentionModule = ({
           row.artifacts,
           row.created_at,
         );
-        decisionsChanged();
         return toQuestion(row);
       },
     };
-    host.provide(QuestionsKey, questions);
+    // Project questions notify only after linking the decision to its owner.
+    host.provide(QuestionsKey, {
+      ...questions,
+      file(caller, request) {
+        const question = questions.file(caller, request);
+        decisionsChanged();
+        return question;
+      },
+    });
     const projectQuestions = registerProjectQuestions(host, questions, decisionsChanged);
     sources.set("project-questions", projectQuestions.failures);
 

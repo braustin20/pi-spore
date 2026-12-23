@@ -265,7 +265,8 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     `POST /api/bridge/project-answers` with the tool call id as receipt. Send `requestId` and `kind` plus the fields
     for that kind: `sourced` takes `answer` and checkable `sources`, `reversible` takes `answer` and `reason` for a
     local choice within the reported scope, and `escalate` requires a public `question`, `reason`, `options` and
-    zero-based `recommended` index. Flagged consequential, uncertain or conflict requests allow only escalation.
+    zero-based `recommended` index. A supervised escalation also requires `tried`, a public summary of attempted
+    fixes. Flagged consequential, uncertain or conflict requests allow only escalation.
     Advice grants no approval or execution authority; stop after
     an escalated receipt and do not file a duplicate human question.
   - `ask_assigned_orchestrator`, only in the planner chat: after checking live facts, ask for status or one
@@ -1800,6 +1801,20 @@ See [ADR 0008](decisions/0008-questions-up-the-chain.md). Requirements R3.5, R5.
     reason, then a Project Agent link and a reminder that answering approves neither work nor publication. The internal
     handoff is not used. The ordinary question card shows two to eight short distinct choices, a recommendation without
     preselection and a free-text alternative (ADR 0231).
+  - **Supervised decisions.** The planner explains what happened in `reason` and gives `tried` (up to 400
+    characters): checks, attempted fixes or why none were safe. Dispatch supplies card links from the agreed
+    order and board dependencies, plus other members that pass current card and decision checks. Home shows
+    these after the question, before the explanation. The Project Agent link follows the project, not a chat.
+    No internal request, raw error or note is a source for the public text.
+  - `attention_supervised_decisions` keys one Home ID by project, version, card and issue. For a consultation
+    the issue is its request ID. `ProjectQuestionsKey.decision` reads the state and recorded answer.
+    `ensureDecision` links a known open ID on the same member without taking over that gate, or files a
+    fixed public question for a typed cause. Taking over a pending consultation cancels its outstanding
+    delivery. Without a consultation the planner workspace hosts the decision even before card dispatch;
+    no prompt is sent for filing or answering it. These are server hooks, not automatic exception detection.
+  - A supervised question stays actionable on Home across chat closure, retention and restart. Only a verified
+    replacement gets the assigned question. Store the Home answer once in the same transaction as the assigned
+    return. That return needs normal live checks and a slot. No answer approves work, retries or publication.
   - Pending questions follow the active planner, including after a restart or planner switch, without reopening a closed
     chat. Outside supervised assignments a result stays with the original asking chat until reactivation.
     A linked Home question remains open and its answer waits for that chat. Explicit closure or archival
@@ -1811,6 +1826,7 @@ See [ADR 0008](decisions/0008-questions-up-the-chain.md). Requirements R3.5, R5.
 - `GET /api/attention/inbox` and topic `attention:inbox` give the inbox. The topic sends the whole inbox on subscribe
   and after every change (at most once per tick). It has:
   - Every agent item names its chat (`chat`: id, title, kind, active) and links to `#/workspaces/<id>/chats/<chat>`.
+    A supervised decision whose chat is unavailable omits the chat link and directs notifications to Home.
   - `items`, newest first: open questions; open extension dialogs of running agents; failed agents with their error;
     agents whose last run ended and that wait for the user (`finished`), unless they have an open question or a
     running helper. Pipeline stage agents are never `finished`: their pipeline reads the report and moves on. `notice` items
@@ -2778,8 +2794,9 @@ dispatch tool.
   name only pipelines from the version's `allowedPipelines`, have no conflicting model and still be unchanged,
   unlinked and in Backlog or Ready.
   Open blockers and member decisions hold the affected path. Use the single card linked to the asking
-  workspace to scope questions and workspace approvals to that card and its dependents. Planner, shared,
-  unowned or unknown decisions hold the plan. Never infer scope from text. Check outside dependencies and
+  workspace to scope questions and workspace approvals to that card and its dependents. A supervised question
+  uses its recorded version and affected cards even in a planner workspace. Other planner, shared, unowned
+  or unknown decisions hold the plan. Never infer scope from text. Check outside dependencies and
   ordered overlaps too. Read the latest run by insertion order, not timestamp or ID. Failed or unfinished
   prerequisite runs, changed bindings and unverified results hold their path, not unrelated work.
   The provider must support branch, head and checkout verification.
@@ -3499,7 +3516,8 @@ With `retention.days = N` (N > 0), it deletes data older than N days:
   questions, approvals, review comments, PR records, action runs and logs, and Unity lease, then its row. A `removed` event on
   `workspaces:list` drops it from the list.
 - a closed chat, counted from `closed_at`: its session file, deliveries, questions, approvals, and row. The server
-  forgets it too, so its id answers 404. A closed chat stays while an open fork of it has not started.
+  forgets it too, so its id answers 404. Supervised decisions belong to the assignment and survive chat cleanup.
+  A closed chat stays while an open fork of it has not started.
 - action runs that ended before the limit, in any workspace, with their logs;
 - lines of `usage/routing.jsonl` with an older `at` (unreadable lines stay), and `usage_outcomes` rows that ended
   before the limit;

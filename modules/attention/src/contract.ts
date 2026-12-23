@@ -17,6 +17,7 @@ export interface OpenDecision {
   workspaceId: string;
   kind: "question" | "approval";
   approvalKind: string | null;
+  supervised?: { versionId: string; cardId: string; affected: string[] };
 }
 
 /** Questions agents file for the user, for the bridge module. */
@@ -45,7 +46,32 @@ export interface Assignment {
   grantHash: string;
 }
 
+export interface SupervisedMember {
+  projectId: string;
+  versionId: string;
+  cardId: string;
+}
+
+export interface SupervisedIssue extends SupervisedMember {
+  issueId: string;
+}
+
+export interface SupervisedDecision {
+  id: string;
+  state: Question["state"] | Approval["state"];
+  answer?: string;
+}
+
+export type ExceptionCause = "authority" | "scope" | "failure" | "evidence" | "delivery";
+
+export interface DecisionImpact {
+  workspaceId?: string;
+  held: { id: string; title: string }[];
+  continuing: { id: string; title: string }[];
+}
+
 export interface Assignments {
+  impact(member: SupervisedMember): Promise<() => DecisionImpact>;
   ended(versionId: string): boolean;
   resolve(
     projectId: string,
@@ -57,6 +83,11 @@ export interface Assignments {
 export interface ProjectQuestions {
   setWorkerCheck(check: (caller: BridgeCaller, role: "planner" | "orchestrator") => void): void;
   setAssignments(owner: Assignments): void;
+  decision(issue: SupervisedIssue): SupervisedDecision | undefined;
+  ensureDecision(
+    issue: SupervisedIssue,
+    source: { existingId: string } | { cause: ExceptionCause },
+  ): Promise<SupervisedDecision>;
   reconcile(): void;
   prepareDelivery(deliveryId: string, agentId: string): Promise<false | (() => boolean)>;
   inquire(

@@ -134,6 +134,7 @@ export const AnswerProjectQuestionRequest = Type.Union([
     {
       requestId,
       kind: Type.Literal("escalate"),
+      tried: Type.Optional(requiredText(400)),
       question: requiredText(1_500),
       recommended: Type.Integer({ minimum: 0 }),
       reason: requiredText(800),
@@ -294,6 +295,7 @@ export const InboxChat = Type.Object({
   title: Type.Optional(Type.String()),
   kind: ChatKind,
   active: Type.Boolean(),
+  unavailable: Type.Optional(Type.Boolean()),
 });
 export type InboxChat = Static<typeof InboxChat>;
 
@@ -412,7 +414,11 @@ export function notification(item: InboxItem): { title: string; body: string } {
 
 export function itemHref(item: InboxItem): string {
   if (item.kind === "notice") return item.href;
-  if (item.kind === "approval" && item.approval.kind === NON_CODE_APPROVAL) return "#/";
+  if (
+    item.chat.unavailable ||
+    (item.kind === "approval" && item.approval.kind === NON_CODE_APPROVAL)
+  )
+    return "#/";
   return `#/workspaces/${item.workspace.id}/chats/${item.chat.id}`;
 }
 

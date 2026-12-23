@@ -153,9 +153,11 @@ function Where({
         {workspace.name}
       </a>
       <span className="text-muted">{workspace.projectName}</span>
-      <a href={chatHref(workspace, chat)} className="max-w-64 truncate text-muted">
-        {chatName(chat)}
-      </a>
+      {!chat.unavailable && (
+        <a href={chatHref(workspace, chat)} className="max-w-64 truncate text-muted">
+          {chatName(chat)}
+        </a>
+      )}
       {workspace.state !== "active" && <Chip>{workspace.state}</Chip>}
       {children}
       <span className="ml-auto text-xs text-muted" title={new Date(at).toLocaleString()}>
