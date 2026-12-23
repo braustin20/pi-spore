@@ -174,6 +174,7 @@ const MIGRATIONS = [
    );`,
   `ALTER TABLE pipelines_runs ADD COLUMN committed_return_id TEXT;
    ALTER TABLE pipelines_stage_deliveries ADD COLUMN turn_id TEXT;`,
+  "ALTER TABLE pipelines_runs ADD COLUMN gate_snapshot TEXT",
 ];
 
 /** The approval kind filed when a review stage uses its last round on a REVISE. */
@@ -221,6 +222,7 @@ interface RunRow {
   name: string | null;
   gate_reds: string;
   gate_runs: string;
+  gate_snapshot: string | null;
   paused_at: number | null;
   return_id: string | null;
   committed_return_id: string | null;
@@ -230,6 +232,11 @@ interface RunRow {
   cuts: string | null;
   created_at: number;
   ended_at: number | null;
+}
+
+interface GateSnapshot {
+  head: string;
+  actions: Record<string, { hash: string; repeatable: boolean }>;
 }
 
 /** A gate member that ended red in a gate round: a failed or cancelled action, or a missing fail-first proof. */
@@ -311,7 +318,7 @@ interface StageCheckpoint {
   /** `await` saw the run paused; the first `await` after Resume reads this. */
   paused?: true;
   round?: number;
-  places?: Record<string, { gate: number; attempt: number }>;
+  places?: Record<string, { gate: number; attempt: number; retry?: boolean }>;
 }
 
 /** How much of a failed gate's log goes into the run's message. */
@@ -1116,7 +1123,7 @@ export const pipelinesModule: ServerModule = {
       }
     };
 
-    const endListeners: ((run: PipelineRun) => void)[] = [];
+    const endListeners: Parameters<Pipelines["afterRunEnded"]>[0][] = [];
     // Every caller is inside a transaction (a job commit, `decided`, or cancel), so a listener's throw undoes the end.
     const endRun = (runId: string, state: "passed" | "failed" | "stopped", message?: string) => {
       host.store.run(
@@ -1141,8 +1148,18 @@ export const pipelinesModule: ServerModule = {
       }
       const row = requireRun(runId);
       const ended = viewOf(row);
-      for (const listener of endListeners) listener(ended);
-      if (!laneLookup?.(ended.workspaceId)) agents.deliver(row.asking_agent_id, endMessage(ended));
+      const retries = ended.gateRuns.flatMap(({ stage, round, attempts }) =>
+        (attempts ?? []).flatMap(({ action, gate, retry, status }) => {
+          if (!retry || status === "interrupted") return [];
+          const result = status === "succeeded" ? "passed (intermittent)" : status;
+          return [
+            `Stage "${stage}", round ${round}, gate ${gate + 1}: ${action} failed; automatic retry ${result}.`,
+          ];
+        }),
+      );
+      for (const listener of endListeners) listener(ended, retries.join("\n") || undefined);
+      if (!laneLookup?.(ended.workspaceId))
+        agents.deliver(row.asking_agent_id, endMessage(ended, retries));
     };
 
     /** The run this step belongs to, or undefined when the run was stopped or has moved on: the job just ends. */
@@ -1161,11 +1178,12 @@ export const pipelinesModule: ServerModule = {
     };
 
     /** What the asking chat reads when its run ends: the state, the stop or failure text, and each reviewer's last review. */
-    const endMessage = (ended: PipelineRun): string => {
+    const endMessage = (ended: PipelineRun, retries: string[]): string => {
       const lines = [
         `Pipeline run ${ended.id} on ${workspaceLabel(ended.workspaceId)} ended ${ended.state}.`,
       ];
       if (ended.message) lines.push(ended.message);
+      lines.push(...retries);
       const lastReview = (stage: string) =>
         ended.turns.findLast(
           (turn) =>
@@ -1335,8 +1353,8 @@ export const pipelinesModule: ServerModule = {
       let changed = false;
       for (const next of states) {
         const entry = stored.find((run) => run.stage === next.stage && run.round === next.round);
-        if (entry?.state === next.state) continue;
-        if (entry) entry.state = next.state;
+        if (entry?.state === next.state && !next.attempts) continue;
+        if (entry) Object.assign(entry, next);
         else stored.push({ ...next });
         changed = true;
       }
@@ -1766,6 +1784,79 @@ export const pipelinesModule: ServerModule = {
       return [...new Set([...uncommitted.files, ...staged.files].map((file) => file.path))].sort();
     };
 
+    const requireClean = async (run: RunRow, pinned: boolean) => {
+      const files = await uncommittedFiles(run.workspace_id);
+      if (!files.length) return;
+      const count = files.length === 1 ? "1 file" : `${files.length} files`;
+      const remedy = pinned
+        ? "Restore the clean revision, then Retry."
+        : "Commit them, then Retry.";
+      throw new Error(
+        `uncommitted changes in ${workspaceLabel(run.workspace_id)}: ${count} (${pathList(files, 5)}). ${remedy}`,
+      );
+    };
+
+    const gateSnapshot = async (run: RunRow): Promise<GateSnapshot | null> => {
+      const names = new Set(stagesOf(run).flatMap((stage) => stage.gates ?? []));
+      if (!names.size) return null;
+      const { ops, location } = await changesOf(run.workspace_id);
+      if (!ops) return null;
+      const gates = (await actions.list(run.workspace_id)).filter((a) => names.has(a.name));
+      if (gates.length !== names.size || !gates.some((a) => a.repeatableTest)) return null;
+      const head = await ops.head(location);
+      if (!head) return null;
+      return {
+        head,
+        actions: Object.fromEntries(
+          gates.map((a) => [a.name, { hash: actions.hash(a), repeatable: !!a.repeatableTest }]),
+        ),
+      };
+    };
+
+    // Only a completed worker turn can replace the revision shared by consecutive read-only groups.
+    const afterWork = async (run: RunRow, next: string): Promise<StepOutcome<StageCheckpoint>> => {
+      const snapshot = await gateSnapshot(run);
+      return {
+        next,
+        commit: () => {
+          host.store.run(
+            "UPDATE pipelines_runs SET gate_snapshot = ? WHERE id = ?",
+            snapshot ? JSON.stringify(snapshot) : null,
+            run.id,
+          );
+        },
+      };
+    };
+
+    const verifySnapshot = async (run: RunRow) => {
+      if (!run.gate_snapshot) return;
+      const [pipeline, snapshot] = await Promise.all([
+        run.cuts
+          ? cutPipeline()
+          : entriesOf(run.workspace_id).then((entries) =>
+              entries.find((entry) => entry.id === run.pipeline_id),
+            ),
+        gateSnapshot(run),
+        requireClean(run, true),
+      ]);
+      if (
+        !pipeline ||
+        "error" in pipeline ||
+        pipeline.source !== run.source ||
+        pipeline.hash !== run.hash ||
+        JSON.stringify(snapshot) !== run.gate_snapshot
+      ) {
+        throw new Error(
+          "The gate revision or definitions changed. Restore the clean revision and definitions, then Retry, or start a new run.",
+        );
+      }
+    };
+
+    const beforeRepeat = async (run: RunRow) => {
+      await verifySnapshot(run);
+      if (requireRun(run.id).state !== "running") throw new Error("Pipeline is no longer running");
+    };
+
     /**
      * The diff text and its added-line counts: commits since the workspace's base, plus uncommitted and untracked
      * files. A fix diff passes the run's `fix_base` instead; null (no head when the fix started) lists no commits.
@@ -2043,6 +2134,7 @@ export const pipelinesModule: ServerModule = {
       if (run.paused_at !== null) return { wait: true };
       const stage = stageOf(run, subject.stageIndex);
       if (stage.role === "worker") return advanceWorker(run, stage, subject.stageIndex);
+      await verifySnapshot(run);
       return advanceGroup(run, groupOf(run, subject.stageIndex), checkpoint);
     };
 
@@ -2091,17 +2183,37 @@ export const pipelinesModule: ServerModule = {
       const places = { ...start };
       const known = redsOf(run);
       const reds: GateRed[] = [];
+      const snapshot = run.gate_snapshot && (JSON.parse(run.gate_snapshot) as GateSnapshot);
+      const history = JSON.parse(run.gate_runs) as PipelineGateRun[];
+      const states: PipelineGateRun[] = [];
+      let again = false;
       let done = true;
       for (const index of gateMembers(run, group)) {
         const stage = stageOf(run, index);
         if (isRed(known, round, stage.name)) continue;
         const gates = stage.gates as string[];
-        let { gate, attempt } = places[stage.name] ?? { gate: 0, attempt: 0 };
+        let { gate, attempt, retry = false } = places[stage.name] ?? { gate: 0, attempt: 0 };
+        if (gate === gates.length) continue;
+        const state = history.find((item) => item.stage === stage.name && item.round === round) ?? {
+          stage: stage.name,
+          round,
+          state: "running",
+        };
         while (gate < gates.length) {
           const name = gates[gate] as string;
+          const definition = snapshot ? snapshot.actions[name] : undefined;
+          if (retry) {
+            if (!definition?.repeatable)
+              throw new Error(`No repeatable test snapshot for "${name}"`);
+            const last = state.attempts?.at(-1);
+            if (!last?.retry || last.status === "interrupted") await verifySnapshot(run);
+          }
+          const occurrence = gates.indexOf(name) === gate ? name : `${name}:${gate}`;
           const started = await actions
             .start(run.workspace_id, name, "pipeline", {
-              key: `${run.id}:${stage.name}:${round}:${name}:${attempt}`,
+              key: `${run.id}:${stage.name}:${round}:${occurrence}:${attempt}${retry ? ":retry" : ""}`,
+              ...(definition ? { expectedHash: definition.hash } : {}),
+              ...(retry ? { beforeRepeat: () => beforeRepeat(run) } : {}),
             })
             .catch(async (error: unknown) => {
               if (!(error instanceof ApiError) || error.code !== "action_not_found") throw error;
@@ -2110,13 +2222,42 @@ export const pipelinesModule: ServerModule = {
                 `stage "${stage.name}": no action "${name}" in ${join(project.path, ".pi-spore", "config.toml")}. Add it there, then Retry.`,
               );
             });
+          const failed = started.status === "failed" || started.status === "cancelled";
+          const text = failed ? (await actions.readLog(started.id, undefined)).text : "";
+          if (definition?.repeatable) {
+            state.attempts = (state.attempts ?? []).filter((item) => item.runId !== started.id);
+            state.attempts.push({
+              gate,
+              action: name,
+              runId: started.id,
+              retry,
+              status: started.status,
+              ...(started.exitCode !== undefined ? { exitCode: started.exitCode } : {}),
+              ...(text ? { log: logTail(text, LOG_TAIL_CHARS) } : {}),
+            });
+          }
           if (started.status === "succeeded") {
+            if (retry) await verifySnapshot(run);
             gate += 1;
             attempt = 0;
+            retry = false;
           } else if (started.status === "interrupted") {
             attempt += 1;
-          } else if (started.status === "failed" || started.status === "cancelled") {
-            const { text } = await actions.readLog(started.id, undefined);
+          } else if (failed) {
+            if (
+              !retry &&
+              definition?.repeatable &&
+              started.status === "failed" &&
+              started.exitCode !== undefined &&
+              started.exitCode > 0 &&
+              !started.error &&
+              !started.signal
+            ) {
+              // Commit the first failure and spend the budget before issuing the second key.
+              retry = true;
+              again = true;
+              break;
+            }
             reds.push({
               round,
               stage: stage.name,
@@ -2130,9 +2271,12 @@ export const pipelinesModule: ServerModule = {
             break;
           }
         }
-        places[stage.name] = { gate, attempt };
+        places[stage.name] = { gate, attempt, retry };
+        if (isRed(reds, round, stage.name)) state.state = "failed";
+        else if (gate === gates.length) state.state = "passed";
+        states.push(state);
       }
-      return { places, reds, done };
+      return { places, reds, done, states, again };
     };
 
     /** `problem` follows the agent's name; a failed `provider` names the model server instead. */
@@ -2196,17 +2340,6 @@ export const pipelinesModule: ServerModule = {
         round === undefined || open.some((turn) => turn.kind === "fix" || turn.kind === "polish")
           ? undefined
           : await driveGates(run, group, round, checkpoint?.places ?? {});
-      // A member whose gates all ran green passed its round; one with a red of the round failed it.
-      const ended: PipelineGateRun[] = [];
-      if (gated && round !== undefined) {
-        for (const index of gateMembers(run, group)) {
-          const { name, gates } = stageOf(run, index);
-          if (isRed(gated.reds, round, name)) ended.push({ stage: name, round, state: "failed" });
-          else if (gated.places[name]?.gate === (gates as string[]).length) {
-            ended.push({ stage: name, round, state: "passed" });
-          }
-        }
-      }
       // Gate progress rides on every outcome, the restart one too: a group with no reviewer has no agent to wake it.
       const withGates = (outcome: StepOutcome<StageCheckpoint>): StepOutcome<StageCheckpoint> => ({
         ...outcome,
@@ -2217,10 +2350,11 @@ export const pipelinesModule: ServerModule = {
         },
         commit: () => {
           writeReds(run.id, gated?.reds ?? []);
-          writeGateRuns(run.id, ended);
+          writeGateRuns(run.id, gated?.states ?? []);
           outcome.commit?.();
         },
       });
+      if (gated?.again) return withGates({ next: "await", checkpoint: saved ?? {} });
       if (open.length === 0) return withGates(gated?.done === false ? { wait: true } : {});
       // Pause can land while the reads below wait on session files. Each effect or block after a read checks again.
       const holdIfPaused = () =>
@@ -2498,21 +2632,16 @@ export const pipelinesModule: ServerModule = {
       if (run.state === "waiting_user") return { wait: true };
       if (run.state !== "running") return { next: null };
       if (run.paused_at !== null) return { wait: true };
-      // Uncommitted work never passes: the throw blocks the stage until a commit and Retry.
-      const uncommitted = await uncommittedFiles(run.workspace_id);
-      if (uncommitted.length > 0) {
-        const count = uncommitted.length === 1 ? "1 file" : `${uncommitted.length} files`;
-        throw new Error(
-          `uncommitted changes in ${workspaceLabel(run.workspace_id)}: ${count} (${pathList(uncommitted, 5)}). Commit them, then Retry.`,
-        );
-      }
-      // The user accepted the round limit and nothing is left to fix: the group ends.
-      if (run.approval_id !== null) return { next: "finish" };
-      // The worker stage ends when its task reported.
-      if (stageOf(run, subject.stageIndex).role === "worker") return { next: "finish" };
       const group = groupOf(run, subject.stageIndex);
       const turns = groupTurns(run, group);
       const round = reviewRound(turns);
+      const fix = liveFix(turns, round);
+      // A new commit can finish a worker turn, but cannot replace a reviewed revision.
+      if (run.gate_snapshot && (!fix || checkpoint?.round === round + 1)) await verifySnapshot(run);
+      else await requireClean(run, false);
+      if (stageOf(run, subject.stageIndex).role === "worker") return afterWork(run, "finish");
+      // The user accepted the round limit and nothing is left to fix: the group ends.
+      if (run.approval_id !== null) return { next: "finish" };
       const hasGates = gateMembers(run, group).length > 0;
       const reds = redsOf(run);
       const firstRed = (gateRound: number) =>
@@ -2525,7 +2654,6 @@ export const pipelinesModule: ServerModule = {
         next: null,
         commit: () => endRun(run.id, "failed", red.message),
       });
-      const fix = liveFix(turns, round);
       if (fix) {
         // The user chose a last fix at the round limit: its turn is open.
         if (fix.report === null)
@@ -2535,8 +2663,9 @@ export const pipelinesModule: ServerModule = {
           openMembers(run, group, turns, round + 1).length > 0 ||
           (hasGates && checkpoint?.round !== round + 1)
         ) {
-          return { next: "advance" };
+          return afterWork(run, "advance");
         }
+        if (!hasGates) return afterWork(run, "finish");
         // The final gate run ran: it gets no fix.
         const red = firstRed(round + 1);
         return red ? failOn(red) : { next: "finish" };
@@ -2590,10 +2719,12 @@ export const pipelinesModule: ServerModule = {
       if (!run) return { next: null };
       if (run.paused_at !== null) return { wait: true };
       const next = (groupOf(run, subject.stageIndex).at(-1) as number) + 1;
+      const complete = next >= stagesOf(run).length;
+      if (complete) await verifySnapshot(run);
       return {
         next: null,
         commit: () => {
-          if (next >= stagesOf(run).length) {
+          if (complete) {
             endRun(run.id, "passed");
             return;
           }
@@ -2630,7 +2761,7 @@ export const pipelinesModule: ServerModule = {
       { name: "decide", run: unlessPaused(decide) },
       // A job stored on the gate step before gate members goes back to `advance`, which opens the gate round.
       { name: "gate", run: async () => ({ next: "advance" }) },
-      { name: "finish", run: finish },
+      { name: "finish", run: unlessPaused(finish) },
     ];
     const admitted =
       (step: StageStep): StageStep =>

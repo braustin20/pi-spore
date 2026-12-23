@@ -33,6 +33,7 @@ export interface ProvidedAction {
 /** Project actions for other modules, such as pipeline gates and the bridge's `check` and `run_action`. */
 export interface Actions {
   list(workspaceId: string): Promise<ActionView[]>;
+  hash(action: ActionView): string;
   /** Adds an action for projects with the trait. Throws when the name is taken. */
   provide(action: ProvidedAction): void;
   /** The workspace's newest runs first, up to `limit` (default 50). With `actions`, only runs of those actions count. */
@@ -46,7 +47,12 @@ export interface Actions {
     workspaceId: string,
     name: string,
     trigger: ActionTrigger,
-    options?: { key?: string },
+    options?: {
+      key?: string;
+      expectedHash?: string;
+      /** Only for repeatable tests. Recheck the workspace after any exclusive queue wait, before spawning. */
+      beforeRepeat?: () => Promise<void>;
+    },
   ): Promise<ActionRun>;
   /** Resolves when the run has ended. */
   wait(runId: string): Promise<ActionRun>;

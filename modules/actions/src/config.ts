@@ -11,6 +11,7 @@ const ActionTable = Type.Object(
     ]),
     shell: Type.Optional(Type.Boolean()),
     exclusive: Type.Optional(Type.Boolean()),
+    repeatable_test: Type.Optional(Type.Boolean()),
     description: Type.Optional(Type.String()),
   },
   { additionalProperties: false },
@@ -55,9 +56,17 @@ function readSection(
         `${where}: shell = true needs "run" as one string`,
       );
     }
+    if (shell && table.repeatable_test) {
+      throw new ApiError(
+        422,
+        "bad_project_config",
+        `${where}: repeatable_test needs an argv array`,
+      );
+    }
     return {
       name,
       run: table.run,
+      ...(table.repeatable_test ? { repeatableTest: true as const } : {}),
       shell,
       exclusive: table.exclusive === true,
       ...(table.description === undefined ? {} : { description: table.description }),

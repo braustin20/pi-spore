@@ -1,4 +1,5 @@
 import Type, { type Static } from "typebox";
+import { ActionRunStatus } from "./actions.js";
 import { ModelRef, StageRole } from "./agents.js";
 
 /** The line that starts the log tail in a failed gate's message; the web splits the message here. */
@@ -127,9 +128,8 @@ const Finding = Type.Object(
 );
 
 /**
- * A test the worker added. A regression test reproduces the observed bug of a bug-fix run and needs `proof`: the
- * workspace artifact path of a run that shows it failing, before the fix or with the fix reverted on purpose. Any
- * other test may carry a proof but needs none.
+ * A new test or an existing regression test. A regression test needs a workspace artifact showing it fail for
+ * the observed bug before the fix (or with the fix reverted), then pass with the fix. Other tests need no proof.
  */
 export const TestProof = Type.Object(
   {
@@ -295,6 +295,19 @@ export const PipelineGateRun = Type.Object({
   stage: Type.String(),
   round: Type.Integer(),
   state: Type.Union([Type.Literal("running"), Type.Literal("passed"), Type.Literal("failed")]),
+  attempts: Type.Optional(
+    Type.Array(
+      Type.Object({
+        gate: Type.Integer(),
+        action: Type.String(),
+        runId: Type.String(),
+        retry: Type.Boolean(),
+        status: ActionRunStatus,
+        exitCode: Type.Optional(Type.Integer()),
+        log: Type.Optional(Type.String()),
+      }),
+    ),
+  ),
 });
 export type PipelineGateRun = Static<typeof PipelineGateRun>;
 

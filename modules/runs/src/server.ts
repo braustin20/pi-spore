@@ -288,6 +288,7 @@ const answerMessage = (question: QuestionRow, answer: string) =>
 const passedMessage = (lane: LaneRow, diffPath: string, cutLines: readonly string[]) =>
   [
     `Lane "${lane.name}" (${lane.id}) passed its pipeline. Its diff is the artifact ${diffPath}. Review it, then call merge_lane to merge it, cut_lane to send leftover cuts, or revise_lane for a real fix.`,
+    ...(lane.message ? [lane.message] : []),
     ...cutLines,
   ].join("\n");
 
@@ -1309,7 +1310,7 @@ export const runsModule: ServerModule = {
 
     // Runs inside the transaction that ends the pipeline run, so the lane and the run never disagree. A run may end
     // before `launch` commits `running`, so a starting lane counts too.
-    pipelines.afterRunEnded((ended) => {
+    pipelines.afterRunEnded((ended, retrySummary) => {
       const lane = host.store.get<LaneRow>(
         "SELECT * FROM runs_lanes WHERE workspace_id = ? AND state IN ('starting', 'running')",
         ended.workspaceId,
@@ -1318,9 +1319,10 @@ export const runsModule: ServerModule = {
       // A cut run that lost the race with a revise is stopped without the lane ever pointing at it.
       if (ended.cuts && lane.pipeline_run_id !== ended.id) return;
       host.store.run(
-        "UPDATE runs_lanes SET state = ?, message = ? WHERE id = ?",
+        "UPDATE runs_lanes SET state = ?, message = ?, pipeline_run_id = ? WHERE id = ?",
         ended.state === "passed" ? "passed" : "failed",
-        ended.message ?? null,
+        [ended.message, retrySummary].filter(Boolean).join("\n") || null,
+        ended.id,
         lane.id,
       );
       host.jobs.wake(LANE_JOB, lane.id);

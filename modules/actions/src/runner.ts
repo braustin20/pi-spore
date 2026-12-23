@@ -82,8 +82,7 @@ interface Live {
   workspace: Workspace;
   action: ActionView;
   env: Record<string, string>;
-  /** The module that decides when this run starts and what it runs, for a provided action. */
-  provided?: ProvidedAction;
+  prepare?: ProvidedAction["prepare"];
   /** Aborts when the run is cancelled, so a provided action stops waiting. */
   abort: AbortController;
   child?: ChildProcess;
@@ -208,7 +207,7 @@ export class ActionRunner {
     trigger: ActionTrigger,
     env: Record<string, string>,
     key?: string,
-    provided?: ProvidedAction,
+    prepare?: ProvidedAction["prepare"],
   ): { run: ActionRun; done: Promise<ActionRun> } {
     const id = this.options.newId();
     const logPath = join(this.options.logsDir, workspace.id, `${id}.log`);
@@ -220,7 +219,7 @@ export class ActionRunner {
       workspace,
       action,
       env,
-      ...(provided ? { provided } : {}),
+      ...(prepare ? { prepare } : {}),
       abort: new AbortController(),
       cancelled: false,
       listeners: new Set(),
@@ -442,8 +441,8 @@ export class ActionRunner {
       });
     };
 
-    if (live.provided) {
-      live.provided
+    if (live.prepare) {
+      live
         .prepare({ workspace, runId: id, log: write, signal: live.abort.signal })
         .then(
           (prepared) => {

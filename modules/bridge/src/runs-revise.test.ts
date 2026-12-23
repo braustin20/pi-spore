@@ -7,6 +7,7 @@ import {
   counterLines,
   createRun,
   deliveredWith,
+  gateConfig,
   git,
   laneOf,
   launchOf,
@@ -202,15 +203,22 @@ describe("revising a lane", () => {
   });
 
   it("passes the lane after an approve and green gates, and tells the coordinator", async () => {
-    const { revise, untilLane, coordinatorSaid } = await passedLane("approve", {
+    const { run, revise, untilLane, coordinatorSaid } = await passedLane("approve", {
       worker: [DONE, FIX],
       reviewer: [LOOKS_FINE, APPROVE],
     });
+    const project = await projects.get(run.projectId);
+    writeFileSync(
+      join(project.path, ".pi-spore", "config.local.toml"),
+      `${gateConfig({ test: "fail-first" })}repeatable_test = true\n`,
+    );
 
     await revise();
     await untilLane("passed");
 
     await until(async () => (await coordinatorSaid("passed its pipeline")).length === 2);
+    expect(await coordinatorSaid("automatic retry passed (intermittent)")).toHaveLength(1);
+    expect(await coordinatorSaid("gate output: boom")).toEqual([]);
     expect(await coordinatorSaid("worker chat is gone")).toEqual([]);
   });
 

@@ -983,7 +983,8 @@ fail_first = "artifact"
   paths and says to commit, then report again. Column `commit_reminded` on the turn records it, also across a
   restart. A later report is taken. `decide` checks the workspace each time it runs, so after every report, review
   round, and gate round, and before `passed`. Files there block the stage with
-  `uncommitted changes in <workspace>: <n> files (<first paths>). Commit them, then Retry.` Retry runs `decide` again.
+  `uncommitted changes in <workspace>: <n> files (<first paths>). Commit them, then Retry.` With a pinned gate
+  snapshot, restore the clean revision instead. Retry runs `decide` again.
 - **Restarts** (R6.6). The `await` step keeps the server's boot id in its checkpoint. After a restart it sees another
   one and tells each agent of an open turn once to continue and call `report`. Turns that reported do not run again.
   If an agent ends its turn without a report, the step reminds it once per turn (column `reminded` on the turn, also
@@ -1167,6 +1168,20 @@ fail_first = "artifact"
   of the log, with no color codes.
   `gate_runs` (the run view's `gateRuns`) holds each member's state per gate round: `running` from when the round
   opens until its gates end, then `passed` or `failed`.
+  - **Repeatable tests** ([ADR 0240](decisions/0240-repeatable-test-gates.md)). For an opted-in test,
+    `decide` after a worker turn pins the clean head and hashes of all effective gate actions in `gate_snapshot`.
+    Consecutive review and gate groups share this snapshot. No head or incomplete definitions means no automatic
+    retry. A mismatch in the saved head, clean tree, pipeline source or hash, or effective actions blocks reuse.
+    Restore the original inputs and Retry, or start a new run. Only a worker task, fix or polish can set a new
+    snapshot. The action runner checks the expected definition at start. A retry rechecks the snapshot before
+    launch, including after an exclusive queue wait, and before accepting a pass.
+  - A normal nonzero exit of a repeatable test spends one automatic retry per gate position per round. `await`
+    commits the failure and the place's `retry` flag together before issuing the key with suffix `:retry`.
+    Later occurrences of the same action in one stage include their gate index in the key. Interruption still
+    increments `attempt` independently. The round's `attempts` holds action run IDs, outcomes and folded log
+    tails for repeatable tests. The first failure is history, not a red. An intermittent pass continues to the
+    next gate. The asking chat or lane coordinator gets the retry outcome without the historical log. A second
+    failure follows the normal red-gate rules.
   - In a group with a reviewer, a red gate does not stop the reviews. When the round ends, every REVISE and every
     red gate go into one fix turn: each red gate gives its headline and `Log: <path>`. After every fix the gates run
     again, with the next review round, or alone when no reviewer is open (the final gate run). A red final gate run
@@ -3133,6 +3148,7 @@ run = ["./tools/setup.sh"]
 [actions.test]
 run = ["npm", "test"]
 exclusive = true
+repeatable_test = true
 
 [actions.dev]
 run = "npm run dev -- --port 4000"
@@ -3149,6 +3165,7 @@ See [ADR 0027](decisions/0027-actions.md). The `actions` module reads `[actions.
 | `run` | argv array, or string | The command. A string needs `shell = true`; an array must not have it. |
 | `shell` | bool, default false | Run `run` as `/bin/sh -c <run>`. |
 | `exclusive` | bool, default false | At most one exclusive run per folder; others wait in line (R12.2). |
+| `repeatable_test` | bool, default false | Allow one automatic pipeline retry after a nonzero test exit. Only for argv tests safe to repeat without fresh permission. |
 | `description` | string | Shown in the UI and CLI. |
 
 - Names are lowercase letters, digits, `-` and `_` (up to 64). Other keys and model keys are rejected with 422
@@ -3163,8 +3180,7 @@ See [ADR 0027](decisions/0027-actions.md). The `actions` module reads `[actions.
   in the `actions_runs` table.
 - Run states: `queued`, `running`, `succeeded`, `failed`, `cancelled`, `interrupted` (the server stopped).
 - Triggers: `user`, `agent`, `create`, `archive`, `pipeline`. `ActionsKey.start(workspace, name, trigger, { key })`
-  with a key the workspace used before returns that run and starts nothing, so a pipeline gate never runs a check
-  twice.
+  with a key the workspace used before returns that run and starts nothing. Each gate attempt has its own key.
 - Provided actions ([ADR 0156](decisions/0156-unity-test-gates.md)). `ActionsKey.provide(action)` adds an action
   for projects with a trait; the unity module's test gates are the first. It is listed with source `default` and
   is exclusive per folder. A run is an ordinary run, except that the module's `prepare` step runs first (wait, then

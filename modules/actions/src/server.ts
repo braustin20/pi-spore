@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { ProjectsKey } from "@pi-spore/mod-projects/server";
 import { WorkspacesKey } from "@pi-spore/mod-workspaces/server";
@@ -17,6 +18,9 @@ import { type Actions, ActionsKey, type ProvidedAction } from "./contract.js";
 import { ActionRunner, hasEnded, MIGRATIONS } from "./runner.js";
 
 export * from "./contract.js";
+
+const actionHash = (action: ActionView) =>
+  createHash("sha256").update(JSON.stringify(action)).digest("hex");
 
 /** Longest a request may wait for a run to change, so clients and proxies do not time out. */
 const MAX_WAIT_MS = 30_000;
@@ -80,8 +84,9 @@ export function createActionsModule(options: ActionsModuleOptions = {}): ServerM
         workspace: Workspace,
         name: string,
         trigger: ActionTrigger,
-        key?: string,
+        options?: Parameters<Actions["start"]>[3],
       ): Promise<{ run: ActionRun; done: Promise<ActionRun> }> => {
+        const { key, expectedHash, beforeRepeat } = options ?? {};
         const action = (await actionsOf(workspace)).find((candidate) => candidate.name === name);
         if (!action) {
           throw new ApiError(
@@ -96,6 +101,21 @@ export function createActionsModule(options: ActionsModuleOptions = {}): ServerM
           const existing = runner.byKey(workspace.id, key);
           if (existing) return { run: existing, done: runner.wait(existing.id) };
         }
+        if (expectedHash && actionHash(action) !== expectedHash) {
+          throw new Error(`Action "${name}" changed. Restore its definition, then Retry.`);
+        }
+        const provider = action.source === "default" ? provided.get(name) : undefined;
+        let prepare = provider?.prepare.bind(provider);
+        if (beforeRepeat) {
+          const argv = action.run;
+          if (!action.repeatableTest || provider || !Array.isArray(argv)) {
+            throw new Error(`Action "${name}" is not a repeatable test`);
+          }
+          prepare = async () => {
+            await beforeRepeat();
+            return { argv };
+          };
+        }
         return runner.start(
           workspace,
           action,
@@ -106,12 +126,13 @@ export function createActionsModule(options: ActionsModuleOptions = {}): ServerM
             PI_SPORE_PROJECT_ROOT: project.path,
           },
           key,
-          action.source === "default" ? provided.get(name) : undefined,
+          prepare,
         );
       };
 
       const actions: Actions = {
         list: (workspaceId) => actionsOf(workspaces.get(workspaceId)),
+        hash: actionHash,
         provide: (action) => {
           if (provided.has(action.name))
             throw new Error(`Action "${action.name}" is provided twice`);
@@ -119,7 +140,7 @@ export function createActionsModule(options: ActionsModuleOptions = {}): ServerM
         },
         runs: (workspaceId, options) => runner.list(workspaceId, options),
         start: async (workspaceId, name, trigger, options) =>
-          (await start(workspaces.get(workspaceId), name, trigger, options?.key)).run,
+          (await start(workspaces.get(workspaceId), name, trigger, options)).run,
         wait: (runId) => runner.wait(runId),
         get: (runId) => runner.get(runId),
         readLog: (runId, from, waitMs) => runner.readLog(runId, from, waitMs),

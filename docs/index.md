@@ -192,7 +192,7 @@ section, update this map in the same change.
 - [0177](decisions/0177-unity-worktree-library-drops-bee.md): A Unity worktree gets a copied Library without
   `Library/Bee`. Accepted.
 - [0178](decisions/0178-parallel-reviews-and-early-gates.md): Read-only stages of a pipeline run together in a
-  parallel group. Proposed.
+  parallel group. Accepted; amended by 0240.
 - [0179](decisions/0179-stage-agents-ask-the-asking-chat.md): A stage agent asks the chat that started its
   pipeline, and the stage waits for the answer. Accepted.
 - [0180](decisions/0180-lanes-name-their-card.md): A lane names its card, and pi-spore moves the card with the run.
@@ -317,6 +317,8 @@ section, update this map in the same change.
   active leases and revocable plan authority. Accepted; amends 0237.
 - [0239](decisions/0239-existing-regression-tests.md): Existing tests count with proof of failure for the bug
   and success with the fix. Accepted; amends 0206.
+- [0240](decisions/0240-repeatable-test-gates.md): Retry a repeatable test gate once on unchanged work.
+  Accepted; amends 0178.
 
 ## Hermes operator docs
 

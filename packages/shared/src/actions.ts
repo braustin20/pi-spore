@@ -8,6 +8,7 @@ export const ActionView = Type.Object({
   run: Type.Union([Type.String(), Type.Array(Type.String())]),
   shell: Type.Boolean(),
   exclusive: Type.Boolean(),
+  repeatableTest: Type.Optional(Type.Literal(true)),
   description: Type.Optional(Type.String()),
   source: SettingSource,
 });

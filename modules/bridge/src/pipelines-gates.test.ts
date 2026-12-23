@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -353,7 +354,7 @@ fail_first = "artifact"
     {
       case: "names a gate that cannot start",
       configText: () =>
-        `[actions.check]\nrun = ${JSON.stringify(["/nonexistent/\u001b[31mgate-tool\u001b[39m"])}\n\n${config({ test: "pass" })}`,
+        `[actions.check]\nrepeatable_test = true\nrun = ${JSON.stringify(["/nonexistent/\u001b[31mgate-tool\u001b[39m"])}\n\n${config({ test: "pass" })}`,
       check: (message: string) => {
         expect(message).toMatch(/^gate check failed\nCannot run /);
         expect(message).toContain("Cannot run /nonexistent/gate-tool");
@@ -366,6 +367,7 @@ fail_first = "artifact"
     async (testCase) => {
       const server = await start({ env: scriptEnv({ worker: [DONE] }) });
       const { workspaceId } = await workspace(server, "failed-gate", {
+        git: true,
         config: testCase.configText(),
       });
       saveArtifact(server, workspaceId, "proofs/adds.md", "FAIL: adds\n");
@@ -377,6 +379,7 @@ fail_first = "artifact"
       const { message } = await getRun(server, run.id);
       expect(message).not.toContain("\x1b");
       testCase.check(message as string);
+      expect(await actionRuns(server, workspaceId)).toHaveLength(1);
     },
   );
 
@@ -455,6 +458,144 @@ fail_first = "artifact"
     expect(ran()).toEqual(["check", "test"]);
     expect(await actionRuns(server, workspaceId)).toHaveLength(2);
   });
+});
+
+describe("repeatable test gates", () => {
+  const gates = `[[stage]]\nname = "gates"\ngates = ["check", "suite", "later"]`;
+  const commands = (suite: string) =>
+    `${config({ check: "pass", later: "pass", suite })}repeatable_test = true\n`;
+
+  it("retries only the failed test during review, keeps the failure and runs the later gate", async () => {
+    const server = await start({ env: scriptEnv({ worker: [DONE], reviewer: ["hang"] }) });
+    const { workspaceId, agentId } = await workspace(server, "intermittent", {
+      git: true,
+      config: commands("fail-first"),
+    });
+    userPipeline(server.paths.root, "p", `${withReview()}\n${gates}\nwith_previous = true`);
+    const { run } = await json<{ run: PipelineRun }>(await startRun(server, workspaceId), 201);
+    await until(() => ran().includes("later"));
+    const review = (await getRun(server, run.id)).turns[1] as PipelineTurn;
+    expect(review.report).toBeUndefined();
+    await json(
+      await asAgent(server, review.agentId, workspaceId)("POST", "reports", {
+        turn: review.id,
+        summary: "Good",
+        verdict: "approve",
+      }),
+    );
+    const done = await untilEnded(server, run.id);
+    expect(done.state).toBe("passed");
+    expect(kinds(done)).toEqual(["task1", "review1"]);
+    expect(ran()).toEqual(["check", "suite", "suite", "later"]);
+    expect(done.gateRuns[0]?.attempts).toMatchObject([
+      {
+        action: "suite",
+        status: "failed",
+        exitCode: 1,
+        retry: false,
+        log: expect.stringContaining("gate output: boom"),
+      },
+      { action: "suite", status: "succeeded", exitCode: 0, retry: true },
+    ]);
+    const ending = () => said(server, agentId).find((m) => m.includes("ended passed"));
+    await until(() => !!ending());
+    expect(ending()).toContain("suite failed; automatic retry passed (intermittent)");
+    expect(ending()).not.toContain("gate output: boom");
+  });
+
+  it("recovers a second failure across restart without launching a third test", async () => {
+    const home = join(scratch, "home");
+    const env = scriptEnv({ worker: [DONE], reviewer: [{ summary: "Good", verdict: "approve" }] });
+    const crash: ServerModule = {
+      id: "cut-short",
+      requires: ["actions"],
+      core: false,
+      setup(host) {
+        const actions = host.use(ActionsKey);
+        const start = actions.start.bind(actions);
+        actions.start = async (...args) => {
+          const run = await start(...args);
+          if (args[3]?.beforeRepeat) {
+            await actions.wait(run.id);
+            throw new Error("Lost reply after the retry ended");
+          }
+          return run;
+        };
+      },
+    };
+    const first = await start({ home, env, extraModules: [crash] });
+    const { workspaceId } = await workspace(first, "restart", {
+      git: true,
+      config: commands("fail"),
+    });
+    userPipeline(home, "p", `${withReview()}\n${gates}`);
+    const { run } = await json<{ run: PipelineRun }>(await startRun(first, workspaceId), 201);
+    await until(async () => !!(await getRun(first, run.id)).blocked);
+    expect(ran()).toEqual(["check", "suite", "suite"]);
+    const entry = servers.pop();
+    await entry?.agents.manager().stopAll();
+    entry?.server.close();
+    const second = await start({ home, env, firstId: 1_000 });
+    await json(await second.request("POST", `/api/pipelines/runs/${run.id}/retry`));
+    const done = await untilEnded(second, run.id);
+    expect(done.state).toBe("failed");
+    expect(kinds(done)).toEqual(["task1", "review1"]);
+    expect(done.gateRuns[0]?.attempts?.map((a) => a.exitCode)).toEqual([1, 1]);
+    expect(ran()).toEqual(["check", "suite", "suite"]);
+  });
+
+  it.each(["commit", "dirty file", "action override", "pipeline"])(
+    "does not repeat a failed test after a changed %s, even on Retry",
+    async (change) => {
+      const mutate: ServerModule = {
+        id: "mutate",
+        requires: ["actions"],
+        core: false,
+        setup(host) {
+          const actions = host.use(ActionsKey);
+          const readLog = actions.readLog.bind(actions);
+          actions.readLog = async (...args) => {
+            const log = await readLog(...args);
+            if (change === "commit") {
+              execFileSync(
+                "git",
+                [
+                  "-c",
+                  "user.name=t",
+                  "-c",
+                  "user.email=t@t",
+                  "commit",
+                  "--allow-empty",
+                  "-qm",
+                  "other",
+                ],
+                { cwd: folder },
+              );
+            } else if (change === "dirty file") writeFileSync(join(folder, "new"), "changed");
+            else if (change === "pipeline")
+              userPipeline(host.home.root, "p", `${IMPLEMENT}\n${gates.replace("later", "extra")}`);
+            else {
+              writeFileSync(join(folder, ".git/info/exclude"), ".pi-spore/config.local.toml\n");
+              writeFileSync(join(folder, ".pi-spore/config.local.toml"), config({ check: "fail" }));
+            }
+            return log;
+          };
+        },
+      };
+      const server = await start({ env: scriptEnv({ worker: [DONE] }), extraModules: [mutate] });
+      const { workspaceId, folder } = await workspace(server, "changed", {
+        git: true,
+        config: commands("fail-first"),
+      });
+      userPipeline(server.paths.root, "p", `${IMPLEMENT}\n${gates}`);
+      const { run } = await json<{ run: PipelineRun }>(await startRun(server, workspaceId), 201);
+      const blocked = () => until(async () => !!(await getRun(server, run.id)).blocked);
+      await blocked();
+      await json(await server.request("POST", `/api/pipelines/runs/${run.id}/retry`));
+      await blocked();
+      expect(ran()).toEqual(["check", "suite"]);
+    },
+  );
 });
 
 describe("gates in a parallel group", () => {

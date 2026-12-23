@@ -104,7 +104,7 @@ export interface Pipelines {
    * Runs for every run that ends (passed, failed, or stopped), inside the transaction that ends it, with the run as it
    * is after the update. A throw rolls the end back.
    */
-  afterRunEnded(listener: (run: PipelineRun) => void): void;
+  afterRunEnded(listener: (run: PipelineRun, retrySummary?: string) => void): void;
   /**
    * Runs whenever a workspace's runs change as the browser sees them, `blocked` included. It may run inside a
    * transaction.
