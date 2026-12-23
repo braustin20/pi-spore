@@ -2288,8 +2288,9 @@ Requirements R9.
     base commit, current clean checkout, verified Git destination and same passing supervised review. Require
     GitHub's clean merge state and complete passing head checks. Pending checks or required reviews wait.
     Changes requested or an unresolved human thread hold. Failed CI and open bot-only threads return routine
-    feedback. Other comments and review text need triage, even on green checks. Only a trusted caller can
-    supply the assigned chat's nonblocking digest for that PR, head and exact feedback including edits.
+    feedback with the assessed PR number and head. Other comments and review text need triage, even on
+    green checks. Only a trusted caller can supply the assigned chat's nonblocking digest for that PR,
+    head and exact feedback including edits.
     Missing, inconsistent or truncated evidence (including any connection over 100 items) holds. A merged
     PR instead needs the exact identity and merge commit, not a live checkout or unchanged base tip. No
     assessment sends, schedules or persists anything. GitHub cannot lock feedback to a head match.

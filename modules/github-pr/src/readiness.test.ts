@@ -174,6 +174,8 @@ it("waits for checks and required reviews and requires the published reviewed ru
   pr.statusCheckRollup.state = "FAILURE";
   expect(await assess()).toMatchObject({
     state: "routine",
+    number: 1,
+    headId,
     failed: [{ name: "test", required: true }],
   });
   check.conclusion = "SUCCESS";
@@ -187,7 +189,7 @@ it("waits for checks and required reviews and requires the published reviewed ru
 });
 
 it("holds incomplete, conflicting and unavailable evidence even with green checks", async () => {
-  const { assess, pr, headId, offline } = await published();
+  const { assess, pr, check, headId, offline } = await published();
   pr.statusCheckRollup.commit.oid = "a".repeat(40);
   expect(await assess()).toMatchObject({ state: "hold" });
   pr.statusCheckRollup.commit.oid = headId;
@@ -202,7 +204,11 @@ it("holds incomplete, conflicting and unavailable evidence even with green check
   pr.reviews = page();
   pr.statusCheckRollup.contexts.totalCount++;
   expect(await assess()).toMatchObject({ state: "hold" });
-  pr.statusCheckRollup.contexts.totalCount--;
+  pr.statusCheckRollup.contexts = page(
+    ...Array.from({ length: 101 }, (_, i) => ({ ...check, id: `check-${i}` })),
+  );
+  expect(await assess()).toMatchObject({ state: "hold" });
+  pr.statusCheckRollup.contexts = page(check);
   const replies = page({ ...comment, state: "SUBMITTED" });
   pr.reviewThreads = page({ id: "thread", isResolved: true, comments: replies });
   replies.pageInfo.hasNextPage = true;

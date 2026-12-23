@@ -29,7 +29,7 @@ const connection = <T extends TSchema>(node: T) =>
   Type.Object({
     totalCount: Type.Integer({ minimum: 0 }),
     pageInfo: Type.Object({ hasNextPage: Type.Literal(false) }),
-    nodes: Type.Array(node),
+    nodes: Type.Array(node, { maxItems: 100 }),
   });
 
 function complete<T extends { id: string }>({
@@ -178,7 +178,7 @@ export function assessOpen(
     if (digest !== nonblocking) return { state: "triage", digest, feedback: items };
   }
 
-  if (failed.length || bots.length) return { state: "routine", failed, bots };
+  if (failed.length || bots.length) return { state: "routine", number, headId, failed, bots };
   if (
     pending ||
     rollup.state === "PENDING" ||

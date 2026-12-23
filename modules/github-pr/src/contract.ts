@@ -23,7 +23,13 @@ export type CheckPublication = (
 export type PublicationAssessment =
   | { state: "hold" | "pending"; reason: string }
   | { state: "triage"; digest: string; feedback: PublicationFeedback[] }
-  | { state: "routine"; failed: { name: string; required: boolean }[]; bots: PublicationFeedback[] }
+  | {
+      state: "routine";
+      number: number;
+      headId: string;
+      failed: { name: string; required: boolean }[];
+      bots: PublicationFeedback[];
+    }
   | { state: "ready"; number: number; headId: string }
   | { state: "merged"; number: number; headId: string; mergeOid: string };
 
