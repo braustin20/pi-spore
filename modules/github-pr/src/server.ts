@@ -360,7 +360,12 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
           )
           .map((entry): PrTry => ({ at: entry.at, headId: entry.head_id, summary: entry.summary }));
         const pr = row ? viewOf(row) : undefined;
-        const blocked = pr ? mergeBlocked(workspace, pr) : undefined;
+        const blocked =
+          pr && publication.bound(workspace.id)
+            ? "This PR uses supervised merging"
+            : pr
+              ? mergeBlocked(workspace, pr)
+              : undefined;
         return {
           workspaceId: workspace.id,
           publishable: reason === undefined,
@@ -491,7 +496,13 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
        */
       const watchStep = async (workspaceId: string): Promise<StepOutcome<never>> => {
         const row = load(workspaceId);
-        if (!row || row.watch_state === "off" || row.watch_state === "done") return { next: null };
+        if (
+          !row ||
+          row.watch_state === "off" ||
+          row.watch_state === "done" ||
+          publication.bound(workspaceId)
+        )
+          return { next: null };
         const workspace = workspaces.get(workspaceId);
         // The watch also ends if the folder is gone; the job is cancelled when the workspace is parked or archived.
         if (workspace.state !== "active" || !existsSync(workspace.path)) return { next: null };
@@ -515,6 +526,7 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
           };
         }
         if (!view) throw new ApiError(404, "pr_not_found", `PR #${row.number} is gone`);
+        if (publication.bound(workspaceId)) return { next: null };
         let { pr: found, mergeOid } = view;
         // The user chose, on this PR's approval, that the watch merges it. The read took time, so look
         // again at the row and the workspace: the user may have turned the choice or the watch off, or parked the
@@ -1372,6 +1384,11 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
       for (const row of host.store.all<PrRow>(
         "SELECT * FROM github_pr_prs WHERE watch_state IN ('watching', 'waiting')",
       )) {
+        if (publication.bound(row.workspace_id)) {
+          cancelWatchJobs(row.workspace_id);
+          update(row.workspace_id, { watch_state: "off", merge_when_ready: 0, next_poll_at: null });
+          continue;
+        }
         const hasJob =
           host.jobs.list({ kind: WATCH_JOB, key: row.workspace_id, states: NOT_ENDED }).length > 0;
         if (hasJob || workspaces.get(row.workspace_id).state !== "active") continue;
@@ -1439,6 +1456,11 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
         const workspace = workspaces.get(c.req.param("id"));
         const row = load(workspace.id);
         if (!row) throw new ApiError(404, "no_pr", "The workspace has no PR to merge");
+        const refuseBound = () => {
+          if (publication.bound(workspace.id))
+            throw new ApiError(409, "publication_bound", "This PR uses supervised merging");
+        };
+        refuseBound();
         if (workspace.state !== "active") {
           throw new ApiError(409, "pr_not_mergeable", `The workspace is ${workspace.state}`);
         }
@@ -1453,9 +1475,8 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
             `PR #${row.number} has new commits since you looked. Look again.`,
           );
         }
-        await publication.manualSend(workspace.id, () =>
-          gh.merge(workspace.path, row.number, request.headId),
-        );
+        refuseBound();
+        await gh.merge(workspace.path, row.number, request.headId);
         host.log.info("PR merged by the user", { workspace: workspace.id, number: row.number });
         await refreshView(workspace, row);
         return c.json(await status(workspace.id));

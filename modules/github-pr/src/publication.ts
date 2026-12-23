@@ -308,8 +308,37 @@ export function publications(
 
   async function verifyMerged(id: string) {
     const row = load(id);
-    const pr = local.stored(id)?.pr;
-    if (!row?.agentId || !pr || !row.url) throw uncertain();
+    const stored = local.stored(id);
+    const pr = stored?.pr;
+    if (row?.phase !== "published" || !pr || !row.url) throw uncertain();
+    // Older receipts have no chat ID. They can prove an exact merge, never authorize a send.
+    if (row.agentId === null) {
+      const workspace = workspaces.get(id);
+      const project = await projects.get(workspace.projectId);
+      const fresh = await gh.view(project.path, row.url);
+      const { number, headId } = pr;
+      if (
+        !fresh?.mergeOid ||
+        fresh.pr.state !== "merged" ||
+        pr.state === "closed" ||
+        row.number !== number ||
+        row.url !== pr.url ||
+        row.head !== headId ||
+        pr.line !== workspace.line ||
+        pr.base !== workspace.base ||
+        fresh.pr.url !== row.url ||
+        fresh.pr.number !== number ||
+        fresh.pr.headId !== headId ||
+        fresh.pr.line !== pr.line ||
+        fresh.pr.base !== pr.base ||
+        (stored.mergeOid && stored.mergeOid !== fresh.mergeOid) ||
+        (row.mergeOid && row.mergeOid !== fresh.mergeOid) ||
+        !isDeepStrictEqual(row, load(id)) ||
+        !isDeepStrictEqual(stored, local.stored(id))
+      )
+        throw uncertain();
+      return { pr, result: { state: "merged" as const, number, headId, mergeOid: fresh.mergeOid } };
+    }
     const result = await inspect({
       workspaceId: id,
       agentId: row.agentId,
@@ -587,7 +616,8 @@ export function publications(
           runId: row.runId,
           head: row.head,
           mergeSubmittedAt: row.mergeSubmittedAt,
-          mergeOid: row.mergeOid,
+          mergeOid:
+            row.mergeOid ?? (row.agentId === null ? (local.stored(id)?.mergeOid ?? null) : null),
         };
     },
     unreconciledPublications,

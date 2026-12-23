@@ -2275,7 +2275,9 @@ Requirements R9.
     and zero PRs from that line across all states. Never adopt a match.
   - The permanent claim routes bridge `workspace/pr` and `workspace/push` to creation and update respectively.
     Both require the inspection even after revocation. No ordinary agent fallback, discovery by branch, watch
-    or merge choice. The user's manual routes and ordinary per-PR approvals are separate.
+    or merge choice. Refuse the manual Merge route for a bound workspace. Cancel persisted ordinary
+    watches on its PR at startup and check the binding again when a watch runs. Unbound PRs keep their
+    ordinary per-PR approvals, manual Merge and watch controls.
   - `openPullRequest` runs delegated preflight internally. `github_pr_publications` binds one workspace and
     reference to hashes of the assignment, inspection and reviewed run. Store no body or command output.
     At Git's guarded launch and again before `gh pr create` with explicit repo and head, recheck the intent,
@@ -2329,7 +2331,9 @@ Requirements R9.
     repository, number and `--match-head-commit`. Never enable auto-merge or resubmit, even on timeout.
   - A command exit is not proof. `reconcileMerge` checks the original binding and reviewed head against
     fresh GitHub merge evidence from the project folder. The stored agent ID identifies the publication
-    even after End. The discover job also reconciles outstanding submissions read-only across restarts.
+    even after End. Older publications without the agent ID cannot authorize a merge. They retain read-only
+    verification by PR URL, number, line, base, published head and merge commit through archive.
+    The discover job also reconciles outstanding submissions read-only across restarts.
     Refresh cannot replace the head or undo a verified result. Record `mergeOid` with the publication
     and PR view before scheduling normal auto-archive in the same transaction. `publicationStatus` exposes
     submission and result separately. A verified result no longer needs a live chat or worktree. Dependents

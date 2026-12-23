@@ -2040,16 +2040,73 @@ it("merges one reviewed fix and starts its dependent on the verified result afte
   ).toMatchObject({ ok: false });
 });
 
-it.each(["changes requested", "revocation"])(
+it("verifies and archives a legacy publication without granting merge authority", {
+  timeout: 15_000,
+}, async () => {
+  const { send, caller, pr, project, restart, merges, inspection } = await reviewedWorkspace();
+  const { workspaceId } = caller;
+  expect((await send()).status).toBe(201);
+  server.store.run(
+    "UPDATE github_pr_publications SET agentId = NULL WHERE workspaceId = ?",
+    workspaceId,
+  );
+  await restart();
+  const archived = nextJob(workspaceId, "done", "github-pr.auto-archive");
+  pr.state = "MERGED";
+  pr.mergeCommit = { oid: "d".repeat(40) };
+  await server.request("GET", `/api/github-pr/workspaces/${workspaceId}?refresh=1`);
+  expect(prs.storedState(workspaceId)).toBe("merged");
+  await archived;
+  expect(workspaces.get(workspaceId).state).toBe("archived");
+  const binding = { workspaceId, projectId: project.id, base: "main" };
+  expect(await prs.verifyMerge(binding)).toMatchObject({ ok: true, mergeOid: pr.mergeCommit.oid });
+  pr.headRefOid = inspection.baseId;
+  expect(await prs.verifyMerge(binding)).toMatchObject({ ok: false });
+  expect(merges).toEqual([]);
+});
+
+it("cancels a persisted ordinary watch and refuses a manual merge before a possible timeout", {
+  timeout: 15_000,
+}, async () => {
+  const { send, caller, pr, restart, hooks, merges } = await reviewedWorkspace();
+  const { workspaceId } = caller;
+  pr.mergeable = "MERGEABLE";
+  expect((await send()).status).toBe(201);
+  hooks.uncertain = true;
+  server.store.run(
+    "UPDATE github_pr_prs SET watch_state = 'watching', merge_when_ready = 1 WHERE workspace_id = ?",
+    workspaceId,
+  );
+  const kind = "github-pr.watch";
+  server.services.jobs.start(kind, { workspaceId }, { key: workspaceId, after: 60_000 });
+  await restart();
+  expect(server.services.jobs.list({ kind, key: workspaceId })).toMatchObject([
+    { state: "cancelled" },
+  ]);
+  const url = `/api/github-pr/workspaces/${workspaceId}`;
+  expect(await (await server.request("GET", url)).json()).toMatchObject({
+    watch: { state: "off" },
+    mergeWhenReady: false,
+  });
+  const manual = await server.request("POST", `${url}/merge`, {
+    confirm: true,
+    headId: pr.headRefOid,
+  });
+  expect(manual.status).toBe(409);
+  expect(merges).toEqual([]);
+});
+
+it.each(["changes requested", "revocation", "head substitution"])(
   "blocks a merge on last-read %s",
   { timeout: 15_000 },
   async (change) => {
-    const { send, hooks, evidence, restart, merges } = await reviewedWorkspace();
+    const { send, hooks, evidence, restart, merges, pr } = await reviewedWorkspace();
     expect((await send()).status).toBe(201);
     let reads = 0;
     hooks.assess = () => {
       if (++reads !== 3) return;
       if (change === "revocation") activate(false);
+      else if (change === "head substitution") pr.headRefOid = "b".repeat(40);
       else evidence.reviewDecision = "CHANGES_REQUESTED";
     };
     await restart(true);
