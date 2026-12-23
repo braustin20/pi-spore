@@ -250,6 +250,7 @@ const ask = (call: Awaited<ReturnType<typeof chatOf>>, title = "Ship it", receip
 const brief = "briefs/refine.md";
 const review = { brief, pipeline: "light", review: { tests: [] } };
 const approve = { summary: "Checked", verdict: "approve" };
+const inspected = { ...approve, inspectedOmissions: true };
 
 async function refinement(script: Record<string, unknown[]>, test = "pass") {
   const server = await start({ script });
@@ -376,6 +377,91 @@ describe("reviewing a declined PR", () => {
       expect(await covered()).toBe(true);
     },
   );
+
+  it("binds both reviewers to binary, oversized and overflow changes even beyond the list limit", {
+    timeout: 15_000,
+  }, async () => {
+    const { workspace, call, run, covered } = await refinement({
+      reviewer: [inspected],
+      "adversarial-reviewer": [inspected],
+    });
+    const { path } = workspace;
+    writeFileSync(join(path, "gone"), "\0gone");
+    writeFileSync(join(path, "old"), "\0original");
+    git(path, "add", ".");
+    git(path, "commit", "-qm", "Base assets");
+    git(path, "update-ref", "refs/heads/main", "HEAD");
+    git(path, "commit", "--allow-empty", "-qm", "Same tree");
+    git(path, "rm", "gone");
+    git(path, "mv", "old", "z-new");
+    writeFileSync(join(path, "large"), "line\n".repeat(3001));
+    for (let i = 0; i < 1000; i++) writeFileSync(join(path, `pic-${i}`), "\0picture");
+    git(path, "add", ".");
+    git(path, "config", "core.filemode", "false");
+    git(path, "update-index", "--chmod=+x", "z-new");
+    git(path, "commit", "-qm", "Change assets");
+    const checked = await run({ brief, review: { tests: [] } });
+    expect(checked.state).toBe("passed");
+    const { content } = await json<{ content: string }>(
+      await call("GET", `artifacts/file?scope=workspace&path=pipelines/${checked.id}/omitted.json`),
+    );
+    const inventory = JSON.parse(content);
+    expect(inventory.from).toBe(git(path, "rev-parse", "main"));
+    expect(inventory.to).toBe(git(path, "rev-parse", "HEAD"));
+    expect(inventory.omitted).toHaveLength(1003);
+    expect(inventory.omitted[0]).toMatchObject({
+      path: "gone",
+      status: "deleted",
+      reason: "binary",
+      newMode: "000000",
+    });
+    expect(inventory.omitted[1]).toMatchObject({ path: "large", reason: "too_large" });
+    expect(inventory.omitted.at(-1)).toMatchObject({
+      oldPath: "old",
+      path: "z-new",
+      reason: "overflow",
+      oldMode: "100644",
+      newMode: "100755",
+    });
+    expect(checked.turns.map((turn) => turn.report?.inspectedOmissions)).toEqual([
+      inventory.digest,
+      inventory.digest,
+    ]);
+    expect(await covered()).toBe(true);
+    git(path, "update-ref", "refs/heads/main", "HEAD^");
+    expect(await covered()).toBe(false);
+  });
+
+  it("requires each inspection for PR coverage without changing ordinary run outcomes", {
+    timeout: 15_000,
+  }, async () => {
+    const { workspace, call, run, covered } = await refinement({
+      worker: [DONE, DONE],
+      reviewer: [inspected, { ...approve, inspectedOmissions: "0".repeat(64) }, inspected],
+      "adversarial-reviewer": [approve],
+    });
+    writeFileSync(join(workspace.path, "image"), "\0image");
+    git(workspace.path, "add", "image");
+    git(workspace.path, "commit", "-qm", "Add image");
+    expect(await run({ brief, review: { tests: [] } })).toMatchObject({
+      state: "failed",
+      message: expect.stringMatching(/adversarial.*inspection/),
+    });
+    expect(await covered()).toBe(false);
+    expect((await run({ brief, pipeline: "light" })).state).toBe("passed");
+    expect(await covered()).toBe(false);
+    const checked = await run({ brief, pipeline: "light" });
+    expect(checked.state).toBe("passed");
+    expect(await covered()).toBe(true);
+    await json(
+      await call("POST", "artifacts", {
+        scope: "workspace",
+        path: `pipelines/${checked.id}/omitted.json`,
+        content: "{}",
+      }),
+    );
+    expect(await covered()).toBe(false);
+  });
 
   it("refuses review before dispatch when the default PR base changed after decline", async () => {
     const { workspace, run, covered } = await refinement({ reviewer: [approve] });

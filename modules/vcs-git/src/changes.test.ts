@@ -239,6 +239,14 @@ describe("git changes", () => {
     ).rejects.toMatchObject({ code: "record_not_found" });
   });
 
+  it("refuses a review inventory when a Git path cannot be decoded losslessly", async () => {
+    git(repo, "checkout", "-qb", "work");
+    writeFileSync(Buffer.concat([Buffer.from(`${repo}/asset-`), Buffer.from([0xff])]), "x");
+    git(repo, "add", ".");
+    git(repo, "commit", "-qm", "asset");
+    await expect(changes.comparison?.(here(), "main")).rejects.toThrow("ambiguous");
+  });
+
   it("cuts the file list at the limit and says so", async () => {
     for (const name of ["f1", "f2", "f3"]) writeFileSync(join(repo, name), "x\n");
     const { files, truncated } = await changes.files(here(), { kind: "uncommitted" }, 2);

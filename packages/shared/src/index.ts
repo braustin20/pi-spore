@@ -106,6 +106,7 @@ export {
   StepAnswer,
 } from "./attention.js";
 export {
+  ChangeComparison,
   ChangedFile,
   ChangedFileList,
   ChangeRecord,

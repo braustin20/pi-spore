@@ -3,6 +3,7 @@ import type { ChangeOps, PublishOps, WorkspaceLocation } from "@pi-spore/mod-pro
 import { ApiError, type Exec } from "@pi-spore/module-api";
 import { readFileInside } from "@pi-spore/module-api/node";
 import {
+  ChangeComparison,
   type ChangedFile,
   ChangeRecord,
   type ChangeScope,
@@ -127,6 +128,34 @@ function parseNameStatus(
   return entries;
 }
 
+const RAW =
+  /^:([0-7]{6}) ([0-7]{6}) [0-9a-f]{40}(?:[0-9a-f]{24})? [0-9a-f]{40}(?:[0-9a-f]{24})? (A|D|M|T|R\d{3})$/;
+
+function comparisonFiles(raw: string, numbers: string) {
+  const incomplete = () => new Error("Incomplete or ambiguous Git review inventory");
+  for (const output of [raw, numbers]) {
+    if (output && (!output.endsWith("\0") || output.includes("\ufffd"))) throw incomplete();
+  }
+  const counts = parseNumstat(numbers);
+  const parts = fields(raw);
+  const files = [];
+  for (let i = 0; i < parts.length; ) {
+    const header = RAW.exec(parts[i++] as string);
+    if (!header) throw incomplete();
+    const [, oldMode, newMode, letter] = header;
+    const status = statusOf(letter as string);
+    const oldPath = status === "renamed" ? parts[i++] : undefined;
+    const path = parts[i++];
+    if (!path || (status === "renamed" && !oldPath)) throw incomplete();
+    const count = counts.get(path);
+    if (!count) throw incomplete();
+    counts.delete(path);
+    files.push({ path, ...(oldPath && { oldPath }), status, oldMode, newMode, ...count });
+  }
+  if (counts.size) throw incomplete();
+  return files;
+}
+
 const HUNK_HEADER = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@ ?(.*)$/;
 
 /** Lines before the first hunk of a one-file `git diff` are headers. */
@@ -236,6 +265,7 @@ export function createGitChanges(exec: Exec): ChangeOps {
   const scopeRevs = async (
     cwd: string,
     scope: ChangeScope,
+    uniqueFork = false,
   ): Promise<{ old: string | undefined; new?: string }> => {
     switch (scope.kind) {
       case "uncommitted":
@@ -247,7 +277,9 @@ export function createGitChanges(exec: Exec): ChangeOps {
         if (!tip) return { old: base, new: base };
         // Given more than two commits, git returns the merge base of the first and a hypothetical merge of
         // the rest, so a newer upstream base beats the stale local one.
-        const fork = (await run(cwd, ["merge-base", tip, base, ...otherBases], [0, 1])).trim();
+        const args = ["merge-base", ...(uniqueFork ? ["--all"] : []), tip, base, ...otherBases];
+        const fork = (await run(cwd, args, [0, 1])).trim();
+        if (fork.includes("\n")) throw new Error("Ambiguous PR comparison: multiple merge bases");
         if (!fork) {
           throw new ApiError(
             409,
@@ -372,6 +404,21 @@ export function createGitChanges(exec: Exec): ChangeOps {
       return { files: files.slice(0, limit), truncated: files.length > limit };
     },
 
+    async comparison({ path }, base) {
+      const { old: from, new: to } = await scopeRevs(path, { kind: "line", base }, true);
+      if (!from || !to) throw new Error("Missing PR comparison revision");
+      const args = ["diff", from, to, ...DIFF_FLAGS, "--ignore-submodules=none", "-z"];
+      const [raw, numbers] = await Promise.all([
+        run(path, [...args, "--raw", "--no-abbrev", "--"]),
+        run(path, [...args, "--numstat", "--"]),
+      ]);
+      return parse(
+        ChangeComparison,
+        { from, to, files: comparisonFiles(raw, numbers) },
+        "git diff",
+      );
+    },
+
     async diff(location, scope, file, limits) {
       const omitted = (note: NonNullable<FileDiff["note"]>): FileDiff => ({
         file,
@@ -382,13 +429,23 @@ export function createGitChanges(exec: Exec): ChangeOps {
       if (file.additions + file.deletions > limits.maxLines) return omitted("too_large");
       const cwd = location.path;
       const isNew =
+        "kind" in scope &&
         scope.kind === "uncommitted" &&
         file.status === "added" &&
         (await untracked(cwd, [file.path])).includes(file.path);
       const patch = isNew
         ? await noIndex(cwd, [], file.path)
         : await run(cwd, [
-            ...(await scopeArgs(cwd, scope)),
+            ...("kind" in scope
+              ? await scopeArgs(cwd, scope)
+              : [
+                  "--literal-pathspecs",
+                  "diff",
+                  scope.from,
+                  scope.to,
+                  "--ignore-submodules=none",
+                  "--submodule=short",
+                ]),
             ...DIFF_FLAGS,
             "--",
             ...(file.oldPath ? [file.oldPath] : []),

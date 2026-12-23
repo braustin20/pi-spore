@@ -167,6 +167,8 @@ export const StageReport = Type.Object(
     /** Required for reviewer roles, refused for the worker. */
     verdict: Type.Optional(Type.Union([Type.Literal("approve"), Type.Literal("revise")])),
     findings: Type.Optional(Type.Array(Finding)),
+    /** Reviewer confirms inspection of every omission and applicable visual checks for this digest. */
+    inspectedOmissions: Type.Optional(Type.String({ pattern: "^[0-9a-f]{64}$" })),
     /** Worker only. */
     tests: Type.Optional(Type.Array(TestProof)),
     /** Polish turn, last fix, or cut task only: one response per finding or cut number. */

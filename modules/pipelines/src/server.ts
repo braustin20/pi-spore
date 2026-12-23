@@ -63,9 +63,9 @@ import {
 import { type AddedLines, type DiffRender, NO_DIFF, renderDiff } from "./diff.js";
 import { cutPipeline, loadPipelines, ROUTE_MODEL } from "./files.js";
 import {
-  approved,
-  diffDigest,
   type PrReview,
+  requireApprovals,
+  reviewEvidence,
   sameRevision,
   sameTarget,
   supportsReview,
@@ -507,7 +507,7 @@ const reviewPrompt = (
   stage: PipelineStage,
   round: number,
   turnId: string,
-  paths: { brief: string; diff: string },
+  paths: { brief: string; diff: string; omissions?: string },
   tests: readonly TestProof[],
   bugFix: boolean,
   earlier?: { review: StageReport; fix: StageReport },
@@ -527,6 +527,11 @@ const reviewPrompt = (
     `The brief is the workspace artifact ${paths.brief}.`,
     "Read the brief's Out of scope part: the trust boundary, the defences and features not to add, and the code to match. Code the brief did not ask for is an important finding with the exact cut, and your verdict is revise.",
     `The diff is the workspace artifact ${paths.diff}: the commits since the base, then the uncommitted and untracked files. A note marks any file whose diff is cut short; read that file.`,
+    ...(paths.omissions
+      ? [
+          `For PR coverage, independently inspect every change in the workspace artifact ${paths.omissions} against its listed revisions. Only after full inspection and applicable visual checks report its digest as inspectedOmissions. Otherwise explain the gap and omit the field.`,
+        ]
+      : []),
     ...(added
       ? [
           `The change adds ${added.tests} lines in test files and ${added.other} lines in other files. Weigh this in your conciseness check; it is not a gate.`,
@@ -1795,9 +1800,15 @@ export const pipelinesModule: ServerModule = {
      */
     const renderChanges = async (run: RunRow, fixBase?: string | null): Promise<DiffRender> => {
       const { workspace, project, ops, location } = await changesOf(run.workspace_id);
+      const review = fixBase === undefined ? prOf(run) : undefined;
+      if (review) {
+        if (!ops?.comparison) throw new Error("PR review needs a complete change inventory");
+        const comparison = await ops.comparison(location, review.base);
+        return renderDiff(ops, location, review.base, comparison);
+      }
       const base =
         fixBase === undefined
-          ? (prOf(run)?.base ?? workspace.base ?? (await ops?.defaultBase(project)))
+          ? (workspace.base ?? (await ops?.defaultBase(project)))
           : (fixBase ?? undefined);
       return ops ? renderDiff(ops, location, base) : { text: NO_DIFF };
     };
@@ -1867,6 +1878,20 @@ export const pipelinesModule: ServerModule = {
       if (weak) throw new Error(`PR reviewer model ${weak}`);
     };
 
+    const verifyPr = async (run: RunRow, review: PrReview) => {
+      if (!review.digest) throw new Error("Missing PR review evidence");
+      requireApprovals(viewOf(run), review);
+      const { inventory } = reviewEvidence(await renderChanges(run), review);
+      if (inventory) {
+        const owner = { scope: "workspace" as const, id: run.workspace_id };
+        if (
+          !review.omissions ||
+          (await artifacts.read(owner, review.omissions)).bytes.toString() !== inventory
+        )
+          throw new Error("The omitted PR change inventory changed during review");
+      }
+    };
+
     const reviewedPr: Pipelines["reviewedPr"] = async (decline, current) => {
       const { workspaceId } = decline;
       const newest = () =>
@@ -1881,16 +1906,12 @@ export const pipelinesModule: ServerModule = {
         !review ||
         review.approvalId !== decline.approvalId ||
         !sameTarget(decline, current) ||
-        !sameRevision(review, current) ||
-        !approved(viewOf(run), review)
+        !sameRevision(review, current)
       )
         return false;
       try {
-        return (
-          diffDigest(await renderChanges(run)) === review.digest &&
-          sameRevision(await cleanRevision(workspaceId), current) &&
-          newest()?.id === run.id
-        );
+        await verifyPr(run, review);
+        return sameRevision(await cleanRevision(workspaceId), current) && newest()?.id === run.id;
       } catch {
         return false;
       }
@@ -2060,7 +2081,27 @@ export const pipelinesModule: ServerModule = {
       });
       if (refused) return refused;
       // Every member of the round reads the same diff, rendered once. Gates read the working copy, not a diff.
-      const diff = written || members.length === 0 ? undefined : await renderChanges(run);
+      const needsDiff = !written && members.length > 0;
+      let diff: DiffRender | undefined;
+      if (pr && run.pr_review) {
+        const stale = await checkPr(run, pr, async (review) => {
+          if (needsDiff) {
+            diff = await renderChanges(run);
+            const { digest, inventory } = reviewEvidence(diff, review);
+            review.digest = digest;
+            if (inventory) {
+              review.omissions = `pipelines/${run.id}/omitted.json`;
+              await writeArtifact(run, review.omissions, inventory);
+            }
+          }
+          review.stages.push(
+            ...members.map(({ stage }) => stage.name),
+            ...started.map(({ stage }) => stage),
+          );
+        });
+        if (stale) return stale;
+      }
+      if (needsDiff && !run.pr_review) diff = await renderChanges(run);
       if (pr?.only && group[0] === 1)
         await writeArtifact(run, `pipelines/${run.id}/brief.md`, run.brief);
       const fixDiff =
@@ -2092,6 +2133,7 @@ export const pipelinesModule: ServerModule = {
         const paths = {
           brief: `pipelines/${run.id}/brief.md`,
           diff: `pipelines/${run.id}/${stage.name}-${round}.diff`,
+          ...(run.pr_review && pr?.omissions ? { omissions: pr.omissions } : {}),
         };
         if (diff !== undefined) await writeArtifact(run, paths.diff, diff.text);
         const fixPass: FixPass | undefined =
@@ -2126,21 +2168,6 @@ export const pipelinesModule: ServerModule = {
               pr?.only,
             ),
         });
-      }
-      if (pr && run.pr_review) {
-        const stale = await checkPr(run, pr, async (review) => {
-          if (diff) {
-            const digest = diffDigest(diff);
-            if (review.digest && review.digest !== digest)
-              throw new Error("The PR diff changed during review");
-            review.digest = digest;
-          }
-          review.stages.push(
-            ...members.map(({ stage }) => stage.name),
-            ...started.map(({ stage }) => stage),
-          );
-        });
-        if (stale) return stale;
       }
       return {
         checkpoint: { ...checkpoint, boot: bootId, ...opened },
@@ -2769,7 +2796,7 @@ export const pipelinesModule: ServerModule = {
       if (run.paused_at !== null) return { wait: true };
       const next = (groupOf(run, subject.stageIndex).at(-1) as number) + 1;
       if (next >= stagesOf(run).length) {
-        const stale = await checkPr(run, prOf(run));
+        const stale = await checkPr(run, prOf(run), (review) => verifyPr(run, review));
         if (stale) return stale;
       }
       return {
@@ -2991,6 +3018,8 @@ export const pipelinesModule: ServerModule = {
           throw new ApiError(409, "run_ended", `The run is ${run.state}; it takes no more reports`);
         if (row.role === "worker" && request.verdict !== undefined)
           throw new ApiError(400, "bad_report", "A worker report has no verdict");
+        if (row.role === "worker" && request.inspectedOmissions !== undefined)
+          throw new ApiError(400, "bad_report", "A worker cannot attest PR inspection");
         if (row.role === "worker" && request.earlyStop !== undefined)
           throw new ApiError(400, "bad_report", "A worker report has no earlyStop");
         if (row.role !== "worker" && request.verdict === undefined)

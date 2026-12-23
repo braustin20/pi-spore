@@ -1755,7 +1755,11 @@ describe("spore-bridge report tool", () => {
   });
 
   it.each([
-    ["an APPROVE", "reviewer", { turn: "t1", summary: "Fine", verdict: "approve" }],
+    [
+      "an APPROVE",
+      "reviewer",
+      { turn: "t1", summary: "Fine", verdict: "approve", inspectedOmissions: "a".repeat(64) },
+    ],
     ["an APPROVE that lists minor findings", "reviewer", { ...revise, verdict: "approve" }],
     ["a worker, whatever the report says", "worker", revise],
     ["a REVISE with no findings", "reviewer", { turn: "t1", summary: "Hm", verdict: "revise" }],
@@ -1765,7 +1769,7 @@ describe("spore-bridge report tool", () => {
     await fakePi().tool("report").execute("toolu_1", report, undefined, undefined, ctx);
 
     expect(calls).toHaveLength(0);
-    expect(seen[0]?.body).not.toHaveProperty("earlyStop");
+    expect(seen[0]?.body).toEqual(report);
   });
 
   it("asks Jev for an adversarial reviewer too", async () => {

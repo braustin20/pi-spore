@@ -79,6 +79,13 @@ const ReportParams = Type.Object({
     StringEnum(["approve", "revise"], { description: "Reviewers only: approve or revise" }),
   ),
   findings: Type.Optional(Type.Array(Finding, { description: "Reviewers: what you found" })),
+  inspectedOmissions: Type.Optional(
+    Type.String({
+      pattern: "^[0-9a-f]{64}$",
+      description:
+        "Reviewer only: inventory digest confirming you inspected every omitted change and completed all applicable visual checks",
+    }),
+  ),
   tests: Type.Optional(Type.Array(TestProof, { description: "Worker only: every test you added" })),
   responses: Type.Optional(
     Type.Array(PolishResponse, {

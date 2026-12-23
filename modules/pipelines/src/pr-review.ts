@@ -7,6 +7,7 @@ export interface PrReview extends Pick<PrDecline, "approvalId" | "agentId" | "li
   only: boolean;
   headId?: string;
   digest?: string;
+  omissions?: string;
   stages: string[];
 }
 
@@ -30,20 +31,38 @@ export function sameRevision(a: PrReview | PrRevision, b: PrRevision) {
 }
 
 // The same base name can resolve to a different fork after a fetch.
-export function diffDigest(diff: DiffRender) {
-  if (!diff.completePr) throw new Error("PR review needs a complete, non-empty committed diff");
-  return createHash("sha256").update(diff.text).digest("hex");
+export function reviewEvidence(diff: DiffRender, review: PrReview) {
+  if (!diff.inventory)
+    throw new Error("PR review needs a complete, non-empty committed comparison");
+  if (diff.inventory.to !== review.headId) throw new Error("The PR head changed during review");
+  const digest = createHash("sha256")
+    .update(JSON.stringify(diff.inventory))
+    .update(diff.text)
+    .digest("hex");
+  if (review.digest && review.digest !== digest)
+    throw new Error("The PR diff changed during review");
+  const inventory = diff.inventory.omitted.length
+    ? JSON.stringify({ ...diff.inventory, digest }, null, 2)
+    : undefined;
+  return { digest, inventory };
 }
 
-export function approved(run: PipelineRun, review: PrReview) {
-  return run.stages.slice(1).every((stage) => {
-    if (!review.stages.includes(stage.name)) return false;
-    if (stage.gates)
-      return run.gateRuns.findLast((gate) => gate.stage === stage.name)?.state === "passed";
-    return (
-      run.turns.findLast(
-        (turn) => turn.stage === stage.name && turn.kind === "review" && !turn.error,
-      )?.report?.verdict === "approve"
-    );
-  });
+export function requireApprovals(run: PipelineRun, review: PrReview) {
+  for (const stage of run.stages.slice(1)) {
+    if (!review.stages.includes(stage.name))
+      throw new Error(`Stage ${stage.name} did not check the final PR`);
+    if (stage.gates) {
+      if (run.gateRuns.findLast((gate) => gate.stage === stage.name)?.state !== "passed")
+        throw new Error(`Stage ${stage.name} did not pass`);
+      continue;
+    }
+    const report = run.turns.findLast(
+      (turn) => turn.stage === stage.name && turn.kind === "review" && !turn.error,
+    )?.report;
+    if (review.omissions && report?.inspectedOmissions !== review.digest)
+      throw new Error(
+        `Stage ${stage.name} did not confirm inspection of every omitted PR change and applicable visual checks`,
+      );
+    if (report?.verdict !== "approve") throw new Error(`Stage ${stage.name} did not approve`);
+  }
 }
