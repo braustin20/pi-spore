@@ -2219,7 +2219,7 @@ Requirements R9.
   TypeBox; a value it does not know (a new check conclusion) is a 422 `gh_failed`, not a guess.
 - The only gh commands it runs: `gh pr view <number|branch|url> --json ... [--repo=]`,
   `gh pr create [--repo=] --base= --head= --title= --body= [--draft]` (the `=` form keeps a title starting
-  with `-` a value), `gh api --hostname github.com graphql` to read the publication target and PR history,
+  with `-` a value), `gh api --hostname github.com graphql` to read the publication target, PR history and readiness,
   `gh run view --job <id> --log-failed`, `gh api --method=GET --paginate --slurp` for the PR's comments,
   reviews, and line comments, and
   `gh pr merge <number> --merge --match-head-commit <sha>` from the merge route and the merge-when-ready watch
@@ -2283,6 +2283,16 @@ Requirements R9.
     a network call. Record each confirmed push head and exact create URL and number even if authority lapsed.
     Re-read GitHub before creation and verify the original open PR, text, branch, head and history before
     recording it and for every update. Only a newly reviewed head can advance the last confirmed head.
+  - `PullRequestsKey.assessPublication` is a fresh read, not a grant. Given the assignment, repository, line
+    and base, match the one published receipt, text, PR history and head. An open PR needs the inspected
+    base commit, current clean checkout, verified Git destination and same passing supervised review. Require
+    GitHub's clean merge state and complete passing head checks. Pending checks or required reviews wait.
+    Changes requested or an unresolved human thread hold. Failed CI and open bot-only threads return routine
+    feedback. Other comments and review text need triage, even on green checks. Only a trusted caller can
+    supply the assigned chat's nonblocking digest for that PR, head and exact feedback including edits.
+    Missing, inconsistent or truncated evidence (including any connection over 100 items) holds. A merged
+    PR instead needs the exact identity and merge commit, not a live checkout or unchanged base tip. No
+    assessment sends, schedules or persists anything. GitHub cannot lock feedback to a head match.
   - Pause stops new sends. End is permanent. Resume or restart needs a fresh inspected request for the same
     intent. Skip a confirmed push and reconcile a returned PR identity without recreating it. Never infer
     ownership from a matching branch or PR. An interrupted submission without a receipt, ambiguous target or

@@ -20,7 +20,31 @@ export type CheckPublication = (
   | undefined
 >;
 
+export type PublicationAssessment =
+  | { state: "hold" | "pending"; reason: string }
+  | { state: "triage"; digest: string; feedback: PublicationFeedback[] }
+  | { state: "routine"; failed: { name: string; required: boolean }[]; bots: PublicationFeedback[] }
+  | { state: "ready"; number: number; headId: string }
+  | { state: "merged"; number: number; headId: string; mergeOid: string };
+
+export interface PublicationFeedback {
+  kind: "comment" | "review" | "inline";
+  bot: boolean;
+  body: string;
+  url: string;
+}
+
 export interface PullRequests {
+  /** Fresh evidence only, never authority. Only the assigned chat can attest to a nonblocking digest. */
+  assessPublication(target: {
+    workspaceId: string;
+    agentId: string;
+    reference: string;
+    repository: string;
+    base: string;
+    line: string;
+    nonblocking?: string;
+  }): Promise<PublicationAssessment>;
   setPublicationAuthority(
     check: CheckPublication,
     assigned: (workspaceId: string) => string | undefined,

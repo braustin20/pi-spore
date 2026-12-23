@@ -1076,7 +1076,7 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
           if (!row) return;
           const pr = viewOf(row);
           if (pr.number === row.number && pr.url === row.url && pr.base === row.published_base)
-            return pr;
+            return { pr, mergeOid: row.merge_oid };
         },
         refusePending,
         changed: (id) => {
@@ -1096,6 +1096,7 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
         unreconciledPublications: publication.unreconciledPublications,
         ownsOpen: publication.ownsOpen,
         preflightPublication: publication.preflightPublication,
+        assessPublication: publication.assessPublication,
         open: openPullRequest,
         declined,
         onChange: (listener) => listeners.push(listener),

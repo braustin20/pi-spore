@@ -10,6 +10,7 @@ import {
   stripAnsi,
 } from "@pi-spore/shared";
 import Type, { type Static, type TSchema } from "typebox";
+import { readinessFields } from "./readiness.js";
 
 /** How to run `gh`. Tests point it at a fake. */
 export interface GhCommand {
@@ -22,7 +23,9 @@ export interface PrView {
   mergeOid: string | null;
 }
 
-const TARGET_QUERY = `query($owner:String!, $name:String!, $base:String!, $head:String!, $line:String!) {
+const targetQuery = (
+  assess?: number,
+) => `query($owner:String!, $name:String!, $base:String!, $head:String!, $line:String!) {
   repository(owner:$owner, name:$name) {
     url
     base:ref(qualifiedName:$base) { name target { oid } }
@@ -32,6 +35,7 @@ const TARGET_QUERY = `query($owner:String!, $name:String!, $base:String!, $head:
       nodes {
         number url title body state baseRefName headRefName headRefOid headRepository { url }
         timelineItems(first:1, itemTypes:[CLOSED_EVENT,REOPENED_EVENT,BASE_REF_CHANGED_EVENT,HEAD_REF_FORCE_PUSHED_EVENT]) { totalCount }
+        ${assess === undefined ? "" : readinessFields(assess)}
       }
     }
   }
@@ -300,11 +304,15 @@ export class Gh {
 
   async verifyTarget(
     cwd: string,
-    { repository, base, baseId, line, title, body }: PublicationInspection,
+    proposal:
+      | PublicationInspection
+      | { repository: string; base: string; line: string; assess: true },
     prior?: string,
     number?: number,
   ) {
+    const { repository, base, line } = proposal;
     const [, owner, name] = repository.split("/");
+    const inspection = "assess" in proposal ? undefined : proposal;
     const invalid = () =>
       new ApiError(
         409,
@@ -319,7 +327,7 @@ export class Gh {
         "github.com",
         "graphql",
         "-f",
-        `query=${TARGET_QUERY}`,
+        `query=${targetQuery(inspection ? undefined : number)}`,
         "-f",
         `owner=${owner}`,
         "-f",
@@ -338,24 +346,25 @@ export class Gh {
     if (
       target.url !== `https://${repository}` ||
       target.base.name !== base ||
-      target.base.target.oid !== baseId
+      (inspection && target.base.target.oid !== inspection.baseId)
     )
       throw invalid();
     const { nodes, totalCount } = target.pullRequests;
     const [pr] = nodes;
     const count = number === undefined ? 0 : 1;
     if (
-      (prior === undefined
-        ? target.head !== null
-        : target.head?.name !== line || target.head.target.oid !== prior) ||
+      (target.head
+        ? target.head.name !== line || target.head.target.oid !== prior
+        : prior !== undefined && pr?.state !== "MERGED") ||
       totalCount !== count ||
       nodes.length !== count ||
       (pr &&
         (pr.number !== number ||
           pr.url !== `${target.url}/pull/${number}` ||
-          pr.title !== title ||
-          pr.body !== body ||
-          pr.state !== "OPEN" ||
+          (inspection &&
+            (pr.title !== inspection.title ||
+              pr.body !== inspection.body ||
+              pr.state !== "OPEN")) ||
           pr.baseRefName !== base ||
           pr.headRepository.url !== target.url ||
           pr.headRefName !== line ||
@@ -367,6 +376,7 @@ export class Gh {
         "publication_conflict",
         "The GitHub branch or pull request history conflicts with this publication",
       );
+    return { pr, baseId: target.base.target.oid };
   }
 
   /** The PR of a number, URL, or branch; undefined when the branch has none. */

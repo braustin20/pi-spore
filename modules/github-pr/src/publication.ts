@@ -13,6 +13,7 @@ import {
 import { PublicationInspection, type PullRequest, parse, type Workspace } from "@pi-spore/shared";
 import type { CheckPublication, PullRequests } from "./contract.js";
 import type { Gh, PrView } from "./gh.js";
+import { assessOpen, MergeEvidence } from "./readiness.js";
 
 export const migration = `CREATE TABLE github_pr_publications (
   workspaceId TEXT PRIMARY KEY, reference TEXT NOT NULL UNIQUE,
@@ -51,7 +52,7 @@ export function publications(
   host: ServerHost,
   gh: Gh,
   local: {
-    stored(id: string): PullRequest | undefined;
+    stored(id: string): PrView | undefined;
     refusePending(id: string): void;
     changed(id: string): void;
     record(workspace: Workspace, view: PrView): void;
@@ -98,13 +99,136 @@ export function publications(
 
   function ownsOpen(id: string) {
     const row = load(id);
-    const pr = local.stored(id);
+    const pr = local.stored(id)?.pr;
     return !!row && pr?.state === "open" && row.number === pr.number && row.url === pr.url;
   }
 
+  async function reviewedTarget(
+    workspace: Workspace,
+    {
+      repository,
+      line,
+      headId,
+      baseId,
+    }: Pick<PublicationInspection, "repository" | "line" | "headId" | "baseId">,
+    from: string,
+    prior?: string,
+  ) {
+    const provider = projects.vcsFor(await projects.get(workspace.projectId));
+    const publish: (PublishOps & Partial<ReviewedPushOps>) | undefined = provider.publish;
+    if (!publish?.prepareReviewedPush)
+      throw new ApiError(422, "not_supported", "This project cannot pin a reviewed push");
+    return publish.prepareReviewedPush(workspace.path, {
+      repository,
+      line,
+      headId,
+      baseId,
+      from,
+      ...(prior && { expectedPriorHeadId: prior }),
+    });
+  }
+
+  const assessPublication: PullRequests["assessPublication"] = async ({
+    workspaceId: id,
+    agentId,
+    reference,
+    repository,
+    line,
+    base,
+    nonblocking,
+  }) => {
+    try {
+      const row = load(id);
+      if (row?.phase !== "published" || !row.number || !row.head || row.reference !== reference)
+        throw uncertain();
+      const { number, url, head: headId, binding, runId } = row;
+      if (url !== `https://${repository}/pull/${number}`) throw uncertain();
+      const workspace = workspaces.get(id);
+      const { projectId } = workspace;
+      const project = await projects.get(projectId);
+      const { pr, baseId } = await gh.verifyTarget(
+        project.path,
+        { repository, line, base, assess: true },
+        headId,
+        number,
+      );
+      if (
+        !pr ||
+        binding !==
+          digest(projectId, id, agentId, reference, repository, line, base, pr.title, pr.body)
+      )
+        throw uncertain();
+
+      function current() {
+        const view = local.stored(id);
+        if (!view) throw uncertain();
+        const stored = view.pr;
+        const now = workspaces.get(id);
+        if (
+          stored.url !== url ||
+          stored.number !== number ||
+          stored.line !== line ||
+          stored.base !== base ||
+          stored.headId !== headId ||
+          now.projectId !== projectId ||
+          now.line !== line ||
+          !isDeepStrictEqual(load(id), row, { skipPrototype: true })
+        )
+          throw uncertain();
+        return { ...view, workspace: now };
+      }
+      if (pr.state === "MERGED") {
+        const {
+          mergeCommit: { oid: mergeOid },
+        } = parse(MergeEvidence, pr, "merge evidence");
+        const stored = current();
+        if (
+          stored.pr.state === "closed" ||
+          (stored.pr.state === "merged" && !stored.mergeOid) ||
+          (stored.mergeOid && stored.mergeOid !== mergeOid)
+        )
+          throw uncertain();
+        return { state: "merged", number, headId, mergeOid };
+      }
+
+      if (
+        pr.state !== "OPEN" ||
+        !["create", "update"].some(
+          (op) => digest(binding, op, baseId, headId, runId) === row.intent,
+        )
+      )
+        throw uncertain();
+      const result = assessOpen(pr, baseId, nonblocking);
+      const review = await pipelines.reviewedPublication?.(
+        { workspaceId: id, agentId },
+        { base, line, headId },
+      );
+      if (review?.runId !== runId) throw uncertain();
+      await reviewedTarget(workspace, { repository, line, headId, baseId }, review.from);
+      review.recheck();
+      local.refusePending(id);
+      const stored = current();
+      if (
+        held(id) ||
+        busy.has(id) ||
+        stored.pr.state !== "open" ||
+        stored.mergeOid ||
+        stored.workspace.state !== "active" ||
+        stored.workspace.path !== workspace.path
+      )
+        throw uncertain();
+      return result;
+    } catch {
+      return {
+        state: "hold",
+        reason: "Cannot verify the owned PR, reviewed revision and GitHub evidence",
+      };
+    }
+  };
+
   async function prepare(caller: BridgeCaller, proposal: PublicationInspection, row?: Publication) {
     const { workspaceId } = caller;
-    const { repository, base, line, headId, baseId } = proposal;
+    const { repository, base, line, headId } = proposal;
     const workspace = workspaces.get(workspaceId);
     const { projectId, path } = workspace;
     const authority = await check?.(caller, { projectId, repository, base, line });
@@ -119,18 +243,7 @@ export function publications(
       review.recheck();
     };
     recheck();
-    const provider = projects.vcsFor(await projects.get(projectId));
-    const publish: (PublishOps & Partial<ReviewedPushOps>) | undefined = provider.publish;
-    if (!publish?.prepareReviewedPush)
-      throw new ApiError(422, "not_supported", "This project cannot pin a reviewed push");
-    const send = await publish.prepareReviewedPush(path, {
-      repository,
-      line,
-      headId,
-      baseId,
-      from: review.from,
-      ...(row?.head && { expectedPriorHeadId: row.head }),
-    });
+    const send = await reviewedTarget(workspace, proposal, review.from, row?.head ?? undefined);
     await gh.verifyTarget(path, proposal, row?.head ?? undefined, row?.number ?? undefined);
     recheck();
     return { authority, runId: review.runId, send, recheck, workspace };
@@ -297,6 +410,7 @@ export function publications(
   }
   return {
     execute,
+    assessPublication,
     preflightPublication,
     publicationHeld: held,
     unreconciledPublications,
