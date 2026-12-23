@@ -52,6 +52,21 @@ const Plan = Type.Object(
   strict,
 );
 
+export const SubmitNonCodeRequest = Type.Object(
+  {
+    path: Type.String({
+      description: "Relative path to a workspace text artifact, with / separators",
+      pattern: "^(?![A-Za-z]:|/|(?:.*/)?\\.{1,2}(?:/|$))[^\\\\]+$",
+    }),
+  },
+  strict,
+);
+export const ResultReceipt = Type.Object(
+  { approvalId: Id, version: Type.Integer({ minimum: 1 }) },
+  strict,
+);
+export type ResultReceipt = Static<typeof ResultReceipt>;
+
 export const PlanCoverageRequest = Type.Object({}, strict);
 export const PlanCoverage = Type.Union([
   Type.Null(),

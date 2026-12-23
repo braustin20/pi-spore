@@ -913,6 +913,20 @@ export const supervisionDispatchModule: ServerModule = {
       return coverage?.plan ?? null;
     });
 
+    host.use(BridgeKey).setResultSubmitter(({ workspaceId, agentId }, path, key) => {
+      const reserved = reservedFor(workspaceId);
+      if (reserved?.chatId !== agentId) throw denied("This is not the dispatched chat");
+      const { versionId, cardId } = reserved;
+      const { projectId } = workspaces.get(workspaceId);
+      const binding = { projectId, versionId, cardId, workspaceId };
+      return evidence.submit(binding, path, key, async () => {
+        const coverage = await slotCoverage(reserved, agentId);
+        if (coverage.plan.result.kind !== "non-code")
+          throw denied("This member requires a pull request");
+        return coverage.recheck;
+      });
+    });
+
     host.use(PipelineAdmissionKey)(async (workspaceId, request, cutOf) => {
       const coverage = await prepareCoverage(workspaceId, request.askingAgentId);
       if (!coverage) return;
@@ -1134,11 +1148,9 @@ export const supervisionDispatchModule: ServerModule = {
       return path.bindings.some((binding) => {
         const id = binding.workspaceId;
         if (prs.storedOpen(id)) return true;
-        return (
-          !prs.storedState(id) &&
-          !evidence.submission(binding) &&
-          cards.get(binding.cardId).column !== "done"
-        );
+        const submission = evidence.submission(binding);
+        if (submission) return submission.returned;
+        return !prs.storedState(id) && cards.get(binding.cardId).column !== "done";
       });
     }
 
@@ -1276,8 +1288,8 @@ export const supervisionDispatchModule: ServerModule = {
         };
         if (member.result.kind === "non-code") {
           const submission = evidence.submission(binding);
-          if (submission) {
-            info.approvalId = submission.approvalId;
+          if (submission) info.approvalId = submission.approvalId;
+          if (submission && !submission.returned) {
             const proof = await evidence.verifyAcceptance(binding);
             if (!proof.ok) return blocked("Unverified submission", "evidence");
             if (!current.pending) return show("complete", "Accepted result", true);

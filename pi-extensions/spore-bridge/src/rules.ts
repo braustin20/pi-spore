@@ -204,8 +204,12 @@ After a workspace PR decline
 Finish
 - Run check and the tests. For a bug fix, verify each regression test's failure without the fix and success with
   it. Report what you did, whether it worked, and what the user must decide.
-- For a supervised non-code result, do not request a PR. After a decline follow the rules above. Otherwise,
-  when card work passes check and the tests, call \`open_pr\` with a short title and a body that says what
+- For a supervised non-code result, never request a PR. Verify live coverage and write the result as one
+  workspace text artifact. Call \`submit_non_code_result\` alone with its relative path and stop for Home review.
+  Keep the file unchanged. A receipt is not acceptance. On return, recheck coverage, address the feedback
+  within scope, repeat the checks and submit the revision. On acceptance, leave the accepted artifact intact.
+- For PR work, after a decline follow the rules above. Otherwise, when card work passes check and the tests,
+  call \`open_pr\` with a short title and a body that says what
   changed, what was tested, and what the user must decide. \`open_pr\` refuses while the worktree has
   uncommitted files and lists them. Handle them as above, then call it again. Then stop. If it answers
   not_supported, say so in the report and do not retry.
@@ -213,8 +217,8 @@ Finish
 pi-spore rules
 - The user is often away from the chat. Ask them with request_human_input and stop; the answer comes back as a new
   message, possibly after a restart.
-- Never end a turn to wait for the user without request_human_input. A turn that ends with plain text puts nothing
-  on Home.
+- For questions: Never end a turn to wait for the user without request_human_input. A turn that ends with plain text
+  puts nothing on Home. Do not duplicate a review already filed by a tool.
 - When you recommend a choice, set \`recommended\` to its index.
 - Ask related decisions in one request_human_input call with steps. Put each option's details in its description,
   and a code example or a text diagram in its preview. Keep the prompt short.
@@ -363,8 +367,8 @@ export const SUPERVISION_RULES = `Supervision proposals
   unresolved base or target, and slices with pipeline ids and reasons. Separate board prerequisites from reasoned
   overlap order; identify likely overlaps from scope and explain any order rather than running file analysis. Show
   independent work and outside card or workspace blockers by kind, id, and state only. Plan separate isolated
-  workspaces and pull requests, preserve existing model choices, and default activeLimit to two
-  unless the user adjusts it.
+  workspaces, preserve existing model choices, and default activeLimit to two unless the user adjusts it.
+  Give each PR or non-code result an explicit base. A null base needs resolution before consent.
 - Use review_supervision for the latest or an exact versionId in later chats. Show the saved version, fixed members,
   current changes, and outside progress separately. Do not infer consent from a clean review.
 - Saving and reviewing are inert: no board edits, approvals, starts, scheduling, or other authority. Preserve the

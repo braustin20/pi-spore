@@ -51,6 +51,7 @@ import {
   type ProposeSupervisionRequest,
   parse,
   Question,
+  ResultReceipt,
   StartCardResponse,
   SupervisionSubject,
 } from "@pi-spore/shared";
@@ -1746,6 +1747,77 @@ const settled = (reference: string) => {
   return !!work && !work.busy && !work.pending;
 };
 
+it("replays a waiting review and resumes a returned result before releasing its dependent", async () => {
+  const { project, propose } = await consent();
+  const audit = await addCard(project.id, "Audit");
+  versionId = propose("report", [
+    { ...plan(audit), result: { kind: "non-code", summary: "Report", base: "main" } },
+    { ...plan(cardId), after: [{ kind: "prerequisite", cardId: audit, reason: "Needs report" }] },
+  ]);
+  const source = { cardId: audit, reference: "report" };
+  authorize(versionId, [
+    source,
+    { cardId, reference: "dependent", bindings: [{ ...source, projectId: project.id, versionId }] },
+  ]);
+  const { workspaceId, chatId } = await delivered("report");
+  await schedule();
+  const submit = async (key: string) => {
+    const response = await exchange(chatId, "supervision/results", { path: "work.md" }, key);
+    expect(response.status).toBe(201);
+    return parse(ResultReceipt, await response.json(), "receipt");
+  };
+  const first = await submit("first");
+  await reconciled(() => !starts.slot("report"));
+  await schedule(31 * 86_400_000); // Expire the HTTP receipt while the review is open.
+  expect(await submit("first")).toEqual(first);
+  expect((await exchange(chatId, "supervision/results", { path: "other" }, "first")).status).toBe(
+    422,
+  );
+  expect((await homeItems()).filter((item) => item.kind === "approval")).toHaveLength(1);
+  const feedback = nextJob(chatId, "done");
+  await post(`/api/attention/approvals/${first.approvalId}/decline`, { note: "Add examples" });
+  await feedback;
+  await reconciled(() => settled("report"));
+  expect(await homeQuestions()).toEqual([]);
+  expect(cards.get(cardId).workspaceId).toBeUndefined();
+  await artifacts.write({ scope: "workspace", id: workspaceId }, "work.md", "Report with examples");
+  const second = await submit("revision");
+  expect(second.version).toBe(2);
+  await reconciled(() => !starts.slot("report"));
+  await post(`/api/attention/approvals/${second.approvalId}/approve`, {});
+  await reconciled(() => settled("dependent"));
+  expect((await starts.currentWork(versionId))?.members[0]).toMatchObject({
+    state: "complete",
+    approvalId: second.approvalId,
+  });
+  await control("end", 1);
+});
+
+it("refuses unassigned submissions and rechecks the grant after reading the result", async () => {
+  const submit = (id: string, key: string, body = {}) =>
+    exchange(id, "supervision/results", { path: "work.md", ...body }, key);
+  const pr = await delivered();
+  expect((await submit(pr.chatId, "pr")).status).toBe(403);
+  const audit = await audits();
+  const root = audit.sources[0] as string;
+  authorize(audit.versionId, [{ cardId: root, reference: "report" }]);
+  const { workspaceId, chatId } = await delivered("report");
+  const stage = chats.createStage(workspaceId, { role: "worker", title: "Stage" });
+  expect((await submit(stage.id, "stage")).status).toBe(403);
+  expect((await submit(chatId, "binding", { cardId: root })).status).toBe(400);
+  expect((await submit(chatId, "path", { path: "../work.md" })).status).toBe(400);
+  versionId = audit.versionId;
+  const read = artifacts.readWorkspaceText;
+  vi.spyOn(artifacts, "readWorkspaceText").mockImplementationOnce(async (...args) => {
+    const file = await read(...args);
+    await control("end", 1);
+    return file;
+  });
+  expect((await submit(chatId, "end")).status).toBe(403);
+  expect(starts.plan(versionId)?.state).toBe("ended");
+  expect((await homeItems()).filter((item) => item.kind === "approval")).toEqual([]);
+});
+
 it("holds a changed member and its dependent through restart and answer until the original scope returns", async () => {
   const other = await addCard(cards.get(cardId).projectId as string, "Independent");
   const audit = await audits([other]);
@@ -2592,6 +2664,9 @@ it("does not reserve over a board start in flight", async () => {
   const { id } = onlyCopy();
   const chat = await chats.activeWorker(id);
   expect(await (await bridge(id, chat.id).coverage()).json()).toBeNull();
+  expect((await exchange(chat.id, "supervision/results", { path: "work.md" }, "call")).status).toBe(
+    403,
+  );
   expect(competing).toMatchObject({
     status: "held",
     reason: expect.stringContaining("already starting"),

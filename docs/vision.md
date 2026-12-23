@@ -226,9 +226,11 @@ not built in v1.
 - R11.9 A code dependency needs both a verified merge and the resulting commit in the dependent checkout's
   history. Done is not proof. Outside blockers need their own evidence, not the dependent's target. These
   checks grant no authority.
-- R11.10 A non-code dependency needs the user's Home acceptance of the current submission for that exact
-  supervision member. A returned, missing, replaced or superseded result does not count. Acceptance never
-  substitutes for a code merge or grants permission to start work.
+- R11.10 Only the dispatched orchestrator with live coverage can submit a supervised non-code result:
+  one workspace text artifact for Home review, not a PR. Return feedback to that chat for revision.
+  A non-code dependency needs the user's Home acceptance of the current submission for that exact member.
+  A returned, missing, replaced or superseded result does not count. Acceptance never substitutes for a
+  code merge or grants permission to start work.
 - R11.11 Only separate user authorization for an exact version and member can cover its isolated start and
   routine plan. Recheck scope, target, model, dependencies, decisions and capacity before delivering work.
   Retry only proven setup. A restart must not create another workspace or enqueue a second brief. One user
@@ -317,8 +319,8 @@ not built in v1.
   only the messaging peer API.
 - R16.2 Mutating requests are idempotent through client-supplied keys.
 - R16.3 Mutating agent tools are replay-safe through operation receipts keyed by the job and tool call. Project
-  Agent question, inquiry and reply tools and `propose_supervision` send the tool call id as their `Idempotency-Key`;
-  `review_supervision` and `plan_coverage` are reads.
+  Agent question, inquiry and reply tools, `propose_supervision` and `submit_non_code_result` send the tool
+  call id as their `Idempotency-Key`; `review_supervision` and `plan_coverage` are reads.
 
 ## R17. Settings
 

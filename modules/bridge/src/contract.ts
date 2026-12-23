@@ -1,6 +1,12 @@
 import type { PrDecline } from "@pi-spore/mod-pipelines/server";
 import { type BridgeCaller, defineInterface } from "@pi-spore/module-api";
-import type { Approval, OpenWorkspacePrRequest, PlanCoverage, PrState } from "@pi-spore/shared";
+import type {
+  Approval,
+  OpenWorkspacePrRequest,
+  PlanCoverage,
+  PrState,
+  ResultReceipt,
+} from "@pi-spore/shared";
 
 export interface CachedPr {
   number: number;
@@ -22,6 +28,9 @@ export interface Bridge {
   /** Only the requesting ordinary chat, with no new approval pending. Not consent to edit. */
   declinedPr(caller: BridgeCaller): Promise<DeclinedPr | undefined>;
   setCoverageReader(read: (caller: BridgeCaller) => Promise<PlanCoverage>): void;
+  setResultSubmitter(
+    submit: (caller: BridgeCaller, path: string, key: string) => Promise<ResultReceipt>,
+  ): void;
   isSupervised(caller: BridgeCaller): Promise<boolean>;
   /**
    * Sets how `POST /api/bridge/workspace/pr` files a `workspace-pr` approval. The github-pr module sets it, so the

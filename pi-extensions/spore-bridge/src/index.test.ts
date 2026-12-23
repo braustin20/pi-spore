@@ -1521,7 +1521,26 @@ describe("supervision tools", () => {
       expect(pi.tools.has("propose_supervision"), where).toBe(expected);
       expect(pi.tools.has("review_supervision"), where).toBe(expected);
       expect(pi.tools.has("plan_coverage"), where).toBe(Object.keys(env).length === 0);
+      expect(pi.tools.has("submit_non_code_result"), where).toBe(Object.keys(env).length === 0);
     }
+  });
+
+  it("submits only the workspace artifact path with a receipt and stops for Home review", async () => {
+    const body = { approvalId: "approval-1", version: 2 };
+    reply("POST /api/bridge/supervision/results", { status: 201, body });
+    const result = await fakePi()
+      .tool("submit_non_code_result")
+      .execute("submit", { path: "reports/audit.md" });
+    expect(seen).toEqual([
+      {
+        method: "POST",
+        path: "/api/bridge/supervision/results",
+        auth: "Bearer agent-token",
+        receipt: "submit",
+        body: { path: "reports/audit.md" },
+      },
+    ]);
+    expect(result).toMatchObject({ details: body, terminate: true });
   });
 
   it("round-trips an inert proposal and an exact review with the write receipt", async () => {
@@ -1533,7 +1552,7 @@ describe("supervision tools", () => {
       slices: [{ scope: "Layout", pipeline: "default", reason: "Visual work" }],
       checks: ["Check the layout"],
       openDecisions: [],
-      result: { kind: "pr", base: "main", summary: "One isolated pull request" },
+      result: { kind: "non-code", base: "main", summary: "Layout report" },
       after: [],
     };
     const input: ProposeSupervisionRequest = {

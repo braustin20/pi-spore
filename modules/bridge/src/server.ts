@@ -49,6 +49,7 @@ import {
   StageReport,
   StartBridgeRunRequest,
   StartLaneRequest,
+  SubmitNonCodeRequest,
   slugify,
 } from "@pi-spore/shared";
 
@@ -122,6 +123,7 @@ export const bridgeModule: ServerModule = {
     registerMemory(host, readProjectStatus);
     let requestWorkspacePr: Parameters<Bridge["setPrRequester"]>[0] | undefined;
     let readCoverage: Parameters<Bridge["setCoverageReader"]>[0] | undefined;
+    let submitResult: Parameters<Bridge["setResultSubmitter"]>[0] | undefined;
     let readDecline: Parameters<Bridge["setPrDeclineReader"]>[0] | undefined;
     const isSupervised = async (caller: BridgeCaller) => !!(await readCoverage?.(caller));
     const declinedPr: Bridge["declinedPr"] = async (caller) => {
@@ -137,6 +139,10 @@ export const bridgeModule: ServerModule = {
       setCoverageReader(read) {
         if (readCoverage) throw new Error("The bridge already has a plan coverage reader");
         readCoverage = read;
+      },
+      setResultSubmitter(submit) {
+        if (submitResult) throw new Error("The bridge already has a result submitter");
+        submitResult = submit;
       },
       setCachedPrReader(read) {
         if (cachedPr) throw new Error("The bridge module already has a cached PR reader");
@@ -643,6 +649,16 @@ export const bridgeModule: ServerModule = {
       parse(PlanCoverageRequest, c.req.query(), "plan coverage");
       c.header("Cache-Control", "no-store");
       return c.json(readCoverage ? await readCoverage(caller) : null);
+    });
+    host.routes.post("/supervision/results", async (c) => {
+      const caller = bridgeCaller(c);
+      const body = await c.req.text();
+      requireWorker(caller, "orchestrator");
+      const { key } = projectCall(caller, c.req.header("idempotency-key"), body);
+      const { path } = parseJsonBody(SubmitNonCodeRequest, body, "non-code result");
+      if (!submitResult)
+        throw new ApiError(422, "not_supported", "Supervision dispatch is disabled");
+      return c.json(await submitResult(caller, path, key), 201);
     });
     host.routes.post("/supervision/propose", async (c) => {
       const caller = bridgeCaller(c);

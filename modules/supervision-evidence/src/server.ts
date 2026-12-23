@@ -250,7 +250,7 @@ export const supervisionEvidenceModule: ServerModule = {
         return result.status === "verified" ? { status: "ready" } : result;
       },
       verifyCreated: checkPath,
-      async submit(binding, path, key) {
+      async submit(binding, path, key, prepare) {
         const replay = () => {
           const prior = store.get<Result>(
             "SELECT * FROM supervision_evidence_results WHERE callKey = ?",
@@ -265,11 +265,13 @@ export const supervisionEvidenceModule: ServerModule = {
         if (prior) return prior;
         const { projectId, cardId, versionId, workspaceId } = binding;
         const version = (latest(binding)?.version ?? 0) + 1;
-        const { fingerprint } = await resolve(binding, path);
+        const recheck = await prepare?.();
+        const { fingerprint, isCurrent } = await resolve(binding, path);
         return store.transaction(() => {
           const retry = replay();
           if (retry) return retry;
-          if ((latest(binding)?.version ?? 0) >= version) throw stale();
+          recheck?.();
+          if (!isCurrent() || (latest(binding)?.version ?? 0) >= version) throw stale();
           const worker = agents
             .inWorkspace(workspaceId)
             .find((a) => a.kind === "worker" && a.active);
@@ -303,7 +305,8 @@ export const supervisionEvidenceModule: ServerModule = {
       },
       submission(binding) {
         const row = latest(binding);
-        if (row && matches(row, binding)) return receipt(row);
+        if (row && matches(row, binding))
+          return { ...receipt(row), returned: row.decision === "returned" };
       },
       async verifyAcceptance(binding) {
         const proof = await checkAcceptance(binding);

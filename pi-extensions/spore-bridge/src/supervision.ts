@@ -3,7 +3,9 @@ import {
   PlanCoverage,
   PlanCoverageRequest,
   ProposeSupervisionRequest,
+  ResultReceipt,
   ReviewSupervisionRequest,
+  SubmitNonCodeRequest,
   SupervisionDraft,
   SupervisionReview,
 } from "@pi-spore/shared";
@@ -36,6 +38,27 @@ export function registerSupervisionTools(
         };
       },
     });
+    pi.registerTool({
+      name: "submit_non_code_result",
+      label: "Submit non-code result",
+      description:
+        "Submit one workspace text artifact for Home review and end your turn. Only for this chat's supervised non-code result. Never request a PR for it.",
+      parameters: SubmitNonCodeRequest,
+      async execute(toolCallId, params, signal) {
+        const receipt = await client.call(ResultReceipt, "supervision/results", {
+          body: params,
+          receipt: toolCallId,
+          ...(signal ? { signal } : {}),
+        });
+        return {
+          content: text(
+            `Submitted version ${receipt.version} for Home review (approval ${receipt.approvalId}). Stop and wait for the decision.`,
+          ),
+          details: receipt,
+          terminate: true,
+        };
+      },
+    });
   }
   if (env.chatKind !== "planner") return;
 
@@ -47,7 +70,7 @@ export function registerSupervisionTools(
     promptSnippet: "Save an inert supervision proposal for exact user-selected cards",
     promptGuidelines: [
       "Use only for an explicit user proposal request. Keep private notes, personal identifiers, machine details, local paths, and transcripts out of the proposal.",
-      "Preserve existing card model choices. Plan separate isolated workspaces and pull requests without starting them, and flag unresolved targets rather than claiming they are ready.",
+      "Preserve card models. Plan a separate isolated workspace per card. Set result.base for both PR and non-code results; use null for an unresolved base.",
       "Use review_supervision to inspect the exact saved version and current changes before any future decision. An inert save is not consent.",
     ],
     parameters: ProposeSupervisionRequest,

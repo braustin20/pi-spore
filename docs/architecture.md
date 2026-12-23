@@ -291,8 +291,11 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     never bypass consent.
   - `open_pr` `{ title, body }`, only in the orchestrator chat (not side, stage, coordinator, or lane agents; ADR
     0163): files a `workspace-pr` approval through `POST /api/bridge/workspace/pr` and ends the turn with
-    `terminate: true`. The tool call id is the receipt (R16.3). The rules say to call it when card work passes check
-    and the tests, and to report `not_supported` without a retry.
+    `terminate: true`. The tool call id is the receipt (R16.3). For PR work, call it after check and the tests
+    pass and report `not_supported` without a retry.
+  - `submit_non_code_result` `{ path }`, only in the orchestrator chat: for a supervised non-code result,
+    submit the workspace artifact instead of requesting a PR. Stop for Home review. On return, recheck
+    coverage before revising and resubmitting. Leave accepted artifacts unchanged.
   - `push_line` `{}`, only in the orchestrator chat (ADR 0164): pushes the workspace's branch through
     `POST /api/bridge/workspace/push`, so the chat can push fixes for a PR that pi-spore merges when checks pass.
   - Artifact tools (ADR 0070), limited to the agent's workspace and its project: `artifacts_list` (both scopes),
@@ -2839,12 +2842,15 @@ parses the shared strict schemas, and requires an `Idempotency-Key` only for pro
 original version before label lookup; a fresh active planner chat can read the latest or an exact project-local
 version. Saving and reviewing never change the board, file an approval, or start work.
 
-`supervision-evidence` provides `SupervisionEvidenceKey` downstream of supervision (ADR 0233). There is no
-production submitter, bridge tool or submission route. A trusted server caller must resolve the binding
-`{ projectId, versionId, cardId, workspaceId }` from agreed work, not a planner assertion.
+`supervision-evidence` provides `SupervisionEvidenceKey` downstream of supervision (ADR 0233).
+`supervision-dispatch` resolves `{ projectId, versionId, cardId, workspaceId }` from the dispatched chat's
+claim and workspace. The orchestrator submits the agreed text artifact instead of requesting a PR.
 
-- `submit(binding, path, key)` checks the exact draft member's non-code declaration, current project, scope and
-  workspace link. It requires an active worker chat and one workspace UTF-8 text artifact. It files a Home
+- `submit(binding, path, key, prepare)` replays before requiring a live slot so the same call can retry
+  during review. For a new bridge submission, dispatch checks live non-code coverage and supplies a
+  synchronous recheck for the approval transaction after the artifact read. Evidence also checks the
+  exact draft member's non-code declaration, current project, scope and workspace link. It requires
+  an active worker chat and one workspace UTF-8 text artifact. It files a Home
   approval and returns `{ approvalId, version }`. Reusing the same globally unique key and inputs returns that
   receipt, never a fresh read or decision. A new submission supersedes all earlier ones for the project and card,
   even at the same path. A superseded open request can still be returned, not accepted.
@@ -2852,7 +2858,9 @@ production submitter, bridge tool or submission route. A trusted server caller m
   ID and user token, never a path. It returns uncached plain text for the viewer. The reader, acceptance and
   later checks all recheck the binding, latest submission and artifact fingerprint (file identity, change time
   and bytes). Changes can invalidate a result even if the text looks the same. The approval rejects edited
-  subjects. Return sends the optional note to the worker through attention.
+  subjects. Return sends the optional note to the worker through attention. The scheduler admits this
+  feedback through the usual return queue and keeps dependents waiting for a new accepted version.
+  A return alone is not a supervised exception.
 - `verifyAcceptance(binding)` returns `{ ok: true, approvalId, version }` only for current accepted evidence,
   otherwise `{ ok: false, reason }`. Call it again at use time. It does not check the dependency graph, grant
   authority, verify code, or start work. Outside work without trusted evidence must wait.
@@ -3713,9 +3721,14 @@ row and is tried again on the next sweep. Each kind of data deleted gets one log
 - `plan_coverage` uses `GET /api/bridge/supervision/coverage` without parameters or a receipt. Only an active
   orchestrator outside a run can read it. It returns `null` for ordinary work or the bound version and card IDs,
   outcome, scope, checks, slices, member pipeline IDs and result. Stale or incomplete reservations fail rather
-  than returning `null`. The extension does not register `plan_coverage`, `start_pipeline` or `cut_run` for
-  helpers. This restricts tool availability, not HTTP access: direct requests with the inherited bridge token
-  authenticate as the parent chat.
+  than returning `null`.
+- `submit_non_code_result` uses `POST /api/bridge/supervision/results` with only `{ path }` (a relative
+  workspace artifact path) and the tool call id as `Idempotency-Key`. Only the active dispatched orchestrator
+  can file a review. It answers 201 with `{ approvalId, version }` and the tool ends the turn. A replay is
+  scoped to the chat, binding and path. The receipt is not acceptance or permission.
+  The extension does not register `plan_coverage`, `submit_non_code_result`, `start_pipeline` or `cut_run`
+  for helpers. This restricts tool availability, not HTTP access: direct requests with the inherited bridge
+  token authenticate as the parent chat.
 - Planner orientation, knowledge, memory and report routes under `/api/bridge/memory` are in section 14.
 - CLI for approvals: `pi-spore approvals list [--all]`, `pi-spore approvals approve <id>`, `pi-spore approvals
   decline <id> [--note text]`.
