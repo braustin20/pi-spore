@@ -939,7 +939,7 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
           if (ask?.approval_id !== approval.id || ask.agent_id !== approval.agentId)
             throw staleProposal();
           if (ask.refines) {
-            const decline = declined(workspaceId);
+            const decline = reviewTarget(workspaceId);
             const headId = await cleanHead(workspace, line);
             if (
               decline?.approvalId !== ask.refines ||
@@ -1047,6 +1047,12 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
            FROM github_pr_declines WHERE workspace_id = ?`,
           workspaceId,
         );
+      const reviewTarget = (workspaceId: string) => {
+        const prior = declined(workspaceId);
+        if (!prior || prior.line) return prior;
+        // A legacy decline can target a full review, never prove the work unchanged.
+        return { ...prior, line: workspaces.get(workspaceId).line ?? null, headId: null };
+      };
       host.provide(PullRequestsKey, {
         open: openPullRequest,
         declined,
@@ -1082,7 +1088,7 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
             "The workspace has no base branch to open a PR into",
           );
         }
-        const decline = declined(workspace.id);
+        const decline = reviewTarget(workspace.id);
         // Supervised work can release its slot while the approval is on Home.
         const refinement = decline && !(await bridge.isSupervised(caller)) ? decline : undefined;
         if (refinement) await requireReview(refinement, line, base, headId);
@@ -1117,7 +1123,7 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
       };
       const bridge = host.use(BridgeKey);
       bridge.setPrRequester(requestWorkspacePr);
-      bridge.setPrDeclineReader((id) => (pending(id) ? undefined : declined(id)));
+      bridge.setPrDeclineReader((id) => (pending(id) ? undefined : reviewTarget(id)));
       bridge.setCachedPrReader((workspaceId) => {
         const row = load(workspaceId);
         if (!row) return undefined;

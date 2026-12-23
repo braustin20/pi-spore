@@ -960,7 +960,10 @@ fail_first = "artifact"
     Hash the rendered diff and inventory, including both commit IDs. For binary, oversized and overflow changes,
     `pipelines/<run>/omitted.json` lists every omission, even beyond the file list limit, with status, paths,
     modes, reason and digest. Each reviewer must inspect the omitted changes and perform applicable visual checks
-    before reporting that digest as `inspectedOmissions`. This is an attestation, not proof that they looked.
+    before reporting that digest as `inspectedOmissions`. The inventory contains metadata, not file bytes.
+    Reviewers cannot run Git to retrieve old or deleted content. If their permitted reads cannot establish
+    both sides of a change or complete a visual check, they must explain the gap and withhold the digest.
+    The PR then lacks coverage. The digest attests inspection; it cannot prove that the reviewer looked.
   - `PipelinesKey.reviewedPr` requires the newest workspace run to have started strictly after this decline and
     passed with every declared review approving and every gate green on that result. It rechecks the comparison,
     inventory and clean revision. Empty or incomplete comparisons, changed inventories, later fixes, polish, cuts,
@@ -2144,6 +2147,8 @@ Requirements R9.
   branch, head and base by workspace. A repeat decline replaces it; adopting a PR clears it. A bare decline
   starts no work. Only by direction, refile unchanged code with revised text without repeat review: same clean
   commit, branch and base, never a guess from missing history. Always file a fresh approval.
+  - For a recovered decline without a recorded branch, target a full review on the registered workspace branch
+    against the original base. The missing head stays unknown, so even a text-only refile needs that review.
   - For ordinary resubmissions, even from another chat, `github-pr` checks changed commits with `reviewedPr`
     (section 8) before filing and again before pushing. The ask's `refines` links the decision; approval checks
     the filed branch, base and commit again and pins the push. A mismatch or missing evidence refuses publication

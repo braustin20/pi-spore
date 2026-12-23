@@ -184,9 +184,11 @@ After a workspace PR decline
 - When review is needed, write a cumulative review brief and call start_pipeline on
   the selected pipeline with \`review: { tests: [...] }\` listing all added tests. For observed bugs pass
   \`bugFix: true\`, mark each regression and include its fail-first proof path. Include visual checks and any
-  assets to inspect. This runs reviewers and gates only: no implementation, automatic fix or cut_run. Address
+  assets to inspect. If reviewers cannot inspect omitted content, including old or deleted files, report the
+  gap; do not bypass it. This runs reviewers and gates only: no implementation, automatic fix or cut_run. Address
   findings within the agreement and repeat on the final clean commit. Never push around a refusal.
-- With only title/body changes, refile unchanged work only by direction, without another code review.
+- With only title/body changes, refile unchanged work only by direction. Skip repeat code review only when
+  the original branch and commit are known and unchanged on the same base.
   Every new \`open_pr\` needs fresh publication approval. A decline is never permission.
 
 Finish

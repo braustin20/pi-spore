@@ -11,6 +11,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { actionsModule } from "@pi-spore/mod-actions/server";
 import { createAgentsModule } from "@pi-spore/mod-agents/server";
@@ -252,8 +253,8 @@ const review = { brief, pipeline: "light", review: { tests: [] } };
 const approve = { summary: "Checked", verdict: "approve" };
 const inspected = { ...approve, inspectedOmissions: true };
 
-async function refinement(script: Record<string, unknown[]>, test = "pass") {
-  const server = await start({ script });
+async function refinement(script: Record<string, unknown[]>, test = "pass", home?: string) {
+  const server = await start({ script, ...(home && { home }) });
   writeTiers(server.paths.root, { ...TIERS, "fake/fake-1": "medium" });
   const { workspace, line, call, origin } = await branchWorkspace(
     server,
@@ -684,6 +685,35 @@ describe("a chat asks to open its workspace's PR", () => {
     expect(prs.declined(workspace.id)).toEqual(decline);
     await json(await ask(asAgent(server, agent.id, workspace.id)), 409);
     expect(await openApprovals(server)).toEqual([]);
+  });
+
+  it("requires fresh review to refile a legacy decline without a recorded branch or commit", async () => {
+    const home = join(scratch, "legacy");
+    const { server, workspace, decline } = await refinement({}, "pass", home);
+    await stop();
+    const db = new DatabaseSync(server.paths.database);
+    db.exec(`
+      DROP TABLE github_pr_declines;
+      ALTER TABLE github_pr_asks DROP COLUMN refines;
+      ALTER TABLE github_pr_asks DROP COLUMN head_id;
+      ALTER TABLE github_pr_asks DROP COLUMN line;
+      ALTER TABLE github_pr_asks DROP COLUMN agent_id;
+      DELETE FROM core_migrations WHERE module = 'github-pr' AND version > 10;
+    `);
+    db.close();
+
+    const upgraded = await start({ home, firstId: 1000, script: { reviewer: [approve] } });
+    upgraded.advance(10_000);
+    const call = asAgent(upgraded, decline.agentId, workspace.id);
+    expect(prs.declined(workspace.id)).toMatchObject({ line: null, headId: null });
+    expect(await json(await ask(call), 409)).toMatchObject({
+      error: { code: "pr_review_required" },
+    });
+    const { run } = await json<{ run: PipelineRun }>(await call("POST", "pipelines", review), 201);
+    expect((await untilEnded(upgraded, run.id)).state).toBe("passed");
+    const { approval } = await json<{ approval: Approval }>(await ask(call), 201);
+    await json(await decide(upgraded, approval.id, "approve", {}));
+    expect(prCreates()).toHaveLength(1);
   });
 
   it("recovers a repeat decline made while the PR module was disabled without leaving a pending ask", async () => {
