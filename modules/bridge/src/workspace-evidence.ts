@@ -10,6 +10,8 @@ import {
   ListWorkspaceArtifacts,
   parseJsonBody,
   ReadWorkspaceArtifact,
+  ReadWorkspaceMessage,
+  SearchWorkspaceChats,
   sniffImage,
   type Workspace,
 } from "@pi-spore/shared";
@@ -59,6 +61,10 @@ function textPage(bytes: Buffer, offset: number) {
       "Expected UTF-8 text or a PNG, JPEG, GIF or WebP image",
     );
   }
+  return stringPage(text, offset);
+}
+
+function stringPage(text: string, offset: number) {
   const splitsPair = (at: number) => text.charCodeAt(at) >= 0xdc00 && text.charCodeAt(at) <= 0xdfff;
   if (splitsPair(offset)) throw new ApiError(400, "bad_offset", "Offset splits a character");
   const page = range(text.length, offset, splitsPair(offset + 8192) ? 8191 : 8192);
@@ -108,6 +114,36 @@ export function registerWorkspaceEvidence(
       projectId,
       ...page,
       workspaces: matches.slice(page.offset, page.nextOffset).map(reference),
+    });
+  });
+
+  host.routes.get("/workspace-evidence/chats", async (c) => {
+    const caller = bridgeCaller(c);
+    const proof = c.req.header("x-spore-evidence");
+    const projectId = project(caller, proof);
+    const input = parseJsonBody(SearchWorkspaceChats, c.req.query("input") ?? "", "chat search");
+    target(projectId, input.workspaceId);
+    const page = await agents.chatEvidence.search(input);
+    const workspace = target(project(caller, proof), input.workspaceId);
+    return c.json({ workspace, ...page });
+  });
+
+  host.routes.get("/workspace-evidence/message", async (c) => {
+    const caller = bridgeCaller(c);
+    const proof = c.req.header("x-spore-evidence");
+    const projectId = project(caller, proof);
+    const input = parseJsonBody(ReadWorkspaceMessage, c.req.query("input") ?? "", "message read");
+    target(projectId, input.workspaceId);
+    const { text, role, closed } = await agents.chatEvidence.read(input);
+    const workspace = target(project(caller, proof), input.workspaceId);
+    const { chatId, reference } = input;
+    return c.json({
+      workspace,
+      chatId,
+      closed,
+      reference,
+      role,
+      ...stringPage(text, input.offset ?? 0),
     });
   });
 

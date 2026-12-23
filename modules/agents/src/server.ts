@@ -25,6 +25,7 @@ import {
   TrustedModelServer,
   type Workspace,
 } from "@pi-spore/shared";
+import { chatEvidence } from "./chat-evidence.js";
 import {
   type AgentChange,
   type Agents,
@@ -694,6 +695,7 @@ export function createAgentsModule(
         onWorkspaceWorkingFor: (listener) => {
           workspaceWorkingListeners.push(listener);
         },
+        chatEvidence: chatEvidence(host.store, host.home.sessions),
         isClosed: (agentId) => agents.isClosed(agentId),
         inWorkspace: (workspaceId) =>
           host.store

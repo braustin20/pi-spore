@@ -411,8 +411,12 @@ export {
   FoundWorkspaces,
   ListWorkspaceArtifacts,
   ReadWorkspaceArtifact,
+  ReadWorkspaceMessage,
+  SearchWorkspaceChats,
   WorkspaceArtifact,
   WorkspaceArtifacts,
+  WorkspaceChatMatches,
+  WorkspaceMessage,
 } from "./workspace-evidence.js";
 export {
   ArchiveWorkspaceRequest,

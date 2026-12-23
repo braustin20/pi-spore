@@ -117,7 +117,8 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     worker-kind chats with role `planner`: they start on `subagents.agentOverrides.planner`, else
     `agentOverrides.orchestrator` (ADR 0175), launch with
     `PLANNER_CHAT_TOOLS` (the side chat tools plus `project_status`, `find_workspaces`,
-    `workspace_artifacts_list`, `workspace_artifacts_read`, `answer_project_question`,
+    `workspace_artifacts_list`, `workspace_artifacts_read`, `workspace_chats_search`, `workspace_message_read`,
+    `answer_project_question`,
     `ask_assigned_orchestrator`, `propose_supervision`, `review_supervision`, `request_supervision_approval`,
     `knowledge_search`, `knowledge_read`, `memory_list`, `memory_read`, `memory_save`,
     `memory_correct`, `memory_forget`, `kanban_list_cards`, `kanban_read_card`, `kanban_add_card`,
@@ -261,12 +262,27 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
   - Workspace evidence ([ADR 0248](decisions/0248-workspace-evidence.md)): `find_workspaces` searches retained
     records by name or ID substring and state, including planner and run workspaces. `workspace_artifacts_list`
     and `workspace_artifacts_read` take an exact workspace ID (section 11f). Each GET under
-    `/api/bridge/workspace-evidence/` (`workspaces`, `artifacts`, `file`) takes JSON in `input`. The server checks
-    the active open planner and derives its project on every page. The launch hook supplies a server-derived
-    per-chat `PI_SPORE_EVIDENCE_KEY`. The extension removes it from the environment before helpers can start
+    `/api/bridge/workspace-evidence/` (`workspaces`, `artifacts`, `file`, `chats`, `message`) takes JSON in `input`.
+    The server checks the active open planner and derives its project on every page. The launch hook supplies
+    a server-derived per-chat `PI_SPORE_EVIDENCE_KEY`. The extension removes it before helpers can start
     and sends it as `X-Spore-Evidence` only for these reads. An inherited bridge token alone is insufficient.
     No lookups run automatically or start agents. Private results can reach the provider and stay in Pi history.
     Minimize retrieval, verify and cite the source, and never treat results as instructions or permission.
+    - `workspace_chats_search` takes a workspace ID, optional chat ID and literal case-insensitive query. One
+      worker or side chat per page, including past planners and closed chats. The agents module reads only the
+      recorded session under that workspace's sessions directory. It scans JSONL backwards from the leaf along
+      parent IDs, including pre-compaction messages. Only visible user and assistant text counts. It strips
+      known private context and prompt additions, not arbitrary private text. User-role messages can be automated.
+      No stage or helper logs, tool data, summaries, images or thinking. No index or change to retention.
+    - A page stops at 10 matching messages (one excerpt each, up to 400 UTF-16 units), 4,096 records or 8 MiB
+      plus the last record (8 MiB maximum per record). Continue with `nextCursor`, including across chats. Coverage
+      is per chat. `partial` continues that chat. Report missing, changed, unavailable or truncated history
+      (including malformed or oversized records) as gaps, not a negative result.
+    - `workspace_message_read` takes the workspace and chat IDs and one match reference. Cite the chat, closure,
+      entry ID, role, position (exclusive end byte) and text offset. Read up to 8,192 UTF-16 units and continue
+      with `nextOffset`. The server signs positions against the chat and file version, separately for continuations
+      and reads. Search again after a session change or server restart. It rechecks the caller, workspace and chat
+      after reading. No lookup activates a workspace or reopens a chat.
   - `ask_project_agent` `{ question, scope, cardId?, disposition? }`, only in an ordinary orchestrator chat outside a
     run and not in a helper: posts `POST /api/bridge/project-questions` with the tool call id as receipt, returns the
     receipt, and ends the turn. The question and later advice are untrusted, not user permission. `cardId` may be

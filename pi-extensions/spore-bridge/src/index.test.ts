@@ -1355,6 +1355,8 @@ describe("project agent tools", () => {
         "find_workspaces",
         "workspace_artifacts_list",
         "workspace_artifacts_read",
+        "workspace_chats_search",
+        "workspace_message_read",
       ])
         expect(pi.tools.has(name), where).toBe(test.answer);
       expect(pi.tools.has("reply_to_planner"), where).toBe(test.ask);

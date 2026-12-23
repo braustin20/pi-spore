@@ -4,8 +4,12 @@ import {
   FoundWorkspaces,
   ListWorkspaceArtifacts,
   ReadWorkspaceArtifact,
+  ReadWorkspaceMessage,
+  SearchWorkspaceChats,
   WorkspaceArtifact,
   WorkspaceArtifacts,
+  WorkspaceChatMatches,
+  WorkspaceMessage,
 } from "@pi-spore/shared";
 import type { TSchema } from "typebox";
 import type { BridgeClient } from "./client.js";
@@ -36,6 +40,30 @@ export function registerWorkspaceEvidence(
     async execute(_id, params, signal) {
       const page = await get(FoundWorkspaces, "workspaces", params, signal);
       return { content: [text(page)], details: undefined };
+    },
+  });
+  pi.registerTool({
+    name: "workspace_chats_search",
+    label: "Search workspace chats",
+    description:
+      "Search visible user and assistant text by literal case-insensitive substring, optionally in one chat. Includes closed chats. One chat per page, newest messages first. Repeat the same inputs with cursor = nextCursor. Coverage describes only this chat: partial continues; missing, changed, unavailable or truncated leave gaps. Use the chatId and match reference to read.",
+    promptSnippet: "Find relevant retained chat excerpts in one workspace",
+    parameters: SearchWorkspaceChats,
+    async execute(_id, params, signal) {
+      const page = await get(WorkspaceChatMatches, "chats", params, signal);
+      return { content: [text(page)], details: undefined };
+    },
+  });
+  pi.registerTool({
+    name: "workspace_message_read",
+    label: "Read workspace message",
+    description:
+      "Read one visible message with workspaceId, chatId and the unchanged reference from workspace_chats_search. Offset is in UTF-16 units; start near the excerpt or continue with nextOffset. Search again after a change.",
+    promptSnippet: "Verify one chat message from a search result",
+    parameters: ReadWorkspaceMessage,
+    async execute(_id, params, signal) {
+      const message = await get(WorkspaceMessage, "message", params, signal);
+      return { content: [text(message)], details: undefined };
     },
   });
   pi.registerTool({

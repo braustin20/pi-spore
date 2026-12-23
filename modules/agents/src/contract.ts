@@ -11,6 +11,7 @@ import type {
   StageRole,
   Workspace,
 } from "@pi-spore/shared";
+import type { ChatEvidence } from "./chat-evidence.js";
 import type { RoleDefaults } from "./launch.js";
 
 /**
@@ -259,6 +260,7 @@ export interface Agents {
   workspacesWorkingFor(): ReadonlyMap<string, string>;
   /** Called after a workspace's working label changes, with that workspace id. */
   onWorkspaceWorkingFor(listener: (workspaceId: string) => void): void;
+  chatEvidence: ChatEvidence;
   /** True for a chat the user closed. Throws a 404 ApiError for an unknown id. */
   isClosed(agentId: string): boolean;
   /**

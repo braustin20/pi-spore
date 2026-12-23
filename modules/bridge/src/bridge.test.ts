@@ -3,6 +3,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -1260,6 +1261,131 @@ describe("planner workspace evidence", () => {
     return { server, home, plan, get, launches };
   }
 
+  async function closeChat(
+    server: TestServer,
+    { agentId, workspaceId }: { agentId: string; workspaceId: string },
+  ) {
+    await json(await server.request("POST", `/api/agents/${agentId}/prompt`, { message: "start" }));
+    await until(() => said(server, agentId).includes("assistant: echo: start"));
+    await json(await server.request("POST", `/api/agents/${agentId}/stop`));
+    await json(await server.request("POST", `/api/agents/${agentId}/close`));
+    const dir = join(server.paths.sessions, workspaceId);
+    return join(dir, readdirSync(dir)[0] as string);
+  }
+
+  it("recovers a decision from a closed archived chat across search and message pages without a launch", async () => {
+    const { server, home, get, launches } = await setup();
+    const { workspaceId, agentId: chatId } = home;
+    const file = await closeChat(server, home);
+    const decision = `${"a".repeat(8191)}🌿Use a dotted border. ${"b".repeat(70000)}`;
+    const message = (id: string, parentId: string | null, role: string, content: unknown) => ({
+      type: "message",
+      id,
+      parentId,
+      message: { role, content },
+    });
+    const records = [
+      { type: "session", version: 3, id: "s", cwd: "excluded" },
+      message("decision", null, "user", `${decision}\n\nPrivate project context. excluded`),
+      message("old", "decision", "user", "excluded border"),
+      message("system", "decision", "system", "excluded border"),
+      {
+        type: "custom_message",
+        id: "internal",
+        parentId: "system",
+        display: false,
+        content: "excluded border",
+      },
+      { type: "compaction", id: "summary", parentId: "internal", summary: "excluded border" },
+      message("tool", "summary", "toolResult", [{ type: "text", text: "excluded border" }]),
+      message("mixed", "tool", "assistant", [
+        { type: "thinking", thinking: "excluded border" },
+        { type: "toolCall", arguments: { text: "excluded border" } },
+        { type: "image", data: "excluded border" },
+        { type: "text", text: "Visible" },
+      ]),
+      ...Array.from({ length: 10 }, (_, i) =>
+        message(`r${i}`, i ? `r${i - 1}` : "mixed", "assistant", [
+          { type: "text", text: "border reply" },
+        ]),
+      ),
+    ];
+    writeFileSync(file, `${records.map((record) => JSON.stringify(record)).join("\n")}\n`);
+    await json(
+      await server.request("POST", `/api/workspaces/${workspaceId}/archive`, { force: true }),
+    );
+    const launchCount = () => readFileSync(launches, "utf8").trim().split("\n").length;
+    const before = launchCount();
+    const search = { workspaceId, query: "BORDER" };
+    const page = await json(await get("chats", search));
+    expect(page).toMatchObject({
+      workspace: { id: workspaceId, state: "archived" },
+      chat: { chatId, closed: true },
+      coverage: "partial",
+    });
+    expect(page.matches).toHaveLength(10);
+    const more = { ...search, cursor: page.nextCursor };
+    const last = await json<{ matches: { reference: Record<string, unknown> }[] }>(
+      await get("chats", more),
+    );
+    expect(last).toMatchObject({
+      coverage: "complete",
+      matches: [
+        {
+          role: "user",
+          reference: { entryId: "decision" },
+          excerpt: expect.stringContaining("dotted border"),
+        },
+      ],
+    });
+    expect(
+      await json(await get("chats", { workspaceId, chatId, query: "excluded" })),
+    ).toMatchObject({ coverage: "complete", matches: [] });
+    const read = { workspaceId, chatId, reference: last.matches[0]?.reference };
+    const first = await json(await get("message", read));
+    expect(first).toMatchObject({ closed: true, nextOffset: 8191, total: decision.length });
+    const next = { ...read, offset: first.nextOffset };
+    expect((await json(await get("message", next))).text).toEqual(
+      expect.stringMatching(/^🌿Use a dotted border/),
+    );
+    expect(
+      (await get("message", { ...read, reference: { ...read.reference, entryId: "old" } })).status,
+    ).toBe(409);
+    writeFileSync(file, `${readFileSync(file, "utf8")}{`);
+    expect((await get("message", next)).status).toBe(409);
+    expect(await json(await get("chats", more))).toMatchObject({
+      coverage: "changed",
+      matches: [],
+    });
+    expect(await json(await get("chats", search))).toMatchObject({
+      coverage: "truncated",
+      matches: [],
+    });
+    expect(launchCount()).toBe(before);
+  });
+
+  it("reports missing and linked sessions as gaps and continues to the next retained chat", async () => {
+    const { server, home, get } = await setup();
+    const { workspaceId } = home;
+    const file = await closeChat(server, home);
+    await json(await server.request("POST", "/api/agents", { workspaceId }), 201);
+    const search = { workspaceId, query: "start" };
+    const page = await json(await get("chats", search));
+    expect(page).toMatchObject({ coverage: "missing", nextCursor: { chatId: home.agentId } });
+    const more = { ...search, cursor: page.nextCursor };
+    expect(await json(await get("chats", more))).toMatchObject({
+      coverage: "complete",
+      matches: [{ role: "assistant" }, { role: "user" }],
+    });
+    const outside = join(scratch, "outside.jsonl");
+    writeFileSync(outside, readFileSync(file));
+    rmSync(file);
+    symlinkSync(outside, file);
+    const unavailable = await json(await get("chats", more));
+    expect(unavailable).toMatchObject({ coverage: "unavailable", matches: [] });
+    expect(JSON.stringify(unavailable)).not.toContain(scratch);
+  });
+
   it("finds and pages archived design evidence after the copy is gone without starting another agent", async () => {
     const { server, home, get, launches } = await setup();
     const {
@@ -1337,6 +1463,17 @@ describe("planner workspace evidence", () => {
     expect(await json(await get("workspaces", { query: foreign.workspaceId }))).toMatchObject({
       workspaces: [],
     });
+    const search = { workspaceId: plan.workspaceId, query: "hello" };
+    const { matches } = await json<{ matches: { reference: unknown }[] }>(
+      await get("chats", search),
+    );
+    const read = {
+      workspaceId: home.workspaceId,
+      chatId: foreign.agentId,
+      reference: matches[0]?.reference,
+    };
+    expect((await get("message", read)).status).toBe(404);
+    expect((await get("chats", { ...search, chatId: foreign.agentId })).status).toBe(404);
     expect((await get("artifacts", { workspaceId: foreign.workspaceId })).status).toBe(404);
     expect(
       (await get("file", { workspaceId: foreign.workspaceId, path: "file.md", offset: 1 })).status,
@@ -1344,6 +1481,7 @@ describe("planner workspace evidence", () => {
     for (const chat of [home, plan]) {
       const call = asAgent(server, chat.agentId, chat.workspaceId, chat === plan);
       expect((await call("GET", "workspace-evidence/workspaces")).status).toBe(403);
+      expect((await call("GET", "workspace-evidence/chats")).status).toBe(403);
     }
     await json(
       await server.request("POST", "/api/agents/chats", {
@@ -1353,6 +1491,10 @@ describe("planner workspace evidence", () => {
       201,
     );
     expect((await get("artifacts", { workspaceId: home.workspaceId, offset: 1 })).status).toBe(403);
+    expect(
+      (await get("message", { ...read, workspaceId: plan.workspaceId, chatId: plan.agentId }))
+        .status,
+    ).toBe(403);
   });
 
   it("withholds unsafe files and refuses invalid or oversized images without leaking disk paths", async () => {

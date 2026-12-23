@@ -29,6 +29,57 @@ export const FoundWorkspaces = Type.Object({
   ...range,
 });
 
+const chatId = Type.String({ minLength: 1, maxLength: 100 });
+const entryId = Type.String({ pattern: "^[a-zA-Z0-9_-]{1,100}$" });
+const role = Type.Union([Type.Literal("user"), Type.Literal("assistant")]);
+const reference = Type.Object({ entryId, position: offset, proof: sha256 }, strict);
+const cursor = Type.Object({ chatId, resume: Type.Optional(reference) }, strict);
+export const SearchWorkspaceChats = Type.Object(
+  {
+    workspaceId,
+    chatId: Type.Optional(chatId),
+    query: Type.String({ minLength: 1, maxLength: 120, pattern: "\\S" }),
+    cursor: Type.Optional(cursor),
+  },
+  strict,
+);
+export const WorkspaceChatMatches = Type.Object({
+  workspace,
+  chat: Type.Optional(Type.Object({ chatId, closed: Type.Boolean() }, strict)),
+  coverage: Type.Union([
+    Type.Literal("complete"),
+    Type.Literal("partial"),
+    Type.Literal("missing"),
+    Type.Literal("unavailable"),
+    Type.Literal("changed"),
+    Type.Literal("truncated"),
+  ]),
+  matches: Type.Array(
+    Type.Object(
+      { reference, role, excerpt: Type.String({ maxLength: 400 }), offset, total: offset },
+      strict,
+    ),
+    { maxItems: 10 },
+  ),
+  nextCursor: Type.Optional(cursor),
+});
+export const ReadWorkspaceMessage = Type.Object(
+  { workspaceId, chatId, reference, offset: Type.Optional(offset) },
+  strict,
+);
+export const WorkspaceMessage = Type.Object(
+  {
+    workspace,
+    chatId,
+    closed: Type.Boolean(),
+    reference,
+    role,
+    text: Type.String({ maxLength: 8192 }),
+    ...range,
+  },
+  strict,
+);
+
 export const ListWorkspaceArtifacts = Type.Object({ workspaceId, ...page }, strict);
 export const WorkspaceArtifacts = Type.Object({
   workspace,
