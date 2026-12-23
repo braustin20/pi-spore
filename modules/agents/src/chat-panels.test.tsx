@@ -517,6 +517,32 @@ describe("chat panels", () => {
     },
   );
 
+  it("pauses when a held scrollbar drag reverses after returning near newest", async () => {
+    const { scroller, update } = await renderChat([]);
+    let height = 1400;
+    const geometry = scrollGeometry(scroller, () => height);
+    update([]);
+    geometry.scroll(600);
+    const drag = (...positions: number[]) =>
+      act(() => {
+        const mouse = { bubbles: true, pointerType: "mouse" };
+        scroller.dispatchEvent(new PointerEvent("pointerdown", mouse));
+        for (const position of positions) {
+          geometry.move(position);
+          scroller.dispatchEvent(new Event("scroll"));
+        }
+        scroller.dispatchEvent(new PointerEvent("pointerup", mouse));
+      });
+    drag(960, 930);
+    height += 200;
+    update([]);
+    expect(geometry.top).toBe(930);
+    drag(1150, 1180);
+    height += 200;
+    update([]);
+    expect(geometry.top).toBe(1400);
+  });
+
   it("resumes a phone return when growth precedes the scroll event", async () => {
     const { scroller, update } = await renderChat([], true);
     let height = 1400;

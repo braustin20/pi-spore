@@ -14,7 +14,7 @@ export function useFollowBottom(phone = false, output?: unknown) {
   const ref = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const last = useRef<Position | undefined>(undefined);
-  const gesture = useRef<"pending" | "moving" | null>(null);
+  const gesture = useRef<"pending" | "moving" | "scrollbar" | null>(null);
   const travel = useRef(0);
   const [hidden, setHidden] = useState(false);
   const [away, setAway] = useState(false);
@@ -24,11 +24,11 @@ export function useFollowBottom(phone = false, output?: unknown) {
   };
 
   const measure = useCallback(
-    (action?: "details" | "jump") => {
+    (action?: "details" | "jump" | "release") => {
       const box = ref.current;
       const content = box?.firstElementChild;
       if (!box || !(content instanceof HTMLElement)) return;
-      if (action) {
+      if (action === "jump" || action === "details") {
         gesture.current = null;
         content.style.minHeight = "";
       }
@@ -45,8 +45,9 @@ export function useFollowBottom(phone = false, output?: unknown) {
         // Output may already have grown past the end the reader scrolled toward.
         const end = Math.min(previous?.bottom ?? bottom, bottom);
         stick.current = delta > 0 && end - top <= 80;
-        gesture.current = stick.current ? null : "moving";
+        if (gesture.current !== "scrollbar") gesture.current = stick.current ? null : "moving";
       }
+      if (action === "release" && gesture.current !== "moving") gesture.current = null;
 
       if (stick.current || !phone) {
         travel.current = 0;
@@ -59,7 +60,9 @@ export function useFollowBottom(phone = false, output?: unknown) {
         }
       }
 
-      if (stick.current && (bottom - top > 1 || content.style.minHeight)) {
+      // Pinning under a held thumb would make the next downward step look like a reversal.
+      const dragging = gesture.current === "scrollbar";
+      if (stick.current && !dragging && (bottom - top > 1 || content.style.minHeight)) {
         content.style.minHeight = "";
         bottom = box.scrollHeight - viewport;
         box.scrollTop = bottom;
@@ -68,7 +71,7 @@ export function useFollowBottom(phone = false, output?: unknown) {
       last.current = { bottom, top };
       const away = bottom - top > 1;
       // Keep the scroll range before a taller viewport or shorter footer can clamp the reader.
-      content.style.minHeight = away ? `calc(100% + ${bottom}px)` : "";
+      content.style.minHeight = away || dragging ? `calc(100% + ${bottom}px)` : "";
       setAway(away);
     },
     [phone, hidden],
@@ -76,8 +79,10 @@ export function useFollowBottom(phone = false, output?: unknown) {
 
   const release = () => {
     // Release may precede the first scroll event. Keep counting momentum if the drag moved.
-    if (gesture.current) measure();
-    if (gesture.current === "pending") gesture.current = null;
+    if (gesture.current) measure("release");
+  };
+  const releaseScrollbar = () => {
+    if (gesture.current === "scrollbar") measure("release");
   };
   const follow = useCallback(() => measure(), [measure]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: follow new output, not a render that shows the jump button.
@@ -105,15 +110,18 @@ export function useFollowBottom(phone = false, output?: unknown) {
         if (deltaY < 0 || (deltaY > 0 && !stick.current)) start();
       },
       onPointerDown: (event: PointerEvent<HTMLDivElement>) => {
-        if (event.pointerType === "mouse" && event.target === event.currentTarget) start();
+        if (event.pointerType !== "mouse" || event.button !== 0) return;
+        if (event.target === event.currentTarget) gesture.current = "scrollbar";
       },
-      onPointerUp: release,
+      onPointerUp: releaseScrollbar,
+      onPointerLeave: releaseScrollbar,
+      onPointerCancel: releaseScrollbar,
       onKeyDown: ({ key, shiftKey }: { key: string; shiftKey: boolean }) => {
         const up = ["ArrowUp", "PageUp", "Home"].includes(key) || (key === " " && shiftKey);
         if (up || (!stick.current && ["ArrowDown", "PageDown", "End", " "].includes(key))) start();
       },
       onScrollEnd: () => {
-        gesture.current = null;
+        if (gesture.current !== "scrollbar") gesture.current = null;
       },
       onScroll: follow,
     },
