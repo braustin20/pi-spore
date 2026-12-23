@@ -167,6 +167,7 @@ export interface Agents {
   /** Never send without a live assignment check, even if the admission owner is disabled. */
   deliverAssigned(agentId: string, message: string): string;
   deliveryPending(deliveryId: string): boolean;
+  deliveryState(deliveryId: string): "pending" | "done" | "missing";
   /** Cancels just this delivery. Returns false if it is no longer pending. */
   cancelDelivery(deliveryId: string): boolean;
   /** Cancel only pending private context notices, leaving all other messages in place. */

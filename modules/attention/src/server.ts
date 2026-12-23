@@ -645,12 +645,17 @@ export const createAttentionModule = ({
     agents.onWorkspaceWorkingFor(() => changed());
     // What a deleted chat or workspace asked goes with it.
     const deleteWhere = (column: "agent_id" | "workspace_id", id: string) => {
-      host.store.run(`DELETE FROM attention_questions WHERE ${column} = ?`, id);
-      host.store.run(`DELETE FROM attention_approvals WHERE ${column} = ?`, id);
-      host.store.run(
-        `DELETE FROM attention_project_questions WHERE ${column} = ? ${column === "agent_id" ? "AND assignment IS NULL" : ""}`,
-        id,
-      );
+      host.store.transaction(() => {
+        const filter = column === "agent_id" ? "AND assignment IS NULL" : "";
+        const rows = host.store.all<{ delivery_id: string | null }>(
+          `SELECT delivery_id FROM attention_project_questions WHERE ${column} = ? ${filter}`,
+          id,
+        );
+        for (const { delivery_id } of rows) if (delivery_id) agents.cancelDelivery(delivery_id);
+        host.store.run(`DELETE FROM attention_questions WHERE ${column} = ?`, id);
+        host.store.run(`DELETE FROM attention_approvals WHERE ${column} = ?`, id);
+        host.store.run(`DELETE FROM attention_project_questions WHERE ${column} = ? ${filter}`, id);
+      });
       decisionsChanged();
     };
     agents.beforeDeleteChat((agentId) => deleteWhere("agent_id", agentId));

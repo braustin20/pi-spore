@@ -637,6 +637,103 @@ it("holds a status inquiry revoked during startup and never treats its receipt a
   expect(result.status).toBe(409);
 });
 
+it("requeues an assigned reply when its delivery is dropped before restart", async () => {
+  const { workspaceId, chatId } = await delivered();
+  const planner = await workspaces.planner(workspaces.get(workspaceId).projectId);
+  const adviser = (await chats.activeWorker(planner.id)).id;
+  const questionSent = nextJob(adviser, "done");
+  const response = await exchange(
+    chatId,
+    "project-questions",
+    { question: "Which color?", scope: "Contrast" },
+    "ask",
+  );
+  const { requestId } = parse(ProjectQuestionReceipt, await response.json(), "question");
+  await questionSent;
+  server.services.jobs.stop();
+  expect(
+    (
+      await exchange(
+        adviser,
+        "project-answers",
+        { requestId, kind: "reversible", answer: "Blue", reason: "Local token" },
+        "answer",
+      )
+    ).status,
+  ).toBe(200);
+  const stored = server.store.get<{ delivery_id: string; outbound: string }>(
+    "SELECT delivery_id, outbound FROM attention_project_questions WHERE id = ?",
+    requestId,
+  );
+  if (!stored?.delivery_id || !stored.outbound) throw new Error("Missing assigned reply");
+  const oldDelivery = stored.delivery_id;
+  chats.dropDeliveries(chatId);
+  expect(chats.deliveryPending(oldDelivery)).toBe(false);
+  await stop();
+  await boot(1000);
+  const current = server.store.get<{ delivery_id: string; outbound: string }>(
+    "SELECT delivery_id, outbound FROM attention_project_questions WHERE id = ?",
+    requestId,
+  );
+  if (!current?.delivery_id || !current.outbound) throw new Error("Missing assigned reply");
+  expect(current.delivery_id).not.toBe(oldDelivery);
+  const requeued = server.store.get<{ message: string }>(
+    "SELECT message FROM agents_deliveries WHERE id = ?",
+    current.delivery_id,
+  );
+  expect(requeued?.message).toBe(current.outbound);
+  expect(requeued?.message).toContain("Blue");
+});
+
+it("cancels a planner delivery when its assigned workspace is deleted", async () => {
+  const { workspaceId, chatId } = await delivered();
+  const planner = await workspaces.planner(workspaces.get(workspaceId).projectId);
+  await chats.activeWorker(planner.id);
+  writeFileSync(
+    join(scratch, "home", "settings.json"),
+    JSON.stringify({ retention: { days: 30 } }),
+  );
+  await stop();
+  const intervals = vi.spyOn(globalThis, "setInterval");
+  await boot(1000);
+  const sweep = intervals.mock.calls.find(([, ms]) => ms === 86_400_000)?.[0];
+  intervals.mockRestore();
+  if (typeof sweep !== "function") throw new Error("Missing retention sweep");
+  server.services.jobs.stop();
+  const response = await exchange(
+    chatId,
+    "project-questions",
+    { question: "Which color?", scope: "Contrast" },
+    "ask",
+  );
+  const { requestId } = parse(ProjectQuestionReceipt, await response.json(), "question");
+  const stored = server.store.get<{ delivery_id: string }>(
+    "SELECT delivery_id FROM attention_project_questions WHERE id = ?",
+    requestId,
+  );
+  if (!stored?.delivery_id) throw new Error("Missing planner delivery");
+  const plannerDelivery = stored.delivery_id;
+  expect(chats.deliveryPending(plannerDelivery)).toBe(true);
+  server.store.run(
+    "UPDATE workspaces_workspaces SET state = 'archived', archived_at = 0 WHERE id = ?",
+    workspaceId,
+  );
+  sweep();
+  await vi.waitFor(() =>
+    expect(
+      server.store.get("SELECT 1 FROM workspaces_workspaces WHERE id = ?", workspaceId),
+    ).toBeUndefined(),
+  );
+  server.services.jobs.stop();
+  expect(
+    server.store.get("SELECT 1 FROM attention_project_questions WHERE id = ?", requestId),
+  ).toBeUndefined();
+  expect(
+    server.store.get("SELECT 1 FROM agents_deliveries WHERE id = ?", plannerDelivery),
+  ).toBeUndefined();
+  expect(chats.deliveryPending(plannerDelivery)).toBe(false);
+});
+
 function nextDialog(agentId: string) {
   return new Promise<void>((resolve) =>
     chats.onChange((id, change) => {

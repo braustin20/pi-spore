@@ -175,7 +175,8 @@ export function registerProjectQuestions(
         `SELECT * FROM attention_project_questions WHERE assignment IS NOT NULL
          AND state IN ('pending','answered')`,
       )) {
-        const accepted = row.delivery_id && !agents.deliveryPending(row.delivery_id);
+        const deliveryState = row.delivery_id ? agents.deliveryState(row.delivery_id) : "missing";
+        const accepted = deliveryState === "done";
         if (row.state === "answered" && accepted) continue;
         let live: ReturnType<typeof resolve>;
         try {
@@ -189,7 +190,7 @@ export function registerProjectQuestions(
           continue;
         }
         const next = { ...row, agent_id: live.agent_id, planner_id: live.planner_id };
-        let delivery = row.delivery_id;
+        let delivery = deliveryState === "missing" ? null : row.delivery_id;
         const switched = row.agent_id !== live.agent_id || row.planner_id !== live.planner_id;
         if (
           !delivery ||

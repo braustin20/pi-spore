@@ -614,6 +614,7 @@ export function createAgentsModule(
         deliverAssigned: (agentId, message) =>
           queue.add(agentId, message, { assigned: true, whileBusy: "followUp", images: [] }),
         deliveryPending: (id) => !!queue.pendingAgent(id),
+        deliveryState: (id) => queue.deliveryState(id),
         cancelDelivery: (id) => queue.cancel(id),
         dropNotices: (agentId) => queue.drop(agentId, true),
         setDeliveryContext: (prepare) => {

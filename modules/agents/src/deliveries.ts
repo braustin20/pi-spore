@@ -132,6 +132,15 @@ export class Deliveries {
     )?.agent_id;
   }
 
+  deliveryState(id: string): "pending" | "done" | "missing" {
+    return (
+      this.options.store.get<{ state: "pending" | "done" }>(
+        "SELECT state FROM agents_deliveries WHERE id = ?",
+        id,
+      )?.state ?? "missing"
+    );
+  }
+
   cancel(id: string): boolean {
     const { store, jobs, changed } = this.options;
     return store.transaction(() => {
