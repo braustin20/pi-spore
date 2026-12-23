@@ -247,7 +247,7 @@ section, update this map in the same change.
 - [0205](decisions/0205-provider-apply-and-rollback.md): pi-spore probes a manifest's provider, applies it to Pi
   after one yes, routes to it after a second. Changed by 0212; superseded by 0222 and 0235.
 - [0206](decisions/0206-fail-first-proof-only-for-bug-fixes.md): A fail-first proof is needed only for the
-  regression test of a bug fix. Accepted.
+  regression test of a bug fix. Accepted; amended by 0239.
 - [0207](decisions/0207-lean-tests-and-lean-comments.md): Few, targeted tests and brief comments with no document
   references; reviewers check both. Accepted.
 - [0208](decisions/0208-model-call-metrics.md): Record every model call (tokens, times, speeds) in a usage table,
@@ -315,6 +315,8 @@ section, update this map in the same change.
   coverage for delegated runs and no production issuer. Accepted; amends 0100, 0162 and 0227; amended by 0238.
 - [0238](decisions/0238-supervision-claims-and-leases.md): Separate permanent dispatch claims from reusable
   active leases and revocable plan authority. Accepted; amends 0237.
+- [0239](decisions/0239-existing-regression-tests.md): Existing tests count with proof of failure for the bug
+  and success with the fix. Accepted; amends 0206.
 
 ## Hermes operator docs
 

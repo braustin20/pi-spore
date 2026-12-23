@@ -300,8 +300,8 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     chats (`PI_SPORE_CHAT_KIND=side`) get side chat rules instead (ADR 0033), and planner chats
     (`PI_SPORE_CHAT_KIND=planner`) get planner rules (ADR 0174). Stage agents get stage worker or stage
     reviewer rules: end every turn with `report`, and, on a bug-fix run, record a fail-first proof for each
-    regression test (ADR 0206; ADR 0199: a failing run before the fix, or with the fix reverted on purpose and
-    restored). The reviewers check that the brief's tests are there and that each proof fails for the right reason. The stage worker runs `check`, then
+    regression test, existing or new (ADR 0239). Reviewers check the brief's tests and the evidence of failure
+    without the fix and success with it (section 8). The stage worker runs `check`, then
     the full `run_action test`, before every `report`, and puts both results in it, so a break shows up before the
     reviewers, not at the final gates. The orchestrator rules say to start
     every subagent with `async: true`, because a foreground child does not load the chat's extensions (ADR 0120),
@@ -311,7 +311,7 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     the user about a file it cannot place. It never commits secrets, `.env` files, `config.local.toml`, build
     output, or files the project's AGENTS.md rules out, and never deletes or reverts a file without the user's
     yes. `open_run_pr` refuses a run workspace with uncommitted files, and a coordinator cannot commit, so its rules
-    make it ask the user, with the folder and the list. The orchestrator and coordinator rules name the tests to add
+    make it ask the user, with the folder and the list. The orchestrator and coordinator rules name the tests
     in each brief and check them when the work comes back (ADR 0199).
     The orchestrator, planner, and coordinator rules share one interview block (`interviewRules` in
     `pi-extensions/spore-bridge/src/rules.ts`; [ADR 0227](decisions/0227-confirm-the-named-action.md)). They investigate
@@ -366,9 +366,10 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     `contact_supervisor`; do not guess. Section 8 has the server side.
   - `report` `{ turn, summary, verdict?, findings?, tests? }`, only in stage agents (R6.7): ends a pipeline turn with
     `terminate: true` through `POST /api/bridge/reports` (open to read-only reviewers). Reviewers give a verdict
-    (`approve`, `revise`) and findings (`blocking`, `important`, `minor`); the worker lists each new test as
-    `{ name, regression?, proof? }`: a regression test (`regression: true`, a bug-fix run only) needs `proof`, the
-    artifact path of its failing run, or the report answers 400 `bad_report` (ADR 0206). For a reviewer's REVISE with findings but none blocking, the tool first asks
+    (`approve`, `revise`) and findings (`blocking`, `important`, `minor`); the worker lists new tests and existing
+    regression tests as `{ name, regression?, proof? }`. A test marked `regression: true` needs `proof`, the
+    workspace artifact path for both runs, or the report answers 400 `bad_report`. For a reviewer's REVISE with
+    findings but none blocking, the tool first asks
     the Jev classifier (`router.classifier`, through `ctx.modelRegistry.classify`) whether another round is worth
     it, and adds `earlyStop: { stop, probability }` (stop at P >= 0.7), or `{ stop: false, error }` when the
     classifier fails (ADR 0140).
@@ -768,7 +769,8 @@ interface ChangeOps {
 
 See [ADR 0006](decisions/0006-declared-pipelines.md), [ADR 0015](decisions/0015-review-rounds.md),
 [ADR 0016](decisions/0016-fail-first-proof.md), [ADR 0199](decisions/0199-proof-by-breaking-the-code.md),
-[ADR 0206](decisions/0206-fail-first-proof-only-for-bug-fixes.md), [ADR 0140](decisions/0140-pipeline-stage-agents.md),
+[ADR 0206](decisions/0206-fail-first-proof-only-for-bug-fixes.md), [ADR 0239](decisions/0239-existing-regression-tests.md),
+[ADR 0140](decisions/0140-pipeline-stage-agents.md),
 [ADR 0158](decisions/0158-revise-lane-is-a-fix-pass.md), [ADR 0162](decisions/0162-orchestrator-starts-pipeline-runs.md),
 [ADR 0178](decisions/0178-parallel-reviews-and-early-gates.md), and [ADR 0187](decisions/0187-pause-and-resume-a-pipeline-run.md). Requirements R6, R4.4,
 R4.9.
@@ -968,8 +970,13 @@ fail_first = "artifact"
 - **Reports.** The bridge passes `report` calls to `PipelinesKey.report`. Only the turn's agent may report (403
   `not_your_turn`), once per turn (a repeat returns the stored turn; an older turn is 409 `turn_closed`; the other reviews of the same group
   round do not close a turn). Reviewers
-  must give a verdict and no tests; the worker gives no verdict. Worker tests join the run's manifest by name, so a
-  later report never drops a test.
+  must give a verdict and no tests; the worker gives no verdict. Worker tests join the run's manifest by name. A
+  later report cannot drop a test or clear its regression flag. It keeps a proof path unless it replaces it.
+- **Regression tests** (R6.5, ADR 0239). A bug-fix run needs a test that reproduces the observed bug. The worker
+  can use an existing test and must add one if none reproduces it. For each regression test the worker saves the
+  failure before the fix or with the fix deliberately reverted, restores any reverted fix and records the same test
+  passing with the fix. The worker reports these tests alongside all new tests, with `regression: true` and the
+  workspace artifact path for both runs as `proof`. Other tests need no proof.
 - **Uncommitted work** (ADR 0195). A worker's report is checked against the workspace's uncommitted, staged, and
   untracked files, read through `ChangeOps.files` (gitignored files do not count; a project without `ChangeOps` skips
   the check). The first report of a turn with such files is refused with 409 `uncommitted_changes`, which names the
@@ -1051,7 +1058,8 @@ fail_first = "artifact"
 - **Review rounds** (R6.3, R6.4). Round r starts a fresh reviewer with the brief, the manifest with proof paths, and
   a diff artifact `pipelines/<run>/<stage>-<r>.diff` (commits since the base, then uncommitted and untracked files,
   from the provider's `changes`). The prompt names the run's kind (bug fix or not) and asks for each test the brief
-  suggests; on a bug-fix run it also asks for a proof that shows each regression test can fail (ADR 0206). Both
+  suggests. On a bug-fix run reviewers open each proof and check both runs. Missing regression coverage, missing
+  proof, unrelated or intermittent failures and a missing pass for the same test are blocking findings. Both
   prompts name the brief's Out of scope part (the trust boundary, the defences and features not to add, the code to
   match) and treat code the brief did not ask for as `important`, with a revise verdict. The adversarial prompt also
   asks for real harm within the brief's scope that is not handled or not tested, never for a defence the brief puts
@@ -1145,7 +1153,8 @@ fail_first = "artifact"
   each gate member's place (`places`: gate and attempt, by stage name). With `fail_first = "artifact"` on a bug-fix
   run (ADR 0206), the manifest needs at least one regression test, else the member is red with
   `bug fix run lists no regression test`, and each regression test needs a non-empty proof artifact, else
-  `missing fail-first proof for <test> (<proof>)`. It is checked every gate round because fixes add tests. A red
+  `missing fail-first proof for <test> (<proof>)`. Reviewers judge the proof's contents, not the gate. The gate
+  checks the manifest every gate round because fixes can add tests. A red
   check runs none of the member's actions. On a run that is not a bug fix, `fail_first` checks nothing. `await`
   drives the gates without blocking, next to the open review turns: each gate runs through
   `ActionsKey.start(..., "pipeline", { key })` with the key `<run>:<stage>:<round>:<action>:<attempt>`, so a step that

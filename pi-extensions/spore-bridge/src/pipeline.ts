@@ -83,7 +83,7 @@ export function registerPipelineTools(pi: ExtensionAPI, client: BridgeClient, en
       bugFix: Type.Optional(
         Type.Boolean({
           description:
-            "true when this slice fixes a bug someone observed: the card has the bug label, the user reported it, or a reviewer, a gate, or a live test found it. Its regression tests then need a fail-first proof. Default false",
+            "true when this slice fixes a bug someone observed: the card has the bug label, the user reported it, or a reviewer, a gate, or a live test found it. Require proof of failure for that bug and success with the fix. Ask for a new regression test if no existing test reproduces it. Default false",
         }),
       ),
     }),

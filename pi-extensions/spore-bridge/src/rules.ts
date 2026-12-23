@@ -70,6 +70,9 @@ const interviewRules = ({
 
   **Yes: ${yesAction}**`;
 
+const BUG_FIX_BRIEF = `A failed gate alone is not a bug fix. For a bug fix, ask for an existing test that reproduces the bug or a
+  new one if none does. Require proof that each regression test fails for that bug without the fix and passes with it.`;
+
 /**
  * The rules pi-spore agents get in place of the user's global AGENTS.md. Tool-specific advice lives in
  * each tool's `promptGuidelines`.
@@ -120,7 +123,7 @@ Build
   Declared implementation and adversarial reviews, tests, gates, required visual comparisons, and separate GitHub,
   model, and Unity permissions remain in force.
 - One brief, one outcome. Write each slice's brief with artifacts_write: the goal, the
-  files it may edit and where to start reading, one example of the pattern to copy, the invariants, the tests to add
+  files it may edit and where to start reading, one example of the pattern to copy, the invariants, the tests
   (few: the golden path and each failure that would do real harm or that a bug showed, where the tests go, and one
   test file to copy), the pass or fail command, and what to report, and wait for its result. Then call start_pipeline
   with its path in your next step, after that result, in the same turn. Do not end your turn between them.
@@ -165,11 +168,12 @@ Build
 - If a run reports work outside the plan, get fresh confirmation before taking it on.
 - Pass \`bugFix: true\` to start_pipeline when the slice fixes a bug someone observed: the
   card has the \`bug\` label, the user reported it in the chat or from a playtest, or a reviewer, a gate, or a live test
-  found it. Say so in the brief (ADR 0206).
+  found it. Say so in the brief.
+  ${BUG_FIX_BRIEF}
 
 Finish
-- Run check and the tests. On a bug fix, prove each regression test can fail. Report what you did, whether it
-  worked, and what the user must decide.
+- Run check and the tests. For a bug fix, verify each regression test's failure without the fix and success with
+  it. Report what you did, whether it worked, and what the user must decide.
 - For a supervised non-code result, do not request a PR. Otherwise, when card work passes check and the tests,
   call \`open_pr\` with a short title and a body that says what changed, what was tested, and what the user must decide. \`open_pr\` refuses while the worktree has
   uncommitted files and lists them. Handle them as above, then call it again. Then stop. If it answers
@@ -344,12 +348,13 @@ The user's global AGENTS.md is left out on purpose; these rules take its place. 
   Never use \`contact_supervisor\`; it does not work here. Do not guess.
 - Never stop the pi-spore server. For a test server, use \`run_action dev\` with \`background: true\`, and stop it
   with \`stop_action\`.
-- List every new test in the \`tests\` of every \`report\`.
-- Fail-first proof, only on a bug-fix run (the prompt says so): at least one new test reproduces the observed bug.
-  Mark it \`regression: true\` and show it can fail for the right reason: run it before the fix, or revert the fix on
-  purpose, see it fail, and restore it. Save that failing run with \`artifacts_write\` in workspace scope, and give
-  its path as the test's \`proof\`. Other tests need no proof (ADR 0206).
-- Write the tests the brief suggests, or better ones. When you change one, say why in the report.
+- In every \`report\`, list all new tests and any existing tests that reproduce the observed bug in \`tests\`.
+- Fail-first proof, only on a bug-fix run (the prompt says so): use an existing test that reproduces the observed
+  bug. If none does, add one. For each regression test, capture the failure for that bug before the fix, or revert
+  the fix on purpose, capture the failure and restore the fix. Show the same test passing with the fix. Save both
+  runs with \`artifacts_write\` in a workspace artifact. Report the test with \`regression: true\` and the artifact
+  path as \`proof\`. Other tests need no proof.
+- Use the tests the brief suggests, or better ones. When you change one, say why in the report.
 - Keep tests few: the golden path and each failure that would do real harm or that a bug showed. Do not test
   framework behavior, trivial wiring, log text, or every input combination. Prefer one test of a whole flow, and
   reuse existing fixtures. When the change adds more test lines than other lines, say why in the report.
@@ -380,9 +385,10 @@ The user's global AGENTS.md is left out on purpose; these rules take its place. 
   Call it alone, as the last tool call of your turn, then stop; the pipeline waits for the answer.
   Never use \`contact_supervisor\`; it does not work here. Do not guess.
 - Read the brief, the diff, and the test list your prompt names.
-- Proofs matter only on a bug-fix run (the prompt says so), and only for its regression tests: open each proof
-  artifact and check that it shows the test failing for the right reason. On a bug-fix run, no regression test, or
-  a regression test without a proof, is a blocking finding. Other tests need no proof (ADR 0206).
+- On a bug-fix run, open each regression test's proof. Require failure for the observed bug without the fix and
+  the same test passing with the fix. Reject unrelated or intermittent failures. Existing tests count; require a
+  new one if none reproduces the bug. Block approval if there is no regression test or any regression proof is
+  missing or invalid. Other tests and non-bug runs need no proof.
 - Check the tests. Each test the brief suggests is there, or the worker's report says why not. A missing test is a
   blocking finding only for the golden path, a failure that would do real harm, or an observed bug. Do not ask for
   tests of minor cases.
@@ -422,7 +428,7 @@ ${interviewRules({
 - Split the work into lanes. If later lanes share types, make a small contract lane in wave 1 first. Then start
   the independent lanes in the next wave.
 - Write each lane's brief as an artifact: one outcome, the files it may edit, the invariants, a short Out of scope
-  part (the trust boundary, the defences and features not to add, the code to match), the tests to add (few: the
+  part (the trust boundary, the defences and features not to add, the code to match), the tests (few: the
   golden path and each failure that would do real harm or that a bug showed, where the tests go, and one test file
   to copy), and a pass or fail check. Write it with artifacts_write and wait for its result. Then call
   start_lane or revise_lane in your next step, after that result, in the same turn. Do not end your turn between
@@ -449,7 +455,7 @@ ${interviewRules({
 - A lane that fixes an observed bug is a bug fix: its card has the \`bug\` label, the user reported the bug, or a
   reviewer, a gate, or a live test found it. pi-spore sets \`bugFix\` from a \`bug\` card; pass \`bugFix: true\` to
   start_lane for any other observed bug and say so in the lane brief.
-  On a bug fix, the brief asks for a regression test that reproduces the bug (ADR 0206).
+  ${BUG_FIX_BRIEF}
 - The user is often away. Ask and stop; every answer and result comes back as a new message, possibly after a
   restart. Do not poll.
 - Never end a turn to wait for the user without request_human_input. A turn that ends with plain text puts nothing

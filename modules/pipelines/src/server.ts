@@ -421,7 +421,7 @@ const runToView = (
 });
 
 /**
- * Adds the new tests to the manifest, by name. A repeated name takes the new fields and keeps a proof it does not
+ * Adds reported tests to the manifest by name. A repeated name takes the new fields and keeps a proof it does not
  * replace. No test is removed, and a regression test stays one, so a later report cannot drop its proof check.
  */
 function mergeTests(manifest: readonly TestProof[], reported: readonly TestProof[]): TestProof[] {
@@ -436,6 +436,9 @@ function mergeTests(manifest: readonly TestProof[], reported: readonly TestProof
   }
   return [...byName.values()];
 }
+
+const BUG_FIX_TESTS =
+  "one entry by name for each new test and each existing test that reproduces the bug (for every regression test include regression: true and the workspace artifact path as proof)";
 
 /** `reused` says the worker made the change this brief revises. */
 const taskPrompt = (
@@ -457,8 +460,8 @@ const taskPrompt = (
     `The brief is the workspace artifact ${briefPath}. Its text is below.`,
     ...(bugFix
       ? [
-          "This run fixes an observed bug. At least one new test reproduces it. Mark each such test regression: true and prove it can fail: run it before the fix, or with the fix reverted on purpose and then restored. Keep that failing run as a workspace artifact: that is its proof.",
-          `When you are done, call report with turn ${turnId}, a short summary, and tests: one entry for each test you added, with its name, and for a regression test regression: true and the artifact path of its proof.`,
+          "This run fixes an observed bug. Use an existing test that reproduces it. If none does, add one. For each regression test, run it before the fix, or with the fix reverted on purpose and then restored. Save the failure for this bug and the same test passing with the fix as a workspace artifact.",
+          `When you are done, call report with turn ${turnId}, a short summary, and tests: ${BUG_FIX_TESTS}. Other tests need no proof.`,
         ]
       : [
           `When you are done, call report with turn ${turnId}, a short summary, and tests: one entry for each test you added, with its name. This run is not a bug fix: a test needs no fail-first proof.`,
@@ -520,11 +523,12 @@ const reviewPrompt = (
     bugFix
       ? "This run fixes an observed bug."
       : "This run is not a bug fix; its tests need no fail-first proof.",
-    "The worker listed these new tests:",
+    "The worker listed these tests:",
     ...bullets(tests),
     ...(bugFix
       ? [
-          "Open the proof of each regression test and check that it shows the test failing for the right reason. A bug fix with no regression test, or a regression test without a proof, is a blocking finding.",
+          "Open the proof of each regression test and check that it shows the test failing for the right reason. Existing tests count. Require failure for the observed bug without the fix and the same test passing with it. Reject unrelated or intermittent failures as proof.",
+          "A bug fix with no regression test, or a regression test without a proof, is a blocking finding. Require a new test if no existing test reproduces the bug.",
         ]
       : []),
     "Check that every test the change adds is in this list; a test that is not listed is a finding.",
@@ -676,7 +680,7 @@ const fixPrompt = (
       : "Fix what the findings ask for.",
     ...(bugFix
       ? [
-          "This run fixes an observed bug: prove each new regression test can fail, as before: a failing run before the fix, or one with the fix reverted on purpose and then restored. Keep that run as a workspace artifact.",
+          "This run fixes an observed bug. If no existing test reproduces it, add one and prove each new regression test can fail. For each regression test, existing or new, save a failing run before the fix, or with the fix reverted on purpose and then restored. The workspace artifact must show failure for this bug and the same test passing with the fix.",
         ]
       : []),
     gated
@@ -686,7 +690,7 @@ const fixPrompt = (
       : last
         ? "This is the last fix: no review follows it."
         : "A fresh reviewer checks the result next.",
-    `When you are done, call report with turn ${turnId}, a short summary, and tests: one entry for each test you added in this turn${bugFix ? ", and for a regression test regression: true and the artifact path of its proof" : ""}${answers ? ", and responses: one entry per finding number, status fixed or declined, and a one-line reason for each decline" : ""}.`,
+    `When you are done, call report with turn ${turnId}, a short summary, and tests: ${bugFix ? BUG_FIX_TESTS : "one entry for each test you added in this turn"}${answers ? ", and responses: one entry per finding number, status fixed or declined, and a one-line reason for each decline" : ""}.`,
     "Your turn ends only with that report.",
   ].join("\n");
 };

@@ -168,7 +168,7 @@ export function registerRunTools(pi: ExtensionAPI, client: BridgeClient, env: Br
       bugFix: Type.Optional(
         Type.Boolean({
           description:
-            "true when this lane fixes a bug someone observed; its regression tests then need a fail-first proof. Default: true when the lane's card has the bug label, else false",
+            "true when this lane fixes a bug someone observed. Require proof of failure for that bug and success with the fix. Ask for a new regression test if no existing test reproduces it. Default: true when the lane's card has the bug label, else false",
         }),
       ),
     }),

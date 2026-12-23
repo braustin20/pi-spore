@@ -135,10 +135,11 @@ not built in v1.
   pass after its last round. A Jev check after each review round may stop early when the remaining findings are
   minor. It can never add rounds. A stage with no last fix pass asks the user at its limit: fix once, go on, or
   stop.
-- R6.5 Fail-first proof: on a bug-fix run, the worker records a failing run of each regression test (a test that
-  reproduces the observed bug) as an artifact: before the fix, or with the fix reverted on purpose. Other tests need
-  no proof. The brief suggests the tests. The reviewer checks the tests and the proofs. The gate stage re-runs only
-  the final passing suite.
+- R6.5 Fail-first proof: a bug fix needs at least one test that reproduces the observed bug. An existing test
+  counts. If none reproduces it, the worker adds one. For each regression test the worker records both runs in a
+  workspace artifact: failure for that bug before the fix or with the fix deliberately reverted, then the same test
+  passing with the fix in place. Other tests need no proof. The brief suggests the tests. Reviewers check the tests
+  and reject unrelated or intermittent failures as proof. The gates re-run only the final suite.
 - R6.6 Stages survive a server restart and resume from their last committed step.
 - R6.7 Verdicts and findings (blocking, important, minor) are shown on the workspace.
 - R6.8 A workspace can run a pipeline without a run.

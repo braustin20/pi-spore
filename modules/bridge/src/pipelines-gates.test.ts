@@ -71,7 +71,12 @@ async function startGates(
   bugFix = false,
 ) {
   const { workspaceId } = await workspace(server, name, { config: config(modes) });
-  saveArtifact(server, workspaceId, "proofs/adds.md", "FAIL: adds\n");
+  saveArtifact(
+    server,
+    workspaceId,
+    "proofs/adds.md",
+    "Before fix: FAIL adds: expected 2 + 3 to equal 5, got 23\nWith fix: PASS adds\n",
+  );
   userPipeline(server.paths.root, "p", pipeline);
   const { run } = await json<{ run: PipelineRun }>(
     await (bugFix ? startBugFix : startRun)(server, workspaceId),
@@ -559,6 +564,27 @@ describe("gates in a parallel group", () => {
 
     expect(kinds(await getRun(server, runId))).toEqual(["task1", "review1"]);
     expect(ran()).toEqual(["check", "test"]);
+  });
+
+  it("passes a bug fix with proof from an existing test and no new tests", async () => {
+    const server = await start({
+      env: scriptEnv({
+        worker: [{ ...REGRESSION, summary: "The existing adds test caught concatenation." }],
+        reviewer: [APPROVE],
+      }),
+    });
+    const { runId } = await startGates(server, "existing", gated(), PASS, true);
+    const done = await untilEnded(server, runId);
+
+    expect(done.state).toBe("passed");
+    expect(done.tests).toEqual(REGRESSION.tests);
+    expect(ran()).toEqual(["check", "test"]);
+    const worker = (await chat(server, done.workerAgentId as string))[0];
+    expect(worker).toContain("Use an existing test that reproduces it. If none does, add one.");
+    const review = (await chat(server, (done.turns[1] as PipelineTurn).agentId))[0];
+    expect(review).toContain("- adds (regression): proof proofs/adds.md");
+    expect(review).toContain("the same test passing with it");
+    expect(review).toContain("Reject unrelated or intermittent failures as proof.");
   });
 
   it("runs the gates again with round 2 after a REVISE and its fix", async () => {
