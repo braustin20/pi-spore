@@ -1408,7 +1408,7 @@ describe("planner workspace evidence", () => {
     }
   });
 
-  it("checks committed rename sides without a default base and when the base catches up", async () => {
+  it("checks protected rename history even as the base and topic advance", async () => {
     const { get, server, home } = await checkout();
     git(home.folder, "branch", "-m", "trunk");
     git(home.folder, "branch", "topic");
@@ -1427,14 +1427,22 @@ describe("planner workspace evidence", () => {
     git(path, "mv", ".env", "public.txt");
     git(path, "commit", "-qm", "rename");
     writeFileSync(join(path, "public.txt"), "excluded\nlocal edit\n");
-    for (const base of [false, true]) {
-      if (base) git(path, "branch", "main", "HEAD");
+    const expectProtected = async () => {
       for (const scope of ["source", "uncommitted"]) {
         const target = { workspaceId, scope };
         expect((await json(await get("files", { ...target, query: "public" }))).files).toEqual([]);
         expect((await get("source", { ...target, path: "public.txt" })).status).toBe(404);
       }
-    }
+    };
+    await expectProtected();
+    git(path, "branch", "main", "HEAD");
+    await expectProtected();
+    git(path, "commit", "--allow-empty", "-qm", "advance topic");
+    await expectProtected();
+    writeFileSync(join(home.folder, ".git", "shallow"), `${git(path, "rev-parse", "main")}\n`);
+    expect((await get("source", { workspaceId, scope: "source", path: "public.txt" })).status).toBe(
+      503,
+    );
   });
 
   it("continues past an empty partial file page and reports truncation and stale inventory", async () => {

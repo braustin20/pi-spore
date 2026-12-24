@@ -102,9 +102,9 @@ function text(bytes: Buffer) {
   }
 }
 
-function renameSources(raw: string) {
+function renameSources(...inventories: string[]) {
   const sources = new Map<string, Set<string>>();
-  for (const { path, oldPath } of rawFiles(raw)) {
+  for (const { path, oldPath } of inventories.flatMap(rawFiles)) {
     if (!oldPath) throw unavailable();
     const names = sources.get(path) ?? new Set<string>();
     names.add(oldPath);
@@ -245,24 +245,26 @@ export function createGitEvidence(exec: Exec): NonNullable<VcsProvider["evidence
         ? renameSources(await git([...cached, "--diff-filter=R", head, "--"]))
         : undefined;
       const committed = async () => {
-        if (fork && fork !== head)
-          return renameSources(await git([...diff, "--diff-filter=R", fork, head, "--"]));
-        // A missing base or one that has caught up with HEAD cannot delimit the rename history.
+        // The base may already contain the rename. Check ancestry as well as the net branch diff.
         if ((await git(["rev-parse", "--is-shallow-repository"])) !== "false\n")
           throw unavailable();
-        return renameSources(
-          await git([
-            "log",
-            "--format=",
-            "--no-show-signature",
-            "--no-notes",
-            "-m",
-            ...options,
-            "--diff-filter=R",
-            head,
-            "--",
-          ]),
-        );
+        const ancestry = await git([
+          "-c",
+          "core.commitGraph=false",
+          "log",
+          "--full-history",
+          "--format=",
+          "--no-show-signature",
+          "--no-notes",
+          "--diff-merges=separate",
+          ...options,
+          "--diff-filter=R",
+          head,
+          "--",
+        ]);
+        const branch =
+          fork && fork !== head ? await git([...diff, "--diff-filter=R", fork, head, "--"]) : "";
+        return renameSources(ancestry, branch);
       };
       const history = !from ? await committed() : undefined;
       const namesFor = ({ path, oldPath }: File) => {
