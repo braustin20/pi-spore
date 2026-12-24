@@ -6,7 +6,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { VcsProvider } from "@pi-spore/mod-projects/server";
 import { ApiError, type Exec, type ExecOptions } from "@pi-spore/module-api";
 import { ChangeComparison, type ChangeStatus, parse } from "@pi-spore/shared";
-import { createGitChanges, DIFF_FLAGS, rawFiles } from "./changes.js";
+import { createGitChanges, DIFF_FLAGS, EMPTY_TREE_ARGS, rawFiles } from "./changes.js";
 
 const maxBytes = 512 * 1024;
 const utf8 = new TextDecoder("utf8", { fatal: true, ignoreBOM: true });
@@ -49,6 +49,7 @@ function allowed(path: string, copied: Set<string>, patterns: string[]) {
 const optionalStat = (path: string) =>
   lstat(path).catch((error) => {
     if (error.code !== "ENOENT") throw error;
+    return undefined;
   });
 
 async function checkPath(root: string, name: string) {
@@ -101,17 +102,15 @@ function text(bytes: Buffer) {
   }
 }
 
-function indexEntries(index: string) {
-  const tracked = new Map<string, string>();
-  if (!index) return tracked;
-  if (!index.endsWith("\0")) throw unavailable();
-  for (const entry of index.slice(0, -1).split("\0")) {
-    const row = /^(\d{6}) ([a-f0-9]+) ([0-3])\t(.+)$/s.exec(entry);
-    if (!row?.[4] || !row[1]) throw unavailable();
-    revision(row[2]);
-    tracked.set(row[4], row[3] === "0" ? row[1] : "conflict");
+function renameSources(raw: string) {
+  const sources = new Map<string, Set<string>>();
+  for (const { path, oldPath } of rawFiles(raw)) {
+    if (!oldPath) throw unavailable();
+    const names = sources.get(path) ?? new Set<string>();
+    names.add(oldPath);
+    sources.set(path, names);
   }
-  return tracked;
+  return sources;
 }
 
 interface File {
@@ -152,7 +151,7 @@ export function createGitEvidence(exec: Exec): NonNullable<VcsProvider["evidence
           if (!birthtimeMs || Math.floor(birthtimeMs) > workspace.createdAt) throw unavailable();
         }
       } else if (protection.identity !== pin) throw unavailable();
-      const git = async (args: string[], path = cwd) => {
+      const git = async (args: readonly string[], path = cwd) => {
         const result = await run("git", args, { cwd: path, encoding: "buffer" });
         if (result.code || result.stderr.length) throw unavailable();
         if (result.stdout.length > 8 * 1024 * 1024) throw truncated();
@@ -222,10 +221,7 @@ export function createGitEvidence(exec: Exec): NonNullable<VcsProvider["evidence
           if (!/^filter\.[\w.-]+\.(clean|process|required)$/.test(key)) throw unavailable();
           return ["-c", `${key}=${key.endsWith(".required") ? "false" : ""}`];
         });
-      const diff = [
-        ...disable,
-        "--literal-pathspecs",
-        "diff",
+      const options = [
         ...DIFF_FLAGS,
         "--ignore-submodules=all",
         "--no-relative",
@@ -233,19 +229,52 @@ export function createGitEvidence(exec: Exec): NonNullable<VcsProvider["evidence
         "--no-abbrev",
         "-z",
       ];
-      const index = await git(["ls-files", "--stage", "-z"]);
-      const tracked = indexEntries(index);
+      const diff = [...disable, "--literal-pathspecs", "diff", ...options];
+      // Ask Git to honor the intent-to-add flag. A real staged empty file has the same blob ID.
+      const empty = revision((await git(EMPTY_TREE_ARGS)).trim());
+      const cached = [...diff, "--cached", "--ita-invisible-in-index"];
+      const readIndex = () => git([...cached, "--no-renames", empty, "--"]);
+      const index = await readIndex();
+      const tracked = new Map(rawFiles(index).map(({ path, newMode }) => [path, newMode]));
       const endpoints = from ? [from, head] : [head];
       const raw = scope === "source" ? "" : await git([...diff, ...endpoints, "--"]);
       const files: File[] =
         scope === "source" ? Array.from(tracked.keys(), (path) => ({ path })) : rawFiles(raw);
       // A staged or committed rename must not make a protected path readable as source or a local edit.
-      const renames = async (start: string) => {
-        const rows = rawFiles(await git([...diff, "--diff-filter=R", start, head, "--"]));
-        return new Map(rows.map(({ path, oldPath }) => [path, oldPath]));
+      const staged = !from
+        ? renameSources(await git([...cached, "--diff-filter=R", head, "--"]))
+        : undefined;
+      const committed = async () => {
+        if (fork && fork !== head)
+          return renameSources(await git([...diff, "--diff-filter=R", fork, head, "--"]));
+        // A missing base or one that has caught up with HEAD cannot delimit the rename history.
+        if ((await git(["rev-parse", "--is-shallow-repository"])) !== "false\n")
+          throw unavailable();
+        return renameSources(
+          await git([
+            "log",
+            "--format=",
+            "--no-show-signature",
+            "--no-notes",
+            "-m",
+            ...options,
+            "--diff-filter=R",
+            head,
+            "--",
+          ]),
+        );
       };
-      const staged = !from ? await renames("--cached") : undefined;
-      const committed = !from && fork && fork !== head ? await renames(fork) : undefined;
+      const history = !from ? await committed() : undefined;
+      const namesFor = ({ path, oldPath }: File) => {
+        const names = new Set([path, ...(oldPath ? [oldPath] : []), ...(staged?.get(path) ?? [])]);
+        for (const name of names) {
+          for (const prior of history?.get(name) ?? []) {
+            names.add(prior);
+            if (names.size > 25) throw truncated();
+          }
+        }
+        return names;
+      };
       const copied = new Set(protection.copied);
       const patterns = protection.patterns.map((pattern) => normalize(pattern).replace(/\/$/, ""));
       const blob = async (rev: string, path: string) => {
@@ -257,22 +286,23 @@ export function createGitEvidence(exec: Exec): NonNullable<VcsProvider["evidence
         if (result.code || result.stdout.length !== Number(size)) throw unavailable();
         return text(result.stdout);
       };
+      const safePath = async (name: string) => {
+        if (!allowed(name, copied, patterns) || (tracked.has(name) && !regular(tracked.get(name))))
+          throw missing();
+        const stat = await checkPath(cwd, name);
+        if (stat && !tracked.has(name)) throw missing();
+        return stat;
+      };
+      const ignored = async (names: string[]) => {
+        const result = await run("git", ["check-ignore", "--no-index", "--", ...names], { cwd });
+        if (result.stderr || result.code !== (result.stdout ? 0 : 1)) throw unavailable();
+        return result.stdout;
+      };
       const inspect = async (file: File) => {
         const { path, oldPath, status, oldMode, newMode } = file;
-        const prior = staged?.get(path) ?? path;
-        const names = new Set([path, oldPath, prior, committed?.get(prior)]);
-        for (const name of names) {
-          if (name === undefined) continue;
-          if (
-            !allowed(name, copied, patterns) ||
-            (tracked.has(name) && !regular(tracked.get(name)))
-          )
-            throw missing();
-          if ((await checkPath(cwd, name)) && !tracked.has(name)) throw missing();
-          const ignored = await run("git", ["check-ignore", "--no-index", "--", name], { cwd });
-          if (ignored.code === 0) throw missing();
-          if (ignored.code !== 1 || ignored.stderr) throw unavailable();
-        }
+        const names = [...namesFor(file)];
+        for (const name of names) await safePath(name);
+        if (await ignored(names)) throw missing();
         if (scope === "source") return workingText(cwd, path);
         if (
           (status !== "added" && !regular(oldMode)) ||
@@ -322,16 +352,37 @@ export function createGitEvidence(exec: Exec): NonNullable<VcsProvider["evidence
         const file = files.find(({ path }) => path === input.path);
         if (!file) throw missing();
         const text = await inspect(file);
-        if (head !== (await verify())) throw stale();
+        if (index !== (await readIndex()) || head !== (await verify())) throw stale();
         return { ...check(digest(pin, source, file, text)), ...reference(file), text };
       }
       const query = input.query?.toLowerCase();
-      const snapshot = check(digest(pin, source, fork, index, raw, query));
       const matches = files.filter(
         ({ path, oldPath }) =>
           !query || path.toLowerCase().includes(query) || oldPath?.toLowerCase().includes(query),
       );
       if (offset > matches.length) throw stale();
+      if (matches.length > 1000) throw truncated();
+      const names = new Set(matches.flatMap((file) => [...namesFor(file)]));
+      if (names.size > 1000) throw truncated();
+      // The index alone cannot tell if an earlier match became linked, ignored or binary.
+      const fingerprint = async () => {
+        const stamps = new Map<string, number[] | undefined>();
+        for (const name of names) {
+          try {
+            const stat = await safePath(name);
+            stamps.set(name, stat && [stat.dev, stat.ino, stat.size, stat.ctimeMs, stat.mtimeMs]);
+          } catch (error) {
+            if (!(error instanceof ApiError && error.status === 404)) throw error;
+          }
+        }
+        const paths = [...stamps.keys()];
+        const exclusions = [];
+        for (let i = 0; i < paths.length; i += 50)
+          exclusions.push(await ignored(paths.slice(i, i + 50)));
+        return digest([...stamps], exclusions);
+      };
+      const working = await fingerprint();
+      const snapshot = check(digest(pin, source, fork, index, raw, query, working));
       const page = matches.slice(offset, offset + 25);
       const results = [];
       let cut = false;
@@ -344,7 +395,12 @@ export function createGitEvidence(exec: Exec): NonNullable<VcsProvider["evidence
           if (error.status === 413) cut = true;
         }
       }
-      if (head !== (await verify())) throw stale();
+      if (
+        working !== (await fingerprint()) ||
+        index !== (await readIndex()) ||
+        head !== (await verify())
+      )
+        throw stale();
       const next = offset + page.length;
       const more = next < matches.length;
       return {

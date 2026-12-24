@@ -284,10 +284,12 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
       with `nextOffset`. The server signs positions against the chat and file version, separately for continuations
       and reads. Search again after a session change or server restart. It rechecks the caller, workspace and chat
       after reading. No lookup activates a workspace or reopens a chat.
-    - `workspace_files_find` (`files`) checks up to 25 candidate paths per page. A case-insensitive relative
-      path substring is required for `source`, optional for `uncommitted` or `line` changes. `workspace_file_read`
-      (`source`) takes the same workspace ID and scope and one exact path (new name for a rename). It returns
-      up to 8,192 UTF-16 units. Cite the workspace, scope, paths, HEAD, merge base if present, hash and offset.
+    - `workspace_files_find` (`files`) inspects text for up to 25 candidates per page. The listing fingerprint
+      covers working file metadata and ignore results across up to 1,000 matching and related paths. Narrow
+      larger searches. A case-insensitive relative path substring is required for `source`, optional for
+      `uncommitted` or `line` changes. `workspace_file_read` (`source`) takes the same workspace ID and scope
+      and one exact path (new name for a rename). It returns up to 8,192 UTF-16 units. Cite the workspace,
+      scope, paths, HEAD, merge base if present, hash and offset.
       Continue each operation with its own `sha256` and `nextOffset`. Even empty pages can be partial. Truncated
       results leave gaps. A changed fingerprint means start again. See section 11d for eligibility and limits.
   - `ask_project_agent` `{ question, scope, cardId?, disposition? }`, only in an ordinary orchestrator chat outside a
@@ -2190,10 +2192,12 @@ Requirements R8.
   and use the configured copy rules. No archived or archiving workspace, checkout creation or fetch.
   `source` uses the current tracked working file. `uncommitted` compares HEAD to the working tree, `line` the
   unique merge base to HEAD. No caller-supplied revision, external diff or text conversion. The index and raw
-  inventories are each limited to 8 MiB. Check both paths of a rename, including staged and branch renames
-  before reading a working file. Only regular UTF-8 text up to 512 KiB per side. Exclude links, nested
-  repositories, hidden paths, common secret and local config names, ignored files, copy paths and untracked
-  files. These checks cannot detect secrets in otherwise eligible text.
+  inventories are each limited to 8 MiB. Git excludes intent-to-add entries from the tracked index. Check both
+  paths of a rename, including staged and branch renames before reading a working file. Without a distinct
+  merge base, check reachable rename history instead. Refuse incomplete history or more than 25 names for a
+  file. Only regular UTF-8 text up to 512 KiB per side. Exclude links, nested repositories, hidden paths,
+  common secret and local config names, ignored files, copy paths and untracked files. These checks cannot
+  detect secrets in otherwise eligible text.
   The bridge checks the planner and target again after the lookup. A missing eligible file, unavailable checkout,
   stale continuation and size limit give distinct errors without a disk path.
 - The `changes` module (not core, requires `projects`, `workspaces`, `agents`) reads a workspace's changes through

@@ -1389,6 +1389,54 @@ describe("planner workspace evidence", () => {
     }
   });
 
+  it("withholds intent-to-add bytes but reads local edits of a staged empty file", async () => {
+    const { get, path, workspaceId } = await checkout();
+    writeFileSync(join(path, "sample-empty.txt"), "");
+    git(path, "add", "sample-empty.txt");
+    writeFileSync(join(path, "sample-empty.txt"), "visible\n");
+    writeFileSync(join(path, "sample-intent.txt"), "excluded\n");
+    git(path, "add", "-N", "sample-intent.txt");
+    for (const scope of ["source", "uncommitted"]) {
+      const target = { workspaceId, scope };
+      expect(await json(await get("files", { ...target, query: "sample" }))).toMatchObject({
+        files: [{ path: "sample-empty.txt" }],
+      });
+      expect((await get("source", { ...target, path: "sample-intent.txt" })).status).toBe(404);
+      expect(
+        (await json(await get("source", { ...target, path: "sample-empty.txt" }))).text,
+      ).toContain("visible");
+    }
+  });
+
+  it("checks committed rename sides without a default base and when the base catches up", async () => {
+    const { get, server, home } = await checkout();
+    git(home.folder, "branch", "-m", "trunk");
+    git(home.folder, "branch", "topic");
+    const { projectId } = await json(await get("workspaces", {}));
+    const {
+      workspace: { id: workspaceId, path },
+    } = await json<{ workspace: { id: string; path: string } }>(
+      await server.request("POST", "/api/workspaces", {
+        projectId,
+        name: "Existing",
+        isolation: "existing",
+        line: "topic",
+      }),
+      201,
+    );
+    git(path, "mv", ".env", "public.txt");
+    git(path, "commit", "-qm", "rename");
+    writeFileSync(join(path, "public.txt"), "excluded\nlocal edit\n");
+    for (const base of [false, true]) {
+      if (base) git(path, "branch", "main", "HEAD");
+      for (const scope of ["source", "uncommitted"]) {
+        const target = { workspaceId, scope };
+        expect((await json(await get("files", { ...target, query: "public" }))).files).toEqual([]);
+        expect((await get("source", { ...target, path: "public.txt" })).status).toBe(404);
+      }
+    }
+  });
+
   it("continues past an empty partial file page and reports truncation and stale inventory", async () => {
     const { get, workspaceId, path } = await checkout();
     for (let n = 0; n < 25; n++) writeFileSync(join(path, `.sample-${n}`), "excluded");
@@ -1404,6 +1452,16 @@ describe("planner workspace evidence", () => {
     });
     git(path, "rm", "-qf", "sample.txt");
     expect((await get("files", next)).status).toBe(409);
+    for (const name of ["a-sample", "b-sample"]) writeFileSync(join(path, name), "text");
+    git(path, "add", ".");
+    git(path, "rm", "-qf", ".sample-0");
+    const listed = await json(await get("files", find));
+    expect(listed.files).toEqual([{ path: "a-sample" }]);
+    rmSync(join(path, "a-sample"));
+    symlinkSync("b-sample", join(path, "a-sample"));
+    expect(
+      (await get("files", { ...find, offset: listed.nextOffset, sha256: listed.sha256 })).status,
+    ).toBe(409);
   });
 
   it("rejects foreign, unauthorized, archived, missing and replaced checkouts without waking an agent", async () => {

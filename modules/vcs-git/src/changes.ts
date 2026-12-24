@@ -56,9 +56,7 @@ async function resolveCommit(exec: Exec, cwd: string, name: string): Promise<str
 }
 
 /** The tree with nothing in it, to diff against when there is no commit (the first commit, a new repo). */
-async function emptyTree(run: Run, cwd: string): Promise<string> {
-  return (await run(cwd, ["hash-object", "-t", "tree", "/dev/null"])).trim();
-}
+export const EMPTY_TREE_ARGS = ["hash-object", "-t", "tree", "/dev/null"] as const;
 
 /** Splits `-z` output into its fields; the output ends with a NUL. */
 function fields(output: string): string[] {
@@ -317,7 +315,7 @@ export function createGitChanges(exec: Exec): ChangeOps & {
     return [
       "diff",
       ...(scope.kind === "staged" ? ["--cached"] : []),
-      revs.old ?? (await emptyTree(run, cwd)),
+      revs.old ?? (await run(cwd, EMPTY_TREE_ARGS)).trim(),
       ...(revs.new ? [revs.new] : []),
     ];
   };
