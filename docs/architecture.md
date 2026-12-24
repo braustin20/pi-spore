@@ -2193,9 +2193,10 @@ Requirements R8.
   `source` uses the current tracked working file. `uncommitted` compares HEAD to the working tree, `line` the
   unique merge base to HEAD. No caller-supplied revision, external diff or text conversion. The index and raw
   inventories are each limited to 8 MiB. Git excludes intent-to-add entries from the tracked index. Check both
-  paths of a rename. Before reading source or uncommitted changes, check staged renames, the net branch diff
-  and rename history reachable from HEAD, including before the merge base. Refuse incomplete history or more
-  than 25 names for a file. Only regular UTF-8 text up to 512 KiB per side. Exclude links, nested repositories,
+  paths of a rename. Source and uncommitted reads also check staged renames. Listings and reads in every scope
+  check rename history reachable from HEAD, including before the merge base, and the net branch diff when a
+  merge base exists. Refuse incomplete history or more than 25 names for a file. Only regular UTF-8 text up to
+  512 KiB per side. Exclude links, nested repositories,
   hidden paths, common secret and local config names, ignored files, copy paths and untracked files. These
   checks cannot detect secrets in otherwise eligible text.
   The bridge checks the planner and target again after the lookup. A missing eligible file, unavailable checkout,

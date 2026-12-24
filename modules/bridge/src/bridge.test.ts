@@ -1437,8 +1437,18 @@ describe("planner workspace evidence", () => {
     await expectProtected();
     git(path, "branch", "main", "HEAD");
     await expectProtected();
-    git(path, "commit", "--allow-empty", "-qm", "advance topic");
+    git(path, "add", "public.txt");
+    git(path, "commit", "-qm", "edit public");
+    writeFileSync(join(path, "public.txt"), "excluded\nlocal edit\nuncommitted edit\n");
     await expectProtected();
+    const linePage = await json(
+      await get("files", { workspaceId, scope: "line", query: "public" }),
+    );
+    const lineRead = await get("source", { workspaceId, scope: "line", path: "public.txt" });
+    expect({ files: linePage.files, readStatus: lineRead.status }).toEqual({
+      files: [],
+      readStatus: 404,
+    });
     writeFileSync(join(home.folder, ".git", "shallow"), `${git(path, "rev-parse", "main")}\n`);
     expect((await get("source", { workspaceId, scope: "source", path: "public.txt" })).status).toBe(
       503,

@@ -266,7 +266,7 @@ export function createGitEvidence(exec: Exec): NonNullable<VcsProvider["evidence
           fork && fork !== head ? await git([...diff, "--diff-filter=R", fork, head, "--"]) : "";
         return renameSources(ancestry, branch);
       };
-      const history = !from ? await committed() : undefined;
+      const history = await committed();
       const namesFor = ({ path, oldPath }: File) => {
         const names = new Set([path, ...(oldPath ? [oldPath] : []), ...(staged?.get(path) ?? [])]);
         for (const name of names) {
