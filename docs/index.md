@@ -67,7 +67,7 @@ section, update this map in the same change.
 - [0006](decisions/0006-declared-pipelines.md): Declared review pipelines in TOML, user and project. Accepted.
 - [0007](decisions/0007-coordinator-runs.md): Coordinator runs over lanes in waves. Accepted.
 - [0008](decisions/0008-questions-up-the-chain.md): Questions go up the chain as durable deliveries. Accepted;
-  amended by 0230 for ordinary orchestrator questions, 0239 for supervised inquiries and 0248 for planned ordinary inquiries.
+  amended by 0230 for ordinary orchestrator questions, 0239 for supervised inquiries and 0248 for ordinary inquiries.
 - [0009](decisions/0009-model-routing.md): A router virtual model sends bounded tasks to local models. Accepted;
   superseded in part by 0141.
 - [0010](decisions/0010-local-model-queue.md): Local models run one job at a time; others wait. Accepted.
@@ -333,7 +333,7 @@ section, update this map in the same change.
   card. Accepted; amends 0163, 0237 and 0245; extends 0238; activated and amended by 0247.
 - [0247](decisions/0247-eligible-pr-consent.md): Delegate eligible PRs on the supervision approval.
   Accepted; amends 0142, 0163, 0164, 0237, 0245 and 0246.
-- [0248](decisions/0248-workspace-evidence.md): On-demand project workspace evidence and planned ordinary inquiries.
+- [0248](decisions/0248-workspace-evidence.md): On-demand project workspace evidence and ordinary inquiries.
   Accepted; amends 0008, 0070, 0174, 0218, 0223, 0230, 0231 and 0239.
 
 ## Hermes operator docs

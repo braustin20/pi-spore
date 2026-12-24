@@ -89,12 +89,14 @@ export function registerWorkspaceEvidence(
   const key = randomBytes(32);
   const credential = (id: string) => createHmac("sha256", key).update(id).digest("hex");
   agents.addLaunchContext((agent) =>
-    agent.role === "planner" ? { env: { PI_SPORE_EVIDENCE_KEY: credential(agent.id) } } : undefined,
+    agent.kind === "worker" ? { env: { PI_SPORE_EVIDENCE_KEY: credential(agent.id) } } : undefined,
   );
 
+  const isParent = (caller: BridgeCaller, proof: string | undefined) =>
+    proof === credential(caller.agentId);
   const project = (caller: BridgeCaller, proof: string | undefined) => {
     const planner = requireWorker(caller, "planner");
-    if (proof !== credential(caller.agentId))
+    if (!isParent(caller, proof))
       throw new ApiError(403, "wrong_chat", "Workspace evidence requires the planner itself");
     return planner.projectId;
   };
@@ -253,4 +255,5 @@ export function registerWorkspaceEvidence(
     }
     return c.json({ ...source, ...textPage(bytes, input.offset ?? 0) });
   });
+  return isParent;
 }

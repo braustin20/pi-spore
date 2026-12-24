@@ -4,7 +4,7 @@
   [0008](0008-questions-up-the-chain.md), [0230](0230-project-agent-questions.md) and
   [0231](0231-workspace-feedback-and-public-escalations.md); amends the planner allowlist in
   [0174](0174-project-planner-chat.md); amended by [0240](0240-resolution-reports.md) and
-  [0248](0248-workspace-evidence.md) for planned ordinary inquiries outside supervision
+  [0248](0248-workspace-evidence.md) for ordinary inquiries outside supervision
 - Date: 2026-12-22
 - Requirements: R3.5, R3.10, R7.5–6, R11.11–14, R16.3
 

@@ -1351,6 +1351,7 @@ describe("project agent tools", () => {
       expect(pi.tools.has("ask_project_agent"), where).toBe(test.ask);
       expect(pi.tools.has("answer_project_question"), where).toBe(test.answer);
       expect(pi.tools.has("ask_assigned_orchestrator"), where).toBe(test.answer);
+      expect(pi.tools.has("ask_workspace_orchestrator"), where).toBe(test.answer);
       for (const name of [
         "find_workspaces",
         "workspace_artifacts_list",

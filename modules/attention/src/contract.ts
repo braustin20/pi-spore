@@ -9,6 +9,7 @@ import type {
   HomeNotice,
   ProjectQuestionReceipt,
   Question,
+  WorkspaceInquiry,
 } from "@pi-spore/shared";
 import type { Static, TSchema } from "typebox";
 
@@ -86,6 +87,7 @@ export interface Assignments {
   impact(member: SupervisedMember): Promise<() => DecisionImpact>;
   hold(issue: SupervisedIssue, affected: string[], fact?: ExceptionFact): void;
   ended(versionId: string): boolean;
+  reserved(workspaceId: string): boolean;
   resolve(
     projectId: string,
     target: { workspaceId: string; newAsk?: true } | AssignedInquiry,
@@ -121,13 +123,14 @@ export interface ProjectQuestions {
   prepareDelivery(deliveryId: string, agentId: string): Promise<false | (() => boolean)>;
   inquire(
     caller: BridgeCaller,
-    request: AssignedInquiry,
+    request: AssignedInquiry | WorkspaceInquiry,
     call: ProjectCall,
   ): Promise<ProjectQuestionReceipt>;
   reply(
     caller: BridgeCaller,
     request: AssignedReply,
     call: ProjectCall,
+    parent: boolean,
   ): Promise<ProjectQuestionReceipt>;
   replayAsk(call: ProjectCall): ProjectQuestionReceipt | undefined;
   ask(

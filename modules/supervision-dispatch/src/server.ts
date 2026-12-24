@@ -696,6 +696,7 @@ export const supervisionDispatchModule: ServerModule = {
         };
       },
       ended: (versionId) => slots.plan(versionId)?.state === "ended",
+      reserved: (workspaceId) => !!reservedFor(workspaceId),
       resolve(projectId, target) {
         if ("versionId" in target && slots.plan(target.versionId)?.projectId !== projectId)
           throw denied("Not an assigned card in this project");

@@ -182,7 +182,7 @@ export default function sporeBridge(pi: ExtensionAPI) {
     });
     return;
   }
-  // A spawned helper may inherit the bridge token, never the planner's evidence key.
+  // A spawned helper may inherit the bridge token, never the parent chat's evidence key.
   const evidenceKey = process.env.PI_SPORE_EVIDENCE_KEY;
   delete process.env.PI_SPORE_EVIDENCE_KEY;
   const client = new BridgeClient(env);
@@ -283,7 +283,7 @@ export default function sporeBridge(pi: ExtensionAPI) {
   // so the card tools and artifacts_write stay off there.
   registerCardTools(pi, client, env);
   registerProjectStatusTool(pi, client, env);
-  registerProjectQuestionTools(pi, client, env);
+  registerProjectQuestionTools(pi, client, env, evidenceKey);
   if (env.chatKind === "planner" && !env.runRole && !env.helper)
     registerWorkspaceEvidence(pi, client, evidenceKey);
   registerSupervisionTools(pi, client, env);

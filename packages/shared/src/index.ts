@@ -108,6 +108,7 @@ export {
   RunningItem,
   StartBridgeRunRequest,
   StepAnswer,
+  WorkspaceInquiry,
 } from "./attention.js";
 export {
   ChangeComparison,

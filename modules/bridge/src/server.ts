@@ -54,6 +54,7 @@ import {
   SubmitNonCodeRequest,
   SupervisionApprovalRequest,
   slugify,
+  WorkspaceInquiry,
 } from "@pi-spore/shared";
 
 import { type Bridge, BridgeKey, type CachedPrReader } from "./contract.js";
@@ -616,8 +617,18 @@ export const bridgeModule: ServerModule = {
         throw new ApiError(403, "wrong_chat", `This requires an active ${role} chat outside a run`);
       return workspace;
     };
-    registerWorkspaceEvidence(host, requireWorker);
+    const isParent = registerWorkspaceEvidence(host, requireWorker);
     projectQuestions.setWorkerCheck(requireWorker);
+    host.routes.post("/workspace-inquiries", async (c) => {
+      const caller = bridgeCaller(c);
+      const body = await c.req.text();
+      requireWorker(caller, "planner");
+      if (!isParent(caller, c.req.header("x-spore-evidence")))
+        throw new ApiError(403, "wrong_chat", "Workspace inquiries require the planner itself");
+      const call = projectCall(caller, c.req.header("idempotency-key"), body);
+      const request = parseJsonBody(WorkspaceInquiry, body, "workspace inquiry");
+      return c.json(await projectQuestions.inquire(caller, request, call), 201);
+    });
     host.routes.post("/assigned-inquiries", async (c) => {
       const caller = bridgeCaller(c);
       const body = await c.req.text();
@@ -631,8 +642,9 @@ export const bridgeModule: ServerModule = {
       const body = await c.req.text();
       requireWorker(caller, "orchestrator");
       const call = projectCall(caller, c.req.header("idempotency-key"), body);
-      const request = parseJsonBody(AssignedReply, body, "assignment reply");
-      return c.json(await projectQuestions.reply(caller, request, call));
+      const request = parseJsonBody(AssignedReply, body, "inquiry reply");
+      const parent = isParent(caller, c.req.header("x-spore-evidence"));
+      return c.json(await projectQuestions.reply(caller, request, call, parent));
     });
     const linkedCard = (workspaceId: string, cardId?: string) => {
       const linked = cards.forWorkspace(workspaceId);

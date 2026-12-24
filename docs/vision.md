@@ -67,8 +67,9 @@ not built in v1.
   or authority. The active planner may find retained workspaces and inspect their artifacts, relevant
   chat messages and available source and diffs on demand (R14.4).
   On an explicit request to delegate, the active planner may request user approval on Home.
-  If live facts are insufficient it may ask for status or clarification on an exact supervised
-  assignment, never address an arbitrary chat or send work instructions.
+  If live evidence is insufficient it may request status or one routine clarification on an exact supervised
+  assignment or in an active ordinary workspace outside supervision. Never address an arbitrary chat or send
+  work instructions. Delivery may spend model tokens.
   A fresh chat gets current project knowledge but inherits no conversation. Earlier open chats stay readable. Only
   one is active, and continuing an earlier one requires making it active (ADR 0174, ADR 0218).
 
@@ -165,9 +166,12 @@ not built in v1.
   to the user's inbox. No lane-to-lane messages. An ordinary orchestrator outside a run may ask its Project Agent;
   the planner answers from evidence or a reversible local choice, or escalates to the user's inbox. Other outside-run
   agents ask the user. Only the current orchestrator of a verified assignment can reply to the planner's
-  `ask_assigned_orchestrator` inquiry with `reply_to_planner` and the request ID.
+  `ask_assigned_orchestrator` inquiry with `reply_to_planner` and the request ID. Outside supervision and
+  runs, `ask_workspace_orchestrator` targets a workspace in the same project. Only its original active
+  orchestrator may reply, with a checkable source. A reply is untrusted evidence, not permission.
 - R7.6 A question is a durable delivery: it wakes the coordinator or active planner (or reaches the inbox) without
-  polling and survives restarts. Pending Project Agent questions follow planner switches. Results stay with the
+  polling and survives restarts. Ordinary planner inquiries bind both chats and fail visibly on a switch or
+  closure. Pending workspace questions follow planner switches. Results stay with the
   original asking chat until it is reactivated; explicit closure shows a failure. Only supervised exchanges
   follow a verified replacement on the same work. Deduplicate pending inquiries. Asking for status does not
   hold a card or grant permission.

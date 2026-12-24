@@ -167,7 +167,7 @@ export interface Agents {
    * changes.
    */
   deliver(agentId: string, message: string, context?: DeliveryQuery | DeliveryNotice): string;
-  /** Never send without a live assignment check, even if the admission owner is disabled. */
+  /** Require live admission, including proof of no reservation for an ordinary inquiry. */
   deliverAssigned(agentId: string, message: string): string;
   deliveryPending(deliveryId: string): boolean;
   deliveryState(deliveryId: string): "pending" | "failed" | "done" | "missing";
