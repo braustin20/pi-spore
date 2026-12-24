@@ -2,7 +2,7 @@
 
 - Status: Accepted; amends [0174](0174-project-planner-chat.md) (tools), [0219](0219-project-status.md)
   (initial orientation) and [0220](0220-portable-project-memory.md) (automatic access); amended by
-  [0248](0248-workspace-evidence.md) for explicit workspace reads
+  [0249](0249-workspace-evidence.md) for explicit workspace reads
 - Date: 2026-12-21
 - Requirements: R2.8, R3.10, R14.5–7, R16.1
 

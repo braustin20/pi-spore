@@ -106,6 +106,8 @@ const MIGRATIONS = [
   `CREATE TABLE github_pr_calls (
     callKey TEXT PRIMARY KEY, request TEXT NOT NULL, intent TEXT, number INTEGER
   )`,
+  `ALTER TABLE github_pr_holds ADD COLUMN evidence TEXT;
+   ALTER TABLE github_pr_calls ADD COLUMN rejected INTEGER NOT NULL DEFAULT 0;`,
 ];
 
 interface PrRow {
@@ -1158,6 +1160,8 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
         publicationRepository: publication.publicationRepository,
         publicationStatus: publication.publicationStatus,
         publicationHeld: publication.publicationHeld,
+        publicationHold: publication.publicationHold,
+        recheckOpening: publication.recheckOpening,
         unreconciledPublications: publication.unreconciledPublications,
         ownsOpen: publication.ownsOpen,
         preflightPublication: publication.preflightPublication,
@@ -1348,7 +1352,7 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
           name: "look",
           run: async () => {
             for (const receipt of publication.unreconciledPublications()) {
-              if (publication.publicationStatus(receipt.workspaceId)?.published)
+              if (publication.publicationStatus(receipt.workspaceId)?.mergeSubmittedAt != null)
                 await publication.reconcileMerge(receipt.workspaceId);
             }
             for (const workspace of workspaces.list({ state: "active" })) await look(workspace.id);

@@ -448,6 +448,7 @@ export const createAttentionModule = ({
       const items: InboxItem[] = [];
       for (const row of open) {
         const question = toQuestion(row);
+        projectQuestions.describePublication(question);
         const workspace = places.get(question.workspaceId);
         if (!workspace) continue;
         const chat = decisionChat(question);

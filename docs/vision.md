@@ -199,11 +199,13 @@ not built in v1.
 - R9.6 Offer “Open and merge eligible PRs” unchecked on Home for one new PR per selected code card
   through pi-spore, for the exact version, project, repository, base and assigned branch. No existing, unrelated,
   reopened or replacement PRs. Pause stops new operations, Resume requires fresh checks and End permanently
-  revokes authority. Submitted effects cannot be recalled. Require a verified GitHub destination, inspection,
-  independent review and passing gates. Only automate routine CI or bot fixes within the watch limit. Hold
+  revokes authority. Submitted effects cannot be recalled. Require a verified GitHub destination, inspection
+  and every configured pipeline step passing on the full final revision. Show this rule on Home. New offers
+  require no particular reviewer or gate. Earlier offers and grants still require independent review and
+  passing gates. Only automate routine CI or bot fixes within the watch limit. Hold
   requested changes, unresolved human threads, conflicting or incomplete evidence and uncertain sends. Wait
   for pending checks or reviews. Only pi-spore may merge under delegation, after fresh verification and with
-  an exact head match. Without delegation, require separate PR approval (ADRs 0246, 0247).
+  an exact head match. Without delegation, require separate PR approval (ADRs 0246–0248).
 
 ## R10. Unity support
 
@@ -308,7 +310,7 @@ not built in v1.
   uncommitted diffs and branch diffs since the merge base. Never use an archived path. Exclude linked, hidden,
   secret, ignored, copied and untracked files. No promotion or per-lookup approval is required.
   Minimize retrieval and verify and cite the evidence. Private text and images may reach the provider and persist
-  in the session. They never confer permission (ADR 0248).
+  in the session. They never confer permission (ADR 0249).
 - R14.5 The user can inspect, create, correct and forget private Project Agent notes without starting a model.
   Portable Markdown outside Git survives chat and workspace cleanup. A note belongs to one project unless written
   explicitly as a global development preference for every project. Keep the source and distinguish user corrections

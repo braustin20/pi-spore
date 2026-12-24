@@ -1,4 +1,4 @@
-# 0248. Give the active Project Agent on-demand workspace evidence
+# 0249. Give the active Project Agent on-demand workspace evidence
 
 - Status: Accepted. Amends [0070](0070-artifacts-per-workspace-and-project.md),
   [0174](0174-project-planner-chat.md), [0218](0218-project-agent.md) and [0223](0223-planner-knowledge.md)

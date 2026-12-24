@@ -186,13 +186,14 @@ export function registerConsent(
           "Only the active limit and offered PR choice can change",
         );
       const fresh = await availability(projectId, workspaceId, versionId, !!original.repository);
-      if (fresh.issues.length || !isDeepStrictEqual(fresh, approval.subject)) throw stale();
+      const { publicationPolicy, ...offered } = original;
+      if (fresh.issues.length || !isDeepStrictEqual(fresh, offered)) throw stale();
       return `Approved supervision version ${versionId} with up to ${subject.activeLimit} active cards. ${delegatePRs ? `Delegated eligible PRs on ${subject.repository} to pi-spore.` : "Each PR needs separate approval."}`;
     },
     decided(subject, approval, approved) {
       if (!approved) return;
       const { projectId, versionId } = binding(approval);
-      const { repository, delegatePRs, ...terms } = subject;
+      const { repository, publicationPolicy, delegatePRs, ...terms } = subject;
       const fresh = review(projectId, versionId);
       fresh.activeLimit = terms.activeLimit;
       if (fresh.issues.length || !isDeepStrictEqual(fresh, terms)) throw stale();
@@ -220,6 +221,7 @@ export function registerConsent(
     const prior = replay();
     if (prior) return prior;
     const subject = await availability(projectId, caller.workspaceId, versionId);
+    if (subject.repository) subject.publicationPolicy = "configured";
     return store.transaction(() => {
       if (planner(caller) !== projectId) throw stale();
       const prior = replay();

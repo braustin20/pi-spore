@@ -7,6 +7,7 @@ import { WorkspaceState } from "./workspaces.js";
 
 const { repository, line, headId } = PublicationInspection.properties;
 const strict = { additionalProperties: false };
+const publicationPolicy = Type.Optional(Type.Literal("configured"));
 const Id = Type.String({ pattern: "^\\S+$" });
 const Summary = Type.String({ pattern: "\\S", maxLength: 1000 });
 export const NON_CODE_APPROVAL = "non-code-result";
@@ -86,7 +87,9 @@ export const PlanCoverage = Type.Union([
       versionId: Id,
       ...Type.Pick(Plan, ["cardId", "outcome", "scope", "slices", "checks", "result"]).properties,
       allowedPipelines: Type.Array(Pipeline),
-      publication: Type.Optional(Type.Object({ repository, line }, strict)),
+      publication: Type.Optional(
+        Type.Object({ repository, line, policy: publicationPolicy }, strict),
+      ),
     },
     strict,
   ),
@@ -164,6 +167,7 @@ export const SupervisionSubject = Type.Object(
     ...SupervisionDraft.properties,
     projectName: Type.String(),
     repository: Type.Optional(repository),
+    publicationPolicy,
     delegatePRs: Type.Optional(Type.Literal(true)),
     model: Type.Literal("spore/auto"),
     issues: Type.Array(Type.String()),
@@ -233,6 +237,7 @@ export const SupervisionPlans = Type.Array(
         publication: Type.Optional(
           Type.Object({
             repository,
+            policy: publicationPolicy,
             base: Type.String(),
             number: Type.Optional(Type.Integer()),
             head: Type.Optional(headId),

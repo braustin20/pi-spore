@@ -77,12 +77,20 @@ export function PlanReview({
             <div>
               <code>{plan.repository}</code> · {eligible.join(" · ")}
             </div>
-            <div>One new PR per listed code card.</div>
+            <div>
+              One new PR per listed code card. Every configured pipeline step must pass on the final
+              commit.
+            </div>
+            <div>
+              {plan.publicationPolicy === "configured"
+                ? "Independent review and gates are required only if configured."
+                : "This earlier offer requires both independent review and passing gates."}
+            </div>
             {delegate ? (
               <>
                 <div>
-                  Allow reviewed routine CI and bot fixes within the watch limit. After checks and
-                  review, pi-spore can merge without another approval.
+                  Allow routine CI and bot fixes within the watch limit. When ready, pi-spore can
+                  merge without another approval.
                 </div>
                 <div className="text-warn">
                   Pause holds PR actions. End revokes permission. Sent actions can’t be undone.

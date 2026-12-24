@@ -84,6 +84,7 @@ export interface DecisionImpact {
 }
 
 export interface Assignments {
+  publicationDetail?(workspaceId: string): string | undefined;
   impact(member: SupervisedMember): Promise<() => DecisionImpact>;
   hold(issue: SupervisedIssue, affected: string[], fact?: ExceptionFact): void;
   ended(versionId: string): boolean;

@@ -13,6 +13,8 @@ import {
 } from "@pi-spore/mod-agents/server";
 import { type Artifacts, ArtifactsKey, artifactsModule } from "@pi-spore/mod-artifacts/server";
 import {
+  type Approvals,
+  ApprovalsKey,
   attentionModule,
   type ProjectQuestions,
   ProjectQuestionsKey,
@@ -82,6 +84,7 @@ let server: TestServer;
 let scratch: string;
 let agents: ReturnType<typeof createAgentsModule>;
 let chats: Agents;
+let approvals: Approvals;
 let pipelines: Pipelines;
 let prs: PullRequests;
 const resources = vi.fn(async () => ["--no-extensions", "--provider", "spore", "--model", "auto"]);
@@ -168,6 +171,7 @@ async function boot(
         ],
         setup(host) {
           chats = host.use(AgentsKey);
+          approvals = host.use(ApprovalsKey);
           exchanges = host.use(ProjectQuestionsKey);
           questions = host.use(QuestionsKey);
           pipelines = host.use(PipelinesKey);
@@ -1768,7 +1772,16 @@ const feedbackMessages = () =>
     "SELECT message, agent_id FROM agents_deliveries WHERE message LIKE 'Supervised PR feedback.%' AND state = 'done' ORDER BY rowid",
   );
 
-async function reviewedWorkspace(next?: "independent" | "dependent") {
+async function reviewedWorkspace(
+  next?: "independent" | "dependent",
+  {
+    legacy = false,
+    role = "reviewer",
+    gates = ["check", "test"],
+    polish = false,
+    fixAfterGates = false,
+  } = {},
+) {
   const { project, file, caller: planner } = await consent();
   const other = next ? await addCard(project.id, "Next") : undefined;
   const ids = other ? [cardId, other] : [cardId];
@@ -1791,7 +1804,11 @@ async function reviewedWorkspace(next?: "independent" | "dependent") {
     script,
     JSON.stringify({
       worker: [done, done, done],
-      reviewer: Array(3).fill({ summary: "Reviewed", verdict: "approve" }),
+      [role]: Array.from({ length: 3 }, (_, i) => ({
+        summary: "Reviewed",
+        verdict: fixAfterGates && i === 0 ? "revise" : "approve",
+        ...(polish && { findings: [{ severity: "minor", title: "Trim" }] }),
+      })),
     }),
   );
   const pushes: (readonly string[])[] = [];
@@ -1941,8 +1958,20 @@ async function reviewedWorkspace(next?: "independent" | "dependent") {
     execFileSync("git", args, { cwd: project.path, encoding: "utf8" }).trim();
   target.base.target.oid = rootGit("rev-parse", "main");
   rootGit("remote", "add", "origin", `${target.url}.git`);
+  if (legacy) {
+    const original = approvals.file;
+    vi.spyOn(approvals, "file").mockImplementationOnce((caller, request) => {
+      const { publicationPolicy, ...subject } = parse(SupervisionSubject, request.subject, "offer");
+      return original(caller, { ...request, subject });
+    });
+  }
   const gate = await file(versionId);
   expect(gate.subject.repository).toBe(publication.repository);
+  if (legacy) {
+    expect(
+      (await gate.approve({ delegatePRs: true, publicationPolicy: "configured" })).status,
+    ).toBe(422);
+  }
   if (next === "dependent") {
     rootGit("remote", "set-url", "--push", "origin", "git@github.com:example/other.git");
     expect((await gate.approve({ delegatePRs: true })).status).toBe(409);
@@ -1992,25 +2021,23 @@ async function reviewedWorkspace(next?: "independent" | "dependent") {
     JSON.stringify({ tiers: { "spore/auto": "medium", "fake/strong": "heavy" } }),
   );
   mkdirSync(join(home, "pipelines"), { recursive: true });
+  const pipeline = join(home, "pipelines/default.toml");
+  const reviewer = role && `[[stage]]\nname = "review"\nrole = "${role}"\nmodel = "fake/strong"`;
+  const gateStage = gates.length
+    ? `[[stage]]\nname = "gates"\ngates = ${JSON.stringify(gates)}`
+    : "";
   writeFileSync(
-    join(home, "pipelines/default.toml"),
-    `id = "default"
-[[stage]]
-name = "implement"
-role = "worker"
-tier = "route"
-[[stage]]
-name = "review"
-role = "reviewer"
-model = "fake/strong"
-[[stage]]
-name = "gates"
-gates = ["check", "test"]`,
+    pipeline,
+    [
+      'id = "default"',
+      '[[stage]]\nname = "implement"\nrole = "worker"\ntier = "route"',
+      ...(fixAfterGates ? [gateStage, `${reviewer}\nrounds = 2`] : [reviewer, gateStage]),
+    ].join("\n"),
   );
   const config = join(project.path, ".pi-spore/config.toml");
   mkdirSync(join(project.path, ".pi-spore"), { recursive: true });
   const run = JSON.stringify([process.execPath, "-e", "process.exit(0)"]);
-  writeFileSync(config, `[actions.check]\nrun = ${run}\n[actions.test]\nrun = ${run}\n`);
+  writeFileSync(config, gates.map((name) => `[actions.${name}]\nrun = ${run}\n`).join(""));
   async function review(change?: string) {
     const ended = new Promise<PipelineRun>((resolve) => pipelines.afterRunEnded(resolve));
     expect((await bridge(workspaceId, agentId).start()).status).toBe(201);
@@ -2070,11 +2097,60 @@ gates = ["check", "test"]`,
     pushes,
     inspection,
     prepare,
+    review,
     reviewed,
     config,
+    pipeline,
     project,
   };
 }
+
+it("certifies an adversarial approval and passing gates under an earlier publication offer", async () => {
+  const { prepare, reviewed } = await reviewedWorkspace(undefined, {
+    legacy: true,
+    role: "adversarial-reviewer",
+  });
+  await expect(prepare()).resolves.toMatchObject({ runId: reviewed.id });
+});
+
+it("requires independent review and gates for an earlier offer even when all configured steps pass", async () => {
+  const { prepare } = await reviewedWorkspace(undefined, { legacy: true, role: "" });
+  await expect(prepare()).rejects.toMatchObject({ code: "pr_review_required" });
+});
+
+it.each([{ gates: [] }, { gates: ["verify"] }])(
+  "pins the worker result and configured gates $gates without requiring review",
+  async ({ gates }) => {
+    const { prepare, reviewed, config, pipeline } = await reviewedWorkspace(undefined, {
+      role: "",
+      gates,
+    });
+    await expect(prepare()).resolves.toMatchObject({ runId: reviewed.id });
+    writeFileSync(gates.length ? config : pipeline, "");
+    await expect(prepare()).rejects.toMatchObject({ code: "pr_review_required" });
+  },
+);
+
+it("refuses gates that passed before a no-op fix even when the reviewer approves again", async () => {
+  const { prepare, reviewed, git, inspection } = await reviewedWorkspace(undefined, {
+    fixAfterGates: true,
+  });
+  expect(reviewed.gateRuns).toMatchObject([{ stage: "gates", state: "passed" }]);
+  expect(reviewed.turns).toMatchObject([
+    { kind: "task" },
+    { kind: "review", report: { verdict: "revise" } },
+    { kind: "fix" },
+    { kind: "review", report: { verdict: "approve" } },
+  ]);
+  expect(git("rev-parse", "HEAD")).toBe(inspection.headId);
+  await expect(prepare()).rejects.toMatchObject({ code: "pr_review_required" });
+});
+
+it("refuses a passing run when only the gates ran again after polish", async () => {
+  const { prepare, reviewed } = await reviewedWorkspace(undefined, { polish: true });
+  expect(reviewed.turns.at(-1)?.kind).toBe("polish");
+  await expect(prepare()).rejects.toMatchObject({ code: "pr_review_required" });
+});
 
 it("binds a new publication to the inspected text, supervised review and current gates", {
   timeout: 15_000,
@@ -2588,8 +2664,9 @@ it("revokes pre-activation publication grants without reopening ordinary routes"
   timeout: 15_000,
 }, async () => {
   const { send, pushes, restart } = await reviewedWorkspace();
+  server.store.run("DROP TABLE supervision_dispatch_publication_returns");
   server.store.run(
-    "DELETE FROM core_migrations WHERE module = 'supervision-dispatch' AND version = 12",
+    "DELETE FROM core_migrations WHERE module = 'supervision-dispatch' AND version >= 12",
   );
   await restart();
   expect((await send()).status).toBe(403);
@@ -2701,10 +2778,145 @@ it("will not replace the inspected text after a push even across restart", {
   expect(creates).toHaveLength(0);
 });
 
+async function publicationMember(projectId: string) {
+  const response = await server.request(
+    "GET",
+    `/api/supervision-dispatch/projects/${projectId}/plans`,
+  );
+  return parse(SupervisionPlans, await response.json(), "plans")[0]?.members[0];
+}
+
+it("explains a rejected opening and returns only the original assignment after a fresh recheck", {
+  timeout: 20_000,
+}, async () => {
+  const {
+    caller,
+    reference,
+    project,
+    target,
+    send,
+    pushes,
+    creates,
+    restart,
+    other,
+    otherSettled,
+  } = await reviewedWorkspace("dependent");
+  if (!other) throw new Error("Missing dependent");
+  target.pullRequests.totalCount = 1;
+  expect((await send()).status).toBe(409);
+  expect(pushes).toHaveLength(0);
+  await restart(true);
+  await reconciled(exceptionOpen);
+  const [decision] = await homeQuestions();
+  expect(decision?.question).toContain("No push or PR creation was submitted");
+  expect(decision?.question).toContain("branch or PR history");
+  expect(await publicationMember(project.id)).toMatchObject({
+    state: "blocked",
+    decisionId: decision?.id,
+    publication: { notice: expect.stringContaining("branch or PR history") },
+  });
+  expect(await publicationNotices()).toEqual([]);
+  await post(`/api/attention/questions/${decision?.id}/answer`, { answer: "Recheck after review" });
+  await drained();
+  expect(prs.publicationHeld(caller.workspaceId)).toBe(true);
+  await control("pause", 1);
+  target.pullRequests.totalCount = 0;
+  await drained();
+  expect(prs.publicationHeld(caller.workspaceId)).toBe(true);
+  await control("resume", 2);
+  await reconciled(() => !prs.publicationHeld(caller.workspaceId) && settled(reference));
+  expect(
+    server.store.all(
+      "SELECT agent_id FROM agents_deliveries WHERE message LIKE 'Supervised publication recheck.%' AND state = 'done'",
+    ),
+  ).toEqual([{ agent_id: caller.agentId }]);
+  expect(pushes).toHaveLength(0);
+  expect(creates).toHaveLength(0);
+  expect(cards.get(other).workspaceId).toBeUndefined();
+  expect((await send("pr", undefined, "call-1")).status).toBe(409);
+  expect((await send()).status).toBe(201);
+  await reconciled(otherSettled);
+  expect(cards.get(other).workspaceId).toBeTruthy();
+  expect(pushes).toHaveLength(1);
+  expect(creates).toHaveLength(1);
+});
+
+it("returns the original chat for fresh supervised evidence without releasing the send hold", {
+  timeout: 20_000,
+}, async () => {
+  const { caller, reviewed, review, reference, send, restart, pushes, creates, checks, target } =
+    await reviewedWorkspace(undefined, { legacy: true, role: "adversarial-reviewer" });
+  const { workspaceId, agentId } = caller;
+  server.store.run("UPDATE pipelines_runs SET pr_review = NULL WHERE id = ?", reviewed.id);
+  expect((await send()).status).toBe(409);
+  await restart(true);
+  await reconciled(exceptionOpen);
+  const [decision] = await homeQuestions();
+  expect(decision?.question).toContain("no supervised publication evidence");
+  const chat = bridge(workspaceId, agentId);
+  const pending = chats.deliver(agentId, "The original pipeline ended");
+  expect((await chat.start()).status).toBe(403);
+  await post(`/api/attention/questions/${decision?.id}/answer`, { answer: "Recheck after review" });
+  await drained();
+  expect(starts.slot(reference)?.state).not.toBe("waiting");
+  await reconciled(() => settled(reference));
+  const coverage = await chat.coverage();
+  expect(coverage.status).toBe(200);
+  expect(await coverage.json()).not.toHaveProperty("publication");
+  expect((await send()).status).toBe(409);
+  expect((await chat.cut(reviewed.id)).status).toBe(403);
+  target.pullRequests.totalCount = 1;
+  expect((await chat.start()).status).toBe(403);
+  target.pullRequests.totalCount = 0;
+  expect(prs.publicationHeld(workspaceId)).toBe(true);
+  expect(chats.deliveryState(pending)).toBe("done");
+  const fresh = await review();
+  expect(fresh.id).not.toBe(reviewed.id);
+  await reconciled(() => settled(reference) && !prs.publicationHeld(workspaceId));
+  expect(await (await chat.coverage()).json()).toHaveProperty("publication");
+  expect(pushes).toHaveLength(0);
+  expect(creates).toHaveLength(0);
+  checks.state = "PENDING";
+  expect((await send()).status).toBe(201);
+  expect(prs.publicationStatus(workspaceId)?.runId).toBe(fresh.id);
+});
+
+it("keeps a legacy hold unknown and separates missing review today from the cause", {
+  timeout: 15_000,
+}, async () => {
+  const { caller, project, reviewed, restart, pushes, creates, send } = await reviewedWorkspace();
+  server.store.run("INSERT INTO github_pr_holds (workspaceId) VALUES (?)", caller.workspaceId);
+  server.store.run("UPDATE pipelines_runs SET pr_review = NULL WHERE id = ?", reviewed.id);
+  await restart(true);
+  await reconciled(exceptionOpen);
+  const [decision] = await homeQuestions();
+  if (!decision) throw new Error("Missing publication decision");
+  expect(decision.question).toContain("Cause and submission status unknown");
+  expect(decision.question).toContain("no supervised publication evidence");
+  expect((await publicationMember(project.id))?.publication?.notice).toContain("Do not retry");
+  server.store.run(
+    "UPDATE attention_questions SET question = ? WHERE id = ?",
+    "Inspect the delegated publication",
+    decision.id,
+  );
+  await restart(true);
+  await drained();
+  expect(await homeQuestions()).toMatchObject([
+    { id: decision.id, question: expect.stringContaining("submission status unknown") },
+  ]);
+  expect(await publicationNotices()).toEqual([]);
+  await post(`/api/attention/questions/${decision.id}/answer`, { answer: "Recheck after review" });
+  await drained();
+  expect((await send()).status).toBe(409);
+  expect(await publicationNotices()).toHaveLength(1);
+  expect(pushes).toHaveLength(0);
+  expect(creates).toHaveLength(0);
+});
+
 it("holds a lost create response once on Home without claiming the discoverable match", {
   timeout: 15_000,
 }, async () => {
-  const { caller, hooks, send, restart, creates, pushes } = await reviewedWorkspace();
+  const { caller, hooks, send, restart, creates, pushes, project } = await reviewedWorkspace();
   hooks.lost = true;
   const response = await send();
   expect(response.status).toBe(409);
@@ -2715,9 +2927,24 @@ it("holds a lost create response once on Home without claiming the discoverable 
   expect(prs.storedState(caller.workspaceId)).toBeUndefined();
   expect((await send()).status).toBe(409);
   await drained();
-  expect(await homeQuestions()).toHaveLength(1);
-  expect((await control("end", 1)).status).toBe(200);
+  const decisions = await homeQuestions();
+  expect(decisions).toHaveLength(1);
+  expect(decisions[0]?.question).toContain("PR creation");
+  expect(decisions[0]?.question).toContain("Do not retry");
+  expect(decisions[0]?.question).not.toContain("private diagnostic");
+  expect((await publicationMember(project.id))?.publication?.notice).toContain("Do not retry");
+  await restart(true);
+  await drained();
+  expect(await homeQuestions()).toEqual(decisions);
   expect(await publicationNotices()).toEqual([]);
+  await post(`/api/attention/questions/${decisions[0]?.id}/answer`, {
+    answer: "Recheck after review",
+  });
+  await drained();
+  expect(prs.storedState(caller.workspaceId)).toBeUndefined();
+  expect((await send()).status).toBe(409);
+  expect((await control("end", 1)).status).toBe(200);
+  expect(await publicationNotices()).toHaveLength(1);
   expect(pushes).toHaveLength(1);
   expect(creates).toHaveLength(1);
 });
@@ -2793,7 +3020,11 @@ it("binds publication to the exact code assignment and never revives stale autho
   const other = await publicationFor(audit);
   const read = async ({ workspaceId, agentId }: typeof caller) =>
     parse(PlanCoverage, await (await bridge(workspaceId, agentId).coverage()).json(), "coverage");
-  expect((await read(caller))?.publication).toEqual({ ...publication, line: target.line });
+  expect((await read(caller))?.publication).toEqual({
+    ...publication,
+    policy: "configured",
+    line: target.line,
+  });
   expect((await read(other.caller))?.publication).toBeUndefined();
   const denied = { code: "supervision_denied" };
   await expect(other.check()).rejects.toMatchObject(denied);

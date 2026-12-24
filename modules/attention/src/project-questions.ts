@@ -811,6 +811,19 @@ export function registerProjectQuestions(
 
   return {
     owner: supervised.owner,
+    describePublication(question: Question) {
+      const placeholder = "Inspect the delegated publication";
+      if (!question.question.includes(placeholder)) return;
+      const decision = store.get<{ issue_id: string }>(
+        `SELECT issue_id FROM attention_supervised_decisions WHERE home_id = ? AND linked = 0 AND affected IS NOT NULL`,
+        question.id,
+      );
+      if (!decision?.issue_id.startsWith("publication:")) return;
+      const detail = owner?.publicationDetail?.(decision.issue_id.slice("publication:".length));
+      if (!detail) return;
+      question.question = question.question.replace(placeholder, detail);
+      for (const step of question.steps) step.prompt = step.prompt.replace(placeholder, detail);
+    },
     linkedOriginGone,
     answerHome(question: Question, answer: string) {
       const row = store.get<Row>(

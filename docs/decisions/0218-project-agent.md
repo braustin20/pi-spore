@@ -3,7 +3,7 @@
 - Status: Accepted; changes only the entry and identity in [0174](0174-project-planner-chat.md);
   amended by [0219](0219-project-status.md) (live status and chat-only summary) and
   [0220](0220-portable-project-memory.md) (Memory editor beside Chat); amended by
-  [0248](0248-workspace-evidence.md) for explicit workspace reads
+  [0249](0249-workspace-evidence.md) for explicit workspace reads
 - Date: 2026-12-21
 - Requirements: R2.8, R3.10, R5.7
 

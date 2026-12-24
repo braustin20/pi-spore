@@ -5,7 +5,7 @@ import type { DiffRender } from "./diff.js";
 
 export interface PrReview extends Pick<PrDecline, "agentId" | "line" | "base"> {
   approvalId?: string;
-  supervised?: boolean;
+  supervised?: true | "configured";
   only: boolean;
   headId?: string;
   digest?: string;
@@ -50,6 +50,11 @@ export function reviewEvidence(diff: DiffRender, review: PrReview) {
 }
 
 export function requireApprovals(run: PipelineRun, review: PrReview) {
+  if (
+    review.supervised &&
+    !run.turns.findLast((turn) => turn.role === "worker" && !turn.error)?.report
+  )
+    throw new Error("Missing final worker report");
   for (const stage of run.stages.slice(1)) {
     if (!review.stages.includes(stage.name))
       throw new Error(`Stage ${stage.name} did not check the final PR`);

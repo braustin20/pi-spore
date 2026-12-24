@@ -59,7 +59,10 @@ export type PipelineAdmission = (
   request: Readonly<StartRunRequest>,
   cutOf?: string,
 ) => Promise<
-  | ((runId: string, workerModel: string | undefined) => { line: string; base: string } | undefined)
+  | ((
+      runId: string,
+      workerModel: string | undefined,
+    ) => { line: string; base: string; supervised: true | "configured" } | undefined)
   | undefined
 >;
 
@@ -112,6 +115,7 @@ export interface Pipelines {
   ): void;
   /** The newest run independently approved and checked this clean PR diff after the decline. */
   reviewedPr(decline: PrDecline, current: PrRevision): Promise<boolean>;
+  passedWithoutPublicationEvidence?(workspaceId: string): boolean;
   reviewedPublication?(
     caller: BridgeCaller,
     current: PrRevision,

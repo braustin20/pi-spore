@@ -327,6 +327,7 @@ export class Gh {
     cwd: string,
     proposal:
       | PublicationInspection
+      | { repository: string; base: string; line: string; baseId: string; opening: true }
       | { repository: string; base: string; line: string; assess: true },
     prior?: string,
     number?: number,
@@ -371,7 +372,8 @@ export class Gh {
         (pr.number !== number ||
           pr.url !== `${target.url}/pull/${number}` ||
           (inspection &&
-            (pr.title !== inspection.title ||
+            ("opening" in inspection ||
+              pr.title !== inspection.title ||
               pr.body !== inspection.body ||
               pr.state !== "OPEN")) ||
           pr.baseRefName !== base ||

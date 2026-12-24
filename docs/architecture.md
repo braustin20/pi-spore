@@ -169,12 +169,14 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     and scroll box. The scroll box's content and the composer or older-chat banner share one centered width,
     Wide (1500 px) by default. Planner and workspace chats share the choice in `localStorage` under
     `pi-spore.chat-width`, independent of panel sizes. The floating controls are a sibling of the scroll box.
-    A `ResizeObserver` reserves their height, including bottom safe area, at the end of the list. On phones,
-    `useFollowBottom` counts travel during local scroll gestures separately from output and viewport changes.
+    A `ResizeObserver` reserves their height, including bottom safe area, at the end of the list.
+    `useFollowBottom` starts each chat visit at the newest output, including late snapshots and resizes.
+    Scrolling up pauses following. Scrolling down within 80 px of the end, jumping or submitting resumes it.
+    Output, resize and scroll handlers share a position sample so they count a local move only once.
     While reading above the bottom, the list keeps its scroll range with a minimum height relative to the
     viewport. Removing an attachment or closing the keyboard cannot push the reader to the bottom.
-    Hiding makes the composer inert but keeps its space, draft and attachments. Desktop follows output within
-    80 px of the bottom. The jump button uses the actual gap at both widths, allowing for rounding.
+    Phone travel controls hiding separately. Hiding makes the composer inert but keeps its space, draft and
+    attachments. The jump button uses the actual gap at both widths, allowing for rounding.
 - **Stage agents** (R6, [ADR 0140](decisions/0140-pipeline-stage-agents.md)). A pipeline runs each stage on its own
   agent: kind `stage`, with a role (`worker`, `reviewer`, or `adversarial-reviewer`), a title (`implement`,
   `Review 1`, ...; `<slice name> - implement` when the run has a name), and a fixed model. They show as chat tabs
@@ -260,7 +262,7 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
   - `project_status` `{}`, only in the planner chat: reads `GET /api/bridge/project-status` and returns compact JSON
     with the same bounded local facts as the workbench status route. The bridge derives the project from the
     authenticated planner workspace, refuses every other caller, accepts no project or path, and never refreshes PRs.
-  - Workspace evidence ([ADR 0248](decisions/0248-workspace-evidence.md)): `find_workspaces` searches retained
+  - Workspace evidence ([ADR 0249](decisions/0249-workspace-evidence.md)): `find_workspaces` searches retained
     records by name or ID substring and state, including planner and run workspaces. `workspace_artifacts_list`
     and `workspace_artifacts_read` take an exact workspace ID (section 11f). Each GET under
     `/api/bridge/workspace-evidence/` (`workspaces`, `artifacts`, `file`, `chats`, `message`, `files`, `source`)
@@ -1055,13 +1057,16 @@ fail_first = "artifact"
     inventory and clean revision. Empty or incomplete comparisons, changed inventories, later fixes, polish, cuts,
     running or failed runs cannot supply evidence. The server does not infer bug labels, task scope, the right
     pipeline or consent from Git; those remain planning obligations.
-  - Under delegated publication consent, supervised admission returns the assigned line and base for
-    a qualifying normal run. Record supervised `pr_review` evidence instead of a decline ID. Snapshot all
-    gate definitions and the clean head even without repeatable tests. `PipelinesKey.reviewedPublication`
-    requires the asking chat's newest passed run, approvals since the last worker turn and all stages on
-    the exact revision. Recheck the comparison and omissions, proofs, pipeline and action hashes and clean
-    checkout. Return the run ID and reviewed fork for assignment and GitHub comparison checks. A user run,
-    cut or pass without this evidence cannot qualify.
+  - Delegated publication uses separate evidence rules ([0248](decisions/0248-configured-publication.md)).
+    For a normal run, admission supplies the assigned line, base and grant terms. Store them in `pr_review`
+    instead of a decline ID. `supervised: "configured"` requires the captured pipeline, with no extra
+    reviewer or gate. `supervised: true` also requires independent review with the strength checks above
+    and passing gates, including fail-first proof for bug fixes. Either reviewer role counts. Snapshot the
+    head even if there are no gates. Without reviewers, capture the comparison at worker completion.
+  - `PipelinesKey.reviewedPublication` requires the assigned chat's newest passed run, a worker report,
+    every configured approval and every gate passing since the last worker turn. Recheck the full comparison
+    and omissions, configured proofs, pipeline and action hashes and clean checkout. Return the run ID and
+    fork for assignment and GitHub comparison checks. A user run, cut or pass without evidence cannot qualify.
 - **Reuse** (ADR 0158). `PipelinesKey.start` takes `previousRunId`, a run of the same workspace with a worker. A
   pipeline whose worker stage has `worker = "reuse"` needs it (400 otherwise), refuses `workerModel`, and any other
   pipeline refuses `previousRunId`. The run stores it and the workspace head at start (`fix_base`). Its worker stage
@@ -1937,7 +1942,7 @@ See [ADR 0008](decisions/0008-questions-up-the-chain.md). Requirements R3.5, R5.
   role and state, validates the linked card, and enforces escalation-only answers for a flagged disposition. The ordinary
   orchestrator's `ask_project_agent` call creates a pending request and delivers it to this project's active planner;
   the planner replies with `answer_project_question`. There is no caller-selected chat, polling or transcript dump.
-  - **Ordinary clarification** ([ADR 0248](decisions/0248-workspace-evidence.md)). A planner inquiry without
+  - **Ordinary clarification** ([ADR 0249](decisions/0249-workspace-evidence.md)). A planner inquiry without
     an assignment binds the original active planner and the active ordinary orchestrator in the same project.
     One pending inquiry per workspace, with the same deduplication and receipts as assigned inquiries.
     Use the admission-checked queue in both directions. Check both chats, the workspace and absence of a
@@ -2330,7 +2335,7 @@ Requirements R9.
   records approval, requester, branch and head at filing. The user may edit the title and body, not the workspace
   or base (422 `approval_workspace_changed`). Approval uses the Publish path. `decided` deletes the ask row.
   Nothing is pushed before approve; decline pushes nothing. Without this module the route answers 422 `not_supported`.
-- Delegated publication (ADRs 0246, [0247](decisions/0247-eligible-pr-consent.md)). Dispatch registers
+- Delegated publication (ADRs 0246, [0247](decisions/0247-eligible-pr-consent.md) and 0248). Dispatch registers
   a live assignment check through `PullRequestsKey.setPublicationAuthority`. `publicationAuthority(caller,
   target)` takes the authenticated workspace and agent and a server-supplied project ID, repository, base and
   line. Ordinary work or a live PR assignment without the separate choice returns `undefined`. A mismatched,
@@ -2397,11 +2402,25 @@ Requirements R9.
     needs fresh evidence of resolution against the same binding; it cannot clear an uncertain submission.
   - Pause stops new sends. End is permanent. Resume or restart needs a fresh inspected request for the same
     intent. Skip a confirmed push and reconcile a returned PR identity without recreating it. Never infer
-    ownership from a matching branch or PR. An interrupted submission without a receipt, ambiguous target or
-    incomplete review leaves a sticky `github_pr_holds` entry. Dispatch raises a supervised evidence exception
-    on Home. An answer alone cannot clear it. After End the scheduler stays off. In every plan state,
-    Home shows a read-only notice for an unreconciled submission with the known outcome, including
-    the PR number if confirmed, unless a supervised decision already covered it. No automatic retries.
+    ownership from a matching branch or PR. After End the scheduler stays off.
+  - `github_pr_holds` records the incident, last verified check and a fixed cause code. Combine it with the
+    durable send phase for the outcome and next step. Current work and Home show the same diagnosis without
+    needing an active lease. Use the open decision instead of a second notice. An old hold without a receipt
+    proves neither cause nor submission. Report a current pass without supervised evidence separately.
+    Never retry an uncertain push, create or merge.
+  - Only an opening rejected before the guarded push, with no previous publication, can record a non-send.
+    Pin its assignment, chat, run and commit IDs. The rejected tool call stays rejected. After **Recheck after review**,
+    active reconciliation needs that exact incident, live assignment, clean revision, verified destination,
+    base and empty branch and PR history.
+  - If that passing run lacks supervised publication evidence or an admission receipt, return the original
+    chat for one fresh run of the same approved pipeline, brief and bug-fix setting. Keep the hold and
+    exception. `plan_coverage` omits publication. Recheck the target at admission and bind the fresh run ID
+    to the return. No cut or second attempt. A changed revision or missing proof still blocks publication.
+    Only a fresh successful verification of the supervised review and its matching admission can release the hold.
+    Clear only that hold and exception when queuing
+    the original chat's return in the same transaction. Track its assigned delivery in
+    `supervision_dispatch_publication_returns`. Normal capacity and lease checks still apply. Neither reading
+    nor answering publishes anything. A fresh inspected request must pass every send check.
   - On the active reconciliation job, `PullRequestsKey.mergePublication`
     checks the reviewed revision, checkout, current gates and grant. Read GitHub again after admission,
     including the original PR, base, head, checks, reviews and exact feedback verdicts. Route changed
@@ -3098,7 +3117,9 @@ choice are the only edits. Unresolved issues require revision. Decline can inclu
 - For PR members, `PullRequestsKey.publicationRepository` checks a single Git remote with matching fetch
   and push URLs and no rewrites. Verify the exact repository and each named base through github.com.
   Only success adds `repository` to the filed subject. Otherwise ordinary supervision remains available.
-  Home starts unchecked. Only the user can add `delegatePRs: true` to a subject with that offer.
+  New offers include `publicationPolicy: "configured"`. Home explains the evidence rule and starts unchecked.
+  Only the user can add `delegatePRs: true` to a subject with that offer. The policy cannot be edited.
+  Pending offers without it keep their independent review and gate requirements.
 - Recheck branches, pipelines and any offered repository at approval. Inside the decision transaction,
   resolve the original request again and recheck registration, version, live card facts, bindings and conflicts
   with claims or unended plans.
@@ -3106,7 +3127,8 @@ choice are the only edits. Unresolved issues require revision. Decline can inclu
   no copy setup runs before commit. Decline grants nothing. A plan approval survives a planner thread switch
   or chat cleanup. Only an existing, unclosed origin gets a decision message.
 - `issuePlan` can include a separate publication choice in each PR member's hashed grant in that transaction
-  (section 11e). It names the repository (`github.com/owner/repo`); the same grant fixes project, version,
+  (section 11e). It names the repository (`github.com/owner/repo`) and the offered policy, if present.
+  Leave older grant bytes and hashes unchanged. The same grant fixes project, version,
   card and base, and the permanent claim supplies the isolated workspace, branch and chat. The choice is
   absent from drafts and planner tools. No old grant acquires it on migration, replay or Resume.
 
@@ -3941,8 +3963,8 @@ row and is tried again on the next sweep. Each kind of data deleted gets one log
 - `plan_coverage` uses `GET /api/bridge/supervision/coverage` without parameters or a receipt. Only an active
   orchestrator outside a run can read it. It returns `null` for ordinary work or the bound version and card IDs,
   outcome, scope, checks, slices, member pipeline IDs and result. A separate delegation adds `publication`
-  with the repository and assigned line. Stale or incomplete reservations fail rather
-  than returning `null`.
+  with the repository, assigned line and, for new offers, `policy: "configured"`. Stale or incomplete
+  reservations fail rather than returning `null`.
 - `review_pr_feedback` posts `{ digest, verdict }` to `/api/bridge/supervision/feedback`. The assigned
   orchestrator's tool call ID keys a receipt in `supervision_dispatch_reviews`. A replay records no new
   judgment. `open_supervised_pr` and `update_supervised_pr` send the exact publication inspection to
