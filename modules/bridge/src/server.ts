@@ -640,7 +640,6 @@ export const bridgeModule: ServerModule = {
     host.routes.post("/assigned-replies", async (c) => {
       const caller = bridgeCaller(c);
       const body = await c.req.text();
-      requireWorker(caller, "orchestrator");
       const call = projectCall(caller, c.req.header("idempotency-key"), body);
       const request = parseJsonBody(AssignedReply, body, "inquiry reply");
       const parent = isParent(caller, c.req.header("x-spore-evidence"));

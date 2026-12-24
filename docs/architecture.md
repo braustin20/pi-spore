@@ -725,7 +725,8 @@ See [ADR 0004](decisions/0004-state-in-sqlite.md).
   of the same key. For `/api/bridge/workspace-inquiries` and `/api/bridge/assigned-replies`, core still
   rejects a different request under the same key, but routes matching successes back to the durable exchange
   receipt. Ordinary replays require fresh parent proof, both original active chats and no dispatch reservation.
-  Assigned replies keep their existing receipt rules. Proof is a header, never stored in the receipt.
+  An assigned reply's original sender can still replay its receipt after handover, not submit a new reply.
+  Proof is a header, never stored in the receipt.
   Server errors (5xx) are not stored, so a retry runs again. Retention deletes stored responses older than
   `retention.days` (section 14).
 - **Receipts.** Mutating spore-bridge calls send the tool call id as their `Idempotency-Key`. The server scopes it to

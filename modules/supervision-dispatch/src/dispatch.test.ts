@@ -727,6 +727,9 @@ it("reacquires a slot for one assigned clarification through handover and restar
   ]);
   expect(await (await reply(replacement, "reply")).json()).toEqual(answered);
   expect((await reply(replacement, "another")).status).toBe(409);
+  await replace(replacement);
+  expect(await (await reply(replacement, "reply")).json()).toEqual(answered);
+  expect((await reply(replacement, "fresh")).status).toBe(403);
   expect(send).toHaveBeenCalledTimes(2);
 });
 

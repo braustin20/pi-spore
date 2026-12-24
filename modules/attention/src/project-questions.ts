@@ -565,6 +565,11 @@ export function registerProjectQuestions(
         "SELECT * FROM attention_project_questions WHERE answer_key = ?",
         call.key,
       );
+      // An assigned reply's original sender keeps its receipt across handovers.
+      if ("source" in request && !replay?.assignment) {
+        if (!checkWorker) throw unavailable();
+        checkWorker(caller, "orchestrator");
+      }
       if (replay) {
         match(call, replay.answer_hash);
         checkReply(replay);
