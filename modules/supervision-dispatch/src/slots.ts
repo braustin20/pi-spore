@@ -112,6 +112,9 @@ export const MIGRATIONS = [
     reference TEXT PRIMARY KEY REFERENCES supervision_dispatch_claims,
     deliveryId TEXT NOT NULL
   )`,
+  `ALTER TABLE supervision_dispatch_publication_returns ADD COLUMN issueId TEXT;
+   ALTER TABLE supervision_dispatch_publication_returns ADD COLUMN sourceRunId TEXT;
+   ALTER TABLE supervision_dispatch_publication_returns ADD COLUMN runId TEXT;`,
 ];
 
 export const Control = Type.Object(

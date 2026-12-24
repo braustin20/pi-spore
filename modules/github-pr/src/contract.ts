@@ -83,13 +83,8 @@ export interface PullRequests {
   recheckOpening(
     target: PublicationTarget,
     issueId: string,
-  ): Promise<
-    | {
-        runId: string;
-        release(): void;
-      }
-    | undefined
-  >;
+    reviewOf?: string,
+  ): Promise<{ recheck(): void } | { runId: string; release(): void } | undefined>;
   unreconciledPublications(): {
     workspaceId: string;
     at: number;

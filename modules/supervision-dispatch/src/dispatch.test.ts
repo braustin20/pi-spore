@@ -1947,6 +1947,7 @@ async function reviewedWorkspace(
     pushes,
     inspection,
     prepare,
+    review,
     reviewed,
     config,
     pipeline,
@@ -2688,6 +2689,46 @@ it("explains a rejected opening and returns only the original assignment after a
   expect(cards.get(other).workspaceId).toBeTruthy();
   expect(pushes).toHaveLength(1);
   expect(creates).toHaveLength(1);
+});
+
+it("returns the original chat for fresh supervised evidence without releasing the send hold", {
+  timeout: 20_000,
+}, async () => {
+  const { caller, reviewed, review, reference, send, restart, pushes, creates, checks, target } =
+    await reviewedWorkspace(undefined, { legacy: true, role: "adversarial-reviewer" });
+  const { workspaceId, agentId } = caller;
+  server.store.run("UPDATE pipelines_runs SET pr_review = NULL WHERE id = ?", reviewed.id);
+  expect((await send()).status).toBe(409);
+  await restart(true);
+  await reconciled(exceptionOpen);
+  const [decision] = await homeQuestions();
+  expect(decision?.question).toContain("no supervised publication evidence");
+  const chat = bridge(workspaceId, agentId);
+  const pending = chats.deliver(agentId, "The original pipeline ended");
+  expect((await chat.start()).status).toBe(403);
+  await post(`/api/attention/questions/${decision?.id}/answer`, { answer: "Recheck after review" });
+  await drained();
+  expect(starts.slot(reference)?.state).not.toBe("waiting");
+  await reconciled(() => settled(reference));
+  const coverage = await chat.coverage();
+  expect(coverage.status).toBe(200);
+  expect(await coverage.json()).not.toHaveProperty("publication");
+  expect((await send()).status).toBe(409);
+  expect((await chat.cut(reviewed.id)).status).toBe(403);
+  target.pullRequests.totalCount = 1;
+  expect((await chat.start()).status).toBe(403);
+  target.pullRequests.totalCount = 0;
+  expect(prs.publicationHeld(workspaceId)).toBe(true);
+  expect(chats.deliveryState(pending)).toBe("done");
+  const fresh = await review();
+  expect(fresh.id).not.toBe(reviewed.id);
+  await reconciled(() => settled(reference) && !prs.publicationHeld(workspaceId));
+  expect(await (await chat.coverage()).json()).toHaveProperty("publication");
+  expect(pushes).toHaveLength(0);
+  expect(creates).toHaveLength(0);
+  checks.state = "PENDING";
+  expect((await send()).status).toBe(201);
+  expect(prs.publicationStatus(workspaceId)?.runId).toBe(fresh.id);
 });
 
 it("keeps a legacy hold unknown and separates missing review today from the cause", {

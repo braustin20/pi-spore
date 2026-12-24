@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { HomeItemsKey, type ProjectCall } from "@pi-spore/mod-attention/server";
-import { PipelinesKey } from "@pi-spore/mod-pipelines/server";
+import { LatestPipelineKey, PipelinesKey } from "@pi-spore/mod-pipelines/server";
 import { ProjectsKey, type PublishOps } from "@pi-spore/mod-projects/server";
 import { WorkspacesKey } from "@pi-spore/mod-workspaces/server";
 import {
@@ -69,7 +69,7 @@ interface HoldEvidence {
   issueId: string;
   step: Step;
   cause: keyof typeof causes;
-  opening?: { reference: string; agentId: string; headId: string; baseId: string };
+  opening?: { reference: string; agentId: string; headId: string; baseId: string; runId?: string };
 }
 
 function diagnosis(row?: Publication, evidence?: HoldEvidence) {
@@ -138,6 +138,7 @@ export function publications(
   const { store } = host;
   const home = host.use(HomeItemsKey);
   const pipelines = host.use(PipelinesKey);
+  const latest = host.use(LatestPipelineKey);
   const projects = host.use(ProjectsKey);
   const workspaces = host.use(WorkspacesKey);
   let check: CheckPublication | undefined;
@@ -472,7 +473,7 @@ export function publications(
     }
   }
 
-  async function recheckOpening(target: PublicationTarget, issueId: string) {
+  async function recheckOpening(target: PublicationTarget, issueId: string, reviewOf?: string) {
     const { workspaceId: id, reference, agentId, repository, line, base } = target;
     const hold = publicationHold(id);
     const opening = hold?.evidence?.opening;
@@ -480,6 +481,7 @@ export function publications(
       !opening ||
       hold?.issueId !== issueId ||
       opening.reference !== reference ||
+      (reviewOf && opening.runId !== reviewOf) ||
       opening.agentId !== agentId
     )
       return;
@@ -497,9 +499,22 @@ export function publications(
     verify();
     const workspace = workspaces.get(id);
     const { headId, baseId } = opening;
-    const review = await reviewRevision({ workspaceId: id, agentId }, { line, base, headId });
-    await reviewedTarget(workspace, { repository, line, baseId, headId }, review.from);
+    const review = reviewOf
+      ? undefined
+      : await reviewRevision({ workspaceId: id, agentId }, { line, base, headId });
+    async function comparisonBase() {
+      const { changes } = projects.vcsFor(await projects.get(workspace.projectId));
+      const comparison = await changes?.comparison?.(workspace, base);
+      if (!comparison || comparison.to !== headId) throw uncertain();
+      return comparison.from;
+    }
+    await reviewedTarget(
+      workspace,
+      { repository, line, baseId, headId },
+      review?.from ?? (await comparisonBase()),
+    );
     await gh.verifyTarget(workspace.path, { repository, line, base, baseId, opening: true });
+    if (!review) return { recheck: verify };
     return {
       runId: review.runId,
       release() {
@@ -618,7 +633,10 @@ export function publications(
     try {
       const first = await prepare(caller, proposal, row, (verified, reference) => {
         step = verified;
-        if (!row && operation === "create") opening = { reference, agentId, headId, baseId };
+        if (!row && !opening && operation === "create") {
+          const runId = latest(id)?.id;
+          opening = { reference, agentId, headId, baseId, ...(runId && { runId }) };
+        }
       });
       const {
         workspace,

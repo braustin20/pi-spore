@@ -62,7 +62,9 @@ class Waiting extends ApiError {
     super(403, "supervision_denied", reason);
   }
 }
-type Review = "probe" | { consultation?: string; resolution?: string; recheckRunId?: string };
+type Review =
+  | "probe"
+  | { consultation?: string; resolution?: string; recheckRunId?: string; evidenceIssue?: string };
 const clarification = "supervision-dispatch.clarify";
 
 interface Claim {
@@ -173,7 +175,7 @@ export const supervisionDispatchModule: ServerModule = {
         for (const { reference } of slots.members(request.versionId)) {
           feedback.cancel(reference, plan?.state === "ended");
           const delivery = publicationReturn(reference);
-          if (delivery && plan?.state === "ended") agents.cancelDelivery(delivery);
+          if (delivery && plan?.state === "ended") agents.cancelDelivery(delivery.deliveryId);
         }
       exchanges.reconcile();
       schedule.control(request.versionId);
@@ -383,7 +385,9 @@ export const supervisionDispatchModule: ServerModule = {
         holds.some(
           (issue) =>
             issue.cardId !== cardId ||
-            (review !== "probe" && (issue.observed || review?.resolution !== issue.issueId)),
+            (review !== "probe" &&
+              review?.evidenceIssue !== issue.issueId &&
+              (issue.observed || review?.resolution !== issue.issueId)),
         )
       )
         throw new Waiting("Resolve the supervised exception first");
@@ -456,7 +460,11 @@ export const supervisionDispatchModule: ServerModule = {
       if (!proof.ok) throw denied(proof.reason);
     }
 
-    async function prepareCoverage(workspaceId: string, agentId: string | undefined) {
+    async function prepareCoverage(
+      workspaceId: string,
+      agentId: string | undefined,
+      allowEvidence = false,
+    ) {
       const reserved = store.get<Claim>(
         "SELECT * FROM supervision_dispatch_claims WHERE workspaceId = ? OR chatId = ?",
         workspaceId,
@@ -465,28 +473,36 @@ export const supervisionDispatchModule: ServerModule = {
       if (!reserved) return;
       if (!agentId || reserved.chatId !== agentId || reserved.workspaceId !== workspaceId)
         throw denied("This is not the dispatched chat");
-      return slotCoverage(reserved, agentId);
+      return slotCoverage(reserved, agentId, { allowEvidence });
     }
 
     async function slotCoverage(
       reserved: Claim,
       agentId: string,
-      returning = false,
-      resolution?: string,
+      {
+        returning,
+        resolution,
+        allowEvidence,
+      }: { returning?: boolean; resolution?: string; allowEvidence?: boolean } = {},
     ) {
       const { reference } = reserved;
       const slot = slots.lease(reference);
       if (slot?.state !== (returning ? "queued" : "active"))
         throw denied("The workspace does not hold the required slot");
+      const recovery =
+        allowEvidence && agentId === reserved.chatId ? evidenceReturn(reserved) : undefined;
       const checked = await checkCoverage(
         reserved,
         agentId,
-        resolution ? { resolution } : undefined,
+        recovery ? { evidenceIssue: recovery.issueId } : resolution ? { resolution } : undefined,
       );
       return {
         ...checked,
+        recovery,
         ticket: slot.ticket,
         recheck() {
+          if (recovery && !isDeepStrictEqual(recovery, evidenceReturn(reserved)))
+            throw denied("The publication review assignment changed");
           if (!isDeepStrictEqual(slot, slots.lease(reference)))
             throw denied("The active slot changed");
           checked.recheck();
@@ -543,7 +559,7 @@ export const supervisionDispatchModule: ServerModule = {
           review === "probe" ? undefined : review?.recheckRunId,
         );
         if (failure) throw denied(failure);
-        if (review !== "probe" && prs.publicationHeld(workspaceId))
+        if (review !== "probe" && !review?.evidenceIssue && prs.publicationHeld(workspaceId))
           throw denied("Review the held publication on Home");
         if (grant.publication && review !== "probe" && feedback.read(reference)?.state === "hold")
           throw denied("Review the held PR on Home");
@@ -819,8 +835,9 @@ export const supervisionDispatchModule: ServerModule = {
       if (!currentSource()) return false;
       queued(workspaceId);
       try {
-        const coverage = await prepareCoverage(workspaceId, chatId);
-        if (!coverage) return false;
+        const coverage = await prepareCoverage(workspaceId, chatId, true);
+        if (!coverage || (coverage.recovery && runId && coverage.recovery.runId !== runId))
+          return false;
         return () => {
           try {
             coverage.recheck();
@@ -858,10 +875,32 @@ export const supervisionDispatchModule: ServerModule = {
       prepare: prepareReturn,
     });
     const publicationReturn = (reference: string) =>
-      store.get<{ deliveryId: string }>(
-        "SELECT deliveryId FROM supervision_dispatch_publication_returns WHERE reference = ?",
-        reference,
-      )?.deliveryId;
+      store.get<{
+        deliveryId: string;
+        issueId: string | null;
+        sourceRunId: string | null;
+        runId: string | null;
+      }>("SELECT * FROM supervision_dispatch_publication_returns WHERE reference = ?", reference);
+    function evidenceReturn(row: Claim) {
+      const entry = publicationReturn(row.reference);
+      if (!entry?.issueId || !entry.sourceRunId) return;
+      const hold = prs.publicationHold(row.workspaceId);
+      if (
+        hold?.unsentOpening &&
+        hold.issueId === entry.issueId &&
+        latest(row.workspaceId)?.id === (entry.runId ?? entry.sourceRunId) &&
+        slots
+          .exceptions(row.versionId, row.cardId)
+          .some(
+            (issue) =>
+              issue.reference === row.reference &&
+              issue.issueId === entry.issueId &&
+              issue.observed &&
+              issue.cause === "publication",
+          )
+      )
+        return { ...entry, issueId: entry.issueId, sourceRunId: entry.sourceRunId };
+    }
     const deliveries = host.use(DeliveryAdmissionKey)({
       durable: (agent) =>
         agent.kind === "worker"
@@ -883,7 +922,7 @@ export const supervisionDispatchModule: ServerModule = {
         const { workspaceId } = agent;
         const row = reservedFor(workspaceId);
         if (assigned) {
-          if (row && publicationReturn(row.reference) === deliveryId) {
+          if (row && publicationReturn(row.reference)?.deliveryId === deliveryId) {
             if (row.chatId !== agent.id || slots.plan(row.versionId)?.state !== "active")
               return Promise.resolve(false as const);
             return prepareReturn(workspaceId, agent.id);
@@ -1018,9 +1057,9 @@ export const supervisionDispatchModule: ServerModule = {
           const report = row && resolution(row);
           if (!row || report?.state !== "needed" || report.deliveryId !== deliveryId)
             return { next: null };
-          const coverage = await slotCoverage(row, report.agentId, false, report.issueId).catch(
-            () => undefined,
-          );
+          const coverage = await slotCoverage(row, report.agentId, {
+            resolution: report.issueId,
+          }).catch(() => undefined);
           if (!coverage) return { next: null };
           const recheck = () => {
             coverage.recheck();
@@ -1077,9 +1116,10 @@ export const supervisionDispatchModule: ServerModule = {
 
     host.use(BridgeKey).setCoverageReader(async ({ workspaceId, agentId }) => {
       if (takenOver(workspaceId, agentId)) return null;
-      const coverage = await prepareCoverage(workspaceId, agentId);
+      const coverage = await prepareCoverage(workspaceId, agentId, true);
       coverage?.recheck();
       if (!coverage) return null;
+      if (coverage.recovery) return coverage.plan;
       const { plan, publication, line } = coverage;
       return publication ? { ...plan, publication: { ...publication, line } } : plan;
     });
@@ -1184,7 +1224,7 @@ export const supervisionDispatchModule: ServerModule = {
     });
 
     host.use(PipelineAdmissionKey)(async (workspaceId, request, cutOf) => {
-      const coverage = await prepareCoverage(workspaceId, request.askingAgentId);
+      const coverage = await prepareCoverage(workspaceId, request.askingAgentId, true);
       if (!coverage) return;
       const { plan, grantHash, model } = coverage;
       if (
@@ -1196,6 +1236,34 @@ export const supervisionDispatchModule: ServerModule = {
             request.testsFrom !== undefined))
       )
         throw denied("This run is outside the approved member pipelines");
+      const { recovery } = coverage;
+      let admitReview: ((id: string) => void) | undefined;
+      if (recovery) {
+        const source = runs.get(recovery.sourceRunId);
+        if (
+          cutOf ||
+          recovery.runId ||
+          agents.deliveryState(recovery.deliveryId) !== "done" ||
+          request.pipeline !== source.pipelineId ||
+          request.brief !== source.brief ||
+          !!request.bugFix !== !!source.bugFix
+        )
+          throw denied("Only one fresh run of the original publication brief is allowed");
+        const target = feedbackTarget(workspaceId, source.askingAgentId, coverage);
+        const check = await prs
+          .recheckOpening(target, recovery.issueId, recovery.sourceRunId)
+          .catch(() => undefined);
+        if (!check || !("recheck" in check))
+          throw denied("Cannot verify the held publication target");
+        admitReview = (id) => {
+          check.recheck();
+          store.run(
+            "UPDATE supervision_dispatch_publication_returns SET runId = ? WHERE reference = ?",
+            id,
+            coverage.reference,
+          );
+        };
+      }
       const published = coverage.publication && prs.publicationStatus(workspaceId);
       if (published && (!request.askingAgentId || cutOf))
         throw denied("Only a fresh routine fix pipeline can update a supervised PR");
@@ -1213,6 +1281,7 @@ export const supervisionDispatchModule: ServerModule = {
           !isDeepStrictEqual(published, prs.publicationStatus(workspaceId))
         )
           throw denied("Only a fresh routine fix pipeline can update a supervised PR");
+        admitReview?.(runId);
         fix?.(runId);
         store.run("INSERT INTO supervision_dispatch_runs VALUES (?, ?)", runId, grantHash);
         if (coverage.publication && plan.result.kind === "pr" && plan.result.base && !cutOf)
@@ -1365,12 +1434,11 @@ export const supervisionDispatchModule: ServerModule = {
       if (!prior?.chatId) throw denied("Missing dispatch receipt");
       const replacement = scheduled ? work(prior)?.replacement : undefined;
       const report = scheduled ? resolution(prior) : undefined;
-      const coverage = await slotCoverage(
-        prior,
-        replacement ?? prior.chatId,
-        true,
-        report?.state === "needed" ? report.issueId : undefined,
-      );
+      const coverage = await slotCoverage(prior, replacement ?? prior.chatId, {
+        returning: true,
+        ...(report?.state === "needed" && { resolution: report.issueId }),
+        allowEvidence: scheduled && !replacement,
+      });
       return store.transaction(() => {
         coverage.recheck();
         if (scheduled) {
@@ -1445,6 +1513,7 @@ export const supervisionDispatchModule: ServerModule = {
       { reference, cardId }: Member,
       poll?: () => boolean,
       rechecking = false,
+      reviewing = false,
     ): Promise<Observation> {
       const reserved = claim(reference);
       const lease = slots.lease(reference);
@@ -1486,7 +1555,7 @@ export const supervisionDispatchModule: ServerModule = {
             reserved.versionId !== plan.versionId)
         )
           return blocked("Reservation changed", "authority");
-        if (workspaceId && prs.publicationHeld(workspaceId))
+        if (workspaceId && !reviewing && prs.publicationHeld(workspaceId))
           return blocked(
             rechecking ? "Recheck has not verified recovery" : "Publication on hold",
             "publication",
@@ -1699,38 +1768,75 @@ export const supervisionDispatchModule: ServerModule = {
       const { workspaceId, chatId } = row;
       const hold = prs.publicationHold(workspaceId);
       if (!hold?.unsentOpening || hold.issueId !== issueId) return;
-      const idle = () => {
+      const latestRun = latest(workspaceId);
+      if (latestRun?.state !== "passed") return;
+      const previous = publicationReturn(reference);
+      if (previous?.issueId === issueId && previous.runId !== latestRun.id) return;
+      const receipt = supervised(latestRun.id);
+      if (receipt && receipt.grantHash !== row.grantHash) return;
+      const needsReview = !receipt || runs.passedWithoutPublicationEvidence?.(workspaceId);
+      if (needsReview && previous?.issueId === issueId) return;
+      const canReturn = () => {
         const work = activity(reference);
-        return work && !work.busy && !work.failed && !work.pending;
+        if (!work || work.busy || work.failed || work.replacement) return false;
+        // A queued run-end message needs the same lease as the evidence request.
+        return (
+          !work.pending ||
+          (needsReview &&
+            !pipelines.pending(workspaceId) &&
+            !deliveries.pendingStages(workspaceId).length &&
+            !deliveries.state(chatId, true).pending.length)
+        );
       };
-      if (!idle()) return;
+      if (!canReturn()) return;
       try {
         const coverage = await checkCoverage(row, chatId, "probe");
         const target = feedbackTarget(workspaceId, chatId, coverage);
-        const opening = await prs.recheckOpening(target, issueId);
-        if (!opening || !current() || !idle()) return;
+        const opening = await prs.recheckOpening(
+          target,
+          issueId,
+          needsReview ? latestRun.id : undefined,
+        );
+        if (!opening || !current() || !canReturn()) return;
         coverage.recheck();
         if (
-          supervised(opening.runId)?.grantHash !== row.grantHash ||
           prs.declined(workspaceId) ||
-          prs.storedState(workspaceId)
+          prs.storedState(workspaceId) ||
+          latest(workspaceId)?.id !== latestRun.id
+        )
+          return;
+        const source = runs.get(latestRun.id);
+        if (
+          source.askingAgentId !== chatId ||
+          !coverage.plan.allowedPipelines.includes(source.pipelineId)
         )
           return;
         store.transaction(() => {
-          opening.release();
-          store.run(
-            "DELETE FROM supervision_dispatch_exceptions WHERE reference = ? AND issueId = ?",
-            reference,
-            issueId,
-          );
+          const reviewing = "recheck" in opening;
+          if (reviewing) opening.recheck();
+          else {
+            if (opening.runId !== source.id || supervised(source.id)?.grantHash !== row.grantHash)
+              return;
+            opening.release();
+            store.run(
+              "DELETE FROM supervision_dispatch_exceptions WHERE reference = ? AND issueId = ?",
+              reference,
+              issueId,
+            );
+          }
           const delivery = agents.deliverAssigned(
             chatId,
-            "Supervised publication recheck. The opening was rejected before dispatch. Check plan_coverage and the exact reviewed revision again. Inspect the diff, PR text and images for scope and privacy before a fresh open_supervised_pr call. Stop if anything changed. This message grants no permission.",
+            reviewing
+              ? "Supervised publication evidence. Publication remains on hold. Check plan_coverage and run the same approved pipeline once with the original brief and bug-fix setting on the unchanged revision. Stop after the run. Do not publish."
+              : "Supervised publication recheck. The opening was rejected before dispatch. Check plan_coverage and the exact reviewed revision again. Inspect the diff, PR text and images for scope and privacy before a fresh open_supervised_pr call. Stop if anything changed. This message grants no permission.",
           );
           store.run(
-            "INSERT OR REPLACE INTO supervision_dispatch_publication_returns VALUES (?, ?)",
+            `INSERT OR REPLACE INTO supervision_dispatch_publication_returns (reference, deliveryId, issueId, sourceRunId)
+             VALUES (?, ?, ?, ?)`,
             reference,
             delivery,
+            reviewing ? issueId : null,
+            reviewing ? source.id : null,
           );
         });
       } catch {
@@ -1758,6 +1864,13 @@ export const supervisionDispatchModule: ServerModule = {
         decisions[0].answer === RECHECK_PUBLICATION;
       if (rechecking && prior[0]?.observed && plan.state === "active" && current?.())
         await returnOpening(reference, prior[0].issueId, current);
+      const reserved = rechecking && claim(reference);
+      const recovery = reserved && evidenceReturn(reserved);
+      const work = recovery ? activity(reference) : undefined;
+      const reviewing =
+        !!recovery &&
+        recovery.issueId === prior[0]?.issueId &&
+        (!recovery.runId || !!work?.busy || !!work?.pending);
       const {
         cause: observed,
         verified,
@@ -1767,7 +1880,9 @@ export const supervisionDispatchModule: ServerModule = {
         member,
         !prior.length || rechecking ? current : undefined,
         rechecking,
+        reviewing,
       );
+      if (reviewing) return view;
       const cause =
         observed && view.workspaceId && prs.publicationStatus(view.workspaceId)?.published
           ? "publication"

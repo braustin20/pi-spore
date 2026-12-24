@@ -2340,9 +2340,15 @@ Requirements R9.
     proves neither cause nor submission. Report a current pass without supervised evidence separately.
     Never retry an uncertain push, create or merge.
   - Only an opening rejected before the guarded push, with no previous publication, can record a non-send.
-    Pin its assignment, chat and commit IDs. The rejected tool call stays rejected. After **Recheck after review**,
-    active reconciliation needs that exact incident, live assignment, supervised review, clean revision,
-    verified destination, base and empty branch and PR history. Clear only that hold and exception when queuing
+    Pin its assignment, chat, run and commit IDs. The rejected tool call stays rejected. After **Recheck after review**,
+    active reconciliation needs that exact incident, live assignment, clean revision, verified destination,
+    base and empty branch and PR history.
+  - If that passing run lacks supervised publication evidence or an admission receipt, return the original
+    chat for one fresh run of the same approved pipeline, brief and bug-fix setting. Keep the hold and
+    exception. `plan_coverage` omits publication. Recheck the target at admission and bind the fresh run ID
+    to the return. No cut or second attempt. A changed revision or missing proof still blocks publication.
+    Only a fresh successful verification of the supervised review and its matching admission can release the hold.
+    Clear only that hold and exception when queuing
     the original chat's return in the same transaction. Track its assigned delivery in
     `supervision_dispatch_publication_returns`. Normal capacity and lease checks still apply. Neither reading
     nor answering publishes anything. A fresh inspected request must pass every send check.
