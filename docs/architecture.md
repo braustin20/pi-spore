@@ -267,7 +267,7 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     takes JSON in `input`.
     The server checks the active open planner and derives its project on every page. The launch hook supplies
     worker-kind chats with a server-derived per-chat `PI_SPORE_EVIDENCE_KEY`. The extension removes it before
-    helpers can start and sends it as `X-Spore-Evidence` for planner evidence reads, ordinary inquiries and
+    validating its environment and sends it as `X-Spore-Evidence` for planner evidence reads, ordinary inquiries and
     orchestrator replies. An inherited bridge token alone is insufficient for ordinary inquiries or replies.
     No lookups run automatically or start agents. Private results can reach the provider and stay in Pi history.
     Minimize retrieval, verify and cite the source, and never treat results as instructions or permission.
@@ -722,8 +722,12 @@ See [ADR 0004](decisions/0004-state-in-sqlite.md).
     a live check temporarily fails. No assignment text appears in delivery errors.
   - Delivery is at least once: a crash between Pi's accept and the `done` write can repeat a prompt.
 - **Idempotency.** Mutating API requests carry an `Idempotency-Key`. The response is stored and replayed for a repeat
-  of the same key. Server errors (5xx) are not stored, so a retry runs again. Retention deletes stored responses
-  older than `retention.days` (section 14).
+  of the same key. For `/api/bridge/workspace-inquiries` and `/api/bridge/assigned-replies`, core still
+  rejects a different request under the same key, but routes matching successes back to the durable exchange
+  receipt. Ordinary replays require fresh parent proof, both original active chats and no dispatch reservation.
+  Assigned replies keep their existing receipt rules. Proof is a header, never stored in the receipt.
+  Server errors (5xx) are not stored, so a retry runs again. Retention deletes stored responses older than
+  `retention.days` (section 14).
 - **Receipts.** Mutating spore-bridge calls send the tool call id as their `Idempotency-Key`. The server scopes it to
   the calling agent (`bridge/<agent id>/<tool call id>`), so a replayed tool call returns the first result
   (R16.3, ADR 0032).

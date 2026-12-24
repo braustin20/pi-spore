@@ -174,6 +174,13 @@ describe("spore-bridge", () => {
     expect(notices[0]).toContain("PI_SPORE_TOKEN is not set");
   });
 
+  it("strips the parent proof even when bridge initialization fails", () => {
+    vi.stubEnv("PI_SPORE_EVIDENCE_KEY", "parent-only");
+    vi.stubEnv("PI_SPORE_SERVER_PID", "invalid");
+    expect(fakePi().tools.size).toBe(0);
+    expect(process.env.PI_SPORE_EVIDENCE_KEY).toBeUndefined();
+  });
+
   it("blocks a bash command that would stop the server and lets others run", async () => {
     const toolCall = fakePi().handlers.get("tool_call");
     const bash = (command: string) =>

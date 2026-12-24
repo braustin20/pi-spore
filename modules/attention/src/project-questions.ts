@@ -124,14 +124,17 @@ export function registerProjectQuestions(
   const agents = host.use(AgentsKey);
   const workspaces = host.use(WorkspacesKey);
   const replayAsk: ProjectQuestions["replayAsk"] = (call) => {
-    const row = store.get<{ id: string; ask_hash: string }>(
-      `SELECT id, ask_hash FROM attention_project_questions WHERE ask_key = ?
-       UNION ALL SELECT request_id, ask_hash FROM attention_inquiry_calls WHERE ask_key = ?`,
+    const row = store.get<Row & { call_hash: string }>(
+      `SELECT q.*, calls.call_hash FROM (
+         SELECT id, ask_hash AS call_hash FROM attention_project_questions WHERE ask_key = ?
+         UNION ALL SELECT request_id, ask_hash FROM attention_inquiry_calls WHERE ask_key = ?
+       ) calls JOIN attention_project_questions q USING (id)`,
       call.key,
       call.key,
     );
     if (!row) return;
-    match(call, row.ask_hash);
+    match(call, row.call_hash);
+    if (row.inquiry && !row.assignment) checkOrdinary(row);
     return { requestId: row.id, state: "pending" };
   };
 
@@ -174,7 +177,11 @@ export function registerProjectQuestions(
   }
 
   function checkOrdinary(row: Row, live = ordinary(row.project_id, row.workspace_id)) {
-    if (live.agent_id !== row.agent_id || live.planner_id !== row.planner_id)
+    if (
+      row.state === "failed" ||
+      live.agent_id !== row.agent_id ||
+      live.planner_id !== row.planner_id
+    )
       throw new ApiError(409, "chat_changed", "An inquiry chat changed");
   }
 
@@ -547,13 +554,20 @@ export function registerProjectQuestions(
     parent = false,
   ): Promise<ProjectQuestionReceipt> {
     const { requestId } = request;
+    const checkReply = (row: Row) => {
+      if (!row.inquiry || row.assignment) return;
+      if (!parent || caller.agentId !== row.agent_id || caller.workspaceId !== row.workspace_id)
+        throw new ApiError(403, "wrong_chat", "Workspace replies require the orchestrator itself");
+      checkOrdinary(row);
+    };
     const replayAnswer = (): ProjectQuestionReceipt | undefined => {
-      const replay = store.get<{ answer_hash: string; home_id: string | null }>(
-        "SELECT answer_hash, home_id FROM attention_project_questions WHERE answer_key = ?",
+      const replay = store.get<Row & { answer_hash: string }>(
+        "SELECT * FROM attention_project_questions WHERE answer_key = ?",
         call.key,
       );
       if (replay) {
         match(call, replay.answer_hash);
+        checkReply(replay);
         return replay.home_id
           ? { requestId, state: "escalated", homeQuestionId: replay.home_id }
           : { requestId, state: "answered" };
@@ -569,8 +583,6 @@ export function registerProjectQuestions(
         Number("source" in request),
       );
       if (!row) throw new ApiError(404, "question_not_found", "No such project question");
-      if (row.inquiry && !row.assignment && !parent)
-        throw new ApiError(403, "wrong_chat", "Workspace replies require the orchestrator itself");
       if (row.state !== "pending" || (!row.assignment && agents.isClosed(row.agent_id)))
         throw new ApiError(
           409,
@@ -603,7 +615,7 @@ export function registerProjectQuestions(
       if (replay) return replay;
       const row = pending();
       if (check) check();
-      else if (row.inquiry) checkOrdinary(row);
+      else checkReply(row);
       if (
         (check || row.inquiry) &&
         (!row.delivery_id ||

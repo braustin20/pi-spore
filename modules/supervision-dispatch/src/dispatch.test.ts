@@ -601,6 +601,36 @@ it("deduplicates an ordinary clarification and recovers its sourced reply only f
   });
 });
 
+it("rechecks parent proof and both chats before replaying ordinary inquiry and reply receipts", async () => {
+  const { planner, workspace, worker, inquire } = await ordinaryChats();
+  const body = { workspaceId: workspace.id, kind: "status" };
+  const sent = nextJob(worker.id, "done");
+  const receipt = parse(ProjectQuestionReceipt, await (await inquire(body)).json(), "inquiry");
+  await sent;
+  expect((await exchange(planner.id, "workspace-inquiries", body, "ask")).status).toBe(403);
+  expect((await inquire({ ...body, workspaceId: planner.workspaceId })).status).toBe(422);
+  expect(await (await inquire(body, "duplicate")).json()).toEqual(receipt);
+  const reply = (credential?: string, answer = "Ready") =>
+    exchange(
+      worker.id,
+      "assigned-replies",
+      { requestId: receipt.requestId, answer, source: "Checks" },
+      "reply",
+      credential,
+    );
+  const delivered = nextJob(planner.id, "done");
+  const key = proof(worker.id);
+  expect((await reply(key)).status).toBe(200);
+  await delivered;
+  expect((await reply()).status).toBe(403);
+  expect((await reply(proof(planner.id))).status).toBe(403);
+  expect((await reply(key, "Changed")).status).toBe(422);
+  expect((await reply(key)).status).toBe(200);
+  await replace(planner.id);
+  expect((await reply(key)).status).toBe(409);
+  expect((await inquire(body)).status).toBe(403);
+});
+
 it("fails ordinary inquiries visibly instead of redirecting either end after a switch or close", async () => {
   const { planner, workspace, worker, inquire } = await ordinaryChats();
   const status = { workspaceId: workspace.id, kind: "status" };
@@ -610,6 +640,7 @@ it("fails ordinary inquiries visibly instead of redirecting either end after a s
   await chats.stop(worker.id);
   expect((await server.request("POST", `/api/agents/${worker.id}/close`)).status).toBe(200);
   const replacement = (await chats.activeWorker(workspace.id)).id;
+  expect((await inquire(status)).status).toBe(409);
   const second = nextJob(replacement, "done");
   const next = parse(
     ProjectQuestionReceipt,

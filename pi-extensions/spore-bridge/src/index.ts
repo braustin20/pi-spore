@@ -172,6 +172,9 @@ async function runAction(
 }
 
 export default function sporeBridge(pi: ExtensionAPI) {
+  // A spawned helper may inherit the bridge token, never the parent chat's evidence key.
+  const evidenceKey = process.env.PI_SPORE_EVIDENCE_KEY;
+  delete process.env.PI_SPORE_EVIDENCE_KEY;
   let env: BridgeEnv;
   try {
     env = bridgeEnv(process.env);
@@ -182,9 +185,6 @@ export default function sporeBridge(pi: ExtensionAPI) {
     });
     return;
   }
-  // A spawned helper may inherit the bridge token, never the parent chat's evidence key.
-  const evidenceKey = process.env.PI_SPORE_EVIDENCE_KEY;
-  delete process.env.PI_SPORE_EVIDENCE_KEY;
   const client = new BridgeClient(env);
   registerServerGuard(pi, env);
 

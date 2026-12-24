@@ -169,6 +169,13 @@ export function createApp(options: AppOptions): Hono {
           422,
         );
       }
+      // Only the exchange owner can reauthorize a receipt against both live chats.
+      if (
+        stored.status < 300 &&
+        (c.req.path === "/api/bridge/workspace-inquiries" ||
+          c.req.path === "/api/bridge/assigned-replies")
+      )
+        return next();
       return c.newResponse(stored.body, stored.status as 200, {
         "content-type": "application/json",
       });
