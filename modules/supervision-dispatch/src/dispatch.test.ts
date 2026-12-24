@@ -1624,7 +1624,13 @@ const feedbackMessages = () =>
 
 async function reviewedWorkspace(
   next?: "independent" | "dependent",
-  { legacy = false, role = "reviewer", gates = ["check", "test"], polish = false } = {},
+  {
+    legacy = false,
+    role = "reviewer",
+    gates = ["check", "test"],
+    polish = false,
+    fixAfterGates = false,
+  } = {},
 ) {
   const { project, file, caller: planner } = await consent();
   const other = next ? await addCard(project.id, "Next") : undefined;
@@ -1648,11 +1654,11 @@ async function reviewedWorkspace(
     script,
     JSON.stringify({
       worker: [done, done, done],
-      [role]: Array(3).fill({
+      [role]: Array.from({ length: 3 }, (_, i) => ({
         summary: "Reviewed",
-        verdict: "approve",
+        verdict: fixAfterGates && i === 0 ? "revise" : "approve",
         ...(polish && { findings: [{ severity: "minor", title: "Trim" }] }),
-      }),
+      })),
     }),
   );
   const pushes: (readonly string[])[] = [];
@@ -1866,13 +1872,16 @@ async function reviewedWorkspace(
   );
   mkdirSync(join(home, "pipelines"), { recursive: true });
   const pipeline = join(home, "pipelines/default.toml");
+  const reviewer = role && `[[stage]]\nname = "review"\nrole = "${role}"\nmodel = "fake/strong"`;
+  const gateStage = gates.length
+    ? `[[stage]]\nname = "gates"\ngates = ${JSON.stringify(gates)}`
+    : "";
   writeFileSync(
     pipeline,
     [
       'id = "default"',
       '[[stage]]\nname = "implement"\nrole = "worker"\ntier = "route"',
-      role && `[[stage]]\nname = "review"\nrole = "${role}"\nmodel = "fake/strong"`,
-      gates.length ? `[[stage]]\nname = "gates"\ngates = ${JSON.stringify(gates)}` : "",
+      ...(fixAfterGates ? [gateStage, `${reviewer}\nrounds = 2`] : [reviewer, gateStage]),
     ].join("\n"),
   );
   const config = join(project.path, ".pi-spore/config.toml");
@@ -1970,6 +1979,21 @@ it.each([{ gates: [] }, { gates: ["verify"] }])(
     await expect(prepare()).rejects.toMatchObject({ code: "pr_review_required" });
   },
 );
+
+it("refuses gates that passed before a no-op fix even when the reviewer approves again", async () => {
+  const { prepare, reviewed, git, inspection } = await reviewedWorkspace(undefined, {
+    fixAfterGates: true,
+  });
+  expect(reviewed.gateRuns).toMatchObject([{ stage: "gates", state: "passed" }]);
+  expect(reviewed.turns).toMatchObject([
+    { kind: "task" },
+    { kind: "review", report: { verdict: "revise" } },
+    { kind: "fix" },
+    { kind: "review", report: { verdict: "approve" } },
+  ]);
+  expect(git("rev-parse", "HEAD")).toBe(inspection.headId);
+  await expect(prepare()).rejects.toMatchObject({ code: "pr_review_required" });
+});
 
 it("refuses a passing run when only the gates ran again after polish", async () => {
   const { prepare, reviewed } = await reviewedWorkspace(undefined, { polish: true });
