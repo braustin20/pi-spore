@@ -29,10 +29,12 @@ The planner can also search visible user and assistant history and read specific
 closed chats. No session dumps, hidden context, thinking or tool payloads. A fresh chat still inherits no
 conversation. A closed chat stays closed.
 
+The planner can inspect eligible tracked Git text including local edits, uncommitted changes and branch diffs
+in live active or parked checkouts. Never use an archived workspace's old path. Exclude links, secrets,
+ignored, copied and untracked files.
+
 Approved for later implementation, not available through these tools:
 
-- Eligible tracked Git text and diffs including local edits in live active or parked checkouts. Never use an
-  archived workspace's old path. Exclude links, secrets, ignored, copied and untracked files.
 - After checking evidence, request status or one clarification from the exact active ordinary orchestrator
   outside supervision. Bind both chat IDs, deduplicate pending inquiries and never redirect or create a chat.
   Delivery may wake that chat and spend model tokens. No work instructions. Supervised work still requires

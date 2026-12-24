@@ -1,19 +1,25 @@
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { AgentsKey } from "@pi-spore/mod-agents/server";
 import { ArtifactsKey } from "@pi-spore/mod-artifacts/server";
+import { ProjectsKey } from "@pi-spore/mod-projects/server";
 import { WorkspacesKey } from "@pi-spore/mod-workspaces/server";
 import { ApiError, type BridgeCaller, bridgeCaller, type ServerHost } from "@pi-spore/module-api";
 import {
   type ArtifactInfo,
+  FindWorkspaceFiles,
   FindWorkspaces,
+  FoundWorkspaceFiles,
   imageTypeOfPath,
   ListWorkspaceArtifacts,
+  parse,
   parseJsonBody,
   ReadWorkspaceArtifact,
+  ReadWorkspaceFile,
   ReadWorkspaceMessage,
   SearchWorkspaceChats,
   sniffImage,
   type Workspace,
+  WorkspaceFile,
 } from "@pi-spore/shared";
 
 const reference = ({ id, projectId, name, state, planner }: Workspace) => ({
@@ -77,6 +83,7 @@ export function registerWorkspaceEvidence(
 ) {
   const agents = host.use(AgentsKey);
   const workspaces = host.use(WorkspacesKey);
+  const projects = host.use(ProjectsKey);
   const artifacts = host.use(ArtifactsKey);
   // Helpers inherit the bridge token. Only the parent extension keeps this second credential.
   const key = randomBytes(32);
@@ -116,6 +123,55 @@ export function registerWorkspaceEvidence(
       workspaces: matches.slice(page.offset, page.nextOffset).map(reference),
     });
   });
+
+  for (const route of ["files", "source"]) {
+    host.routes.get(`/workspace-evidence/${route}`, async (c) => {
+      const caller = bridgeCaller(c);
+      const proof = c.req.header("x-spore-evidence");
+      const projectId = project(caller, proof);
+      const schema = route === "files" ? FindWorkspaceFiles : ReadWorkspaceFile;
+      const input = parseJsonBody(schema, c.req.query("input") ?? "", "checkout evidence");
+      if (!("path" in input) && input.scope === "source" && !input.query)
+        throw new ApiError(400, "query_required", "Supply part of a relative path");
+      const current = () => {
+        const workspace = target(project(caller, proof), input.workspaceId);
+        if (workspace.state === "archived" || workspaces.archiving().has(workspace.id))
+          throw new ApiError(409, "checkout_unavailable", "No live workspace checkout");
+        return workspace;
+      };
+      const workspace = workspaces.get(current().id);
+      const unavailable = () =>
+        new ApiError(503, "checkout_unavailable", "Cannot inspect this checkout");
+      const owner = await projects.get(projectId).catch(() => {
+        throw unavailable();
+      });
+      const evidence = projects.vcsFor(owner).evidence;
+      if (!evidence)
+        throw new ApiError(422, "not_supported", "No source evidence for this provider");
+      const protection = await workspaces.checkoutProtection(owner, workspace.id).catch(() => {
+        throw unavailable();
+      });
+      current();
+      const result = await evidence.inspect(owner, workspace, protection, input).catch((error) => {
+        if (
+          error instanceof ApiError &&
+          ["file_missing", "checkout_changed", "evidence_truncated"].includes(error.code)
+        )
+          throw error;
+        throw unavailable();
+      });
+      const source = { ...result, workspace: current() };
+      return "text" in result
+        ? c.json(
+            parse(
+              WorkspaceFile,
+              { ...source, ...stringPage(result.text, input.offset ?? 0) },
+              "source evidence",
+            ),
+          )
+        : c.json(parse(FoundWorkspaceFiles, source, "file evidence"));
+    });
+  }
 
   host.routes.get("/workspace-evidence/chats", async (c) => {
     const caller = bridgeCaller(c);

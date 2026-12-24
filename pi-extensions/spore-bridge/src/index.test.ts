@@ -1355,6 +1355,8 @@ describe("project agent tools", () => {
         "find_workspaces",
         "workspace_artifacts_list",
         "workspace_artifacts_read",
+        "workspace_files_find",
+        "workspace_file_read",
         "workspace_chats_search",
         "workspace_message_read",
       ])

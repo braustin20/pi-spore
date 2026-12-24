@@ -7,11 +7,16 @@ import type {
   ChangeScope,
   ChangeScopeKind,
   FileDiff,
+  FindWorkspaceFiles,
+  FoundWorkspaceFiles,
   Isolation,
   Project,
   ProjectConfigView,
   ProjectTrait,
+  ReadWorkspaceFile,
   SettingEntry,
+  Workspace,
+  WorkspaceFile,
 } from "@pi-spore/shared";
 
 /** Where a workspace's copy lives, as a provider made it. */
@@ -108,6 +113,12 @@ export interface IntegrateOps {
   diff(location: WorkspaceLocation, line: string): Promise<string>;
 }
 
+export interface CheckoutProtection {
+  identity: string | null;
+  copied: string[];
+  patterns: string[];
+}
+
 /**
  * A version control provider. Nothing outside a provider branches on `kind`. Optional capabilities are
  * detected by presence.
@@ -144,6 +155,18 @@ export interface VcsProvider {
     warnings: readonly string[],
   ): Promise<{ ok: true } | { ok: false; reason: string }>;
   changes?: ChangeOps;
+  evidence?: {
+    identity(path: string): string;
+    inspect(
+      project: Project,
+      workspace: Workspace,
+      protection: CheckoutProtection,
+      input: FindWorkspaceFiles | ReadWorkspaceFile,
+    ): Promise<
+      | Omit<FoundWorkspaceFiles, "workspace">
+      | Omit<WorkspaceFile, "workspace" | "offset" | "total" | "nextOffset">
+    >;
+  };
   publish?: PublishOps;
   integrate?: IntegrateOps;
 }

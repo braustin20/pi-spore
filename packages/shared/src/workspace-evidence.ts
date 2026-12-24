@@ -1,6 +1,7 @@
-import Type from "typebox";
+import Type, { type Static } from "typebox";
 import { PromptImage } from "./agents.js";
 import { ArtifactInfo } from "./artifacts.js";
+import { ChangeComparison, ChangeStatus } from "./changes.js";
 import { Workspace, WorkspaceState } from "./workspaces.js";
 
 const strict = { additionalProperties: false } as const;
@@ -79,6 +80,51 @@ export const WorkspaceMessage = Type.Object(
   },
   strict,
 );
+
+const scope = Type.Union([
+  Type.Literal("source"),
+  Type.Literal("uncommitted"),
+  Type.Literal("line"),
+]);
+const query = Type.String({ minLength: 1, maxLength: 120, pattern: "\\S" });
+const path = Type.String({ minLength: 1, maxLength: 512 });
+const continuation = { offset: Type.Optional(offset), sha256: Type.Optional(sha256) };
+export const FindWorkspaceFiles = Type.Object(
+  { workspaceId, scope, query: Type.Optional(query), ...continuation },
+  strict,
+);
+export type FindWorkspaceFiles = Static<typeof FindWorkspaceFiles>;
+export const ReadWorkspaceFile = Type.Object({ workspaceId, scope, path, ...continuation }, strict);
+export type ReadWorkspaceFile = Static<typeof ReadWorkspaceFile>;
+
+const revision = ChangeComparison.properties.from;
+const checkout = { workspace, scope, head: revision, from: Type.Optional(revision), sha256 };
+const file = { path, oldPath: Type.Optional(path), status: Type.Optional(ChangeStatus) };
+export const FoundWorkspaceFiles = Type.Object(
+  {
+    ...checkout,
+    files: Type.Array(Type.Object(file, strict), { maxItems: 25 }),
+    coverage: Type.Union([
+      Type.Literal("complete"),
+      Type.Literal("partial"),
+      Type.Literal("truncated"),
+    ]),
+    offset,
+    nextOffset: Type.Optional(offset),
+  },
+  strict,
+);
+export type FoundWorkspaceFiles = Static<typeof FoundWorkspaceFiles>;
+export const WorkspaceFile = Type.Object(
+  {
+    ...checkout,
+    ...file,
+    ...range,
+    text: Type.String({ maxLength: 8192 }),
+  },
+  strict,
+);
+export type WorkspaceFile = Static<typeof WorkspaceFile>;
 
 export const ListWorkspaceArtifacts = Type.Object({ workspaceId, ...page }, strict);
 export const WorkspaceArtifacts = Type.Object({

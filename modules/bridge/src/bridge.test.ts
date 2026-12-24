@@ -1,11 +1,13 @@
 import { execFileSync } from "node:child_process";
 import {
   existsSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -1236,10 +1238,10 @@ describe("project status from a planner", () => {
 });
 
 describe("planner workspace evidence", () => {
-  async function setup() {
+  async function setup(config = "") {
     const launches = join(scratch, "launches");
     const server = await start({ env: { FAKE_PI_RECORD: launches } });
-    const home = await workspace(server, "home");
+    const home = await workspace(server, "home", config);
     const plan = await plannerChat(server, home.workspaceId);
     await json(
       await server.request("POST", `/api/agents/${plan.agentId}/prompt`, { message: "hello" }),
@@ -1260,6 +1262,173 @@ describe("planner workspace evidence", () => {
       );
     return { server, home, plan, get, launches };
   }
+
+  function git(cwd: string, ...args: string[]) {
+    return execFileSync(
+      "git",
+      ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", ...args],
+      { cwd, encoding: "utf8" },
+    ).trim();
+  }
+
+  async function checkout() {
+    const folder = join(scratch, "home");
+    mkdirSync(folder);
+    git(folder, "init", "-q", "-b", "main");
+    writeFileSync(join(folder, "entry.ts"), "base\n");
+    writeFileSync(join(folder, ".env"), "excluded\n");
+    git(folder, "add", "-f", "entry.ts", ".env");
+    git(folder, "commit", "-qm", "base");
+    writeFileSync(join(folder, "private.txt"), "excluded copy");
+    const ctx = await setup('[worktree]\ncopy = ["private.txt"]');
+    const { projectId } = await json(await ctx.get("workspaces", {}));
+    const {
+      workspace: { id: workspaceId, path },
+    } = await json<{ workspace: { id: string; path: string } }>(
+      await ctx.server.request("POST", "/api/workspaces", {
+        projectId,
+        name: "Work",
+        isolation: "new",
+      }),
+      201,
+    );
+    return { ...ctx, workspaceId, path };
+  }
+
+  it("pages tracked local edits and both diff scopes with pinned references in a parked worktree", async () => {
+    const { server, workspaceId, path, get, launches } = await checkout();
+    const from = git(path, "rev-parse", "HEAD");
+    git(path, "mv", "entry.ts", "renamed.ts");
+    git(path, "commit", "-qm", "rename");
+    const head = git(path, "rev-parse", "HEAD");
+    const local = `${"x".repeat(8191)}🌿edited\n`;
+    writeFileSync(join(path, "renamed.ts"), local);
+    await json(await server.request("POST", `/api/workspaces/${workspaceId}/park`));
+    const file = { workspaceId, path: "renamed.ts" };
+    const listing = await json(await get("files", { workspaceId, scope: "line" }));
+    expect(listing).toMatchObject({
+      head,
+      from,
+      coverage: "complete",
+      files: [{ status: "renamed", path: file.path, oldPath: "entry.ts" }],
+    });
+    expect(await json(await get("source", { ...file, scope: "line" }))).toMatchObject({
+      head,
+      from,
+      oldPath: "entry.ts",
+      text: expect.stringContaining("rename to renamed.ts"),
+    });
+    for (const scope of ["source", "uncommitted"]) {
+      const query = { workspaceId, scope, query: "NAMED" };
+      expect(await json(await get("files", query))).toMatchObject({
+        workspace: { id: workspaceId, state: "parked" },
+        head,
+        files: [{ path: file.path }],
+      });
+      expect(await json(await get("files", { ...query, query: "absent" }))).toMatchObject({
+        coverage: "complete",
+        files: [],
+      });
+      const first = await json(await get("source", { ...file, scope }));
+      expect(first).toMatchObject({ scope, head, path: file.path, nextOffset: expect.any(Number) });
+      const next = { ...file, scope, offset: first.nextOffset, sha256: first.sha256 };
+      const last = await json(await get("source", next));
+      const text = `${first.text}${last.text}`;
+      if (scope === "source") expect(text).toBe(local);
+      else expect(text).toContain(`-base\n+${local}`);
+      writeFileSync(join(path, file.path), "new edit\n");
+      expect((await get("source", next)).status).toBe(409);
+      writeFileSync(join(path, file.path), local);
+    }
+    expect(readFileSync(launches, "utf8").trim().split("\n")).toHaveLength(1);
+  });
+
+  it("excludes protected rename sides, ignored, copied, linked and untracked content from discovery and reads", async () => {
+    const { get, workspaceId, path, home } = await checkout();
+    git(path, "mv", ".env", "ordinary.txt");
+    writeFileSync(join(path, ".gitignore"), "ignored.txt\n");
+    for (const name of ["ignored.txt", "config.local.toml", "hard.txt", "link.txt"])
+      writeFileSync(join(path, name), "excluded");
+    git(path, "add", "-f", ".");
+    writeFileSync(join(home.folder, ".pi-spore", "config.toml"), "");
+    writeFileSync(join(path, "untracked.txt"), "excluded");
+    for (const [name, link] of [
+      ["link.txt", symlinkSync],
+      ["hard.txt", linkSync],
+    ] as const) {
+      rmSync(join(path, name));
+      link(join(path, "untracked.txt"), join(path, name));
+    }
+    for (const scope of ["source", "uncommitted", "line"]) {
+      if (scope === "line") git(path, "commit", "-qm", "tracked");
+      const page = await json(await get("files", { workspaceId, scope, query: "." }));
+      expect(page.files).toEqual(scope === "source" ? [{ path: "entry.ts" }] : []);
+      const names =
+        scope === "source"
+          ? [
+              "ordinary.txt",
+              "ignored.txt",
+              "private.txt",
+              "link.txt",
+              "hard.txt",
+              "untracked.txt",
+              "config.local.toml",
+              "../entry.ts",
+              ":(glob)*",
+            ]
+          : ["ordinary.txt", "ignored.txt", "private.txt"];
+      for (const name of names) {
+        const response = await get("source", { workspaceId, scope, path: name });
+        expect(response.status, name).toBe(404);
+        expect(await response.text()).not.toContain(scratch);
+      }
+    }
+    writeFileSync(join(path, "ordinary.txt"), "local change\n");
+    for (const scope of ["source", "uncommitted"]) {
+      expect((await get("source", { workspaceId, scope, path: "ordinary.txt" })).status).toBe(404);
+    }
+  });
+
+  it("continues past an empty partial file page and reports truncation and stale inventory", async () => {
+    const { get, workspaceId, path } = await checkout();
+    for (let n = 0; n < 25; n++) writeFileSync(join(path, `.sample-${n}`), "excluded");
+    writeFileSync(join(path, "sample.txt"), "x".repeat(512 * 1024 + 1));
+    git(path, "add", ".");
+    const find = { workspaceId, scope: "source", query: "sample" };
+    const first = await json(await get("files", find));
+    expect(first).toMatchObject({ files: [], coverage: "partial", nextOffset: 25 });
+    const next = { ...find, offset: first.nextOffset, sha256: first.sha256 };
+    expect(await json(await get("files", next))).toMatchObject({
+      files: [],
+      coverage: "truncated",
+    });
+    git(path, "rm", "-qf", "sample.txt");
+    expect((await get("files", next)).status).toBe(409);
+  });
+
+  it("rejects foreign, unauthorized, archived, missing and replaced checkouts without waking an agent", async () => {
+    const { get, server, workspaceId, path, home, plan, launches } = await checkout();
+    const read = { workspaceId, path: "entry.ts", scope: "source" };
+    const foreign = await workspace(server, "other");
+    expect((await get("source", { ...read, workspaceId: foreign.workspaceId })).status).toBe(404);
+    for (const chat of [home, plan]) {
+      const call = asAgent(server, chat.agentId, chat.workspaceId, chat === plan);
+      expect((await call("GET", "workspace-evidence/source")).status).toBe(403);
+    }
+    expect((await get("source", { ...read, revision: "main" })).status).toBe(400);
+    expect((await get("source", { ...read, workspaceId: home.workspaceId })).status).toBe(200);
+    await json(
+      await server.request("POST", `/api/workspaces/${home.workspaceId}/archive`, { force: true }),
+    );
+    expect((await get("source", { ...read, workspaceId: home.workspaceId })).status).toBe(409);
+    renameSync(path, `${path}-old`);
+    expect((await get("source", read)).status).toBe(503);
+    mkdirSync(path);
+    writeFileSync(join(path, ".git"), readFileSync(join(`${path}-old`, ".git")));
+    writeFileSync(join(path, "entry.ts"), "excluded");
+    expect((await get("source", read)).status).toBe(503);
+    expect(readFileSync(launches, "utf8").trim().split("\n")).toHaveLength(1);
+  });
 
   async function closeChat(
     server: TestServer,

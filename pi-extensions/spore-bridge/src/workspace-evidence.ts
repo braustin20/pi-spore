@@ -1,14 +1,18 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import {
+  FindWorkspaceFiles,
   FindWorkspaces,
+  FoundWorkspaceFiles,
   FoundWorkspaces,
   ListWorkspaceArtifacts,
   ReadWorkspaceArtifact,
+  ReadWorkspaceFile,
   ReadWorkspaceMessage,
   SearchWorkspaceChats,
   WorkspaceArtifact,
   WorkspaceArtifacts,
   WorkspaceChatMatches,
+  WorkspaceFile,
   WorkspaceMessage,
 } from "@pi-spore/shared";
 import type { TSchema } from "typebox";
@@ -39,6 +43,30 @@ export function registerWorkspaceEvidence(
     parameters: FindWorkspaces,
     async execute(_id, params, signal) {
       const page = await get(FoundWorkspaces, "workspaces", params, signal);
+      return { content: [text(page)], details: undefined };
+    },
+  });
+  pi.registerTool({
+    name: "workspace_files_find",
+    label: "Find workspace files or changes",
+    description:
+      "Find tracked text by case-insensitive relative path substring (query required for source, optional for changes). Scope: source includes local edits, uncommitted compares HEAD to the working tree, line compares the branch to its merge base. Active or parked Git checkout only. Continue even empty partial pages with offset = nextOffset and the same sha256. Truncated means gaps.",
+    promptSnippet: "Locate eligible tracked paths or changes in a live workspace",
+    parameters: FindWorkspaceFiles,
+    async execute(_id, params, signal) {
+      const page = await get(FoundWorkspaceFiles, "files", params, signal);
+      return { content: [text(page)], details: undefined };
+    },
+  });
+  pi.registerTool({
+    name: "workspace_file_read",
+    label: "Read workspace source or diff",
+    description:
+      "Read one relative path as tracked text including local edits (source) or a single file diff (uncommitted or line). Use the new path for renames. Start without sha256. Continue with offset = nextOffset (UTF-16 units) and this read's sha256, not the list's. Restart on change.",
+    promptSnippet: "Check a specific live workspace file or diff",
+    parameters: ReadWorkspaceFile,
+    async execute(_id, params, signal) {
+      const page = await get(WorkspaceFile, "source", params, signal);
       return { content: [text(page)], details: undefined };
     },
   });

@@ -118,7 +118,7 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     `agentOverrides.orchestrator` (ADR 0175), launch with
     `PLANNER_CHAT_TOOLS` (the side chat tools plus `project_status`, `find_workspaces`,
     `workspace_artifacts_list`, `workspace_artifacts_read`, `workspace_chats_search`, `workspace_message_read`,
-    `answer_project_question`,
+    `workspace_files_find`, `workspace_file_read`, `answer_project_question`,
     `ask_assigned_orchestrator`, `propose_supervision`, `review_supervision`, `request_supervision_approval`,
     `knowledge_search`, `knowledge_read`, `memory_list`, `memory_read`, `memory_save`,
     `memory_correct`, `memory_forget`, `kanban_list_cards`, `kanban_read_card`, `kanban_add_card`,
@@ -262,7 +262,8 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
   - Workspace evidence ([ADR 0248](decisions/0248-workspace-evidence.md)): `find_workspaces` searches retained
     records by name or ID substring and state, including planner and run workspaces. `workspace_artifacts_list`
     and `workspace_artifacts_read` take an exact workspace ID (section 11f). Each GET under
-    `/api/bridge/workspace-evidence/` (`workspaces`, `artifacts`, `file`, `chats`, `message`) takes JSON in `input`.
+    `/api/bridge/workspace-evidence/` (`workspaces`, `artifacts`, `file`, `chats`, `message`, `files`, `source`)
+    takes JSON in `input`.
     The server checks the active open planner and derives its project on every page. The launch hook supplies
     a server-derived per-chat `PI_SPORE_EVIDENCE_KEY`. The extension removes it before helpers can start
     and sends it as `X-Spore-Evidence` only for these reads. An inherited bridge token alone is insufficient.
@@ -283,6 +284,12 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
       with `nextOffset`. The server signs positions against the chat and file version, separately for continuations
       and reads. Search again after a session change or server restart. It rechecks the caller, workspace and chat
       after reading. No lookup activates a workspace or reopens a chat.
+    - `workspace_files_find` (`files`) checks up to 25 candidate paths per page. A case-insensitive relative
+      path substring is required for `source`, optional for `uncommitted` or `line` changes. `workspace_file_read`
+      (`source`) takes the same workspace ID and scope and one exact path (new name for a rename). It returns
+      up to 8,192 UTF-16 units. Cite the workspace, scope, paths, HEAD, merge base if present, hash and offset.
+      Continue each operation with its own `sha256` and `nextOffset`. Even empty pages can be partial. Truncated
+      results leave gaps. A changed fingerprint means start again. See section 11d for eligibility and limits.
   - `ask_project_agent` `{ question, scope, cardId?, disposition? }`, only in an ordinary orchestrator chat outside a
     run and not in a helper: posts `POST /api/bridge/project-questions` with the tool call id as receipt, returns the
     receipt, and ends the turn. The question and later advice are untrusted, not user permission. `cardId` may be
@@ -761,6 +768,7 @@ export interface VcsProvider {
   // Optional capabilities, detected by presence:
   lines?: { list(project) };                             // branches (git)
   changes?: ChangeOps;                                   // scopes, files, diffs, records (git)
+  evidence?: { identity(path); inspect(project, workspace, protection, input) }; // restricted file evidence
   publish?: PublishOps;                                  // push a line, never force (git)
   integrate?: IntegrateOps;                              // join lines in a run's copy (git)
   verifyCheckout?(location, recordIds, warnings);         // check the copy's history without changing it
@@ -2176,6 +2184,18 @@ See [ADR 0050](decisions/0050-terminals.md). Requirements R13.
 See [ADR 0090](decisions/0090-changes-and-pull-requests.md) and [ADR 0186](decisions/0186-changed-file-content.md).
 Requirements R8.
 
+- Planner evidence uses the optional provider `evidence` capability directly, not the Changes tab. Git checks
+  the real project root, worktree registration, recorded branch and HEAD. Workspace creation records a fingerprint
+  of the root and Git marker and the relative paths actually copied. Older rows need verifiable creation times
+  and use the configured copy rules. No archived or archiving workspace, checkout creation or fetch.
+  `source` uses the current tracked working file. `uncommitted` compares HEAD to the working tree, `line` the
+  unique merge base to HEAD. No caller-supplied revision, external diff or text conversion. The index and raw
+  inventories are each limited to 8 MiB. Check both paths of a rename, including staged and branch renames
+  before reading a working file. Only regular UTF-8 text up to 512 KiB per side. Exclude links, nested
+  repositories, hidden paths, common secret and local config names, ignored files, copy paths and untracked
+  files. These checks cannot detect secrets in otherwise eligible text.
+  The bridge checks the planner and target again after the lookup. A missing eligible file, unavailable checkout,
+  stale continuation and size limit give distinct errors without a disk path.
 - The `changes` module (not core, requires `projects`, `workspaces`, `agents`) reads a workspace's changes through
   its provider's `changes` capability (section 7). Projects without it (folders) answer 422 `not_supported`; a
   workspace whose folder is gone answers 409 `folder_missing`.
