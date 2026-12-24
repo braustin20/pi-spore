@@ -71,7 +71,7 @@ export function registerSupervisionTools(
           (create
             ? "Open the one new PR only with publication in live plan_coverage."
             : "Update only for an assigned routine PR fix, using the original PR text.") +
-          " Require full passing review and gates. Inspect the exact outgoing diff, text and images for scope, checks and privacy. Supply the approved repository, line, base and full base and reviewed head commit IDs. Never retry an uncertain send. Call alone and stop.",
+          " Every configured step must pass on the final revision. Without publication.policy = configured, independent review and gates are mandatory. Inspect the exact outgoing diff, text and images for scope, checks and privacy. Supply the approved repository, line, base and full base and head commit IDs. Never retry an uncertain send. Call alone and stop.",
         parameters: PublicationInspection,
         async execute(toolCallId, params, signal) {
           const { pr } = await client.call(

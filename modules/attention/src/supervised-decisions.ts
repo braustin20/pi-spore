@@ -47,7 +47,7 @@ const reasons: Record<ExceptionCause, string> = {
 function fallback(cause: ExceptionCause, detail?: string) {
   if (cause === "publication")
     return {
-      question: "What should happen to this supervised PR?",
+      question: "What should happen to this supervised publication?",
       reason: detail ?? reasons.publication,
       tried:
         "Checked publication evidence. Keep on hold until resolved. Rechecking cannot adopt a new head, retry a send or expand permission.",

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { ApiError, type ServerHost } from "@pi-spore/module-api";
-import { PublicationInspection, type SupervisionSubject } from "@pi-spore/shared";
+import { PublicationInspection, SupervisionSubject } from "@pi-spore/shared";
 import Type, { type Static } from "typebox";
 
 const strict = { additionalProperties: false };
@@ -8,7 +8,10 @@ const id = Type.String({ pattern: "^\\S+$" });
 const member = { projectId: id, versionId: id, cardId: id };
 export const model = "spore/auto";
 const Publication = Type.Object(
-  { repository: PublicationInspection.properties.repository },
+  {
+    repository: PublicationInspection.properties.repository,
+    policy: SupervisionSubject.properties.publicationPolicy,
+  },
   strict,
 );
 export const Authorization = Type.Object(
@@ -50,6 +53,7 @@ export function issuePlan(
     activeLimit,
     isolation,
     repository,
+    publicationPolicy,
     delegatePRs,
   }: SupervisionSubject,
 ) {
@@ -71,7 +75,11 @@ export function issuePlan(
       model,
       isolation,
       permission: "start-and-plan",
-      ...(result.kind === "pr" && delegatePRs && repository && { publication: { repository } }),
+      ...(result.kind === "pr" &&
+        delegatePRs &&
+        repository && {
+          publication: { repository, ...(publicationPolicy && { policy: publicationPolicy }) },
+        }),
       base: result.base,
       bindings: prerequisites.map(({ cardId, workspaceId, versionId }) =>
         workspaceId

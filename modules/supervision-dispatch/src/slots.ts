@@ -108,6 +108,13 @@ export const MIGRATIONS = [
   // Previously no user approval could include publication. Keep claims bound, but deny sends.
   `UPDATE supervision_dispatch_grants SET active = 0
    WHERE json_type(authorization, '$.publication') IS NOT NULL`,
+  `CREATE TABLE supervision_dispatch_publication_returns (
+    reference TEXT PRIMARY KEY REFERENCES supervision_dispatch_claims,
+    deliveryId TEXT NOT NULL
+  )`,
+  `ALTER TABLE supervision_dispatch_publication_returns ADD COLUMN issueId TEXT;
+   ALTER TABLE supervision_dispatch_publication_returns ADD COLUMN sourceRunId TEXT;
+   ALTER TABLE supervision_dispatch_publication_returns ADD COLUMN runId TEXT;`,
 ];
 
 export const Control = Type.Object(
