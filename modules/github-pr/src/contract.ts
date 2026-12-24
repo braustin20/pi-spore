@@ -77,9 +77,21 @@ export interface PullRequests {
     assigned: (workspaceId: string) => string | undefined,
   ): void;
   publicationHeld(workspaceId: string): boolean;
+  publicationHold(
+    workspaceId: string,
+  ): { issueId: string; detail: string; unsentOpening: boolean } | undefined;
+  recheckOpening(
+    target: PublicationTarget,
+    issueId: string,
+  ): Promise<
+    | {
+        runId: string;
+        release(): void;
+      }
+    | undefined
+  >;
   unreconciledPublications(): {
     workspaceId: string;
-    reference: string;
     at: number;
     detail: string;
   }[];

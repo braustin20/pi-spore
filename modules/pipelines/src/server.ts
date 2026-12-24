@@ -3901,6 +3901,10 @@ export const pipelinesModule: ServerModule = {
         readDecline = read;
       },
       reviewedPr,
+      passedWithoutPublicationEvidence(workspaceId) {
+        const run = newestRun(workspaceId);
+        return run?.state === "passed" && !prOf(run)?.supervised;
+      },
       async reviewedPublication({ workspaceId, agentId }, current) {
         const run = newestRun(workspaceId);
         const review = run && prOf(run);

@@ -2513,8 +2513,9 @@ it("revokes pre-activation publication grants without reopening ordinary routes"
   timeout: 15_000,
 }, async () => {
   const { send, pushes, restart } = await reviewedWorkspace();
+  server.store.run("DROP TABLE supervision_dispatch_publication_returns");
   server.store.run(
-    "DELETE FROM core_migrations WHERE module = 'supervision-dispatch' AND version = 12",
+    "DELETE FROM core_migrations WHERE module = 'supervision-dispatch' AND version >= 12",
   );
   await restart();
   expect((await send()).status).toBe(403);
@@ -2626,10 +2627,105 @@ it("will not replace the inspected text after a push even across restart", {
   expect(creates).toHaveLength(0);
 });
 
+async function publicationMember(projectId: string) {
+  const response = await server.request(
+    "GET",
+    `/api/supervision-dispatch/projects/${projectId}/plans`,
+  );
+  return parse(SupervisionPlans, await response.json(), "plans")[0]?.members[0];
+}
+
+it("explains a rejected opening and returns only the original assignment after a fresh recheck", {
+  timeout: 20_000,
+}, async () => {
+  const {
+    caller,
+    reference,
+    project,
+    target,
+    send,
+    pushes,
+    creates,
+    restart,
+    other,
+    otherSettled,
+  } = await reviewedWorkspace("dependent");
+  if (!other) throw new Error("Missing dependent");
+  target.pullRequests.totalCount = 1;
+  expect((await send()).status).toBe(409);
+  expect(pushes).toHaveLength(0);
+  await restart(true);
+  await reconciled(exceptionOpen);
+  const [decision] = await homeQuestions();
+  expect(decision?.question).toContain("No push or PR creation was submitted");
+  expect(decision?.question).toContain("branch or PR history");
+  expect(await publicationMember(project.id)).toMatchObject({
+    state: "blocked",
+    decisionId: decision?.id,
+    publication: { notice: expect.stringContaining("branch or PR history") },
+  });
+  expect(await publicationNotices()).toEqual([]);
+  await post(`/api/attention/questions/${decision?.id}/answer`, { answer: "Recheck after review" });
+  await drained();
+  expect(prs.publicationHeld(caller.workspaceId)).toBe(true);
+  await control("pause", 1);
+  target.pullRequests.totalCount = 0;
+  await drained();
+  expect(prs.publicationHeld(caller.workspaceId)).toBe(true);
+  await control("resume", 2);
+  await reconciled(() => !prs.publicationHeld(caller.workspaceId) && settled(reference));
+  expect(
+    server.store.all(
+      "SELECT agent_id FROM agents_deliveries WHERE message LIKE 'Supervised publication recheck.%' AND state = 'done'",
+    ),
+  ).toEqual([{ agent_id: caller.agentId }]);
+  expect(pushes).toHaveLength(0);
+  expect(creates).toHaveLength(0);
+  expect(cards.get(other).workspaceId).toBeUndefined();
+  expect((await send("pr", undefined, "call-1")).status).toBe(409);
+  expect((await send()).status).toBe(201);
+  await reconciled(otherSettled);
+  expect(cards.get(other).workspaceId).toBeTruthy();
+  expect(pushes).toHaveLength(1);
+  expect(creates).toHaveLength(1);
+});
+
+it("keeps a legacy hold unknown and separates missing review today from the cause", {
+  timeout: 15_000,
+}, async () => {
+  const { caller, project, reviewed, restart, pushes, creates, send } = await reviewedWorkspace();
+  server.store.run("INSERT INTO github_pr_holds (workspaceId) VALUES (?)", caller.workspaceId);
+  server.store.run("UPDATE pipelines_runs SET pr_review = NULL WHERE id = ?", reviewed.id);
+  await restart(true);
+  await reconciled(exceptionOpen);
+  const [decision] = await homeQuestions();
+  if (!decision) throw new Error("Missing publication decision");
+  expect(decision.question).toContain("Cause and submission status unknown");
+  expect(decision.question).toContain("no supervised publication evidence");
+  expect((await publicationMember(project.id))?.publication?.notice).toContain("Do not retry");
+  server.store.run(
+    "UPDATE attention_questions SET question = ? WHERE id = ?",
+    "Inspect the delegated publication",
+    decision.id,
+  );
+  await restart(true);
+  await drained();
+  expect(await homeQuestions()).toMatchObject([
+    { id: decision.id, question: expect.stringContaining("submission status unknown") },
+  ]);
+  expect(await publicationNotices()).toEqual([]);
+  await post(`/api/attention/questions/${decision.id}/answer`, { answer: "Recheck after review" });
+  await drained();
+  expect((await send()).status).toBe(409);
+  expect(await publicationNotices()).toHaveLength(1);
+  expect(pushes).toHaveLength(0);
+  expect(creates).toHaveLength(0);
+});
+
 it("holds a lost create response once on Home without claiming the discoverable match", {
   timeout: 15_000,
 }, async () => {
-  const { caller, hooks, send, restart, creates, pushes } = await reviewedWorkspace();
+  const { caller, hooks, send, restart, creates, pushes, project } = await reviewedWorkspace();
   hooks.lost = true;
   const response = await send();
   expect(response.status).toBe(409);
@@ -2640,9 +2736,24 @@ it("holds a lost create response once on Home without claiming the discoverable 
   expect(prs.storedState(caller.workspaceId)).toBeUndefined();
   expect((await send()).status).toBe(409);
   await drained();
-  expect(await homeQuestions()).toHaveLength(1);
-  expect((await control("end", 1)).status).toBe(200);
+  const decisions = await homeQuestions();
+  expect(decisions).toHaveLength(1);
+  expect(decisions[0]?.question).toContain("PR creation");
+  expect(decisions[0]?.question).toContain("Do not retry");
+  expect(decisions[0]?.question).not.toContain("private diagnostic");
+  expect((await publicationMember(project.id))?.publication?.notice).toContain("Do not retry");
+  await restart(true);
+  await drained();
+  expect(await homeQuestions()).toEqual(decisions);
   expect(await publicationNotices()).toEqual([]);
+  await post(`/api/attention/questions/${decisions[0]?.id}/answer`, {
+    answer: "Recheck after review",
+  });
+  await drained();
+  expect(prs.storedState(caller.workspaceId)).toBeUndefined();
+  expect((await send()).status).toBe(409);
+  expect((await control("end", 1)).status).toBe(200);
+  expect(await publicationNotices()).toHaveLength(1);
   expect(pushes).toHaveLength(1);
   expect(creates).toHaveLength(1);
 });

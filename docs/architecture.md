@@ -2333,11 +2333,19 @@ Requirements R9.
     needs fresh evidence of resolution against the same binding; it cannot clear an uncertain submission.
   - Pause stops new sends. End is permanent. Resume or restart needs a fresh inspected request for the same
     intent. Skip a confirmed push and reconcile a returned PR identity without recreating it. Never infer
-    ownership from a matching branch or PR. An interrupted submission without a receipt, ambiguous target or
-    incomplete review leaves a sticky `github_pr_holds` entry. Dispatch raises a supervised evidence exception
-    on Home. An answer alone cannot clear it. After End the scheduler stays off. In every plan state,
-    Home shows a read-only notice for an unreconciled submission with the known outcome, including
-    the PR number if confirmed, unless a supervised decision already covered it. No automatic retries.
+    ownership from a matching branch or PR. After End the scheduler stays off.
+  - `github_pr_holds` records the incident, last verified check and a fixed cause code. Combine it with the
+    durable send phase for the outcome and next step. Current work and Home show the same diagnosis without
+    needing an active lease. Use the open decision instead of a second notice. An old hold without a receipt
+    proves neither cause nor submission. Report a current pass without supervised evidence separately.
+    Never retry an uncertain push, create or merge.
+  - Only an opening rejected before the guarded push, with no previous publication, can record a non-send.
+    Pin its assignment, chat and commit IDs. The rejected tool call stays rejected. After **Recheck after review**,
+    active reconciliation needs that exact incident, live assignment, supervised review, clean revision,
+    verified destination, base and empty branch and PR history. Clear only that hold and exception when queuing
+    the original chat's return in the same transaction. Track its assigned delivery in
+    `supervision_dispatch_publication_returns`. Normal capacity and lease checks still apply. Neither reading
+    nor answering publishes anything. A fresh inspected request must pass every send check.
   - On the active reconciliation job, `PullRequestsKey.mergePublication`
     checks the reviewed revision, checkout, current gates and grant. Read GitHub again after admission,
     including the original PR, base, head, checks, reviews and exact feedback verdicts. Route changed

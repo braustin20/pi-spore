@@ -43,6 +43,64 @@ interface Publication {
   url: string | null;
 }
 
+const causes = {
+  publication_review_missing:
+    "The newest run has no supervised publication evidence. A pass alone is not enough. Get fresh review under an approved plan.",
+  pr_review_required:
+    "Cannot verify supervised review. Check the clean revision, pipeline steps and proofs.",
+  publication_evidence:
+    "The reviewed run lacks the matching assignment receipt. Verify the supervised run.",
+  publication_target:
+    "Cannot verify the destination. Check the Git remote, branch and approved base commit.",
+  publication_conflict:
+    "Conflicting branch or PR history. Inspect the branch and prior PRs on GitHub.",
+  push_failed: "The Git push guard or push failed. Check the destination and branch on GitHub.",
+  workspace_pr_asked: "An existing PR approval blocks this request. Review it on Home.",
+  unknown: "Verification failed. Check the assignment, revision and GitHub target.",
+};
+type Step =
+  | "Assigned chat"
+  | "Delegation"
+  | "Supervised review"
+  | "Git destination"
+  | "GitHub history";
+interface HoldEvidence {
+  at: number;
+  issueId: string;
+  step: Step;
+  cause: keyof typeof causes;
+  opening?: { reference: string; agentId: string; headId: string; baseId: string };
+}
+
+function diagnosis(row?: Publication, evidence?: HoldEvidence) {
+  if (row?.mergeSubmittedAt != null && !row.mergeOid)
+    return `Merge submitted for PR #${row.number}. Verify it on GitHub before continuing. Do not retry.`;
+  if (row?.phase === "creating")
+    return "The branch was pushed. PR creation may have been submitted but could not be confirmed. Check GitHub. Do not retry or adopt a discovered PR.";
+  if (row?.phase === "pushing")
+    return `GitHub history verified. The ${row.number ? `update push for PR #${row.number}` : "push"} may have been submitted but could not be confirmed. Check the remote branch. Do not retry.`;
+  const prior =
+    row?.phase === "confirmed"
+      ? `GitHub PR #${row.number} needs verification.`
+      : row?.phase === "pushed"
+        ? "The branch was pushed. No PR was requested."
+        : row?.phase === "published"
+          ? `PR #${row.number} was already published. ${evidence ? "No new push was submitted." : "Check its head on GitHub. Do not retry."}`
+          : "";
+  if (!evidence)
+    return (
+      prior ||
+      "Cause and submission status unknown. Check the remote branch and PR history on GitHub. Do not retry."
+    );
+  const effect = evidence.opening
+    ? "No push or PR creation was submitted."
+    : prior || "Submission status unknown.";
+  const next = evidence.opening
+    ? "Only the assigned chat can make a fresh request after a successful recheck."
+    : "Verify on GitHub. Do not retry.";
+  return `${effect} ${evidence.step} verified. ${causes[evidence.cause]} ${next}`;
+}
+
 export interface Delegated {
   caller: BridgeCaller;
   inspection: PublicationInspection;
@@ -89,34 +147,41 @@ export function publications(
     store.get<Publication>("SELECT * FROM github_pr_publications WHERE workspaceId = ?", id);
   const held = (id: string) =>
     !!store.get("SELECT 1 FROM github_pr_holds WHERE workspaceId = ?", id);
-  const hold = (id: string) => {
-    if (store.run("INSERT OR IGNORE INTO github_pr_holds VALUES (?)", id).changes)
-      local.changed(id);
-  };
   // A process may have died after submission and before saving the receipt.
-  store.run(`INSERT OR IGNORE INTO github_pr_holds SELECT workspaceId FROM github_pr_publications
+  store.run(`INSERT OR IGNORE INTO github_pr_holds (workspaceId) SELECT workspaceId FROM github_pr_publications
     WHERE phase IN ('pushing', 'creating')`);
+
+  function publicationHold(id: string) {
+    const hold = store.get<{ evidence: string | null }>(
+      "SELECT evidence FROM github_pr_holds WHERE workspaceId = ?",
+      id,
+    );
+    if (!hold) return;
+    const evidence: HoldEvidence | undefined = hold.evidence
+      ? JSON.parse(hold.evidence)
+      : undefined;
+    const row = load(id);
+    let detail = diagnosis(row, evidence);
+    if (!evidence && !row && pipelines.passedWithoutPublicationEvidence?.(id))
+      detail += ` Current blocker: ${causes.publication_review_missing}`;
+    return { issueId: evidence?.issueId ?? `publication:${id}`, detail, evidence };
+  }
 
   function unreconciledPublications() {
     return store
-      .all<Publication>(`SELECT * FROM github_pr_publications WHERE phase != 'published'
+      .all<{ workspaceId: string }>(`SELECT workspaceId FROM github_pr_holds UNION
+      SELECT workspaceId FROM github_pr_publications WHERE phase != 'published'
         OR (mergeSubmittedAt IS NOT NULL AND mergeOid IS NULL)`)
       .filter(({ workspaceId }) => !busy.has(workspaceId))
-      .map(({ workspaceId, reference, submittedAt, mergeSubmittedAt, phase, number }) => ({
-        workspaceId,
-        reference,
-        at: mergeSubmittedAt ?? submittedAt,
-        detail:
-          mergeSubmittedAt !== null
-            ? `Merge submitted for PR #${number}. Verify it on GitHub before continuing. Do not retry.`
-            : phase === "confirmed"
-              ? `GitHub PR #${number} needs verification.`
-              : phase === "pushed"
-                ? "The branch was pushed. No PR was requested."
-                : phase === "creating"
-                  ? "PR creation was submitted but could not be confirmed."
-                  : "The push was submitted but could not be confirmed.",
-      }));
+      .map(({ workspaceId }) => {
+        const row = load(workspaceId);
+        const hold = publicationHold(workspaceId);
+        return {
+          workspaceId,
+          at: row?.mergeSubmittedAt ?? hold?.evidence?.at ?? row?.submittedAt ?? 0,
+          detail: hold?.detail ?? diagnosis(row),
+        };
+      });
   }
 
   function ownsOpen(id: string) {
@@ -407,7 +472,52 @@ export function publications(
     }
   }
 
-  async function prepare(caller: BridgeCaller, proposal: PublicationInspection, row?: Publication) {
+  async function recheckOpening(target: PublicationTarget, issueId: string) {
+    const { workspaceId: id, reference, agentId, repository, line, base } = target;
+    const hold = publicationHold(id);
+    const opening = hold?.evidence?.opening;
+    if (
+      !opening ||
+      hold?.issueId !== issueId ||
+      opening.reference !== reference ||
+      opening.agentId !== agentId
+    )
+      return;
+    const verify = () => {
+      local.refusePending(id);
+      if (
+        busy.has(id) ||
+        load(id) ||
+        local.stored(id) ||
+        assigned?.(id) !== agentId ||
+        publicationHold(id)?.issueId !== issueId
+      )
+        throw uncertain();
+    };
+    verify();
+    const workspace = workspaces.get(id);
+    const { headId, baseId } = opening;
+    const review = await reviewRevision({ workspaceId: id, agentId }, { line, base, headId });
+    await reviewedTarget(workspace, { repository, line, baseId, headId }, review.from);
+    await gh.verifyTarget(workspace.path, { repository, line, base, baseId, opening: true });
+    return {
+      runId: review.runId,
+      release() {
+        verify();
+        review.recheck();
+        store.run("DELETE FROM github_pr_holds WHERE workspaceId = ?", id);
+        local.changed(id);
+        home.changed();
+      },
+    };
+  }
+
+  async function prepare(
+    caller: BridgeCaller,
+    proposal: PublicationInspection,
+    row?: Publication,
+    verified?: (step: Step, reference: string) => void,
+  ) {
     const { workspaceId } = caller;
     const { repository, base, line, headId } = proposal;
     const workspace = workspaces.get(workspaceId);
@@ -415,6 +525,7 @@ export function publications(
     const authority = await check?.(caller, { projectId, repository, base, line });
     if (!authority || held(workspaceId) || load(workspaceId)?.mergeSubmittedAt != null)
       throw denied();
+    verified?.("Delegation", authority.reference);
     const review = await reviewRevision(caller, proposal);
     const recheck = () => {
       local.refusePending(workspaceId);
@@ -424,7 +535,9 @@ export function publications(
       review.recheck();
     };
     recheck();
+    verified?.("Supervised review", authority.reference);
     const send = await reviewedTarget(workspace, proposal, review.from, row?.head ?? undefined);
+    verified?.("Git destination", authority.reference);
     if (row?.phase === "published" && row.head !== headId) {
       const { update } = authority;
       if (!update || update.runId !== review.runId || !row.head || !row.number) throw uncertain();
@@ -448,6 +561,7 @@ export function publications(
       if (row?.phase === "pushed") await review.verify();
       await gh.verifyTarget(path, proposal, row?.head ?? undefined, row?.number ?? undefined);
     }
+    verified?.("GitHub history", authority.reference);
     recheck();
     return { authority, runId: review.runId, send, verify: review.verify, recheck, workspace };
   }
@@ -469,8 +583,8 @@ export function publications(
   // The HTTP response cache can expire or miss a crash before the response was written.
   function receipt({ caller, operation, inspection, call }: Delegated) {
     const request = digest(caller.workspaceId, operation, call.hash);
-    const prior = store.get<{ request: string; number: number | null }>(
-      "SELECT request, number FROM github_pr_calls WHERE callKey = ?",
+    const prior = store.get<{ request: string; number: number | null; rejected: number }>(
+      "SELECT request, number, rejected FROM github_pr_calls WHERE callKey = ?",
       call.key,
     );
     if (!prior) {
@@ -478,6 +592,7 @@ export function publications(
       return;
     }
     if (prior.request !== request) throw mismatch();
+    if (prior.rejected) throw uncertain();
     if (prior.number)
       return {
         number: prior.number,
@@ -497,9 +612,14 @@ export function publications(
     let row = load(id);
     if ((row && row.agentId !== agentId) || (operation === "update" && !row?.number))
       throw denied();
+    let step: Step = "Assigned chat";
+    let opening: HoldEvidence["opening"];
     busy.add(id);
     try {
-      const first = await prepare(caller, proposal, row);
+      const first = await prepare(caller, proposal, row, (verified, reference) => {
+        step = verified;
+        if (!row && operation === "create") opening = { reference, agentId, headId, baseId };
+      });
       const {
         workspace,
         runId,
@@ -580,6 +700,7 @@ export function publications(
         await first.send(first.verify, () =>
           store.transaction(() => {
             recheck();
+            opening = undefined;
             save(pushing);
           }),
         );
@@ -640,7 +761,30 @@ export function publications(
         row?.phase !== "pushing"
       )
         throw denied();
-      hold(id);
+      const code = error instanceof ApiError ? error.code : "unknown";
+      const cause =
+        code === "pr_review_required" && pipelines.passedWithoutPublicationEvidence?.(id)
+          ? "publication_review_missing"
+          : Object.hasOwn(causes, code)
+            ? (code as keyof typeof causes)
+            : "unknown";
+      const evidence: HoldEvidence = {
+        issueId: `publication:${id}:${host.newId()}`,
+        at: host.now(),
+        step,
+        cause,
+        ...(opening && { opening }),
+      };
+      store.transaction(() => {
+        store.run("UPDATE github_pr_calls SET rejected = 1 WHERE callKey = ?", call.key);
+        store.run(
+          "INSERT OR IGNORE INTO github_pr_holds VALUES (?, ?)",
+          id,
+          JSON.stringify(evidence),
+        );
+      });
+      local.changed(id);
+      home.changed();
       throw uncertain();
     } finally {
       busy.delete(id);
@@ -672,6 +816,16 @@ export function publications(
       }
     },
     publicationHeld: held,
+    publicationHold(id: string) {
+      const hold = publicationHold(id);
+      if (hold)
+        return {
+          issueId: hold.issueId,
+          detail: hold.detail,
+          unsentOpening: !!hold.evidence?.opening,
+        };
+    },
+    recheckOpening,
     publicationStatus(id: string) {
       const row = load(id);
       if (row)
