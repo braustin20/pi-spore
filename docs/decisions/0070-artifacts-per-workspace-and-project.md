@@ -1,6 +1,6 @@
 # 0070. Artifacts per workspace and per project, outside Git
 
-- Status: Accepted
+- Status: Accepted; amended by [0249](0249-workspace-evidence.md) for planner reads
 - Date: 2026-11-07
 - Requirements: R14
 

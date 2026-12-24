@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -515,12 +515,13 @@ it("rechecks startup and releases only the user's snapshot after End without res
   expect(starts.work("fixture")?.pending).toBe(true);
 });
 
-function exchange(agentId: string, route: string, body: unknown, key: string) {
+function exchange(agentId: string, route: string, body: unknown, key: string, proof?: string) {
   const { workspaceId, role } = chats.get(agentId);
   const token = server.agentTokens.issue({ workspaceId, agentId, readOnly: role === "planner" });
   return server.request("POST", `/api/bridge/${route}`, body, {
     authorization: `Bearer ${token}`,
     "idempotency-key": key,
+    ...(proof && { "x-spore-evidence": proof }),
   });
 }
 
@@ -538,6 +539,152 @@ async function replace(agentId: string) {
   ).toBe(201);
   return (await chats.activeWorker(workspaceId)).id;
 }
+
+const launch = (id: string) => join(scratch, `${id}.launch`);
+const proof = (id: string): string =>
+  JSON.parse(readFileSync(launch(id), "utf8")).env.PI_SPORE_EVIDENCE_KEY;
+
+async function inquiringPlanner() {
+  chats.addLaunchContext(({ id }) => ({ env: { FAKE_PI_RECORD: launch(id) } }));
+  const projectId = cards.get(cardId).projectId as string;
+  const planner = await chats.activeWorker((await workspaces.planner(projectId)).id);
+  await post(`/api/agents/${planner.id}/prompt`, { message: "Check status" });
+  return {
+    planner,
+    projectId,
+    inquire: (body: unknown, key = "ask") =>
+      exchange(planner.id, "workspace-inquiries", body, key, proof(planner.id)),
+  };
+}
+
+async function ordinaryChats() {
+  const { planner, projectId, inquire } = await inquiringPlanner();
+  const { workspace } = await workspaces.create({
+    projectId,
+    name: "Contrast",
+    isolation: "in-place",
+  });
+  return { planner, workspace, worker: await chats.activeWorker(workspace.id), inquire };
+}
+
+it("deduplicates an ordinary clarification and recovers its sourced reply only for the original planner", async () => {
+  const { planner, workspace, worker, inquire } = await ordinaryChats();
+  const body = { workspaceId: workspace.id, kind: "clarification", question: "Which check ran?" };
+  expect((await exchange(planner.id, "workspace-inquiries", body, "helper")).status).toBe(403);
+  const sent = nextJob(worker.id, "done");
+  const send = vi.spyOn(agents.manager(), "prompt");
+  const receipt = parse(ProjectQuestionReceipt, await (await inquire(body)).json(), "inquiry");
+  await sent;
+  expect(await (await inquire(body, "duplicate")).json()).toEqual(receipt);
+  expect((await inquire({ workspaceId: workspace.id, kind: "status" }, "another")).status).toBe(
+    409,
+  );
+  expect(send.mock.calls.map((call) => call.slice(0, 2))).toEqual([
+    [worker.id, expect.stringContaining(body.question)],
+  ]);
+  const reply = {
+    requestId: receipt.requestId,
+    answer: "Contrast passed",
+    source: "Contrast test report",
+  };
+  const respond = (key: string, credential?: string) =>
+    exchange(worker.id, "assigned-replies", reply, key, credential);
+  expect((await respond("helper")).status).toBe(403);
+  expect((await respond("wrong", proof(planner.id))).status).toBe(403);
+  server.services.jobs.stop();
+  const answer = await (await respond("reply", proof(worker.id))).json();
+  expect(answer).toEqual({ requestId: receipt.requestId, state: "answered" });
+  expect(await (await respond("reply", proof(worker.id))).json()).toEqual(answer);
+  expect(await (await inquire(body, "duplicate")).json()).toEqual(receipt);
+  await stop();
+  await boot(1000);
+  await vi.waitFor(async () => {
+    const echo = (await chats.handoff(planner.id)).lastText;
+    expect(echo).toContain(receipt.requestId);
+    expect(echo).toContain(reply.source);
+  });
+});
+
+it("rechecks parent proof and both chats before replaying ordinary inquiry and reply receipts", async () => {
+  const { planner, workspace, worker, inquire } = await ordinaryChats();
+  const body = { workspaceId: workspace.id, kind: "status" };
+  const sent = nextJob(worker.id, "done");
+  const receipt = parse(ProjectQuestionReceipt, await (await inquire(body)).json(), "inquiry");
+  await sent;
+  expect((await exchange(planner.id, "workspace-inquiries", body, "ask")).status).toBe(403);
+  expect((await inquire({ ...body, workspaceId: planner.workspaceId })).status).toBe(422);
+  expect(await (await inquire(body, "duplicate")).json()).toEqual(receipt);
+  const reply = (credential?: string, answer = "Ready") =>
+    exchange(
+      worker.id,
+      "assigned-replies",
+      { requestId: receipt.requestId, answer, source: "Checks" },
+      "reply",
+      credential,
+    );
+  const delivered = nextJob(planner.id, "done");
+  const key = proof(worker.id);
+  expect((await reply(key)).status).toBe(200);
+  await delivered;
+  expect((await reply()).status).toBe(403);
+  expect((await reply(proof(planner.id))).status).toBe(403);
+  expect((await reply(key, "Changed")).status).toBe(422);
+  expect((await reply(key)).status).toBe(200);
+  await replace(planner.id);
+  expect((await reply(key)).status).toBe(409);
+  expect((await inquire(body)).status).toBe(403);
+});
+
+it("fails ordinary inquiries visibly instead of redirecting either end after a switch or close", async () => {
+  const { planner, workspace, worker, inquire } = await ordinaryChats();
+  const status = { workspaceId: workspace.id, kind: "status" };
+  const first = nextJob(worker.id, "done");
+  const receipt = parse(ProjectQuestionReceipt, await (await inquire(status)).json(), "inquiry");
+  await first;
+  await chats.stop(worker.id);
+  expect((await server.request("POST", `/api/agents/${worker.id}/close`)).status).toBe(200);
+  const replacement = (await chats.activeWorker(workspace.id)).id;
+  expect((await inquire(status)).status).toBe(409);
+  const second = nextJob(replacement, "done");
+  const next = parse(
+    ProjectQuestionReceipt,
+    await (await inquire(status, "second")).json(),
+    "inquiry",
+  );
+  await second;
+  const reply = (requestId: string) =>
+    exchange(
+      replacement,
+      "assigned-replies",
+      { requestId, answer: "Ready", source: "Checks" },
+      requestId,
+      proof(replacement),
+    );
+  expect((await reply(receipt.requestId)).status).toBe(409);
+  const send = vi.spyOn(agents.manager(), "prompt");
+  await replace(planner.id);
+  expect((await reply(next.requestId)).status).toBe(409);
+  expect(
+    (await homeItems()).filter((item) => item.kind === "notice").map((item) => item.id),
+  ).toEqual(expect.arrayContaining([receipt.requestId, next.requestId]));
+  expect(send).not.toHaveBeenCalled();
+});
+
+it("refuses ordinary inquiries on a reserved workspace through a hold and pause", async () => {
+  const { workspaceId, chatId } = await delivered();
+  const { inquire } = await inquiringPlanner();
+  const status = { workspaceId, kind: "status" };
+  expect((await inquire(status)).status).toBe(409);
+  const existingId = await ask(workspaceId, chatId);
+  await exchanges.ensureDecision(
+    { projectId: workspaces.get(workspaceId).projectId, cardId, versionId, issueId: existingId },
+    { existingId },
+  );
+  expect((await inquire(status, "held")).status).toBe(409);
+  expect((await control("pause", 1)).status).toBe(200);
+  expect((await inquire(status, "paused")).status).toBe(409);
+  expect(starts.work("fixture")?.pending).toBe(false);
+});
 
 it("reacquires a slot for one assigned clarification through handover and restart without transferring authority", async () => {
   const { workspaceId, chatId } = await delivered();
@@ -584,6 +731,9 @@ it("reacquires a slot for one assigned clarification through handover and restar
   ]);
   expect(await (await reply(replacement, "reply")).json()).toEqual(answered);
   expect((await reply(replacement, "another")).status).toBe(409);
+  await replace(replacement);
+  expect(await (await reply(replacement, "reply")).json()).toEqual(answered);
+  expect((await reply(replacement, "fresh")).status).toBe(403);
   expect(send).toHaveBeenCalledTimes(2);
 });
 

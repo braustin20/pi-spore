@@ -77,15 +77,18 @@ const requiredText = (maxLength: number) => Type.String({ pattern: "\\S", maxLen
 const requestId = requiredText(100);
 const strict = { additionalProperties: false };
 
-const assignedCard = { versionId: requestId, cardId: requestId };
-export const AssignedInquiry = Type.Union([
-  Type.Object({ ...assignedCard, kind: Type.Literal("status") }, strict),
-  Type.Object(
-    { ...assignedCard, kind: Type.Literal("clarification"), question: requiredText(600) },
-    strict,
-  ),
-]);
+const inquiry = <T extends Record<string, typeof requestId>>(target: T) =>
+  Type.Union([
+    Type.Object({ ...target, kind: Type.Literal("status") }, strict),
+    Type.Object(
+      { ...target, kind: Type.Literal("clarification"), question: requiredText(600) },
+      strict,
+    ),
+  ]);
+export const AssignedInquiry = inquiry({ versionId: requestId, cardId: requestId });
 export type AssignedInquiry = Static<typeof AssignedInquiry>;
+export const WorkspaceInquiry = inquiry({ workspaceId: requestId });
+export type WorkspaceInquiry = Static<typeof WorkspaceInquiry>;
 
 export const AssignedReply = Type.Object(
   { requestId, answer: requiredText(800), source: requiredText(300) },

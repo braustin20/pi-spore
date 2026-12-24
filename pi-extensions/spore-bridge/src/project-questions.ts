@@ -16,14 +16,21 @@ const strict = { additionalProperties: false } as const;
 const requiredText = (maxLength: number, description: string) =>
   Type.String({ pattern: "\\S", maxLength, description });
 
+const inquiry = {
+  kind: StringEnum(["status", "clarification"] as const, {
+    description: "Status or one routine clarification",
+  }),
+  question: Type.Optional(requiredText(600, "Required only for clarification; omit for status")),
+};
+const WorkspaceParams = Type.Object(
+  { workspaceId: requiredText(100, "Active ordinary workspace in this project"), ...inquiry },
+  strict,
+);
 const InquiryParams = Type.Object(
   {
     versionId: requiredText(100, "Exact authorized version"),
     cardId: requiredText(100, "Assigned card in that version"),
-    kind: StringEnum(["status", "clarification"] as const, {
-      description: "Status or one routine clarification",
-    }),
-    question: Type.Optional(requiredText(600, "Required only for clarification; omit for status")),
+    ...inquiry,
   },
   strict,
 );
@@ -119,11 +126,12 @@ export function registerProjectQuestionTools(
   pi: ExtensionAPI,
   client: BridgeClient,
   env: BridgeEnv,
+  evidenceKey: string | undefined,
 ): void {
   if (env.chatKind === "worker" && !env.runRole && !env.helper) {
     pi.registerTool<typeof AssignedReply, ProjectReceipt>({
       name: "reply_to_planner",
-      label: "Reply to assignment inquiry",
+      label: "Reply to Project Agent inquiry",
       description:
         "Reply once to a delivered Project Agent inquiry with its requestId, a brief factual answer and a checkable source. Check live facts and generalize private details. This grants no authority.",
       parameters: AssignedReply,
@@ -131,6 +139,7 @@ export function registerProjectQuestionTools(
         const details = await client.call(ProjectQuestionReceipt, "assigned-replies", {
           body,
           receipt,
+          ...(evidenceKey && { evidenceKey }),
           ...(signal ? { signal } : {}),
         });
         return {
@@ -163,16 +172,20 @@ export function registerProjectQuestionTools(
   }
 
   if (env.chatKind === "planner" && !env.runRole && !env.helper) {
-    pi.registerTool<typeof InquiryParams, ProjectReceipt>({
-      name: "ask_assigned_orchestrator",
-      label: "Ask assigned orchestrator",
-      description:
-        "Only if live facts are insufficient, request status or clarify one routine point on an authorized assignment. Never send instructions. Wait for the durable reply; do not poll.",
-      parameters: InquiryParams,
-      async execute(receipt, body, signal) {
-        const details = await client.call(ProjectQuestionReceipt, "assigned-inquiries", {
+    const inquire =
+      (route: "workspace-inquiries" | "assigned-inquiries") =>
+      async (
+        receipt: string,
+        body: Static<typeof InquiryParams> | Static<typeof WorkspaceParams>,
+        signal: AbortSignal | undefined,
+      ) => {
+        const ordinary = route === "workspace-inquiries";
+        if (ordinary && !evidenceKey)
+          throw new Error("Missing PI_SPORE_EVIDENCE_KEY; restart the planner");
+        const details = await client.call(ProjectQuestionReceipt, route, {
           body,
           receipt,
+          ...(ordinary && evidenceKey && { evidenceKey }),
           ...(signal ? { signal } : {}),
         });
         return {
@@ -182,7 +195,22 @@ export function registerProjectQuestionTools(
           details,
           terminate: true,
         };
-      },
+      };
+    pi.registerTool<typeof WorkspaceParams, ProjectReceipt>({
+      name: "ask_workspace_orchestrator",
+      label: "Ask workspace orchestrator",
+      description:
+        "Only after checking workspace evidence, ask for status or one routine clarification outside supervision. May spend model tokens. Never send instructions or private context. Stop and wait for the sourced reply; do not poll.",
+      parameters: WorkspaceParams,
+      execute: inquire("workspace-inquiries"),
+    });
+    pi.registerTool<typeof InquiryParams, ProjectReceipt>({
+      name: "ask_assigned_orchestrator",
+      label: "Ask assigned orchestrator",
+      description:
+        "Only if live facts are insufficient, request status or clarify one routine point on an authorized assignment. Never send instructions. Wait for the durable reply; do not poll.",
+      parameters: InquiryParams,
+      execute: inquire("assigned-inquiries"),
     });
     pi.registerTool<typeof AnswerParams, ProjectReceipt>({
       name: "answer_project_question",

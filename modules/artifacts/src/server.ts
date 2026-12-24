@@ -137,12 +137,31 @@ function checkPath(path: string): void {
   }
 }
 
+function evidencePath(path: string): boolean {
+  try {
+    checkPath(path);
+  } catch {
+    return false;
+  }
+  return (
+    !/^[a-z]:/i.test(path) &&
+    !path
+      .split("/")
+      .some((part) => part.startsWith(".") || part.toLowerCase() === "config.local.toml")
+  );
+}
+
 const errnoOf = (error: unknown): string | undefined => (error as NodeJS.ErrnoException).code;
 
 const inside = (path: string, root: string) => path === root || path.startsWith(root + sep);
 
 const outsideRoot = (path: string) =>
   new ApiError(403, "outside_root", `${path} leads outside the artifacts folder`);
+
+interface EvidenceBudget {
+  remaining: number;
+  omitted: number;
+}
 
 interface Found {
   path: string;
@@ -151,7 +170,7 @@ interface Found {
 }
 
 /** Regular files under `root`, as paths relative to it. Symlinks are skipped, so a link cannot lead a list out. */
-async function walk(root: string, prefix = ""): Promise<Found[]> {
+async function walk(root: string, prefix = "", evidence?: EvidenceBudget): Promise<Found[]> {
   const entries = await readdir(join(root, prefix), { withFileTypes: true }).catch((error) => {
     if (errnoOf(error) === "ENOENT") return [];
     throw error;
@@ -159,7 +178,15 @@ async function walk(root: string, prefix = ""): Promise<Found[]> {
   const found: Found[] = [];
   for (const entry of entries) {
     const path = prefix === "" ? entry.name : `${prefix}/${entry.name}`;
-    if (entry.isDirectory()) found.push(...(await walk(root, path)));
+    if (evidence) {
+      if (--evidence.remaining < 0)
+        throw new ApiError(413, "listing_too_large", "Artifact listing exceeds 10,000 entries");
+      if ((!entry.isDirectory() && !entry.isFile()) || !evidencePath(path)) {
+        evidence.omitted++;
+        continue;
+      }
+    }
+    if (entry.isDirectory()) found.push(...(await walk(root, path, evidence)));
     else if (entry.isFile()) {
       const info = await stat(join(root, path));
       found.push({ path, bytes: info.size, mtime: Math.floor(info.mtimeMs) });
@@ -216,9 +243,12 @@ export function createArtifactsModule(options: ArtifactsModuleOptions = {}): Ser
         ...(row?.promoted_from ? { promotedFrom: row.promoted_from } : {}),
       });
 
-      const listFolder = async (owner: ArtifactOwner): Promise<ArtifactInfo[]> => {
+      const listFolder = async (
+        owner: ArtifactOwner,
+        evidence?: EvidenceBudget,
+      ): Promise<ArtifactInfo[]> => {
+        const files = await walk(rootOf(owner), "", evidence);
         const rows = rowsOf(owner);
-        const files = await walk(rootOf(owner));
         return files
           .sort((a, b) => (a.path < b.path ? -1 : 1))
           .map((file) => infoOf(owner, file.path, file, rows.get(file.path)));
@@ -334,18 +364,51 @@ export function createArtifactsModule(options: ArtifactsModuleOptions = {}): Ser
         return infoOf(owner, path, { bytes, mtime }, row);
       };
 
+      const evidenceRoot = async (workspaceId: string) => {
+        const owner = { scope: "workspace" as const, id: workspaces.get(workspaceId).id };
+        const root = rootOf(owner);
+        const real = await realpath(root).catch((error) => {
+          if (errnoOf(error) === "ENOENT") return undefined;
+          throw error;
+        });
+        if (real && real !== join(await realpath(host.home.artifacts), "workspaces", owner.id))
+          throw outsideRoot("Workspace");
+        return { owner, real };
+      };
+
+      const read = async (owner: ArtifactOwner, path: string, expected?: string) => {
+        checkPath(path);
+        await checkOwner(owner);
+        const root = rootOf(owner);
+        const { real, bytes } = await readFileInside(join(root, path), [root], maxBytes, (file) => {
+          if (!expected) return;
+          if (file !== expected) throw outsideRoot(path);
+          // Opening a FIFO for reading could block before the regular-file check on the handle.
+          if (!statSync(file).isFile())
+            throw new ApiError(415, "not_a_file", "Expected a regular artifact file");
+        });
+        const file = { bytes: bytes.length, mtime: Math.floor((await stat(real)).mtimeMs) };
+        return { info: infoOf(owner, path, file, rowsOf(owner).get(path)), bytes };
+      };
+
       const artifacts: Artifacts = {
         async list(owner) {
           await checkOwner(owner);
           return await listFolder(owner);
         },
-        async read(owner, path) {
-          checkPath(path);
-          await checkOwner(owner);
-          const root = rootOf(owner);
-          const { real, bytes } = await readFileInside(join(root, path), [root], maxBytes);
-          const file = { bytes: bytes.length, mtime: Math.floor((await stat(real)).mtimeMs) };
-          return { info: infoOf(owner, path, file, rowsOf(owner).get(path)), bytes };
+        read,
+        async listEvidence(workspaceId) {
+          const { owner, real } = await evidenceRoot(workspaceId);
+          const budget = { remaining: 10_000, omitted: 0 };
+          const artifacts = real ? await listFolder(owner, budget) : [];
+          return { artifacts, omitted: budget.omitted };
+        },
+        async readEvidence(workspaceId, path) {
+          if (!evidencePath(path))
+            throw new ApiError(400, "bad_path", "Expected an unprotected relative artifact path");
+          const { owner, real } = await evidenceRoot(workspaceId);
+          if (!real) throw new ApiError(404, "file_not_found", "No such artifact");
+          return read(owner, path, join(real, path));
         },
         async readWorkspaceText(workspaceId, path) {
           checkPath(path);

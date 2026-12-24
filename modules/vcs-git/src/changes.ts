@@ -20,7 +20,7 @@ import {
 } from "@pi-spore/shared";
 
 /** Flags for every diff: no color, no user diff drivers, renames found. Output then has one fixed format. */
-const DIFF_FLAGS = ["--no-color", "--no-ext-diff", "--no-textconv", "-M"] as const;
+export const DIFF_FLAGS = ["--no-color", "--no-ext-diff", "--no-textconv", "-M"] as const;
 
 const MIB = 1024 * 1024;
 const formatMib = (bytes: number) => `${(bytes / MIB).toFixed(1)} MiB`;
@@ -56,9 +56,7 @@ async function resolveCommit(exec: Exec, cwd: string, name: string): Promise<str
 }
 
 /** The tree with nothing in it, to diff against when there is no commit (the first commit, a new repo). */
-async function emptyTree(run: Run, cwd: string): Promise<string> {
-  return (await run(cwd, ["hash-object", "-t", "tree", "/dev/null"])).trim();
-}
+export const EMPTY_TREE_ARGS = ["hash-object", "-t", "tree", "/dev/null"] as const;
 
 /** Splits `-z` output into its fields; the output ends with a NUL. */
 function fields(output: string): string[] {
@@ -136,12 +134,10 @@ function parseNameStatus(
 const RAW =
   /^:([0-7]{6}) ([0-7]{6}) [0-9a-f]{40}(?:[0-9a-f]{24})? [0-9a-f]{40}(?:[0-9a-f]{24})? (A|D|M|T|R\d{3})$/;
 
-function comparisonFiles(raw: string, numbers: string) {
-  const incomplete = () => new Error("Incomplete or ambiguous Git review inventory");
-  for (const output of [raw, numbers]) {
-    if (output && (!output.endsWith("\0") || output.includes("\ufffd"))) throw incomplete();
-  }
-  const counts = parseNumstat(numbers);
+const incomplete = () => new Error("Incomplete or ambiguous Git review inventory");
+
+export function rawFiles(raw: string) {
+  if (raw && (!raw.endsWith("\0") || raw.includes("\ufffd"))) throw incomplete();
   const parts = fields(raw);
   const files = [];
   for (let i = 0; i < parts.length; ) {
@@ -152,10 +148,20 @@ function comparisonFiles(raw: string, numbers: string) {
     const oldPath = status === "renamed" ? parts[i++] : undefined;
     const path = parts[i++];
     if (!path || (status === "renamed" && !oldPath)) throw incomplete();
-    const count = counts.get(path);
+    files.push({ path, ...(oldPath && { oldPath }), status, oldMode, newMode });
+  }
+  return files;
+}
+
+function comparisonFiles(raw: string, numbers: string) {
+  if (numbers && (!numbers.endsWith("\0") || numbers.includes("\ufffd"))) throw incomplete();
+  const counts = parseNumstat(numbers);
+  const files = [];
+  for (const file of rawFiles(raw)) {
+    const count = counts.get(file.path);
     if (!count) throw incomplete();
-    counts.delete(path);
-    files.push({ path, ...(oldPath && { oldPath }), status, oldMode, newMode, ...count });
+    counts.delete(file.path);
+    files.push({ ...file, ...count });
   }
   if (counts.size) throw incomplete();
   return files;
@@ -227,7 +233,9 @@ async function mapLimited<T, R>(
   return results;
 }
 
-export function createGitChanges(exec: Exec): ChangeOps {
+export function createGitChanges(exec: Exec): ChangeOps & {
+  lineRevisions(path: string, base: string): Promise<{ old: string | undefined; new?: string }>;
+} {
   const run = runner(exec);
 
   /** The commit HEAD points at, or undefined in a repo with no commits yet. */
@@ -307,7 +315,7 @@ export function createGitChanges(exec: Exec): ChangeOps {
     return [
       "diff",
       ...(scope.kind === "staged" ? ["--cached"] : []),
-      revs.old ?? (await emptyTree(run, cwd)),
+      revs.old ?? (await run(cwd, EMPTY_TREE_ARGS)).trim(),
       ...(revs.new ? [revs.new] : []),
     ];
   };
@@ -329,6 +337,7 @@ export function createGitChanges(exec: Exec): ChangeOps {
 
   return {
     scopes: ["uncommitted", "staged", "line", "record"],
+    lineRevisions: (path, base) => scopeRevs(path, { kind: "line", base }, true),
 
     async defaultBase(project) {
       const cwd = project.path;

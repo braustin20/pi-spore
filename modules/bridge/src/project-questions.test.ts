@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { BridgeCaller } from "@pi-spore/module-api";
 import type { TestServer } from "@pi-spore/server-core/testing";
@@ -32,11 +33,13 @@ function post(
   body: unknown,
   key: string,
   route = "project-questions",
+  proof?: string,
 ) {
   const token = server.agentTokens.issue({ agentId, workspaceId, readOnly: !!readOnly });
   return server.request("POST", `/api/bridge/${route}`, body, {
     authorization: `Bearer ${token}`,
     "idempotency-key": key,
+    ...(proof && { "x-spore-evidence": proof }),
   });
 }
 
@@ -217,6 +220,49 @@ it("files only the public choice and queues the human answer only for the origin
   expect(await deliveredWith(server, origin.agentId, receipt.homeQuestionId)).toContain(
     "Answer: Other: Only for bulk deletion",
   );
+});
+
+it("refuses foreign, run and inactive inquiry targets without starting or creating chats", async () => {
+  const launches = join(scratch, "launches");
+  const server = await start({ env: { FAKE_PI_RECORD: launches } });
+  const target = await workspace(server, "target", { git: true });
+  const other = await workspace(server, "other");
+  const adviser = await planner(server, target.projectId, 201);
+  const { coordinator } = await createRun(server, target.projectId, "feature");
+  await json(
+    await server.request("POST", `/api/agents/${adviser.agentId}/prompt`, {
+      message: "Check status",
+    }),
+  );
+  const before = readFileSync(launches, "utf8");
+  const proof = before
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line).env)
+    .find((env) => env.PI_SPORE_AGENT_ID === adviser.agentId).PI_SPORE_EVIDENCE_KEY;
+  let call = 0;
+  const ask = (workspaceId: string, caller: BridgeCaller = adviser, extra = {}) =>
+    post(
+      server,
+      caller,
+      { workspaceId, kind: "status", ...extra },
+      `status-${++call}`,
+      "workspace-inquiries",
+      proof,
+    );
+  await json(await ask(other.workspaceId), 404);
+  await json(await ask(coordinator.workspaceId), 403);
+  await json(await ask(target.workspaceId, target), 403);
+  await json(await ask(target.workspaceId, adviser, { chatId: target.agentId }), 400);
+  await json(await server.request("POST", `/api/workspaces/${target.workspaceId}/park`));
+  await json(await ask(target.workspaceId), 403);
+  await json(await server.request("POST", `/api/workspaces/${target.workspaceId}/resume`));
+  await json(await server.request("POST", `/api/agents/${target.agentId}/close`));
+  await json(await ask(target.workspaceId), 409);
+  expect(
+    await json(await server.request("GET", `/api/agents?workspaceId=${target.workspaceId}`)),
+  ).toEqual({ agents: [] });
+  expect(readFileSync(launches, "utf8") === before).toBe(true);
 });
 
 it("rejects wrong roles, destinations and foreign replies and surfaces a closed asking chat", async () => {

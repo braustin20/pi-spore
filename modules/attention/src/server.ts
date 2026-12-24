@@ -676,10 +676,14 @@ export const createAttentionModule = ({
     // What a deleted chat or workspace asked goes with it.
     const deleteWhere = (column: "agent_id" | "workspace_id", id: string) => {
       host.store.transaction(() => {
-        const filter = column === "agent_id" ? "AND assignment IS NULL" : "";
+        const exchange =
+          column === "agent_id"
+            ? "assignment IS NULL AND (agent_id = ? OR (inquiry = 1 AND planner_id = ?))"
+            : "workspace_id = ?";
+        const ids = column === "agent_id" ? [id, id] : [id];
         const rows = host.store.all<{ delivery_id: string | null }>(
-          `SELECT delivery_id FROM attention_project_questions WHERE ${column} = ? ${filter}`,
-          id,
+          `SELECT delivery_id FROM attention_project_questions WHERE ${exchange}`,
+          ...ids,
         );
         for (const { delivery_id } of rows) if (delivery_id) agents.cancelDelivery(delivery_id);
         const keepLinked =
@@ -693,7 +697,7 @@ export const createAttentionModule = ({
           Number(column === "workspace_id"),
           SUPERVISION_APPROVAL,
         );
-        host.store.run(`DELETE FROM attention_project_questions WHERE ${column} = ? ${filter}`, id);
+        host.store.run(`DELETE FROM attention_project_questions WHERE ${exchange}`, ...ids);
       });
       decisionsChanged();
     };

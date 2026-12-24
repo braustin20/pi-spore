@@ -19,6 +19,7 @@ import {
   type Workspace,
   type WorkspaceState,
 } from "@pi-spore/shared";
+import Type from "typebox";
 import {
   type CopyCreatedListener,
   type DeleteListener,
@@ -60,6 +61,8 @@ const MIGRATIONS = [
   "CREATE UNIQUE INDEX workspaces_one_planner ON workspaces_workspaces (project_id) WHERE planner = 1",
   // NULL follows the `workspaces.archiveOnMerge` setting; 0 off, 1 on.
   "ALTER TABLE workspaces_workspaces ADD COLUMN archive_on_merge INTEGER",
+  "ALTER TABLE workspaces_workspaces ADD COLUMN checkout_identity TEXT",
+  "ALTER TABLE workspaces_workspaces ADD COLUMN copied TEXT NOT NULL DEFAULT '[]'",
 ];
 
 const DAY_MS = 86_400_000;
@@ -82,6 +85,8 @@ interface Row {
   settings_source: "workspace" | "run" | null;
   planner: number;
   archive_on_merge: number | null;
+  checkout_identity: string | null;
+  copied: string;
 }
 
 const overrideOf = (row: Row): SettingsOverride | undefined =>
@@ -258,12 +263,14 @@ export const workspacesModule: ServerModule = {
         settings_source: request.settings ? source : null,
         planner: options.planner ? 1 : 0,
         archive_on_merge: null,
+        checkout_identity: provider.evidence?.identity(path) ?? null,
+        copied: JSON.stringify(copied),
       };
       host.store.run(
         `INSERT INTO workspaces_workspaces
           (id, project_id, name, slug, isolation, path, line, base, state, created_at, updated_at,
-           settings, settings_source, planner)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           settings, settings_source, planner, checkout_identity, copied)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         row.id,
         row.project_id,
         row.name,
@@ -278,6 +285,8 @@ export const workspacesModule: ServerModule = {
         row.settings,
         row.settings_source,
         row.planner,
+        row.checkout_identity,
+        row.copied,
       );
       const workspace = toWorkspace(row);
       publish(workspace);
@@ -332,6 +341,15 @@ export const workspacesModule: ServerModule = {
     let readStatus: Parameters<Workspaces["setProjectStatusReader"]>[0] | undefined;
     const workspaces: Workspaces = {
       get: (id) => toWorkspace(load(id)),
+      async checkoutProtection(project, id) {
+        const row = load(id);
+        const config = await projects.config(project, overrideOf(row));
+        return {
+          identity: row.checkout_identity,
+          copied: parseJsonBody(Type.Array(Type.String()), row.copied, "copied paths"),
+          patterns: config.worktreeCopy.value,
+        };
+      },
       list: (filter = {}) => listRows(filter).map(toWorkspace),
       create,
       planner,

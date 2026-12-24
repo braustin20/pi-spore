@@ -108,6 +108,7 @@ export {
   RunningItem,
   StartBridgeRunRequest,
   StepAnswer,
+  WorkspaceInquiry,
 } from "./attention.js";
 export {
   ChangeComparison,
@@ -406,6 +407,22 @@ export {
   UsageWindow,
 } from "./usage.js";
 export { parse, parseJsonBody, ValidationError } from "./validate.js";
+export {
+  FindWorkspaceFiles,
+  FindWorkspaces,
+  FoundWorkspaceFiles,
+  FoundWorkspaces,
+  ListWorkspaceArtifacts,
+  ReadWorkspaceArtifact,
+  ReadWorkspaceFile,
+  ReadWorkspaceMessage,
+  SearchWorkspaceChats,
+  WorkspaceArtifact,
+  WorkspaceArtifacts,
+  WorkspaceChatMatches,
+  WorkspaceFile,
+  WorkspaceMessage,
+} from "./workspace-evidence.js";
 export {
   ArchiveWorkspaceRequest,
   ArchiveWorkspaceResponse,

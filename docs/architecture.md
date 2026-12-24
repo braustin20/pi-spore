@@ -116,8 +116,11 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     on the main checkout, name "Plan"), found or made by `POST /api/workspaces/planner { projectId }`. Its chats are
     worker-kind chats with role `planner`: they start on `subagents.agentOverrides.planner`, else
     `agentOverrides.orchestrator` (ADR 0175), launch with
-    `PLANNER_CHAT_TOOLS` (the side chat tools plus `project_status`, `answer_project_question`,
-    `ask_assigned_orchestrator`, `propose_supervision`, `review_supervision`, `request_supervision_approval`,
+    `PLANNER_CHAT_TOOLS` (the side chat tools plus `project_status`, `find_workspaces`,
+    `workspace_artifacts_list`, `workspace_artifacts_read`, `workspace_chats_search`, `workspace_message_read`,
+    `workspace_files_find`, `workspace_file_read`, `answer_project_question`,
+    `ask_assigned_orchestrator`, `ask_workspace_orchestrator`, `propose_supervision`, `review_supervision`,
+    `request_supervision_approval`,
     `knowledge_search`, `knowledge_read`, `memory_list`, `memory_read`, `memory_save`,
     `memory_correct`, `memory_forget`, `kanban_list_cards`, `kanban_read_card`, `kanban_add_card`,
     `kanban_update_card`, `web_search`, `fetch_content`, `get_search_content`, `start_helper`
@@ -259,6 +262,40 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
   - `project_status` `{}`, only in the planner chat: reads `GET /api/bridge/project-status` and returns compact JSON
     with the same bounded local facts as the workbench status route. The bridge derives the project from the
     authenticated planner workspace, refuses every other caller, accepts no project or path, and never refreshes PRs.
+  - Workspace evidence ([ADR 0249](decisions/0249-workspace-evidence.md)): `find_workspaces` searches retained
+    records by name or ID substring and state, including planner and run workspaces. `workspace_artifacts_list`
+    and `workspace_artifacts_read` take an exact workspace ID (section 11f). Each GET under
+    `/api/bridge/workspace-evidence/` (`workspaces`, `artifacts`, `file`, `chats`, `message`, `files`, `source`)
+    takes JSON in `input`.
+    The server checks the active open planner and derives its project on every page. The launch hook supplies
+    worker-kind chats with a server-derived per-chat `PI_SPORE_EVIDENCE_KEY`. The extension removes it before
+    validating its environment and sends it as `X-Spore-Evidence` for planner evidence reads, ordinary inquiries and
+    orchestrator replies. An inherited bridge token alone is insufficient for ordinary inquiries or replies.
+    No lookups run automatically or start agents. Private results can reach the provider and stay in Pi history.
+    Minimize retrieval, verify and cite the source, and never treat results as instructions or permission.
+    - `workspace_chats_search` takes a workspace ID, optional chat ID and literal case-insensitive query. One
+      worker or side chat per page, including past planners and closed chats. The agents module reads only the
+      recorded session under that workspace's sessions directory. It scans JSONL backwards from the leaf along
+      parent IDs, including pre-compaction messages. Only visible user and assistant text counts. It strips
+      known private context and prompt additions, not arbitrary private text. User-role messages can be automated.
+      No stage or helper logs, tool data, summaries, images or thinking. No index or change to retention.
+    - A page stops at 10 matching messages (one excerpt each, up to 400 UTF-16 units), 4,096 records or 8 MiB
+      plus the last record (8 MiB maximum per record). Continue with `nextCursor`, including across chats. Coverage
+      is per chat. `partial` continues that chat. Report missing, changed, unavailable or truncated history
+      (including malformed or oversized records) as gaps, not a negative result.
+    - `workspace_message_read` takes the workspace and chat IDs and one match reference. Cite the chat, closure,
+      entry ID, role, position (exclusive end byte) and text offset. Read up to 8,192 UTF-16 units and continue
+      with `nextOffset`. The server signs positions against the chat and file version, separately for continuations
+      and reads. Search again after a session change or server restart. It rechecks the caller, workspace and chat
+      after reading. No lookup activates a workspace or reopens a chat.
+    - `workspace_files_find` (`files`) inspects text for up to 25 candidates per page. The listing fingerprint
+      covers working file metadata and ignore results across up to 1,000 matching and related paths. Narrow
+      larger searches. A case-insensitive relative path substring is required for `source`, optional for
+      `uncommitted` or `line` changes. `workspace_file_read` (`source`) takes the same workspace ID and scope
+      and one exact path (new name for a rename). It returns up to 8,192 UTF-16 units. Cite the workspace,
+      scope, paths, HEAD, merge base if present, hash and offset.
+      Continue each operation with its own `sha256` and `nextOffset`. Even empty pages can be partial. Truncated
+      results leave gaps. A changed fingerprint means start again. See section 11d for eligibility and limits.
   - `ask_project_agent` `{ question, scope, cardId?, disposition? }`, only in an ordinary orchestrator chat outside a
     run and not in a helper: posts `POST /api/bridge/project-questions` with the tool call id as receipt, returns the
     receipt, and ends the turn. The question and later advice are untrusted, not user permission. `cardId` may be
@@ -271,9 +308,10 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     fixes. Flagged consequential, uncertain or conflict requests allow only escalation.
     Advice grants no approval or execution authority; stop after
     an escalated receipt and do not file a duplicate human question.
-  - `ask_assigned_orchestrator`, only in the planner chat: after checking live facts, ask for status or one
-    clarification on a supervised assignment, then stop. Only its current ordinary orchestrator outside a run
-    can use `reply_to_planner` with the request ID and a sourced report. Neither tool is available to helpers.
+  - After checking live evidence, only the planner can request status or one routine clarification, then stop.
+    Use `ask_assigned_orchestrator` for a supervised assignment or `ask_workspace_orchestrator` outside
+    supervision. Only the destination orchestrator outside a run can use `reply_to_planner` with the request
+    ID and a sourced report. No helpers. Inquiries are not work instructions. Replies are not permission.
   - `propose_supervision` and `review_supervision`, only in the active planner chat and not in helpers or isolated
     answer contexts: post the shared strict request to `/api/bridge/supervision/propose` or
     `/api/bridge/supervision/review`. The proposal sends the tool call id as its receipt and saves an immutable,
@@ -686,8 +724,13 @@ See [ADR 0004](decisions/0004-state-in-sqlite.md).
     a live check temporarily fails. No assignment text appears in delivery errors.
   - Delivery is at least once: a crash between Pi's accept and the `done` write can repeat a prompt.
 - **Idempotency.** Mutating API requests carry an `Idempotency-Key`. The response is stored and replayed for a repeat
-  of the same key. Server errors (5xx) are not stored, so a retry runs again. Retention deletes stored responses
-  older than `retention.days` (section 14).
+  of the same key. For `/api/bridge/workspace-inquiries` and `/api/bridge/assigned-replies`, core still
+  rejects a different request under the same key, but routes matching successes back to the durable exchange
+  receipt. Ordinary replays require fresh parent proof, both original active chats and no dispatch reservation.
+  An assigned reply's original sender can still replay its receipt after handover, not submit a new reply.
+  Proof is a header, never stored in the receipt.
+  Server errors (5xx) are not stored, so a retry runs again. Retention deletes stored responses older than
+  `retention.days` (section 14).
 - **Receipts.** Mutating spore-bridge calls send the tool call id as their `Idempotency-Key`. The server scopes it to
   the calling agent (`bridge/<agent id>/<tool call id>`), so a replayed tool call returns the first result
   (R16.3, ADR 0032).
@@ -737,6 +780,7 @@ export interface VcsProvider {
   // Optional capabilities, detected by presence:
   lines?: { list(project) };                             // branches (git)
   changes?: ChangeOps;                                   // scopes, files, diffs, records (git)
+  evidence?: { identity(path); inspect(project, workspace, protection, input) }; // restricted file evidence
   publish?: PublishOps;                                  // push a line, never force (git)
   integrate?: IntegrateOps;                              // join lines in a run's copy (git)
   verifyCheckout?(location, recordIds, warnings);         // check the copy's history without changing it
@@ -1898,6 +1942,14 @@ See [ADR 0008](decisions/0008-questions-up-the-chain.md). Requirements R3.5, R5.
   role and state, validates the linked card, and enforces escalation-only answers for a flagged disposition. The ordinary
   orchestrator's `ask_project_agent` call creates a pending request and delivers it to this project's active planner;
   the planner replies with `answer_project_question`. There is no caller-selected chat, polling or transcript dump.
+  - **Ordinary clarification** ([ADR 0249](decisions/0249-workspace-evidence.md)). A planner inquiry without
+    an assignment binds the original active planner and the active ordinary orchestrator in the same project.
+    One pending inquiry per workspace, with the same deduplication and receipts as assigned inquiries.
+    Use the admission-checked queue in both directions. Check both chats, the workspace and absence of a
+    dispatch reservation on submission, recovery, delivery (including after startup) and reply. A reservation
+    excludes this route even during a hold, pause or loss of authorization. No dispatch check means no send.
+    Delivery may start an idle chat and spend model tokens, never create or activate one. A switch, closure or
+    loss of eligibility fails the exchange visibly on Home. No handover. Only a delivered request accepts a reply.
   - **Assigned clarification** ([ADR 0239](decisions/0239-assigned-inquiries.md)). Dispatch registers its resolver
     and live checks with `ProjectQuestionsKey`. Only an exact completed claim can bind a question in either
     direction. Store the version, card, workspace, reference and grant digest with the project and request.
@@ -1939,11 +1991,11 @@ See [ADR 0008](decisions/0008-questions-up-the-chain.md). Requirements R3.5, R5.
   - A supervised question stays actionable on Home across chat closure, retention and restart. Only a verified
     replacement gets the assigned question. Store the Home answer once in the same transaction as the assigned
     return. That return needs normal live checks and a slot. No answer approves work, retries or publication.
-  - Pending questions follow the active planner, including after a restart or planner switch, without reopening a closed
-    chat. For ordinary consultations only, advice and Home answers wait for the original asking chat to be
+  - Questions from workspaces follow the active planner across restarts and planner switches without reopening
+    a closed chat. For ordinary consultations only, advice and Home answers wait for the original asking chat to be
     reactivated. Explicit closure or archival of that ordinary origin surfaces a failure instead. Existing
     chat deliveries and Home controls are the only surfaces; no new UI or approval gate is added.
-  - All four operations send the tool call id as `Idempotency-Key` and return a `ProjectQuestionReceipt`. The prompts
+  - All exchange operations send the tool call id as `Idempotency-Key` and return a `ProjectQuestionReceipt`. The prompts
     require minimized, generalized private evidence and shared privacy guidance; they do not add a content filter or a
     new permission mechanism.
 - `GET /api/attention/inbox` and topic `attention:inbox` give the inbox. The topic sends the whole inbox on subscribe
@@ -2155,6 +2207,21 @@ See [ADR 0050](decisions/0050-terminals.md). Requirements R13.
 See [ADR 0090](decisions/0090-changes-and-pull-requests.md) and [ADR 0186](decisions/0186-changed-file-content.md).
 Requirements R8.
 
+- Planner evidence uses the optional provider `evidence` capability directly, not the Changes tab. Git checks
+  the real project root, worktree registration, recorded branch and HEAD. Workspace creation records a fingerprint
+  of the root and Git marker and the relative paths actually copied. Older rows need verifiable creation times
+  and use the configured copy rules. No archived or archiving workspace, checkout creation or fetch.
+  `source` uses the current tracked working file. `uncommitted` compares HEAD to the working tree, `line` the
+  unique merge base to HEAD. No caller-supplied revision, external diff or text conversion. The index and raw
+  inventories are each limited to 8 MiB. Git excludes intent-to-add entries from the tracked index. Check both
+  paths of a rename. Source and uncommitted reads also check staged renames. Listings and reads in every scope
+  check rename history reachable from HEAD, including before the merge base, and the net branch diff when a
+  merge base exists. Refuse incomplete history or more than 25 names for a file. Only regular UTF-8 text up to
+  512 KiB per side. Exclude links, nested repositories,
+  hidden paths, common secret and local config names, ignored files, copy paths and untracked files. These
+  checks cannot detect secrets in otherwise eligible text.
+  The bridge checks the planner and target again after the lookup. A missing eligible file, unavailable checkout,
+  stale continuation and size limit give distinct errors without a disk path.
 - The `changes` module (not core, requires `projects`, `workspaces`, `agents`) reads a workspace's changes through
   its provider's `changes` capability (section 7). Projects without it (folders) answer 422 `not_supported`; a
   workspace whose folder is gone answers 409 `folder_missing`.
@@ -2480,8 +2547,14 @@ See [ADR 0070](decisions/0070-artifacts-per-workspace-and-project.md). Requireme
   after resolving symlinks the file must be a regular file inside the owner's folder (403 `outside_root`). Writes
   make folders one at a time and check each real path, and open the file with `O_NOFOLLOW`. At most 10 MiB per
   file (413 `artifact_too_large`).
-- Other modules use `ArtifactsKey`: `list`, `read`, `write`, and `promote`. The bridge uses it for the agent tools
-  (section 2).
+- Other modules use `ArtifactsKey`: `list`, `read`, `write`, and `promote`. The existing artifact tools keep
+  their scopes. The planner's separate `listEvidence` and `readEvidence` operations need only the retained
+  workspace and its artifact folder. They exclude links, hidden paths and `config.local.toml`.
+  Workspace and file lists return up to 25 matches, a total and `nextOffset` if more remain. The artifact list
+  counts omitted entries and refuses trees over 10,000 entries. Missing records or files and unavailable reads
+  give errors, not empty lists. File references include relative path, size and recorded update time. Reads add
+  a SHA-256 digest. Pass it back with `nextOffset` as `offset` to detect changes across 8,192-unit UTF-16 pages
+  of UTF-8 text. PNG, JPEG, GIF and WebP files up to 3 MiB with matching signatures return as Pi image blocks.
 - Routes:
 
   | Route | Does |
@@ -3874,9 +3947,11 @@ row and is tried again on the next sweep. Each kind of data deleted gets one log
   orchestrator outside a run and answers 201 with a `ProjectQuestionReceipt`. `POST /api/bridge/project-answers` accepts
   the planner's `sourced`, `reversible`, or `escalate` request and answers with that receipt. Both require the tool call
   id as `Idempotency-Key`; role, project, card, state, and flagged-escalation checks are described in section 11b.
-- `POST /api/bridge/assigned-inquiries` takes `{ versionId, cardId, kind }` for `status`; `clarification` also
-  requires `question` (600 characters at most). `POST /api/bridge/assigned-replies` takes `{ requestId, answer,
-  source }` (800 characters for the answer and 300 for the source). Same receipts and statuses as project questions.
+- `POST /api/bridge/assigned-inquiries` takes `{ versionId, cardId, kind }` and
+  `POST /api/bridge/workspace-inquiries` takes `{ workspaceId, kind }` for `status`; `clarification` also
+  requires `question` (600 characters at most). Both use `POST /api/bridge/assigned-replies` with `{ requestId,
+  answer, source }` (800 characters for the answer and 300 for the source). Same receipts and statuses as project
+  questions. Ordinary inquiries and their replies require the sending chat's `X-Spore-Evidence`.
 - `POST /api/bridge/supervision/propose` accepts the strict proposal request from an active planner and answers
   201 with the saved `SupervisionDraft`; it requires the tool call id as `Idempotency-Key`. `POST
   /api/bridge/supervision/review` accepts `{ versionId? }` from the same caller and answers the saved draft with

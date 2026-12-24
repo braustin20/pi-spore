@@ -1,8 +1,10 @@
+import type { CheckoutProtection } from "@pi-spore/mod-projects/server";
 import { defineInterface } from "@pi-spore/module-api";
 import type {
   ArchiveWorkspaceResponse,
   CreateWorkspaceRequest,
   CreateWorkspaceResponse,
+  Project,
   ProjectStatus,
   StepReport,
   Workspace,
@@ -65,6 +67,7 @@ export interface Workspaces {
   onChange(listener: (workspace: Workspace) => void): void;
   /** Throws ApiError 404 if there is no such workspace. */
   get(id: string): Workspace;
+  checkoutProtection(project: Project, id: string): Promise<CheckoutProtection>;
   list(filter?: { projectId?: string; state?: WorkspaceState }): Workspace[];
   /**
    * Creates a workspace as `POST /api/workspaces` does. Throws ApiError on a bad request. The settings in the
