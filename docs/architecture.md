@@ -1011,13 +1011,16 @@ fail_first = "artifact"
     inventory and clean revision. Empty or incomplete comparisons, changed inventories, later fixes, polish, cuts,
     running or failed runs cannot supply evidence. The server does not infer bug labels, task scope, the right
     pipeline or consent from Git; those remain planning obligations.
-  - Under delegated publication consent, supervised admission returns the assigned line and base for
-    a qualifying normal run. Record supervised `pr_review` evidence instead of a decline ID. Snapshot all
-    gate definitions and the clean head even without repeatable tests. `PipelinesKey.reviewedPublication`
-    requires the asking chat's newest passed run, approvals since the last worker turn and all stages on
-    the exact revision. Recheck the comparison and omissions, proofs, pipeline and action hashes and clean
-    checkout. Return the run ID and reviewed fork for assignment and GitHub comparison checks. A user run,
-    cut or pass without this evidence cannot qualify.
+  - Delegated publication uses separate evidence rules ([0248](decisions/0248-configured-publication.md)).
+    For a normal run, admission supplies the assigned line, base and grant terms. Store them in `pr_review`
+    instead of a decline ID. `supervised: "configured"` requires the captured pipeline, with no extra
+    reviewer or gate. `supervised: true` also requires independent review with the strength checks above
+    and passing gates, including fail-first proof for bug fixes. Either reviewer role counts. Snapshot the
+    head even if there are no gates. Without reviewers, capture the comparison at worker completion.
+  - `PipelinesKey.reviewedPublication` requires the assigned chat's newest passed run, a worker report,
+    every configured approval and every gate passing since the last worker turn. Recheck the full comparison
+    and omissions, configured proofs, pipeline and action hashes and clean checkout. Return the run ID and
+    fork for assignment and GitHub comparison checks. A user run, cut or pass without evidence cannot qualify.
 - **Reuse** (ADR 0158). `PipelinesKey.start` takes `previousRunId`, a run of the same workspace with a worker. A
   pipeline whose worker stage has `worker = "reuse"` needs it (400 otherwise), refuses `workerModel`, and any other
   pipeline refuses `previousRunId`. The run stores it and the workspace head at start (`fix_base`). Its worker stage
@@ -2263,7 +2266,7 @@ Requirements R9.
   records approval, requester, branch and head at filing. The user may edit the title and body, not the workspace
   or base (422 `approval_workspace_changed`). Approval uses the Publish path. `decided` deletes the ask row.
   Nothing is pushed before approve; decline pushes nothing. Without this module the route answers 422 `not_supported`.
-- Delegated publication (ADRs 0246, [0247](decisions/0247-eligible-pr-consent.md)). Dispatch registers
+- Delegated publication (ADRs 0246, [0247](decisions/0247-eligible-pr-consent.md) and 0248). Dispatch registers
   a live assignment check through `PullRequestsKey.setPublicationAuthority`. `publicationAuthority(caller,
   target)` takes the authenticated workspace and agent and a server-supplied project ID, repository, base and
   line. Ordinary work or a live PR assignment without the separate choice returns `undefined`. A mismatched,
@@ -3025,7 +3028,9 @@ choice are the only edits. Unresolved issues require revision. Decline can inclu
 - For PR members, `PullRequestsKey.publicationRepository` checks a single Git remote with matching fetch
   and push URLs and no rewrites. Verify the exact repository and each named base through github.com.
   Only success adds `repository` to the filed subject. Otherwise ordinary supervision remains available.
-  Home starts unchecked. Only the user can add `delegatePRs: true` to a subject with that offer.
+  New offers include `publicationPolicy: "configured"`. Home explains the evidence rule and starts unchecked.
+  Only the user can add `delegatePRs: true` to a subject with that offer. The policy cannot be edited.
+  Pending offers without it keep their independent review and gate requirements.
 - Recheck branches, pipelines and any offered repository at approval. Inside the decision transaction,
   resolve the original request again and recheck registration, version, live card facts, bindings and conflicts
   with claims or unended plans.
@@ -3033,7 +3038,8 @@ choice are the only edits. Unresolved issues require revision. Decline can inclu
   no copy setup runs before commit. Decline grants nothing. A plan approval survives a planner thread switch
   or chat cleanup. Only an existing, unclosed origin gets a decision message.
 - `issuePlan` can include a separate publication choice in each PR member's hashed grant in that transaction
-  (section 11e). It names the repository (`github.com/owner/repo`); the same grant fixes project, version,
+  (section 11e). It names the repository (`github.com/owner/repo`) and the offered policy, if present.
+  Leave older grant bytes and hashes unchanged. The same grant fixes project, version,
   card and base, and the permanent claim supplies the isolated workspace, branch and chat. The choice is
   absent from drafts and planner tools. No old grant acquires it on migration, replay or Resume.
 
@@ -3866,8 +3872,8 @@ row and is tried again on the next sweep. Each kind of data deleted gets one log
 - `plan_coverage` uses `GET /api/bridge/supervision/coverage` without parameters or a receipt. Only an active
   orchestrator outside a run can read it. It returns `null` for ordinary work or the bound version and card IDs,
   outcome, scope, checks, slices, member pipeline IDs and result. A separate delegation adds `publication`
-  with the repository and assigned line. Stale or incomplete reservations fail rather
-  than returning `null`.
+  with the repository, assigned line and, for new offers, `policy: "configured"`. Stale or incomplete
+  reservations fail rather than returning `null`.
 - `review_pr_feedback` posts `{ digest, verdict }` to `/api/bridge/supervision/feedback`. The assigned
   orchestrator's tool call ID keys a receipt in `supervision_dispatch_reviews`. A replay records no new
   judgment. `open_supervised_pr` and `update_supervised_pr` send the exact publication inspection to

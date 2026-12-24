@@ -330,9 +330,11 @@ section, update this map in the same change.
 - [0245](decisions/0245-supervision-plan-consent.md): Issue grants only on user approval of one fixed version.
   Accepted; amends 0219, 0237 and 0238; amended by 0246 and 0247.
 - [0246](decisions/0246-supervised-publication.md): Bind optional publication consent to one new PR per code
-  card. Accepted; amends 0163, 0237 and 0245; extends 0238; activated and amended by 0247.
+  card. Accepted; amends 0163, 0237 and 0245; extends 0238; activated and amended by 0247; amended by 0248.
 - [0247](decisions/0247-eligible-pr-consent.md): Delegate eligible PRs on the supervision approval.
-  Accepted; amends 0142, 0163, 0164, 0237, 0245 and 0246.
+  Accepted; amends 0142, 0163, 0164, 0237, 0245 and 0246; amended by 0248.
+- [0248](decisions/0248-configured-publication.md): Certify configured steps for delegated PRs and keep
+  earlier review and gate promises. Accepted; amends 0246 and 0247.
 
 ## Hermes operator docs
 

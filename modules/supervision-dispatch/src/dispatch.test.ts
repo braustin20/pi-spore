@@ -13,6 +13,8 @@ import {
 } from "@pi-spore/mod-agents/server";
 import { type Artifacts, ArtifactsKey, artifactsModule } from "@pi-spore/mod-artifacts/server";
 import {
+  type Approvals,
+  ApprovalsKey,
   attentionModule,
   type ProjectQuestions,
   ProjectQuestionsKey,
@@ -82,6 +84,7 @@ let server: TestServer;
 let scratch: string;
 let agents: ReturnType<typeof createAgentsModule>;
 let chats: Agents;
+let approvals: Approvals;
 let pipelines: Pipelines;
 let prs: PullRequests;
 const resources = vi.fn(async () => ["--no-extensions", "--provider", "spore", "--model", "auto"]);
@@ -168,6 +171,7 @@ async function boot(
         ],
         setup(host) {
           chats = host.use(AgentsKey);
+          approvals = host.use(ApprovalsKey);
           exchanges = host.use(ProjectQuestionsKey);
           questions = host.use(QuestionsKey);
           pipelines = host.use(PipelinesKey);
@@ -1618,7 +1622,10 @@ const feedbackMessages = () =>
     "SELECT message, agent_id FROM agents_deliveries WHERE message LIKE 'Supervised PR feedback.%' AND state = 'done' ORDER BY rowid",
   );
 
-async function reviewedWorkspace(next?: "independent" | "dependent") {
+async function reviewedWorkspace(
+  next?: "independent" | "dependent",
+  { legacy = false, role = "reviewer", gates = ["check", "test"], polish = false } = {},
+) {
   const { project, file, caller: planner } = await consent();
   const other = next ? await addCard(project.id, "Next") : undefined;
   const ids = other ? [cardId, other] : [cardId];
@@ -1641,7 +1648,11 @@ async function reviewedWorkspace(next?: "independent" | "dependent") {
     script,
     JSON.stringify({
       worker: [done, done, done],
-      reviewer: Array(3).fill({ summary: "Reviewed", verdict: "approve" }),
+      [role]: Array(3).fill({
+        summary: "Reviewed",
+        verdict: "approve",
+        ...(polish && { findings: [{ severity: "minor", title: "Trim" }] }),
+      }),
     }),
   );
   const pushes: (readonly string[])[] = [];
@@ -1791,8 +1802,20 @@ async function reviewedWorkspace(next?: "independent" | "dependent") {
     execFileSync("git", args, { cwd: project.path, encoding: "utf8" }).trim();
   target.base.target.oid = rootGit("rev-parse", "main");
   rootGit("remote", "add", "origin", `${target.url}.git`);
+  if (legacy) {
+    const original = approvals.file;
+    vi.spyOn(approvals, "file").mockImplementationOnce((caller, request) => {
+      const { publicationPolicy, ...subject } = parse(SupervisionSubject, request.subject, "offer");
+      return original(caller, { ...request, subject });
+    });
+  }
   const gate = await file(versionId);
   expect(gate.subject.repository).toBe(publication.repository);
+  if (legacy) {
+    expect(
+      (await gate.approve({ delegatePRs: true, publicationPolicy: "configured" })).status,
+    ).toBe(422);
+  }
   if (next === "dependent") {
     rootGit("remote", "set-url", "--push", "origin", "git@github.com:example/other.git");
     expect((await gate.approve({ delegatePRs: true })).status).toBe(409);
@@ -1842,25 +1865,20 @@ async function reviewedWorkspace(next?: "independent" | "dependent") {
     JSON.stringify({ tiers: { "spore/auto": "medium", "fake/strong": "heavy" } }),
   );
   mkdirSync(join(home, "pipelines"), { recursive: true });
+  const pipeline = join(home, "pipelines/default.toml");
   writeFileSync(
-    join(home, "pipelines/default.toml"),
-    `id = "default"
-[[stage]]
-name = "implement"
-role = "worker"
-tier = "route"
-[[stage]]
-name = "review"
-role = "reviewer"
-model = "fake/strong"
-[[stage]]
-name = "gates"
-gates = ["check", "test"]`,
+    pipeline,
+    [
+      'id = "default"',
+      '[[stage]]\nname = "implement"\nrole = "worker"\ntier = "route"',
+      role && `[[stage]]\nname = "review"\nrole = "${role}"\nmodel = "fake/strong"`,
+      gates.length ? `[[stage]]\nname = "gates"\ngates = ${JSON.stringify(gates)}` : "",
+    ].join("\n"),
   );
   const config = join(project.path, ".pi-spore/config.toml");
   mkdirSync(join(project.path, ".pi-spore"), { recursive: true });
   const run = JSON.stringify([process.execPath, "-e", "process.exit(0)"]);
-  writeFileSync(config, `[actions.check]\nrun = ${run}\n[actions.test]\nrun = ${run}\n`);
+  writeFileSync(config, gates.map((name) => `[actions.${name}]\nrun = ${run}\n`).join(""));
   async function review(change?: string) {
     const ended = new Promise<PipelineRun>((resolve) => pipelines.afterRunEnded(resolve));
     expect((await bridge(workspaceId, agentId).start()).status).toBe(201);
@@ -1922,9 +1940,42 @@ gates = ["check", "test"]`,
     prepare,
     reviewed,
     config,
+    pipeline,
     project,
   };
 }
+
+it("certifies an adversarial approval and passing gates under an earlier publication offer", async () => {
+  const { prepare, reviewed } = await reviewedWorkspace(undefined, {
+    legacy: true,
+    role: "adversarial-reviewer",
+  });
+  await expect(prepare()).resolves.toMatchObject({ runId: reviewed.id });
+});
+
+it("requires independent review and gates for an earlier offer even when all configured steps pass", async () => {
+  const { prepare } = await reviewedWorkspace(undefined, { legacy: true, role: "" });
+  await expect(prepare()).rejects.toMatchObject({ code: "pr_review_required" });
+});
+
+it.each([{ gates: [] }, { gates: ["verify"] }])(
+  "pins the worker result and configured gates $gates without requiring review",
+  async ({ gates }) => {
+    const { prepare, reviewed, config, pipeline } = await reviewedWorkspace(undefined, {
+      role: "",
+      gates,
+    });
+    await expect(prepare()).resolves.toMatchObject({ runId: reviewed.id });
+    writeFileSync(gates.length ? config : pipeline, "");
+    await expect(prepare()).rejects.toMatchObject({ code: "pr_review_required" });
+  },
+);
+
+it("refuses a passing run when only the gates ran again after polish", async () => {
+  const { prepare, reviewed } = await reviewedWorkspace(undefined, { polish: true });
+  expect(reviewed.turns.at(-1)?.kind).toBe("polish");
+  await expect(prepare()).rejects.toMatchObject({ code: "pr_review_required" });
+});
 
 it("binds a new publication to the inspected text, supervised review and current gates", {
   timeout: 15_000,
@@ -2643,7 +2694,11 @@ it("binds publication to the exact code assignment and never revives stale autho
   const other = await publicationFor(audit);
   const read = async ({ workspaceId, agentId }: typeof caller) =>
     parse(PlanCoverage, await (await bridge(workspaceId, agentId).coverage()).json(), "coverage");
-  expect((await read(caller))?.publication).toEqual({ ...publication, line: target.line });
+  expect((await read(caller))?.publication).toEqual({
+    ...publication,
+    policy: "configured",
+    line: target.line,
+  });
   expect((await read(other.caller))?.publication).toBeUndefined();
   const denied = { code: "supervision_denied" };
   await expect(other.check()).rejects.toMatchObject(denied);

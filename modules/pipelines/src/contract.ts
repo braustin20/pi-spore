@@ -59,7 +59,10 @@ export type PipelineAdmission = (
   request: Readonly<StartRunRequest>,
   cutOf?: string,
 ) => Promise<
-  | ((runId: string, workerModel: string | undefined) => { line: string; base: string } | undefined)
+  | ((
+      runId: string,
+      workerModel: string | undefined,
+    ) => { line: string; base: string; supervised: true | "configured" } | undefined)
   | undefined
 >;
 

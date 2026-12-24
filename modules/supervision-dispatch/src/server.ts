@@ -1202,7 +1202,11 @@ export const supervisionDispatchModule: ServerModule = {
         fix?.(runId);
         store.run("INSERT INTO supervision_dispatch_runs VALUES (?, ?)", runId, grantHash);
         if (coverage.publication && plan.result.kind === "pr" && plan.result.base && !cutOf)
-          return { line: coverage.line, base: plan.result.base };
+          return {
+            line: coverage.line,
+            base: plan.result.base,
+            supervised: coverage.publication.policy ?? true,
+          };
       };
     });
 

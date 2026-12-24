@@ -1872,10 +1872,12 @@ export const pipelinesModule: ServerModule = {
 
     const gateSnapshot = async (run: RunRow, required: boolean): Promise<GateSnapshot | null> => {
       const names = new Set(stagesOf(run).flatMap((stage) => stage.gates ?? []));
-      if (!names.size) return null;
+      if (!required && !names.size) return null;
       const { ops, location } = await changesOf(run.workspace_id);
       if (!ops) return null;
-      const gates = (await actions.list(run.workspace_id)).filter((a) => names.has(a.name));
+      const gates = names.size
+        ? (await actions.list(run.workspace_id)).filter((a) => names.has(a.name))
+        : [];
       if (gates.length !== names.size || (!required && !gates.some((a) => a.repeatableTest)))
         return null;
       const head = await ops.head(location);
@@ -1889,8 +1891,15 @@ export const pipelinesModule: ServerModule = {
     };
 
     const prepareSnapshot = async (run: RunRow) => {
-      const snapshot = await gateSnapshot(run, !!prOf(run)?.supervised);
+      const review = prOf(run);
+      const snapshot = await gateSnapshot(run, !!review?.supervised);
+      // Without a reviewer there is no review round to capture the complete comparison.
+      if (snapshot && review?.supervised && !stagesOf(run).some(isReviewer)) {
+        review.headId = snapshot.head;
+        await checkPr(run, review, (evidence) => captureComparison(run, evidence));
+      }
       return () => {
+        if (review?.digest && run.pr_review) savePr(run, review);
         host.store.run(
           "UPDATE pipelines_runs SET gate_snapshot = ? WHERE id = ?",
           snapshot ? JSON.stringify(snapshot) : null,
@@ -2019,6 +2028,17 @@ export const pipelinesModule: ServerModule = {
       }
       const weak = notStronger(await loadSettings(host.home.root), models, [...used]);
       if (weak) throw new Error(`PR reviewer model ${weak}`);
+    };
+
+    const captureComparison = async (run: RunRow, review: PrReview) => {
+      const diff = await renderChanges(run);
+      const { digest, inventory } = reviewEvidence(diff, review);
+      review.digest = digest;
+      if (inventory) {
+        review.omissions = `pipelines/${run.id}/omitted.json`;
+        await writeArtifact(run, review.omissions, inventory);
+      }
+      return diff;
     };
 
     const verifyPr = async (run: RunRow, review: PrReview) => {
@@ -2199,7 +2219,7 @@ export const pipelinesModule: ServerModule = {
         members.push({ index, stage, ...chosen });
       }
       const refused = await checkPr(run, pr, async (review) => {
-        if (members.length) {
+        if (members.length && review.supervised !== "configured") {
           const models = members.flatMap(({ model }) => model ?? []);
           if (models.length !== members.length)
             throw new Error("Set a model for every PR reviewer");
@@ -2212,15 +2232,7 @@ export const pipelinesModule: ServerModule = {
       let diff: DiffRender | undefined;
       if (pr && run.pr_review) {
         const stale = await checkPr(run, pr, async (review) => {
-          if (needsDiff) {
-            diff = await renderChanges(run);
-            const { digest, inventory } = reviewEvidence(diff, review);
-            review.digest = digest;
-            if (inventory) {
-              review.omissions = `pipelines/${run.id}/omitted.json`;
-              await writeArtifact(run, review.omissions, inventory);
-            }
-          }
+          if (needsDiff) diff = await captureComparison(run, review);
           review.stages.push(
             ...members.map(({ stage }) => stage.name),
             ...started.map(({ stage }) => stage),
@@ -2374,9 +2386,10 @@ export const pipelinesModule: ServerModule = {
     };
 
     // Each worker turn replaces the snapshot. Only reviews inserted since then saw this revision.
-    const approved = (run: RunRow) => {
+    const approved = (run: RunRow, allowNoReviewer = false) => {
       const reviewers = stagesOf(run).filter(isReviewer);
-      if (!reviewers.length || !run.gate_snapshot) return false;
+      if (!run.gate_snapshot) return false;
+      if (!reviewers.length) return allowNoReviewer;
       const reviews = host.store.all<TurnRow>(
         `SELECT * FROM pipelines_turns WHERE run_id = ? AND error IS NULL AND kind = 'review'
          AND rowid > (SELECT COALESCE(MAX(rowid), 0) FROM pipelines_turns WHERE run_id = ? AND kind != 'review')`,
@@ -3023,7 +3036,8 @@ export const pipelinesModule: ServerModule = {
       const pr = prOf(run);
       if (pr?.headId) {
         const refused = await checkPr(run, pr, async (evidence) => {
-          if (!reviews.length || liveFix(turns, round)) return;
+          if (evidence.supervised === "configured" || !reviews.length || liveFix(turns, round))
+            return;
           const models = await Promise.all(reviews.map((turn) => agents.modelsUsed(turn.agent_id)));
           if (models.some((used) => !used.length))
             throw new Error("Pi recorded no model for a PR reviewer");
@@ -3678,7 +3692,7 @@ export const pipelinesModule: ServerModule = {
         throw new ApiError(404, "pipeline_not_found", `No pipeline "${request.pipeline}"`);
       if ("error" in entry) throw new ApiError(422, "bad_pipeline", entry.error);
       const only = request.review !== undefined;
-      const eligible = !cutOf && supportsReview(entry.stages, !!request.bugFix);
+      const eligible = !admit && !cutOf && supportsReview(entry.stages, !!request.bugFix);
       if (only) {
         if (admit || source !== "agent" || !request.askingAgentId)
           throw new ApiError(
@@ -3763,7 +3777,7 @@ export const pipelinesModule: ServerModule = {
           id,
           reuse ? agents.liveState(reuse).model : worker && modelOf(worker),
         );
-        const decline = eligible && !admit ? readDecline?.(workspace.id, only) : undefined;
+        const decline = eligible ? readDecline?.(workspace.id, only) : undefined;
         const createdAt = host.now();
         const review: PrReview | undefined =
           decline?.line && createdAt > decline.declinedAt
@@ -3775,10 +3789,9 @@ export const pipelinesModule: ServerModule = {
                 only,
                 stages: [],
               }
-            : publication && eligible
+            : publication
               ? {
                   ...publication,
-                  supervised: true,
                   agentId: askingAgentId,
                   only: false,
                   stages: [],
@@ -3891,20 +3904,22 @@ export const pipelinesModule: ServerModule = {
       async reviewedPublication({ workspaceId, agentId }, current) {
         const run = newestRun(workspaceId);
         const review = run && prOf(run);
-        const missing = () =>
-          new ApiError(
-            409,
-            "pr_review_required",
-            "The newest supervised run must independently approve and pass gates on the full clean publication revision",
-          );
-        if (
-          run?.state !== "passed" ||
-          run.asking_agent_id !== agentId ||
-          !review?.supervised ||
-          !sameRevision(review, current) ||
-          !approved(run)
-        )
-          throw missing();
+        const missing = (
+          reason = "Missing evidence that every configured step passed on the full clean publication revision",
+        ) => new ApiError(409, "pr_review_required", reason);
+        if (run?.state !== "passed" || run.asking_agent_id !== agentId) throw missing();
+        if (!review?.supervised)
+          throw missing("The newest run has no supervised publication evidence");
+        if (!sameRevision(review, current)) throw missing();
+        const configured = review.supervised === "configured";
+        if (!configured) {
+          const stages = stagesOf(run);
+          if (!stages.some(isReviewer) || !stages.some((stage) => stage.gates))
+            throw missing("The earlier delegation requires independent review and passing gates");
+          if (run.bug_fix && !stages.some((stage) => stage.fail_first === "artifact"))
+            throw missing("The earlier delegation requires a fail-first proof gate for bug fixes");
+        }
+        if (!approved(run, configured)) throw missing();
         try {
           // GitHub must be read last. Refuse edits to gate inputs during that read without another await.
           const { project } = await changesOf(workspaceId);

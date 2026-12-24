@@ -149,6 +149,7 @@ it("reviews fixed Home terms, starts delegation off and requires revision for un
   const offered = {
     ...subject,
     versionId: "v5",
+    publicationPolicy: "configured" as const,
     repository: "github.com/example/orchard",
     members: subject.members.map((m) => ({ ...m, result: { ...m.result, kind: "pr" as const } })),
   };
@@ -192,6 +193,9 @@ it("reviews fixed Home terms, starts delegation off and requires revision for un
     expect(choices).toHaveLength(1);
     expect(choices[0]?.checked).toBe(false);
     expect(container.textContent).toContain("github.com/example/orchard · 01 → main");
+    expect(container.textContent).toContain(
+      "Independent review and gates are required only if configured",
+    );
     await act(async () => choices[0]?.click());
     await click("Start and delegate PRs");
     expect(send).toHaveBeenCalledWith("POST", "attention/approvals/v5/approve", {

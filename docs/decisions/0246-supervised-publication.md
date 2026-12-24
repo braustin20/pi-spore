@@ -3,7 +3,7 @@
 - Status: Accepted; narrowly amends [0163](0163-card-work-ends-with-a-pr-by-approval.md),
   [0237](0237-supervised-card-start.md) and [0245](0245-supervision-plan-consent.md) for delegated
   publication. Extends [0238](0238-supervision-claims-and-leases.md). Activated and amended by
-  [0247](0247-eligible-pr-consent.md).
+  [0247](0247-eligible-pr-consent.md). Amended by [0248](0248-configured-publication.md).
 - Date: 2026-12-23
 - Requirements: R9.1–6, R11.11–13, R15.1, R16.3
 

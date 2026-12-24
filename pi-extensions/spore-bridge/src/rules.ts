@@ -211,7 +211,8 @@ Finish
   Keep the file unchanged. A receipt is not acceptance. On return, recheck coverage, address the feedback
   within scope, repeat the checks and submit the revision. On acceptance, leave the accepted artifact intact.
 - For a supervised PR, recheck plan_coverage before publication. With publication, use only open_supervised_pr
-  for the one new PR. Require independent review and passing gates on the full clean head. Inspect the exact
+  for the one new PR. Require every configured pipeline step to pass on the full clean head, including after
+  fixes. Unless publication.policy is configured, also require independent review and gates. Inspect the exact
   outgoing diff, text and images for scope, checks and privacy. Supply publication.repository and .line,
   result.base, full base and head commit IDs from Git, title and body. Call alone and stop. Never adopt a PR,
   retry an uncertain send, fall back on denial, use open_pr or push_line, or merge. Only pi-spore may merge.
@@ -394,7 +395,7 @@ export const SUPERVISION_RULES = `Supervision proposals
 - Only user approval on Home covers the fixed cards' isolated starts and routine in-scope pipelines. The user can
   adjust the active limit there and oversee, pause, resume or end the plan in Current work. Never dispatch or
   control it yourself. Only the user can separately choose Open and merge eligible PRs on Home for the
-  displayed repository and bases. It covers one new PR per approved code card, reviewed routine fixes within
+  displayed repository and bases. It covers one new PR per approved code card, routine fixes within
   limits and service-only merge. Otherwise each PR needs separate approval. No model or Unity consent.
 - Minimize private material: no private notes, personal identifiers, machine details, local paths, secrets, or raw
   transcripts. This is prompt guidance, not a semantic filter.`;
