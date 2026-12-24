@@ -114,7 +114,7 @@ not built in v1.
 - R5.5 Slash commands for prompt templates.
 - R5.6 Extension dialogs (select, confirm, input) from Pi extensions appear in the chat and on Home.
 - R5.7 Agents lists projects and current external conversations without selecting one or starting a chat.
-  The rail and phone header resume the last successful view in this browser: the project's active chat or the
+  The rail and phone drawer resume the last successful view in this browser: the project's active chat or the
   exact assistant, project and grant. Missing destinations return to the directory. External visits never reorder
   Home's project shortcuts or change its counts. The directory and the shortcut under Workspaces open the same
   project chat view. It distinguishes the active chat from the one being viewed. An explicit older-chat link

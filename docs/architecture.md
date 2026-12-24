@@ -585,11 +585,16 @@ export interface ServerHost {
 ```
 
 - One plain-list registry in `packages/server/src/modules.ts` and one in `packages/web/src/modules.ts`.
-- The web shell has a top bar (theme menu, server status dot), a left rail, and the page area. A page with
+- The desktop shell has a top bar (theme menu, server status dot), a left rail, and the page area. A page with
   `rail: { order, icon }` gets a rail icon, lit on its path and every path below it. Full pages wrap their content
   in `Page` from `@pi-spore/ui`; the workspace view fills the area itself.
 - Phones (ADR 0159): below 768 px (`max-md:`; `usePhone()` in `packages/ui/src/phone.ts` for JS) the rail links
-  move into the top bar, controls are at least 44 px tall, and fields use 16 px text, so iOS does not zoom on focus.
+  move into a modal drawer with the theme menu and server status. Opening it adds no history entry. Its links
+  keep their registration hooks live while closed. The registered page title fills the app bar beside Menu.
+  A page can render one `PhoneHeader` from `@pi-spore/ui` to put its own `title`, optional `subtitle` and
+  `actions` there through `PhoneHeaderSlot`. It renders nothing on desktop. The same `/health` poll drives
+  the status and a phone retry strip below the bar when the server is unreachable.
+  Controls are at least 44 px tall, and fields use 16 px text, so iOS does not zoom on focus.
   The 16 px rule in `packages/ui/src/styles.css` is unlayered, so it beats the `text-sm` and `text-[15px]`
   utilities; a zoom that starts on focus stays after a return to the app. A page that shows one pane
   at a time keeps the open pane in the hash, `#/<path>?pane=<name>`; the router ignores the query. `openPane`,
@@ -597,8 +602,8 @@ export interface ServerHost {
   composer stays above the on-screen keyboard; its top follows `offsetTop` only while the keyboard is open. The
   document never scrolls: `html` and `body` hide overflow, and `lockDocumentScroll` cancels a one-finger drag that
   no inner scroller can use (ADR 0185). `followVisualViewport` sets `data-keyboard-open` on `<html>` while the
-  keyboard is open. While it is set and a text field has focus, rows marked `data-hide-while-typing` (the top bar
-  and the workspace pane row) are hidden by one CSS `:has()` rule in `packages/ui/src/styles.css`; they come back
+  keyboard is open. While it is set and a text field has focus, rows marked `data-hide-while-typing` (the workspace
+  pane row, not the app bar) are hidden by one CSS `:has()` rule in `packages/ui/src/styles.css`; they come back
   when the keyboard closes or the field loses focus. When the page is hidden, the focused text field is blurred;
   on resume the viewport is read now and again on the next frame (ADR 0190). If the viewport is then more than
   4 px shorter than the largest height seen with no focused field, iOS has kept a stale height: `#root` is set to
@@ -2049,8 +2054,8 @@ See [ADR 0008](decisions/0008-questions-up-the-chain.md). Requirements R3.5, R5.
   active worker chat, else its newest chat. A workspace with no chat at all gets no row; its run's coordinator row
   still shows the run. Under the chat
   name, a row shows its chat's `activity` as a muted line, cut to the row's width, with the full text as its title;
-  on a phone that line takes the whole row. The Home rail
-  icon shows the count of items and interrupted jobs through `RailItem.useBadge`.
+  on a phone that line takes the whole row. The Home rail icon, phone Menu button and Home drawer link show
+  the count of items and interrupted jobs through `RailItem.useBadge`.
 - The chat page shows its own open questions and approvals at the end of the chat, except `non-code-result`
   and `supervision-plan`. Only Home presents those approvals. Both link to Home from notifications. Non-code
   notifications omit the workspace, chat, card and file details. The agents web interface has `AgentsWebKey.addChatPanel(id, component)`: the chat page renders each added component,
@@ -3415,7 +3420,7 @@ The resolver is `createSettings` in `packages/server-core`; modules reach it as 
   Messaging adds its page through `SettingsPageKey.addExternalAgentsPage`. Hermes contributes an archive
   link there without a Settings panel or a dependency on messaging. The project list
   loads when opened and links to each project's page (`#/settings/projects/:id`). Both pages link back to their
-  parents and keep Settings active in the rail and phone header. Old `#/projects` and `#/projects/:id` bookmarks
+  parents and keep Settings active in the rail and phone drawer. Old `#/projects` and `#/projects/:id` bookmarks
   replace the current hash without adding a history entry. Agents keeps its own navigation entry.
 - The Settings page gives each global row Edit and Reset; the project page does the same for
   `worktree.copy` and `worktree.branch_prefix`, the `settings` of its config route. Edit opens a control in the row that fits the schema
@@ -3650,7 +3655,7 @@ workspaces' `pipelines:<id>` and `github-pr:<id>` topics into fresh reads. Event
 cycle updates both views. Controls send the displayed version and generation and refresh even on failure.
 Accepted results open in the artifact viewer. Other project activity stays available below the plans.
 
-The Agents rail entry and phone header resume the last successful view in this browser. A successful external
+The Agents rail and phone drawer entries resume the last successful view in this browser. A successful external
 thread read records its exact route separately from project recency. A project visit clears that override and
 moves the project id to the front. Project resume opens the active chat; an explicit older-chat route keeps its
 history. The directory, ordinary workspaces, failed loads and background refreshes do not record visits. Resume
