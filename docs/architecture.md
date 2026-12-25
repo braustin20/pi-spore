@@ -693,7 +693,8 @@ See [ADR 0004](decisions/0004-state-in-sqlite.md).
   - Each row has an `agents.delivery` job keyed by the agent, written in the same transaction. Its one step waits
     while the workspace or the chat is not active, and after a failed send (the row records attempts and the
     error). It is woken when the agent becomes idle, when its workspace is resumed, when its chat is made active,
-    and when a new message for the agent comes. A parked or archived workspace keeps its rows.
+    and when a new message for the agent comes. A parked or archived workspace keeps its existing rows.
+    An answer submitted on Home after archive stays in the question history without queuing a new delivery.
   - The error of the agent's oldest pending delivery shows on the agent as `deliveryError`. The chat shows it in place
     of its empty state. Setting or clearing it publishes the agent and fires `onChange(agentId, "delivery")`, so a
     pipeline stage whose task Pi refused (such as a provider with no API key) blocks instead of waiting forever.

@@ -761,6 +761,22 @@ describe("deliveries", () => {
     expect(entry.agents.manager().liveCount()).toBe(0);
   });
 
+  it("keeps a late answer in history without queuing a delivery to an archived workspace", async () => {
+    const server = await start();
+    const { agentId, workspaceId } = await workspace(server, "archived");
+    const { question } = await json<{ question: Question }>(
+      await asAgent(server, agentId, workspaceId)("POST", "questions", { question: "Go on?" }),
+      201,
+    );
+    await json(await server.request("POST", `/api/workspaces/${workspaceId}/archive`, {}));
+    const path = `/api/attention/questions/${question.id}`;
+    await json(await server.request("POST", `${path}/answer`, { answer: "Yes" }));
+    expect(await json(await server.request("GET", path))).toMatchObject({
+      question: { state: "answered", answer: "Yes" },
+    });
+    expect(server.services.jobs.list({ kind: "agents.delivery", key: agentId })).toHaveLength(0);
+  });
+
   it("keep an answer while the workspace is parked and deliver it on resume", async () => {
     const server = await start();
     const { agentId, workspaceId } = await workspace(server, "parked");
