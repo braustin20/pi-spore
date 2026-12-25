@@ -1217,6 +1217,30 @@ export const pipelinesModule: ServerModule = {
           });
     const isReviewer = (stage: PipelineStage) =>
       stage.role !== undefined && stage.role !== "worker";
+    agents.addLaunchContext((agent) => {
+      if (agent.kind !== "stage" || agent.role !== "worker") return;
+      const task = host.store.get<TurnRow>(
+        `SELECT t.* FROM pipelines_turns t JOIN pipelines_runs r ON r.id = t.run_id
+         WHERE t.agent_id = ? AND r.worker_agent_id = t.agent_id AND r.state = 'running'
+           AND r.stage_index = 0 AND t.kind = 'task' AND t.report IS NULL AND t.error IS NULL`,
+        agent.id,
+      );
+      if (!task) return;
+      const run = requireRun(task.run_id);
+      const [worker, ...downstream] = stagesOf(run);
+      const gates = downstream.flatMap((stage) => stage.gates ?? []);
+      if (
+        worker?.role !== "worker" ||
+        worker.worker === "reuse" ||
+        run.cuts !== null ||
+        !downstream.some(isReviewer) ||
+        !gates.includes("check") ||
+        !gates.includes("test") ||
+        (run.bug_fix && !downstream.some((stage) => stage.fail_first === "artifact"))
+      )
+        return;
+      return { env: { PI_SPORE_REVIEWED_TASK: task.id } };
+    });
     const gateMembers = (run: RunRow, group: readonly number[]) =>
       group.filter((index) => stageOf(run, index).gates !== undefined);
     const redsOf = (run: RunRow) => JSON.parse(run.gate_reds) as GateRed[];
@@ -1464,7 +1488,7 @@ export const pipelinesModule: ServerModule = {
                 kind: LOCAL_IMPLEMENTER,
                 pipelineRunId: run.id,
                 title: `Switch stage "${stage.name}" to the local implementer?`,
-                reason: `The worker model ${pinned.model} is pinned, and its plan is under usage pressure (${pinned.notes.join("; ")}). Approve runs this run's stage on ${ROUTE_MODEL}: the router sends it local only when the task is bounded, and visual work stays on the cloud. Decline keeps ${pinned.model}. Settings do not change.`,
+                reason: `The worker model ${pinned.model} is pinned, and its plan is under usage pressure (${pinned.notes.join("; ")}). Approve runs this run's stage on ${ROUTE_MODEL}: the router can send routine work and eligible reviewed implementation to a local model. Decline keeps ${pinned.model}. Settings do not change.`,
                 subject: { runId: run.id },
               },
             );

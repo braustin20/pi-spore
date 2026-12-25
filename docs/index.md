@@ -69,7 +69,7 @@ section, update this map in the same change.
 - [0008](decisions/0008-questions-up-the-chain.md): Questions go up the chain as durable deliveries. Accepted;
   amended by 0230 for ordinary orchestrator questions, 0249 for ordinary inquiries, and 0250.
 - [0009](decisions/0009-model-routing.md): A router virtual model sends bounded tasks to local models. Accepted;
-  superseded in part by 0141.
+  superseded in part by 0141 and amended by 0252.
 - [0010](decisions/0010-local-model-queue.md): Local models run one job at a time; others wait. Accepted.
 - [0011](decisions/0011-unity-support.md): Unity support as a module: copy, editor lease, batch-mode gates.
   Accepted.
@@ -134,13 +134,13 @@ section, update this map in the same change.
 - [0140](decisions/0140-pipeline-stage-agents.md): Pipeline stages run on stage agents; Jev answers inside the
   report tool. Accepted; superseded in part by 0152 and 0169; changed in part by 0198 and 0244.
 - [0141](decisions/0141-router-ladders.md): The router picks a rung on a ladder of cloud plans. Accepted;
-  changed by 0213 and 0251; eager catalog failure superseded by 0217.
+  changed by 0213, 0251 and 0252; eager catalog failure superseded by 0217.
 - [0142](decisions/0142-merge-button.md): pi-spore merges a PR only when the user clicks Merge and confirms.
   Accepted; superseded in part by 0164; amended by 0250.
 - [0143](decisions/0143-phone-over-tailscale-serve.md): A phone reaches pi-spore through `tailscale serve`, checked
   by Tailscale login. Accepted; changed in part by 0202.
 - [0144](decisions/0144-routing-calibration.md): Calibrate the router's local choice from recorded outcomes.
-  Accepted; changed by 0173, 0213 and 0251.
+  Accepted; changed by 0173, 0213, 0251 and 0252.
 - [0150](decisions/0150-run-worktree-and-green-merges.md): The coordinator works in the run's worktree; a merge
   commits only after its gates pass. Accepted; coordinator card tools in 0154.
 - [0151](decisions/0151-run-cancel-handover-and-pr-approval.md): A run can be cancelled, follows the active chat,
@@ -264,7 +264,7 @@ section, update this map in the same change.
   Pi provider that already exists, when its endpoint and api match. Changed 0205; superseded by 0222 and 0235.
 - [0213](decisions/0213-router-reads-measured-local-speed.md): The router reads a measured snapshot of local prefill
   speed and passes the local target over when the first token would come too late; calibration splits outcomes by
-  model. Accepted; changes 0141 and 0144.
+  model. Accepted; changes 0141 and 0144; amended by 0252.
 - [0214](decisions/0214-last-fix-answers-each-finding.md): The last fix answers each finding, fixed or declined with a
   reason, so out-of-scope findings cost no extra run. Accepted; changes 0209 and narrows 0207.
 - [0215](decisions/0215-role-thinking-in-pi-settings.md): Settings can change a role's thinking level in Pi's
@@ -344,7 +344,9 @@ section, update this map in the same change.
   0237–0240 and 0245–0248; amends 0008, 0031, 0100, 0142, 0162–0164, 0174, 0194, 0218, 0219, 0227, 0230, 0231,
   0243, 0244 and 0249.
 - [0251](decisions/0251-route-by-remaining-judgment.md): Classify implementation by the judgment still needed.
-  Accepted; amends 0141 and 0144 and supersedes 0173.
+  Accepted; amends 0141 and 0144 and supersedes 0173; amended by 0252.
+- [0252](decisions/0252-reviewed-local-implementation.md): Allow reviewed intermediate implementation on the
+  local target. Accepted; amends 0009, 0141, 0144, 0213 and 0251.
 
 ## Hermes operator docs
 

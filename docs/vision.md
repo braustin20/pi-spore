@@ -77,18 +77,20 @@ not built in v1.
 - R4.1 pi-spore ships a Pi extension that registers a router virtual model (working name `spore/auto`). It works in
   the plain `pi` CLI too.
 - R4.2 Classify implementation by the judgment still needed, not size, visual medium or foundational scope alone.
-  - Routine: small, familiar, nonvisual work with explicit requirements and a clear end. Only this work may run
-    locally, when the full task fits well inside the target's context.
+  - Routine: small, familiar, nonvisual work with explicit requirements and a clear end. Prefer the local target.
   - Intermediate: finite implementation with settled decisions and objective stopping criteria. This includes large
     migrations, specified infrastructure and adaptation of a named existing component or an approved, available
-    mockup. Intermediate work uses the cloud.
+    mockup. Prefer the configured local target only for a fresh implementation task with mandatory downstream
+    independent review, check and test gates, and artifact proofs on bug fixes. Verify access to necessary references
+    and support for required inputs. Keep rung 2 whether local or cloud. All local work must fit the target's budget.
   - Heavy: material ambiguity, architecture choices, difficult novel reasoning, original designs or mockups, and
     independent judgment of visual fidelity or feel. Missing required reference evidence also calls for heavy work.
 - R4.3 TypeSafe Jev assesses the task from its text, not a claim of difficulty or a reference keyword. Missing or
   incomplete task text and classifier failure require the heavy rung. A deterministic token estimate checks context
   fit and keeps the large-context cutoff independent of implementation scope.
-- R4.4 Work done by a local model is always reviewed by a stronger model before it can pass the pipeline. This is
-  enforced by the pipeline, not left to the prompt.
+- R4.4 The pipeline enforces its review policy, not the prompt. Where `min_strength_over` applies, a local model
+  needs a strictly stronger reviewer. Intermediate local execution requires independent review even in a custom
+  pipeline without a tier rule.
 - R4.5 The local model runs one job at a time. A second job routed to it waits in line, and the UI shows
   "waiting for Strata".
 - R4.6 The router supports more than one local target, each with its own context limit and concurrency, so the
@@ -105,7 +107,7 @@ not built in v1.
   - It accepts lower confidence in straightforward steps only for otherwise routine tasks.
   - For roles pinned to a cloud model, pi-spore suggests a switch to the local implementer on Home. The user
     approves or declines (R3.4).
-  - Neither pressure nor exploration may override unresolved judgment, routine scope or local context limits.
+  - Neither pressure nor exploration may override unresolved judgment, intermediate eligibility or local context limits.
   - The thresholds are settings.
 
 ## R5. Chat UI

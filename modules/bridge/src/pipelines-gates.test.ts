@@ -29,6 +29,7 @@ import {
   scriptEnv,
   servers,
   setUp,
+  stageAgent,
   start,
   startBugFix,
   startRun,
@@ -120,7 +121,10 @@ describe("a gate stage", () => {
   // A run that fixes no observed bug needs no proof, even under fail_first = "artifact".
   it("passes a run that is not a bug fix whose tests have no proofs", async () => {
     const server = await start({
-      env: scriptEnv({ worker: [{ summary: "Done", tests: [{ name: "adds" }] }] }),
+      env: {
+        ...scriptEnv({ worker: [{ summary: "Done", tests: [{ name: "adds" }] }] }),
+        PI_SPORE_REVIEWED_TASK: "inherited",
+      },
     });
     const { workspaceId } = await workspace(server, "nobug", {
       config: config({ check: "pass", test: "pass" }),
@@ -131,6 +135,7 @@ describe("a gate stage", () => {
     const done = await untilEnded(server, run.id);
     expect([done.state, done.message]).toEqual(["passed", undefined]);
     expect(done.tests).toEqual([{ name: "adds" }]);
+    expect((await stageAgent(server, done.workerAgentId as string)).reviewedTask).toBeUndefined();
     expect(ran()).toEqual(["check", "test"]);
   });
 
@@ -1516,6 +1521,9 @@ fail_first = "artifact"
 
     expect(done.state).toBe("passed");
     expect(kinds(done)).toEqual(["task1", "review1", "polish1"]);
+    const [task, review] = done.turns as [PipelineTurn, PipelineTurn];
+    expect((await stageAgent(server, task.agentId)).reviewedTask).toBe(task.id);
+    expect((await stageAgent(server, review.agentId)).reviewedTask).toBeUndefined();
     const polish = done.turns[2] as PipelineTurn;
     const gates = await actionRuns(server, workspaceId);
     expect(gates.map((gate) => gate.action).sort()).toEqual(["check", "test"]);
@@ -1537,6 +1545,7 @@ fail_first = "artifact"
     const { run } = await runUntil(server, "unpolished", pipeline, "passed");
 
     expect(kinds(run)).toEqual(["task1", "review1", "review1"]);
+    expect((await stageAgent(server, run.workerAgentId as string)).reviewedTask).toBeUndefined();
   });
 
   it("refuses duplicate responses, and a polish report that leaves a finding out once, then takes the same report", async () => {

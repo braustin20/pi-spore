@@ -59,6 +59,19 @@ export const QUESTIONS = {
   },
 } as const;
 
+export const INPUT_QUESTION = {
+  inputs: {
+    type: "choice",
+    instructions:
+      "What inputs does `prompt` require? Every necessary reference file must be listed on its own Component:, Approved mockup: or Reference: line, with a workspace-relative path. For visual adaptation require a relevant Component: or Approved mockup: line and objective criteria. An unrelated file or target to edit is not evidence. Include any required screenshot inspection.",
+    criteria: {
+      text: "Self-contained or all references listed; only text or source needed",
+      image: "All references listed; also requires seeing images",
+      missing: "Missing, uncertain or unlisted reference, or needs another modality",
+    },
+  },
+} as const;
+
 export type Question = keyof typeof QUESTIONS;
 
 /** The choice of each question that makes a task fit for a local model. */
@@ -78,18 +91,14 @@ export const HEAVY_QUESTIONS: Question[] = ["visual", "design", "foundational"];
 export const CHEAP_QUESTIONS: Question[] = ["bounded", "explicit", "straightforward"];
 
 /** Probability of the good answer per question. */
-export type JevAnswers = Record<Question, number>;
+export type JevAnswers = Record<Question, number> & { textInputs?: number; imageInputs?: number };
 
 export const WORKER_BRIEF = "## Brief\n\n";
 
 /** Maximum complete task the router will send to the classifier. */
 export const MAX_PROMPT_CHARS = 16_000;
 
-/**
- * Reads the good-answer probabilities from a classifier result. Throws when the result is an error or an answer is
- * missing or malformed, so the router records why and goes to rung 3.
- */
-export function readAnswers(result: unknown): JevAnswers {
+export function readAnswers(result: unknown, prior?: JevAnswers): JevAnswers {
   const { stopReason, errorMessage, answers } = (result ?? {}) as {
     stopReason?: unknown;
     errorMessage?: unknown;
@@ -100,11 +109,11 @@ export function readAnswers(result: unknown): JevAnswers {
       `Classifier failed (${String(stopReason)})${typeof errorMessage === "string" ? `: ${errorMessage}` : ""}`,
     );
   }
-  const read = (question: Question): number => {
+  const score = (question: Question | "inputs", choice: string) => {
     const answer = answers?.[question] as
       | { type?: unknown; probabilities?: Record<string, unknown> }
       | undefined;
-    const probability = answer?.probabilities?.[GOOD[question]];
+    const probability = answer?.probabilities?.[choice];
     if (
       answer?.type !== "choice" ||
       typeof probability !== "number" ||
@@ -114,6 +123,9 @@ export function readAnswers(result: unknown): JevAnswers {
     }
     return probability;
   };
+  if (prior)
+    return { ...prior, textInputs: score("inputs", "text"), imageInputs: score("inputs", "image") };
+  const read = (question: Question) => score(question, GOOD[question]);
   return {
     bounded: read("bounded"),
     explicit: read("explicit"),

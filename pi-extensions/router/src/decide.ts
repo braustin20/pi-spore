@@ -22,8 +22,8 @@ export interface DecideInput {
   jev?: JevAnswers | { error: string };
   /** Usage state by plan name. */
   plans: Readonly<Record<string, PlanState>>;
-  /** The worker's `router.explore` draw came up. */
-  explore?: boolean;
+  /** Only for a fresh implementation with mandatory downstream review and gates. */
+  reviewed?: "ready" | "missing reference" | "unsupported input";
 }
 
 export type Rung = 1 | 2 | 3;
@@ -41,9 +41,7 @@ export interface Decision {
   reasons: string[];
   /** Usage pressure on the first plan that is not full. */
   pressure: boolean;
-  /** The task went local only because of the explore draw. */
-  explore?: boolean;
-  /** Confidence required for straightforward without exploration. */
+  /** Confidence required for straightforward. */
   threshold: number;
   /** For `wait`: the first reset of a full window, epoch ms. */
   resetsAt?: number;
@@ -88,10 +86,7 @@ export function ladderChoice(
 const probability = (question: Question, answers: JevAnswers, bar: number): string =>
   `${question}: ${GOOD[question]} ${answers[question].toFixed(2)} < ${bar}`;
 
-function rungFor(
-  input: DecideInput,
-  threshold: number,
-): { rung: Rung; why: string[]; explore?: boolean } {
+function rungFor(input: DecideInput, threshold: number): { rung: Rung; why: string[] } {
   const { settings, jev, estimate } = input;
   if (!jev) return { rung: 3, why: ["classifier not asked"] };
   if ("error" in jev) return { rung: 3, why: [jev.error] };
@@ -107,13 +102,16 @@ function rungFor(
   if (unresolved.length) return { rung: 3, why: unresolved };
 
   const substantial = failures("visual", "foundational");
-  if (substantial.length) return { rung: 2, why: substantial };
-  if (jev.straightforward >= threshold) {
+  if (!substantial.length && jev.straightforward >= threshold) {
     return { rung: 1, why: [`routine task; straightforward reaches ${threshold}`] };
   }
-  const why = [probability("straightforward", jev, threshold)];
-  if (input.explore && localBlock(input) === undefined) return { rung: 1, why, explore: true };
-  return { rung: 2, why };
+  if (input.reviewed === "missing reference") {
+    return { rung: 3, why: ["required reference missing or uncertain"] };
+  }
+  return {
+    rung: 2,
+    why: substantial.length ? substantial : [probability("straightforward", jev, threshold)],
+  };
 }
 
 /** Why the local target cannot take the task now; undefined when it can. */
@@ -135,7 +133,7 @@ function localBlock({ local, estimate, settings }: DecideInput): string | undefi
 
 /**
  * Routes a new task: picks a rung from the Jev answers and the size, then the first plan that is
- * not full. Rung 1 goes to the local target when it can take the task.
+ * not full. Try local for routine work and eligible reviewed implementation.
  */
 export function decide(input: DecideInput): Decision {
   const { settings, local, plans } = input;
@@ -146,12 +144,19 @@ export function decide(input: DecideInput): Decision {
     ? [`${plan} usage pressure: straightforward threshold ${threshold}`]
     : [];
 
-  const { rung, why, explore } = rungFor(input, threshold);
+  const { rung, why } = rungFor(input, threshold);
   const rungReasons = why.map((reason) => `rung ${rung}: ${reason}`);
   const base = { rung, pressure, threshold };
 
   let notLocal: string[] = [];
-  if (rung === 1) {
+  if (rung === 2 && input.reviewed !== "ready") {
+    notLocal = [
+      input.reviewed === "unsupported input"
+        ? "local model does not support required inputs"
+        : "no reviewed implementation task with required gates",
+    ];
+  } else if (rung !== 3) {
+    if (rung === 2) rungReasons.push("reviewed implementation with required gates");
     const block = localBlock(input);
     if (block === undefined && !("missing" in local)) {
       return {
@@ -160,12 +165,7 @@ export function decide(input: DecideInput): Decision {
         ...(plan === undefined ? {} : { plan }),
         model: local.model,
         thinking: local.thinking,
-        reasons: [
-          ...rungReasons,
-          ...pressureNote,
-          ...(explore ? ["explore: sent local to record an outcome (ADR 0144)"] : []),
-        ],
-        ...(explore ? { explore: true } : {}),
+        reasons: [...rungReasons, ...pressureNote],
       };
     }
     notLocal = [block as string];

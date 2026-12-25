@@ -218,7 +218,7 @@ describe("decide local queue", () => {
     expect(decide(input({ settings: strict, local: queued(0, false) })).route).toBe("local");
   });
 
-  it("does not look at the queue for rung 2 or 3", () => {
+  it("does not look at the queue without a reviewed implementation", () => {
     const decision = decide(input({ local: queued(5), jev: { ...good, visual: 0.5 } }));
     expect(decision.rung).toBe(2);
     expect(decision.reasons.join()).not.toContain("router.maxQueued");
@@ -236,23 +236,10 @@ describe("decide thinking", () => {
   });
 });
 
-describe("explore", () => {
+describe("reviewed implementation", () => {
   const hard = { ...good, straightforward: 0.41 };
 
-  it("sends the task local when straightforward is the only blocker, and says so", () => {
-    const decision = decide(input({ jev: hard, explore: true }));
-    expect(decision).toMatchObject({ route: "local", rung: 1, model: STRATA, explore: true });
-    expect(decision.reasons).toContain("rung 1: straightforward: straightforward 0.41 < 0.7");
-    expect(decision.reasons).toContain("explore: sent local to record an outcome (ADR 0144)");
-  });
-
-  it("goes to rung 2 when the explore draw missed", () => {
-    const decision = decide(input({ jev: hard, explore: false }));
-    expect(decision).toMatchObject({ route: "cloud", rung: 2 });
-    expect(decision.explore).toBeUndefined();
-  });
-
-  it("keeps scope, evidence, judgment and routine checks even with pressure and exploration", () => {
+  it("keeps scope, evidence and judgment checks even under pressure", () => {
     const plans = { claude: { ...room("claude"), pressure: true } };
     for (const [answers, rung] of [
       [{ visual: 0.6 }, 2],
@@ -261,27 +248,30 @@ describe("explore", () => {
       [{ explicit: 0.6 }, 3],
       [{ design: 0.6 }, 3],
     ] as const) {
-      const decision = decide(input({ plans, jev: { ...good, ...answers }, explore: true }));
-      expect(decision).toMatchObject({ route: "cloud", rung, pressure: true });
-      expect(decision.explore).toBeUndefined();
+      const decision = decide(input({ plans, jev: { ...good, ...answers }, reviewed: "ready" }));
+      expect(decision).toMatchObject({
+        route: rung === 2 ? "local" : "cloud",
+        rung,
+        pressure: true,
+      });
     }
   });
 
-  it("never explores a task over router.large", () => {
-    expect(decide(input({ jev: hard, estimate: 100_001, explore: true })).rung).toBe(3);
-  });
-
-  it("never explores over the local budget, with a busy queue, or with no local target", () => {
-    expect(decide(input({ jev: hard, estimate: 70_000, explore: true })).rung).toBe(2);
+  it("honors the context cutoff, budget, queue and target availability", () => {
+    const reviewed = { jev: hard, reviewed: "ready" } as const;
+    expect(decide(input({ ...reviewed, estimate: 100_001 })).rung).toBe(3);
+    const cloud = { route: "cloud", rung: 2 };
+    expect(decide(input({ ...reviewed, estimate: 70_000 }))).toMatchObject(cloud);
     const busy = {
       model: STRATA,
       budget: 65_536,
       thinking: "high",
       queue: { busy: true, waiting: 1 },
     } as const;
-    expect(decide(input({ jev: hard, local: busy, explore: true })).rung).toBe(2);
-    const none = { missing: "no local target" };
-    expect(decide(input({ local: none, jev: hard, explore: true })).rung).toBe(2);
+    expect(decide(input({ ...reviewed, local: busy }))).toMatchObject(cloud);
+    expect(decide(input({ ...reviewed, local: { missing: "no local target" } }))).toMatchObject(
+      cloud,
+    );
   });
 });
 
@@ -373,11 +363,10 @@ describe("local first token", () => {
     expect(decide(input({ local: within })).route).toBe("local");
   });
 
-  it("does not bring a too-slow task back to local with the explore draw", () => {
+  it("keeps a too-slow reviewed task on the intermediate cloud rung", () => {
     const decision = decide(
-      input({ local: measuredLocal, jev: { ...good, straightforward: 0.41 }, explore: true }),
+      input({ local: measuredLocal, jev: { ...good, straightforward: 0.41 }, reviewed: "ready" }),
     );
     expect(decision).toMatchObject({ route: "cloud", rung: 2 });
-    expect(decision.explore).toBeUndefined();
   });
 });
