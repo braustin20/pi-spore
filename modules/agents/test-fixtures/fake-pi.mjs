@@ -66,6 +66,7 @@
 // for a provider with no API key. The process stays up and idle.
 // FAKE_PI_HOLD_START=<file>: holds the first agent_start until the file is removed. While it exists, a prompt without
 // streamingBehavior is accepted as a follow-up, so a test can overlap prompts before Pi's first start event.
+// FAKE_PI_HOLD_QUEUE_REPLIES=<file>: emits queued prompt updates, then holds their RPC replies until the file is removed.
 // A `.fake-pi-hold-turn` file in the workspace holds accepted prompts before their first event until removed.
 // Assistant messages stream as Pi's do: a run's final reply streams its text (after a thinking block with
 //   FAKE_PI_CALL's `thinking`), and a tool-call message streams its call (`toolcall_start`, two `toolcall_delta`s with
@@ -220,6 +221,7 @@ let abortRun = null;
 let bashDone = null;
 const followUps = [];
 const startGate = process.env.FAKE_PI_HOLD_START;
+const queueReplyGate = process.env.FAKE_PI_HOLD_QUEUE_REPLIES;
 // Real time, like Pi: a resumed session must not reuse the first process's message timestamps.
 let clock = Date.now();
 const dialogs = new Map();
@@ -858,6 +860,7 @@ const handle = async (command) => {
           steering: behavior === "steer" ? [queued] : [],
           followUp: followUps.map((entry) => entry.label),
         });
+        if (queueReplyGate && existsSync(queueReplyGate)) await waitUntilGone(queueReplyGate);
         return respond(id, type, { disposition: "queued" });
       }
       respond(id, type, { disposition: "started" });

@@ -513,6 +513,44 @@ describe("agents", () => {
     expect(outcomes).toEqual(["continued", "continued", "reported"]);
   });
 
+  it("keeps follow-up attribution separate from overlapping steers", async () => {
+    const probe = agentsProbe();
+    const replies = join(scratch, "hold-queue-replies");
+    writeFileSync(replies, "");
+    await setup({}, { FAKE_PI_HOLD_QUEUE_REPLIES: replies }, {}, [probe.module]);
+    const { agentId, folder } = await makeAgent();
+    const settle = join(folder, ".fake-pi-hold-settle");
+    writeFileSync(settle, "");
+    await json(await prompt(agentId, "turns:1"));
+    await until(() => turnEnds(agentId) === 1 && status(agentId) === "busy");
+
+    const outcomes: (string | undefined)[] = [];
+    probe.agents().onChange((id, change, settled) => {
+      if (id === agentId && change === "turn") outcomes.push(settled);
+    });
+    const manager = agentsModule.manager();
+    const first = manager.prompt(agentId, "steer-a");
+    const second = manager.prompt(agentId, "steer-b");
+    const third = manager.prompt(agentId, "continuation", "followUp", [], undefined, true);
+    await until(async () => {
+      const state = await chat(agentId);
+      return (
+        state.queue.followUp.includes("continuation") &&
+        piTypes(agentId).filter((type) => type === "queue_update").length >= 3
+      );
+    });
+    rmSync(replies);
+    expect((await Promise.all([first, second, third])).map((result) => result.disposition)).toEqual(
+      ["queued", "queued", "queued"],
+    );
+
+    rmSync(settle);
+    await until(() => turnEnds(agentId) === 2 && status(agentId) === "idle");
+    await json(await prompt(agentId, "ordinary"));
+    await until(() => turnEnds(agentId) === 3 && status(agentId) === "idle");
+    expect(outcomes).toEqual(["continued", "reported"]);
+  });
+
   it("reports a crash with Pi's stderr and starts again on the next prompt", async () => {
     await setup();
     const { agentId } = await makeAgent();

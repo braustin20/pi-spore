@@ -159,8 +159,10 @@ export type AgentEvent =
 
 interface PendingPrompt {
   continuation: boolean;
-  /** Sent with followUp while the chat was already busy. */
+  /** Requested Pi follow-up behavior. */
   followUp: boolean;
+  /** Sent while busy, or answered as queued. */
+  queued: boolean;
   disposition?: string;
 }
 
@@ -602,7 +604,8 @@ export class AgentManager {
     const token = Symbol("prompt");
     const pending: PendingPrompt = {
       continuation,
-      followUp: live.chat.busy && whileBusy === "followUp",
+      followUp: whileBusy === "followUp",
+      queued: live.chat.busy,
     };
     live.pendingPrompts.push(pending);
     live.unstarted.add(token);
@@ -619,8 +622,8 @@ export class AgentManager {
     const disposition = result?.disposition ?? "started";
     if (live.pendingPrompts.includes(pending)) {
       pending.disposition = disposition;
-      if (disposition === "started") pending.followUp = false;
-      if (disposition === "queued" && whileBusy === "followUp") pending.followUp = true;
+      if (disposition === "started") pending.queued = false;
+      if (disposition === "queued" && whileBusy === "followUp") pending.queued = true;
     }
     // A queued follow-up still needs its queue event to receive its own attribution.
     if (disposition !== "started" && (disposition !== "queued" || whileBusy !== "followUp")) {
@@ -1368,13 +1371,14 @@ export class AgentManager {
       const previous = origins.length;
       const count = live.chat.queue.followUp.length;
       if (count > previous) {
-        // The first non-follow-up prompt may be starting; later prompts are entering the queue.
+        // A prompt not known to be queued may be starting; only follow-up prompts can fill new entries.
         const possibleStart = live.pendingPrompts.find(
-          (prompt) => !prompt.followUp && prompt.disposition !== "queued",
+          (prompt) => !prompt.queued && prompt.disposition !== "queued",
         );
         for (let index = previous; index < count; index++) {
           const promptIndex = live.pendingPrompts.findIndex(
-            (prompt) => prompt !== possibleStart && prompt.disposition !== "started",
+            (prompt) =>
+              prompt.followUp && prompt !== possibleStart && prompt.disposition !== "started",
           );
           const prompt = promptIndex >= 0 ? live.pendingPrompts[promptIndex] : undefined;
           origins[index] = prompt?.continuation ?? false;
@@ -1391,8 +1395,7 @@ export class AgentManager {
       if (live.status !== "busy") {
         const index = live.pendingPrompts.findIndex(
           (prompt) =>
-            prompt.disposition === "started" ||
-            (!prompt.followUp && prompt.disposition !== "queued"),
+            prompt.disposition === "started" || (!prompt.queued && prompt.disposition !== "queued"),
         );
         const prompt = index >= 0 ? live.pendingPrompts[index] : undefined;
         if (prompt) {
