@@ -22,14 +22,14 @@ export const DELIVERY_JOB = "agents.delivery";
 
 export function pendingDeliveryHeaders({ store, hasTable }: StartupReads): string[] {
   if (!hasTable("agents_deliveries")) return [];
-  // User prompts and private context carry options; older queues only held plain follow-ups.
+  // Include automatic replies but not user prompts or private context.
   const hasOptions = store.get(
     "SELECT 1 FROM pragma_table_info('agents_deliveries') WHERE name = 'options'",
   );
   return store
     .all<{ header: string }>(
       `SELECT substr(message, 1, 128) AS header FROM agents_deliveries
-       WHERE state = 'pending' ${hasOptions ? "AND options IS NULL" : ""}`,
+       WHERE state = 'pending' ${hasOptions ? "AND (options IS NULL OR json_extract(options, '$.continuation') = 1)" : ""}`,
     )
     .map((row) => row.header);
 }

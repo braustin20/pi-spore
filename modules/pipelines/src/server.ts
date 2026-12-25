@@ -1463,6 +1463,7 @@ export const pipelinesModule: ServerModule = {
               { agentId: run.asking_agent_id, workspaceId: run.workspace_id },
               {
                 kind: LOCAL_IMPLEMENTER,
+                pipelineRunId: run.id,
                 title: `Switch stage "${stage.name}" to the local implementer?`,
                 reason: `The worker model ${pinned.model} is pinned, and its plan is under usage pressure (${pinned.notes.join("; ")}). Approve runs this run's stage on ${ROUTE_MODEL}: the router sends it local only when the task is bounded, and visual work stays on the cloud. Decline keeps ${pinned.model}. Settings do not change.`,
                 subject: { runId: run.id },
@@ -2775,6 +2776,7 @@ export const pipelinesModule: ServerModule = {
         { agentId: run.asking_agent_id, workspaceId: run.workspace_id },
         {
           kind: ROUND_LIMIT,
+          pipelineRunId: run.id,
           title: `Review round limit in ${workspaceLabel(run.workspace_id)}: ${reviews.length === 1 ? "stage" : "stages"} ${names} of pipeline ${run.pipeline_id}`,
           reason: [
             ...reviews.flatMap(({ message, report }, index) => [

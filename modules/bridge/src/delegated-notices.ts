@@ -30,10 +30,21 @@ export function registerDelegatedNotices(host: ServerHost) {
     if (turn) turn.handled = true;
   }
 
-  function notify(workspaceId: string, status: Stop, id: string, turnCards?: string[]) {
-    const cards = delegations
-      .cardIds(workspaceId)
-      .filter((card) => !turnCards || turnCards.includes(card));
+  function notify(
+    workspaceId: string,
+    status: Stop,
+    id: string,
+    source?: { cards: string[] } | { runId: string },
+  ) {
+    let cards = delegations.cardIds(workspaceId);
+    if (source && "cards" in source) cards = cards.filter((card) => source.cards.includes(card));
+    if (cards.length && source && "runId" in source) {
+      const late = store.all<{ card_id: string }>(
+        "SELECT card_id FROM bridge_run_exclusions WHERE run_id = ?",
+        source.runId,
+      );
+      cards = cards.filter((card) => !late.some((row) => row.card_id === card));
+    }
     if (!cards.length) return;
     const workspace = workspaces.get(workspaceId);
     if (workspace.state !== "active") return;
@@ -52,18 +63,19 @@ export function registerDelegatedNotices(host: ServerHost) {
       );
   }
 
-  const blockedRun = (workspaceId: string) => {
-    const run = latest(workspaceId);
-    return run?.state === "running" && run.blocked ? run.id : null;
-  };
+  const blockedRun = (run: ReturnType<typeof latest>) =>
+    run?.state === "running" && run.blocked ? run.id : null;
   const failed = (agent: Agent) => agent.status === "failed" || agent.deliveryError !== undefined;
 
   // Unlike filings and run ends, these conditions can be published again after restart.
-  delegations.onStart((workspaceId, agentId) => {
+  delegations.onStart((workspaceId, agentId, cardId) => {
+    const run = latest(workspaceId);
+    if (run?.state === "running" || run?.state === "waiting_user")
+      store.run("INSERT INTO bridge_run_exclusions VALUES (?, ?)", run.id, cardId);
     store.run(
       "INSERT OR REPLACE INTO bridge_delegation_stops VALUES (?, ?, ?)",
       workspaceId,
-      blockedRun(workspaceId),
+      blockedRun(run),
       failed(agents.get(agentId)) ? agentId : null,
     );
   });
@@ -75,7 +87,7 @@ export function registerDelegatedNotices(host: ServerHost) {
     workspaceId: string,
     column: "blocked_run" | "failed_agent",
     id: string | null,
-    turnCards?: string[],
+    turn?: { cards: string[] },
   ) {
     store.transaction(() => {
       const { changes } = store.run(
@@ -84,32 +96,30 @@ export function registerDelegatedNotices(host: ServerHost) {
         workspaceId,
         id,
       );
-      if (changes && id)
-        notify(
-          workspaceId,
-          column === "blocked_run" ? "pipeline-blocked" : "failed",
-          id,
-          turnCards,
-        );
+      if (!changes || !id) return;
+      if (column === "blocked_run") notify(workspaceId, "pipeline-blocked", id, { runId: id });
+      else notify(workspaceId, "failed", id, turn);
     });
   }
 
   pipelines.onChange((workspaceId) => {
     if (delegations.cardIds(workspaceId).length)
-      transition(workspaceId, "blocked_run", blockedRun(workspaceId));
+      transition(workspaceId, "blocked_run", blockedRun(latest(workspaceId)));
   });
   pipelines.afterRunEnded((run) => {
-    if (run.state === "failed") notify(run.workspaceId, "pipeline-failed", run.id);
+    if (run.state === "failed")
+      notify(run.workspaceId, "pipeline-failed", run.id, { runId: run.id });
+    store.run("DELETE FROM bridge_run_exclusions WHERE run_id = ?", run.id);
   });
 
   function worker(agent: Agent) {
     return agent.kind === "worker" && agent.role === "orchestrator" && agent.active;
   }
-  questions.onFiled(({ workspaceId, agentId }, kind, id) => {
+  questions.onFiled(({ workspaceId, agentId }, kind, id, runId) => {
     if (!delegations.cardIds(workspaceId).length) return;
     if (!agents.inWorkspace(workspaceId).some((a) => a.id === agentId && worker(a))) return;
-    suppressReport(agentId);
-    notify(workspaceId, kind, id, turns.get(agentId)?.cards);
+    if (!runId) suppressReport(agentId);
+    notify(workspaceId, kind, id, runId ? { runId } : turns.get(agentId));
   });
 
   agents.onChange((agentId, change, settled) => {
@@ -131,17 +141,14 @@ export function registerDelegatedNotices(host: ServerHost) {
       } else turns.delete(agentId);
     }
     if (failed(agent)) {
-      transition(workspaceId, "failed_agent", agentId, turn?.cards);
+      transition(workspaceId, "failed_agent", agentId, turn);
       return;
     }
     if (change === "delivery" || status === "busy") transition(workspaceId, "failed_agent", null);
     if (!settled || settled === "continued" || !turn?.cards.length) return;
-    if (
-      settled === "reported" &&
-      (turn.handled || agent.helpersRunning || agent.workingFor || questions.hasPending(agentId))
-    )
+    if (settled === "reported" && (turn.handled || agent.helpersRunning || agent.workingFor))
       return;
-    notify(workspaceId, settled, agentId, turn.cards);
+    notify(workspaceId, settled, agentId, turn);
   });
   return suppressReport;
 }

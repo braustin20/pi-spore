@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { BridgeCaller } from "@pi-spore/module-api";
 import type { TestServer } from "@pi-spore/server-core/testing";
@@ -185,12 +185,28 @@ it("groups delegated cards for one user-owned question and retires a Done link e
   ).toBe(401);
   for (const column of ["done", "ready"])
     await json(await server.request("POST", `/api/kanban/cards/${first}/move`, { column }));
-  await json(await server.request("POST", path, { answer: "Yes" }));
+  const idle = () => servers[0]?.agents.manager().view(origin.agentId).status === "idle";
+  await until(idle);
+  await json(
+    await server.request("POST", `/api/agents/${origin.agentId}/prompt`, {
+      message: "Report other findings",
+    }),
+  );
   await deliveredWith(server, adviser.agentId, `cards ${second} · reported`);
+  await json(await server.request("POST", path, { answer: "Yes" }));
+  await deliveredWith(
+    server,
+    origin.agentId,
+    `request_human_input, question ${decision.question.id}`,
+  );
+  await until(idle);
+  const third = await delegate(server, origin, adviser);
+  await deliveredWith(server, adviser.agentId, `cards ${second}, ${third} · reported`);
   const messages = await notices(server, adviser.agentId);
   expect(messages.slice(2)).toEqual([
     `user: Delegated workspace ${origin.workspaceId} · cards ${first}, ${second} · question ${decision.question.id}`,
     `user: Delegated workspace ${origin.workspaceId} · cards ${second} · reported ${origin.agentId}`,
+    `user: Delegated workspace ${origin.workspaceId} · cards ${second}, ${third} · reported ${origin.agentId}`,
   ]);
 });
 
@@ -244,9 +260,13 @@ it("deduplicates a pipeline block across restart and re-arms after recovery", as
   const card = await delegate(server, origin, adviser);
   await deliveredWith(server, adviser.agentId, "reported");
   userPipeline(home, "p", IMPLEMENT);
+  const hold = join(origin.folder, ".fake-pi-hold-turn");
+  writeFileSync(hold, "");
   const { run } = await json<{ run: PipelineRun }>(await startRun(server, origin.workspaceId), 201);
+  const late = await delegate(server, origin, adviser);
+  rmSync(hold);
   const blocked = `user: Delegated workspace ${origin.workspaceId} · cards ${card} · pipeline-blocked ${run.id}`;
-  await deliveredWith(server, adviser.agentId, blocked);
+  await deliveredWith(server, adviser.agentId, `pipeline-blocked ${run.id}`);
   await deliveredWith(server, origin.agentId, "is blocked");
   server.services.jobs.stop();
   await servers.pop()?.agents.manager().stopAll();
@@ -264,7 +284,7 @@ it("deduplicates a pipeline block across restart and re-arms after recovery", as
   await deliveredWith(server, origin.agentId, "ended passed");
   await until(() => servers[0]?.agents.manager().view(origin.agentId).status === "idle");
   const next = await delegate(server, origin, adviser);
-  const report = `user: Delegated workspace ${origin.workspaceId} · cards ${card}, ${next} · reported ${origin.agentId}`;
+  const report = `user: Delegated workspace ${origin.workspaceId} · cards ${card}, ${late}, ${next} · reported ${origin.agentId}`;
   await deliveredWith(server, adviser.agentId, report);
   const messages = await notices(server, adviser.agentId);
   expect(messages.slice(1)).toEqual([blocked, blocked, report]);

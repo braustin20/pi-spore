@@ -192,7 +192,7 @@ export const kanbanModule: ServerModule = {
     const homeItems = host.use(HomeItemsKey);
     const runs = host.use(RunsKey);
     const memory = host.use(MemoryKey);
-    const starts: ((workspaceId: string, agentId: string) => void)[] = [];
+    const starts: ((workspaceId: string, agentId: string, cardId: string) => void)[] = [];
     host.provide(DelegationsKey, {
       onStart: (listener) => starts.push(listener),
       cardIds: (workspaceId) =>
@@ -651,7 +651,7 @@ export const kanbanModule: ServerModule = {
         );
         move(load(row.id), "in-progress", undefined, run ? "run-started" : "workspace-started");
         const linked = toCard(load(row.id));
-        if (delegated) for (const listener of starts) listener(workspace.id, chatId);
+        if (delegated) for (const listener of starts) listener(workspace.id, chatId, id);
         agents.deliver(
           chatId,
           cardBrief(linked, options.origin),

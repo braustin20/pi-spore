@@ -675,16 +675,6 @@ export const createAttentionModule = ({
     const filed: Parameters<Questions["onFiled"]>[0][] = [];
     const questions: Questions = {
       onFiled: (listener) => filed.push(listener),
-      hasPending: (agentId) =>
-        !!host.store.get(
-          `SELECT 1 FROM attention_questions WHERE agent_id = ? AND state = 'open'
-           UNION ALL SELECT 1 FROM attention_approvals WHERE agent_id = ? AND state = 'open'
-           UNION ALL SELECT 1 FROM attention_project_questions
-             WHERE agent_id = ? AND assignment IS NULL AND state = 'pending' LIMIT 1`,
-          agentId,
-          agentId,
-          agentId,
-        ),
       openDecisions(workspaceIds) {
         // Approval titles can embed the names of blockers from other projects.
         const rows = host.store.all<OpenDecision & { agentId: string }>(
@@ -855,7 +845,7 @@ export const createAttentionModule = ({
             row.subject,
             row.created_at,
           );
-          for (const listener of filed) listener(caller, "approval", row.id);
+          for (const listener of filed) listener(caller, "approval", row.id, request.pipelineRunId);
         });
         changed();
         return toApproval(row);
@@ -908,7 +898,7 @@ export const createAttentionModule = ({
           decided_at: now,
         });
         kinds.get(row.kind)?.decided?.(decided.subject, decided, approved);
-        agents.deliver(row.agent_id, decisionMessage(decided, approved, outcome));
+        agents.deliver(row.agent_id, decisionMessage(decided, approved, outcome), "continuation");
         return decided;
       });
 
@@ -1066,7 +1056,7 @@ export const createAttentionModule = ({
         );
         const answered = toQuestion({ ...row, state: "answered", answer, answered_at: now });
         if (!projectQuestions.answerHome(answered, answer))
-          agents.deliver(row.agent_id, answerMessage(answered, answer));
+          agents.deliver(row.agent_id, answerMessage(answered, answer), "continuation");
         return answered;
       });
       changed();

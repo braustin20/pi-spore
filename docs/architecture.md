@@ -2789,11 +2789,13 @@ R11.
   Moving back out of Done does not restore it.
   - The bridge snapshots eligible IDs when the active orchestrator starts a Pi run and checks the link again
     at the stop. It uses the settled result, not Home's unread mark. Aborts, running helpers, pipeline work,
-    planner exchanges and pending decisions do not produce generic finish notices. Pipeline messages and
-    project exchanges carry a continuation flag through durable delivery and Pi's follow-up queue. Settling
-    that prompt is not a new report. A direct Home filing sends its own notice in the filing transaction, not
-    another at turn end. A separate failure still notifies, even if the same turn filed a question.
-  - Pipeline failures notify in the end transaction. `bridge_delegation_stops` tracks the current blocked run
+    and planner exchanges do not produce generic finish notices. Pipeline messages, project exchanges and
+    Home replies carry a continuation flag through durable delivery and Pi's follow-up queue. Settling that
+    prompt is not a new report. A direct Home filing sends its own notice in the filing transaction. It suppresses
+    only that turn's generic finish, not a separate failure or a later report while the decision remains open.
+  - If a pipeline is already running or waiting for approval at enrollment, `bridge_run_exclusions` keeps
+    that card out of its block, failure and approval notices until the run ends. Pipeline failures notify in
+    the end transaction. `bridge_delegation_stops` tracks the current blocked run
     and failed chat per workspace, seeded at enrollment. Repeated updates and restart do not repeat the notice.
     Recovery clears the corresponding mark without sending anything. A later report, decision or new block can
     notify again. Pipeline progress and success alone do not count as reports.

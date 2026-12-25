@@ -131,6 +131,11 @@ export const bridgeModule: ServerModule = {
         blocked_run TEXT,
         failed_agent TEXT
       )`,
+      `CREATE TABLE bridge_run_exclusions (
+        run_id TEXT NOT NULL,
+        card_id TEXT NOT NULL,
+        PRIMARY KEY (run_id, card_id)
+      )`,
     ]);
     registerMemory(host, readProjectStatus);
     const suppressReport = registerDelegatedNotices(host);

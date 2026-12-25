@@ -45,5 +45,5 @@ export const CardsKey = defineInterface<Cards>("kanban", "cards");
 export const DelegationsKey = defineInterface<{
   cardIds(workspaceId: string): string[];
   /** Inside the transaction that links the card and queues its brief. */
-  onStart(listener: (workspaceId: string, agentId: string) => void): void;
+  onStart(listener: (workspaceId: string, agentId: string, cardId: string) => void): void;
 }>("kanban", "delegations");

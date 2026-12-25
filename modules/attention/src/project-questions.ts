@@ -517,7 +517,7 @@ export function registerProjectQuestions(
       const message = `The user answered on Home (${question.id}).\n${question.question}\nAnswer: ${answer}`;
       store.run(
         "UPDATE attention_project_questions SET state = 'answered', delivery_id = ?, outbound = NULL, updated_at = ? WHERE id = ?",
-        agents.deliver(row.agent_id, message),
+        agents.deliver(row.agent_id, message, "continuation"),
         now(),
         row.id,
       );
