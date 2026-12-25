@@ -1385,12 +1385,19 @@ export const pipelinesModule: ServerModule = {
     };
 
     const verifyDispatch = async (run: RunRow) => {
-      const target = prOf(run)?.conflict;
-      if (target)
+      const review = prOf(run);
+      if (!review?.conflict) return;
+      const target = review.conflict;
+      if (run.stage_index === 0) {
         await api.verifyPrConflict(run.workspace_id, run.brief, {
           target,
           revision: target.headOid,
         });
+        return;
+      }
+      const revision = review.headId ?? review.ancestor;
+      if (!revision) throw new Error("Missing verified revision for the conflict fix");
+      await verifyResolution(run, review, revision);
     };
 
     const advanceWorker = async (
@@ -2625,7 +2632,10 @@ export const pipelinesModule: ServerModule = {
       // Retry asked these agents to continue their failed turns: each gets one continue message, and the other turns
       // what this step would give them now.
       const continued = open.filter((turn) => turn.retry_error !== null);
-      if (run.stage_index === 0 && (continued.length || wasPaused || checkpoint.boot !== bootId))
+      if (
+        open.some((turn) => turn.role === "worker") &&
+        (continued.length || wasPaused || checkpoint.boot !== bootId)
+      )
         await verifyDispatch(run);
       if (continued.length > 0) {
         const others = waitingOf(open.filter((turn) => turn.retry_error === null));
@@ -2745,6 +2755,7 @@ export const pipelinesModule: ServerModule = {
       const members = group.filter((index) => names.includes(stageOf(run, index).name));
       const last = openMembers(run, group, groupTurns(run, group), turn.round + 1).length === 0;
       const note = await handoffNote(run, turn);
+      await verifyDispatch(run);
       return {
         wait: true,
         checkpoint: { boot: bootId },
@@ -2989,6 +3000,7 @@ export const pipelinesModule: ServerModule = {
       const members = [...revisers.map((review) => review.stage_index), ...redGates].sort(
         (a, b) => a - b,
       );
+      await verifyDispatch(run);
       return {
         next: "await",
         checkpoint: { ...checkpoint, boot: bootId },
@@ -3565,6 +3577,18 @@ export const pipelinesModule: ServerModule = {
         seedTests = source.tests;
       }
       const askingAgentId = request.askingAgentId ?? (await agents.activeWorker(workspace.id)).id;
+      // A new brief without a run reference must not turn rejected work into an ordinary change.
+      const latest = newestRun(workspace.id);
+      if (!conflict && latest && latest.state !== "passed") {
+        const target = prOf(latest)?.conflict;
+        if (target) {
+          const project = await projects.get(workspace.projectId);
+          const verify = projects.vcsFor(project).verifyConflict;
+          if (!verify) throw conflictContinuation();
+          await verify(project, workspace, target.headOid);
+          requireNewest(latest);
+        }
+      }
       const runId = host.store.transaction(() => {
         requireNoActiveRun(workspace.id);
         if (cutOf) requireNewest(cutOf);

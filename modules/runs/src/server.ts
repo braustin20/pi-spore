@@ -1585,6 +1585,7 @@ export const runsModule: ServerModule = {
       // commit would fail on an empty merge.
       setMergeStep(lane.id, "committing");
       const message = `Merge lane ${lane.name} (${lane.id})`;
+      let pinnedHeadId: string | undefined;
       if (resolution) {
         const provider = projects.vcsFor(project);
         let head = await provider.changes?.head(location);
@@ -1606,6 +1607,7 @@ export const runsModule: ServerModule = {
           laneOid: laneLine,
         });
         if (!mergingLane(subject)) return { next: null };
+        pinnedHeadId = head;
       } else if ((await integrate.diff(location, laneLine)) !== "") {
         await integrate.commit(location, message);
       }
@@ -1623,7 +1625,7 @@ export const runsModule: ServerModule = {
               `${project.vcs} projects do not support publish: the provider has no publish capability`,
             );
           }
-          await publish.push(location, run.line);
+          await publish.push(location, run.line, pinnedHeadId);
         } catch (error) {
           if (!(error instanceof ApiError)) throw error;
           pushError = `${error.code}: ${error.message}`;

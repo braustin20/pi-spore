@@ -27,6 +27,7 @@ import {
   newWorkerChat,
   openApprovals,
   project,
+  projects,
   runs,
   scratch,
   setUp,
@@ -308,8 +309,16 @@ describe("the run PR", () => {
     await expect(runs.cutLane(caller, { laneId: lane.id, cuts: ["edit"] })).rejects.toMatchObject({
       code: "conflict_bound",
     });
+    const publish = projects.vcsFor(await projects.get(run.projectId)).publish;
+    if (!publish) throw new Error("Missing Git publisher");
+    const push = publish.push.bind(publish);
+    vi.spyOn(publish, "push").mockImplementationOnce(async (location, line, pin) => {
+      git(location.path, "commit", "--allow-empty", "-qm", "unreviewed owner change");
+      return push(location, line, pin);
+    });
     await runs.mergeLane(caller, { laneId: lane.id });
     await until(async () => (await laneOf(server, run.id, lane.id)).state === "merged");
+    expect(git(origin, "rev-parse", run.line)).toBe(git(folder, "rev-parse", `${run.line}^`));
     expect(counterLines()).toEqual(["check", "test", "check", "test", "check", "test"]);
     expect(git(origin, "show", "-s", "--format=%P", run.line)).toBe(`${headOid} ${revision}`);
     expect(git(origin, "show", `${run.line}:a.txt`)).toBe("feature + base edit");
@@ -368,7 +377,7 @@ describe("the run PR", () => {
   it("accepts an ordinary PR resolution with reviewed linear fixes but refuses reversed parents", {
     timeout: 15_000,
   }, async () => {
-    const server = await start({ script: { ...script, reviewer: [revise, approve] } });
+    const server = await start({ script: { ...script, reviewer: ["hang", approve] } });
     const { projectId, folder } = await project(server, "ordinary", GREEN);
     const origin = join(scratch, "ordinary.git");
     git(scratch, "init", "-q", "--bare", origin);
@@ -395,8 +404,8 @@ describe("the run PR", () => {
       201,
     );
     const { brief, headOid, baseOid } = diverge(folder, workspace.line as string);
-    const startTask = (pipeline: string) =>
-      server.request("POST", `/api/pipelines/workspaces/${id}/runs`, { pipeline, brief });
+    const startTask = (pipeline: string, text = brief) =>
+      server.request("POST", `/api/pipelines/workspaces/${id}/runs`, { pipeline, brief: text });
     expect((await startTask("p")).status).toBe(422);
     for (const reversed of [true, false]) {
       const { run } = await json<{ run: PipelineRun }>(await startTask("light"), 201);
@@ -428,6 +437,25 @@ describe("the run PR", () => {
       const report = asAgent(server, turn.agentId, id);
       await json(await report("POST", "reports", { turn: turn.id, summary: "Resolved" }));
       if (!reversed) {
+        await until(async () => (await status()).turns.at(-1)?.kind === "review");
+        const reviewer = (await status()).turns.at(-1);
+        if (!reviewer) throw new Error("Missing reviewer");
+        await deliveredWith(server, reviewer.agentId, "Inspect the result against both");
+        git(origin, "update-ref", "refs/heads/main", headOid);
+        await json(
+          await asAgent(server, reviewer.agentId, id)("POST", "reports", {
+            turn: reviewer.id,
+            ...revise,
+          }),
+        );
+        await until(async () => !!(await status()).blocked);
+        expect((await status()).turns.at(-1)?.kind).toBe("review");
+        git(origin, "update-ref", "refs/heads/main", baseOid);
+        const job = server.services.jobs
+          .list({ kind: "pipelines.stage", key: id })
+          .find((job) => job.error);
+        if (!job) throw new Error("Expected a blocked fix");
+        server.services.jobs.retry(job.id);
         await until(async () => (await status()).turns.at(-1)?.kind === "fix");
         writeFileSync(join(path, "a.txt"), "base edit + feature\n");
         git(path, "commit", "-qam", "linear fix");
@@ -440,7 +468,10 @@ describe("the run PR", () => {
       }
       await until(async () => (await status()).state !== "running");
       expect((await status()).state).toBe(reversed ? "failed" : "passed");
-      if (reversed) git(path, "reset", "--hard", headOid);
+      if (reversed) {
+        expect((await startTask("light", "Continue without a marker")).status).toBe(409);
+        git(path, "reset", "--hard", headOid);
+      }
     }
     expect(git(origin, "rev-parse", workspace.line as string)).toBe(headOid);
   });

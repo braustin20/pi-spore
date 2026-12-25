@@ -965,8 +965,9 @@ fail_first = "artifact"
   `PR-conflict: {"number":42,"base":"main","baseOid":"…","headOid":"…"}` with full commit IDs requests a
   verified merge. Only fresh implementation with independent review, check and test qualifies. Pipelines stores
   the checked PR and workspace identities in `pipelines_runs.pr_review` instead of a decline. It rechecks before
-  dispatch. Only the confirmed task may merge the base by ID, after the worker's own immediate recheck. A cut,
-  revise, review-only run or brief alone cannot grant this permission.
+  task and fix dispatch, including replacements. Only the confirmed task may merge the base by ID, after the
+  worker's own immediate recheck. A cut, revise, review-only run or brief alone cannot grant this permission.
+  After a failed or stopped repair, an unmarked run requires a clean checkout at the original head.
   - The nearest first-parent merge must have exactly the original head then the pinned base as parents. Linear
     fixes must descend from the checked result. Pin the clean head and gate definitions even for nonrepeatable
     tests. Review the result against both pinned commits, with one digest covering both omission inventories.
@@ -1439,7 +1440,8 @@ The `runs` module (not core, requires `projects`, `workspaces`, `agents`, `artif
   For a PR conflict lane, the coordinator gets both reviewed comparisons. Recheck the PR, owner and lane before
   merging the reviewed commit by ID, not the movable lane branch. After green gates, require the original run
   tip, only that lane as `MERGE_HEAD`, its exact tree in the index and no other edits. Checkpoint this before
-  committing. Verify the integration commit's parents and tree before pushing, including on restart.
+  committing. Verify the integration commit's parents and tree and push that exact commit by ID, including
+  on restart.
   Each step keeps its name in memory, as the lane's `mergeStep`: `merging`, `gate <action>` (also `gate setup`),
   `committing`, `pushing`.
   The Runs panel chip reads `Merging: <step>`. `publish` also sets the coordinator's working label under source `runs`,
