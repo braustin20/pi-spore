@@ -2846,7 +2846,8 @@ R11.
     the end transaction. `bridge_delegation_stops` tracks the current blocked run and failed chat per workspace,
     seeded at enrollment with the current coordinator. Repeated updates and restart do not repeat the notice.
     Recovery clears the corresponding mark without sending anything. A later report, decision or new block can
-    notify again. Pipeline progress and success alone do not count as reports.
+    notify again. Pipeline progress and success alone do not count as reports. Chat shows delegated notices
+    as collapsed event summaries. Expand a summary to read the original message and IDs.
   - Each stop queues one fixed status with workspace, run ID when applicable, card and event IDs through
     `AgentsKey.deliver` (section 6), as `Delegated workspace <workspace> · run <run> · cards <cards> · <status> <event>`.
     The mark and enqueue commit together. Use only the same project's currently active planner chat, as a
