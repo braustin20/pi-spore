@@ -277,6 +277,7 @@ section, update this map in the same change.
   Accepted; changes the entry and identity in 0174; amended by 0219, 0220, 0249 and 0250.
 - [0219](decisions/0219-project-status.md): Planners read live project status on demand through a read-only tool.
   Accepted; amends 0174 and 0218; amended by 0223, 0250 and 0251.
+  - [0251](decisions/0251-phone-current-work.md): Put Current work in phone chat actions. Accepted; amends 0219.
 - [0220](decisions/0220-portable-project-memory.md): Private Project Agent notes and explicit global preferences
   in portable Markdown. Accepted; amends 0218; amended by 0221, 0223, 0225 and 0229.
 - [0221](decisions/0221-project-agent-memory-writes.md): Scoped Project Agent memory writes with source attribution
@@ -342,7 +343,6 @@ section, update this map in the same change.
   Project Agents with concise Markdown guidance and remove supervision. Accepted; supersedes 0232, 0233,
   0237–0240 and 0245–0248; amends 0008, 0031, 0100, 0142, 0162–0164, 0174, 0194, 0218, 0219, 0227, 0230, 0231,
   0243, 0244 and 0249.
-- [0251](decisions/0251-phone-current-work.md): Put Current work in phone chat actions. Accepted; amends 0219.
 
 ## Hermes operator docs
 
