@@ -22,6 +22,7 @@ import {
   splitModel,
   TIERS,
   tierOf,
+  WORKER_BRIEF,
 } from "@pi-spore/router";
 import {
   type AnswerStageRequest,
@@ -503,9 +504,7 @@ const taskPrompt = (
         ]),
     "Your turn ends only with that report.",
     "",
-    "## Brief",
-    "",
-    brief,
+    WORKER_BRIEF + brief,
   ].join("\n");
 
 const bullets = (tests: readonly TestProof[]) =>

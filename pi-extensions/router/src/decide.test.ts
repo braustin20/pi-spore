@@ -47,8 +47,8 @@ describe("decide rungs", () => {
     });
   });
 
-  it("puts a task on rung 2 when a cheap answer fails, and names it", () => {
-    const decision = decide(input({ jev: { ...good, explicit: 0.69 } }));
+  it("puts specified infrastructure on rung 2 and names the routine check", () => {
+    const decision = decide(input({ jev: { ...good, foundational: 0.2 } }));
     expect(decision).toMatchObject({
       route: "cloud",
       rung: 2,
@@ -56,13 +56,13 @@ describe("decide rungs", () => {
       model: "claude-bridge/claude-sonnet-5-5",
       thinking: "high",
     });
-    expect(decision.reasons).toContain("rung 2: explicit: explicit 0.69 < 0.7");
+    expect(decision.reasons).toContain("rung 2: foundational: routine 0.20 < 0.7");
   });
 
   it.each([
-    ["visual", { visual: 0.4 }, "rung 3: visual: nonvisual 0.40 < 0.7"],
+    ["open scope", { bounded: 0.4 }, "rung 3: bounded: bounded 0.40 < 0.7"],
+    ["ambiguity", { explicit: 0.4 }, "rung 3: explicit: explicit 0.40 < 0.7"],
     ["design", { design: 0.4 }, "rung 3: design: given 0.40 < 0.7"],
-    ["foundational", { foundational: 0.4 }, "rung 3: foundational: routine 0.40 < 0.7"],
   ])("puts a task on rung 3 when %s is likely", (_name, answers, reason) => {
     const decision = decide(input({ jev: { ...good, ...answers } }));
     expect(decision).toMatchObject({
@@ -109,16 +109,16 @@ describe("decide rungs", () => {
     expect(decision.reasons).toContain("no local target in the catalog");
   });
 
-  it("accepts 0.55 under usage pressure, but never relaxes the heavy check", () => {
-    const pressured = { ...input().plans, claude: { ...room("claude"), pressure: true } };
-    const lower = decide(input({ plans: pressured, jev: { ...good, bounded: 0.6 } }));
-    expect(lower).toMatchObject({ route: "local", rung: 1, pressure: true, threshold: 0.55 });
-
-    const visual = decide(input({ plans: pressured, jev: { ...good, visual: 0.6 } }));
-    expect(visual).toMatchObject({ route: "cloud", rung: 3 });
-    expect(visual.reasons).toContain("rung 3: visual: nonvisual 0.60 < 0.7");
-
-    expect(decide(input({ jev: { ...good, bounded: 0.6 } })).rung).toBe(2);
+  it("only relaxes straightforward for routine work under pressure", () => {
+    const plans = { claude: { ...room("claude"), pressure: true } };
+    const jev = { ...good, straightforward: 0.6 };
+    expect(decide(input({ jev })).rung).toBe(2);
+    expect(decide(input({ plans, jev }))).toMatchObject({
+      route: "local",
+      rung: 1,
+      pressure: true,
+      threshold: 0.55,
+    });
   });
 
   it("takes the pressure of the first plan that is not full", () => {
@@ -127,15 +127,15 @@ describe("decide rungs", () => {
       codex: { ...room("codex"), pressure: true },
       openrouter: room("openrouter"),
     };
-    const decision = decide(input({ plans, jev: { ...good, bounded: 0.6 } }));
+    const decision = decide(input({ plans, jev: { ...good, straightforward: 0.6 } }));
     expect(decision).toMatchObject({ route: "local", plan: "codex", pressure: true });
   });
 });
 
 describe("decide plans", () => {
   it.each([
-    [2, { explicit: 0.5 }, "openai/gpt-6.1-sol"],
-    [3, { visual: 0.1 }, "openai/gpt-6-astra"],
+    [2, { visual: 0.5 }, "openai/gpt-6.1-sol"],
+    [3, { design: 0.1 }, "openai/gpt-6-astra"],
   ])("moves rung %i to Codex when Claude is full", (rung, answers, model) => {
     const plans = { claude: full("claude"), codex: room("codex") };
     const decision = decide(input({ plans, jev: { ...good, ...answers } }));
@@ -145,7 +145,7 @@ describe("decide plans", () => {
 
   it("moves to OpenRouter when Claude and Codex are full, and says its usage is unknown", () => {
     const plans = { claude: full("claude"), codex: full("codex") };
-    const decision = decide(input({ plans, jev: { ...good, explicit: 0.5 } }));
+    const decision = decide(input({ plans, jev: { ...good, visual: 0.5 } }));
     expect(decision).toMatchObject({
       route: "cloud",
       rung: 2,
@@ -162,7 +162,7 @@ describe("decide plans", () => {
       codex: full("codex", 5_000),
       openrouter: full("openrouter"),
     };
-    const decision = decide(input({ plans, jev: { ...good, visual: 0.1 } }));
+    const decision = decide(input({ plans, jev: { ...good, design: 0.1 } }));
     expect(decision).toMatchObject({ route: "wait", rung: 3, resetsAt: 5_000 });
     expect(decision.model).toBeUndefined();
     expect(decision.plan).toBeUndefined();
@@ -219,7 +219,7 @@ describe("decide local queue", () => {
   });
 
   it("does not look at the queue for rung 2 or 3", () => {
-    const decision = decide(input({ local: queued(5), jev: { ...good, explicit: 0.5 } }));
+    const decision = decide(input({ local: queued(5), jev: { ...good, visual: 0.5 } }));
     expect(decision.rung).toBe(2);
     expect(decision.reasons.join()).not.toContain("router.maxQueued");
   });
@@ -252,41 +252,19 @@ describe("explore", () => {
     expect(decision.explore).toBeUndefined();
   });
 
-  it("sends a task local when visual is its only blocker, and names the visual answer", () => {
-    const decision = decide(input({ jev: { ...good, visual: 0.2 }, explore: true }));
-    expect(decision).toMatchObject({ route: "local", rung: 1, model: STRATA, explore: true });
-    expect(decision.reasons).toContain("rung 1: visual: nonvisual 0.20 < 0.7");
-  });
-
-  it("keeps a task that fails both visual and straightforward on rung 3", () => {
-    const decision = decide(input({ jev: { ...hard, visual: 0.2 }, explore: true }));
-    expect(decision).toMatchObject({
-      route: "cloud",
-      rung: 3,
-      model: "claude-bridge/claude-opus-5-5",
-    });
-    expect(decision.explore).toBeUndefined();
-    expect(decision.reasons).toContain("rung 3: visual: nonvisual 0.20 < 0.7");
-  });
-
-  it("keeps a visual task on rung 3 when the explore draw missed or the local target cannot take it", () => {
-    const visual = { ...good, visual: 0.2 };
-    expect(decide(input({ jev: visual, explore: false })).rung).toBe(3);
-    expect(decide(input({ jev: visual, estimate: 70_000, explore: true }))).toMatchObject({
-      route: "cloud",
-      rung: 3,
-    });
-  });
-
-  it.each([
-    ["a visual and foundational task", { ...good, visual: 0.2, foundational: 0.2 }],
-    ["a visual task where another cheap answer fails", { ...good, visual: 0.2, explicit: 0.3 }],
-    ["a design task", { ...hard, design: 0.2 }],
-    ["a foundational task", { ...hard, foundational: 0.2 }],
-    ["a task where another cheap answer fails", { ...hard, bounded: 0.3 }],
-    ["a classifier error", { error: "Classifier failed" }],
-  ])("never explores %s", (_name, jev) => {
-    expect(decide(input({ jev, explore: true })).route).toBe("cloud");
+  it("keeps scope, evidence, judgment and routine checks even with pressure and exploration", () => {
+    const plans = { claude: { ...room("claude"), pressure: true } };
+    for (const [answers, rung] of [
+      [{ visual: 0.6 }, 2],
+      [{ foundational: 0.6 }, 2],
+      [{ bounded: 0.6 }, 3],
+      [{ explicit: 0.6 }, 3],
+      [{ design: 0.6 }, 3],
+    ] as const) {
+      const decision = decide(input({ plans, jev: { ...good, ...answers }, explore: true }));
+      expect(decision).toMatchObject({ route: "cloud", rung, pressure: true });
+      expect(decision.explore).toBeUndefined();
+    }
   });
 
   it("never explores a task over router.large", () => {

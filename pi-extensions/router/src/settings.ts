@@ -183,14 +183,14 @@ const RouterSection = Type.Object(
       fraction({
         title: "Cheap threshold",
         description:
-          "A share from 0 to 1. A task goes to rung 1 (a local or the cheapest model) only when the classifier's confidence that it is bounded, explicit, and straightforward reaches this on each. Raise it to send fewer tasks to rung 1; lower it to send more. This is the normal rule: usage pressure swaps in the pressure threshold, and Explore chance can send a task to rung 1 anyway.",
+          "A share from 0 to 1. Confidence that scope is bounded and requirements are explicit must reach this or the task goes to rung 3. A routine task must also be this likely to be straightforward for rung 1, unless usage pressure or exploration relaxes that last check.",
       }),
     ),
     heavyThreshold: Type.Optional(
       fraction({
         title: "Heavy threshold",
         description:
-          "A share from 0 to 1. A task goes to rung 3 (the strongest) when the classifier's confidence that it is non-visual, routine, and has its design given falls below this on any of them. Raise it to send more tasks to rung 3. This is the normal rule: usage pressure never lowers it, but Explore chance can pull a visual task down to rung 1.",
+          "A share from 0 to 1. Confidence that design and difficult decisions are settled must reach this or the task goes to rung 3. Confidence that work is nonvisual and routine must also reach this on each for rung 1. Usage pressure and exploration never relax these checks.",
       }),
     ),
     large: Type.Optional(
@@ -221,14 +221,14 @@ const RouterSection = Type.Object(
       fraction({
         title: "Explore chance",
         description:
-          "A share from 0 to 1. A pipeline worker task that only the straightforward or visual question keeps from rung 1 goes to the local target with this chance, so the router can learn from the outcome. 0 never explores.",
+          "A share from 0 to 1. A routine pipeline worker task that only the straightforward question keeps from rung 1 goes to the local target with this chance. 0 never explores.",
       }),
     ),
     pressureThreshold: Type.Optional(
       fraction({
         title: "Pressure threshold",
         description:
-          "A share from 0 to 1 that replaces the cheap threshold while the first plan with room is under usage pressure. Lower than the cheap threshold, it sends more tasks to rung 1 and spares the plan.",
+          "A share from 0 to 1 that replaces the cheap threshold for the straightforward question while the first plan with room is under usage pressure.",
       }),
     ),
     pressure: Type.Optional(
@@ -309,7 +309,7 @@ export interface RouterSettings {
   localTargets: LocalTarget[];
   /** Least probability of every cheap "good" Jev answer for rung 1. */
   threshold: number;
-  /** Rung 3 when a good answer of visual, design, or foundational is below this. Pressure never lowers it. */
+  /** Fixed bar for visual, design and foundational. */
   heavyThreshold: number;
   /** Rung 3 when the token estimate is above this. */
   large: number;
@@ -317,9 +317,9 @@ export interface RouterSettings {
   maxQueued: number;
   /** Local first-token time, in whole seconds, above which the cloud takes a rung-1 task. 0 means no limit. */
   localMaxFirstTokenSeconds: number;
-  /** Chance a pipeline worker task goes local when "straightforward" or "visual" is its only blocker. */
+  /** Chance a routine worker task goes local when only "straightforward" fails. */
   explore: number;
-  /** The same under usage pressure. The visual question keeps `threshold`. */
+  /** The straightforward bar under usage pressure. */
   pressureThreshold: number;
   /** Claude usage pressure: weekly above `weekly`, or 5-hour at or above `fiveHour`. */
   pressure: { weekly: number; fiveHour: number };

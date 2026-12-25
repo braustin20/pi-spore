@@ -1015,8 +1015,9 @@ fail_first = "artifact"
   the next turns), `await` (wait for every open turn of the group and run its gates), `decide` (apply the
   verdicts and red gates), and `finish` (start the next group's job in the same commit, or end the run `passed`). A turn's row, its stage agent, and the prompt's delivery commit
   together. Prompts name the turn on a `Turn: <id>` line, and the brief is the workspace artifact
-  `pipelines/<run>/brief.md`. A worker's task prompt also holds the brief's full text under `## Brief`, so
-  `spore/auto` scores the real task on a new worker's first message (ADR 0144).
+  `pipelines/<run>/brief.md`. The worker task prompt ends with `## Brief` and the full brief. Both the pipeline
+  and router use `WORKER_BRIEF` for that heading. Orchestrators and coordinators put settled decisions, open
+  choices, any references and how to reach them, and objective stopping criteria in the brief itself.
 - **Reports.** The bridge passes `report` calls to `PipelinesKey.report`. Only the turn's agent may report (403
   `not_your_turn`), once per turn (a repeat returns the stored turn; an older turn is 409 `turn_closed`; the other reviews of the same group
   round do not close a turn). Reviewers
@@ -1510,7 +1511,8 @@ The `runs` module (not core, requires `projects`, `workspaces`, `agents`, `artif
 See [ADR 0009](decisions/0009-model-routing.md), [ADR 0010](decisions/0010-local-model-queue.md),
 [ADR 0023](decisions/0023-model-tiers.md), [ADR 0024](decisions/0024-routing-thresholds.md),
 [ADR 0141](decisions/0141-router-ladders.md), [ADR 0144](decisions/0144-routing-calibration.md),
-[ADR 0213](decisions/0213-router-reads-measured-local-speed.md), and [ADR 0217](decisions/0217-validate-the-selected-route.md).
+[ADR 0213](decisions/0213-router-reads-measured-local-speed.md), [ADR 0217](decisions/0217-validate-the-selected-route.md),
+and [ADR 0251](decisions/0251-route-by-remaining-judgment.md).
 
 - `pi-extensions/router/` (package `@pi-spore/router`) registers the virtual model `spore/auto` with
   `pi.registerVirtualModel`. pi-spore agents load it with one more `-e` (section 2). Plain `pi` loads it with
@@ -1529,17 +1531,22 @@ See [ADR 0009](decisions/0009-model-routing.md), [ADR 0010](decisions/0010-local
 - On a session's first request (no router state yet, or a state from before ADR 0141):
   1. Estimate tokens at about 4 characters per token: the conversation so far (system prompt and brief) plus the
      size of every existing file the brief names.
-  2. Ask the classifier (`router.classifier`, default `openrouter/~typesafe/jev-latest`) six choice questions about
-     the brief in one call: bounded, explicit requirements, visual, straightforward, foundational (core, foundational,
-     or novel work), and design (design judgment, planning, or feel).
-  3. Pick the rung. Rung 3 if the good answer of visual, design, or foundational is below `router.heavyThreshold`,
-     the estimate is above `router.large`, or the classifier failed. Else rung 1 if bounded, explicit, and
-     straightforward reach `router.threshold` (`router.pressureThreshold` under usage pressure). Else rung 2.
-     Explore (ADR 0144, 0173): when the only failed answer is "straightforward" or "visual" (not both), the
-     estimate is not above `router.large`, the session is a pipeline worker stage
-     (`PI_SPORE_STAGE_ROLE=worker`, so a stronger reviewer checks it), the local target can take the task, and a
-     random draw is below `router.explore`, the task goes local anyway. The record has `explore: true`. Workspace
-     slices reach it too, because the orchestrator sends them through the pipeline (ADR 0162).
+  2. Ask the classifier (`router.classifier`, default `openrouter/~typesafe/jev-latest`) six choice questions in
+     one call. Use the last user text, or for `PI_SPORE_STAGE_ROLE=worker` the brief after the heading, without
+     reporting instructions or handoff notes. The estimate still counts the whole message. Missing worker heading,
+     blank task or more than 16,000 characters of task text means rung 3 rather than scoring a fragment.
+  3. Pick the rung from the good-answer probabilities, in this order:
+     - Rung 3 for classifier failure, estimate above `router.large`, `bounded` (finite scope and checkable end) or
+       `explicit` (clear requirements and necessary reference evidence) below `router.threshold`, or `design`
+       (settled decisions without difficult novel reasoning) below `router.heavyThreshold`. Architecture choices,
+       original mockups, independent fidelity judgment and uncertainty about necessary references belong here.
+     - Otherwise rung 2 if `visual` (nonvisual) or `foundational` (small, familiar, non-infrastructure work) falls
+       below `router.heavyThreshold`. A large fixed migration, specified infrastructure or adaptation of a named
+       existing component or available approved mockup can qualify. This is cloud work. Jev assesses the brief's
+       evidence; it does not verify reference access, model capabilities or pipeline authorization.
+     - Otherwise rung 1 if `straightforward` reaches `router.threshold` (`router.pressureThreshold` under pressure),
+       else rung 2. Only here can a worker explore: if just `straightforward` fails, the local target can take the
+       task and a random draw is below `router.explore`, route locally on rung 1 and record `explore: true`.
   4. Pick the plan: the first ladder plan that is not full. A plan with no fresh numbers counts as having room; the
      reason says "usage unknown". If every plan is full, the route is `wait`: the request ends with an error that
      names the first reset, and no state is stored, so the next message routes again.
@@ -1590,8 +1597,7 @@ See [ADR 0009](decisions/0009-model-routing.md), [ADR 0010](decisions/0010-local
   router checks `healthUrl`. A failure frees the slot; a new task goes to the rung-1 cloud model, a pinned session
   escalates. The router never starts or stops a server itself.
 - Usage pressure (R4.10): the router reads the plan snapshots (section 11a). If the chosen plan has a fresh weekly
-  window above 75% or a 5-hour window at 100%, it lowers the rung-1 bar. It never lowers `heavyThreshold`, so the
-  visual check never relaxes.
+  window above 75% or a 5-hour window at 100%, it lowers the straightforward bar only.
 - Pipelines use the router through `tier = "route"`, the built-in default's implement stage (section 8, R4.9). A
   worker pinned to a cloud model under usage pressure gets the `pipeline-local-implementer` approval (section 8,
   R4.10).
@@ -1649,8 +1655,9 @@ defaults apply to every key left out. Unknown `router` keys and wrong values are
   which names the key and the file. A catalog mismatch does not stop the page from showing the saved values.
   Settings checks thinking against Pi when saving a ladder or local target list (section 13). These keys are read
   only from `settings.json`, never from `config.toml` (R17.3).
-- `threshold` is the rung-1 bar, `heavyThreshold` the rung-3 bar for visual, design, and foundational, `large` the
-  rung-3 token estimate, `maxQueued` the most sessions that may wait for a busy local target, and
+- `threshold` is the normal bar for bounded, explicit and straightforward. `heavyThreshold` is the fixed bar for
+  visual, design and foundational. `large` is the rung-3 token estimate, `maxQueued` the most sessions that may
+  wait for a busy local target, and
   `localMaxFirstTokenSeconds` the longest expected wait for the local target's first token (whole seconds, 0 = no
   limit).
 - `explore` (0 to 1, default 0) is the chance of the explore route above. pi-spore never changes a bar by itself;
@@ -1791,7 +1798,9 @@ See [ADR 0022](decisions/0022-usage-tracking.md).
     buckets (answers, local outcomes, passed; old lines lack `foundational` and `design`), and for bars 0.1 to 0.9
     how many decisions would have gone local and how many of those passed. A decision clears a bar when its bounded,
     explicit, and straightforward answers reach it and its visual, design, and foundational answers reach
-    `heavyThreshold` (ADR 0141). A share under 20 local outcomes has `enough: false`. `suggestedBar` is the lowest bar
+    `heavyThreshold`. These are normal bars without pressure or exploration. Older answers retain their original
+    meanings, so the buckets can mix judgments from different question wordings (ADR 0251).
+    A share under 20 local outcomes has `enough: false`. `suggestedBar` is the lowest bar
     with 20 local outcomes and 90% passed. It is only a suggestion. `rungs` counts decisions, outcomes, and passes per
     rung and place (`local` or the plan), for every decision with a rung. It also returns `explore`. The buckets,
     bars, `outcomes`, and `suggestedBar` count only the local outcomes whose decision names `model`, the first local

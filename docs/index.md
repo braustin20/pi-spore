@@ -134,13 +134,13 @@ section, update this map in the same change.
 - [0140](decisions/0140-pipeline-stage-agents.md): Pipeline stages run on stage agents; Jev answers inside the
   report tool. Accepted; superseded in part by 0152 and 0169; changed in part by 0198 and 0244.
 - [0141](decisions/0141-router-ladders.md): The router picks a rung on a ladder of cloud plans. Accepted;
-  changed by 0213; eager catalog failure superseded by 0217.
+  changed by 0213 and 0251; eager catalog failure superseded by 0217.
 - [0142](decisions/0142-merge-button.md): pi-spore merges a PR only when the user clicks Merge and confirms.
   Accepted; superseded in part by 0164; amended by 0250.
 - [0143](decisions/0143-phone-over-tailscale-serve.md): A phone reaches pi-spore through `tailscale serve`, checked
   by Tailscale login. Accepted; changed in part by 0202.
 - [0144](decisions/0144-routing-calibration.md): Calibrate the router's local choice from recorded outcomes.
-  Accepted; changed by 0173 and 0213.
+  Accepted; changed by 0173, 0213 and 0251.
 - [0150](decisions/0150-run-worktree-and-green-merges.md): The coordinator works in the run's worktree; a merge
   commits only after its gates pass. Accepted; coordinator card tools in 0154.
 - [0151](decisions/0151-run-cancel-handover-and-pr-approval.md): A run can be cancelled, follows the active chat,
@@ -182,7 +182,8 @@ section, update this map in the same change.
   projects. Accepted.
 - [0172](decisions/0172-playwright-for-screenshots-only.md): Playwright is a dev tool for screenshots only.
   Accepted; superseded in part by 0224.
-- [0173](decisions/0173-explore-visual-tasks.md): Explore also sends visual pipeline worker tasks local. Accepted.
+- [0173](decisions/0173-explore-visual-tasks.md): Explore also sends visual pipeline worker tasks local.
+  Superseded by 0251.
 - [0174](decisions/0174-project-planner-chat.md): Each project has a planner chat that reads and adds cards.
   Accepted; superseded in part by 0175, 0218, 0219 and 0250; amended by 0221, 0223, 0230 and 0249.
 - [0175](decisions/0175-planner-model-and-early-picks.md): The planner falls back to the orchestrator model, and a
@@ -342,6 +343,8 @@ section, update this map in the same change.
   Project Agents with concise Markdown guidance and remove supervision. Accepted; supersedes 0232, 0233,
   0237–0240 and 0245–0248; amends 0008, 0031, 0100, 0142, 0162–0164, 0174, 0194, 0218, 0219, 0227, 0230, 0231,
   0243, 0244 and 0249.
+- [0251](decisions/0251-route-by-remaining-judgment.md): Classify implementation by the judgment still needed.
+  Accepted; amends 0141 and 0144 and supersedes 0173.
 
 ## Hermes operator docs
 
