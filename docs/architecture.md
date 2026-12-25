@@ -180,8 +180,9 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     viewport. Removing an attachment or closing the keyboard cannot push the reader to the bottom.
     Phone travel controls hiding separately. Hiding makes the composer inert but keeps its space, draft and
     attachments. The jump button uses the actual gap at both widths, allowing for rounding.
-    Unsent text lives in browser storage per chat. On phones `ChatPane` keeps unsent images in memory by
-    chat id across conversation switches. Leaving the workspace or Project Agent chat view discards them.
+    Unsent text lives in browser storage per chat. On phones `ChatPane` keeps unsent images and the pending
+    send flag in memory by chat id. Switching away and back cannot resend an image while its prompt is in flight.
+    Leaving the workspace or Project Agent chat view discards these in-memory drafts.
 - **Stage agents** (R6, [ADR 0140](decisions/0140-pipeline-stage-agents.md)). A pipeline runs each stage on its own
   agent: kind `stage`, with a role (`worker`, `reviewer`, or `adversarial-reviewer`), a title (`implement`,
   `Review 1`, ...; `<slice name> - implement` when the run has a name), and a fixed model. They show as chat tabs

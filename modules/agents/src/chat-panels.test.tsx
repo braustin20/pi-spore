@@ -605,6 +605,33 @@ describe("chat panels", () => {
     expect(container?.querySelector('img[alt="draft.png"]')).toBeNull();
   });
 
+  it("keeps a pending phone image send locked only in its chat across switches", async () => {
+    const side = { ...agent, id: "other", kind: "side" } as const;
+    writeDraft(localStorage, side.id, "Other draft");
+    const { section, select, send } = await renderChat([], true, [agent, side]);
+    const submit = () =>
+      [...document.querySelectorAll("button")].find((b) => b.textContent === "Send");
+    await attachImage(section);
+    const prompt = Promise.withResolvers<unknown>();
+    vi.mocked(send).mockClear().mockReturnValueOnce(prompt.promise);
+    await act(async () => submit()?.click());
+    await select(side.id);
+    expect(submit()?.disabled).toBe(false);
+    await select(agent.id);
+    expect(container?.querySelector('img[alt="draft.png"]')).not.toBeNull();
+    act(() => {
+      container
+        ?.querySelector("textarea")
+        ?.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Enter" }));
+    });
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(submit()?.disabled).toBe(true);
+    await act(async () => prompt.resolve({}));
+    expect(container?.querySelector('img[alt="draft.png"]')).toBeNull();
+    await attachImage(container?.querySelector("section") as HTMLElement);
+    expect(submit()?.disabled).toBe(false);
+  });
+
   it("keeps phone drafts and images with their chat until leaving the workspace", async () => {
     const side = { ...agent, id: "other", kind: "side" } as const;
     writeDraft(localStorage, agent.id, "Draft");

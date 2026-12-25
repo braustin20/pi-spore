@@ -25,18 +25,21 @@ interface Attachment {
   image: PromptImage;
 }
 
+type AttachmentState = { items: Attachment[]; sending: boolean };
+const emptyDraft: AttachmentState = { items: [], sending: false };
+
 export type AttachmentDraft = {
-  items: Attachment[];
-  update: (change: (current: Attachment[]) => Attachment[]) => void;
+  value: AttachmentState;
+  update: (change: (current: AttachmentState) => AttachmentState) => void;
 };
 
-/** A phone keeps pending images across chat switches, but never beyond the workspace. */
+/** The send lock must survive a phone chat switch as long as the images it protects. */
 export function useAttachmentDraft(chatId: string | undefined): AttachmentDraft {
-  const [drafts, setDrafts] = useState<Record<string, Attachment[]>>({});
+  const [drafts, setDrafts] = useState<Record<string, AttachmentState>>({});
   return {
-    items: (chatId && drafts[chatId]) || [],
+    value: (chatId && drafts[chatId]) || emptyDraft,
     update(change) {
-      if (chatId) setDrafts((all) => ({ ...all, [chatId]: change(all[chatId] ?? []) }));
+      if (chatId) setDrafts((all) => ({ ...all, [chatId]: change(all[chatId] ?? emptyDraft) }));
     },
   };
 }
@@ -123,9 +126,12 @@ export function Composer({
 }) {
   const phone = usePhone();
   const [text, setText] = useState(() => loadDraft(chatId));
-  const [local, setLocal] = useState<Attachment[]>([]);
-  const attachments = attachmentDraft?.items ?? local;
-  const setAttachments = attachmentDraft?.update ?? setLocal;
+  const [local, setLocal] = useState(emptyDraft);
+  const { items: attachments, sending } = attachmentDraft?.value ?? local;
+  const update = attachmentDraft?.update ?? setLocal;
+  const setAttachments = (change: (items: Attachment[]) => Attachment[]) =>
+    update((draft) => ({ ...draft, items: change(draft.items) }));
+  const setSending = (value: boolean) => update((draft) => ({ ...draft, sending: value }));
   const [refused, setRefused] = useState<string | undefined>();
   const [dragging, setDragging] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
@@ -193,7 +199,6 @@ export function Composer({
   };
   const [whileBusy, setWhileBusy] = useState<"steer" | "followUp">("steer");
   const sendLabel = whileBusy === "steer" ? "Steer" : "Follow up";
-  const [sending, setSending] = useState(false);
   const [commands, setCommands] = useState<SlashCommand[] | undefined>();
 
   const showCommands = text.startsWith("/") && !text.includes(" ") && !text.includes("\n");
