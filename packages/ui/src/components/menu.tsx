@@ -33,7 +33,7 @@ export function Menu({
         <DropdownMenu.Content
           align={align}
           sideOffset={6}
-          className="z-50 max-h-[var(--radix-dropdown-menu-content-available-height)] max-w-[calc(100vw-1rem)] min-w-56 overflow-y-auto rounded-xl border border-line bg-panel p-1 text-sm text-fg"
+          className="z-50 max-h-[var(--radix-dropdown-menu-content-available-height)] max-w-[calc(100vw-1rem)] min-w-56 overflow-y-auto rounded-xl border border-line bg-panel p-1 text-sm text-fg max-md:data-[side=bottom]:max-h-[calc(var(--radix-dropdown-menu-content-available-height)-env(safe-area-inset-bottom))]"
         >
           {children}
         </DropdownMenu.Content>
@@ -66,7 +66,25 @@ export function MenuItem({
   if (href !== undefined) {
     return (
       <DropdownMenu.Item asChild className={ITEM}>
-        <a href={href} title={title} aria-current={current ? "page" : undefined}>
+        <a
+          href={href}
+          title={title}
+          aria-current={current ? "page" : undefined}
+          onClick={(event) => {
+            if (
+              !onSelect ||
+              event.button !== 0 ||
+              event.metaKey ||
+              event.ctrlKey ||
+              event.shiftKey ||
+              event.altKey
+            )
+              return;
+            // Cancel native navigation only. Preventing the React event also stops Radix closing the menu.
+            event.nativeEvent.preventDefault();
+            onSelect();
+          }}
+        >
           {children}
         </a>
       </DropdownMenu.Item>
