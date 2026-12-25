@@ -25,6 +25,26 @@ interface Attachment {
   image: PromptImage;
 }
 
+export type AttachmentDraft = {
+  items: Attachment[];
+  update: (change: (current: Attachment[]) => Attachment[]) => void;
+};
+
+/** A phone keeps pending images across chat switches, but never beyond the workspace. */
+export function useAttachmentDraft(chatId: string | undefined): AttachmentDraft {
+  const phone = usePhone();
+  const [drafts, setDrafts] = useState<Record<string, Attachment[]>>({});
+  useEffect(() => {
+    if (!phone) setDrafts((all) => (chatId && all[chatId] ? { [chatId]: all[chatId] } : {}));
+  }, [phone, chatId]);
+  return {
+    items: (chatId && drafts[chatId]) || [],
+    update(change) {
+      if (chatId) setDrafts((all) => ({ ...all, [chatId]: change(all[chatId] ?? []) }));
+    },
+  };
+}
+
 const imageType = (type: string) => IMAGE_TYPES.find((allowed) => allowed === type);
 
 /** A file's bytes as base64, without the `data:` prefix. */
@@ -78,6 +98,7 @@ export function AbortButton({ onAbort }: { onAbort: () => void }) {
  */
 export function Composer({
   chatId,
+  attachmentDraft,
   busy,
   hidden = false,
   disabled,
@@ -87,8 +108,9 @@ export function Composer({
   onSend,
   onAbort,
 }: {
-  /** Keys the saved draft: the unsent text stays in the browser, per chat. Images are not kept. */
+  /** Keys the unsent text in browser storage. Images only live in memory. */
   chatId: string;
+  attachmentDraft?: AttachmentDraft;
   busy: boolean;
   hidden?: boolean;
   disabled: boolean;
@@ -105,11 +127,12 @@ export function Composer({
 }) {
   const phone = usePhone();
   const [text, setText] = useState(() => loadDraft(chatId));
-  const [attachments, setAttachments] = useState<Attachment[]>([]);
+  const [local, setLocal] = useState<Attachment[]>([]);
+  const attachments = attachmentDraft?.items ?? local;
+  const setAttachments = attachmentDraft?.update ?? setLocal;
   const [refused, setRefused] = useState<string | undefined>();
   const [dragging, setDragging] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
-  const nextId = useRef(0);
 
   // Save on every change; an empty text (after a successful send) clears the draft. A failed send leaves it.
   useEffect(() => {
@@ -132,14 +155,16 @@ export function Composer({
       if (!mimeType) continue;
       readBase64(file)
         .then((data) => {
-          const attachment: Attachment = {
-            id: nextId.current++,
+          const attachment = {
             name: file.name || "pasted image",
             url: `data:${mimeType};base64,${data}`,
             // TypeBox infers never for the mapped literal union in PromptImage.
             image: { mimeType: mimeType as PromptImage["mimeType"], data },
           };
-          setAttachments((current) => [...current, attachment]);
+          setAttachments((current) => [
+            ...current,
+            { ...attachment, id: (current.at(-1)?.id ?? -1) + 1 },
+          ]);
         })
         .catch((caught: unknown) =>
           setRefused(caught instanceof Error ? caught.message : String(caught)),

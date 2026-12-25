@@ -2,7 +2,7 @@
 import type { WorkspaceMainProps } from "@pi-spore/mod-workspaces/web";
 import { type ApiClient, ApiContext, type WebHost } from "@pi-spore/module-api";
 import type { Agent, ProjectStatus, Workspace } from "@pi-spore/shared";
-import { PHONE_QUERY, TooltipProvider } from "@pi-spore/ui";
+import { PHONE_QUERY, PhoneHeaderSlot, TooltipProvider } from "@pi-spore/ui";
 import type { ComponentType } from "react";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -73,13 +73,16 @@ afterEach(() => {
 function mount(api: ApiClient) {
   const Pane = mainPane();
   container = document.body.appendChild(document.createElement("div"));
-  root = createRoot(container);
+  const slot = container.appendChild(document.createElement("header"));
+  root = createRoot(container.appendChild(document.createElement("main")));
   return (props: WorkspaceMainProps) =>
     act(async () => {
       root?.render(
         <ApiContext value={api}>
           <TooltipProvider>
-            <Pane {...props} />
+            <PhoneHeaderSlot value={slot}>
+              <Pane {...props} />
+            </PhoneHeaderSlot>
           </TooltipProvider>
         </ApiContext>,
       );
@@ -115,13 +118,17 @@ async function render({
       return () => {};
     },
   } as unknown as ApiClient;
-  await mount(api)({ workspace: shown, chatId: agent.id });
+  await mount(api)({
+    workspace: shown,
+    chatId: agent.id,
+    ...(shown.planner ? { projectAgent: { name: "Harbor", header: null } } : {}),
+  });
   return sent;
 }
 
 const byName = (name: string | RegExp, scope: ParentNode = document) =>
   [...scope.querySelectorAll<HTMLElement>("button, a, [role=menuitem]")].find((element) => {
-    const text = element.getAttribute("aria-label") ?? element.textContent ?? "";
+    const text = element.getAttribute("aria-label") ?? element.textContent?.trim() ?? "";
     return typeof name === "string" ? text === name : name.test(text);
   });
 
@@ -140,6 +147,13 @@ async function choose(menu: HTMLElement, name: string | RegExp) {
   const item = byName(name, menu);
   if (!item) throw new Error(`no menu item ${String(name)}`);
   await act(async () => item.click());
+}
+
+async function openPicker() {
+  await act(async () => byName(/^Switch conversation:/)?.click());
+  const sheet = document.querySelector<HTMLElement>("[role=dialog]");
+  if (!sheet) throw new Error("the conversation sheet did not open");
+  return sheet;
 }
 
 it("defaults to Wide, keeps the draft when changing width and remembers it in another chat", async () => {
@@ -163,24 +177,31 @@ describe("the chat row on a phone", () => {
   it("merges the header and the chat bar into one row", async () => {
     await render({ phone: true });
     const section = container?.querySelector("section") as HTMLElement;
-    expect(section.querySelector("header")?.textContent).toContain("context 42%");
+    expect(section.querySelector("header")).toBeNull();
+    const header = container?.querySelector("header") as HTMLElement;
+    expect(header.textContent).toContain("context 42%");
     expect(section.querySelector("nav[aria-label=Chats]")).toBeNull();
     expect(byName("Stop agent")).toBeUndefined();
     expect(byName("Chat actions")).toBeDefined();
-    expect(byName("Chats: Main work")).toBeDefined();
-    expect(section.textContent).toContain("idle");
+    expect(byName(/Switch conversation: Work · Workspace.*Main work/, header)).toBeDefined();
+    expect(header.textContent).toContain("idle");
+    await act(async () => byName("context 42%", header)?.click());
+    expect(document.querySelector("[role=dialog]")?.textContent).toMatch(
+      /42.000 of 100.000 tokens/,
+    );
   });
 
-  it("runs each chat action from the menu", async () => {
+  it("keeps chat actions separate from fresh and side chat choices", async () => {
     const sent = await render({ phone: true });
     const actions = async (name: string) => choose(await open(byName("Chat actions")), name);
 
     const menu = await open(byName("Chat actions"));
+    expect(byName("New chat", menu)).toBeUndefined();
     await choose(menu, "Compact");
     await actions("Stop agent");
-    await actions("New chat");
-    await actions("Side chat");
-    await actions("Side chat with context");
+    for (const name of ["New chat", "Side chat", "Side chat with context"]) {
+      await choose(await openPicker(), name);
+    }
     expect(sent.filter(({ path }) => path !== "agents")).toEqual([
       { path: "agents/a1/compact", body: undefined },
       { path: "agents/a1/stop", body: undefined },
@@ -199,14 +220,22 @@ describe("the chat row on a phone", () => {
       chats: [planner, older],
       shown: { ...workspace, planner: true },
     });
-    const picker = await open(byName("Chats: Earlier"));
+    expect(byName(/Switch conversation: Harbor · Project Agent.*Earlier/)).toBeDefined();
+    expect(byName("Make active")).toBeDefined();
+    expect(container?.querySelector("textarea")).toBeNull();
+    const picker = await openPicker();
     const current = picker.querySelector<HTMLAnchorElement>(
       'a[href="#/project-agents/p1/chats/a1"]',
     );
     expect(current?.textContent).toContain("Active");
-    expect(picker.querySelector('[aria-current="page"]')?.textContent).toContain("Earlier");
+    expect(picker.querySelector('[aria-current="page"]')?.textContent).toMatch(
+      /Earlier.*Read-only.*Viewing/,
+    );
+    expect(byName(/Side chat/, picker)).toBeUndefined();
     await act(async () => current?.click());
-    await act(async () => byName(/New chat/)?.click());
+    expect(window.location.hash).toBe("#/project-agents/p1/chats/a1");
+    expect(sent.some(({ path }) => path.endsWith("/activate"))).toBe(false);
+    await choose(await openPicker(), "New chat");
     expect(window.location.hash).toBe("#/project-agents/p1/chats/a3");
     expect(sent.filter(({ path }) => path === "agents/chats")).toEqual([
       { path: "agents/chats", body: { workspaceId: "w1", kind: "worker" } },
@@ -233,19 +262,31 @@ describe("the chat row on a phone", () => {
     expect(sent.some(({ path }) => path.endsWith("/title"))).toBe(false);
   });
 
-  it("lists every chat in the picker and links to each one", async () => {
-    await render({ phone: true });
-    const menu = await open(byName("Chats: Main work"));
-    const links = [...menu.querySelectorAll<HTMLAnchorElement>("a[role=menuitem]")];
+  it("preserves chat order and roles while a parked workspace cannot start chats", async () => {
+    const stage: Agent = { ...worker, id: "a3", kind: "stage", title: "Gate review" };
+    await render({
+      phone: true,
+      chats: [worker, side, stage],
+      shown: { ...workspace, state: "parked" },
+    });
+    const menu = await openPicker();
+    const links = [...menu.querySelectorAll<HTMLAnchorElement>("nav a")];
     expect(links.map((link) => link.getAttribute("href"))).toEqual([
       "#/workspaces/w1/chats/a1",
       "#/workspaces/w1/chats/a2",
+      "#/workspaces/w1/chats/a3",
     ]);
     expect(links[0]?.getAttribute("aria-current")).toBe("page");
     expect(links[1]?.getAttribute("aria-current")).toBeNull();
-    expect(links[1]?.textContent).toContain("(side chat)");
+    expect(links[0]?.textContent).toMatch(/Active.*Viewing/);
+    expect(links[1]?.textContent).toContain("Side chat · Read-only");
+    expect(links[2]?.textContent).toContain("Pipeline stage");
+    for (const name of ["New chat", "Side chat", "Side chat with context"]) {
+      expect(byName(name, menu)?.hasAttribute("disabled")).toBe(true);
+    }
     await act(async () => links[1]?.click());
     expect(window.location.hash).toBe("#/workspaces/w1/chats/a2");
+    expect(document.querySelector("[role=dialog]")).toBeNull();
   });
 });
 
@@ -455,7 +496,7 @@ describe("Current work in the Project Agent chat", () => {
 describe("the chat header on a wide screen", () => {
   it("keeps the tabs and puts chat management in the header menu", async () => {
     const sent = await render({ phone: false });
-    const header = container?.querySelector("header") as HTMLElement;
+    const header = container?.querySelector("section header") as HTMLElement;
     expect(header.textContent).toContain("Work");
     expect(container?.querySelector("nav[aria-label=Chats]")).not.toBeNull();
     expect(byName("Stop agent")).toBeUndefined();

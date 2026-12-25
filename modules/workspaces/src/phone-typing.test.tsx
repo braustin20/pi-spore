@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { type ApiClient, ApiContext, type WebHost, type WebPage } from "@pi-spore/module-api";
 import type { Workspace } from "@pi-spore/shared";
-import { PHONE_QUERY, TooltipProvider } from "@pi-spore/ui";
+import { Dialog, PHONE_QUERY, TooltipProvider } from "@pi-spore/ui";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -43,7 +43,13 @@ view.addTab({
   },
 });
 view.addTab({ id: "run", title: "Run", order: 2, component: () => null });
-view.setMain(({ workspace, chatId }) => <p data-chat={chatId ?? "active"}>{workspace.id}</p>);
+view.setMain(({ workspace, chatId, projectAgent, phoneDestinations }) => (
+  <>
+    <p data-chat={chatId ?? "active"}>{workspace.id}</p>
+    {projectAgent?.header}
+    <Dialog.Root>{phoneDestinations}</Dialog.Root>
+  </>
+));
 
 function listPage(path = "/workspaces") {
   const page = pages.find((each) => each.path === path);
@@ -57,7 +63,19 @@ async function mountPage(
   workspaces: Workspace[],
 ) {
   const api = {
-    get: async () => ({ projects: [] }),
+    get: async () => ({
+      projects: [
+        {
+          id: "p1",
+          name: "Harbor",
+          slug: "harbor",
+          path: "/tmp/harbor",
+          vcs: "git",
+          traits: [],
+          createdAt: 0,
+        },
+      ],
+    }),
     send: async () => ({}),
     subscribe: (_topic: string, onEvent: (event: unknown) => void) => {
       onEvent({ type: "snapshot", workspaces });
@@ -171,16 +189,38 @@ describe("the phone pane row", () => {
     expect(element.querySelector("[data-pipeline-target]")?.textContent).toBe("b:run-c:turn-b");
   });
 
-  it("puts the workspace name in the pane row that hides while typing", async () => {
+  it("opens the workspace list from the picker without a second switcher in the pane row", async () => {
     vi.stubGlobal("matchMedia", (query: string) => ({
       matches: query === PHONE_QUERY,
       addEventListener() {},
       removeEventListener() {},
     }));
-    const Page = listPage();
-    const element = await mountPage(Page, { workspaceId: "a" }, [workspace]);
-    const button = element.querySelector('button[aria-label="Workspaces"]');
-    expect(button?.parentElement?.hasAttribute("data-hide-while-typing")).toBe(true);
-    expect(button?.parentElement?.querySelector("h1")?.textContent).toBe(workspace.name);
+    window.location.hash = "#/workspaces/a/chats/c1";
+    const Page = listPage("/workspaces/:workspaceId/chats/:chatId");
+    const element = await mountPage(Page, { workspaceId: "a", chatId: "c1" }, [workspace]);
+    expect(element.querySelector("[data-hide-while-typing]")?.textContent).toContain("Pipeline");
+    expect(element.querySelector('button[aria-label="Workspaces"]')).toBeNull();
+    expect(element.querySelector('a[href="#/project-agents"]')).not.toBeNull();
+    await act(async () => element.querySelector<HTMLButtonElement>("nav button")?.click());
+    expect(window.location.hash).toBe("#/workspaces/a/chats/c1?pane=list");
+  });
+
+  it("keeps the project filter on Workspaces and the selected conversation on Chat", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query === PHONE_QUERY,
+      addEventListener() {},
+      removeEventListener() {},
+    }));
+    const Page = listPage("/project-agents/:projectId/chats/:chatId");
+    const element = await mountPage(Page, { projectId: "p1", chatId: "c1" }, [
+      { ...workspace, planner: true },
+    ]);
+    expect(element.querySelector('button[aria-label="Agents"]')).toBeNull();
+    expect([...element.querySelectorAll("a")].map((a) => a.hash)).toEqual([
+      "#/project-agents/p1/chats/c1",
+      "#/project-agents/p1/memory",
+      "#/project-agents",
+      "#/workspaces/in/p1?pane=list",
+    ]);
   });
 });

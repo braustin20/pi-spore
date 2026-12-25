@@ -133,13 +133,14 @@ What exists now:
   44 px button says “2 workspaces” with the full accessible label. “No running work” is plain text.
 - **Agents:** the centered directory and the switcher group Projects and External. Each external row shows
   the assistant above the project. The list sits beside the conversation, without workspace rows or Details.
-  On phones it opens from the header as a bottom sheet and closes on selection. The bot stays lit. The rail
+  Phone chats link to the directory through Projects & agents. Memory and external threads keep the Agents
+  switcher in a bottom sheet. The bot stays lit. The rail
   and phone drawer resume the last successful view or open the directory if it is no longer available.
   An external header names both assistant and project. Plain messages distinguish the assistant, the project's
   agent and you. Reply opens a composer for that message with the destination and original text.
 - **Project Agent:** open from Agents or Workspaces. The header names the project and Project Agent. Status belongs
   to the chat. The tabs (phone: chat picker) mark the current selection and label the active conversation separately.
-  New chat is visible at both widths. An older conversation shows Make active in place of the composer.
+  New chat sits beside the tabs or inside the phone picker. An older conversation shows Make active instead of the composer.
   **Current work** keeps priority counts visible when folded and expands to a scrollable list of decisions, cards,
   prerequisites, workspaces, pipelines, and last-known PRs. On phones the rows stack and the panel scrolls
   separately from the conversation.
@@ -167,9 +168,13 @@ What exists now:
   Original brief opens the full Markdown. Project context, when supplied, shows private evidence as it was
   at handoff, including coverage and limits. Each source shows its status and origin and opens to just its
   excerpt as plain text. All start closed. A queued handoff keeps its follow-up label.
-- **Phone:** the workspace name sits between the drawer button and scrollable pane tabs. The row below keeps
-  the chat picker, status, context percentage when known and Chat actions in view while typing. Chat actions
-  also holds the new and close commands.
+- **Phone chats:** one button in the app bar shows the project or workspace and live chat status above the
+  selected title. Both lines truncate independently. Tap the title or chevron for a scrollable sheet with full
+  names, separate Viewing and Active labels, New chat, and the two side chat options in ordinary workspaces.
+  Projects & agents and Workspaces follow the chats. The context percentage opens token details when known.
+  Chat actions includes Close this chat. Chat and Memory or scrollable workspace tabs sit below the bar
+  and hide while typing with the keyboard open.
+  Switching chats keeps unsent images in memory until leaving that workspace or Project Agent chat view.
 - **Composer:** the rounded, translucent box floats over the conversation. A compact pill above it shows
   the current activity and elapsed time. Away from the bottom a round down arrow at the right jumps to the
   latest message and resumes following, even when idle. Opening or returning to a chat follows the newest

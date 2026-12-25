@@ -159,7 +159,7 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     after the tabs ("New chat or side chat") opens a `Menu` with New chat, Side chat, and Side chat with context,
     each with a one-line hint. It is
     disabled while the workspace is not active. `NEW_CHATS` in `modules/agents/src/chats.tsx` lists these items
-    for this menu and for the phone row's "Chat actions" menu.
+    for this menu and the phone conversation sheet.
   - Chat header: the workspace name and status come before the branch. Container queries on the chat pane show
     the branch and the full context meter as space permits. Desktop and phone share the Chat actions menu:
     Compact, Rename, Stop agent and Chat width. Stop agent ends the process but keeps the chat. Abort in the
@@ -180,6 +180,8 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     viewport. Removing an attachment or closing the keyboard cannot push the reader to the bottom.
     Phone travel controls hiding separately. Hiding makes the composer inert but keeps its space, draft and
     attachments. The jump button uses the actual gap at both widths, allowing for rounding.
+    Unsent text lives in browser storage per chat. On phones `ChatPane` keeps unsent images in memory by
+    chat id across conversation switches. Leaving the workspace or Project Agent chat view discards them.
 - **Stage agents** (R6, [ADR 0140](decisions/0140-pipeline-stage-agents.md)). A pipeline runs each stage on its own
   agent: kind `stage`, with a role (`worker`, `reviewer`, or `adversarial-reviewer`), a title (`implement`,
   `Review 1`, ...; `<slice name> - implement` when the run has a name), and a fixed model. They show as chat tabs
@@ -588,17 +590,20 @@ export interface ServerHost {
   composer stays above the on-screen keyboard; its top follows `offsetTop` only while the keyboard is open. The
   document never scrolls: `html` and `body` hide overflow, and `lockDocumentScroll` cancels a one-finger drag that
   no inner scroller can use (ADR 0185). `followVisualViewport` sets `data-keyboard-open` on `<html>` while the
-  keyboard is open. While it is set and a text field has focus, rows marked `data-hide-while-typing` (the workspace
-  pane row, not the app bar) are hidden by one CSS `:has()` rule in `packages/ui/src/styles.css`; they come back
+  keyboard is open. While it is set and a text field has focus, rows marked `data-hide-while-typing` (workspace
+  pane links and Chat/Memory, not the app bar) hide through one CSS `:has()` rule in `packages/ui/src/styles.css`; they come back
   when the keyboard closes or the field loses focus. When the page is hidden, the focused text field is blurred;
   on resume the viewport is read now and again on the next frame (ADR 0190). If the viewport is then more than
   4 px shorter than the largest height seen with no focused field, iOS has kept a stale height: `#root` is set to
   `display: none` and back, with a forced reflow between, so WebKit measures again; scroll positions are kept. The
   same heal runs a frame after a `visualViewport` resize with no focused field (ADR 0192). The heal skips a zoomed
-  page (`scale > 1`). An ordinary workspace combines the chat header and chat bar on a phone: a chat picker,
-  the state chip, the context percentage when known, and Chat actions. This menu also offers New chat, Side chat,
-  Side chat with context, and Close this chat. A Project Agent keeps the picker and New chat on a separate row
-  below the project name and chat status. The composer is shorter on a phone and keeps one button row:
+  page (`scale > 1`). Both workspace and Project Agent chats use `PhoneHeader` for one title button, the
+  state chip, the context percentage with token details when known, and Chat actions including Close this chat.
+  The button opens a dialog without a history entry. It lists conversations in chat bar order, marking Viewing
+  separately from the active worker chat. Following a chat link does not activate it. New chat and, outside
+  Project Agents, Side chat with or without context follow the list. The workspaces module supplies the
+  destinations: the Agents directory and the workspace list, filtered by project from a Project Agent.
+  The composer is shorter on a phone and keeps one button row:
   while the agent works, Abort takes the place of the model and effort button, and the send button is a split
   button whose arrow menu picks Steer (the default) or Follow up.
   Hover-only controls also show with `touch:` (`@media (hover: none)`). `packages/web/public` holds the web app
@@ -3204,8 +3209,8 @@ workspace is 409 `bad_state`.
 opening any planner workspace or mounting a chat. Choosing a project or the Project Agent shortcut under
 Workspaces opens `#/project-agents/<project>`. The page finds the
 planner in `workspaces:list` or calls the planner resolver for that project. It passes the workspace, project name
-and header to the same `setMain` chat pane, without Details. The header holds the project switcher and links to
-Chat and Memory. `#/project-agents/<project>/chats/<chat>` selects an open chat of that workspace. A missing or
+and header to the same `setMain` chat pane, without Details. The header links to Chat and Memory. On phones
+in Chat the conversation picker replaces the separate project switcher. `#/project-agents/<project>/chats/<chat>` selects an open chat of that workspace. A missing or
 mismatched chat id shows that workspace's active chat. The pane is keyed by workspace id so a previous project's
 messages and pending loads cannot cross the switch. Legacy planner workspace and chat links replace the current
 history entry with the corresponding Agents route.
@@ -3285,7 +3290,7 @@ on the edge resets the width. Each width is stored in the browser. A wide tab sh
 its own default (640 px, or half the window). A terminal fits once when a drag ends.
 
 On a phone the view shows one pane (`phonePane` in `modules/workspaces/src/panel-layout.ts`). The chat fills the
-screen under a bar with a menu button, the workspace name and a scrollable row of right tabs.
+screen under the app bar and a scrollable row of right tabs. Workspaces in the conversation picker opens the list.
 `?pane=list` opens the list as a drawer;
 `?pane=<tab id>` opens that tab as a full-screen sheet with a Back button. A destination link can keep a chat in
 the route, so Back returns to that chat. No resize handles; the stored widths and

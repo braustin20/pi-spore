@@ -183,6 +183,8 @@ export interface WorkspaceMainProps {
   workspace: Workspace;
   chatId?: string;
   projectAgent?: { name: string; header: ReactNode };
+  /** Context links for the phone conversation sheet. */
+  phoneDestinations?: ReactNode;
 }
 
 export interface ProjectAgentData {

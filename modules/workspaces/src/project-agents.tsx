@@ -10,6 +10,7 @@ import {
   openPane,
   Page,
   PageHeader,
+  paneHref,
   SectionLabel,
   usePane,
   usePhone,
@@ -103,6 +104,36 @@ function AgentList({ projects, agents, error, selected, memory }: ListProps) {
           })}
         </>
       ) : null}
+    </nav>
+  );
+}
+
+export function PhoneDestinations({ projectId }: { projectId?: string }) {
+  const row =
+    "flex min-h-12 w-full items-center justify-between rounded-lg px-3 text-fg no-underline hover:bg-raised";
+  const arrow = <ChevronRight aria-hidden="true" className="size-4 text-muted" />;
+  return (
+    <nav aria-label="Switch context" className="border-t border-line">
+      <SectionLabel className="px-3 pb-1 pt-4">Switch context</SectionLabel>
+      <Dialog.Close asChild>
+        <a className={row} href="#/project-agents">
+          Projects &amp; agents {arrow}
+        </a>
+      </Dialog.Close>
+      <Dialog.Close asChild>
+        {projectId ? (
+          <a
+            className={row}
+            href={paneHref(`/workspaces/in/${encodeURIComponent(projectId)}`, "list")}
+          >
+            Workspaces {arrow}
+          </a>
+        ) : (
+          <button type="button" className={row} onClick={() => openPane("list")}>
+            Workspaces {arrow}
+          </button>
+        )}
+      </Dialog.Close>
     </nav>
   );
 }
@@ -239,7 +270,7 @@ export function ProjectAgents({
     );
   const selected = target ?? (memory ? memoryHref : projectAgentHref)(project.id);
   const name = projectName(project, projects);
-  const header = (
+  const identity = (
     <>
       {phone ? (
         <AgentSwitcher {...list} selected={selected} memory={memory} />
@@ -261,6 +292,12 @@ export function ProjectAgents({
           {agent ? "External" : "Project Agent"}
         </span>
       </h1>
+    </>
+  );
+  const chat = !target && !memory && planner !== undefined && Main !== undefined;
+  const header = (
+    <>
+      {(!phone || !chat) && identity}
       {!target && (
         <nav
           aria-label="Project Agent"
@@ -295,10 +332,11 @@ export function ProjectAgents({
         </aside>
       )}
       <div className="@container flex min-w-0 flex-1 flex-col">
-        {!target && !memory && planner && Main ? (
+        {chat ? (
           <Main
             workspace={planner}
-            projectAgent={{ name: project.name, header }}
+            projectAgent={{ name: phone ? name : project.name, header }}
+            phoneDestinations={<PhoneDestinations projectId={project.id} />}
             {...(params.chatId ? { chatId: params.chatId } : {})}
           />
         ) : (

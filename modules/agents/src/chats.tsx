@@ -103,7 +103,7 @@ export function TitleForm({
   );
 }
 
-/** The ways to start a chat, shared by the chat bar's "+" menu and the phone row's actions menu. */
+/** Shared by the chat bar's "+" menu and the phone conversation sheet. */
 export const NEW_CHATS = [
   {
     label: "New chat",
