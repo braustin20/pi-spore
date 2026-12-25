@@ -197,7 +197,6 @@ interface Live {
   unstarted: Set<symbol>;
   pendingContinuation?: symbol;
   followUpContinuations: boolean[];
-  followUpCount: number;
   continued: boolean;
   /** Server time of the first streamed delta of the assistant message being written. */
   firstTokenAt?: number;
@@ -379,7 +378,6 @@ export class AgentManager {
         inspects: new Map(),
         unstarted: new Set(),
         followUpContinuations: [],
-        followUpCount: 0,
         continued: false,
       });
     }
@@ -1346,17 +1344,15 @@ export class AgentManager {
     if (event.type === "queue_update") {
       // Pi publishes the follow-up queue before accepting a queued prompt and again as it consumes it.
       const origins = live.followUpContinuations;
-      const previous = live.followUpCount;
+      const previous = origins.length;
       const count = live.chat.queue.followUp.length;
-      live.followUpCount = count;
-      if (count > origins.length) {
+      if (count > previous) {
         origins[count - 1] = !!live.pendingContinuation;
         delete live.pendingContinuation;
-      } else if (count < origins.length) {
-        live.continued = origins.splice(0, origins.length - count).includes(true);
+      } else if (count < previous) {
+        live.continued = origins.splice(0, previous - count).includes(true);
       }
       this.options.onChange(live.record.id, "queue", undefined, {
-        followUp: count,
         consumed: count < previous,
         continued: live.continued,
       });
@@ -1370,7 +1366,6 @@ export class AgentManager {
       if (live.status !== "busy") delete live.lastStopReason;
       this.setStatus(live, "busy");
       this.options.onChange(live.record.id, "queue", undefined, {
-        followUp: live.followUpCount,
         consumed: false,
         continued: live.continued,
       });
@@ -1557,7 +1552,6 @@ export class AgentManager {
     live.unstarted.clear();
     delete live.pendingContinuation;
     live.followUpContinuations.length = 0;
-    live.followUpCount = 0;
     live.continued = false;
     delete live.process;
     // The helpers' status came from this process. Their runners may live on, but nothing reports them now.

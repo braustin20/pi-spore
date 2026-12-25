@@ -19,7 +19,7 @@ import type { RoleDefaults } from "./launch.js";
  * `children`: its child run list, a step, a state, or a current tool, so a reader of `liveState` can follow it
  * while `helpers` stays rare for Home. `working`: its `workingFor` label. `activity`: its `activity` text.
  * `delivery`: the error of its pending delivery was set or cleared.
- * `queue`: the follow-up queue changed; the listener's fourth argument carries its size and consumption.
+ * `queue`: the follow-up queue changed; the listener's fourth argument carries consumption and continuation.
  * `turn`: one model response ended; the listener's third argument carries its outcome.
  */
 export type AgentChange =
@@ -36,9 +36,8 @@ export type AgentChange =
   | "queue"
   | "turn";
 
-/** Follow-up queue size, consumption, and whether the consumed message continues an exchange. */
+/** Whether a follow-up was consumed and whether it continues an exchange. */
 export interface AgentQueueUpdate {
-  followUp: number;
   consumed: boolean;
   continued: boolean;
 }

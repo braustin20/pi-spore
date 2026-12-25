@@ -1,7 +1,7 @@
 import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { TestServer } from "@pi-spore/server-core/testing";
-import type { Approval, Card, Inbox, PipelineRun, Run } from "@pi-spore/shared";
+import type { Approval, Card, CardStartTarget, Inbox, PipelineRun, Run } from "@pi-spore/shared";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { LIMIT } from "./pipelines-testing.js";
 import {
@@ -39,61 +39,48 @@ async function planner(server: TestServer, projectId: string) {
   return { agentId: agent.id, workspaceId: workspace.id };
 }
 
-async function enrollRun(
+async function requestAndApproveCard(
   server: TestServer,
+  adviser: { agentId: string; workspaceId: string },
   projectId: string,
   title: string,
-  adviser?: Awaited<ReturnType<typeof planner>>,
+  requested: CardStartTarget,
+  approved: CardStartTarget,
 ) {
   const { card } = await json<{ card: Card }>(
     await server.request("POST", "/api/kanban/cards", { title, projectId }),
     201,
   );
-  adviser ??= await planner(server, projectId);
   const { approval } = await json<{ approval: Approval }>(
     await asAgent(server, adviser.agentId, adviser.workspaceId)("POST", `cards/${card.id}/start`, {
-      target: { kind: "run" },
+      target: requested,
       reason: "Coordinate this work",
     }),
     201,
   );
   await json(
     await server.request("POST", `/api/attention/approvals/${approval.id}/approve`, {
-      subject: { cardId: card.id, target: { kind: "run" } },
+      subject: { cardId: card.id, target: approved },
     }),
   );
+  return card;
+}
+
+async function enrollRun(
+  server: TestServer,
+  projectId: string,
+  title: string,
+  adviser?: Awaited<ReturnType<typeof planner>>,
+) {
+  adviser ??= await planner(server, projectId);
+  const target = { kind: "run" } as const;
+  const card = await requestAndApproveCard(server, adviser, projectId, title, target, target);
   const { runs } = await json<{ runs: Run[] }>(
     await server.request("GET", `/api/runs?projectId=${projectId}`),
   );
   const run = runs[0];
   if (!run) throw new Error("The approved card did not create a run");
   return { adviser, card, run };
-}
-
-async function approveExisting(
-  server: TestServer,
-  adviser: { agentId: string; workspaceId: string },
-  projectId: string,
-  title: string,
-  workspaceId: string,
-) {
-  const { card } = await json<{ card: Card }>(
-    await server.request("POST", "/api/kanban/cards", { title, projectId }),
-    201,
-  );
-  const { approval } = await json<{ approval: Approval }>(
-    await asAgent(server, adviser.agentId, adviser.workspaceId)("POST", `cards/${card.id}/start`, {
-      target: { kind: "existing", workspaceId },
-      reason: "Add to the busy run",
-    }),
-    201,
-  );
-  await json(
-    await server.request("POST", `/api/attention/approvals/${approval.id}/approve`, {
-      subject: { cardId: card.id, target: { kind: "existing", workspaceId } },
-    }),
-  );
-  return card;
 }
 
 const notices = async (server: TestServer, agentId: string) =>
@@ -121,6 +108,26 @@ const idle = async (server: TestServer, agentId: string) => {
     return agent.status === "idle";
   });
 };
+
+async function holdCoordinator(server: TestServer, run: Run) {
+  const workspace = await workspaceOf(server, run.workspaceId);
+  const hold = join(workspace.path, ".fake-pi-hold-settle");
+  const busy = async () => {
+    writeFileSync(hold, "");
+    await json(
+      await server.request("POST", `/api/agents/${run.coordinatorAgentId}/prompt`, {
+        message: "turns:1",
+      }),
+    );
+    await until(async () => {
+      const { agent } = await json<{ agent: { status: string } }>(
+        await server.request("GET", `/api/agents/${run.coordinatorAgentId}`),
+      );
+      return agent.status === "busy";
+    });
+  };
+  return { hold, busy };
+}
 
 it("sends run IDs and card IDs for a coordinator report and failure", async () => {
   const server = await start();
@@ -158,30 +165,17 @@ it("tracks cards approved while the coordinator drains a busy follow-up", async 
   const adviser = await planner(server, projectId);
   const manual = await createRun(server, projectId, "Busy run");
   const run = manual.run;
-  const workspace = await workspaceOf(server, run.workspaceId);
-  const hold = join(workspace.path, ".fake-pi-hold-settle");
-  const busy = async () => {
-    writeFileSync(hold, "");
-    await json(
-      await server.request("POST", `/api/agents/${run.coordinatorAgentId}/prompt`, {
-        message: "turns:1",
-      }),
-    );
-    await until(async () => {
-      const { agent } = await json<{ agent: { status: string } }>(
-        await server.request("GET", `/api/agents/${run.coordinatorAgentId}`),
-      );
-      return agent.status === "busy";
-    });
-  };
+  const { hold, busy } = await holdCoordinator(server, run);
+  const target = { kind: "existing", workspaceId: run.workspaceId } as const;
 
   await busy();
-  const first = await approveExisting(
+  const first = await requestAndApproveCard(
     server,
     adviser,
     projectId,
     "First busy card",
-    run.workspaceId,
+    target,
+    target,
   );
   await queued(server, run.coordinatorAgentId, first.id);
   rmSync(hold);
@@ -190,12 +184,13 @@ it("tracks cards approved while the coordinator drains a busy follow-up", async 
   await idle(server, run.coordinatorAgentId);
 
   await busy();
-  const second = await approveExisting(
+  const second = await requestAndApproveCard(
     server,
     adviser,
     projectId,
     "Second busy card",
-    run.workspaceId,
+    target,
+    target,
   );
   await queued(server, run.coordinatorAgentId, second.id);
   rmSync(hold);
@@ -215,28 +210,13 @@ it("uses the final approved run target, groups cards and reports a pipeline bloc
   await deliveredWith(server, adviser.agentId, `${firstPrefix} reported ${run.coordinatorAgentId}`);
   await idle(server, run.coordinatorAgentId);
 
-  const { card: second } = await json<{ card: Card }>(
-    await server.request("POST", "/api/kanban/cards", {
-      title: "Second card",
-      projectId,
-    }),
-    201,
-  );
-  const { approval } = await json<{ approval: Approval }>(
-    await asAgent(server, adviser.agentId, adviser.workspaceId)(
-      "POST",
-      `cards/${second.id}/start`,
-      { target: { kind: "run" }, reason: "Add to the run" },
-    ),
-    201,
-  );
-  await json(
-    await server.request("POST", `/api/attention/approvals/${approval.id}/approve`, {
-      subject: {
-        cardId: second.id,
-        target: { kind: "existing", workspaceId: run.workspaceId },
-      },
-    }),
+  const second = await requestAndApproveCard(
+    server,
+    adviser,
+    projectId,
+    "Second card",
+    { kind: "run" },
+    { kind: "existing", workspaceId: run.workspaceId },
   );
   const grouped = `user: Delegated workspace ${run.workspaceId} · run ${run.id} · cards ${card.id}, ${second.id} · reported ${run.coordinatorAgentId}`;
   await deliveredWith(server, adviser.agentId, grouped);
@@ -358,20 +338,8 @@ it("sends one notice for a lane-model approval without a second turn-end report"
   await deliveredWith(server, adviser.agentId, `${prefix} reported ${run.coordinatorAgentId}`);
   const coordinator = { agentId: run.coordinatorAgentId, workspaceId: run.workspaceId };
   await artifacts.write({ scope: "workspace", id: run.workspaceId }, "briefs/lane.md", "Build it");
-  const workspace = await workspaceOf(server, run.workspaceId);
-  const hold = join(workspace.path, ".fake-pi-hold-settle");
-  writeFileSync(hold, "");
-  await json(
-    await server.request("POST", `/api/agents/${run.coordinatorAgentId}/prompt`, {
-      message: "turns:1",
-    }),
-  );
-  await until(async () => {
-    const { agent } = await json<{ agent: { status: string } }>(
-      await server.request("GET", `/api/agents/${run.coordinatorAgentId}`),
-    );
-    return agent.status === "busy";
-  });
+  const { hold, busy } = await holdCoordinator(server, run);
+  await busy();
 
   const { lane } = await json<{ lane: { state: string } }>(
     await asAgent(server, coordinator.agentId, coordinator.workspaceId)("POST", "lanes", {
