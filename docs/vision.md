@@ -76,14 +76,17 @@ not built in v1.
 
 - R4.1 pi-spore ships a Pi extension that registers a router virtual model (working name `spore/auto`). It works in
   the plain `pi` CLI too.
-- R4.2 The router sends a task to a local model (Strata today) only when the task is bounded: the kind of task the
-  implementer subagent, Haiku, or Luna would get. All of these must hold:
-  - the requirements are explicit and well defined;
-  - the code change is straightforward;
-  - the task is not visual (no scenes, prefabs, UI layout, shaders, art, or anything judged by looking at it);
-  - the brief plus the files it names fit well inside the local model's context (Strata: 128k).
-- R4.3 The TypeSafe Jev classifier answers R4.2's judgment questions. A deterministic token estimate checks the
-  context fit. Anything uncertain goes to the cloud model.
+- R4.2 Classify implementation by the judgment still needed, not size, visual medium or foundational scope alone.
+  - Routine: small, familiar, nonvisual work with explicit requirements and a clear end. Only this work may run
+    locally, when the full task fits well inside the target's context.
+  - Intermediate: finite implementation with settled decisions and objective stopping criteria. This includes large
+    migrations, specified infrastructure and adaptation of a named existing component or an approved, available
+    mockup. Intermediate work uses the cloud.
+  - Heavy: material ambiguity, architecture choices, difficult novel reasoning, original designs or mockups, and
+    independent judgment of visual fidelity or feel. Missing required reference evidence also calls for heavy work.
+- R4.3 TypeSafe Jev assesses the task from its text, not a claim of difficulty or a reference keyword. Missing or
+  incomplete task text and classifier failure require the heavy rung. A deterministic token estimate checks context
+  fit and keeps the large-context cutoff independent of implementation scope.
 - R4.4 Work done by a local model is always reviewed by a stronger model before it can pass the pipeline. This is
   enforced by the pipeline, not left to the prompt.
 - R4.5 The local model runs one job at a time. A second job routed to it waits in line, and the UI shows
@@ -95,13 +98,14 @@ not built in v1.
 - R4.8 Lane model approval: lanes start on role defaults without asking. pi-spore asks on Home only when the
   coordinator wants a model that is more expensive or slower than the role default.
 - R4.9 The default implement stage uses the router, not the parent model. A worker that inherits the parent model
-  (often Opus 5.5) spends Claude subscription usage on tasks a local implementer could do. Bounded work should go local by default.
+  (often Opus 5.5) spends Claude subscription usage on tasks a local implementer could do. Straightforward
+  routine work should go local by default.
 - R4.10 Usage pressure: when the Claude weekly window is above 75% or the 5-hour window is at 100% (R18), the
   router leans local:
-  - It accepts bounded tasks at a lower Jev confidence.
+  - It accepts lower confidence in straightforward steps only for otherwise routine tasks.
   - For roles pinned to a cloud model, pi-spore suggests a switch to the local implementer on Home. The user
     approves or declines (R3.4).
-  - Visual tasks and tasks that do not fit the local context still never go local.
+  - Neither pressure nor exploration may override unresolved judgment, routine scope or local context limits.
   - The thresholds are settings.
 
 ## R5. Chat UI

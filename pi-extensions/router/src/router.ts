@@ -19,7 +19,7 @@ import {
   type Rung,
 } from "./decide.js";
 import { contentText, estimateTokens } from "./estimate.js";
-import { type JevAnswers, MAX_PROMPT_CHARS, QUESTIONS, readAnswers } from "./jev.js";
+import { type JevAnswers, MAX_PROMPT_CHARS, QUESTIONS, readAnswers, WORKER_BRIEF } from "./jev.js";
 import type { LocalLocks } from "./lock.js";
 import { appendRecord, type Measured, type RoutingRecord } from "./records.js";
 import {
@@ -97,6 +97,11 @@ const SESSION_HINT = "Start a new session to choose a new route.";
 function lastUserText(messages: RouterRequest["messages"]): string {
   const message = messages.filter((candidate) => candidate.role === "user").at(-1);
   return message ? contentText(message.content) : "";
+}
+
+function workerBrief(message: string): string {
+  const start = message.indexOf(WORKER_BRIEF);
+  return start < 0 ? "" : message.slice(start + WORKER_BRIEF.length);
 }
 
 const errorText = (error: unknown): string =>
@@ -296,10 +301,17 @@ export class Router {
   ): Promise<ModelRoute<RouterState>> {
     const { ctx, settings } = routing;
     const plans = await this.planStates(settings);
-    const brief = lastUserText(request.messages);
+    const message = lastUserText(request.messages);
+    const worker = this.deps.env.PI_SPORE_STAGE_ROLE === "worker";
     const target = settings.localTargets.find((candidate) => lookup(ctx, candidate.model));
 
-    const estimate = await estimateTokens(ctx.getSystemPrompt(), request.messages, brief, ctx.cwd);
+    const estimate = await estimateTokens(
+      ctx.getSystemPrompt(),
+      request.messages,
+      message,
+      ctx.cwd,
+    );
+    const brief = worker ? workerBrief(message) : message;
     const jev = await this.classify(settings, brief, ctx, request.signal);
     let budget: number | undefined;
     let local: DecideInput["local"] = { missing: "no local target in the catalog" };
@@ -337,9 +349,7 @@ export class Router {
       estimate: estimate.total,
       jev,
       plans,
-      // Only a worker stage explores: a stronger reviewer checks its work.
-      explore:
-        this.deps.env.PI_SPORE_STAGE_ROLE === "worker" && this.deps.random() < settings.explore,
+      explore: worker && this.deps.random() < settings.explore,
     });
     if (statsReasons.length > 0) {
       decision = { ...decision, reasons: [...decision.reasons, ...statsReasons] };
@@ -506,13 +516,17 @@ export class Router {
     ctx: ExtensionContext,
     signal: AbortSignal | undefined,
   ): Promise<JevAnswers | { error: string }> {
+    if (!brief.trim()) return { error: "no task text for classification" };
+    if (brief.length > MAX_PROMPT_CHARS) {
+      return { error: `task exceeds classifier limit of ${MAX_PROMPT_CHARS} characters` };
+    }
     const { provider, id } = splitModel(settings.classifier);
     const classifier = ctx.modelRegistry.findOfType("classifier", provider, id);
     if (!classifier) return { error: `classifier ${settings.classifier} is not in the catalog` };
     try {
       const result = await ctx.modelRegistry.classify(
         classifier,
-        { state: { prompt: brief.slice(0, MAX_PROMPT_CHARS) }, questions: QUESTIONS },
+        { state: { prompt: brief }, questions: QUESTIONS },
         signal ? { signal } : {},
       );
       return readAnswers(result);
