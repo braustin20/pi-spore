@@ -344,6 +344,7 @@ it("sends one notice for a lane-model approval without a second turn-end report"
   const { lane } = await json<{ lane: { state: string } }>(
     await asAgent(server, coordinator.agentId, coordinator.workspaceId)("POST", "lanes", {
       name: "expensive",
+      cardId: card.id,
       brief: "briefs/lane.md",
       wave: 1,
       model: "fake/strong",
