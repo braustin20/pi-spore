@@ -638,9 +638,14 @@ export const kanbanModule: ServerModule = {
         run?.coordinatorAgentId ??
         (await agents.activeWorker(workspace.id, model === undefined ? {} : { model })).id;
       host.store.transaction(() => {
-        const ordinary = !run && !runs.runOf(workspace.id) && !runs.laneOf(workspace.id);
+        const coordinator = run ?? runs.runOf(workspace.id);
+        const lane = runs.laneOf(workspace.id);
+        const ordinary = !coordinator && !lane;
         const delegated =
-          ordinary && options.plannerRequest === true && options.projectId === workspace.projectId;
+          options.plannerRequest === true &&
+          options.projectId === workspace.projectId &&
+          !lane &&
+          coordinator?.state !== "cancelled";
         host.store.run(
           "UPDATE kanban_cards SET workspace_id = ?, project_id = ?, updated_at = ?, delegated = ? WHERE id = ?",
           workspace.id,

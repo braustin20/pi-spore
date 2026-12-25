@@ -2,6 +2,7 @@ import { AgentsKey } from "@pi-spore/mod-agents/server";
 import { QuestionsKey } from "@pi-spore/mod-attention/server";
 import { DelegationsKey } from "@pi-spore/mod-kanban/server";
 import { LatestPipelineKey, PipelinesKey } from "@pi-spore/mod-pipelines/server";
+import { RunsKey } from "@pi-spore/mod-runs/server";
 import { WorkspacesKey } from "@pi-spore/mod-workspaces/server";
 import type { ServerHost } from "@pi-spore/module-api";
 import type { Agent } from "@pi-spore/shared";
@@ -21,6 +22,7 @@ export function registerDelegatedNotices(host: ServerHost) {
   const delegations = host.use(DelegationsKey);
   const pipelines = host.use(PipelinesKey);
   const latest = host.use(LatestPipelineKey);
+  const runs = host.use(RunsKey);
   const workspaces = host.use(WorkspacesKey);
 
   // Pi can repeat agent_start during one run. A card added mid-run belongs to the follow-up.
@@ -36,8 +38,22 @@ export function registerDelegatedNotices(host: ServerHost) {
     id: string,
     source?: { cards: string[] } | { runId: string },
   ) {
+    const run = runs.runOf(workspaceId);
+    if (run?.state === "cancelled" || runs.laneOf(workspaceId)) return;
+    if (run) {
+      const current = agents
+        .inWorkspace(run.workspaceId)
+        .some((agent) => agent.id === run.coordinatorAgentId && worker(agent));
+      if (
+        !current ||
+        ((status === "reported" || status === "failed") && id !== run.coordinatorAgentId)
+      )
+        return;
+    }
     let cards = delegations.cardIds(workspaceId);
-    if (source && "cards" in source) cards = cards.filter((card) => source.cards.includes(card));
+    // A run turn can start before its first card is enrolled; its later stop still belongs to that card.
+    if (source && "cards" in source && (source.cards.length > 0 || !run))
+      cards = cards.filter((card) => source.cards.includes(card));
     if (cards.length && source && "runId" in source) {
       const late = store.all<{ card_id: string }>(
         "SELECT card_id FROM bridge_run_exclusions WHERE run_id = ?",
@@ -59,7 +75,7 @@ export function registerDelegatedNotices(host: ServerHost) {
     if (chat)
       agents.deliver(
         chat.id,
-        `Delegated workspace ${workspaceId} · cards ${cards.join(", ")} · ${status} ${id}`,
+        `Delegated workspace ${workspaceId}${run ? ` · run ${run.id}` : ""} · cards ${cards.join(", ")} · ${status} ${id}`,
       );
   }
 
@@ -69,6 +85,9 @@ export function registerDelegatedNotices(host: ServerHost) {
 
   // Unlike filings and run ends, these conditions can be published again after restart.
   delegations.onStart((workspaceId, agentId, cardId) => {
+    const coordinatorRun = runs.runOf(workspaceId);
+    if (coordinatorRun?.state === "cancelled" || runs.laneOf(workspaceId)) return;
+    const currentAgentId = coordinatorRun?.coordinatorAgentId ?? agentId;
     const run = latest(workspaceId);
     if (run?.state === "running" || run?.state === "waiting_user")
       store.run("INSERT INTO bridge_run_exclusions VALUES (?, ?)", run.id, cardId);
@@ -76,7 +95,7 @@ export function registerDelegatedNotices(host: ServerHost) {
       "INSERT OR REPLACE INTO bridge_delegation_stops VALUES (?, ?, ?)",
       workspaceId,
       blockedRun(run),
-      failed(agents.get(agentId)) ? agentId : null,
+      failed(agents.get(currentAgentId)) ? currentAgentId : null,
     );
   });
   workspaces.beforeDeleteWorkspace(async ({ id }) => {
@@ -113,7 +132,10 @@ export function registerDelegatedNotices(host: ServerHost) {
   });
 
   function worker(agent: Agent) {
-    return agent.kind === "worker" && agent.role === "orchestrator" && agent.active;
+    if (agent.kind !== "worker" || agent.role !== "orchestrator" || !agent.active) return false;
+    const run = runs.runOf(agent.workspaceId);
+    if (run) return run.state !== "cancelled" && run.coordinatorAgentId === agent.id;
+    return !runs.laneOf(agent.workspaceId);
   }
   questions.onFiled(({ workspaceId, agentId }, kind, id, runId) => {
     if (!delegations.cardIds(workspaceId).length) return;
@@ -123,10 +145,17 @@ export function registerDelegatedNotices(host: ServerHost) {
   });
 
   agents.onChange((agentId, change, settled) => {
-    if (change !== "status" && change !== "delivery" && change !== "working") return;
+    if (!["status", "delivery", "working", "helpers"].includes(change)) return;
     const agent = agents.get(agentId);
-    if (!worker(agent)) return;
+    if (!worker(agent)) {
+      turns.delete(agentId);
+      return;
+    }
     const { workspaceId, status } = agent;
+    if (change === "helpers") {
+      if (runs.runOf(workspaceId)) suppressReport(agentId);
+      return;
+    }
     if (change === "working") {
       if (agent.workingFor) suppressReport(agentId);
       return;

@@ -405,6 +405,8 @@ export const runsModule: ServerModule = {
     };
     // A job step's commit reads it again: the user may have started a new coordinator chat during the step's async work.
     const coordinatorOf = (runId: string) => requireRun(runId).coordinator_agent_id;
+    const tellCoordinator = (runId: string, message: string) =>
+      agents.deliver(coordinatorOf(runId), message, "continuation");
     const runByWorkspace = (workspaceId: string) =>
       host.store.get<RunRow>("SELECT * FROM runs_runs WHERE workspace_id = ?", workspaceId);
     const loadLane = (id: string) =>
@@ -882,7 +884,7 @@ export const runsModule: ServerModule = {
           notice.push(OPEN_PR_MESSAGE);
         }
         // A coordinator's own decline with lanes still open tells it nothing it does not already know.
-        if (notice.length > 0) agents.deliver(coordinatorOf(run.id), notice.join("\n"));
+        if (notice.length > 0) tellCoordinator(run.id, notice.join("\n"));
       });
       publish();
       return laneView(loadLane(lane.id) as LaneRow);
@@ -911,7 +913,7 @@ export const runsModule: ServerModule = {
           host.now(),
         );
         const row = loadQuestion(id) as QuestionRow;
-        agents.deliver(run.coordinator_agent_id, questionMessage(lane, row));
+        agents.deliver(run.coordinator_agent_id, questionMessage(lane, row), "continuation");
         return questionToView(row);
       });
       publish();
@@ -1108,7 +1110,7 @@ export const runsModule: ServerModule = {
               `The user declined the model ${lane.new_model}`,
               lane.id,
             );
-            agents.deliver(coordinatorOf(lane.run_id), failedMessage(loadLane(lane.id) as LaneRow));
+            tellCoordinator(lane.run_id, failedMessage(loadLane(lane.id) as LaneRow));
           }
         } else if (approved) {
           host.store.run("UPDATE runs_lanes SET state = 'waiting' WHERE id = ?", lane.id);
@@ -1247,8 +1249,8 @@ export const runsModule: ServerModule = {
           );
           // Only the step that started the run tells, so a restart does not send it twice.
           if (pipelineRunId && lane.pipeline_run_id && !reuse) {
-            agents.deliver(
-              coordinatorOf(run.id),
+            tellCoordinator(
+              run.id,
               lane.new_model ? modelMovedMessage(lane, lane.new_model) : workerGoneMessage(lane),
             );
           }
@@ -1270,7 +1272,7 @@ export const runsModule: ServerModule = {
       if (lane.state === "failed") {
         return {
           next: null,
-          commit: () => agents.deliver(coordinatorOf(run.id), failedMessage(lane)),
+          commit: () => tellCoordinator(run.id, failedMessage(lane)),
         };
       }
       const { integrate } = await integrateOf(run.project_id);
@@ -1285,8 +1287,8 @@ export const runsModule: ServerModule = {
       return {
         next: null,
         commit: () =>
-          agents.deliver(
-            coordinatorOf(run.id),
+          tellCoordinator(
+            run.id,
             passedMessage(
               lane,
               path,
@@ -1394,7 +1396,7 @@ export const runsModule: ServerModule = {
               "empty lane: its branch adds no commits",
               lane.id,
             );
-            agents.deliver(coordinatorOf(run.id), emptyLaneMessage(lane, run.line));
+            tellCoordinator(run.id, emptyLaneMessage(lane, run.line));
           },
         };
       }
@@ -1417,7 +1419,7 @@ export const runsModule: ServerModule = {
             `merge conflict in ${conflicts.join(", ")}`,
             lane.id,
           );
-          agents.deliver(coordinatorOf(run.id), conflictMessage(lane, run.line, conflicts));
+          tellCoordinator(run.id, conflictMessage(lane, run.line, conflicts));
         },
       };
     };
@@ -1503,7 +1505,7 @@ export const runsModule: ServerModule = {
               `gate ${failure.action} failed`,
               lane.id,
             );
-            agents.deliver(coordinatorOf(run.id), gateFailedMessage(lane, failure, path));
+            tellCoordinator(run.id, gateFailedMessage(lane, failure, path));
           },
         };
       }
@@ -1558,8 +1560,8 @@ export const runsModule: ServerModule = {
           const done = lanesOf(run.id).every(
             (other) => other.state === "merged" || other.state === "declined",
           );
-          agents.deliver(
-            coordinatorOf(run.id),
+          tellCoordinator(
+            run.id,
             [
               `Lane "${lane.name}" (${lane.id}) is merged into ${run.line}. The gates passed on the merged tree.`,
               ...(run.state === "finished" || done ? tail : []),
@@ -1615,6 +1617,7 @@ export const runsModule: ServerModule = {
         agents.deliver(
           agent.id,
           handoverMessage(run, workspaces.get(run.workspace_id).name, lanes, questions),
+          "continuation",
         );
         agents.moveDeliveries(run.coordinator_agent_id, agent.id);
       });
