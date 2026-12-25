@@ -995,7 +995,6 @@ export const createAttentionModule = ({
       c.json({ question: toQuestion(load(c.req.param("id"))) }),
     );
 
-    /** Stores the answer and queues it for the agent in one transaction. */
     host.routes.post("/questions/:id/answer", async (c) => {
       const request = parseJsonBody(AnswerQuestionRequest, await c.req.text(), "answer");
       const question = host.store.transaction(() => {
@@ -1046,6 +1045,7 @@ export const createAttentionModule = ({
           row.id,
         );
         const answered = toQuestion({ ...row, state: "answered", answer, answered_at: now });
+        if (workspaces.get(row.workspace_id).state === "archived") return answered;
         if (!projectQuestions.answerHome(answered, answer))
           agents.deliver(row.agent_id, answerMessage(answered, answer));
         return answered;
