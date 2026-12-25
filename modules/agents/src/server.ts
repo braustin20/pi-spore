@@ -333,16 +333,16 @@ export function createAgentsModule(
           host.store.run("UPDATE agents_agents SET title = ? WHERE id = ?", title, agentId);
         },
         deliveryError: (agentId) => queue.failure(agentId),
-        onChange: (agentId, change, settled) => {
-          // The activity text and the child runs are not on the agent view, so the list has nothing new to send.
-          if (change !== "activity" && change !== "children")
+        onChange: (agentId, change, settled, queue) => {
+          // Activity, children and queue changes are not on the agent view, so the list has nothing new to send.
+          if (change !== "activity" && change !== "children" && change !== "queue")
             host.events.publish(
               "agents:list",
               agents.isClosed(agentId)
                 ? { type: "removed", id: agentId }
                 : { type: "agent", agent: agents.view(agentId) },
             );
-          for (const listener of listeners) listener(agentId, change, settled);
+          for (const listener of listeners) listener(agentId, change, settled, queue);
           if (change === "status" && agents.view(agentId).status === "idle")
             host.jobs.wake(DELIVERY_JOB, agentId);
         },

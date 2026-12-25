@@ -598,7 +598,7 @@ async function scripted(text) {
   }
 }
 
-async function run(text, images = []) {
+async function run(text, images = [], queuedFollowUp) {
   streaming = true;
   let aborted = false;
   abortRun = () => {
@@ -607,6 +607,8 @@ async function run(text, images = []) {
   const gate = join(process.cwd(), ".fake-pi-hold-turn");
   if (existsSync(gate)) await waitUntilGone(gate);
   write({ type: "agent_start" });
+  if (queuedFollowUp !== undefined)
+    write({ type: "queue_update", steering: [], followUp: queuedFollowUp });
   const user = {
     role: "user",
     content: images.length > 0 ? [{ type: "text", text }, ...images] : text,
@@ -754,17 +756,17 @@ async function run(text, images = []) {
   }
   streaming = false;
   abortRun = null;
-  write({ type: "agent_end", messages: [] });
-  write({ type: "agent_settled", aborted });
   const next = followUps.shift();
   if (next) {
-    write({
-      type: "queue_update",
-      steering: [],
-      followUp: followUps.map((queued) => queued.label),
-    });
-    void run(next.message, next.images);
+    void run(
+      next.message,
+      next.images,
+      followUps.map((queued) => queued.label),
+    );
+    return;
   }
+  write({ type: "agent_end", messages: [] });
+  write({ type: "agent_settled", aborted });
 }
 
 const handle = async (command) => {

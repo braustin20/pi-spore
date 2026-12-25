@@ -144,14 +144,24 @@ export function registerDelegatedNotices(host: ServerHost) {
     notify(workspaceId, kind, id, runId ? { runId } : turns.get(agentId));
   });
 
-  agents.onChange((agentId, change, settled) => {
-    if (!["status", "delivery", "working", "helpers"].includes(change)) return;
+  agents.onChange((agentId, change, settled, queue) => {
+    if (!["status", "delivery", "working", "helpers", "queue"].includes(change)) return;
     const agent = agents.get(agentId);
     if (!worker(agent)) {
       turns.delete(agentId);
       return;
     }
     const { workspaceId, status } = agent;
+    if (change === "queue") {
+      if (!queue?.consumed || status !== "busy") return;
+      const turn = turns.get(agentId);
+      const cards = delegations.cardIds(workspaceId);
+      if (turn?.handled) {
+        const added = cards.filter((card) => !turn.cards.includes(card));
+        if (added.length) turns.set(agentId, { cards: added, handled: false });
+      } else turns.set(agentId, { cards, handled: false });
+      return;
+    }
     if (change === "helpers") {
       if (runs.runOf(workspaceId)) suppressReport(agentId);
       return;

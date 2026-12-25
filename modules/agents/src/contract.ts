@@ -19,6 +19,7 @@ import type { RoleDefaults } from "./launch.js";
  * `children`: its child run list, a step, a state, or a current tool, so a reader of `liveState` can follow it
  * while `helpers` stays rare for Home. `working`: its `workingFor` label. `activity`: its `activity` text.
  * `delivery`: the error of its pending delivery was set or cleared.
+ * `queue`: the follow-up queue changed; the listener's fourth argument carries its size and consumption.
  */
 export type AgentChange =
   | "status"
@@ -30,13 +31,21 @@ export type AgentChange =
   | "children"
   | "working"
   | "activity"
-  | "delivery";
+  | "delivery"
+  | "queue";
+
+/** Follow-up queue size after a Pi queue update, and whether a message was consumed. */
+export interface AgentQueueUpdate {
+  followUp: number;
+  consumed: boolean;
+}
 
 /** Only the idle transition after a non-aborted Pi run carries its outcome. */
 export type AgentChangeListener = (
   agentId: string,
   change: AgentChange,
   settled?: "reported" | "continued" | "failed",
+  queue?: AgentQueueUpdate,
 ) => void;
 
 /** What an agent's live process shows now, for the agent graph. Models are `provider/id`. */

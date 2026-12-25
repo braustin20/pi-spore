@@ -2800,8 +2800,10 @@ R11.
   current `RunsKey` coordinator are ignored; a coordinator chat switch that stays under coordinator control
   is a continuation, not a report.
   - The bridge snapshots eligible IDs when the active ordinary orchestrator or current coordinator starts a
-    Pi run and checks the link and current run identity again at the stop. It uses the settled result, not
-    Home's unread mark. Aborts, running helpers, pipeline work, and planner exchanges do not produce generic
+    Pi run and again when Pi consumes a follow-up in the same run, then checks the link and current run identity
+    at the stop. A Home-handled run stays suppressed unless a newly enrolled card arrives in a later follow-up,
+    which is reported separately. It uses the settled result, not Home's unread mark. Aborts, running helpers,
+    pipeline work, and planner exchanges do not produce generic
     finish notices. Pipeline messages, project exchanges, Home replies, lane results and questions, and run
     handovers carry a continuation flag through durable delivery and Pi's follow-up queue. Settling that
     prompt is not a new report. Routine coordinator mutations are suppressed; waiting for lanes and receiving

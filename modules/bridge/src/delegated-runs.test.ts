@@ -70,6 +70,32 @@ async function enrollRun(
   return { adviser, card, run };
 }
 
+async function approveExisting(
+  server: TestServer,
+  adviser: { agentId: string; workspaceId: string },
+  projectId: string,
+  title: string,
+  workspaceId: string,
+) {
+  const { card } = await json<{ card: Card }>(
+    await server.request("POST", "/api/kanban/cards", { title, projectId }),
+    201,
+  );
+  const { approval } = await json<{ approval: Approval }>(
+    await asAgent(server, adviser.agentId, adviser.workspaceId)("POST", `cards/${card.id}/start`, {
+      target: { kind: "existing", workspaceId },
+      reason: "Add to the busy run",
+    }),
+    201,
+  );
+  await json(
+    await server.request("POST", `/api/attention/approvals/${approval.id}/approve`, {
+      subject: { cardId: card.id, target: { kind: "existing", workspaceId } },
+    }),
+  );
+  return card;
+}
+
 const notices = async (server: TestServer, agentId: string) =>
   (await chat(server, agentId)).filter((message) =>
     message.startsWith("user: Delegated workspace "),
@@ -77,6 +103,15 @@ const notices = async (server: TestServer, agentId: string) =>
 
 const inbox = (server: TestServer) =>
   server.request("GET", "/api/attention/inbox").then((response) => json<Inbox>(response));
+
+const queued = async (server: TestServer, agentId: string, text: string) => {
+  await until(async () => {
+    const [snapshot] = (await server.events.snapshot(`agent:${agentId}`)) as {
+      chat: { queue: { followUp: string[] } };
+    }[];
+    return snapshot?.chat.queue.followUp.some((message) => message.includes(text)) ?? false;
+  });
+};
 
 const idle = async (server: TestServer, agentId: string) => {
   await until(async () => {
@@ -114,6 +149,61 @@ it("sends run IDs and card IDs for a coordinator report and failure", async () =
   expect(await notices(server, adviser.agentId)).toEqual([
     `${prefix} reported ${run.coordinatorAgentId}`,
     `${prefix} failed ${next}`,
+  ]);
+});
+
+it("tracks cards approved while the coordinator drains a busy follow-up", async () => {
+  const server = await start();
+  const { projectId } = await project(server, "busy-coordinator");
+  const adviser = await planner(server, projectId);
+  const manual = await createRun(server, projectId, "Busy run");
+  const run = manual.run;
+  const workspace = await workspaceOf(server, run.workspaceId);
+  const hold = join(workspace.path, ".fake-pi-hold-settle");
+  const busy = async () => {
+    writeFileSync(hold, "");
+    await json(
+      await server.request("POST", `/api/agents/${run.coordinatorAgentId}/prompt`, {
+        message: "turns:1",
+      }),
+    );
+    await until(async () => {
+      const { agent } = await json<{ agent: { status: string } }>(
+        await server.request("GET", `/api/agents/${run.coordinatorAgentId}`),
+      );
+      return agent.status === "busy";
+    });
+  };
+
+  await busy();
+  const first = await approveExisting(
+    server,
+    adviser,
+    projectId,
+    "First busy card",
+    run.workspaceId,
+  );
+  await queued(server, run.coordinatorAgentId, first.id);
+  rmSync(hold);
+  const firstPrefix = `user: Delegated workspace ${run.workspaceId} · run ${run.id} · cards ${first.id} ·`;
+  await deliveredWith(server, adviser.agentId, `${firstPrefix} reported ${run.coordinatorAgentId}`);
+  await idle(server, run.coordinatorAgentId);
+
+  await busy();
+  const second = await approveExisting(
+    server,
+    adviser,
+    projectId,
+    "Second busy card",
+    run.workspaceId,
+  );
+  await queued(server, run.coordinatorAgentId, second.id);
+  rmSync(hold);
+  const grouped = `user: Delegated workspace ${run.workspaceId} · run ${run.id} · cards ${first.id}, ${second.id} · reported ${run.coordinatorAgentId}`;
+  await deliveredWith(server, adviser.agentId, grouped);
+  expect(await notices(server, adviser.agentId)).toEqual([
+    `${firstPrefix} reported ${run.coordinatorAgentId}`,
+    grouped,
   ]);
 });
 

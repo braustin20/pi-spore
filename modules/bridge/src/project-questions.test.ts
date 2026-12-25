@@ -142,6 +142,24 @@ it("sends one report-only follow-up to a busy planner, excluding the turn alread
   ]);
 });
 
+it("tracks a second card approved during a busy ordinary follow-up", async () => {
+  const server = await start();
+  const origin = await workspace(server, "busy-follow-up");
+  const adviser = await planner(server, origin.projectId, 201);
+  const first = await delegate(server, origin, adviser);
+  await deliveredWith(server, adviser.agentId, "reported");
+
+  const resume = await busy(server, origin.agentId);
+  const second = await delegate(server, origin, adviser);
+  await resume(second);
+  const grouped = `user: Delegated workspace ${origin.workspaceId} · cards ${first}, ${second} · reported ${origin.agentId}`;
+  await deliveredWith(server, adviser.agentId, grouped);
+  expect(await notices(server, adviser.agentId)).toEqual([
+    `user: Delegated workspace ${origin.workspaceId} · cards ${first} · reported ${origin.agentId}`,
+    grouped,
+  ]);
+});
+
 it("groups delegated cards for one user-owned question and retires a Done link even after reopening", async () => {
   const server = await start();
   const origin = await workspace(server, "decisions");
