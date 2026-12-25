@@ -16,6 +16,8 @@ import type { RoleDefaults } from "./launch.js";
 
 /**
  * What changed about an agent. `chat`: its title or active flag. `helpers`: the number of running helpers.
+ * `user-stop`: an explicit stop, distinct from a process stopping during shutdown.
+ * `delivery-ended`: a continuation was marked delivered after its turn had already ended.
  * `children`: its child run list, a step, a state, or a current tool, so a reader of `liveState` can follow it
  * while `helpers` stays rare for Home. `working`: its `workingFor` label. `activity`: its `activity` text.
  * `delivery`: the error of its pending delivery was set or cleared.
@@ -24,6 +26,8 @@ import type { RoleDefaults } from "./launch.js";
  */
 export type AgentChange =
   | "status"
+  | "user-stop"
+  | "delivery-ended"
   | "dialog"
   | "waiting"
   | "chat"

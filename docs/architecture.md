@@ -1884,11 +1884,12 @@ See [ADR 0008](decisions/0008-questions-up-the-chain.md). Requirements R3.5, R5.
     asking and before accepting Yes. No inference from workspace membership, advice or existing Home questions.
     The agents judge scope, follow only the named runs and retain independent review, all gates and separate approvals.
   - Send the confirmation to Home once for missing or nondelegated card selection, `refer-plan`, an unavailable
-    planner or a planner that stops, fails or settles without deciding after delivery. Do not notify the planner
-    again. Use the same linked filing as advice escalation but with the original public confirm and attachments,
-    not the internal handoff.
-    Only a typed confirm Yes approves there. Plain text is feedback, even “Yes”. Re-read the files before a decision
-    and check their filesystem revisions synchronously. Stale work requires fresh confirmation. Record who decided
+    planner or a planner that fails or settles without deciding after delivery. An explicit user stop also sends
+    the accepted plan to Home. Shutdown leaves it pending for redelivery on restart. Do not notify the planner
+    again on referral. Use the same linked filing as advice escalation but with the original public confirm and
+    attachments, not the internal handoff. Only a typed confirm Yes approves there. Plain text is feedback, even
+    “Yes”. Re-read the files before a decision and check their filesystem revisions synchronously inside the Home
+    answer transaction. Stale work requires fresh confirmation. Record who decided
     and return the result to the original chat. No timer; recoverable sends stay queued.
   - **Ordinary clarification** ([ADR 0249](decisions/0249-workspace-evidence.md),
     [ADR 0250](decisions/0250-full-project-agents-and-supervision-removal.md)). A planner inquiry binds the original

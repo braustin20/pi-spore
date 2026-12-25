@@ -10,7 +10,7 @@ import type {
   PipelineRun,
   ProjectQuestionReceipt,
 } from "@pi-spore/shared";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   DONE,
   getRun,
@@ -465,6 +465,31 @@ it("binds delegated decisions and Home fallback to the selected card and origina
   expect((await chat(server, origin.agentId)).join(" ")).not.toContain("confirmed Yes");
 });
 
+it("rejects a Home Yes when the plan disappears between reading and deciding", async () => {
+  const server = await recorded();
+  const origin = await workspace(server, "cache");
+  await wake(server, origin);
+  await writePlan(server, origin);
+  server.services.jobs.stop();
+  const { homeQuestionId } = await json<{ homeQuestionId: string }>(
+    await post(server, origin, { plan }, "ask"),
+    201,
+  );
+  const transaction = server.store.transaction.bind(server.store);
+  vi.spyOn(server.store, "transaction").mockImplementationOnce((decide) => {
+    rmSync(join(server.paths.artifacts, "workspaces", origin.workspaceId, "cache.md"));
+    return transaction(decide);
+  });
+  const path = `/api/attention/questions/${homeQuestionId}`;
+  const response = await server.request("POST", `${path}/answer`, {
+    answers: [{ type: "confirm", yes: true }],
+  });
+  expect(await json(response, 409)).toMatchObject({ error: { code: "plan_changed" } });
+  expect(await json(await server.request("GET", path))).toMatchObject({
+    question: { state: "closed" },
+  });
+});
+
 it("keeps one public plan confirmation across referral, restart and late answers", async () => {
   const home = join(scratch, "home");
   let server = await recorded({ home });
@@ -506,6 +531,28 @@ it("keeps one public plan confirmation across referral, restart and late answers
   await json(await answer(false));
   await json(await answer(true), 409);
   expect(await deliveredWith(server, origin.agentId, requestId)).toContain("NOT approved");
+});
+
+it("redelivers an accepted but undecided plan to the planner after graceful restart", async () => {
+  const home = join(scratch, "home");
+  let server = await recorded({ home });
+  const { origin, target, cardId } = await delegatedPlan(server);
+  await busy(server, target.agentId);
+  const { requestId } = await json<ProjectQuestionReceipt>(
+    await post(server, origin, { cardId, plan }, "ask"),
+    201,
+  );
+  await queued(server, target.agentId, requestId);
+  server.services.jobs.stop();
+  await servers.pop()?.agents.manager().stopAll();
+  expect((await inbox(server)).items.some((item) => item.kind === "question")).toBe(false);
+  server.close();
+  server = await recorded({ home, firstId: 1000 });
+  await until(() =>
+    said(server, target.agentId).some((message) =>
+      message.startsWith(`user: Plan confirmation ${requestId}`),
+    ),
+  );
 });
 
 it("files one Home confirmation when a stopped planner loses an accepted plan", async () => {

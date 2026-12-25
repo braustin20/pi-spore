@@ -611,9 +611,10 @@ export function registerProjectQuestions(
     });
   });
   agents.onChange((id, change) => {
-    if (change === "status") {
+    if (change === "status" || change === "user-stop" || change === "delivery-ended") {
       const { role, status } = agents.get(id);
-      if (role !== "planner" || !["idle", "failed", "stopped"].includes(status)) return;
+      if (role !== "planner" || (change === "status" && status !== "idle" && status !== "failed"))
+        return;
       store.transaction(() => {
         for (const row of store.all<Row>(
           `SELECT * FROM attention_project_questions
@@ -698,17 +699,14 @@ export function registerProjectQuestions(
   });
 
   return {
-    async checkHomePlan(id: string) {
-      const open = () =>
-        store.get<Row>(
-          `SELECT * FROM attention_project_questions WHERE home_id = ? AND state = 'escalated' AND ${PLAN_ROW}`,
-          id,
-        );
-      const row = open();
+    async prepareHomePlanCheck(id: string) {
+      const row = store.get<Row>(
+        `SELECT * FROM attention_project_questions WHERE home_id = ? AND state = 'escalated' AND ${PLAN_ROW}`,
+        id,
+      );
       if (!row) return;
       const same = await sameContents(row);
-      if (open() && !currentPlan(row, same))
-        throw new ApiError(409, "plan_changed", "A fresh plan confirmation is required");
+      return () => currentPlan(row, same);
     },
     answerHome(question: Question, answer: string, request: AnswerQuestionRequest) {
       const row = store.get<Row>(
