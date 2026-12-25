@@ -1,6 +1,6 @@
 # 0243. Share one deliberate recheck of an approved test gate
 
-- Status: Accepted
+- Status: Accepted; amended by [0250](0250-full-project-agents-and-supervision-removal.md) (removed supervised authority check)
 - Date: 2026-12-22
 - Requirements: R6.5, R6.6
 - Amends [0242](0242-repeatable-test-gates.md)

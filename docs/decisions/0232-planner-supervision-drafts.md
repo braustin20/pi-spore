@@ -1,6 +1,6 @@
 # 0232. Planner supervision drafts are durable but inert
 
-- Status: Accepted; amends [0174](0174-project-planner-chat.md) (planner output and authority)
+- Status: Superseded by [ADR 0250](0250-full-project-agents-and-supervision-removal.md)
 - Date: 2026-12-21
 - Requirements: R3.10, R11, R16.3
 

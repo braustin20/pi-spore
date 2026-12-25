@@ -1,8 +1,8 @@
 # 0231. Keep feedback in the workspace and separate public escalations
 
-- Status: Accepted; amends [0230](0230-project-agent-questions.md); superseded by
-  [0239](0239-assigned-inquiries.md) only for supervised assignment routing; amended by
-  [0249](0249-workspace-evidence.md) for ordinary inquiries
+- Status: Accepted; amends [0230](0230-project-agent-questions.md); amended by
+  [0249](0249-workspace-evidence.md) (ordinary inquiries) and
+  [0250](0250-full-project-agents-and-supervision-removal.md) (removed supervised assignment routing from 0239)
 - Date: 2026-12-22
 - Requirements: R3.5, R3.10, R15.1, R16.3
 

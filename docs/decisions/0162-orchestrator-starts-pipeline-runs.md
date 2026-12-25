@@ -1,6 +1,7 @@
 # 0162. The orchestrator sends each slice through the workspace's pipeline
 
-- Status: Accepted; amended by [0244](0244-declined-workspace-pr.md) for declined workspace PRs
+- Status: Accepted; amended by [0244](0244-declined-workspace-pr.md) for declined workspace PRs and by
+  [0250](0250-full-project-agents-and-supervision-removal.md) (removed supervised plan consent from 0237)
 - Date: 2026-11-09
 - Requirements: R4.2, R4.9, R6, R16.3
 - Amends: [ADR 0120](0120-orchestrator-chat-and-card-models.md)

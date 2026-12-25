@@ -1,6 +1,6 @@
 # 0244. Refine a declined workspace PR and review the accumulated changes
 
-- Status: Accepted
+- Status: Accepted; amended by [0250](0250-full-project-agents-and-supervision-removal.md) (removed supervision branch)
 - Date: 2026-12-22
 - Requirements: R6.9, R9.5
 - Amends [0120](0120-orchestrator-chat-and-card-models.md) and [0162](0162-orchestrator-starts-pipeline-runs.md)

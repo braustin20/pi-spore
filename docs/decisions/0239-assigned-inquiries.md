@@ -1,10 +1,6 @@
 # 0239. Route clarification by supervised assignment
 
-- Status: Accepted; supersedes only the one-way and origin rules for supervised exchanges in
-  [0008](0008-questions-up-the-chain.md), [0230](0230-project-agent-questions.md) and
-  [0231](0231-workspace-feedback-and-public-escalations.md); amends the planner allowlist in
-  [0174](0174-project-planner-chat.md); amended by [0240](0240-resolution-reports.md) and
-  [0249](0249-workspace-evidence.md) for ordinary inquiries outside supervision
+- Status: Superseded by [ADR 0250](0250-full-project-agents-and-supervision-removal.md)
 - Date: 2026-12-22
 - Requirements: R3.5, R3.10, R7.5–6, R11.11–14, R16.3
 

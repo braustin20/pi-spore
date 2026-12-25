@@ -1,7 +1,6 @@
 # 0248. Certify the configured pipeline for delegated PRs
 
-- Status: Accepted; amends [0246](0246-supervised-publication.md) and
-  [0247](0247-eligible-pr-consent.md) for publication evidence.
+- Status: Superseded by [ADR 0250](0250-full-project-agents-and-supervision-removal.md)
 - Date: 2026-12-23
 - Requirements: R9.5–6, R16.3
 

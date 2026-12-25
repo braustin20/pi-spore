@@ -1,9 +1,9 @@
 # 0219. Planners read live project status on demand
 
-- Status: Accepted; amends [0174](0174-project-planner-chat.md) (planner allowlist) and
+- Status: Accepted; amends [0174](0174-project-planner-chat.md) and
   [0218](0218-project-agent.md) (chat-only Project Agent view); amended by
   [0223](0223-planner-knowledge.md) (initial orientation) and
-  [0245](0245-supervision-plan-consent.md) (planned user controls)
+  [0250](0250-full-project-agents-and-supervision-removal.md) (removed supervision controls from Current work)
 - Date: 2026-12-21
 - Requirements: R3.9, R3.10, R11
 

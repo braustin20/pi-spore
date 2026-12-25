@@ -2,9 +2,10 @@
 
 - Status: Accepted. Amends [0070](0070-artifacts-per-workspace-and-project.md),
   [0174](0174-project-planner-chat.md), [0218](0218-project-agent.md) and [0223](0223-planner-knowledge.md)
-  for explicit reads, and [0008](0008-questions-up-the-chain.md), [0230](0230-project-agent-questions.md),
-  [0231](0231-workspace-feedback-and-public-escalations.md) and [0239](0239-assigned-inquiries.md)
-  for the exception to one-way ordinary questions.
+  for explicit reads, and [0008](0008-questions-up-the-chain.md), [0230](0230-project-agent-questions.md) and
+  [0231](0231-workspace-feedback-and-public-escalations.md) for the exception to one-way ordinary questions;
+  amended by [0250](0250-full-project-agents-and-supervision-removal.md) (removed supervised assignment route and
+  `supervision-dispatch` dependency)
 - Date: 2026-12-23
 - Requirements: R3.10, R7.5–6, R14.3–4
 

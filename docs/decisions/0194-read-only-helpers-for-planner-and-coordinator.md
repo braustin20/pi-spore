@@ -1,6 +1,9 @@
 # 0194. The planner and the coordinator start read-only helpers with `start_helper`
 
-- Status: Accepted; changes [0174](0174-project-planner-chat.md) in part; [0216](0216-direct-investigation-by-default.md) supersedes only its investigation guidance
+- Status: Accepted; changes [0174](0174-project-planner-chat.md) in part;
+  [0216](0216-direct-investigation-by-default.md) supersedes only its investigation guidance;
+  amended by [0250](0250-full-project-agents-and-supervision-removal.md) (Project Agents use normal `subagent`;
+  `start_helper` and the read-only capability ceiling apply only to the run coordinator)
 - Renumbered from 0176 on 2026-11-23; old commits cite the old number.
 - Date: 2026-11-14
 - Requirements: R3.3, R3.6, R3.9, R7.1

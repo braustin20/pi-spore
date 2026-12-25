@@ -1,6 +1,8 @@
 # 0227. Confirm only the named action
 
-- Status: Accepted; amends [0120](0120-orchestrator-chat-and-card-models.md) (the routine plan-review offer only)
+- Status: Accepted; amends [0120](0120-orchestrator-chat-and-card-models.md) (the routine plan-review offer only);
+  amended by [0250](0250-full-project-agents-and-supervision-removal.md) (removed supervised bypass from 0237;
+  Project Agents use concise Markdown guidance)
 - Date: 2026-12-21
 - Requirements: R3, R6, R7, R11, R15
 - Preserves: [0162](0162-orchestrator-starts-pipeline-runs.md) (plan consent covers described runs) and

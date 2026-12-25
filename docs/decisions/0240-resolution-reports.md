@@ -1,6 +1,6 @@
 # 0240. Allow one tool-free resolution report through its own hold
 
-- Status: Accepted; amends [0239](0239-assigned-inquiries.md) for answered supervised consultations
+- Status: Superseded by [ADR 0250](0250-full-project-agents-and-supervision-removal.md)
 - Date: 2026-12-22
 - Requirements: R11.13–15, R16.3
 

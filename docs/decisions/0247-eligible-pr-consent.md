@@ -1,10 +1,6 @@
 # 0247. Delegate eligible PRs on the supervision approval
 
-- Status: Accepted; activates and amends [0246](0246-supervised-publication.md). Amends
-  [0142](0142-merge-button.md), [0163](0163-card-work-ends-with-a-pr-by-approval.md),
-  [0164](0164-merge-when-checks-pass.md), [0237](0237-supervised-card-start.md) and
-  [0245](0245-supervision-plan-consent.md) for this choice only. Amended by
-  [0248](0248-configured-publication.md).
+- Status: Superseded by [ADR 0250](0250-full-project-agents-and-supervision-removal.md)
 - Date: 2026-12-23
 - Requirements: R9.3–6, R11.11–15, R15.1, R16.3
 

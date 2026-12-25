@@ -1,6 +1,6 @@
 # 0233. Bind Home acceptance to one current non-code result
 
-- Status: Accepted
+- Status: Superseded by [ADR 0250](0250-full-project-agents-and-supervision-removal.md)
 - Date: 2026-12-22
 - Requirements: R11.8, R11.9, R11.10
 

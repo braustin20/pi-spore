@@ -1,6 +1,7 @@
 # 0100. Agents make and start cards; starts by an agent need an approval on Home
 
-- Status: Accepted
+- Status: Accepted; amended by [0250](0250-full-project-agents-and-supervision-removal.md) (removed supervision bypass
+  from 0237 and gave Project Agents normal card management and `kanban_start_card` approval access)
 - Date: 2026-11-07
 - Requirements: R3.4, R11.4, R11.5, R15.1
 

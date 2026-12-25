@@ -1,9 +1,6 @@
 # 0237. One user authorization for a supervised start and plan
 
-- Status: Accepted; narrowly amends [0100](0100-agent-cards-and-approvals.md),
-  [0162](0162-orchestrator-starts-pipeline-runs.md) and [0227](0227-confirm-the-named-action.md);
-  amended by [0238](0238-supervision-claims-and-leases.md), [0245](0245-supervision-plan-consent.md),
-  [0246](0246-supervised-publication.md) and [0247](0247-eligible-pr-consent.md) for delegated PRs
+- Status: Superseded by [ADR 0250](0250-full-project-agents-and-supervision-removal.md)
 - Date: 2026-12-22
 - Requirements: R3.4, R3.10, R6, R11.8–12, R16.3
 

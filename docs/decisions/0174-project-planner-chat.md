@@ -1,12 +1,12 @@
 # 0174. Each project has a planner chat that reads and adds cards
 
 - Status: Accepted; superseded in part by [0175](0175-planner-model-and-early-picks.md),
-  [0194](0194-read-only-helpers-for-planner-and-coordinator.md), [0218](0218-project-agent.md) (entry and identity),
-  and [0219](0219-project-status.md) (live status tool); amended by
+  [0218](0218-project-agent.md) (entry and identity), [0219](0219-project-status.md) (live status tool), and
+  [0250](0250-full-project-agents-and-supervision-removal.md) (restored normal Pi capabilities, `readApi` token,
+  editable Markdown guidance, and removed read-only allowlist and supervision); amended by
   [0221](0221-project-agent-memory-writes.md) (memory tools), [0223](0223-planner-knowledge.md) (knowledge tools),
-  [0230](0230-project-agent-questions.md) (project question answers),
-  [0232](0232-planner-supervision-drafts.md) (inert supervision drafts),
-  [0239](0239-assigned-inquiries.md) (supervised inquiries) and [0249](0249-workspace-evidence.md) (workspace evidence)
+  [0230](0230-project-agent-questions.md) (project question answers), and
+  [0249](0249-workspace-evidence.md) (workspace evidence)
 - Date: 2026-11-11
 - Requirements: R3.9, R11 (kanban)
 

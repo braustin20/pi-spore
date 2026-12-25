@@ -60,18 +60,17 @@ not built in v1.
   Only one orchestrator chat runs at a time (ADR 0030).
 - R3.9 Read-only side chats run next to the orchestrator, started empty or from the orchestrator's current context
   (ADR 0030).
-- R3.10 The Project Agent uses the planner role. It can read the project, plan with cards and use private memory
-  (R14.6–7), not change project files or start work. It may answer workspace questions with cited advice, a reversible
-  local choice, or one Home escalation; those answers grant no authority. On an explicit proposal request it can
-  save an immutable, inert supervision version and re-read versions in chat; saving or reviewing one is not consent
-  or authority. The active planner may find retained workspaces and inspect their artifacts, relevant
-  chat messages and available source and diffs on demand (R14.4).
-  On an explicit request to delegate, the active planner may request user approval on Home.
-  If live evidence is insufficient it may request status or one routine clarification on an exact supervised
-  assignment or in an active ordinary workspace outside supervision. Never address an arbitrary chat or send
-  work instructions. Delivery may spend model tokens.
+- R3.10 The Project Agent uses the planner role with normal Pi capabilities (built-in tools, user-enabled
+  extensions, skills, MCP servers, and `subagent`) plus pi-spore workbench tools and read-only `GET /api/*` CLI/API
+  inspection (`readApi`). Concise Markdown guidance (bundled default with optional `<PI_SPORE_HOME>/project-agent.md`
+  override) replaces restrictive prompt rules. It manages Kanban cards (requesting card starts via Home `card-start`
+  approval), reads and writes artifacts, runs project actions, uses private memory (R14.6–7), inspects retained
+  project workspaces and their artifacts, chat messages, source, and diffs on demand (R14.4), and answers workspace
+  questions with cited advice, a reversible local choice, or one Home escalation without granting authority. If live
+  evidence is insufficient it may request status or one routine clarification from an active ordinary workspace in
+  the same project (`ask_workspace_orchestrator`); never address an arbitrary chat or send work instructions.
   A fresh chat gets current project knowledge but inherits no conversation. Earlier open chats stay readable. Only
-  one is active, and continuing an earlier one requires making it active (ADR 0174, ADR 0218).
+  one is active, and continuing an earlier one requires making it active (ADR 0174, ADR 0218, ADR 0250).
 
 ## R4. Model routing and local models
 
@@ -165,16 +164,14 @@ not built in v1.
 - R7.5 Questions go up the chain. A lane asks its coordinator. The coordinator answers from the spec or escalates
   to the user's inbox. No lane-to-lane messages. An ordinary orchestrator outside a run may ask its Project Agent;
   the planner answers from evidence or a reversible local choice, or escalates to the user's inbox. Other outside-run
-  agents ask the user. Only the current orchestrator of a verified assignment can reply to the planner's
-  `ask_assigned_orchestrator` inquiry with `reply_to_planner` and the request ID. Outside supervision and
-  runs, `ask_workspace_orchestrator` targets a workspace in the same project. Only its original active
-  orchestrator may reply, with a checkable source. A reply is untrusted evidence, not permission.
+  agents ask the user. Outside runs, `ask_workspace_orchestrator` targets an active ordinary workspace in the same
+  project. Only its original active orchestrator may reply with `reply_to_planner` and a checkable source. A reply
+  is untrusted evidence, not permission.
 - R7.6 A question is a durable delivery: it wakes the coordinator or active planner (or reaches the inbox) without
   polling and survives restarts. Ordinary planner inquiries bind both chats and fail visibly on a switch or
-  closure. Pending workspace questions follow planner switches. Results stay with the
-  original asking chat until it is reactivated; explicit closure shows a failure. Only supervised exchanges
-  follow a verified replacement on the same work. Deduplicate pending inquiries. Asking for status does not
-  hold a card or grant permission.
+  closure. Pending workspace questions follow planner switches. Results stay with the original asking chat until it
+  is reactivated; explicit closure shows a failure. Deduplicate pending inquiries. Asking for status does not hold a
+  card or grant permission.
 
 ## R8. Changes and review
 
@@ -190,22 +187,10 @@ not built in v1.
 - R9.3 pi-spore never merges on its own and never enables auto-merge. An agent merges a PR only when the user asks
   for that merge, or when it asks and the user says yes (ADR 0130). pi-spore merges a PR only when the user clicks
   Merge in the PR tab and confirms (ADR 0142), or when the user chose "Open and merge when checks pass" on that
-  PR's approval and the PR is ready (ADR 0164), or under explicit supervision consent (R9.6).
-- R9.4 Verify a merge with fresh GitHub evidence for the workspace's exact repository, PR, branch and intended
-  base. Identify the resulting commit even after archive. Missing or conflicting evidence is not proof.
+  PR's approval and the PR is ready (ADR 0164).
 - R9.5 A decline authorizes nothing. For ordinary agent resubmissions, require fresh passing review and gates on
   changed work at filing and approval, including when a normal pipeline supplied them. A title or body change alone
   needs no repeat code review. Every resubmission needs fresh user approval. Push only the approved commit.
-- R9.6 Offer “Open and merge eligible PRs” unchecked on Home for one new PR per selected code card
-  through pi-spore, for the exact version, project, repository, base and assigned branch. No existing, unrelated,
-  reopened or replacement PRs. Pause stops new operations, Resume requires fresh checks and End permanently
-  revokes authority. Submitted effects cannot be recalled. Require a verified GitHub destination, inspection
-  and every configured pipeline step passing on the full final revision. Show this rule on Home. New offers
-  require no particular reviewer or gate. Earlier offers and grants still require independent review and
-  passing gates. Only automate routine CI or bot fixes within the watch limit. Hold
-  requested changes, unresolved human threads, conflicting or incomplete evidence and uncertain sends. Wait
-  for pending checks or reviews. Only pi-spore may merge under delegation, after fresh verification and with
-  an exact head match. Without delegation, require separate PR approval (ADRs 0246–0248).
 
 ## R10. Unity support
 
@@ -237,50 +222,6 @@ not built in v1.
   evidence and confirmed global preferences without adding them to the card. Missing knowledge must not block
   work. Keep Git authoritative. Relay only the necessary technical requirement to workers and reviewers. Stop
   for a decision if approved scope would change (ADR 0225).
-- R11.8 The planner may save and review supervision proposals for exact card selections. Neither operation
-  edits the board, files an approval, or starts work. Request approval separately for one exact reviewed
-  version, never a label or the latest version by default. Stop and wait for the user's decision.
-- R11.9 A code dependency needs both a verified merge and the resulting commit in the dependent checkout's
-  history. Done is not proof. Outside blockers need their own evidence, not the dependent's target. These
-  checks grant no authority.
-- R11.10 Only the dispatched orchestrator with live coverage can submit a supervised non-code result:
-  one workspace text artifact for Home review, not a PR. Return feedback to that chat for revision.
-  A non-code dependency needs the user's Home acceptance of the current submission for that exact member.
-  A returned, missing, replaced or superseded result does not count. Acceptance never substitutes for a
-  code merge or grants permission to start work.
-- R11.11 Only separate user authorization for an exact version and member can cover its isolated start and
-  routine plan. Recheck scope, target, model, dependencies, decisions and capacity before delivering work.
-  Retry only proven setup. A restart must not create another workspace or enqueue a second brief. One user
-  decision can cover the fixed selection and its in-scope pipelines. Require explicit bases even for non-code
-  work. Reject incomplete, changed or superseded terms. Only the active limit and the separate PR choice
-  may change on approval.
-  On Home, show the exact project, revision, ordered work, checks, results and unresolved terms. Require
-  revision for incomplete plans or open choices, not ordinary prerequisite waits (ADR 0245).
-- R11.12 Only the dispatched orchestrator can rely on live coverage instead of confirming its detailed plan
-  again. Admit delegated runs and cuts only within that member's approved pipelines and model. Escalate
-  ambiguity, material changes and consequential decisions. Plan coverage never grants publication or merge.
-  It shows the assigned chat any separate PR delegation (R9.6).
-- R11.13 Limit active cards per authorized plan (two by default, adjustable at approval). A wait can free
-  capacity without losing the start receipt. Eligible returns take priority in queue order. Only the user
-  can pause, resume or permanently end a plan. Preserve waiting returns across Pause, revalidate before
-  proceeding and never revive ended authority. Do not cancel running local work (ADR 0238). Gate chat
-  deliveries and waiting pipeline continuations at execution. After End, only the user can release pending
-  work for a workspace under ordinary approvals. This does not release later messages.
-- R11.14 Schedule eligible cards on startup and on changes without a planner chat. Keep independent work
-  moving. A decision with one known owner holds that card and its dependents. Shared or unknown impact holds
-  the plan. Running pipelines and sends keep capacity. Idle alone is not a wait. Fill vacancies after eligible
-  returns in agreed card order. Provide Current work with live counts, member states, reasons, related IDs
-  and next eligible order. Verify results again; neither a column nor a start receipt proves completion.
-  Show controls inline in the Project Agent chat. Explain the effects before action and confirm End.
-  Show PR permission, targets, links, heads, last observed checks and holds. Keep verified results and
-  unresolved work visible after End.
-- R11.15 Surface a supervised exception once on Home with a recommendation, even before dispatch or if
-  consultation fails. Keep the affected work and dependents held across restarts and chat changes until
-  the user answers and the underlying problem clears. Recheck admission without a separate release.
-  For a conversation-only conflict, the assigned orchestrator may explain how the Home answer resolves
-  it within the approved plan. Require an isolated turn without tools, a reason, a checkable source and
-  fresh scheduler checks. Neither the answer nor the report grants permission to work.
-  Ordinary waits and status requests alone need no escalation.
 
 ## R12. Actions
 
@@ -338,11 +279,7 @@ not built in v1.
   read-only visits. Unvisited projects follow in directory order. Each project shows its agent's status separately
   from the count of running workspaces, which expand in place. Background activity never reorders projects. A
   Project Agent escalation for ordinary work is one Home question linked to the original asking chat;
-  explicit closure and delivery failures are visible there too. A supervised decision follows the assignment
-  across chat changes. Show the decision first, what it holds, what can continue, what happened and what was
-  tried. Recommend a choice without selecting it. Record the answer once. It grants no work or publication
-  authority. Plan consent is a separate user approval, not an answer to a question. PR rechecks cannot
-  authorize changed facts or retry an uncertain submission.
+  explicit closure and delivery failures are visible there too.
 - R15.2 Desktop notifications.
 - R15.3 Park a workspace.
 
@@ -352,10 +289,7 @@ not built in v1.
   only the messaging peer API.
 - R16.2 Mutating requests are idempotent through client-supplied keys.
 - R16.3 Mutating agent tools are replay-safe through operation receipts keyed by the job and tool call. Project
-  Agent question, inquiry and reply tools, `propose_supervision`, `request_supervision_approval` and
-  `submit_non_code_result` send the tool call id as their `Idempotency-Key`; `review_supervision` and
-  `plan_coverage` are reads. `review_pr_feedback`, `open_supervised_pr` and `update_supervised_pr` send
-  the tool call id too. Bind publication receipts to the exact assignment, operation and reviewed revision.
+  Agent question, inquiry, and reply tools send the tool call id as their `Idempotency-Key`.
 
 ## R17. Settings
 
