@@ -551,6 +551,36 @@ describe("agents", () => {
     expect(outcomes).toEqual(["continued", "reported"]);
   });
 
+  it("keeps a continuation started after the previous run settles", async () => {
+    const probe = agentsProbe();
+    const hold = join(scratch, "hold-prompt");
+    writeFileSync(hold, "continuation");
+    await setup({}, { FAKE_PI_HOLD_PROMPT: hold, FAKE_PI_COALESCE_START: "continuation" }, {}, [
+      probe.module,
+    ]);
+    const { agentId, folder } = await makeAgent();
+    const settle = join(folder, ".fake-pi-hold-settle");
+    writeFileSync(settle, "");
+    await json(await prompt(agentId, "turns:1"));
+    await until(() => turnEnds(agentId) === 1 && status(agentId) === "busy");
+
+    const manager = agentsModule.manager();
+    const continuation = manager.prompt(agentId, "continuation", "followUp", [], undefined, true);
+    rmSync(settle);
+    await until(() => status(agentId) === "idle" && piTypes(agentId).includes("agent_settled"));
+
+    const outcomes: (string | undefined)[] = [];
+    probe.agents().onChange((id, change, settled) => {
+      if (id === agentId && change === "turn") outcomes.push(settled);
+    });
+    rmSync(hold);
+    expect((await continuation).disposition).toBe("started");
+    await until(() => turnEnds(agentId) === 2 && status(agentId) === "idle");
+    await json(await prompt(agentId, "ordinary"));
+    await until(() => turnEnds(agentId) === 3 && status(agentId) === "idle");
+    expect(outcomes).toEqual(["continued", "reported"]);
+  });
+
   it("reports a crash with Pi's stderr and starts again on the next prompt", async () => {
     await setup();
     const { agentId } = await makeAgent();

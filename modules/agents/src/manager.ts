@@ -1395,7 +1395,9 @@ export class AgentManager {
       if (live.status !== "busy") {
         const index = live.pendingPrompts.findIndex(
           (prompt) =>
-            prompt.disposition === "started" || (!prompt.queued && prompt.disposition !== "queued"),
+            prompt.disposition === "started" ||
+            (prompt.disposition !== "queued" &&
+              (!prompt.queued || live.chat.queue.followUp.length === 0)),
         );
         const prompt = index >= 0 ? live.pendingPrompts[index] : undefined;
         if (prompt) {

@@ -67,6 +67,8 @@
 // FAKE_PI_HOLD_START=<file>: holds the first agent_start until the file is removed. While it exists, a prompt without
 // streamingBehavior is accepted as a follow-up, so a test can overlap prompts before Pi's first start event.
 // FAKE_PI_HOLD_QUEUE_REPLIES=<file>: emits queued prompt updates, then holds their RPC replies until the file is removed.
+// FAKE_PI_HOLD_PROMPT=<file>: holds the prompt whose text is the file's contents until the file is removed.
+// FAKE_PI_COALESCE_START=<text>: writes that prompt's started response and agent_start in one stdout chunk.
 // A `.fake-pi-hold-turn` file in the workspace holds accepted prompts before their first event until removed.
 // Assistant messages stream as Pi's do: a run's final reply streams its text (after a thinking block with
 //   FAKE_PI_CALL's `thinking`), and a tool-call message streams its call (`toolcall_start`, two `toolcall_delta`s with
@@ -222,6 +224,10 @@ let bashDone = null;
 const followUps = [];
 const startGate = process.env.FAKE_PI_HOLD_START;
 const queueReplyGate = process.env.FAKE_PI_HOLD_QUEUE_REPLIES;
+const promptGate = process.env.FAKE_PI_HOLD_PROMPT;
+const heldPrompt =
+  promptGate && existsSync(promptGate) ? readFileSync(promptGate, "utf8") : undefined;
+const coalesceStart = process.env.FAKE_PI_COALESCE_START;
 // Real time, like Pi: a resumed session must not reuse the first process's message timestamps.
 let clock = Date.now();
 const dialogs = new Map();
@@ -603,7 +609,7 @@ async function scripted(text) {
   }
 }
 
-async function run(text, images = [], queuedFollowUp, emitStart = true) {
+async function run(text, images = [], queuedFollowUp, emitStart = true, startResponse) {
   streaming = true;
   let aborted = false;
   abortRun = () => {
@@ -612,7 +618,13 @@ async function run(text, images = [], queuedFollowUp, emitStart = true) {
   const gate = join(process.cwd(), ".fake-pi-hold-turn");
   if (existsSync(gate)) await waitUntilGone(gate);
   if (emitStart && startGate && existsSync(startGate)) await waitUntilGone(startGate);
-  if (emitStart) write({ type: "agent_start" });
+  if (emitStart) {
+    if (startResponse)
+      process.stdout.write(
+        `${JSON.stringify(startResponse)}\n${JSON.stringify({ type: "agent_start" })}\n`,
+      );
+    else write({ type: "agent_start" });
+  }
   if (queuedFollowUp !== undefined)
     write({ type: "queue_update", steering: [], followUp: queuedFollowUp });
   const user = {
@@ -790,6 +802,8 @@ const handle = async (command) => {
         messageCount: entryCount,
       });
     case "prompt":
+      if (heldPrompt === command.message && promptGate && existsSync(promptGate))
+        await waitUntilGone(promptGate);
       if (process.env.FAKE_PI_REFUSE_FILE && existsSync(process.env.FAKE_PI_REFUSE_FILE))
         return fail(id, type, readFileSync(process.env.FAKE_PI_REFUSE_FILE, "utf8"));
       if (command.message === "crash") {
@@ -862,6 +876,16 @@ const handle = async (command) => {
         });
         if (queueReplyGate && existsSync(queueReplyGate)) await waitUntilGone(queueReplyGate);
         return respond(id, type, { disposition: "queued" });
+      }
+      if (coalesceStart === command.message) {
+        const startResponse = {
+          id,
+          type: "response",
+          command: type,
+          success: true,
+          data: { disposition: "started" },
+        };
+        return void run(command.message, command.images, undefined, true, startResponse);
       }
       respond(id, type, { disposition: "started" });
       return void run(command.message, command.images);
