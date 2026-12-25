@@ -1,5 +1,7 @@
 import { stat } from "node:fs/promises";
 import { isAbsolute, resolve } from "node:path";
+import type { Message } from "@earendil-works/pi-ai";
+import { estimateTextAndImageContentTokens } from "@earendil-works/pi-ai/utils/estimate";
 
 /** About four characters per token. Deliberately rough: the budget leaves half the context free. */
 export const tokensOfText = (text: string): number => Math.ceil(text.length / 4);
@@ -46,15 +48,20 @@ export interface Estimate {
 /** Tokens the task brings in at the start: system prompt, conversation (with the brief), and the files the brief names. */
 export async function estimateTokens(
   systemPrompt: string,
-  messages: readonly { role: string; content?: unknown }[],
+  messages: readonly Message[],
   brief: string,
   cwd: string,
 ): Promise<Estimate> {
   const system = tokensOfText(systemPrompt);
-  const conversation = messages.reduce(
-    (sum, message) => sum + tokensOfText(contentText(message.content)),
-    0,
-  );
+  let conversation = 0;
+  for (const { role, content } of messages) {
+    conversation += tokensOfText(contentText(content));
+    if ((role === "user" || role === "toolResult") && Array.isArray(content)) {
+      conversation += estimateTextAndImageContentTokens(
+        content.filter((part) => part.type === "image"),
+      );
+    }
+  }
   const candidates = [...new Set(brief.match(PATH_WORD) ?? [])].slice(0, MAX_FILES);
   const namedFiles: string[] = [];
   let files = 0;

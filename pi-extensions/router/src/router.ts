@@ -21,10 +21,10 @@ import {
 import { contentText, estimateTokens } from "./estimate.js";
 import { hasImages, reviewedInputs } from "./inputs.js";
 import {
+  INPUT_QUESTION,
   type JevAnswers,
   MAX_PROMPT_CHARS,
   QUESTIONS,
-  REVIEWED_QUESTIONS,
   readAnswers,
   WORKER_BRIEF,
 } from "./jev.js";
@@ -354,7 +354,7 @@ export class Router {
       !request.state &&
       request.reason === "user" &&
       message.match(/^Turn: (.+)$/m)?.[1] === this.reviewedTask;
-    const jev = await this.classify(settings, brief, reviewed, ctx, request.signal);
+    let jev = await this.classify(settings, brief, ctx, request.signal);
     let budget: number | undefined;
     let local: DecideInput["local"] = { missing: "no local target in the catalog" };
     let measured: Measured | undefined;
@@ -385,18 +385,24 @@ export class Router {
       }
     }
 
-    const input = { settings, local, estimate: estimate.total, jev, plans };
-    let decision = decide(input);
+    const input = { settings, local, estimate: estimate.total, plans };
+    let decision = decide({ ...input, jev });
     if (decision.rung === 2 && reviewed && !("error" in jev)) {
-      const required = await reviewedInputs(ctx.cwd, brief, estimate.namedFiles, jev, settings);
-      const supported = target && lookup(ctx, target.model)?.input;
-      const images = required === "image" || hasImages(request);
+      jev = await this.classify(settings, brief, ctx, request.signal, jev);
       let inputs: DecideInput["reviewed"];
-      if (required === "missing reference") inputs = required;
-      else if (target && (!supported?.includes("text") || (images && !supported.includes("image"))))
-        inputs = "unsupported input";
-      else inputs = "ready";
-      decision = decide({ ...input, reviewed: inputs });
+      if (!("error" in jev)) {
+        const required = await reviewedInputs(ctx.cwd, brief, estimate.namedFiles, jev, settings);
+        const supported = target && lookup(ctx, target.model)?.input;
+        const images = required === "image" || hasImages(request);
+        if (required === "missing reference") inputs = required;
+        else if (
+          target &&
+          (!supported?.includes("text") || (images && !supported.includes("image")))
+        )
+          inputs = "unsupported input";
+        else inputs = "ready";
+      }
+      decision = decide({ ...input, jev, ...(inputs ? { reviewed: inputs } : {}) });
     }
     if (statsReasons.length > 0) {
       decision = { ...decision, reasons: [...decision.reasons, ...statsReasons] };
@@ -562,9 +568,9 @@ export class Router {
   private async classify(
     settings: RouterSettings,
     brief: string,
-    reviewed: boolean,
     ctx: ExtensionContext,
     signal: AbortSignal | undefined,
+    prior?: JevAnswers,
   ): Promise<JevAnswers | { error: string }> {
     if (!brief.trim()) return { error: "no task text for classification" };
     if (brief.length > MAX_PROMPT_CHARS) {
@@ -576,10 +582,10 @@ export class Router {
     try {
       const result = await ctx.modelRegistry.classify(
         classifier,
-        { state: { prompt: brief }, questions: reviewed ? REVIEWED_QUESTIONS : QUESTIONS },
+        { state: { prompt: brief }, questions: prior ? INPUT_QUESTION : QUESTIONS },
         signal ? { signal } : {},
       );
-      return readAnswers(result, reviewed);
+      return readAnswers(result, prior);
     } catch (error) {
       if (signal?.aborted) throw error;
       return { error: errorText(error) };

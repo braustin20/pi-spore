@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { ClassifierContext } from "@earendil-works/pi-ai";
 import { afterEach, assert, beforeEach, describe, expect, it } from "vitest";
 import { MAX_PROMPT_CHARS, WORKER_BRIEF } from "./jev.js";
 import { LocalLocks } from "./lock.js";
@@ -97,11 +98,14 @@ const medium = () => jevResult({ ...GOOD, straightforward: 0.4 });
 const visual = () => jevResult({ ...GOOD, visual: 0.2, design: 0.1 });
 const workerEnv = { PI_SPORE_AGENT_ID: "agent-1", PI_SPORE_STAGE_ROLE: "worker" };
 const reviewedEnv = { ...workerEnv, PI_SPORE_CHAT_KIND: "stage", PI_SPORE_REVIEWED_TASK: "t1" };
-const reviewedResult = (scores: Partial<typeof GOOD>, image = false) => {
-  const result = jevResult({ ...GOOD, ...scores });
-  const inputs = { type: "choice", probabilities: { text: image ? 0 : 1, image: image ? 1 : 0 } };
-  return { ...result, answers: { ...result.answers, inputs } };
-};
+const reviewedClassifier =
+  (scores: Partial<typeof GOOD>, image = false) =>
+  ({ questions }: ClassifierContext) => {
+    if (!questions.inputs) return jevResult({ ...GOOD, ...scores });
+    const inputs = { type: "choice", probabilities: { text: image ? 0 : 1, image: image ? 1 : 0 } };
+    return { stopReason: "stop", answers: { inputs } };
+  };
+const GIF = "R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==";
 const task = (brief: string) =>
   `You are the "implement" stage of pipeline "default". Implement the brief.
 
@@ -363,12 +367,17 @@ describe("Router: first request of a session", () => {
   it("requires extra input proof only after a reviewed task reaches rung 2", async () => {
     const { router } = harness({ env: reviewedEnv });
     const request = userRequest(task(BRIEF));
-    const route = async (classify: () => unknown) =>
-      (await router.route(request, fakeContext(cwd, { classify }).ctx)).state;
-    const routine = { route: "local", rung: 1 };
-    expect(await route(() => jevResult(GOOD))).toMatchObject(routine);
-    expect(await route(() => reviewedResult({}, true))).toMatchObject(routine);
-    expect(await route(medium)).toMatchObject({ route: "cloud", rung: 3 });
+    const route = async (straightforward: number) => {
+      const { ctx } = fakeContext(cwd, {
+        classify: ({ questions }) => {
+          if (questions.inputs) throw new Error("Input question rejected");
+          return jevResult({ ...GOOD, straightforward });
+        },
+      });
+      return (await router.route(request, ctx)).state;
+    };
+    expect(await route(0.95)).toMatchObject({ route: "local", rung: 1 });
+    expect(await route(0.4)).toMatchObject({ route: "cloud", rung: 3 });
   });
 
   it("keeps a reviewed implementation on rung 2 locally only for its own turn", async () => {
@@ -377,7 +386,7 @@ describe("Router: first request of a session", () => {
     const { router, announced } = harness({ env: reviewedEnv });
     const { ctx } = fakeContext(cwd, {
       models: [model, SONNET, OPUS],
-      classify: () => reviewedResult({ straightforward: 0.4 }),
+      classify: reviewedClassifier({ straightforward: 0.4 }),
     });
     const route = await router.route(userRequest(task(BRIEF)), ctx);
     const local = { route: "local", rung: 2, model };
@@ -405,14 +414,11 @@ describe("Router: first request of a session", () => {
   it("checks the actual component or approved mockup and the target's image support", async () => {
     const { router } = harness({ env: reviewedEnv });
     writeFileSync(join(cwd, "src/Row.py"), "class Row: inset = 8");
-    writeFileSync(
-      join(cwd, "row.gif"),
-      Buffer.from("R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==", "base64"),
-    );
+    writeFileSync(join(cwd, "row.gif"), Buffer.from(GIF, "base64"));
     const adapt = async (reference: string, images = false, screenshot = false) => {
       const { ctx } = fakeContext(cwd, {
         images,
-        classify: () => reviewedResult({ visual: 0.1 }, screenshot),
+        classify: reviewedClassifier({ visual: 0.1 }, screenshot),
       });
       const brief = `Adapt Row, copying the 8px inset and icon. Edit src/Row.tsx.\n${reference}`;
       return (await router.route(userRequest(task(brief)), ctx)).state;
@@ -434,9 +440,47 @@ describe("Router: first request of a session", () => {
     });
   });
 
+  it("counts image attachments against the local budget on image-capable targets", async () => {
+    writeSettings({ localTargets: [{ ...DEFAULT_SETTINGS.localTargets[0], contextWindow: 4096 }] });
+    const { router } = harness({ env: reviewedEnv });
+    const { ctx } = fakeContext(cwd, {
+      images: true,
+      systemPrompt: "x".repeat(6800),
+      classify: reviewedClassifier({ straightforward: 0.4 }),
+    });
+    const text = task(BRIEF);
+    expect((await router.route(userRequest(text), ctx)).state).toMatchObject({
+      route: "local",
+      rung: 2,
+    });
+    const attached = userRequest(text, {
+      messages: [
+        {
+          role: "user",
+          timestamp: 0,
+          content: [
+            { type: "text", text },
+            { type: "image", data: GIF, mimeType: "image/gif" },
+          ],
+        },
+      ],
+    });
+    expect((await router.route(attached, ctx)).state).toMatchObject({
+      route: "cloud",
+      rung: 2,
+      model: SONNET,
+    });
+    expect((await readRecords(home, 1)).records[0]?.estimate).toBeGreaterThan(2048);
+    const textOnly = fakeContext(cwd, { classify: reviewedClassifier({ straightforward: 0.4 }) });
+    expect((await router.route(attached, textOnly.ctx)).state).toMatchObject({
+      route: "cloud",
+      rung: 2,
+    });
+  });
+
   it("falls back on rung 2 for over-budget or unhealthy local infrastructure work and escalates overflow", async () => {
     const { router, health, announced } = harness({ env: reviewedEnv });
-    const { ctx } = fakeContext(cwd, { classify: () => reviewedResult({ foundational: 0.1 }) });
+    const { ctx } = fakeContext(cwd, { classify: reviewedClassifier({ foundational: 0.1 }) });
     const brief =
       "Migrate all 300 tables in src/db.ts with a fixed mapping. Verify row counts and keys.";
     const request = userRequest(task(brief));

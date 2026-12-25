@@ -21,9 +21,9 @@ no further review. Treating an intermediate task as routine to try it locally hi
   review eligibility rule.
 - Bind permission to the implementation turn. Do not carry it into another brief, fix, polish or cut. Leave
   ordinary chats, routine routing and fixed role selections alone.
-- Keep the judgment checks. Ask about required inputs in the same classifier call, but apply the additional
-  input checks only on rung 2. Require explicit, accessible
-  workspace references for adaptation and catalog support for every required modality. Do not send file contents
+- Keep the judgment checks. Ask about required inputs in a separate call only for authorized rung 2 tasks.
+  Require explicit, accessible workspace references for adaptation and catalog support for every required
+  modality. Count attached images in the context estimate. Do not send file contents
   to prove access. Missing evidence needs rung 3; a target limitation needs cloud, not a different classification.
 - Use the same local budget, queue, latency and startup checks as rung 1. Fall back on the original rung;
   escalate from local rung 2 to cloud rung 3. Retire the exploration draw: a straightforward-only miss is

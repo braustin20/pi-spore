@@ -59,8 +59,7 @@ export const QUESTIONS = {
   },
 } as const;
 
-export const REVIEWED_QUESTIONS = {
-  ...QUESTIONS,
+export const INPUT_QUESTION = {
   inputs: {
     type: "choice",
     instructions:
@@ -99,10 +98,7 @@ export const WORKER_BRIEF = "## Brief\n\n";
 /** Maximum complete task the router will send to the classifier. */
 export const MAX_PROMPT_CHARS = 16_000;
 
-/**
- * The six classification answers are required. Only reviewed rung 2 needs the extra input evidence.
- */
-export function readAnswers(result: unknown, reviewed: boolean): JevAnswers {
+export function readAnswers(result: unknown, prior?: JevAnswers): JevAnswers {
   const { stopReason, errorMessage, answers } = (result ?? {}) as {
     stopReason?: unknown;
     errorMessage?: unknown;
@@ -119,21 +115,17 @@ export function readAnswers(result: unknown, reviewed: boolean): JevAnswers {
       | undefined;
     const probability = answer?.probabilities?.[choice];
     if (
-      answer?.type === "choice" &&
-      typeof probability === "number" &&
-      probability >= 0 &&
-      probability <= 1
-    )
-      return probability;
-  };
-  const read = (question: Question) => {
-    const probability = score(question, GOOD[question]);
-    if (probability === undefined)
+      answer?.type !== "choice" ||
+      typeof probability !== "number" ||
+      !(probability >= 0 && probability <= 1)
+    ) {
       throw new Error(`Classifier gave no usable answer to "${question}"`);
+    }
     return probability;
   };
-  const textInputs = reviewed ? score("inputs", "text") : undefined;
-  const imageInputs = reviewed ? score("inputs", "image") : undefined;
+  if (prior)
+    return { ...prior, textInputs: score("inputs", "text"), imageInputs: score("inputs", "image") };
+  const read = (question: Question) => score(question, GOOD[question]);
   return {
     bounded: read("bounded"),
     explicit: read("explicit"),
@@ -141,6 +133,5 @@ export function readAnswers(result: unknown, reviewed: boolean): JevAnswers {
     straightforward: read("straightforward"),
     foundational: read("foundational"),
     design: read("design"),
-    ...(textInputs !== undefined && imageInputs !== undefined ? { textInputs, imageInputs } : {}),
   };
 }

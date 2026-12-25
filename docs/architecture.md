@@ -1536,13 +1536,11 @@ See [ADR 0009](decisions/0009-model-routing.md), [ADR 0010](decisions/0010-local
   matches the launch value to the turn id on a new worker request. A heading or worker role alone grants nothing.
 - On a session's first request (no router state yet, or a state from before ADR 0141):
   1. Estimate tokens at about 4 characters per token: the conversation so far (system prompt and brief) plus the
-     size of every existing file the brief names.
+     size of every existing file the brief names. Add Pi's image token estimate for attachments.
   2. Ask the classifier (`router.classifier`, default `openrouter/~typesafe/jev-latest`) six choice questions in
      one call. Use the last user text, or for `PI_SPORE_STAGE_ROLE=worker` the brief after the heading, without
      reporting instructions or handoff notes. The estimate still counts the whole message. Missing worker heading,
      blank task or more than 16,000 characters of task text means rung 3 rather than scoring a fragment.
-     For an authorized implementation, add one `inputs` choice to the same call: text only, images required, or
-     insufficient evidence. Include required screenshot checks. Only rung 2 uses this answer.
   3. Pick the rung from the good-answer probabilities, in this order:
      - Rung 3 for classifier failure, estimate above `router.large`, `bounded` (finite scope and checkable end) or
        `explicit` (clear requirements and necessary reference evidence) below `router.threshold`, or `design`
@@ -1553,8 +1551,9 @@ See [ADR 0009](decisions/0009-model-routing.md), [ADR 0010](decisions/0010-local
        existing component or available approved mockup can qualify.
      - Otherwise rung 1 if `straightforward` reaches `router.threshold` (`router.pressureThreshold` under pressure),
        else rung 2. No exploration draw changes the rung.
-     - For authorized rung 2 tasks, require text or image confidence at `router.threshold` or above and verify
-       every declared reference. Use one plain workspace-relative path per line:
+     - Only for authorized rung 2 tasks, ask `inputs` in a separate call: text only, images required (including
+       screenshot checks), or insufficient evidence. Require text or image confidence at `router.threshold` or
+       above and verify every declared reference. Use one plain workspace-relative path per line:
        `Component: src/Row.tsx`, `Approved mockup: art/row.png` or `Reference: docs/spec.md`. Visual adaptation
        needs a component source or approved mockup image, not just a file to edit. Require readable, nonempty
        regular files counted in the estimate, without symlinks or traversal. Check metadata, not file contents.

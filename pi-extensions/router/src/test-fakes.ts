@@ -1,3 +1,4 @@
+import type { ClassifierContext } from "@earendil-works/pi-ai";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { RouterRequest } from "./router.js";
 import { DEFAULT_SETTINGS } from "./settings.js";
@@ -74,7 +75,7 @@ export function fakeContext(
     models?: string[];
     classifier?: boolean;
     images?: boolean;
-    classify?: () => unknown;
+    classify?: (context: ClassifierContext) => unknown;
     sessionId?: string;
     systemPrompt?: string;
   } = {},
@@ -119,9 +120,9 @@ export function fakeContext(
         options.classifier === false || `${provider}/${id}` !== JEV
           ? undefined
           : { provider, id, api: "typesafe-system-one" },
-      classify: async (_model: unknown, context: unknown) => {
+      classify: async (_model: unknown, context: ClassifierContext) => {
         classifyCalls.push(context);
-        return (options.classify ?? (() => jevResult(GOOD)))();
+        return options.classify ? options.classify(context) : jevResult(GOOD);
       },
     },
   } as unknown as ExtensionContext;
