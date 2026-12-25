@@ -19,7 +19,15 @@ import {
   type Rung,
 } from "./decide.js";
 import { contentText, estimateTokens } from "./estimate.js";
-import { type JevAnswers, MAX_PROMPT_CHARS, QUESTIONS, readAnswers, WORKER_BRIEF } from "./jev.js";
+import { hasImages, reviewedInputs } from "./inputs.js";
+import {
+  type JevAnswers,
+  MAX_PROMPT_CHARS,
+  QUESTIONS,
+  REVIEWED_QUESTIONS,
+  readAnswers,
+  WORKER_BRIEF,
+} from "./jev.js";
 import type { LocalLocks } from "./lock.js";
 import { appendRecord, type Measured, type RoutingRecord } from "./records.js";
 import {
@@ -55,6 +63,7 @@ export interface RouterState {
   failures: number;
   decidedAt: number;
   reasons: string[];
+  reviewedTask?: string;
 }
 
 export type RouterRequest = ModelRouteRequest<RouterState>;
@@ -74,8 +83,6 @@ export interface RouterDeps {
   home: string;
   env: Readonly<Record<string, string | undefined>>;
   now(): number;
-  /** A draw in [0, 1) for `router.explore`. */
-  random(): number;
   sleep(ms: number, signal?: AbortSignal): Promise<void>;
   /** The lock files; throws when they cannot exist (no `XDG_RUNTIME_DIR`). */
   locks(): LocalLocks;
@@ -257,6 +264,29 @@ export class Router {
     }
     if (!state) return this.decideNew(request, routing);
 
+    // A new implementation brief in a reused worker must not inherit a local pin.
+    if (
+      state.route === "local" &&
+      request.reason === "user" &&
+      this.deps.env.PI_SPORE_STAGE_ROLE === "worker" &&
+      lastUserText(request.messages).includes(WORKER_BRIEF)
+    ) {
+      await this.releaseTarget(state.model);
+      return this.decideNew(request, routing);
+    }
+    if (state.route === "local" && state.rung === 2) {
+      if (
+        !state.reviewedTask ||
+        state.reviewedTask !== this.reviewedTask ||
+        request.reason === "user"
+      ) {
+        return this.escalate(routing, state, "reviewed implementation turn ended");
+      }
+      if (hasImages(request) && !lookup(ctx, state.model)?.input.includes("image")) {
+        return this.escalate(routing, state, "local model cannot inspect images");
+      }
+    }
+
     const target =
       state.route === "local"
         ? settings.localTargets.find((candidate) => candidate.model === state.model)
@@ -295,6 +325,13 @@ export class Router {
     };
   }
 
+  private get reviewedTask() {
+    const { env } = this.deps;
+    return env.PI_SPORE_CHAT_KIND === "stage" && env.PI_SPORE_STAGE_ROLE === "worker"
+      ? env.PI_SPORE_REVIEWED_TASK
+      : undefined;
+  }
+
   private async decideNew(
     request: RouterRequest,
     routing: Routing,
@@ -312,7 +349,22 @@ export class Router {
       ctx.cwd,
     );
     const brief = worker ? workerBrief(message) : message;
-    const jev = await this.classify(settings, brief, ctx, request.signal);
+    const reviewed =
+      !!this.reviewedTask &&
+      !request.state &&
+      request.reason === "user" &&
+      message.match(/^Turn: (.+)$/m)?.[1] === this.reviewedTask;
+    const jev = await this.classify(settings, brief, reviewed, ctx, request.signal);
+    let inputs: DecideInput["reviewed"];
+    if (reviewed && !("error" in jev)) {
+      const required = await reviewedInputs(ctx.cwd, brief, estimate.namedFiles, jev, settings);
+      const supported = target && lookup(ctx, target.model)?.input;
+      const images = required === "image" || hasImages(request);
+      if (required === "missing reference") inputs = required;
+      else if (target && (!supported?.includes("text") || (images && !supported.includes("image"))))
+        inputs = "unsupported input";
+      else inputs = "ready";
+    }
     let budget: number | undefined;
     let local: DecideInput["local"] = { missing: "no local target in the catalog" };
     let measured: Measured | undefined;
@@ -349,7 +401,7 @@ export class Router {
       estimate: estimate.total,
       jev,
       plans,
-      explore: worker && this.deps.random() < settings.explore,
+      ...(inputs ? { reviewed: inputs } : {}),
     });
     if (statsReasons.length > 0) {
       decision = { ...decision, reasons: [...decision.reasons, ...statsReasons] };
@@ -365,10 +417,10 @@ export class Router {
         await this.holdLocal(target, ctx, request.signal);
       } catch (error) {
         if (request.signal?.aborted) throw error;
-        const choice = ladderChoice(settings, 1, plans);
+        const choice = ladderChoice(settings, decision.rung, plans);
         decision = {
           ...choice,
-          rung: 1,
+          rung: decision.rung,
           pressure: decision.pressure,
           threshold: decision.threshold,
           reasons: [
@@ -390,7 +442,6 @@ export class Router {
       threshold: decision.threshold,
       heavyThreshold: settings.heavyThreshold,
       pressure: decision.pressure,
-      ...(decision.explore ? { explore: true } : {}),
       ...(measured ? { measured } : {}),
       usage: Object.values(plans).flatMap((plan) => plan.notes),
     });
@@ -452,6 +503,9 @@ export class Router {
       state: {
         route: decision.route,
         rung: decision.rung,
+        ...(decision.route === "local" && decision.rung === 2 && this.reviewedTask
+          ? { reviewedTask: this.reviewedTask }
+          : {}),
         ...(decision.plan ? { plan: decision.plan } : {}),
         model,
         thinking,
@@ -513,6 +567,7 @@ export class Router {
   private async classify(
     settings: RouterSettings,
     brief: string,
+    reviewed: boolean,
     ctx: ExtensionContext,
     signal: AbortSignal | undefined,
   ): Promise<JevAnswers | { error: string }> {
@@ -526,10 +581,10 @@ export class Router {
     try {
       const result = await ctx.modelRegistry.classify(
         classifier,
-        { state: { prompt: brief }, questions: QUESTIONS },
+        { state: { prompt: brief }, questions: reviewed ? REVIEWED_QUESTIONS : QUESTIONS },
         signal ? { signal } : {},
       );
-      return readAnswers(result);
+      return readAnswers(result, reviewed);
     } catch (error) {
       if (signal?.aborted) throw error;
       return { error: errorText(error) };

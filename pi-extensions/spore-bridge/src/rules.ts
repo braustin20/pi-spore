@@ -79,8 +79,10 @@ const BUG_FIX_BRIEF = `A failed gate alone is not a bug fix. For a bug fix, ask 
   new one if none does. Require proof that each regression test fails for that bug without the fix and passes with it.`;
 
 const BRIEF_EVIDENCE = `State settled decisions and any remaining judgment in the brief itself. Give objective stopping criteria.
-  For adaptations, name the existing component or approved mockup, where the worker can access it and exactly
-  what to match. Flag missing references or open choices; do not assume access or approval.`;
+  For adaptations, name the existing component or approved mockup and exactly what to match. List each
+  necessary reference file on its own line as Component: src/Row.tsx, Approved mockup: art/row.png or
+  Reference: docs/spec.md (plain workspace-relative paths). State any required image checks. Flag missing
+  references or open choices; do not assume access or approval.`;
 
 /**
  * The rules pi-spore agents get in place of the user's global AGENTS.md. Tool-specific advice lives in

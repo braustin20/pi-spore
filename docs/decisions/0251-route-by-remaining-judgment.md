@@ -1,7 +1,7 @@
 # 0251. Classify implementation by the judgment still needed
 
 - Status: Accepted; amends [0141](0141-router-ladders.md) and [0144](0144-routing-calibration.md), supersedes
-  [0173](0173-explore-visual-tasks.md).
+  [0173](0173-explore-visual-tasks.md); amended by [0252](0252-reviewed-local-implementation.md).
 - Date: 2026-12-25
 - Requirements: R4.2, R4.3, R4.7, R4.9, R4.10
 

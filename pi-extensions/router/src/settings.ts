@@ -176,14 +176,14 @@ const RouterSection = Type.Object(
         minItems: 1,
         title: "Local targets",
         description:
-          "Models the router prefers for easy tasks (rung 1), usually ones that run on your own machine. It uses the first one found in the model catalog when the task fits. This is a preference, not a privacy or billing control: the classifier still reads the task. A busy target may make the task queue first, up to Max queued, and one that is full or unreachable sends it to the cloud.",
+          "Models the router prefers for routine tasks and eligible reviewed implementation (rungs 1 and 2), usually ones that run on your own machine. It uses the first one found in the model catalog when the task fits. This is a preference, not a privacy or billing control: the classifier still reads the task. A busy target may make the task queue first, up to Max queued, and one that is full or unreachable sends it to the cloud.",
       }),
     ),
     threshold: Type.Optional(
       fraction({
         title: "Cheap threshold",
         description:
-          "A share from 0 to 1. Confidence that scope is bounded and requirements are explicit must reach this or the task goes to rung 3. A routine task must also be this likely to be straightforward for rung 1, unless usage pressure or exploration relaxes that last check.",
+          "A share from 0 to 1. Confidence that scope is bounded and requirements are explicit must reach this or the task goes to rung 3. A routine task must also be this likely to be straightforward for rung 1, unless usage pressure relaxes that last check.",
       }),
     ),
     heavyThreshold: Type.Optional(
@@ -221,7 +221,7 @@ const RouterSection = Type.Object(
       fraction({
         title: "Explore chance",
         description:
-          "A share from 0 to 1. A routine pipeline worker task that only the straightforward question keeps from rung 1 goes to the local target with this chance. 0 never explores.",
+          "Legacy setting. No effect: a task that misses the straightforward bar stays on rung 2 and needs review and gates to go local.",
       }),
     ),
     pressureThreshold: Type.Optional(

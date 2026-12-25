@@ -73,6 +73,7 @@ export function fakeContext(
   options: {
     models?: string[];
     classifier?: boolean;
+    images?: boolean;
     classify?: () => unknown;
     sessionId?: string;
     systemPrompt?: string;
@@ -90,6 +91,7 @@ export function fakeContext(
           provider: ref.slice(0, slash),
           id: ref.slice(slash + 1),
           api: "fake",
+          input: options.images ? ["text", "image"] : ["text"],
           reasoning: true,
           contextWindow: 200_000,
           thinkingLevelMap: LEVEL_MAPS[ref] ?? DEFAULT_LEVEL_MAP,
