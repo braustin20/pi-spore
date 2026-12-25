@@ -8,7 +8,9 @@ import type {
   StageQuestion,
   StageReport,
   TestProof,
+  Workspace,
 } from "@pi-spore/shared";
+import type { ConflictRequest } from "./pr-conflict.js";
 
 export interface PrDecline {
   workspaceId: string;
@@ -53,7 +55,24 @@ export interface StartRunRequest {
   review?: { approvalId: string; tests: TestProof[] };
 }
 
+export interface PrConflictTarget extends ConflictRequest {
+  url: string;
+  line: string;
+  ownerId: string;
+  workspaceId: string;
+  workerLine: string;
+  laneId?: string;
+}
+
 export interface Pipelines {
+  /** Returns the tracked URL only if the current open PR still matches the request. */
+  setPrConflictReader(read: (owner: Workspace, request: ConflictRequest) => Promise<string>): void;
+  /** Undefined only for an unmarked initial brief. Rechecks keep the published head pinned. */
+  verifyPrConflict(
+    workspaceId: string,
+    brief: string,
+    previous?: { target: PrConflictTarget; revision: string },
+  ): Promise<PrConflictTarget | undefined>;
   setPrDeclineReader(
     read: (workspaceId: string, reviewing: boolean) => PrDecline | undefined,
   ): void;
@@ -141,6 +160,7 @@ export interface Pipelines {
           coordinatorAgentId: string;
           runningPipelineId: string | null;
           runWorkspaceId: string;
+          conflictRun?: { projectId: string; line: string; base: string; fresh: boolean };
           openQuestion(
             agentId: string,
             since: number,

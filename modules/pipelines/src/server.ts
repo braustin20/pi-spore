@@ -61,6 +61,7 @@ import {
 } from "./contract.js";
 import { type AddedLines, type DiffRender, NO_DIFF, renderDiff } from "./diff.js";
 import { cutPipeline, loadPipelines, ROUTE_MODEL } from "./files.js";
+import { verifyPrConflict } from "./pr-conflict.js";
 import {
   type PrReview,
   requireApprovals,
@@ -810,6 +811,7 @@ export const pipelinesModule: ServerModule = {
     const bootId = host.newId();
     let laneLookup: Parameters<Pipelines["setLaneLookup"]>[0] | undefined;
     let readDecline: Parameters<Pipelines["setPrDeclineReader"]>[0] | undefined;
+    let readConflict: Parameters<Pipelines["setPrConflictReader"]>[0] | undefined;
 
     const loadRun = (id: string) =>
       host.store.get<RunRow>("SELECT * FROM pipelines_runs WHERE id = ?", id);
@@ -3587,6 +3589,12 @@ export const pipelinesModule: ServerModule = {
     };
 
     const api: Pipelines = {
+      setPrConflictReader(read) {
+        if (readConflict) throw new Error("Pipeline PR conflict reader already set");
+        readConflict = read;
+      },
+      verifyPrConflict: (...args) =>
+        verifyPrConflict({ projects, workspaces, laneLookup, readConflict }, ...args),
       setPrDeclineReader(read) {
         if (readDecline) throw new Error("Pipeline PR decline reader already set");
         readDecline = read;

@@ -763,6 +763,7 @@ export interface VcsProvider {
   lines?: { list(project) };                             // branches (git)
   changes?: ChangeOps;                                   // scopes, files, diffs, records (git)
   evidence?: { identity(path); inspect(project, workspace, protection, input) }; // restricted file evidence
+  verifyConflict?(project, workspace, revision, published?); // verify the checkout and optional PR tips (git)
   publish?: PublishOps;                                  // push a line, never force (git)
   integrate?: IntegrateOps;                              // join lines in a run's copy (git)
 }
@@ -2276,6 +2277,14 @@ Requirements R9.
   with the same errors. The module also sets the same function as the runs module's PR opener with `RunsKey.setPrOpener`, so the runs
   module opens a run's PR when the user approves a `run-pr` approval (section 9) and does not depend on this module
   (kanban requires runs, and this module requires kanban).
+- `PipelinesKey.verifyPrConflict` verifies an explicit PR conflict target. It grants no worker permission and is
+  not part of dispatch. `github-pr` registers a reader that compares the tracked open PR with fresh `gh pr view`
+  evidence: same repository, URL, number, branches and approved commits. The worker needs its original isolated
+  worktree on its own new branch. For a fresh lane the runs lookup must identify a finished run. Its workspace
+  owns the PR and its integration tip must match the PR head. The lane starts at that tip, not at the PR base.
+  Git checks both remote tips and obtains a missing base commit by ID with an empty fetch refmap, without moving
+  branches. It refuses a shared branch, wrong revision, dirty index, changed or untracked files or pending operation.
+  A later check takes the original target and an expected worker revision; the PR and integration tips stay pinned.
 - Workspace PR by approval (ADR 0163). The module sets the bridge's requester with `BridgeKey.setPrRequester`, so
   the bridge does not depend on it. `open_pr` (bridge `POST /api/bridge/workspace/pr`, refusing read-only callers
   with 403 `read_only_chat` and planner chats with 403 `planner_workspace`)

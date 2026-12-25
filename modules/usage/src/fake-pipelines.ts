@@ -58,6 +58,8 @@ export function fakePipelines(): {
   const runsOfCalls: string[] = [];
   const implementation: Pipelines = {
     start: THROWS,
+    setPrConflictReader: THROWS,
+    verifyPrConflict: THROWS,
     setPrDeclineReader: THROWS,
     reviewedPr: THROWS,
     cut: THROWS,

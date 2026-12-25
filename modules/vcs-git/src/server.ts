@@ -3,6 +3,7 @@ import { relative, sep } from "node:path";
 import { ProjectsKey, type VcsProvider } from "@pi-spore/mod-projects/server";
 import { ApiError, type Exec, type ServerModule } from "@pi-spore/module-api";
 import { createGitChanges, createGitPublish } from "./changes.js";
+import { createGitConflictVerifier } from "./conflict.js";
 import { createGitEvidence } from "./evidence.js";
 import { git } from "./git.js";
 import { createGitIntegrate } from "./integrate.js";
@@ -166,6 +167,7 @@ export function createGitProvider(exec: Exec, worktrees: string): VcsProvider {
     },
     changes: createGitChanges(exec),
     evidence: createGitEvidence(exec),
+    verifyConflict: createGitConflictVerifier(exec),
     publish: createGitPublish(exec),
     integrate: createGitIntegrate(exec),
   };

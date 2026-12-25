@@ -1757,6 +1757,17 @@ export const runsModule: ServerModule = {
         runningPipelineId:
           run.state !== "cancelled" && lane.state === "running" ? lane.pipeline_run_id : null,
         runWorkspaceId: run.workspace_id,
+        ...(run.state === "finished" &&
+        ["starting", "running", "passed", "merging"].includes(lane.state)
+          ? {
+              conflictRun: {
+                projectId: run.project_id,
+                line: run.line,
+                base: run.base,
+                fresh: lane.state === "starting" && lane.pipeline_run_id === null,
+              },
+            }
+          : {}),
         openQuestion: (agentId, since) =>
           host.store.get<QuestionRow>(
             `SELECT * FROM runs_questions WHERE lane_id = ? AND agent_id = ? AND state = 'open' AND created_at >= ?

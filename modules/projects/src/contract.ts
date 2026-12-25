@@ -161,6 +161,13 @@ export interface VcsProvider {
       | Omit<WorkspaceFile, "workspace" | "offset" | "total" | "nextOffset">
     >;
   };
+  /** Checks a clean owned copy. On the PR owner, also verify both published tips and obtain the base. */
+  verifyConflict?(
+    project: Project,
+    workspace: Workspace,
+    revision: string,
+    published?: { base: string; baseOid: string; headOid: string },
+  ): Promise<void>;
   publish?: PublishOps;
   integrate?: IntegrateOps;
 }

@@ -1,5 +1,6 @@
 import { ApiError, type Exec } from "@pi-spore/module-api";
 import {
+  ChangeComparison,
   type PrCheck,
   type PrCheckState,
   type PrMergeable,
@@ -63,6 +64,17 @@ const GhPullRequest = Type.Object({
   reviewDecision: Type.String(),
   mergeable: Type.String(),
   statusCheckRollup: Type.Array(Type.Union([CheckRun, StatusContext])),
+});
+
+const ConflictPr = Type.Object({
+  number: Type.Integer(),
+  url: Type.String({ pattern: "^https://[^/\\s]+/[^/\\s]+/[^/\\s]+/pull/[1-9]\\d*$" }),
+  state: Type.Literal("OPEN"),
+  isCrossRepository: Type.Literal(false),
+  baseRefName: Type.String(),
+  headRefName: Type.String(),
+  baseRefOid: ChangeComparison.properties.from,
+  headRefOid: ChangeComparison.properties.from,
 });
 
 const GhUser = Type.Union([
@@ -252,6 +264,12 @@ export class Gh {
     } catch (error) {
       throw new ApiError(422, "gh_failed", (error as Error).message);
     }
+  }
+
+  async conflictPr(cwd: string, number: number) {
+    const fields = Object.keys(ConflictPr.properties).join(",");
+    const output = await this.ok(cwd, ["pr", "view", String(number), "--json", fields]);
+    return this.json(ConflictPr, output, "gh pr view of an open same-repository PR");
   }
 
   /** `--flag=value` keeps a title or body that starts with `-` a value. */
