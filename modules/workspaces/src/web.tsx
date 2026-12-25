@@ -13,6 +13,7 @@ import {
   type Workspace,
 } from "@pi-spore/shared";
 import {
+  Menu as ActionMenu,
   Button,
   Checkbox,
   Chip,
@@ -24,6 +25,8 @@ import {
   Field,
   Input,
   ListRow,
+  MenuItem,
+  MenuLabel,
   Notice,
   openPane,
   Panel,
@@ -51,6 +54,7 @@ import {
   Bot,
   ChevronDown,
   ChevronRight,
+  Ellipsis,
   Layers,
   Menu,
   PanelLeftClose,
@@ -888,7 +892,7 @@ function RightColumn({
       style={phone ? undefined : { width: size.width }}
       className={cn(
         "relative flex shrink-0 flex-col border-l border-line bg-panel",
-        phone && "absolute inset-0 z-40 border-l-0",
+        phone && "absolute inset-0 z-40 border-l-0 pb-[env(safe-area-inset-bottom)]",
       )}
     >
       {!phone && (
@@ -1081,8 +1085,25 @@ function WorkspacesView({
     wide,
   });
 
+  const trigger = useRef<HTMLButtonElement>(null);
+  const toolOpen = typeof shown === "object";
+  useEffect(() => {
+    if (toolOpen) return () => trigger.current?.focus();
+  }, [toolOpen]);
+
   if (workspace?.planner) return null;
 
+  const tools = phone && details && (
+    <>
+      <MenuLabel>Workspace tools</MenuLabel>
+      {paneTabs.map(({ id, title }) => (
+        <MenuItem key={id} onSelect={() => (shown === "main" ? openPane(id) : switchPane(id))}>
+          <span className="flex-1">{title}</span>
+          <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted" />
+        </MenuItem>
+      ))}
+    </>
+  );
   let middle: ReactNode;
   let landingOpen = false;
   if (selectedId && workspaces && !workspace) {
@@ -1096,6 +1117,7 @@ function WorkspacesView({
       <Main
         workspace={workspace}
         phoneDestinations={<PhoneDestinations />}
+        {...(tools && { phoneTools: { items: tools, trigger } })}
         {...(params.chatId ? { chatId: params.chatId } : {})}
       />
     ) : (
@@ -1177,36 +1199,31 @@ function WorkspacesView({
         ) : (
           <CollapsedColumn label="Show the list" side="left" onExpand={() => setListOpen(true)} />
         ))}
-      <div className="flex min-w-0 flex-1 flex-col">
-        {phone && (
+      <div className="flex min-w-0 flex-1 flex-col" inert={shown !== "main"}>
+        {phone && (!workspace || !Main) && (
           <div
             data-hide-while-typing
-            className="flex h-11 shrink-0 items-center border-b border-line"
+            className="flex h-11 shrink-0 items-center justify-between border-b border-line"
           >
-            {(!workspace || !Main) && (
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label="Workspaces"
-                onClick={() => openPane("list")}
-              >
-                <Menu />
-              </Button>
-            )}
-            {workspace && (
-              <div className="flex gap-1 overflow-x-auto px-2 [scrollbar-width:none]">
-                {paneTabs.map((candidate) => (
-                  <Button
-                    key={candidate.id}
-                    variant="ghost"
-                    size="sm"
-                    className="min-w-11 focus-visible:-outline-offset-2"
-                    onClick={() => openPane(candidate.id)}
-                  >
-                    {candidate.title}
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Workspaces"
+              onClick={() => openPane("list")}
+            >
+              <Menu />
+            </Button>
+            {tools && (
+              <ActionMenu
+                align="end"
+                trigger={
+                  <Button ref={trigger} variant="ghost" size="icon-sm" aria-label="Workspace tools">
+                    <Ellipsis />
                   </Button>
-                ))}
-              </div>
+                }
+              >
+                {tools}
+              </ActionMenu>
             )}
           </div>
         )}

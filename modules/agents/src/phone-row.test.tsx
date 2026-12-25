@@ -303,6 +303,70 @@ describe("the chat row on a phone", () => {
   });
 });
 
+const pages: WebPage[] = [];
+workspacesWeb.setup({
+  provide: (_key: unknown, view: WorkspaceView) => {
+    view.setMain(mainPane());
+    view.setMemory(({ project }) => <p>Notes for {project.name}</p>);
+    view.addTab({ id: "run", title: "Run", order: 2, component: () => null });
+    view.addTab({ id: "pipeline", title: "Pipeline", order: 1, component: () => null });
+  },
+  addPage: (page: WebPage) => pages.push(page),
+} as unknown as WebHost);
+
+it("opens a registered workspace tool and returns to the selected side chat with its draft and image", async () => {
+  screen(true);
+  const chat = "#/workspaces/w1/chats/a2";
+  window.location.hash = chat;
+  writeDraft(localStorage, side.id, "Unsent");
+  const Page = pages.find(
+    (page) => page.path === "/workspaces/:workspaceId/chats/:chatId",
+  )?.component;
+  if (!Page) throw new Error("Missing workspace chat page");
+  const show = mountView({
+    get: async (path: string) =>
+      path === "projects" ? { projects: [] } : { agents: [worker, side] },
+    send: async () => ({}),
+    subscribe(topic: string, listener: (event: unknown) => void) {
+      if (topic === "workspaces:list") listener({ type: "snapshot", workspaces: [workspace] });
+      if (topic === "agent:a2") listener({ type: "snapshot", agent: side });
+      return () => {};
+    },
+  } as unknown as ApiClient);
+  await show(<Page params={{ workspaceId: workspace.id, chatId: side.id }} />);
+  const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+  Object.defineProperty(input, "files", {
+    value: [new File(["data"], "map.png", { type: "image/png" })],
+  });
+  await act(async () => {
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await vi.waitFor(() => expect(byName("Remove image map.png")).toBeDefined());
+  expect(byName("Pipeline")).toBeUndefined();
+  const menu = await open(byName("Chat actions"));
+  expect(
+    [...menu.querySelectorAll('[role="menuitem"]')].slice(0, 4).map((item) => item.textContent),
+  ).toEqual(["Details", "Pipeline", "Run", "Compact"]);
+  const navigate = (action: () => void) =>
+    act(async () => {
+      const changed = new Promise<void>((resolve) => {
+        window.addEventListener("hashchange", () => resolve(), { once: true });
+      });
+      action();
+      await changed;
+    });
+  await navigate(() => byName("Pipeline", menu)?.click());
+  expect(window.location.hash).toBe(`${chat}?pane=pipeline`);
+  expect(document.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe(
+    "Pipeline",
+  );
+  await navigate(() => byName("Back")?.click());
+  expect(window.location.hash).toBe(chat);
+  expect(document.activeElement).toBe(byName("Chat actions"));
+  expect(document.querySelector("textarea")?.value).toBe("Unsent");
+  expect(byName("Remove image map.png")).toBeDefined();
+});
+
 describe("Current work in the Project Agent chat", () => {
   const empty: ProjectStatus = {
     projectId: "p1",
@@ -451,14 +515,6 @@ describe("Current work in the Project Agent chat", () => {
 
   it("returns from Memory to the selected phone chat with its unsent draft", async () => {
     screen(true);
-    const pages: WebPage[] = [];
-    workspacesWeb.setup({
-      provide: (_key: unknown, view: WorkspaceView) => {
-        view.setMain(mainPane());
-        view.setMemory(({ project }) => <p>Notes for {project.name}</p>);
-      },
-      addPage: (page: WebPage) => pages.push(page),
-    } as unknown as WebHost);
     const project = {
       id: "p1",
       name: "Harbor",

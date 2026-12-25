@@ -174,7 +174,8 @@ What exists now:
   names, separate Viewing and Active labels, New chat, and the two side chat options in ordinary workspaces.
   Projects & agents and Workspaces follow the chats. The context percentage opens token details when known.
   Chat actions includes Close this chat. Project Agent chats have no tabs or work strip below the bar.
-  Scrollable workspace tabs hide while typing with the keyboard open.
+  Workspace Chat actions starts with Workspace tools: Details, then the registered tabs in order.
+  A tool opens over the chat. Switch tabs inside the sheet or tap Back to return to the same draft.
   Switching chats keeps unsent images in memory until leaving that workspace or Project Agent chat view.
 - **Composer:** the rounded, translucent box floats over the conversation. A compact pill above it shows
   the current activity and elapsed time. Away from the bottom a round down arrow at the right jumps to the
