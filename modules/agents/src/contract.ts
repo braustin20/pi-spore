@@ -32,6 +32,13 @@ export type AgentChange =
   | "activity"
   | "delivery";
 
+/** Only the idle transition after a non-aborted Pi run carries its outcome. */
+export type AgentChangeListener = (
+  agentId: string,
+  change: AgentChange,
+  settled?: "reported" | "failed",
+) => void;
+
 /** What an agent's live process shows now, for the agent graph. Models are `provider/id`. */
 export interface AgentLiveState {
   /** The model in memory, else the one stored on the agent's row. */
@@ -287,7 +294,7 @@ export interface Agents {
    * Called after an agent's status, dialogs, or waiting mark change, and with `chat` after its title or active flag
    * changed (an older worker chat is not active).
    */
-  onChange(listener: (agentId: string, change: AgentChange) => void): void;
+  onChange(listener: AgentChangeListener): void;
   /**
    * Runs after a worker chat becomes its workspace's active worker chat: a new one from `POST /api/agents/chats` or
    * from `activeWorker`, or an older one made active by `POST /api/agents/:id/activate`. It gets the new active

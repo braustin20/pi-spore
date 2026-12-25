@@ -222,6 +222,10 @@ not built in v1.
   evidence and confirmed global preferences without adding them to the card. Missing knowledge must not block
   work. Keep Git authoritative. Relay only the necessary technical requirement to workers and reviewers. Stop
   for a decision if approved scope would change (ADR 0225).
+- R11.8 When a Project Agent requests a card start and the user approves an ordinary workspace, notify the
+  project's active Project Agent once per distinct report, failure, pipeline block or new Home decision. Group
+  linked delegated cards in one status-only notice. A notice grants no authority. Plan, PR and merge decisions
+  stay with the user.
 
 ## R12. Actions
 

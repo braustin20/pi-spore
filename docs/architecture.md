@@ -2783,6 +2783,23 @@ R11.
   a `card-start` approval (subject `{ cardId, target, model? }`); approving it starts the work as above, with the
   target and model the user chose (a changed subject is checked with the same schema), and tells the asking agent
   where it started.
+- **Delegated work notices** (R11.8). For a planner's approved start, Kanban sets `kanban_cards.delegated`
+  with the link and brief only for an ordinary workspace in the same project. New and existing targets count.
+  No backfill. Done (including archive), changing project or replacing or removing the link retires that start.
+  Moving back out of Done does not restore it.
+  - The bridge snapshots eligible IDs when the active orchestrator starts a Pi run and checks the link again
+    at the stop. It uses the settled result, not Home's unread mark. Aborts, running helpers, pipeline work,
+    planner exchanges and pending decisions do not produce generic finish notices. A direct Home filing sends
+    its own notice in the filing transaction, not another at turn end. A project question already has its own route.
+  - Pipeline failures notify in the end transaction. `bridge_delegation_stops` tracks the current blocked run
+    and failed chat per workspace, seeded at enrollment. Repeated updates and restart do not repeat the notice.
+    Recovery clears the corresponding mark without sending anything. A later report, decision or new block can
+    notify again. Pipeline progress and success alone do not count as reports.
+  - Each stop queues one fixed status with workspace, card and event IDs through `AgentsKey.deliver` (section 6).
+    The mark and enqueue commit together. Use only the same project's currently active planner chat, as a
+    follow-up if busy. Never create or reopen a chat or replay skipped stops. A wake can spend model tokens.
+    Verify live evidence before recommending action. This is not an instruction, proof of completion or permission.
+    Existing user decisions and project question routes stay separate (section 11b).
 - Automatic moves happen only on a state change, so a manual move stays until the next one:
   - workspace or run started from the card, or a lane that names it → In progress;
   - workspace archived → Done (any archive; the user moves the card back if the work was dropped). The module

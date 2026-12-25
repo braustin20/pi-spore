@@ -48,6 +48,7 @@ import {
 } from "@pi-spore/shared";
 
 import { type Bridge, BridgeKey, type CachedPrReader } from "./contract.js";
+import { registerDelegatedNotices } from "./delegated-notices.js";
 import { registerMemory } from "./memory.js";
 import { digest } from "./memory-consent.js";
 import { projectStatus } from "./project-status.js";
@@ -113,7 +114,26 @@ export const bridgeModule: ServerModule = {
         cachedPr,
       });
     workspaces.setProjectStatusReader(readProjectStatus);
+    host.store.migrate("bridge", [
+      `CREATE TABLE bridge_memory_grants (
+        chat_id TEXT PRIMARY KEY,
+        request_id TEXT UNIQUE NOT NULL,
+        binding TEXT
+      )`,
+      `CREATE TABLE bridge_memory_calls (
+        tool_hash TEXT PRIMARY KEY,
+        change_hash TEXT NOT NULL,
+        approval_id TEXT
+      )`,
+      "CREATE INDEX bridge_memory_changes ON bridge_memory_calls (change_hash)",
+      `CREATE TABLE bridge_delegation_stops (
+        workspace_id TEXT PRIMARY KEY,
+        blocked_run TEXT,
+        failed_agent TEXT
+      )`,
+    ]);
     registerMemory(host, readProjectStatus);
+    const suppressReport = registerDelegatedNotices(host);
     let requestWorkspacePr: Parameters<Bridge["setPrRequester"]>[0] | undefined;
     let readDecline: Parameters<Bridge["setPrDeclineReader"]>[0] | undefined;
     const declinedPr: Bridge["declinedPr"] = async (caller) => {
@@ -589,7 +609,9 @@ export const bridgeModule: ServerModule = {
       const call = projectCall(caller, c.req.header("idempotency-key"), body);
       const request = parseJsonBody(AssignedReply, body, "inquiry reply");
       const parent = isParent(caller, c.req.header("x-spore-evidence"));
-      return c.json(await projectQuestions.reply(caller, request, call, parent));
+      const receipt = await projectQuestions.reply(caller, request, call, parent);
+      suppressReport(caller.agentId);
+      return c.json(receipt);
     });
     const linkedCard = (workspaceId: string, cardId?: string) => {
       const linked = cards.forWorkspace(workspaceId);
@@ -606,7 +628,10 @@ export const bridgeModule: ServerModule = {
       const call = projectCall(caller, c.req.header("idempotency-key"), body);
       const request = parseJsonBody(AskProjectAgentRequest, body, "project question");
       const replay = projectQuestions.replayAsk(call);
-      if (replay) return c.json(replay, 201);
+      if (replay) {
+        suppressReport(caller.agentId);
+        return c.json(replay, 201);
+      }
       linkedCard(workspace.id, request.cardId);
       const planner = await workspaces.planner(workspace.projectId);
       const agent = await agents.activeWorker(planner.id);
@@ -615,7 +640,9 @@ export const bridgeModule: ServerModule = {
       requireWorker({ agentId: agent.id, workspaceId: planner.id }, "planner");
       const cardId = linkedCard(workspace.id, request.cardId);
       if (cardId) request.cardId = cardId;
-      return c.json(await projectQuestions.ask(caller, agent.id, request, call), 201);
+      const receipt = await projectQuestions.ask(caller, agent.id, request, call);
+      suppressReport(caller.agentId);
+      return c.json(receipt, 201);
     });
     host.routes.post("/project-answers", async (c) => {
       const caller = bridgeCaller(c);

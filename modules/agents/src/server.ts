@@ -27,7 +27,7 @@ import {
 } from "@pi-spore/shared";
 import { chatEvidence } from "./chat-evidence.js";
 import {
-  type AgentChange,
+  type AgentChangeListener,
   type Agents,
   AgentsKey,
   type DeliveryContextHook,
@@ -221,7 +221,7 @@ export function createAgentsModule(
       const agentDir =
         options.agentDir ?? process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent");
       const exclude = options.excludeExtensions ?? ["npm:pi-lens"];
-      const listeners: ((agentId: string, change: AgentChange) => void)[] = [];
+      const listeners: AgentChangeListener[] = [];
       const chatDeleteListeners: ((agentId: string) => void)[] = [];
       const workerChangeListeners: ((agent: Agent) => void)[] = [];
       const modelCallListeners: ((call: ModelCall) => void)[] = [];
@@ -333,7 +333,7 @@ export function createAgentsModule(
           host.store.run("UPDATE agents_agents SET title = ? WHERE id = ?", title, agentId);
         },
         deliveryError: (agentId) => queue.failure(agentId),
-        onChange: (agentId, change) => {
+        onChange: (agentId, change, settled) => {
           // The activity text and the child runs are not on the agent view, so the list has nothing new to send.
           if (change !== "activity" && change !== "children")
             host.events.publish(
@@ -342,7 +342,7 @@ export function createAgentsModule(
                 ? { type: "removed", id: agentId }
                 : { type: "agent", agent: agents.view(agentId) },
             );
-          for (const listener of listeners) listener(agentId, change);
+          for (const listener of listeners) listener(agentId, change, settled);
           if (change === "status" && agents.view(agentId).status === "idle")
             host.jobs.wake(DELIVERY_JOB, agentId);
         },

@@ -35,7 +35,7 @@ import {
 } from "./child-runs.js";
 import type {
   AgentAttention,
-  AgentChange,
+  AgentChangeListener,
   AgentHandoff,
   AgentLiveState,
   DeliveryContext,
@@ -117,7 +117,7 @@ export interface ManagerOptions {
   saveWaiting(agentId: string, since: number | null): void;
   saveTitle(agentId: string, title: string): void;
   /** Called after a status, dialog, or waiting change, for Home and deliveries. */
-  onChange(agentId: string, change: AgentChange): void;
+  onChange: AgentChangeListener;
   /** Called on each assistant `message_end` with its times and token counts. */
   onModelCall(call: ModelCall): void;
   /** The error of the agent's oldest pending delivery, if any (see `Agent.deliveryError`). */
@@ -199,6 +199,7 @@ interface Live {
   firstTokenAt?: number;
   /** An assistant message did not match `AssistantCall`; logged once per agent. */
   badModelCall?: boolean;
+  lastStopReason?: string;
 }
 
 /** The fields of Pi's assistant message a model call reads. Open: Pi has more, content among them. */
@@ -996,7 +997,12 @@ export class AgentManager {
     this.options.events.publish(`agent:${live.record.id}`, event);
   }
 
-  private setStatus(live: Live, status: AgentStatus, error?: string): void {
+  private setStatus(
+    live: Live,
+    status: AgentStatus,
+    error?: string,
+    settled?: "reported" | "failed",
+  ): void {
     // Pi sends `agent_start` again inside one run when it retries or compacts and continues. The work has not
     // restarted, so the chat keeps counting from the time it went busy.
     if (live.status !== status) live.since = this.options.now();
@@ -1009,7 +1015,7 @@ export class AgentManager {
       since: live.since,
       ...(error === undefined ? {} : { error }),
     });
-    this.options.onChange(live.record.id, "status");
+    this.options.onChange(live.record.id, "status", settled);
   }
 
   private setWaiting(live: Live, since: number | null): void {
@@ -1327,12 +1333,20 @@ export class AgentManager {
     if (event.type === "agent_start") {
       live.unstarted.clear();
       this.clearIdle(live);
+      if (live.status !== "busy") delete live.lastStopReason;
       this.setStatus(live, "busy");
     } else if (event.type === "agent_settled") {
       live.unstarted.clear();
       this.setRouterStatus(live, undefined);
       if (event.aborted !== true) this.setWaiting(live, this.options.now());
-      this.setStatus(live, "idle");
+      const reason = live.lastStopReason;
+      const settled =
+        event.aborted === true || !reason || reason === "aborted"
+          ? undefined
+          : reason === "error"
+            ? "failed"
+            : "reported";
+      this.setStatus(live, "idle", undefined, settled);
       void this.refreshStats(live);
       this.armIdle(live);
     } else if (event.type === "turn_end") {
@@ -1378,6 +1392,7 @@ export class AgentManager {
     }
     const { record } = live;
     const requestedModel = chatModel(live);
+    live.lastStopReason = checked.stopReason;
     const { usage } = checked;
     const cost = priceOf(usage.cost);
     this.options.onModelCall({

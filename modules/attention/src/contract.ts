@@ -22,6 +22,11 @@ export interface OpenDecision {
 /** Questions agents file for the user, for the bridge module. */
 export interface Questions {
   openDecisions(workspaceIds: ReadonlySet<string>): OpenDecision[];
+  /** Direct Home questions and approvals only, inside the filing transaction. */
+  onFiled(
+    listener: (caller: BridgeCaller, kind: "question" | "approval", id: string) => void,
+  ): void;
+  hasPending(agentId: string): boolean;
   /**
    * Files an open question from the calling agent. It shows on Home until the user answers it.
    * The caller checks that the request's `artifacts` exist; this only records their paths.
