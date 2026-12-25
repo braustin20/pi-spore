@@ -32,7 +32,9 @@ import {
 } from "./web-contract.js";
 
 const PlannerWorkspaceResponse = Type.Object({ workspace: Workspace });
-const memoryHref = (projectId: string) => `${projectAgentHref(projectId)}/memory`;
+function memoryHref(projectId: string, chatId?: string) {
+  return `${projectAgentHref(projectId, chatId)}/memory`;
+}
 
 export function externalHref({
   assistantId,
@@ -68,7 +70,7 @@ function AgentList({ projects, agents, error, selected, memory }: ListProps) {
           ? (event) => {
               event.preventDefault();
               // Replace the sheet's entry so Back returns to the previous view, not the sheet.
-              if (href === window.location.hash.split("?")[0]) closePane();
+              if (href === selected) closePane();
               else window.location.replace(href);
             }
           : undefined
@@ -297,7 +299,7 @@ export function ProjectAgents({
   const chat = !target && !memory && planner !== undefined && Main !== undefined;
   const header = (
     <>
-      {(!phone || !chat) && identity}
+      {identity}
       {!target && (
         <nav
           aria-label="Project Agent"
@@ -305,7 +307,11 @@ export function ProjectAgents({
         >
           {[
             { label: "Chat", href: projectAgentHref(project.id, params.chatId), active: !memory },
-            { label: "Memory", href: memoryHref(project.id), active: memory },
+            {
+              label: "Memory",
+              href: memoryHref(project.id, memory ? params.chatId : undefined),
+              active: memory,
+            },
           ].map(({ label, href, active }) => (
             <a
               key={label}
@@ -335,15 +341,21 @@ export function ProjectAgents({
         {chat ? (
           <Main
             workspace={planner}
-            projectAgent={{ name: phone ? name : project.name, header }}
+            projectAgent={{
+              name: phone ? name : project.name,
+              header: phone ? null : header,
+              memoryHref: (id) => memoryHref(project.id, id),
+            }}
             phoneDestinations={<PhoneDestinations projectId={project.id} />}
             {...(params.chatId ? { chatId: params.chatId } : {})}
           />
         ) : (
           <>
-            <header className="flex min-h-13 shrink-0 flex-wrap items-center gap-2 border-b border-line bg-panel px-4 max-md:gap-1 max-md:px-0">
-              {header}
-            </header>
+            {(!phone || target || memory || error || failure || !Main) && (
+              <header className="flex min-h-13 shrink-0 flex-wrap items-center gap-2 border-b border-line bg-panel px-4 max-md:gap-1 max-md:px-0">
+                {header}
+              </header>
+            )}
             {error && <Notice tone="fail">{error}</Notice>}
             {phone && target && directory.error && <Notice tone="fail">{directory.error}</Notice>}
             {agent && external ? (

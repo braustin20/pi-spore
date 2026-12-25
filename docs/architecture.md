@@ -592,7 +592,7 @@ export interface ServerHost {
   document never scrolls: `html` and `body` hide overflow, and `lockDocumentScroll` cancels a one-finger drag that
   no inner scroller can use (ADR 0185). `followVisualViewport` sets `data-keyboard-open` on `<html>` while the
   keyboard is open. While it is set and a text field has focus, rows marked `data-hide-while-typing` (workspace
-  pane links and Chat/Memory, not the app bar) hide through one CSS `:has()` rule in `packages/ui/src/styles.css`; they come back
+  pane links, not the app bar) hide through one CSS `:has()` rule in `packages/ui/src/styles.css`; they come back
   when the keyboard closes or the field loses focus. When the page is hidden, the focused text field is blurred;
   on resume the viewport is read now and again on the next frame (ADR 0190). If the viewport is then more than
   4 px shorter than the largest height seen with no focused field, iOS has kept a stale height: `#root` is set to
@@ -3253,17 +3253,23 @@ workspace is 409 `bad_state`.
 opening any planner workspace or mounting a chat. Choosing a project or the Project Agent shortcut under
 Workspaces opens `#/project-agents/<project>`. The page finds the
 planner in `workspaces:list` or calls the planner resolver for that project. It passes the workspace, project name
-and header to the same `setMain` chat pane, without Details. The header links to Chat and Memory. On phones
-in Chat the conversation picker replaces the separate project switcher. `#/project-agents/<project>/chats/<chat>` selects an open chat of that workspace. A missing or
+and desktop header to the same `setMain` chat pane, without Details. The desktop header links to Chat and
+Memory. On phones the chat uses just the app bar. Its conversation picker replaces the project switcher.
+The Chat actions menu links to `#/project-agents/<project>/chats/<chat>/memory`. Keeping the chat in the path
+lets Chat return to the viewed conversation even after reloading with the Agents sheet open (`?pane=list`).
+Bare Memory links still return to the active chat.
+`#/project-agents/<project>/chats/<chat>` selects an open chat of that workspace. A missing or
 mismatched chat id shows that workspace's active chat. The pane is keyed by workspace id so a previous project's
 messages and pending loads cannot cross the switch. Legacy planner workspace and chat links replace the current
 history entry with the corresponding Agents route.
 
-The Project Agent chat shows **Current work** between the chat controls and transcript (ADR 0219). It starts
-collapsed with priority counts. Expand it for a scrollable list of decisions, cards, prerequisites, workspaces,
-pipelines and last-known PRs with links to their sources. The view reads project status (section 12) on open and
-on Refresh. It batches changes from `kanban:board`, `workspaces:list`, `attention:inbox` and the returned
-workspaces' `pipelines:<id>` and `github-pr:<id>` topics into fresh reads. Event payloads never supply the rows.
+The desktop Project Agent chat shows **Current work** between the chat controls and transcript (ADR 0219).
+It starts collapsed with priority counts. On phones those counts live in Chat actions and open a sheet
+([ADR 0251](decisions/0251-phone-current-work.md)). Both use the same scrollable list of decisions, cards,
+prerequisites, workspaces, pipelines and last-known PRs with links to their sources. The view reads project
+status (section 12) when the chat opens and on Refresh. Even with the menu closed, it batches changes from
+`kanban:board`, `workspaces:list`, `attention:inbox` and the returned workspaces' `pipelines:<id>` and
+`github-pr:<id>` topics into fresh reads. Event payloads never supply the rows.
 
 The Agents rail and phone drawer entries resume the last successful view in this browser. A successful external
 thread read records its exact route separately from project recency. A project visit clears that override and
@@ -3385,12 +3391,13 @@ The queue and receipts store no excerpts. Receipts outlive card deletion and cha
 advances the receipt for a correction and retires it for a withdrawal. Forget while inactive or leaving active
 with a pending withdrawal retires it without a prompt. Workspace retention deletes remaining receipts.
 
-The module registers its editor with `WorkspaceViewKey.setMemory`. `#/project-agents/<project>/memory` skips
-planner resolution and never mounts Chat. The project switcher stays in Memory. The view is keyed by project;
-only the project ID enters browser visit history. Note selection and drafts live in the mounted view, not the URL
-or browser storage. The reader displays Markdown as text. Corrections keep the scope and original source. After
-a conflict, saving stays disabled until the user reviews the latest note and explicitly chooses to keep the draft
-against that version. Forget requires a fresh read and confirmation after a conflict.
+The module registers its editor with `WorkspaceViewKey.setMemory`. Both `#/project-agents/<project>/memory`
+and the chat-specific Memory route skip planner resolution and never mount Chat. The project switcher stays in
+Memory. The view is keyed by project; only the project ID enters browser visit history. Note selection and
+drafts live in the mounted view, not the URL or browser storage. The reader displays Markdown as text.
+Corrections keep the scope and original source. After a conflict, saving stays disabled until the user reviews
+the latest note and explicitly chooses to keep the draft against that version. Forget requires a fresh read and
+confirmation after a conflict.
 
 Under `/api/memory/projects/:projectId`:
 

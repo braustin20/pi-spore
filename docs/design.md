@@ -141,10 +141,11 @@ What exists now:
 - **Project Agent:** open from Agents or Workspaces. The header names the project and Project Agent. Status belongs
   to the chat. The tabs (phone: chat picker) mark the current selection and label the active conversation separately.
   New chat sits beside the tabs or inside the phone picker. An older conversation shows Make active instead of the composer.
-  **Current work** keeps priority counts visible when folded and expands to a scrollable list of decisions, cards,
-  prerequisites, workspaces, pipelines, and last-known PRs. On phones the rows stack and the panel scrolls
-  separately from the conversation.
-- **Memory:** beside Chat, which opens first. The privacy notice explains what outside Git means and who may
+  **Current work** shows live priority counts. On desktop it expands inline. On phones it sits first in Chat
+  actions (⋯) and opens a scrollable sheet. Both show decisions, cards, prerequisites, workspaces, pipelines,
+  last-known PRs and Refresh.
+- **Memory:** beside Chat on desktop and below Current work in phone chat actions. Chat opens first.
+  From Memory, Chat returns to the selected phone conversation. The privacy notice explains what outside Git means and who may
   receive answers based on the notes. On wide screens the list sits beside the reader or editor. In narrow panes
   Notes returns to the list and Cancel leaves the editor. The list separates this project from global preferences.
   New starts in this project. Global saves and Forget name the impact on all projects. The reader shows plain
@@ -172,8 +173,8 @@ What exists now:
   selected title. Both lines truncate independently. Tap the title or chevron for a scrollable sheet with full
   names, separate Viewing and Active labels, New chat, and the two side chat options in ordinary workspaces.
   Projects & agents and Workspaces follow the chats. The context percentage opens token details when known.
-  Chat actions includes Close this chat. Chat and Memory or scrollable workspace tabs sit below the bar
-  and hide while typing with the keyboard open.
+  Chat actions includes Close this chat. Project Agent chats have no tabs or work strip below the bar.
+  Scrollable workspace tabs hide while typing with the keyboard open.
   Switching chats keeps unsent images in memory until leaving that workspace or Project Agent chat view.
 - **Composer:** the rounded, translucent box floats over the conversation. A compact pill above it shows
   the current activity and elapsed time. Away from the bottom a round down arrow at the right jumps to the

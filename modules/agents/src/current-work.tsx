@@ -1,8 +1,9 @@
 import { useApi } from "@pi-spore/module-api";
 import { COLUMN_TITLES, ProjectStatus, parse } from "@pi-spore/shared";
-import { Button, cn, Tooltip } from "@pi-spore/ui";
+import { Button, cn, Dialog, MenuItem, MenuLabel, Tooltip } from "@pi-spore/ui";
 import { ChevronRight, RefreshCw } from "lucide-react";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { ChatMenu, PhoneSheet } from "./phone-row.js";
 
 function useProjectStatus(projectId: string) {
   const api = useApi();
@@ -71,7 +72,8 @@ function useProjectStatus(projectId: string) {
       for (const stop of subscriptions.values()) stop();
     };
   }, [api, projectId]);
-  return { status, refreshing, refresh: async () => refresh.current?.() };
+  const counts = !status ? "Loading…" : status === "unavailable" ? "Unavailable" : summary(status);
+  return { status, counts, refreshing, refresh: async () => refresh.current?.() };
 }
 
 function quantity(n: number, noun: string, more = 0) {
@@ -285,8 +287,70 @@ function WorkRows({ status }: { status: ProjectStatus }) {
   );
 }
 
+export function PhoneProjectMenu({
+  projectId,
+  memoryHref,
+  children,
+}: {
+  projectId: string;
+  memoryHref: string;
+  children: ReactNode;
+}) {
+  const { status, counts, refreshing, refresh } = useProjectStatus(projectId);
+  const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const summaryLine = (
+    <span
+      aria-live="polite"
+      className={cn("block text-xs text-muted", status === "unavailable" && "text-warn")}
+    >
+      {counts}
+    </span>
+  );
+  return (
+    <>
+      <ChatMenu trigger={trigger}>
+        <MenuItem onSelect={() => setOpen(true)}>
+          <span className="flex-1">Current work{summaryLine}</span>
+          <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted" />
+        </MenuItem>
+        <MenuItem href={memoryHref}>
+          <span className="flex-1">
+            Memory
+            <span className="block text-xs text-muted">Project notes &amp; global preferences</span>
+          </span>
+          <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted" />
+        </MenuItem>
+        <MenuLabel>Chat</MenuLabel>
+        {children}
+      </ChatMenu>
+      <Dialog.Root open={open} onOpenChange={setOpen}>
+        <PhoneSheet title="Current work" returnFocus={trigger}>
+          <div className="flex items-center justify-between gap-2 border-b border-line px-2 py-2">
+            {summaryLine}
+            <Button
+              size="sm"
+              aria-label="Refresh current work"
+              aria-busy={refreshing}
+              onClick={refresh}
+            >
+              <RefreshCw aria-hidden="true" className={cn(refreshing && "animate-spin")} />
+              Refresh
+            </Button>
+          </div>
+          {status && status !== "unavailable" && (
+            <div className="flex flex-col gap-3 px-2 py-3 [&_a]:inline-flex [&_a]:min-h-11 [&_a]:max-w-full [&_a]:items-center">
+              <WorkRows status={status} />
+            </div>
+          )}
+        </PhoneSheet>
+      </Dialog.Root>
+    </>
+  );
+}
+
 export function CurrentWork({ projectId }: { projectId: string }) {
-  const { status, refreshing, refresh } = useProjectStatus(projectId);
+  const { status, counts, refreshing, refresh } = useProjectStatus(projectId);
   const ordinary = status && status !== "unavailable" && <WorkRows status={status} />;
   const [expanded, setExpanded] = useState(false);
   const id = useId();
@@ -311,7 +375,7 @@ export function CurrentWork({ projectId }: { projectId: string }) {
             status === "unavailable" && "text-warn",
           )}
         >
-          {!status ? "Loading…" : status === "unavailable" ? "Unavailable" : summary(status)}
+          {counts}
         </span>
         <Tooltip label="Refresh current work" side="bottom">
           <Button

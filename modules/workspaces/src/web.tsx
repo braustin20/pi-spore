@@ -1432,11 +1432,16 @@ export const workspacesWeb: WebModule = {
       title: "Project Agent",
       component: ProjectAgentsPage,
     });
-    host.addPage({
-      path: "/project-agents/:projectId/memory",
-      title: "Project Agent",
-      component: (props) => <ProjectAgentsPage {...props} memory />,
-    });
+    for (const path of [
+      "/project-agents/:projectId/memory",
+      "/project-agents/:projectId/chats/:chatId/memory",
+    ]) {
+      host.addPage({
+        path,
+        title: "Project Agent",
+        component: (props) => <ProjectAgentsPage {...props} memory />,
+      });
+    }
     host.addPage({
       path: "/project-agents/:projectId/chats/:chatId",
       title: "Project Agent",
