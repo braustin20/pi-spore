@@ -5,8 +5,8 @@ import type { RouterRequest } from "./router.js";
 import type { RouterSettings } from "./settings.js";
 
 const IMAGE = /\.(?:png|jpe?g|webp|gif|bmp)$/i;
-const SOURCE =
-  /\.(?:[cm]?[jt]sx?|css|scss|html?|vue|svelte|svg|cs|uxml|uss|prefab|unity|shader|swift|kt|dart)$/i;
+const TEXT =
+  /\.(?:[cm]?[jt]sx?|css|scss|html?|vue|svelte|svg|cs|uxml|uss|prefab|unity|shader|swift|kt|dart|md|txt|json|ya?ml|toml|xml|csv|sql|py|go|rs|java|rb|c|cpp|h)$/i;
 
 export function hasImages({ messages }: RouterRequest) {
   return messages.some(
@@ -45,16 +45,11 @@ export async function reviewedInputs(
       return "missing reference";
     }
     const kind = label.toLowerCase();
-    if (kind === "component" && !SOURCE.test(file)) return "missing reference";
-    if (kind === "approved mockup" && !IMAGE.test(file)) return "missing reference";
+    if (IMAGE.test(file)) {
+      if (kind === "component") return "missing reference";
+      image = true;
+    } else if (kind === "approved mockup" || !TEXT.test(file)) return "missing reference";
     if (kind !== "reference") adaptation = true;
-    else if (
-      !IMAGE.test(file) &&
-      !SOURCE.test(file) &&
-      !/\.(?:md|txt|json|ya?ml|toml|xml|csv|sql|py|go|rs|java|rb|c|cpp|h)$/i.test(file)
-    )
-      return "missing reference";
-    image ||= IMAGE.test(file);
   }
   if (jev.visual < settings.heavyThreshold && !adaptation) return "missing reference";
   return image ? "image" : "text";

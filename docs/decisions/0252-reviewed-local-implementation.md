@@ -1,7 +1,8 @@
 # 0252. Allow reviewed intermediate implementation on the local target
 
 - Status: Accepted; amends [0009](0009-model-routing.md), [0141](0141-router-ladders.md),
-  [0144](0144-routing-calibration.md) and [0251](0251-route-by-remaining-judgment.md).
+  [0144](0144-routing-calibration.md), [0213](0213-router-reads-measured-local-speed.md) and
+  [0251](0251-route-by-remaining-judgment.md).
 - Date: 2026-12-25
 - Requirements: R4.2, R4.3, R4.4, R4.7, R4.9, R4.10
 
@@ -20,7 +21,8 @@ no further review. Treating an intermediate task as routine to try it locally hi
   review eligibility rule.
 - Bind permission to the implementation turn. Do not carry it into another brief, fix, polish or cut. Leave
   ordinary chats, routine routing and fixed role selections alone.
-- Keep the judgment checks. Ask about required inputs in the same classifier call. Require explicit, accessible
+- Keep the judgment checks. Ask about required inputs in the same classifier call, but apply the additional
+  input checks only on rung 2. Require explicit, accessible
   workspace references for adaptation and catalog support for every required modality. Do not send file contents
   to prove access. Missing evidence needs rung 3; a target limitation needs cloud, not a different classification.
 - Use the same local budget, queue, latency and startup checks as rung 1. Fall back on the original rung;

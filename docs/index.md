@@ -264,7 +264,7 @@ section, update this map in the same change.
   Pi provider that already exists, when its endpoint and api match. Changed 0205; superseded by 0222 and 0235.
 - [0213](decisions/0213-router-reads-measured-local-speed.md): The router reads a measured snapshot of local prefill
   speed and passes the local target over when the first token would come too late; calibration splits outcomes by
-  model. Accepted; changes 0141 and 0144.
+  model. Accepted; changes 0141 and 0144; amended by 0252.
 - [0214](decisions/0214-last-fix-answers-each-finding.md): The last fix answers each finding, fixed or declined with a
   reason, so out-of-scope findings cost no extra run. Accepted; changes 0209 and narrows 0207.
 - [0215](decisions/0215-role-thinking-in-pi-settings.md): Settings can change a role's thinking level in Pi's
@@ -346,7 +346,7 @@ section, update this map in the same change.
 - [0251](decisions/0251-route-by-remaining-judgment.md): Classify implementation by the judgment still needed.
   Accepted; amends 0141 and 0144 and supersedes 0173; amended by 0252.
 - [0252](decisions/0252-reviewed-local-implementation.md): Allow reviewed intermediate implementation on the
-  local target. Accepted; amends 0009, 0141, 0144 and 0251.
+  local target. Accepted; amends 0009, 0141, 0144, 0213 and 0251.
 
 ## Hermes operator docs
 

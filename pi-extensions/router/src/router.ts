@@ -355,16 +355,6 @@ export class Router {
       request.reason === "user" &&
       message.match(/^Turn: (.+)$/m)?.[1] === this.reviewedTask;
     const jev = await this.classify(settings, brief, reviewed, ctx, request.signal);
-    let inputs: DecideInput["reviewed"];
-    if (reviewed && !("error" in jev)) {
-      const required = await reviewedInputs(ctx.cwd, brief, estimate.namedFiles, jev, settings);
-      const supported = target && lookup(ctx, target.model)?.input;
-      const images = required === "image" || hasImages(request);
-      if (required === "missing reference") inputs = required;
-      else if (target && (!supported?.includes("text") || (images && !supported.includes("image"))))
-        inputs = "unsupported input";
-      else inputs = "ready";
-    }
     let budget: number | undefined;
     let local: DecideInput["local"] = { missing: "no local target in the catalog" };
     let measured: Measured | undefined;
@@ -395,14 +385,19 @@ export class Router {
       }
     }
 
-    let decision = decide({
-      settings,
-      local,
-      estimate: estimate.total,
-      jev,
-      plans,
-      ...(inputs ? { reviewed: inputs } : {}),
-    });
+    const input = { settings, local, estimate: estimate.total, jev, plans };
+    let decision = decide(input);
+    if (decision.rung === 2 && reviewed && !("error" in jev)) {
+      const required = await reviewedInputs(ctx.cwd, brief, estimate.namedFiles, jev, settings);
+      const supported = target && lookup(ctx, target.model)?.input;
+      const images = required === "image" || hasImages(request);
+      let inputs: DecideInput["reviewed"];
+      if (required === "missing reference") inputs = required;
+      else if (target && (!supported?.includes("text") || (images && !supported.includes("image"))))
+        inputs = "unsupported input";
+      else inputs = "ready";
+      decision = decide({ ...input, reviewed: inputs });
+    }
     if (statsReasons.length > 0) {
       decision = { ...decision, reasons: [...decision.reasons, ...statsReasons] };
     }

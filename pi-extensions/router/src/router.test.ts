@@ -360,6 +360,17 @@ describe("Router: first request of a session", () => {
     }
   });
 
+  it("requires extra input proof only after a reviewed task reaches rung 2", async () => {
+    const { router } = harness({ env: reviewedEnv });
+    const request = userRequest(task(BRIEF));
+    const route = async (classify: () => unknown) =>
+      (await router.route(request, fakeContext(cwd, { classify }).ctx)).state;
+    const routine = { route: "local", rung: 1 };
+    expect(await route(() => jevResult(GOOD))).toMatchObject(routine);
+    expect(await route(() => reviewedResult({}, true))).toMatchObject(routine);
+    expect(await route(medium)).toMatchObject({ route: "cloud", rung: 3 });
+  });
+
   it("keeps a reviewed implementation on rung 2 locally only for its own turn", async () => {
     const model = "local/custom";
     writeSettings({ explore: 1, localTargets: [{ ...DEFAULT_SETTINGS.localTargets[0], model }] });
@@ -393,7 +404,7 @@ describe("Router: first request of a session", () => {
 
   it("checks the actual component or approved mockup and the target's image support", async () => {
     const { router } = harness({ env: reviewedEnv });
-    writeFileSync(join(cwd, "src/Row.tsx"), "export const Row = () => <div />;");
+    writeFileSync(join(cwd, "src/Row.py"), "class Row: inset = 8");
     writeFileSync(
       join(cwd, "row.gif"),
       Buffer.from("R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==", "base64"),
@@ -406,8 +417,8 @@ describe("Router: first request of a session", () => {
       const brief = `Adapt Row, copying the 8px inset and icon. Edit src/Row.tsx.\n${reference}`;
       return (await router.route(userRequest(task(brief)), ctx)).state;
     };
-    expect(await adapt("Component: src/Row.tsx")).toMatchObject({ route: "local", rung: 2 });
-    expect(await adapt("Compare screenshots.\nComponent: src/Row.tsx", false, true)).toMatchObject({
+    expect(await adapt("Component: src/Row.py")).toMatchObject({ route: "local", rung: 2 });
+    expect(await adapt("Compare screenshots.\nComponent: src/Row.py", false, true)).toMatchObject({
       route: "cloud",
       rung: 2,
     });

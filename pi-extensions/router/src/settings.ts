@@ -315,9 +315,9 @@ export interface RouterSettings {
   large: number;
   /** Most sessions that may wait for a busy local target; more go to the cloud. */
   maxQueued: number;
-  /** Local first-token time, in whole seconds, above which the cloud takes a rung-1 task. 0 means no limit. */
+  /** Local first-token time, in whole seconds, above which the task goes to the cloud. 0 means no limit. */
   localMaxFirstTokenSeconds: number;
-  /** Chance a routine worker task goes local when only "straightforward" fails. */
+  /** Legacy setting retained for compatibility. It no longer changes routing. */
   explore: number;
   /** The straightforward bar under usage pressure. */
   pressureThreshold: number;

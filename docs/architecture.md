@@ -1542,7 +1542,7 @@ See [ADR 0009](decisions/0009-model-routing.md), [ADR 0010](decisions/0010-local
      reporting instructions or handoff notes. The estimate still counts the whole message. Missing worker heading,
      blank task or more than 16,000 characters of task text means rung 3 rather than scoring a fragment.
      For an authorized implementation, add one `inputs` choice to the same call: text only, images required, or
-     insufficient evidence. Either text or image must reach `router.threshold`. Include required screenshot checks.
+     insufficient evidence. Include required screenshot checks. Only rung 2 uses this answer.
   3. Pick the rung from the good-answer probabilities, in this order:
      - Rung 3 for classifier failure, estimate above `router.large`, `bounded` (finite scope and checkable end) or
        `explicit` (clear requirements and necessary reference evidence) below `router.threshold`, or `design`
@@ -1553,7 +1553,8 @@ See [ADR 0009](decisions/0009-model-routing.md), [ADR 0010](decisions/0010-local
        existing component or available approved mockup can qualify.
      - Otherwise rung 1 if `straightforward` reaches `router.threshold` (`router.pressureThreshold` under pressure),
        else rung 2. No exploration draw changes the rung.
-     - For authorized tasks, verify every declared reference. Use one plain workspace-relative path per line:
+     - For authorized rung 2 tasks, require text or image confidence at `router.threshold` or above and verify
+       every declared reference. Use one plain workspace-relative path per line:
        `Component: src/Row.tsx`, `Approved mockup: art/row.png` or `Reference: docs/spec.md`. Visual adaptation
        needs a component source or approved mockup image, not just a file to edit. Require readable, nonempty
        regular files counted in the estimate, without symlinks or traversal. Check metadata, not file contents.
@@ -1561,7 +1562,7 @@ See [ADR 0009](decisions/0009-model-routing.md), [ADR 0010](decisions/0010-local
   4. Pick the plan: the first ladder plan that is not full. A plan with no fresh numbers counts as having room; the
      reason says "usage unknown". If every plan is full, the route is `wait`: the request ends with an error that
      names the first reset, and no state is stored, so the next message routes again.
-  5. Try local on rung 1 and on rung 2 with the task authorization above. For reviewed work require catalog
+  5. Try local on rung 1 and on rung 2 with the task authorization above. For rung 2 require catalog
      support for text and, when required by the brief, declared images or attachments, image input. The estimate
      must fit the first catalog target's budget (default 50% of its context) and the queue must be short (below).
      Otherwise use the chosen rung's cloud model.

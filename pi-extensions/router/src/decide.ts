@@ -99,23 +99,24 @@ function rungFor(input: DecideInput, threshold: number): { rung: Rung; why: stri
   if (estimate > settings.large) {
     unresolved.push(`estimate ${estimate} tokens is over router.large ${settings.large}`);
   }
-  if (input.reviewed === "missing reference") {
-    unresolved.push("required reference missing or uncertain");
-  }
   if (unresolved.length) return { rung: 3, why: unresolved };
 
   const substantial = failures("visual", "foundational");
-  if (substantial.length) return { rung: 2, why: substantial };
-  if (jev.straightforward >= threshold) {
+  if (!substantial.length && jev.straightforward >= threshold) {
     return { rung: 1, why: [`routine task; straightforward reaches ${threshold}`] };
   }
-  return { rung: 2, why: [probability("straightforward", jev, threshold)] };
+  if (input.reviewed === "missing reference") {
+    return { rung: 3, why: ["required reference missing or uncertain"] };
+  }
+  return {
+    rung: 2,
+    why: substantial.length ? substantial : [probability("straightforward", jev, threshold)],
+  };
 }
 
 /** Why the local target cannot take the task now; undefined when it can. */
-function localBlock({ local, estimate, settings, reviewed }: DecideInput): string | undefined {
+function localBlock({ local, estimate, settings }: DecideInput): string | undefined {
   if ("missing" in local) return local.missing;
-  if (reviewed === "unsupported input") return "local model does not support required inputs";
   if (estimate > local.budget) {
     return `estimate ${estimate} tokens is over the local budget of ${local.budget}`;
   }
@@ -148,8 +149,12 @@ export function decide(input: DecideInput): Decision {
   const base = { rung, pressure, threshold };
 
   let notLocal: string[] = [];
-  if (rung === 2 && !input.reviewed) {
-    notLocal = ["no reviewed implementation task with required gates"];
+  if (rung === 2 && input.reviewed !== "ready") {
+    notLocal = [
+      input.reviewed === "unsupported input"
+        ? "local model does not support required inputs"
+        : "no reviewed implementation task with required gates",
+    ];
   } else if (rung !== 3) {
     if (rung === 2) rungReasons.push("reviewed implementation with required gates");
     const block = localBlock(input);

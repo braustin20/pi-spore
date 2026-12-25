@@ -100,8 +100,7 @@ export const WORKER_BRIEF = "## Brief\n\n";
 export const MAX_PROMPT_CHARS = 16_000;
 
 /**
- * Reads the good-answer probabilities from a classifier result. Throws when the result is an error or an answer is
- * missing or malformed, so the router records why and goes to rung 3.
+ * The six classification answers are required. Only reviewed rung 2 needs the extra input evidence.
  */
 export function readAnswers(result: unknown, reviewed: boolean): JevAnswers {
   const { stopReason, errorMessage, answers } = (result ?? {}) as {
@@ -114,21 +113,27 @@ export function readAnswers(result: unknown, reviewed: boolean): JevAnswers {
       `Classifier failed (${String(stopReason)})${typeof errorMessage === "string" ? `: ${errorMessage}` : ""}`,
     );
   }
-  const score = (question: Question | "inputs", choice: string): number => {
+  const score = (question: Question | "inputs", choice: string) => {
     const answer = answers?.[question] as
       | { type?: unknown; probabilities?: Record<string, unknown> }
       | undefined;
     const probability = answer?.probabilities?.[choice];
     if (
-      answer?.type !== "choice" ||
-      typeof probability !== "number" ||
-      !(probability >= 0 && probability <= 1)
-    ) {
+      answer?.type === "choice" &&
+      typeof probability === "number" &&
+      probability >= 0 &&
+      probability <= 1
+    )
+      return probability;
+  };
+  const read = (question: Question) => {
+    const probability = score(question, GOOD[question]);
+    if (probability === undefined)
       throw new Error(`Classifier gave no usable answer to "${question}"`);
-    }
     return probability;
   };
-  const read = (question: Question) => score(question, GOOD[question]);
+  const textInputs = reviewed ? score("inputs", "text") : undefined;
+  const imageInputs = reviewed ? score("inputs", "image") : undefined;
   return {
     bounded: read("bounded"),
     explicit: read("explicit"),
@@ -136,8 +141,6 @@ export function readAnswers(result: unknown, reviewed: boolean): JevAnswers {
     straightforward: read("straightforward"),
     foundational: read("foundational"),
     design: read("design"),
-    ...(reviewed
-      ? { textInputs: score("inputs", "text"), imageInputs: score("inputs", "image") }
-      : {}),
+    ...(textInputs !== undefined && imageInputs !== undefined ? { textInputs, imageInputs } : {}),
   };
 }
