@@ -1,11 +1,12 @@
 // @vitest-environment happy-dom
 import { type ApiClient, ApiContext, type WebHost } from "@pi-spore/module-api";
 import { type Agent, type ChatMessage, emptyChat, type Workspace } from "@pi-spore/shared";
-import { PHONE_QUERY, TooltipProvider } from "@pi-spore/ui";
+import { PHONE_QUERY, PhoneHeaderSlot, TooltipProvider } from "@pi-spore/ui";
 import type { ComponentType } from "react";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { writeDraft } from "./drafts.js";
 import { agentsWeb } from "./web.js";
 import type { AgentsWeb } from "./web-contract.js";
 
@@ -79,11 +80,12 @@ describe("chat panels", () => {
       getBlob: async () => new Blob(),
       send: vi.fn(async () => ({})),
       subscribe: (topic: string, onEvent: (event: unknown) => void) => {
-        if (topic === `agent:${agent.id}`) {
+        const selected = agents.find((chat) => topic === `agent:${chat.id}`);
+        if (selected) {
           emit = onEvent;
           onEvent({
             type: "snapshot",
-            agent,
+            agent: selected,
             chat: {
               messages,
               running: [],
@@ -96,13 +98,16 @@ describe("chat panels", () => {
       },
     } as unknown as ApiClient;
     container = document.body.appendChild(document.createElement("div"));
-    root = createRoot(container);
-    const select = (chatId: string) =>
+    const slot = container.appendChild(document.createElement("header"));
+    root = createRoot(container.appendChild(document.createElement("main")));
+    const select = (chatId: string, shown = workspace) =>
       act(async () => {
         root?.render(
           <ApiContext value={api}>
             <TooltipProvider>
-              <Pane workspace={workspace} chatId={chatId} />
+              <PhoneHeaderSlot value={slot}>
+                <Pane workspace={shown} chatId={chatId} />
+              </PhoneHeaderSlot>
             </TooltipProvider>
           </ApiContext>,
         );
@@ -567,7 +572,18 @@ describe("chat panels", () => {
     expect(geometry.top).toBe(1240);
   });
 
-  async function attachImage(section: HTMLElement) {
+  async function attachImage(section: HTMLElement, delay?: Promise<void>) {
+    vi.stubGlobal(
+      "FileReader",
+      class {
+        result = "data:image/png;base64,ZGF0YQ==";
+        onload?: () => void;
+        async readAsDataURL() {
+          await delay;
+          this.onload?.();
+        }
+      },
+    );
     const picker = section.querySelector('input[type="file"]') as HTMLInputElement;
     Object.defineProperty(picker, "files", {
       value: [new File(["data"], "draft.png", { type: "image/png" })],
@@ -575,8 +591,82 @@ describe("chat panels", () => {
     await act(async () => {
       picker.dispatchEvent(new Event("change", { bubbles: true }));
     });
-    await vi.waitFor(() => expect(section.querySelector('img[alt="draft.png"]')).not.toBeNull());
+    if (!delay) expect(section.querySelector('img[alt="draft.png"]')).not.toBeNull();
   }
+
+  it("discards a desktop image that finishes loading after switching chats", async () => {
+    const side = { ...agent, id: "other", kind: "side" } as const;
+    const { section, select } = await renderChat([], false, [agent, side]);
+    const read = Promise.withResolvers<void>();
+    await attachImage(section, read.promise);
+    await select(side.id);
+    await act(async () => read.resolve());
+    await select(agent.id);
+    expect(container?.querySelector('img[alt="draft.png"]')).toBeNull();
+  });
+
+  it("keeps a pending phone image send locked only in its chat across switches", async () => {
+    const side = { ...agent, id: "other", kind: "side" } as const;
+    writeDraft(localStorage, side.id, "Other draft");
+    const { section, select, send } = await renderChat([], true, [agent, side]);
+    const submit = () =>
+      [...document.querySelectorAll("button")].find((b) => b.textContent === "Send");
+    await attachImage(section);
+    const prompt = Promise.withResolvers<unknown>();
+    vi.mocked(send).mockClear().mockReturnValueOnce(prompt.promise);
+    await act(async () => submit()?.click());
+    await select(side.id);
+    expect(submit()?.disabled).toBe(false);
+    await select(agent.id);
+    expect(container?.querySelector('img[alt="draft.png"]')).not.toBeNull();
+    act(() => {
+      container
+        ?.querySelector("textarea")
+        ?.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Enter" }));
+    });
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(submit()?.disabled).toBe(true);
+    await act(async () => prompt.resolve({}));
+    expect(container?.querySelector('img[alt="draft.png"]')).toBeNull();
+    await attachImage(container?.querySelector("section") as HTMLElement);
+    expect(submit()?.disabled).toBe(false);
+  });
+
+  it("keeps phone drafts and images with their chat until leaving the workspace", async () => {
+    const side = { ...agent, id: "other", kind: "side" } as const;
+    writeDraft(localStorage, agent.id, "Draft");
+    const { section, select, send } = await renderChat([], true, [agent, side]);
+    const draft = () => container?.querySelector("textarea")?.value;
+    const image = () => container?.querySelector('img[alt="draft.png"]');
+    await attachImage(section);
+    const trigger = container?.querySelector<HTMLButtonElement>(
+      'header button[aria-haspopup="dialog"]',
+    );
+    await act(async () => trigger?.click());
+    const close = document.querySelector<HTMLButtonElement>('[role=dialog] [aria-label="Close"]');
+    expect(close).not.toBeNull();
+    await act(async () => close?.click());
+    expect(draft()).toBe("Draft");
+    expect(image()).not.toBeNull();
+    await select(side.id);
+    expect(draft()).toBe("");
+    expect(image()).toBeNull();
+    await attachImage(container?.querySelector("section") as HTMLElement);
+    const submit = [...document.querySelectorAll("button")].find((b) => b.textContent === "Send");
+    await act(async () => submit?.click());
+    expect(send).toHaveBeenCalledWith("POST", "agents/other/prompt", {
+      message: "",
+      images: [{ mimeType: "image/png", data: "ZGF0YQ==" }],
+    });
+    expect(image()).toBeNull();
+    await select(agent.id);
+    expect(draft()).toBe("Draft");
+    expect(image()).not.toBeNull();
+    await select(agent.id, { ...workspace, id: "w2" });
+    await select(agent.id);
+    expect(draft()).toBe("Draft");
+    expect(image()).toBeNull();
+  });
 
   it("keeps a small phone reading gap when removing an image and closing the keyboard", async () => {
     const observers = new Map<Element, () => void>();

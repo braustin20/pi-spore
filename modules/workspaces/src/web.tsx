@@ -74,7 +74,7 @@ import { useAgentRead } from "./agent-read.js";
 import { ago, groupByProject, type ProjectGroup, reduceWorkspaceList } from "./list.js";
 import { defaultWidths, layoutPanels, type PanelSize, phonePane } from "./panel-layout.js";
 import { useExternalVisit, useProjectAgentVisits } from "./project-agent-visits.js";
-import { externalHref, ProjectAgents } from "./project-agents.js";
+import { externalHref, PhoneDestinations, ProjectAgents } from "./project-agents.js";
 import {
   type CreateWorkspaceFormProps,
   type ExternalAgents,
@@ -1093,7 +1093,11 @@ function WorkspacesView({
     );
   } else if (workspace) {
     middle = Main ? (
-      <Main workspace={workspace} {...(params.chatId ? { chatId: params.chatId } : {})} />
+      <Main
+        workspace={workspace}
+        phoneDestinations={<PhoneDestinations />}
+        {...(params.chatId ? { chatId: params.chatId } : {})}
+      />
     ) : (
       <EmptyState icon={Layers} title={workspace.name}>
         No module shows a workspace here.
@@ -1179,36 +1183,30 @@ function WorkspacesView({
             data-hide-while-typing
             className="flex h-11 shrink-0 items-center border-b border-line"
           >
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label="Workspaces"
-              onClick={() => openPane("list")}
-            >
-              <Menu />
-            </Button>
+            {(!workspace || !Main) && (
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label="Workspaces"
+                onClick={() => openPane("list")}
+              >
+                <Menu />
+              </Button>
+            )}
             {workspace && (
-              <>
-                <h1
-                  title={workspace.name}
-                  className="m-0 flex-1 truncate pr-2 text-sm font-semibold"
-                >
-                  {workspace.name}
-                </h1>
-                <div className="flex max-w-1/2 gap-1 overflow-x-auto pr-2 [scrollbar-width:none]">
-                  {paneTabs.map((candidate) => (
-                    <Button
-                      key={candidate.id}
-                      variant="ghost"
-                      size="sm"
-                      className="min-w-11 focus-visible:-outline-offset-2"
-                      onClick={() => openPane(candidate.id)}
-                    >
-                      {candidate.title}
-                    </Button>
-                  ))}
-                </div>
-              </>
+              <div className="flex gap-1 overflow-x-auto px-2 [scrollbar-width:none]">
+                {paneTabs.map((candidate) => (
+                  <Button
+                    key={candidate.id}
+                    variant="ghost"
+                    size="sm"
+                    className="min-w-11 focus-visible:-outline-offset-2"
+                    onClick={() => openPane(candidate.id)}
+                  >
+                    {candidate.title}
+                  </Button>
+                ))}
+              </div>
             )}
           </div>
         )}

@@ -1,76 +1,111 @@
-import { Button, Menu, MenuItem } from "@pi-spore/ui";
-import { ChevronDown } from "lucide-react";
-import {
-  type ChatBarProps,
-  group,
-  hint,
-  ICONS,
-  isWorking,
-  label,
-  NEW_CHATS,
-  SR_LABELS,
-} from "./chats.js";
+import { Button, Dialog, ListRow, SectionLabel } from "@pi-spore/ui";
+import { ChevronDown, ChevronRight, Plus, X } from "lucide-react";
+import type { ReactNode } from "react";
+import { type ChatBarProps, group, hint, isWorking, label, NEW_CHATS } from "./chats.js";
 
-export function PhoneChatPicker({ href, chats, selected, planner }: ChatBarProps) {
+const descriptions = {
+  worker: "Active",
+  side: "Side chat · Read-only",
+  stage: "Pipeline stage",
+  older: "Earlier · Read-only",
+};
+
+export function PhoneChatPicker({
+  bar,
+  name,
+  status,
+  destinations,
+}: {
+  bar: ChatBarProps;
+  name: string;
+  status: ReactNode;
+  destinations: ReactNode;
+}) {
+  const { href, chats, selected, planner, canStart, onNew } = bar;
+  const identity = `${name} · ${planner ? "Project Agent" : "Workspace"}`;
   return (
-    <Menu
-      trigger={
-        <Button
-          variant="ghost"
-          size="sm"
-          aria-label={`Chats: ${label(selected)}`}
-          className={
-            planner
-              ? "min-w-11 max-w-full bg-accent/20 text-sm text-accent-strong"
-              : "min-w-11 flex-1 justify-start text-sm text-fg"
-          }
+    <Dialog.Root>
+      <Dialog.Trigger asChild>
+        <button
+          type="button"
+          className="flex min-h-11 w-full cursor-pointer items-center gap-1 rounded-lg text-left hover:bg-raised focus-visible:-outline-offset-2"
         >
-          <span className="min-w-0 truncate">{label(selected)}</span>
-          <ChevronDown />
-        </Button>
-      }
-    >
-      {chats.map((chat) => {
-        const kind = group(chat);
-        const Icon = ICONS[kind];
-        return (
-          <MenuItem
-            key={chat.id}
-            href={`${href}/chats/${chat.id}`}
-            current={chat.id === selected.id}
-            title={`${label(chat)}. ${hint(chat)}`}
+          <span className="sr-only">Switch conversation: </span>
+          <span className="min-w-0 flex-1">
+            <span className="flex items-center gap-1 text-xs font-normal text-muted">
+              <span className="truncate">{identity}</span>
+              {status}
+            </span>
+            <span className="block truncate text-sm font-semibold">{label(selected)}</span>
+          </span>
+          <ChevronDown aria-hidden="true" className="size-4 shrink-0 text-muted" />
+        </button>
+      </Dialog.Trigger>
+      <Dialog.Portal>
+        <Dialog.Overlay className="fixed inset-x-0 top-[var(--app-top,0px)] z-50 flex h-[var(--app-height,100dvh)] items-end bg-bg/75 pt-[env(safe-area-inset-top)]">
+          <Dialog.Content
+            aria-describedby={undefined}
+            className="flex max-h-[90%] w-full flex-col rounded-t-2xl border border-line bg-panel pt-3 pr-[max(0.75rem,env(safe-area-inset-right))] pb-[max(0.75rem,env(safe-area-inset-bottom))] pl-[max(0.75rem,env(safe-area-inset-left))]"
           >
-            <Icon aria-hidden="true" className="size-3.5 shrink-0" />
-            <span className="truncate">{label(chat)}</span>
-            {planner && chat.active && <span className="shrink-0 text-xs text-muted">Active</span>}
-            {planner && chat.id === selected.id && (
-              <span className="ml-auto text-accent-strong">Viewing</span>
-            )}
-            {kind !== "worker" && <span className="sr-only">{SR_LABELS[kind]}</span>}
-          </MenuItem>
-        );
-      })}
-    </Menu>
-  );
-}
-
-/** Actions that have their own buttons in the desktop tab bar. */
-export function PhoneChatItems({ selected, canStart, planner, onNew, onClose }: ChatBarProps) {
-  return (
-    <>
-      {!planner &&
-        NEW_CHATS.map((item) => (
-          <MenuItem
-            key={item.label}
-            onSelect={() => onNew(item.kind, item.fork)}
-            disabled={!canStart}
-          >
-            {item.label}
-          </MenuItem>
-        ))}
-      <MenuItem onSelect={() => onClose(selected)} disabled={isWorking(selected)}>
-        Close this chat
-      </MenuItem>
-    </>
+            <div className="flex shrink-0 items-center justify-between border-b border-line">
+              <Dialog.Title className="m-0 px-3 py-3 text-base font-semibold">
+                Switch conversation
+              </Dialog.Title>
+              <Dialog.Close asChild>
+                <Button variant="ghost" size="icon" aria-label="Close">
+                  <X />
+                </Button>
+              </Dialog.Close>
+            </div>
+            <div className="overflow-y-auto overscroll-contain text-sm [overflow-wrap:anywhere]">
+              <SectionLabel className="px-3 pb-1 pt-4">{identity}</SectionLabel>
+              <nav aria-label="Chats">
+                {chats.map((chat) => {
+                  const viewing = chat.id === selected.id;
+                  return (
+                    <Dialog.Close key={chat.id} asChild>
+                      <ListRow
+                        href={`${href}/chats/${encodeURIComponent(chat.id)}`}
+                        selected={viewing}
+                        title={hint(chat)}
+                        className="flex min-h-14 items-center gap-2"
+                      >
+                        <span className="min-w-0 flex-1">
+                          <bdi>{label(chat)}</bdi>
+                          <span className="block text-xs text-muted">
+                            {descriptions[group(chat)]}
+                            {isWorking(chat) && " · Working"}
+                          </span>
+                        </span>
+                        {viewing ? (
+                          <span className="text-accent-strong">Viewing</span>
+                        ) : (
+                          <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted" />
+                        )}
+                      </ListRow>
+                    </Dialog.Close>
+                  );
+                })}
+              </nav>
+              {NEW_CHATS.map((item) =>
+                planner && item.kind === "side" ? null : (
+                  <Dialog.Close key={item.label} asChild>
+                    <Button
+                      variant="ghost"
+                      className="w-full justify-start px-3 text-fg"
+                      disabled={!canStart}
+                      onClick={() => onNew(item.kind, item.fork)}
+                    >
+                      <Plus aria-hidden="true" /> {item.label}
+                    </Button>
+                  </Dialog.Close>
+                ),
+              )}
+              {destinations}
+            </div>
+          </Dialog.Content>
+        </Dialog.Overlay>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 }
