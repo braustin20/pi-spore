@@ -76,7 +76,7 @@ describe("a revise run", () => {
       env: scriptEnv(script),
       extraModules: [module],
       roleDefaults: async (role) =>
-        role === "reviewer" ? { provider: "fake", modelId: "strong" } : {},
+        role === "reviewer" ? { provider: "fake", modelId: "mid" } : {},
     });
     writeTiers(server.paths.root, TIERS);
     const { workspaceId, agentId, folder } = await workspace(server, name, {
@@ -152,8 +152,6 @@ describe("a revise run", () => {
 
     const run = await revise();
     await until(async () => (await getRun(server, run.id)).blocked !== undefined);
-    // The fresh worker runs on the worker role default, which the review's min_strength_over needs a tier for.
-    writeTiers(server.paths.root, { ...TIERS, "fake/fake-1": "local" });
     await json(await server.request("POST", `/api/pipelines/runs/${run.id}/fresh`));
     await untilState(server, run.id, "passed");
 
@@ -220,16 +218,19 @@ describe("a revise run", () => {
     expect(diff.content).not.toContain("+before line");
   });
 
-  it("passes after an approve and the gates", async () => {
+  it("passes a heavy worker's revision after medium review and the gates", async () => {
     const { server, revise } = await afterFirstRun("approve", {
-      worker: [DONE, FIX],
+      worker: [DONE, { ...FIX, model: "fake/strong" }],
       reviewer: [LOOKS_FINE, APPROVE],
     });
 
     const run = await revise();
     await untilState(server, run.id, "passed");
 
-    expect(kinds(await getRun(server, run.id))).toEqual(["task1", "review1"]);
+    expect((await getRun(server, run.id)).turns).toMatchObject([
+      { kind: "task", model: "fake/strong" },
+      { kind: "review", model: "fake/mid" },
+    ]);
     expect(ran()).toEqual(["check", "test"]);
   });
 

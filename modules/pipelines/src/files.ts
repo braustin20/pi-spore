@@ -25,7 +25,6 @@ role = "reviewer"
 rounds = 2
 fix_passes = 1
 early_stop = "jev"
-min_strength_over = "implement"
 
 [[stage]]
 name = "adversarial"
@@ -55,7 +54,6 @@ role = "reviewer"
 rounds = 2
 fix_passes = 1
 early_stop = "jev"
-min_strength_over = "implement"
 
 [[stage]]
 name = "gates"
@@ -77,7 +75,6 @@ name = "review"
 role = "reviewer"
 rounds = 1
 fix_passes = 1
-min_strength_over = "fix"
 
 [[stage]]
 name = "gates"
@@ -238,13 +235,6 @@ function checkStages(
       throw bad(
         `${where}: with_previous = true needs a stage before it in the group; the worker stage is never in a group`,
       );
-    if (stage.min_strength_over !== undefined) {
-      const earlier = stages
-        .slice(0, index)
-        .find((other) => other.name === stage.min_strength_over);
-      if (earlier?.role !== "worker")
-        throw bad(`${where}: min_strength_over must name an earlier worker stage`);
-    }
   });
   if (stages[0]?.role !== "worker") throw bad("the first stage must be the worker stage");
 }

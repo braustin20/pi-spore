@@ -1,6 +1,7 @@
 # 0152. A cloud reviewer may sit on the worker's own tier
 
-- Status: Accepted; changes [0023](0023-model-tiers.md) and [0140](0140-pipeline-stage-agents.md) in part
+- Status: Superseded by [0257](0257-tier-independent-review.md).
+- Changes [0023](0023-model-tiers.md) and [0140](0140-pipeline-stage-agents.md) in part.
 - Date: 2026-11-08
 - Requirements: R4.4
 

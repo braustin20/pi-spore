@@ -391,9 +391,9 @@ describe("reviewing a declined PR", () => {
     expect(await covered()).toBe(false);
     rmSync(join(workspace.path, "dirty"));
     writeTiers(server.paths.root, { ...TIERS, "fake/fake-1": "heavy", "fake/strong": "medium" });
-    expect(await run(review)).toMatchObject({ state: "failed", turns: [] });
-    writeTiers(server.paths.root, { ...TIERS, "fake/fake-1": "heavy" });
-    expect((await run(review)).state).toBe("failed");
+    expect(await run(review)).toMatchObject({ state: "passed", turns: [{ model: "fake/mid" }] });
+    expect(await covered()).toBe(true);
+    edit("third");
     expect(await covered()).toBe(false);
   });
 
@@ -576,7 +576,7 @@ describe("reviewing a declined PR", () => {
     expect(await run(review)).toMatchObject({ state: "failed", turns: [] });
   });
 
-  it("checks actual delegated author strength and never counts a last fix with only green gates", {
+  it("certifies lower-tier review of delegated work but not a last fix with only green gates", {
     timeout: 15_000,
   }, async () => {
     const { run, covered } = await refinement({
@@ -586,7 +586,8 @@ describe("reviewing a declined PR", () => {
     });
     await run({ brief, pipeline: "light" });
     expect(await covered()).toBe(true);
-    expect((await run(review)).state).toBe("failed");
+    expect((await run(review)).state).toBe("passed");
+    expect(await covered()).toBe(true);
     const fixed = await run({ brief });
     expect(fixed.state).toBe("passed");
     expect(kinds(fixed)).toEqual(["task1", "review1", "review1", "fix1"]);

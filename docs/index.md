@@ -69,7 +69,7 @@ section, update this map in the same change.
 - [0008](decisions/0008-questions-up-the-chain.md): Questions go up the chain as durable deliveries. Accepted;
   amended by 0230 for ordinary orchestrator questions, 0249 for ordinary inquiries, 0250, 0253 and 0254.
 - [0009](decisions/0009-model-routing.md): A router virtual model sends bounded tasks to local models. Accepted;
-  superseded in part by 0141 and amended by 0256.
+  superseded in part by 0141 and amended by 0256 and 0257.
 - [0010](decisions/0010-local-model-queue.md): Local models run one job at a time; others wait. Accepted.
 - [0011](decisions/0011-unity-support.md): Unity support as a module: copy, editor lease, batch-mode gates.
   Accepted.
@@ -89,7 +89,7 @@ section, update this map in the same change.
 - [0022](decisions/0022-usage-tracking.md): Track subscription usage and use it in routing. Accepted; Codex
   polling in 0153.
 - [0023](decisions/0023-model-tiers.md): Models are ranked by an editable tier list. Accepted; superseded in part
-  by 0141 and 0152.
+  by 0141, 0152 and 0257.
 - [0024](decisions/0024-routing-thresholds.md): Starting router thresholds and spill to Codex. Accepted;
   superseded in part by 0141.
 - [0025](decisions/0025-agents-without-pi-lens.md): pi-spore agents run without pi-lens and get a `check` tool.
@@ -132,9 +132,9 @@ section, update this map in the same change.
 - [0121](decisions/0121-retention.md): Delete the data of finished work after a retention time. Accepted.
 - [0130](decisions/0130-merge-on-the-users-word.md): An agent merges a PR only on the user's word. Accepted.
 - [0140](decisions/0140-pipeline-stage-agents.md): Pipeline stages run on stage agents; Jev answers inside the
-  report tool. Accepted; superseded in part by 0152 and 0169; changed in part by 0198 and 0244.
+  report tool. Accepted; superseded in part by 0152, 0169 and 0257; changed in part by 0198 and 0244.
 - [0141](decisions/0141-router-ladders.md): The router picks a rung on a ladder of cloud plans. Accepted;
-  changed by 0213, 0255 and 0256; eager catalog failure superseded by 0217.
+  changed by 0213, 0255, 0256 and 0257; eager catalog failure superseded by 0217.
 - [0142](decisions/0142-merge-button.md): pi-spore merges a PR only when the user clicks Merge and confirms.
   Accepted; superseded in part by 0164; amended by 0250.
 - [0143](decisions/0143-phone-over-tailscale-serve.md): A phone reaches pi-spore through `tailscale serve`, checked
@@ -145,7 +145,7 @@ section, update this map in the same change.
   commits only after its gates pass. Accepted; coordinator card tools in 0154.
 - [0151](decisions/0151-run-cancel-handover-and-pr-approval.md): A run can be cancelled, follows the active chat,
   and opens its PR on the user's approval. Accepted; changed by 0157, 0165, 0183 and 0253.
-- [0152](decisions/0152-equal-tier-reviews.md): A cloud reviewer may sit on the worker's own tier. Accepted.
+- [0152](decisions/0152-equal-tier-reviews.md): A cloud reviewer may sit on the worker's own tier. Superseded by 0257.
 - [0153](decisions/0153-poll-codex-usage.md): Codex usage is polled with the Codex CLI login. Accepted.
 - [0154](decisions/0154-coordinator-adds-cards.md): A run's coordinator adds follow-up cards, but never changes or
   starts them. Accepted.
@@ -154,14 +154,14 @@ section, update this map in the same change.
   falls back to `--force`. Accepted.
 - [0157](decisions/0157-finished-run-follows-the-active-chat.md): A finished run follows the active chat too.
   Accepted; changed by 0165 and 0253.
-- [0158](decisions/0158-revise-lane-is-a-fix-pass.md): revise_lane is a short fix pass. Accepted.
+- [0158](decisions/0158-revise-lane-is-a-fix-pass.md): revise_lane is a short fix pass. Accepted; amended by 0257.
 - [0159](decisions/0159-phone-layout.md): A phone layout below 768 px. Accepted; changed in part by 0196.
 - [0160](decisions/0160-guard-the-server-from-agents.md): Agents cannot stop the pi-spore server, and get a dev
   server instead. Accepted.
 - [0161](decisions/0161-dev-server-for-the-user.md): The dev server keeps its home and has a sample project.
   Accepted.
 - [0162](decisions/0162-orchestrator-starts-pipeline-runs.md): The orchestrator sends each slice through the
-  workspace's pipeline. Accepted; amended by 0244 for declined PRs, 0250 and 0254.
+  workspace's pipeline. Accepted; amended by 0244 for declined PRs, 0250, 0254 and 0257.
 - [0163](decisions/0163-card-work-ends-with-a-pr-by-approval.md): Card work ends with a PR, opened on the user's
   approval. Accepted; amended by 0244 for resubmission and 0250.
 - [0164](decisions/0164-merge-when-checks-pass.md): "Open and merge when checks pass" on the workspace PR approval.
@@ -193,7 +193,7 @@ section, update this map in the same change.
 - [0177](decisions/0177-unity-worktree-library-drops-bee.md): A Unity worktree gets a copied Library without
   `Library/Bee`. Accepted.
 - [0178](decisions/0178-parallel-reviews-and-early-gates.md): Read-only stages of a pipeline run together in a
-  parallel group. Accepted; amended by 0242 and 0244.
+  parallel group. Accepted; amended by 0242, 0244 and 0257.
 - [0179](decisions/0179-stage-agents-ask-the-asking-chat.md): A stage agent asks the chat that started its
   pipeline, and the stage waits for the answer. Accepted; amended by 0253.
 - [0180](decisions/0180-lanes-name-their-card.md): A lane names its card, and pi-spore moves the card with the run.
@@ -353,7 +353,9 @@ section, update this map in the same change.
 - [0255](decisions/0255-route-by-remaining-judgment.md): Classify implementation by the judgment still needed.
   Accepted; amends 0141 and 0144 and supersedes 0173; amended by 0256.
 - [0256](decisions/0256-reviewed-local-implementation.md): Allow reviewed intermediate implementation on the
-  local target. Accepted; amends 0009, 0141, 0144, 0213 and 0255.
+  local target. Accepted; amends 0009, 0141, 0144, 0213 and 0255; amended by 0257.
+- [0257](decisions/0257-tier-independent-review.md): Independent review does not depend on model tier.
+  Accepted; supersedes 0152 and parts of 0023 and 0140; amends 0009, 0141, 0158, 0162, 0178 and 0256.
 
 ## Hermes operator docs
 

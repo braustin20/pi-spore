@@ -26,6 +26,7 @@ export const PipelineStage = Type.Object(
     rounds: Type.Optional(Type.Integer({ minimum: 1 })),
     fix_passes: Type.Optional(Type.Union([Type.Literal(0), Type.Literal(1)])),
     early_stop: Type.Optional(Type.Literal("jev")),
+    /** @deprecated Accepted in pipeline files and saved runs, but ignored. */
     min_strength_over: Type.Optional(PipelineName),
     gates: Type.Optional(Type.Array(Type.String({ minLength: 1 }), { minItems: 1 })),
     fail_first: Type.Optional(Type.Literal("artifact")),

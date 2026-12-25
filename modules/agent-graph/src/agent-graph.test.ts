@@ -494,10 +494,11 @@ describe("the agent graph", () => {
   });
 
   it("ends every member of the group a stopped run was in, not only the first", async () => {
-    // The adversarial reviewer's model is too weak, so the group blocks before any member has a turn.
-    const grouped = `${WITH_REVIEW}\n[[stage]]\nname = "adversarial"\nrole = "reviewer"\nwith_previous = true\nmodel = "fake/weak"\nmin_strength_over = "implement"\n`;
+    const grouped = `${WITH_REVIEW}\n[[stage]]\nname = "adversarial"\nrole = "adversarial-reviewer"\nwith_previous = true\n`;
     const server = await start({ worker: [DONE] }, grouped);
     const { workspaceId } = await workspace(server, "group");
+    // Invalid settings block reviewer selection before either member has a turn.
+    writeFileSync(join(server.paths.root, "settings.json"), "{");
     const run = await startRun(server, workspaceId);
     await until(async () => (await getPipelineRun(server, run.id)).blocked !== undefined);
     await json(await server.request("POST", `/api/pipelines/runs/${run.id}/cancel`));

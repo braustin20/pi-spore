@@ -701,6 +701,7 @@ describe("pause and resume", () => {
     await until(async () => (await getRun(server, run.id)).turns.length === 2);
     await json(await pause(server, run.id));
     const review = (await getRun(server, run.id)).turns[1] as PipelineTurn;
+    await until(() => said(server, review.agentId).some((m) => m.startsWith("assistant:")));
 
     await settleAfter(server, workspaceId, () => reportAs(server, review, REVISE, workspaceId));
 
@@ -1404,13 +1405,12 @@ describe("a reviewer default on a full plan", () => {
     expect(modelOf(review.agentId)).toBe("alpha/mid");
   });
 
-  it("checks min_strength_over against the swapped model", async () => {
+  it("chooses the quota replacement by reviewer tier even below the worker's tier", async () => {
     const server = await start({
       env: scriptEnv({ worker: [DONE], reviewer: [APPROVE] }),
       roleDefaults: reviewerDefault("alpha/low"),
     });
-    // The default (light) is below the worker (medium); the swap (medium) is not.
-    writeSettings(server.paths.root, { "spore/auto": "medium", "gamma/low": "medium" });
+    writeSettings(server.paths.root, { "spore/auto": "heavy", "gamma/low": "medium" });
     writeUsage(server.paths.root, "alpha", 1);
     writeUsage(server.paths.root, "beta", 1);
 

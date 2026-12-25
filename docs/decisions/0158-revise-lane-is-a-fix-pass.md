@@ -1,6 +1,7 @@
 # 0158. revise_lane is a short fix pass
 
-- Status: Accepted; changes [0150](0150-run-worktree-and-green-merges.md) for `revise_lane`
+- Status: Accepted; changes [0150](0150-run-worktree-and-green-merges.md) for `revise_lane`;
+  amended by [0257](0257-tier-independent-review.md).
 - Date: 2026-11-09
 - Requirements: R6.2, R6.3, R4.4, R7.4
 

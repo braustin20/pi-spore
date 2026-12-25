@@ -30,8 +30,7 @@ const TIER_TITLE: Record<Tier, string> = {
   top: "Top",
 };
 const TIER_HELP: Record<Tier, string> = {
-  local:
-    "The weakest tier, meant for models you run on your own machine. A worker here needs a reviewer of a higher tier.",
+  local: "The weakest tier, meant for models you run on your own machine.",
   light: "Small, cheap cloud models for simple tasks.",
   medium: "Mid-range cloud models.",
   heavy: "Strong cloud models for hard tasks.",
@@ -293,7 +292,7 @@ const ResolvedTiers = Type.Object(
     propertyNames: { type: "string", format: "model" },
     title: "Model tiers",
     description:
-      "How strong each model is, by provider/id, from local (weakest) to top (strongest). A pipeline reviewer must be at least as strong as the worker it checks, and the router never routes to a top model. A model with no tier cannot be used where a tier is needed.",
+      "How strong each model is, by provider/id, from local (weakest) to top (strongest). A reviewer can review any worker tier. The router never routes to a top model. A model with no tier cannot be used where a tier is needed.",
   },
 );
 

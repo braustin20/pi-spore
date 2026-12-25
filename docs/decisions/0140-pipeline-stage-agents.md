@@ -3,7 +3,7 @@
 - Status: Accepted; superseded in part by [0152](0152-equal-tier-reviews.md); superseded in part by
   [0169](0169-remind-a-stage-agent-once-then-block.md); "Failed agents" changed by
   [0198](0198-retry-continues-the-same-stage-agent.md); amended by [0244](0244-declined-workspace-pr.md)
-  for review without a worker
+  for review without a worker; strength rule superseded by [0257](0257-tier-independent-review.md).
 - Date: 2026-11-07
 - Requirements: R4.4, R4.9, R6.1 to R6.8
 

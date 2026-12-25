@@ -272,13 +272,13 @@ name = "review"
 role = "reviewer"
 model = "fake/strong"
 rounds = 2
-min_strength_over = "implement"
 
 [[stage]]
 name = "adversarial"
 role = "adversarial-reviewer"
 with_previous = true
-model = "fake/strong"
+model = "fake/unlisted"
+min_strength_over = "implement"
 rounds = 1
 fix_passes = 1
 
@@ -1448,6 +1448,7 @@ role = "reviewer"
 rounds = 1
 fix_passes = 1
 early_stop = "jev"
+min_strength_over = "retired-worker"
 
 [[stage]]
 name = "gates"
