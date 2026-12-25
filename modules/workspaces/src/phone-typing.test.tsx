@@ -205,7 +205,7 @@ describe("the phone pane row", () => {
     expect(window.location.hash).toBe("#/workspaces/a/chats/c1?pane=list");
   });
 
-  it("keeps the project filter on Workspaces and the selected conversation on Chat", async () => {
+  it("keeps the project filter in the phone picker without a second row of tabs", async () => {
     vi.stubGlobal("matchMedia", (query: string) => ({
       matches: query === PHONE_QUERY,
       addEventListener() {},
@@ -217,8 +217,6 @@ describe("the phone pane row", () => {
     ]);
     expect(element.querySelector('button[aria-label="Agents"]')).toBeNull();
     expect([...element.querySelectorAll("a")].map((a) => a.hash)).toEqual([
-      "#/project-agents/p1/chats/c1",
-      "#/project-agents/p1/memory",
       "#/project-agents",
       "#/workspaces/in/p1?pane=list",
     ]);

@@ -182,7 +182,7 @@ export interface ExternalAgents {
 export interface WorkspaceMainProps {
   workspace: Workspace;
   chatId?: string;
-  projectAgent?: { name: string; header: ReactNode };
+  projectAgent?: { name: string; header: ReactNode; memoryHref(chatId?: string): string };
   /** Context links for the phone conversation sheet. */
   phoneDestinations?: ReactNode;
 }

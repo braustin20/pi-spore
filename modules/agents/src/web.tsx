@@ -18,7 +18,6 @@ import {
   Chip,
   cn,
   EmptyState,
-  Menu,
   MenuItem,
   MenuLabel,
   Notice,
@@ -30,7 +29,7 @@ import {
   useFollowBottom,
   usePhone,
 } from "@pi-spore/ui";
-import { ArrowDown, Check, Ellipsis, MessageSquare } from "lucide-react";
+import { ArrowDown, Check, MessageSquare } from "lucide-react";
 import {
   type ComponentType,
   useCallback,
@@ -52,12 +51,12 @@ import {
   DialogCard,
   useAttachmentDraft,
 } from "./composer.js";
-import { CurrentWork } from "./current-work.js";
+import { CurrentWork, PhoneProjectMenu } from "./current-work.js";
 import { Helpers } from "./helpers.js";
 import { MessageList, setFileLink } from "./messages.js";
 import { ModelServersSection } from "./model-servers-section.js";
 import { activity, emptyPage, reducePage } from "./page-state.js";
-import { PhoneChatPicker } from "./phone-row.js";
+import { ChatMenu, PhoneChatPicker } from "./phone-row.js";
 import { RoleModelsSection } from "./role-models-section.js";
 import { parseWorkspaceWorking, reduceAgentList, workspaceStatuses } from "./status.js";
 import {
@@ -250,6 +249,13 @@ function ChatPane({ workspace, chatId, projectAgent, phoneDestinations }: Worksp
     return (
       <>
         <PhoneHeader
+          actions={
+            projectAgent && (
+              <ChatMenu>
+                <MenuItem href={projectAgent.memoryHref(chatId)}>Memory</MenuItem>
+              </ChatMenu>
+            )
+          }
           title={
             projectAgent ? (
               <a href="#/project-agents" className="block truncate py-3">
@@ -272,8 +278,8 @@ function ChatPane({ workspace, chatId, projectAgent, phoneDestinations }: Worksp
             <Notice tone="warn">This workspace is archived and has no chats.</Notice>
           </div>
         )}
-        {projectAgent && (
-          <header className="flex min-h-13 flex-wrap items-center gap-2 border-b border-line bg-panel px-4 max-md:gap-1 max-md:px-0">
+        {projectAgent?.header && (
+          <header className="flex min-h-13 flex-wrap items-center gap-2 border-b border-line bg-panel px-4">
             {projectAgent.header}
           </header>
         )}
@@ -458,74 +464,71 @@ function ChatView({
       <StateChip agent={agent} />
     </span>
   );
+  const chatItems = (
+    <>
+      <MenuItem onSelect={compact} disabled={!canCompact}>
+        Compact
+      </MenuItem>
+      <MenuItem onSelect={() => setRenaming(true)}>Rename</MenuItem>
+      <MenuItem
+        onSelect={stop}
+        disabled={!canStop}
+        title="Stop the agent process; the chat is kept. Not while a helper runs."
+      >
+        Stop agent
+      </MenuItem>
+      {phone && (
+        <MenuItem onSelect={() => bar.onClose(bar.selected)} disabled={isWorking(bar.selected)}>
+          Close this chat
+        </MenuItem>
+      )}
+      <MenuLabel>Chat width</MenuLabel>
+      {CHAT_WIDTHS.map((choice) => (
+        <MenuItem key={choice.id} onSelect={() => chooseWidth(choice)}>
+          {choice.label}
+          {choice.limit && <span className="text-xs text-muted">{choice.limit} px</span>}
+          {choice === width && (
+            <>
+              <Check aria-hidden="true" className="ml-auto size-4 text-accent-strong" />
+              <span className="sr-only">current</span>
+            </>
+          )}
+        </MenuItem>
+      ))}
+    </>
+  );
   const actions = (
     <>
       {meter}
-      <Menu
-        align="end"
-        tooltip="Chat actions"
-        trigger={
-          <Button variant="ghost" size="icon-sm" aria-label="Chat actions">
-            <Ellipsis />
-          </Button>
-        }
-      >
-        <MenuItem onSelect={compact} disabled={!canCompact}>
-          Compact
-        </MenuItem>
-        <MenuItem onSelect={() => setRenaming(true)}>Rename</MenuItem>
-        <MenuItem
-          onSelect={stop}
-          disabled={!canStop}
-          title="Stop the agent process; the chat is kept. Not while a helper runs."
+      {phone && projectAgent ? (
+        <PhoneProjectMenu
+          projectId={workspace.projectId}
+          memoryHref={projectAgent.memoryHref(agentId)}
         >
-          Stop agent
-        </MenuItem>
-        {phone && (
-          <MenuItem onSelect={() => bar.onClose(bar.selected)} disabled={isWorking(bar.selected)}>
-            Close this chat
-          </MenuItem>
-        )}
-        <MenuLabel>Chat width</MenuLabel>
-        {CHAT_WIDTHS.map((choice) => (
-          <MenuItem key={choice.id} onSelect={() => chooseWidth(choice)}>
-            {choice.label}
-            {choice.limit && <span className="text-xs text-muted">{choice.limit} px</span>}
-            {choice === width && (
-              <>
-                <Check aria-hidden="true" className="ml-auto size-4 text-accent-strong" />
-                <span className="sr-only">current</span>
-              </>
-            )}
-          </MenuItem>
-        ))}
-      </Menu>
+          {chatItems}
+        </PhoneProjectMenu>
+      ) : (
+        <ChatMenu>{chatItems}</ChatMenu>
+      )}
     </>
   );
 
   return (
     <section aria-label="Chat" className="@container relative flex h-full min-h-0 flex-col">
       {phone ? (
-        <>
-          <PhoneHeader
-            title={
-              form || (
-                <PhoneChatPicker
-                  bar={bar}
-                  name={projectAgent?.name ?? workspace.name}
-                  status={status}
-                  destinations={phoneDestinations}
-                />
-              )
-            }
-            actions={!renaming && actions}
-          />
-          {projectAgent && (
-            <div data-hide-while-typing className="shrink-0 border-b border-line bg-panel">
-              {projectAgent.header}
-            </div>
-          )}
-        </>
+        <PhoneHeader
+          title={
+            form || (
+              <PhoneChatPicker
+                bar={bar}
+                name={projectAgent?.name ?? workspace.name}
+                status={status}
+                destinations={phoneDestinations}
+              />
+            )
+          }
+          actions={!renaming && actions}
+        />
       ) : (
         <>
           <header
@@ -561,7 +564,7 @@ function ChatView({
         </>
       )}
 
-      {projectAgent && <CurrentWork key={workspace.projectId} projectId={workspace.projectId} />}
+      {!phone && projectAgent && <CurrentWork projectId={workspace.projectId} />}
 
       <div
         ref={follow.ref}
