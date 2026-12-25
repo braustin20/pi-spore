@@ -2820,7 +2820,8 @@ R11.
   where it started.
 - **Delegated work notices** (R11.8). For a planner's approved start, Kanban sets `kanban_cards.delegated`
   with the link and brief for an ordinary workspace or a non-cancelled coordinator run in the same project.
-  New and existing targets count; lane workspaces and lane-linked cards never enroll. The requester is the
+  New and existing targets count. Linking a card to a lane preserves an approved start on the same run
+  workspace but never enrolls a new card or the lane workspace. The requester is the
   approval's actual planner chat and the target is the final approved subject, not the card author or request
   prose. A run started without this approval and historical links are not enrolled by themselves. Private card
   context remains ordinary-only. No backfill. Done (including archive), changing project, or replacing or
