@@ -64,8 +64,6 @@
 // FAKE_PI_LAZY_SESSION=1 writes a new session file only at its first assistant message, as Pi does.
 // FAKE_PI_REFUSE_FILE=<file>: while the file exists, every prompt fails with the file's text, as Pi refuses a prompt
 // for a provider with no API key. The process stays up and idle.
-// FAKE_PI_HOLD_START=<file>: holds the first agent_start until the file is removed. While it exists, a prompt without
-// streamingBehavior is accepted as a follow-up, so a test can overlap prompts before Pi's first start event.
 // FAKE_PI_HOLD_QUEUE_REPLIES=<file>: emits queued prompt updates, then holds their RPC replies until the file is removed.
 // FAKE_PI_HOLD_PROMPT=<file>: holds the prompt whose text is the file's contents until the file is removed.
 // FAKE_PI_COALESCE_START=<text>: writes that prompt's started response and agent_start in one stdout chunk.
@@ -222,7 +220,6 @@ let abortRun = null;
 /** Set while a `bash:<command>` run waits for its `bash-done` command. */
 let bashDone = null;
 const followUps = [];
-const startGate = process.env.FAKE_PI_HOLD_START;
 const queueReplyGate = process.env.FAKE_PI_HOLD_QUEUE_REPLIES;
 const promptGate = process.env.FAKE_PI_HOLD_PROMPT;
 const heldPrompt =
@@ -617,7 +614,6 @@ async function run(text, images = [], queuedFollowUp, emitStart = true, startRes
   };
   const gate = join(process.cwd(), ".fake-pi-hold-turn");
   if (existsSync(gate)) await waitUntilGone(gate);
-  if (emitStart && startGate && existsSync(startGate)) await waitUntilGone(startGate);
   if (emitStart) {
     if (startResponse)
       process.stdout.write(
@@ -802,8 +798,10 @@ const handle = async (command) => {
         messageCount: entryCount,
       });
     case "prompt":
-      if (heldPrompt === command.message && promptGate && existsSync(promptGate))
+      if (heldPrompt === command.message && promptGate && existsSync(promptGate)) {
+        writeFileSync(`${promptGate}.sent`, "");
         await waitUntilGone(promptGate);
+      }
       if (process.env.FAKE_PI_REFUSE_FILE && existsSync(process.env.FAKE_PI_REFUSE_FILE))
         return fail(id, type, readFileSync(process.env.FAKE_PI_REFUSE_FILE, "utf8"));
       if (command.message === "crash") {
@@ -860,9 +858,7 @@ const handle = async (command) => {
       }
       if (badImages(command.images)) return fail(id, type, "images must be ImageContent blocks");
       if (streaming) {
-        const behavior =
-          command.streamingBehavior ??
-          (startGate && existsSync(startGate) ? "followUp" : undefined);
+        const behavior = command.streamingBehavior;
         if (!behavior) return fail(id, type, "Agent is streaming; set streamingBehavior");
         const queued = command.images
           ? `${command.message} [${command.images.length} images]`

@@ -487,10 +487,12 @@ describe("agents", () => {
 
   it("keeps each continuation when prompts overlap before the first start", async () => {
     const probe = agentsProbe();
-    const hold = join(scratch, "hold-start");
-    writeFileSync(hold, "");
-    await setup({}, { FAKE_PI_HOLD_START: hold }, {}, [probe.module]);
-    const { agentId } = await makeAgent();
+    const hold = join(scratch, "hold-prompt");
+    writeFileSync(hold, "second");
+    await setup({}, { FAKE_PI_HOLD_PROMPT: hold }, {}, [probe.module]);
+    const { agentId, folder } = await makeAgent();
+    const firstHold = join(folder, ".fake-pi-hold-turn");
+    writeFileSync(firstHold, "");
     const outcomes: (string | undefined)[] = [];
     probe.agents().onChange((id, change, settled) => {
       if (id === agentId && change === "turn") outcomes.push(settled);
@@ -499,15 +501,23 @@ describe("agents", () => {
     const manager = agentsModule.manager();
     const first = manager.prompt(agentId, "first", "followUp", [], undefined, true);
     const second = manager.prompt(agentId, "second", "followUp", [], undefined, true);
-    expect(await Promise.all([first, second])).toEqual([
-      { disposition: "started", commit: undefined },
-      { disposition: "queued", commit: undefined },
-    ]);
-    await until(async () => (await chat(agentId)).queue.followUp.some((text) => text === "second"));
+    await until(() => existsSync(`${hold}.sent`));
     expect(piTypes(agentId)).not.toContain("agent_start");
 
+    rmSync(firstHold);
+    await until(
+      () =>
+        turnEnds(agentId) === 1 &&
+        status(agentId) === "idle" &&
+        piTypes(agentId).filter((type) => type === "agent_settled").length === 1,
+    );
     rmSync(hold);
+    expect((await first).disposition).toBe("started");
+    expect((await second).disposition).toBe("started");
     await until(() => turnEnds(agentId) === 2 && status(agentId) === "idle");
+    expect(piTypes(agentId).filter((type) => type === "agent_start")).toHaveLength(2);
+    expect(piTypes(agentId).filter((type) => type === "agent_settled")).toHaveLength(2);
+
     await json(await prompt(agentId, "ordinary"));
     await until(() => turnEnds(agentId) === 3 && status(agentId) === "idle");
     expect(outcomes).toEqual(["continued", "continued", "reported"]);
