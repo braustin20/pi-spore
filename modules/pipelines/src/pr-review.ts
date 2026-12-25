@@ -3,9 +3,7 @@ import type { PipelineRun, PipelineStage } from "@pi-spore/shared";
 import type { PrDecline, PrRevision } from "./contract.js";
 import type { DiffRender } from "./diff.js";
 
-export interface PrReview extends Pick<PrDecline, "agentId" | "line" | "base"> {
-  approvalId?: string;
-  supervised?: true | "configured";
+export interface PrReview extends Pick<PrDecline, "approvalId" | "agentId" | "line" | "base"> {
   only: boolean;
   headId?: string;
   digest?: string;
@@ -46,15 +44,10 @@ export function reviewEvidence(diff: DiffRender, review: PrReview) {
   const inventory = diff.inventory.omitted.length
     ? JSON.stringify({ ...diff.inventory, digest }, null, 2)
     : undefined;
-  return { digest, inventory, from: diff.inventory.from };
+  return { digest, inventory };
 }
 
 export function requireApprovals(run: PipelineRun, review: PrReview) {
-  if (
-    review.supervised &&
-    !run.turns.findLast((turn) => turn.role === "worker" && !turn.error)?.report
-  )
-    throw new Error("Missing final worker report");
   for (const stage of run.stages.slice(1)) {
     if (!review.stages.includes(stage.name))
       throw new Error(`Stage ${stage.name} did not check the final PR`);

@@ -148,12 +148,6 @@ export interface VcsProvider {
   lines?: {
     list(project: Project): Promise<{ lines: string[]; current?: string }>;
   };
-  /** Verify every required record against the actual copy, with the warnings returned at creation. */
-  verifyCheckout?(
-    location: WorkspaceLocation,
-    recordIds: readonly string[],
-    warnings: readonly string[],
-  ): Promise<{ ok: true } | { ok: false; reason: string }>;
   changes?: ChangeOps;
   evidence?: {
     identity(path: string): string;
@@ -205,8 +199,6 @@ export interface Projects {
   addRemovalGuard(guard: RemovalGuard): void;
   /** Throws ApiError 404 if there is no such project. */
   get(id: string): Promise<Project>;
-  /** Local registration only, for transaction-time checks without trait detection. */
-  registration(id: string): Omit<Project, "traits">;
   list(): Promise<Project[]>;
   vcsFor(project: Pick<Project, "vcs">): VcsProvider;
   /** `override` is a workspace's or run's settings, the last layer. A bad one answers 422 `bad_override`. */

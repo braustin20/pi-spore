@@ -16,6 +16,7 @@ export class AgentTokenStore implements AgentTokens {
       agentId: caller.agentId,
       workspaceId: caller.workspaceId,
       ...(caller.readOnly ? { readOnly: true } : {}),
+      ...(caller.readApi ? { readApi: true } : {}),
     });
     return token;
   }

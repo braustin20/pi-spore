@@ -58,9 +58,6 @@
       "path": "../bridge"
     },
     {
-      "path": "../supervision"
-    },
-    {
       "path": "../../packages/server-core"
     }
   ]

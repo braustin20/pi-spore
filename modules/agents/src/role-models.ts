@@ -11,7 +11,7 @@ import { piSettingsPath, readPiSettings } from "./launch.js";
  */
 const ROLE_NOTES = new Map<string, string>([
   ["orchestrator", "The chat that plans a workspace's work and checks it."],
-  ["planner", "The read-only chat that plans a project and adds its cards."],
+  ["planner", "The chat that plans a project and adds its cards."],
   ["coordinator", "The chat that runs a run: its lanes, questions, and gates."],
   ["worker", "The agent that writes the code, in a workspace or a pipeline stage."],
   ["reviewer", "Reviews a pipeline stage's change with a verdict and findings."],

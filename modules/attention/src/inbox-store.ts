@@ -1,13 +1,6 @@
 import type { UserWait } from "@pi-spore/mod-agents/web";
 import type { ApiClient } from "@pi-spore/module-api";
-import {
-  homeApproval,
-  type Inbox,
-  InboxEvent,
-  type InboxItem,
-  itemKey,
-  parse,
-} from "@pi-spore/shared";
+import { type Inbox, InboxEvent, type InboxItem, itemKey, parse } from "@pi-spore/shared";
 
 /** Items in `inbox` whose keys are not in `seen`. */
 export function newItems(seen: ReadonlySet<string>, inbox: Inbox): InboxItem[] {
@@ -21,9 +14,7 @@ export function chatAsks(
 ): Extract<InboxItem, { kind: "question" | "approval" }>[] {
   return (inbox?.items ?? []).filter(
     (item): item is Extract<InboxItem, { kind: "question" | "approval" }> =>
-      (item.kind === "question" ||
-        (item.kind === "approval" && !homeApproval(item.approval.kind))) &&
-      item.chat.id === chatId,
+      (item.kind === "question" || item.kind === "approval") && item.chat.id === chatId,
   );
 }
 

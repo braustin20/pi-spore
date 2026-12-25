@@ -8,7 +8,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { setArtifactLink } from "./question-card.js";
-import { attentionWeb } from "./web.js";
+import { ago, attentionWeb } from "./web.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -663,5 +663,38 @@ describe("push support around Home", () => {
     vi.stubGlobal("navigator", { clearAppBadge });
     await render(question({}));
     expect(clearAppBadge).toHaveBeenCalled();
+  });
+});
+
+describe("invalid timestamps on Home", () => {
+  it("omits epoch-zero and non-finite timestamps instead of rendering 1969", async () => {
+    const now = Date.UTC(2026, 11, 24, 15, 0, 0);
+    expect(ago(0, now)).toBe("");
+    expect(ago(-1, now)).toBe("");
+    expect(ago(Number.NaN, now)).toBe("");
+    expect(ago(Number.POSITIVE_INFINITY, now)).toBe("");
+
+    const { container } = await renderInbox({
+      items: [
+        {
+          kind: "notice",
+          source: "test-source",
+          id: "n-zero",
+          at: 0,
+          title: "Legacy notice",
+          detail: "Check status",
+          href: "#/workspaces/W1",
+        },
+      ],
+      interrupted: [],
+      running: [],
+    });
+    const card = container.querySelector("[aria-label='Needs you: Legacy notice']") as HTMLElement;
+    expect(card).not.toBeNull();
+    expect(card.textContent).toContain("Legacy notice");
+    expect(card.textContent).not.toContain("1969");
+    expect(card.textContent).not.toContain("1970");
+    expect(card.textContent).not.toContain("Invalid Date");
+    expect(card.querySelector("[title]")).toBeNull();
   });
 });

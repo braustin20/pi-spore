@@ -1,13 +1,11 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ChangeOps, PublishOps } from "@pi-spore/mod-projects/server";
-import type { Exec } from "@pi-spore/module-api";
 import { exec } from "@pi-spore/server-core";
 import type { ChangedFile, Project } from "@pi-spore/shared";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createGitPublish } from "./changes.js";
 import { createGitProvider } from "./server.js";
 
 let root: string;
@@ -303,105 +301,6 @@ describe("git publish", () => {
     await publish.push(here(), "work", approved);
     expect(git(origin, "rev-parse", "work").trim()).toBe(approved);
     expect(git(repo, "rev-parse", "--abbrev-ref", "work@{upstream}").trim()).toBe("origin/work");
-  });
-
-  function reviewedPush() {
-    const origin = join(root, "origin.git");
-    git(root, "init", "-q", "--bare", origin);
-    const repository = "github.com/example/game";
-    const url = `https://${repository}.git`;
-    git(repo, "remote", "add", "origin", url);
-    const baseId = git(repo, "rev-parse", "main").trim();
-    git(repo, "checkout", "-qb", "work");
-    git(repo, "commit", "--allow-empty", "-qm", "reviewed");
-    const headId = git(repo, "rev-parse", "HEAD").trim();
-    // Substitute only the transport at launch. Git still parses the push and writes its own porcelain.
-    const local = (async (command, args, options) =>
-      exec(
-        command,
-        args.map((arg) => (arg === url ? origin : arg)),
-        {
-          ...options,
-          env: { ...options.env, GIT_ALLOW_PROTOCOL: "file", SPORE_PUSH_URL: origin },
-        },
-      )) as Exec;
-    const target = { repository, line: "work", baseId, headId, from: baseId };
-    const prepare = async (expectedPriorHeadId?: string) => {
-      const send = await createGitPublish(local).prepareReviewedPush(
-        repo,
-        expectedPriorHeadId === undefined ? target : { ...target, expectedPriorHeadId },
-      );
-      return (submit: () => void) => send(async () => {}, submit);
-    };
-    return { origin, baseId, headId, prepare };
-  }
-
-  it("pins the reviewed commit and rejects up-to-date and fast-forward pushes as branch creation", async () => {
-    const { origin, baseId, headId, prepare } = reviewedPush();
-    const send = await prepare();
-    git(repo, "commit", "--allow-empty", "-qm", "later");
-    await send(() => {});
-    expect(git(origin, "show-ref").trim()).toBe(`${headId} refs/heads/work`);
-    await expect(send(() => {})).rejects.toMatchObject({ code: "push_failed" });
-
-    git(origin, "update-ref", "refs/heads/work", baseId);
-    await expect(send(() => {})).rejects.toMatchObject({ code: "push_failed" });
-    expect(git(origin, "rev-parse", "work").trim()).toBe(baseId);
-  });
-
-  it("fast-forwards only from the trusted prior head advertised for the branch", async () => {
-    const { origin, baseId, headId, prepare } = reviewedPush();
-    const update = await prepare(baseId);
-    await expect(update(() => {})).rejects.toMatchObject({ code: "push_failed" });
-    expect(git(origin, "for-each-ref")).toBe("");
-    git(repo, "push", "-q", origin, "main:work");
-    const mismatched = await prepare(headId);
-    await expect(mismatched(() => {})).rejects.toMatchObject({ code: "push_failed" });
-    expect(git(origin, "rev-parse", "work").trim()).toBe(baseId);
-    await update(() => {});
-    expect(git(origin, "rev-parse", "work").trim()).toBe(headId);
-  });
-
-  it("refuses URL rewrites both after preparation and at Git launch", async () => {
-    const { origin, prepare } = reviewedPush();
-    const other = join(root, "other.git");
-    git(root, "init", "-q", "--bare", other);
-    const send = await prepare();
-    const redirect = () => git(repo, "config", `url.${other}.insteadOf`, origin);
-    redirect();
-    let submitted = false;
-    await expect(
-      send(() => {
-        submitted = true;
-      }),
-    ).rejects.toMatchObject({ code: "push_failed" });
-    expect(submitted).toBe(false);
-    git(repo, "config", "--unset", `url.${other}.insteadOf`);
-    await expect(
-      send(() => {
-        redirect();
-        git(repo, "config", "hook.pre-push.enabled", "false");
-      }),
-    ).rejects.toMatchObject({ code: "push_failed" });
-    expect(git(other, "for-each-ref")).toBe("");
-    expect(git(origin, "for-each-ref")).toBe("");
-  });
-
-  it("refuses to displace a custom pre-push hook installed after preparation", async () => {
-    const { origin, prepare } = reviewedPush();
-    const send = await prepare();
-    git(repo, "config", "core.hooksPath", "project hooks");
-    const hooks = join(repo, "project hooks");
-    mkdirSync(hooks);
-    writeFileSync(join(hooks, "pre-push"), "#!/bin/sh\nexit 0\n", { mode: 0o700 });
-    let dispatched = false;
-    await expect(
-      send(() => {
-        dispatched = true;
-      }),
-    ).rejects.toMatchObject({ code: "push_failed" });
-    expect(dispatched).toBe(false);
-    expect(git(origin, "for-each-ref")).toBe("");
   });
 
   it("says when there is no remote", async () => {

@@ -71,15 +71,6 @@
       "path": "../../modules/runs"
     },
     {
-      "path": "../../modules/supervision"
-    },
-    {
-      "path": "../../modules/supervision-dispatch"
-    },
-    {
-      "path": "../../modules/supervision-evidence"
-    },
-    {
       "path": "../../modules/agent-graph"
     },
     {

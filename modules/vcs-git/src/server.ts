@@ -7,9 +7,6 @@ import { createGitEvidence } from "./evidence.js";
 import { git } from "./git.js";
 import { createGitIntegrate } from "./integrate.js";
 
-const FETCH_WARNING = "Could not fetch ";
-const FULL_OID = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
-
 /** Copies pi-spore removes must sit inside its worktrees folder. This guards against deleting anything else. */
 function assertInside(parent: string, path: string): void {
   const rel = relative(parent, path);
@@ -75,7 +72,7 @@ async function startPoint(
     const failure = await fetchRemote(exec, cwd, remote);
     if (failure !== undefined) {
       warnings.push(
-        `${FETCH_WARNING}${remote}: ${failure}. The workspace starts from the local refs.`,
+        `Could not fetch ${remote}: ${failure}. The workspace starts from the local refs.`,
       );
     }
   }
@@ -166,40 +163,6 @@ export function createGitProvider(exec: Exec, worktrees: string): VcsProvider {
           ...(current ? { current } : {}),
         };
       },
-    },
-    async verifyCheckout({ path }, recordIds, warnings) {
-      if (!recordIds.length) return { ok: true };
-      const warning = warnings.find((message) => message.startsWith(FETCH_WARNING));
-      if (warning) return { ok: false, reason: warning };
-      // A commit graph can still prove ancestry after an intermediate commit object is lost.
-      const flags = ["--no-lazy-fetch", "--no-replace-objects", "-c", "core.commitGraph=false"];
-      const readHistory = (...args: string[]) =>
-        exec("git", [...flags, ...args], {
-          cwd: path,
-          timeoutMs: 30_000,
-          env: { GIT_GRAFT_FILE: "" },
-        });
-      try {
-        const tip = await readHistory("rev-parse", "--verify", "HEAD^{commit}");
-        const head = tip.stdout.trim();
-        if (tip.code !== 0 || !FULL_OID.test(head))
-          return { ok: false, reason: "Cannot resolve checkout HEAD" };
-        for (const id of recordIds) {
-          if (!FULL_OID.test(id) || id.length !== head.length)
-            return { ok: false, reason: `Invalid commit id: ${id}` };
-          const result = await readHistory("merge-base", "--is-ancestor", id, head);
-          if (result.code === 1)
-            return { ok: false, reason: `Checkout HEAD ${head} does not contain ${id}` };
-          if (result.code !== 0)
-            return {
-              ok: false,
-              reason: `Cannot verify ancestry of ${id}: ${result.stderr.trim()}`,
-            };
-        }
-        return { ok: true };
-      } catch (error) {
-        return { ok: false, reason: (error as Error).message };
-      }
     },
     changes: createGitChanges(exec),
     evidence: createGitEvidence(exec),

@@ -1,7 +1,7 @@
 // A stand-in for `gh` in tests. Usage: node fake-gh.mjs <state.json> <gh args...>
 // The state file holds the fake GitHub, and every call is appended to `calls` in it:
 //   prs:      [{ number, url, title, state, isDraft, headRefName, baseRefName, headRefOid, reviewDecision,
-//               mergeCommit, mergeable, statusCheckRollup }]
+//               mergeable, statusCheckRollup }]
 //   comments: { comment: [...], review: [...], review_comment: [...] } (REST items, one page each)
 //   logs:     { "<job id>": "log text" }
 //   createError: a message `gh pr create` fails with
@@ -84,7 +84,6 @@ if (group === "pr" && command === "view") {
   if (!pr) fail(`no pull request #${args[2]}`);
   if (pr.headRefOid !== args[5]) fail("Head branch was modified. Review and try the merge again.");
   pr.state = "MERGED";
-  pr.mergeCommit = { oid: "a".repeat(40) };
   save();
 } else if (group === "run" && command === "view" && args.includes("--log-failed")) {
   const job = args[args.indexOf("--job") + 1];

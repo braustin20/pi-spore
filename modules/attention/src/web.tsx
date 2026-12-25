@@ -56,7 +56,12 @@ const noticeViews = new Map<string, ComponentType<{ item: HomeNotice }>>();
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-function ago(at: number, now: number, compact = false): string {
+function validTimestamp(at: number): boolean {
+  return Number.isFinite(at) && at > 0;
+}
+
+export function ago(at: number, now: number, compact = false): string {
+  if (!validTimestamp(at)) return "";
   const seconds = Math.max(0, Math.round((now - at) / 1_000));
   if (seconds < 60) return "just now";
   const minutes = Math.round(seconds / 60);
@@ -113,7 +118,6 @@ const TONES = {
 function notifyItem(item: InboxItem, shownChat: () => string | undefined): void {
   if (
     item.kind !== "notice" &&
-    itemHref(item) !== "#/" &&
     item.chat.id === shownChat() &&
     document.visibilityState === "visible"
   ) {
@@ -153,16 +157,16 @@ function Where({
         {workspace.name}
       </a>
       <span className="text-muted">{workspace.projectName}</span>
-      {!chat.unavailable && (
-        <a href={chatHref(workspace, chat)} className="max-w-64 truncate text-muted">
-          {chatName(chat)}
-        </a>
-      )}
+      <a href={chatHref(workspace, chat)} className="max-w-64 truncate text-muted">
+        {chatName(chat)}
+      </a>
       {workspace.state !== "active" && <Chip>{workspace.state}</Chip>}
       {children}
-      <span className="ml-auto text-xs text-muted" title={new Date(at).toLocaleString()}>
-        {ago(at, Date.now())}
-      </span>
+      {validTimestamp(at) && (
+        <span className="ml-auto text-xs text-muted" title={new Date(at).toLocaleString()}>
+          {ago(at, Date.now())}
+        </span>
+      )}
     </div>
   );
 }
@@ -247,9 +251,11 @@ function NoticeCard({ item }: { item: Extract<InboxItem, { kind: "notice" }> }) 
         <div className="flex flex-wrap items-center gap-2 text-sm">
           <Chip tone={TONES.notice}>{TITLES.notice}</Chip>
           <span className="font-semibold">{item.title}</span>
-          <span className="ml-auto text-xs text-muted" title={new Date(item.at).toLocaleString()}>
-            {ago(item.at, Date.now())}
-          </span>
+          {validTimestamp(item.at) && (
+            <span className="ml-auto text-xs text-muted" title={new Date(item.at).toLocaleString()}>
+              {ago(item.at, Date.now())}
+            </span>
+          )}
         </div>
         {View ? (
           <View item={item} />
@@ -399,9 +405,11 @@ function RunningRow({ run }: { run: RunningItem }) {
       <Chip tone={runningTone(run)} className="min-w-0 rounded-full px-2 py-0.5 md:max-w-[30%]">
         {run.detail ?? RUNNING_TEXT[run.status]}
       </Chip>
-      <span className="text-xs text-muted max-md:col-span-2 md:w-19 md:text-right">
-        since {ago(run.since, Date.now(), true)}
-      </span>
+      {validTimestamp(run.since) && (
+        <span className="text-xs text-muted max-md:col-span-2 md:w-19 md:text-right">
+          since {ago(run.since, Date.now(), true)}
+        </span>
+      )}
     </li>
   );
 }
@@ -512,9 +520,11 @@ function InterruptedJob({ job, onError }: { job: Job; onError: (text: string) =>
       <div className="flex items-center gap-2 text-sm">
         <span className="min-w-0 flex-1 truncate font-semibold">{job.kind}</span>
         <span className="text-muted">step {job.step}</span>
-        <span className="text-xs whitespace-nowrap text-muted">
-          {ago(job.updatedAt, Date.now())}
-        </span>
+        {validTimestamp(job.updatedAt) && (
+          <span className="text-xs whitespace-nowrap text-muted">
+            {ago(job.updatedAt, Date.now())}
+          </span>
+        )}
         <Button size="sm" onClick={() => void call("retry")}>
           Retry
         </Button>

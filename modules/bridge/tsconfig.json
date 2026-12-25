@@ -41,9 +41,6 @@
       "path": "../runs"
     },
     {
-      "path": "../supervision"
-    },
-    {
       "path": "../agents"
     },
     {

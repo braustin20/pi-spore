@@ -1,4 +1,3 @@
-import { statSync } from "node:fs";
 import { join } from "node:path";
 import { ActionsKey } from "@pi-spore/mod-actions/server";
 import { AgentsKey } from "@pi-spore/mod-agents/server";
@@ -54,10 +53,6 @@ import {
 import Type, { type Static } from "typebox";
 import {
   LatestPipelineKey,
-  type PipelineAdmission,
-  PipelineAdmissionKey,
-  type PipelineReturns,
-  PipelineReturnsKey,
   type Pipelines,
   PipelinesKey,
   type PrRevision,
@@ -178,14 +173,8 @@ const MIGRATIONS = [
   "ALTER TABLE pipelines_turns ADD COLUMN responses_reminded INTEGER NOT NULL DEFAULT 0",
   // A cut run's cuts, a JSON string array: its task turn answers each one in `responses`.
   "ALTER TABLE pipelines_runs ADD COLUMN cuts TEXT",
-  `ALTER TABLE pipelines_runs ADD COLUMN return_id TEXT;
-   ALTER TABLE pipelines_runs ADD COLUMN return_error TEXT;
-   ALTER TABLE pipelines_runs ADD COLUMN round_action TEXT;
-   CREATE TABLE pipelines_stage_deliveries (
-     delivery_id TEXT PRIMARY KEY, run_id TEXT NOT NULL, boot TEXT NOT NULL, return_id TEXT
-   );`,
-  `ALTER TABLE pipelines_runs ADD COLUMN committed_return_id TEXT;
-   ALTER TABLE pipelines_stage_deliveries ADD COLUMN turn_id TEXT;`,
+  "SELECT 1",
+  "SELECT 1",
   "ALTER TABLE pipelines_runs ADD COLUMN gate_snapshot TEXT",
   "ALTER TABLE pipelines_runs ADD COLUMN gate_recheck TEXT",
   "ALTER TABLE pipelines_runs ADD COLUMN pr_review TEXT",
@@ -239,10 +228,6 @@ interface RunRow {
   gate_snapshot: string | null;
   gate_recheck: string | null;
   paused_at: number | null;
-  return_id: string | null;
-  committed_return_id: string | null;
-  return_error: string | null;
-  round_action: RoundLimitSubject["action"] | null;
   bug_fix: number;
   cuts: string | null;
   pr_review: string | null;
@@ -826,11 +811,6 @@ export const pipelinesModule: ServerModule = {
     const bootId = host.newId();
     let laneLookup: Parameters<Pipelines["setLaneLookup"]>[0] | undefined;
     let readDecline: Parameters<Pipelines["setPrDeclineReader"]>[0] | undefined;
-    let prepareAdmission: PipelineAdmission | undefined;
-    host.provide(PipelineAdmissionKey, (prepare) => {
-      if (prepareAdmission) throw new Error("Pipeline admission already registered");
-      prepareAdmission = prepare;
-    });
 
     const loadRun = (id: string) =>
       host.store.get<RunRow>("SELECT * FROM pipelines_runs WHERE id = ?", id);
@@ -853,143 +833,7 @@ export const pipelinesModule: ServerModule = {
         : (host.jobs
             .list({ kind: STAGE_JOB, key: row.workspace_id, states: NOT_ENDED })
             .find((job) => (job.subject as StageSubject).runId === row.id && job.error !== null)
-            ?.error ??
-          row.return_error ??
-          undefined);
-
-    let returns: PipelineReturns | undefined;
-    const queueReturn = (run: RunRow, newRequest = false) => {
-      if (!returns?.governed(run.id)) return;
-      if (newRequest || !run.return_id) {
-        host.store.run(
-          "UPDATE pipelines_runs SET return_id = ?, return_error = ?, committed_return_id = NULL WHERE id = ?",
-          host.newId(),
-          blockedOf(run) ?? null,
-          run.id,
-        );
-      }
-      returns.queued(run.workspace_id);
-    };
-    // Only prompts of the current, continuously running stage are already admitted.
-    const deliverStage = (run: RunRow, agentId: string, message: string) => {
-      const id = agents.deliver(agentId, message);
-      if (returns?.governed(run.id)) {
-        host.store.run(
-          "UPDATE pipelines_stage_deliveries SET boot = ?, return_id = ? WHERE delivery_id = ? AND run_id = ?",
-          bootId,
-          run.return_id,
-          id,
-          run.id,
-        );
-      }
-    };
-    const latestStageRun = (agentId: string) =>
-      host.store.get<RunRow & { turn_id: string }>(
-        `SELECT r.*, t.id AS turn_id FROM pipelines_runs r JOIN pipelines_turns t ON t.run_id = r.id
-         WHERE t.agent_id = ? ORDER BY t.rowid DESC LIMIT 1`,
-        agentId,
-      );
-    host.provide(PipelineReturnsKey, (gate) => {
-      if (returns) throw new Error("Pipeline returns already registered");
-      returns = gate;
-      return {
-        pending(workspaceId) {
-          const run = host.store.get<RunRow>(
-            `SELECT * FROM pipelines_runs WHERE workspace_id = ? AND ${ACTIVE_RUN}`,
-            workspaceId,
-          );
-          if (!run || !gate.governed(run.id)) return;
-          const stages = turnRows(run.id)
-            .filter((t) => !t.report && !t.error)
-            .map((t) => t.agent_id);
-          const running =
-            run.state === "running" &&
-            !run.return_id &&
-            run.paused_at === null &&
-            !blockedOf(run) &&
-            !waitingRecheck(run);
-          return {
-            runId: run.id,
-            chatId: run.asking_agent_id,
-            intent: run.return_id,
-            stages,
-            running,
-          };
-        },
-        bindStage(agentId, deliveryId) {
-          const run = latestStageRun(agentId);
-          if (!run) return;
-          host.store.run(
-            "INSERT INTO pipelines_stage_deliveries (delivery_id, run_id, boot, turn_id) VALUES (?, ?, ?, ?)",
-            deliveryId,
-            run.id,
-            gate.governed(run.id) ? "external" : "ordinary",
-            run.turn_id,
-          );
-        },
-        stage(agentId, deliveryId) {
-          const row =
-            deliveryId === undefined
-              ? undefined
-              : host.store.get<{
-                  run_id: string;
-                  boot: string;
-                  return_id: string | null;
-                  turn_id: string | null;
-                }>("SELECT * FROM pipelines_stage_deliveries WHERE delivery_id = ?", deliveryId);
-          let run: RunRow | undefined;
-          if (row) {
-            if (row.boot === "ordinary") return;
-            run = requireRun(row.run_id);
-          } else if (deliveryId !== undefined) {
-            // A reused worker's latest turn cannot identify an older, unbound message.
-            const runs = host.store.all<{ run_id: string }>(
-              "SELECT DISTINCT run_id FROM pipelines_turns WHERE agent_id = ?",
-              agentId,
-            );
-            const [only] = runs;
-            if (!only) return "unresolved";
-            if (!runs.some((r) => gate.governed(r.run_id))) return;
-            if (runs.length > 1) return "unresolved";
-            run = requireRun(only.run_id);
-          } else {
-            run = latestStageRun(agentId);
-            if (!run || !gate.governed(run.id)) return;
-          }
-          if (deliveryId) {
-            const turns = turnRows(run.id).filter(
-              (turn) => turn.agent_id === agentId && (!row?.turn_id || turn.id === row.turn_id),
-            );
-            const [turn] = turns;
-            // A committed continuation clears the request before its delivery job starts.
-            if (
-              run.state !== "running" ||
-              !turn ||
-              turns.length !== 1 ||
-              turn.report !== null ||
-              turn.error !== null ||
-              (row?.return_id && row.return_id !== (run.return_id ?? run.committed_return_id))
-            )
-              return "unresolved";
-          }
-          return {
-            runId: run.id,
-            chatId: run.asking_agent_id,
-            local:
-              row?.boot === bootId &&
-              run.state === "running" &&
-              gate.governed(run.id) &&
-              !row.return_id &&
-              !run.return_id &&
-              !agents.get(agentId).deliveryError,
-            ...(row?.return_id ? { intent: row.return_id } : {}),
-          };
-        },
-        wake: (id) => host.jobs.wake(STAGE_JOB, id),
-      };
-    });
-    const needsReminder = (turn: TurnRow) =>
-      !returns?.governed(turn.run_id) || !returns.pendingDelivery(turn.agent_id);
+            ?.error ?? undefined);
 
     // Retention can delete a chat, or the run workspace of a lane, while a run still runs. One missing id must not
     // stop the sync of the others; any other error still throws.
@@ -1140,12 +984,6 @@ export const pipelinesModule: ServerModule = {
     host.jobs.onChange((job) => {
       if (job.kind !== STAGE_JOB || job.key === null) return;
       const { runId } = job.subject as StageSubject;
-      // A new failure cannot reuse permission to resume the previous wait.
-      if (job.state === "waiting" && job.error && returns?.governed(runId))
-        host.store.run(
-          "UPDATE pipelines_runs SET return_id = NULL, return_error = NULL, committed_return_id = NULL WHERE id = ?",
-          runId,
-        );
       publish(job.key);
       tellBlocked(runId);
     });
@@ -1190,19 +1028,6 @@ export const pipelinesModule: ServerModule = {
         host.now(),
         runId,
       );
-      if (returns) {
-        const rows = host.store.all<{ delivery_id: string }>(
-          "SELECT delivery_id FROM pipelines_stage_deliveries WHERE run_id = ?",
-          runId,
-        );
-        for (const { delivery_id } of rows) {
-          if (!agents.deliveryPending(delivery_id))
-            host.store.run(
-              "DELETE FROM pipelines_stage_deliveries WHERE delivery_id = ?",
-              delivery_id,
-            );
-        }
-      }
       const row = requireRun(runId);
       const ended = viewOf(row);
       const retries = ended.gateRuns.flatMap(({ stage, round, attempts }) =>
@@ -1585,8 +1410,7 @@ export const pipelinesModule: ServerModule = {
           agentId,
           run.id,
         );
-        deliverStage(
-          run,
+        agents.deliver(
           agentId,
           note +
             (run.cuts === null
@@ -1677,10 +1501,9 @@ export const pipelinesModule: ServerModule = {
       const turnId = host.newId();
       // Even an unchanged head cannot carry approvals across a fix or polish turn.
       if (role === "worker" && kind !== "task" && run.pr_review) {
-        const { approvalId, supervised, agentId, line, base, only } = prOf(run) as PrReview;
+        const { approvalId, agentId, line, base, only } = prOf(run) as PrReview;
         savePr(run, {
-          ...(approvalId && { approvalId }),
-          ...(supervised && { supervised }),
+          approvalId,
           agentId,
           line,
           base,
@@ -1742,8 +1565,7 @@ export const pipelinesModule: ServerModule = {
         { fixFor: members.map((index) => stageOf(run, index).name), attempts: fresh?.attempts },
       );
       const gated = gateMembers(run, groupOf(run, groupStart)).length > 0;
-      deliverStage(
-        run,
+      agents.deliver(
         worker,
         (fresh?.note ?? "") + fixPrompt(reviews, reds, turnId, last, gated, run.bug_fix === 1),
       );
@@ -1826,7 +1648,7 @@ export const pipelinesModule: ServerModule = {
         { fixFor: [...new Set(findings.map(({ stage }) => stage))], attempts: fresh?.attempts },
       );
       const gated = gateMembers(run, group).length > 0;
-      deliverStage(run, worker, (fresh?.note ?? "") + polishPrompt(findings, turnId, gated));
+      agents.deliver(worker, (fresh?.note ?? "") + polishPrompt(findings, turnId, gated));
     };
 
     /** The workspace's change operations (none when its project has no version control that shows them). */
@@ -1891,15 +1713,8 @@ export const pipelinesModule: ServerModule = {
     };
 
     const prepareSnapshot = async (run: RunRow) => {
-      const review = prOf(run);
-      const snapshot = await gateSnapshot(run, !!review?.supervised);
-      // Without a reviewer there is no review round to capture the complete comparison.
-      if (snapshot && review?.supervised && !stagesOf(run).some(isReviewer)) {
-        review.headId = snapshot.head;
-        await checkPr(run, review, (evidence) => captureComparison(run, evidence));
-      }
+      const snapshot = await gateSnapshot(run, false);
       return () => {
-        if (review?.digest && run.pr_review) savePr(run, review);
         host.store.run(
           "UPDATE pipelines_runs SET gate_snapshot = ? WHERE id = ?",
           snapshot ? JSON.stringify(snapshot) : null,
@@ -2044,7 +1859,7 @@ export const pipelinesModule: ServerModule = {
     const verifyPr = async (run: RunRow, review: PrReview) => {
       if (!review.digest) throw new Error("Missing PR review evidence");
       requireApprovals(viewOf(run), review);
-      const { inventory, from } = reviewEvidence(await renderChanges(run), review);
+      const { inventory } = reviewEvidence(await renderChanges(run), review);
       if (inventory) {
         const owner = { scope: "workspace" as const, id: run.workspace_id };
         if (
@@ -2053,7 +1868,6 @@ export const pipelinesModule: ServerModule = {
         )
           throw new Error("The omitted PR change inventory changed during review");
       }
-      return from;
     };
 
     const newestRun = (workspaceId: string) =>
@@ -2165,9 +1979,7 @@ export const pipelinesModule: ServerModule = {
       const resumed =
         checkpoint?.boot === bootId
           ? []
-          : turns.filter(
-              (turn) => turn.error === null && turn.report === null && needsReminder(turn),
-            );
+          : turns.filter((turn) => turn.error === null && turn.report === null);
       // Retry runs this step again in the same round: the places stay, and the proofs are not checked twice.
       const gates = gateMembers(run, group);
       const opened: StageCheckpoint = {};
@@ -2219,7 +2031,7 @@ export const pipelinesModule: ServerModule = {
         members.push({ index, stage, ...chosen });
       }
       const refused = await checkPr(run, pr, async (review) => {
-        if (members.length && review.supervised !== "configured") {
+        if (members.length) {
           const models = members.flatMap(({ model }) => model ?? []);
           if (models.length !== members.length)
             throw new Error("Set a model for every PR reviewer");
@@ -2317,7 +2129,7 @@ export const pipelinesModule: ServerModule = {
           if (run.pr_review) savePr(run, pr);
           writeReds(run.id, reds);
           writeGateRuns(run.id, started);
-          for (const turn of resumed) deliverStage(run, turn.agent_id, restartMessage(turn.id));
+          for (const turn of resumed) agents.deliver(turn.agent_id, restartMessage(turn.id));
           for (const { member, prompt } of starts) {
             const role = member.stage.role as StageRole;
             const agent = agents.createStage(run.workspace_id, {
@@ -2335,7 +2147,7 @@ export const pipelinesModule: ServerModule = {
               agent.id,
               { modelNote: member.note },
             );
-            deliverStage(run, agent.id, prompt(turnId));
+            agents.deliver(agent.id, prompt(turnId));
           }
         },
       };
@@ -2386,10 +2198,9 @@ export const pipelinesModule: ServerModule = {
     };
 
     // Each worker turn replaces the snapshot. Only reviews inserted since then saw this revision.
-    const approved = (run: RunRow, allowNoReviewer = false) => {
+    const approved = (run: RunRow) => {
       const reviewers = stagesOf(run).filter(isReviewer);
-      if (!run.gate_snapshot) return false;
-      if (!reviewers.length) return allowNoReviewer;
+      if (!run.gate_snapshot || !reviewers.length) return false;
       const reviews = host.store.all<TurnRow>(
         `SELECT * FROM pipelines_turns WHERE run_id = ? AND error IS NULL AND kind = 'review'
          AND rowid > (SELECT COALESCE(MAX(rowid), 0) FROM pipelines_turns WHERE run_id = ? AND kind != 'review')`,
@@ -2428,14 +2239,7 @@ export const pipelinesModule: ServerModule = {
         );
     };
 
-    const prepareRecheck = async (run: RunRow, caller: BridgeCaller | null, requesting = false) => {
-      const admit = await returns?.prepareRecheck(
-        run.workspace_id,
-        run.asking_agent_id,
-        run.id,
-        run.pipeline_id,
-        requesting,
-      );
+    const verifyRecheck = async (run: RunRow, caller: BridgeCaller | null) => {
       for (const stage of stagesOf(run)) {
         const problem = await missingProof(run, stage);
         if (problem) throw new ApiError(409, "missing_proof", problem);
@@ -2458,7 +2262,6 @@ export const pipelinesModule: ServerModule = {
             "recheck_invalid",
             "The current run needs an active workspace and complete approval of this revision",
           );
-        admit?.();
       };
     };
 
@@ -2468,7 +2271,7 @@ export const pipelinesModule: ServerModule = {
       const waiting = waitingRecheck(run);
       if (waiting?.failureId !== failureId)
         throw new ApiError(409, "not_waiting", "This test is not waiting for a recheck");
-      const check = await prepareRecheck(run, caller, true).catch((error: unknown) => {
+      const check = await verifyRecheck(run, caller).catch((error: unknown) => {
         if (error instanceof ApiError) throw error;
         throw new ApiError(409, "recheck_invalid", (error as Error).message);
       });
@@ -2481,7 +2284,6 @@ export const pipelinesModule: ServerModule = {
           JSON.stringify({ ...waiting, caller }),
           id,
         );
-        queueReturn(run, true);
       });
       host.jobs.wake(STAGE_JOB, run.workspace_id);
       publish(run.workspace_id);
@@ -2554,7 +2356,7 @@ export const pipelinesModule: ServerModule = {
                     expectedHash: definition.hash,
                     checkGate: async () => {
                       if (caller === undefined) return checkGate(run);
-                      (await prepareRecheck(run, caller))();
+                      (await verifyRecheck(run, caller))();
                     },
                   }
                 : {}),
@@ -2592,7 +2394,7 @@ export const pipelinesModule: ServerModule = {
             attempt = 0;
             retry = false;
             if (caller !== undefined) {
-              accept = await prepareRecheck(run, caller);
+              accept = await verifyRecheck(run, caller);
               again = true;
               break;
             }
@@ -2763,20 +2565,17 @@ export const pipelinesModule: ServerModule = {
         turns.filter((turn) => !openQuestionOf(turn));
       // The resume message covers the restart reminder. A busy agent reports when its turn ends.
       const resume = (turns: readonly TurnRow[]) => {
-        const resumed = turns.filter(
-          (turn) => agents.get(turn.agent_id).status !== "busy" && needsReminder(turn),
-        );
+        const resumed = turns.filter((turn) => agents.get(turn.agent_id).status !== "busy");
         return () => {
           for (const turn of resumed) {
             host.store.run("UPDATE pipelines_turns SET reminded = 0 WHERE id = ?", turn.id);
-            deliverStage(run, turn.agent_id, resumedMessage(turn.id));
+            agents.deliver(turn.agent_id, resumedMessage(turn.id));
           }
         };
       };
       // The server restarted while the agents worked. Their processes are gone, so each gets one reminder.
       const restart = (turns: readonly TurnRow[]) => () => {
-        for (const turn of turns.filter(needsReminder))
-          deliverStage(run, turn.agent_id, restartMessage(turn.id));
+        for (const turn of turns) agents.deliver(turn.agent_id, restartMessage(turn.id));
       };
       // Retry asked these agents to continue their failed turns: each gets one continue message, and the other turns
       // what this step would give them now.
@@ -2800,8 +2599,7 @@ export const pipelinesModule: ServerModule = {
                 "UPDATE pipelines_turns SET attempts = attempts + 1, reminded = 0, retry_error = NULL, error_nudged = 0 WHERE id = ?",
                 turn.id,
               );
-              deliverStage(
-                run,
+              agents.deliver(
                 turn.agent_id,
                 continueMessage(turn.id, turn.attempts + 1, turn.retry_error as string),
               );
@@ -2868,11 +2666,11 @@ export const pipelinesModule: ServerModule = {
         commit: () => {
           for (const turn of remind) {
             host.store.run("UPDATE pipelines_turns SET reminded = 1 WHERE id = ?", turn.id);
-            deliverStage(run, turn.agent_id, endedMessage(turn.id));
+            agents.deliver(turn.agent_id, endedMessage(turn.id));
           }
           for (const { turn, error } of nudge) {
             host.store.run("UPDATE pipelines_turns SET error_nudged = 1 WHERE id = ?", turn.id);
-            deliverStage(run, turn.agent_id, errorNudgeMessage(turn.id, error));
+            agents.deliver(turn.agent_id, errorNudgeMessage(turn.id, error));
           }
         },
       });
@@ -3036,8 +2834,7 @@ export const pipelinesModule: ServerModule = {
       const pr = prOf(run);
       if (pr?.headId) {
         const refused = await checkPr(run, pr, async (evidence) => {
-          if (evidence.supervised === "configured" || !reviews.length || liveFix(turns, round))
-            return;
+          if (!reviews.length || liveFix(turns, round)) return;
           const models = await Promise.all(reviews.map((turn) => agents.modelsUsed(turn.agent_id)));
           if (models.some((used) => !used.length))
             throw new Error("Pi recorded no model for a PR reviewer");
@@ -3223,51 +3020,7 @@ export const pipelinesModule: ServerModule = {
       { name: "gate", run: async () => ({ next: "advance" }) },
       { name: "finish", run: unlessPaused(finish) },
     ];
-    const admitted =
-      (step: StageStep): StageStep =>
-      async (context) => {
-        const run = runOf(context.subject);
-        if (!run || run.paused_at !== null || !returns?.governed(run.id)) return step(context);
-        const restarting =
-          context.checkpoint?.boot !== bootId &&
-          turnRows(run.id).some(
-            (t) => !t.report && !t.error && !openQuestionOf(t) && needsReminder(t),
-          );
-        if (!run.return_id && !restarting && !blockedOf(run)) return step(context);
-        queueReturn(run);
-        const { return_id: intent, round_action: action } = requireRun(run.id);
-        if (!intent) return { wait: true };
-        const check = await returns.prepare(run.workspace_id, run.asking_agent_id, run.id, intent);
-        if (!check) return { wait: true };
-        const allowed = () => {
-          const current = runOf(context.subject);
-          return current?.return_id === intent && current.paused_at === null && check();
-        };
-        if (!allowed()) return { wait: true };
-        const outcome = action
-          ? {
-              next: "decide",
-              commit: () => applyRound(run, action),
-            }
-          : await step(context);
-        if (!allowed()) return { wait: true };
-        return {
-          ...outcome,
-          commit() {
-            if (!allowed()) throw new Error("Pipeline return admission changed");
-            outcome.commit?.();
-            if (outcome.next !== "advance")
-              host.store.run(
-                "UPDATE pipelines_runs SET committed_return_id = return_id, return_id = NULL, return_error = NULL, round_action = NULL WHERE id = ?",
-                run.id,
-              );
-          },
-        };
-      };
-    host.jobs.define(
-      STAGE_JOB,
-      steps.map((step) => ({ ...step, run: admitted(step.run) })),
-    );
+    host.jobs.define(STAGE_JOB, steps);
 
     /**
      * Refuses with 400 responses on a turn that is not a polish, a last fix, or a cut run's task, a number with no
@@ -3527,7 +3280,6 @@ export const pipelinesModule: ServerModule = {
           question.id,
         );
         agents.deliver(question.agent_id, answerMessage(question, request.answer));
-        if (returns?.governed(run.id)) returns.queued(run.workspace_id);
         return questionToView(loadQuestion(question.id) as QuestionRow);
       });
       publish(run.workspace_id);
@@ -3572,18 +3324,8 @@ export const pipelinesModule: ServerModule = {
       decided: (subject: RoundLimitSubject, approval, approved) => {
         const run = loadRun(subject.runId);
         if (run?.state !== "waiting_user" || run.approval_id !== approval.id) return;
-        if (approved && returns?.governed(run.id)) {
-          queueReturn(run);
-          host.store.run(
-            "UPDATE pipelines_runs SET state = 'running', round_action = ? WHERE id = ?",
-            subject.action,
-            run.id,
-          );
-        } else if (approved) {
-          applyRound(run, subject.action);
-        } else {
-          endRun(run.id, "stopped", "Declined at the review round limit");
-        }
+        if (approved) applyRound(run, subject.action);
+        else endRun(run.id, "stopped", "Declined at the review round limit");
         host.jobs.wake(STAGE_JOB, run.workspace_id);
       },
     });
@@ -3597,7 +3339,6 @@ export const pipelinesModule: ServerModule = {
         const run = loadRun(subject.runId);
         // A run that was stopped or moved on ignores the decision.
         if (run?.state !== "waiting_user" || run.local_approval_id !== approval.id) return;
-        queueReturn(run);
         // Filing stored the pinned model as the worker model, so a decline keeps it and the stage never asks again.
         host.store.run(
           "UPDATE pipelines_runs SET state = 'running', message = NULL, worker_model = ? WHERE id = ?",
@@ -3674,6 +3415,13 @@ export const pipelinesModule: ServerModule = {
       source: "user" | "agent" | RunRow,
     ): Promise<PipelineRun> => {
       const workspace = workspaces.get(workspaceId);
+      if (workspace.planner) {
+        throw new ApiError(
+          409,
+          "planner_workspace",
+          "Cannot start a pipeline in the planner workspace",
+        );
+      }
       if (workspace.state !== "active") {
         throw new ApiError(
           409,
@@ -3683,8 +3431,6 @@ export const pipelinesModule: ServerModule = {
       }
       requireNoActiveRun(workspace.id);
       const cutOf = typeof source === "string" ? undefined : source;
-      const admit =
-        source === "user" ? undefined : await prepareAdmission?.(workspaceId, request, cutOf?.id);
       const entry = cutOf
         ? cutPipeline()
         : (await entriesOf(workspace.id)).find((found) => found.id === request.pipeline);
@@ -3692,9 +3438,9 @@ export const pipelinesModule: ServerModule = {
         throw new ApiError(404, "pipeline_not_found", `No pipeline "${request.pipeline}"`);
       if ("error" in entry) throw new ApiError(422, "bad_pipeline", entry.error);
       const only = request.review !== undefined;
-      const eligible = !admit && !cutOf && supportsReview(entry.stages, !!request.bugFix);
+      const eligible = !cutOf && supportsReview(entry.stages, !!request.bugFix);
       if (only) {
-        if (admit || source !== "agent" || !request.askingAgentId)
+        if (source !== "agent" || !request.askingAgentId)
           throw new ApiError(
             403,
             "review_not_allowed",
@@ -3770,13 +3516,8 @@ export const pipelinesModule: ServerModule = {
       const runId = host.store.transaction(() => {
         requireNoActiveRun(workspace.id);
         if (cutOf) requireNewest(cutOf);
-        const reuse = cutOf && requireWorker(cutOf);
+        if (cutOf) requireWorker(cutOf);
         const id = host.newId();
-        const worker = entry.stages[0];
-        const publication = admit?.(
-          id,
-          reuse ? agents.liveState(reuse).model : worker && modelOf(worker),
-        );
         const decline = eligible ? readDecline?.(workspace.id, only) : undefined;
         const createdAt = host.now();
         const review: PrReview | undefined =
@@ -3789,14 +3530,7 @@ export const pipelinesModule: ServerModule = {
                 only,
                 stages: [],
               }
-            : publication
-              ? {
-                  ...publication,
-                  agentId: askingAgentId,
-                  only: false,
-                  stages: [],
-                }
-              : undefined;
+            : undefined;
         if (
           request.review &&
           (!review ||
@@ -3901,58 +3635,6 @@ export const pipelinesModule: ServerModule = {
         readDecline = read;
       },
       reviewedPr,
-      passedWithoutPublicationEvidence(workspaceId) {
-        const run = newestRun(workspaceId);
-        return run?.state === "passed" && !prOf(run)?.supervised;
-      },
-      async reviewedPublication({ workspaceId, agentId }, current) {
-        const run = newestRun(workspaceId);
-        const review = run && prOf(run);
-        const missing = (
-          reason = "Missing evidence that every configured step passed on the full clean publication revision",
-        ) => new ApiError(409, "pr_review_required", reason);
-        if (run?.state !== "passed" || run.asking_agent_id !== agentId) throw missing();
-        if (!review?.supervised)
-          throw missing("The newest run has no supervised publication evidence");
-        if (!sameRevision(review, current)) throw missing();
-        const configured = review.supervised === "configured";
-        if (!configured) {
-          const stages = stagesOf(run);
-          if (!stages.some(isReviewer) || !stages.some((stage) => stage.gates))
-            throw missing("The earlier delegation requires independent review and passing gates");
-          if (run.bug_fix && !stages.some((stage) => stage.fail_first === "artifact"))
-            throw missing("The earlier delegation requires a fail-first proof gate for bug fixes");
-        }
-        if (!approved(run, configured)) throw missing();
-        try {
-          // GitHub must be read last. Refuse edits to gate inputs during that read without another await.
-          const { project } = await changesOf(workspaceId);
-          const dir = join(project.path, ".pi-spore");
-          const files = [
-            join(dir, "config.toml"),
-            join(dir, "config.local.toml"),
-            join(dir, "pipelines", `${run.pipeline_id}.toml`),
-            join(userDir, `${run.pipeline_id}.toml`),
-          ];
-          const stamp = (path: string) => {
-            const stat = statSync(path, { bigint: true, throwIfNoEntry: false });
-            return stat && `${stat.ino}:${stat.ctimeNs}`;
-          };
-          const before = files.map(stamp);
-          const recheck = () => {
-            requireNewest(run);
-            if (files.some((path, i) => stamp(path) !== before[i])) throw missing();
-          };
-          const from = await verifyPr(run, review);
-          await verifySnapshot(run);
-          for (const stage of stagesOf(run)) if (await missingProof(run, stage)) throw missing();
-          if (!sameRevision(await cleanRevision(workspaceId), current)) throw missing();
-          recheck();
-          return { runId: run.id, from, recheck };
-        } catch {
-          throw missing();
-        }
-      },
       report,
       askStage,
       answerStage,
@@ -3960,12 +3642,6 @@ export const pipelinesModule: ServerModule = {
       cut,
       recheck,
       requireModel,
-      async freshPipelines(workspaceId, model) {
-        return (await entriesOf(workspaceId)).flatMap((entry) => {
-          const worker = !("error" in entry) && entry.stages[0];
-          return worker && worker.worker !== "reuse" && modelOf(worker) === model ? [entry.id] : [];
-        });
-      },
       get: (runId) => viewOf(requireRun(runId)),
       runsOf,
       stop,
@@ -4052,17 +3728,18 @@ export const pipelinesModule: ServerModule = {
             failed.push({ id: turn.id, failure: "you ended your turn twice without a report" });
           }
         }
-        host.store.transaction(() => {
-          queueReturn(requireRun(run.id), true);
-          for (const { id, failure } of failed) {
-            host.store.run(
-              `UPDATE pipelines_turns SET ${column} = ? WHERE id = ? AND report IS NULL`,
-              column === "error" ? blocked : failure,
-              id,
-            );
-          }
-        });
-      } else if (blocked !== undefined) queueReturn(run, true);
+        if (failed.length > 0) {
+          host.store.transaction(() => {
+            for (const { id, failure } of failed) {
+              host.store.run(
+                `UPDATE pipelines_turns SET ${column} = ? WHERE id = ? AND report IS NULL`,
+                column === "error" ? blocked : failure,
+                id,
+              );
+            }
+          });
+        }
+      }
       // `retry` runs a waiting job. A report during the reads above may have started the step again, and `retry` skips
       // a running job, so the wake covers it: a wake during a running step applies when it settles, and a step that
       // read the turn before the mark runs again. Each call does nothing in the other case.
@@ -4113,10 +3790,7 @@ export const pipelinesModule: ServerModule = {
       if (run.state !== "running" || run.paused_at === null) {
         throw new ApiError(409, "run_not_paused", "The run is not paused");
       }
-      host.store.transaction(() => {
-        queueReturn(run, true);
-        host.store.run("UPDATE pipelines_runs SET paused_at = NULL WHERE id = ?", run.id);
-      });
+      host.store.run("UPDATE pipelines_runs SET paused_at = NULL WHERE id = ?", run.id);
       host.jobs.wake(STAGE_JOB, run.workspace_id);
       publish(run.workspace_id);
       return c.json({ run: viewOf(requireRun(run.id)) });

@@ -154,21 +154,17 @@ export class QuestionInterrupted extends Error {}
 export type DispatchQuestion = (send: (evidence: string) => Promise<string>) => Promise<string>;
 
 export interface Agents {
-  /** One tool-free orchestrator turn. Returns only the final reply to an accepted prompt. */
-  clarify(agentId: string, message: string, recheck: () => void): Promise<string>;
   answerProjectQuestion(
     checkAccess: () => Promise<void>,
     dispatch: DispatchQuestion,
   ): Promise<string>;
   /**
-   * Queues a message for the agent as a durable delivery (architecture 6): a prompt when it is idle, a follow-up when
+   * Queues a message for the agent as a durable delivery: a prompt when it is idle, a follow-up when
    * it is busy, a start first when it is stopped. A parked workspace keeps it until it is resumed. The row and its
    * job on the runner are written at once, so a caller inside `store.transaction` commits them together with its own
    * changes.
    */
   deliver(agentId: string, message: string, context?: DeliveryQuery | DeliveryNotice): string;
-  /** Require live admission, including proof of no reservation for an ordinary inquiry. */
-  deliverAssigned(agentId: string, message: string): string;
   deliveryPending(deliveryId: string): boolean;
   deliveryState(deliveryId: string): "pending" | "failed" | "done" | "missing";
   /** Cancels just this delivery. Returns false if it is no longer pending. */
@@ -183,8 +179,6 @@ export interface Agents {
    * call; an existing chat keeps its own.
    */
   activeWorker(workspaceId: string, options?: { model?: string }): Promise<Agent>;
-  /** In the caller's delivery transaction, only for a new workspace without any chats. */
-  createFirstWorker(workspaceId: string, model: string): Agent;
   /**
    * Creates a pipeline stage agent: kind `stage`, active, with the given role, title, and model (`provider/id`).
    * It starts no process. A caller runs it in `store.transaction` together with `deliver`, so the agent starts only
@@ -329,23 +323,3 @@ export interface Agents {
 }
 
 export const AgentsKey = defineInterface<Agents>("agents", "agents");
-
-export interface DeliveryAdmission {
-  durable(agent: Agent): boolean;
-  queued(agent: Agent, deliveryId: string, assigned: boolean): void;
-  /** False holds the row. A check runs again after startup, immediately before sending. */
-  prepare(
-    agent: Agent,
-    deliveryId: string,
-    assigned: boolean,
-  ): Promise<false | (() => boolean)> | undefined;
-}
-
-export const DeliveryAdmissionKey = defineInterface<
-  (admission: DeliveryAdmission) => {
-    onSettled(listener: () => void): void;
-    state(agentId: string, assignedOnly?: boolean): { busy: boolean; pending: string[] };
-    pendingStages(workspaceId: string): { agentId: string; deliveryId: string }[];
-    wake(agentId: string): void;
-  }
->("agents", "delivery-admission");

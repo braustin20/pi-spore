@@ -24,16 +24,9 @@ import {
 } from "@pi-spore/mod-github-pr/server";
 import { kanbanModule } from "@pi-spore/mod-kanban/server";
 import { memoryModule } from "@pi-spore/mod-memory/server";
-import {
-  type PipelineAdmission,
-  PipelineAdmissionKey,
-  type Pipelines,
-  PipelinesKey,
-  pipelinesModule,
-} from "@pi-spore/mod-pipelines/server";
+import { type Pipelines, PipelinesKey, pipelinesModule } from "@pi-spore/mod-pipelines/server";
 import { projectsModule } from "@pi-spore/mod-projects/server";
 import { runsModule } from "@pi-spore/mod-runs/server";
-import { supervisionModule } from "@pi-spore/mod-supervision/server";
 import { vcsFolderModule } from "@pi-spore/mod-vcs-folder/server";
 import { vcsGitModule } from "@pi-spore/mod-vcs-git/server";
 import { workspacesModule } from "@pi-spore/mod-workspaces/server";
@@ -79,7 +72,6 @@ const FAKE_GH = fileURLToPath(
 let bridge: Bridge;
 let prs: PullRequests;
 let pipelines: Pipelines;
-let admission: (prepare: PipelineAdmission) => void;
 const probe: ServerModule = {
   id: "pr-probe",
   requires: ["bridge", "github-pr", "pipelines"],
@@ -88,7 +80,6 @@ const probe: ServerModule = {
     bridge = host.use(BridgeKey);
     prs = host.use(PullRequestsKey);
     pipelines = host.use(PipelinesKey);
-    admission = host.use(PipelineAdmissionKey);
   },
 };
 
@@ -154,7 +145,6 @@ async function start(
       pipelinesModule,
       runsModule,
       memoryModule,
-      supervisionModule,
       bridgeModule,
     ],
     { listen: true, ...options },
@@ -603,7 +593,7 @@ describe("reviewing a declined PR", () => {
     expect(await covered()).toBe(false);
   });
 
-  it("refuses initial, pending and supervised review starts", async () => {
+  it("refuses initial and pending review starts", async () => {
     const server = await start();
     const { workspace, call } = await branchWorkspace(server, "guard");
     await json(
@@ -613,10 +603,6 @@ describe("reviewing a declined PR", () => {
     const { approval } = await json<{ approval: Approval }>(await ask(call), 201);
     await json(await decide(server, approval.id, "decline", {}));
     server.advance(1);
-    let supervised = true;
-    admission(async () => (supervised ? () => {} : undefined));
-    await json(await call("POST", "pipelines", review), 403);
-    supervised = false;
     await json(await ask(call), 201);
     expect(await bridge.declinedPr(approval)).toBeUndefined();
     await json(await call("POST", "pipelines", review), 403);
@@ -732,9 +718,9 @@ describe("a chat asks to open its workspace's PR", () => {
     await stop();
     const db = new DatabaseSync(server.paths.database);
     db.exec(`
-      DROP TABLE github_pr_calls;
-      DROP TABLE github_pr_holds;
-      DROP TABLE github_pr_publications;
+      DROP TABLE IF EXISTS github_pr_calls;
+      DROP TABLE IF EXISTS github_pr_holds;
+      DROP TABLE IF EXISTS github_pr_publications;
       DROP TABLE github_pr_declines;
       ALTER TABLE github_pr_asks DROP COLUMN refines;
       ALTER TABLE github_pr_asks DROP COLUMN head_id;

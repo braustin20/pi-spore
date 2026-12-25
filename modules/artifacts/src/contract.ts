@@ -11,11 +11,6 @@ export interface Artifacts {
   read(owner: ArtifactOwner, path: string): Promise<{ info: ArtifactInfo; bytes: Buffer }>;
   listEvidence(workspaceId: string): Promise<{ artifacts: ArtifactInfo[]; omitted: number }>;
   readEvidence(workspaceId: string, path: string): Promise<{ info: ArtifactInfo; bytes: Buffer }>;
-  /** A fingerprint of the file identity and bytes, not just the path or last recorded write. */
-  readWorkspaceText(
-    workspaceId: string,
-    path: string,
-  ): Promise<{ bytes: Buffer; fingerprint: string; isCurrent(): boolean }>;
   /** Creates or replaces the file. `agentId` names the agent writer; omit it for the user. */
   write(
     owner: ArtifactOwner,

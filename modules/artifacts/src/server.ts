@@ -1,5 +1,4 @@
 import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
 import { constants, statSync } from "node:fs";
 import { mkdir, open, readdir, realpath, stat } from "node:fs/promises";
 import { dirname, extname, isAbsolute, join, resolve, sep } from "node:path";
@@ -409,32 +408,6 @@ export function createArtifactsModule(options: ArtifactsModuleOptions = {}): Ser
           const { owner, real } = await evidenceRoot(workspaceId);
           if (!real) throw new ApiError(404, "file_not_found", "No such artifact");
           return read(owner, path, join(real, path));
-        },
-        async readWorkspaceText(workspaceId, path) {
-          checkPath(path);
-          const root = rootOf({ scope: "workspace", id: workspaces.get(workspaceId).id });
-          const file = join(root, path);
-          const stamp = (name: string) => {
-            const { dev, ino, ctimeNs } = statSync(name, { bigint: true });
-            return `${dev}:${ino}:${ctimeNs}`;
-          };
-          let before = "";
-          const { bytes } = await readFileInside(file, [root], maxBytes, (real) => {
-            before = stamp(real);
-          });
-          const isCurrent = () => {
-            try {
-              return stamp(file) === before;
-            } catch {
-              return false;
-            }
-          };
-          if (!isCurrent())
-            throw new ApiError(409, "artifact_changed", "The file changed during the read");
-          if (!isUtf8(bytes) || bytes.includes(0))
-            throw new ApiError(415, "not_text", "The result must be a UTF-8 text file");
-          const fingerprint = createHash("sha256").update(`${before}:`).update(bytes).digest("hex");
-          return { bytes, fingerprint, isCurrent };
         },
         write: (owner, path, content, agentId) => store(owner, path, content, agentId),
         async promote(workspaceId, path, agentId) {

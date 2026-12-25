@@ -31,7 +31,7 @@ export interface AppOptions {
   startedAt: number;
   now: () => number;
   token: string;
-  /** Tokens of agent processes, valid only on bridge routes. */
+  /** Tokens of agent processes, valid on bridge routes and (when marked `readApi`) non-bridge `GET` routes. */
   agentTokens: AgentTokenStore;
   store: Store;
   jobs: JobService;
@@ -46,6 +46,16 @@ const MUTATING = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
 /** Routes of the bridge module: spore-bridge calls from agents, which carry an agent token. */
 const BRIDGE_PREFIX = "/api/bridge/";
+
+const AGENT_SIDE_EFFECT_GET =
+  /^\/api\/agents\/[^/]+\/(?:models|commands|children\/[^/]+\/transcript)\/?$/;
+const GITHUB_PR_WORKSPACE_GET = /^\/api\/github-pr\/workspaces\/[^/]+\/?$/;
+
+/** GET routes that spawn processes, send prompts, or update PR state stay user-token-only. */
+function hasReadApiSideEffect(path: string, refresh: string | undefined): boolean {
+  if (AGENT_SIDE_EFFECT_GET.test(path)) return true;
+  return GITHUB_PR_WORKSPACE_GET.test(path) && refresh === "1";
+}
 
 export const CORE_MIGRATIONS = [
   `CREATE TABLE core_idempotency (
@@ -109,8 +119,8 @@ export function createApp(options: AppOptions): Hono {
   // without a CORS preflight, which this server never approves.
   app.use("/api/*", async (c, next) => {
     const bearer = c.req.header("authorization")?.replace(/^Bearer /, "");
-    // Bridge routes take only agent tokens, and other routes only the user's token, so an agent cannot act as the
-    // user.
+    // Bridge routes take only agent tokens; other routes take the user's token, plus read-only GETs for agent tokens
+    // issued with readApi.
     if (c.req.path.startsWith(BRIDGE_PREFIX)) {
       const caller = options.agentTokens.find(bearer);
       if (!caller) {
@@ -123,7 +133,15 @@ export function createApp(options: AppOptions): Hono {
       return next();
     }
     // An empty header counts as absent, so it cannot hide a valid bearer token.
-    if (!tokensMatch(options.token, c.req.header("x-pi-spore-token") || bearer)) {
+    const token = c.req.header("x-pi-spore-token") || bearer;
+    if (
+      !tokensMatch(options.token, token) &&
+      !(
+        c.req.method === "GET" &&
+        !hasReadApiSideEffect(c.req.path, c.req.query("refresh")) &&
+        options.agentTokens.find(token)?.readApi
+      )
+    ) {
       return c.json(
         { error: { code: "unauthorized", message: "Missing or wrong pi-spore token" } },
         401,
@@ -210,6 +228,9 @@ export function createApp(options: AppOptions): Hono {
 
   app.post("/api/jobs/:id/retry", (c) => {
     const job = findJob(c.req.param("id"));
+    if (!options.jobs.hasDefinition(job.kind)) {
+      throw new ApiError(409, "job_not_retryable", `Job kind "${job.kind}" is not registered`);
+    }
     if (job.state !== "interrupted" && job.state !== "waiting") {
       throw new ApiError(409, "job_not_retryable", `Job ${job.id} is ${job.state}`);
     }

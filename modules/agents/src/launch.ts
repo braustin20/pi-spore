@@ -46,21 +46,6 @@ export const SIDE_CHAT_TOOLS: readonly string[] = [
 ];
 
 /**
- * The tools of a planner chat: the side chat's tools, plus live status, project knowledge and memory,
- * the kanban tools to write the plan as cards, `answer_project_question` for durable Project Agent replies,
- * supervision drafts and approval requests, the web tools to research them, `start_helper` for read-only
- * scouts and researchers.
- * Built like `SIDE_CHAT_TOOLS`, so nothing that edits
- * project files or runs commands loads. Not `subagent`: that could start a worker.
- */
-export const PLANNER_CHAT_TOOLS: readonly string[] = [
-  "--tools",
-  "read,grep,find,ls,request_human_input,artifacts_list,artifacts_read,project_status,find_workspaces,workspace_artifacts_list,workspace_artifacts_read,workspace_files_find,workspace_file_read,workspace_chats_search,workspace_message_read,answer_project_question,ask_assigned_orchestrator,ask_workspace_orchestrator,propose_supervision,review_supervision,request_supervision_approval,knowledge_search,knowledge_read,memory_list,memory_read,memory_save,memory_correct,memory_forget,kanban_list_cards,kanban_read_card,kanban_add_card,kanban_update_card,web_search,fetch_content,get_search_content,start_helper",
-  "--exclude-tools",
-  "mcp__*",
-];
-
-/**
  * The tools of a read-only pipeline stage agent: the side chat's read tools, plus spore-bridge's `report`, the
  * one tool that ends its turn, and the two ask tools, which spore-bridge registers only where they belong:
  * `ask_coordinator` inside a run lane and `ask_orchestrator` outside one. `request_human_input` is left

@@ -36,7 +36,6 @@
     "@pi-spore/mod-actions": "0.0.0",
     "@pi-spore/mod-artifacts": "0.0.0",
     "@pi-spore/mod-memory": "0.0.0",
-    "@pi-spore/mod-supervision": "0.0.0",
     "@pi-spore/mod-vcs-folder": "0.0.0",
     "@pi-spore/mod-vcs-git": "0.0.0",
     "@pi-spore/server-core": "0.0.0"

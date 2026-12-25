@@ -18,7 +18,6 @@ import {
   json,
   openServer,
   publish,
-  pullRequests,
   readGh,
   run,
   said,
@@ -91,61 +90,6 @@ describe("merge", () => {
     await until(() => archived(workspace.id));
     expect(existsSync(workspace.path)).toBe(false);
     expect(await status(workspace.id)).toMatchObject({ pr: { state: "merged" } });
-  });
-
-  it("rechecks the published PR and its merge commit after the worktree is archived", async () => {
-    const { workspace, headId } = await ready();
-    await json(await merge(workspace.id, { confirm: true, headId }));
-    await until(() => archived(workspace.id));
-    expect(existsSync(workspace.path)).toBe(false);
-    const binding = { projectId: workspace.projectId, workspaceId: workspace.id };
-    const verify = () => pullRequests.verifyMerge(binding);
-    expect(await verify()).toEqual({
-      ok: true,
-      number: 1,
-      url: "https://github.com/owner/repo/pull/1",
-      line: workspace.line,
-      base: "main",
-      mergeOid: "a".repeat(40),
-    });
-    expect(readGh().calls.at(-1)?.slice(0, 3)).toEqual(["pr", "view", "1"]);
-    expect(await pullRequests.verifyMerge({ ...binding, base: "release" })).toMatchObject({
-      ok: false,
-    });
-    const original = readGh().prs[0];
-    for (const change of [
-      { state: "CLOSED" },
-      { url: "https://github.com/other/repo/pull/1" },
-      { headRefName: "different" },
-      { mergeCommit: null },
-      { mergeCommit: { oid: "b".repeat(40) } },
-    ]) {
-      pr1((pr) => Object.assign(pr, original, change));
-      expect(await verify()).toMatchObject({ ok: false, reason: expect.any(String) });
-    }
-    editGh((state) => {
-      state.viewError = "GitHub unavailable";
-    });
-    expect(await verify()).toMatchObject({
-      ok: false,
-      reason: expect.stringContaining("unavailable"),
-    });
-    expectOnlyAllowedCalls();
-  });
-
-  it("does not replace the publication base with the observed merge target", async () => {
-    const { workspace } = await ready();
-    await archiveOff(workspace.id);
-    const binding = { projectId: workspace.projectId, workspaceId: workspace.id };
-    expect(await pullRequests.verifyMerge(binding)).toMatchObject({ ok: false });
-    pr1((pr) => {
-      pr.state = "MERGED";
-      pr.baseRefName = "release";
-      pr.mergeCommit = { oid: "a".repeat(40) };
-    });
-    await tick();
-    expect((await status(workspace.id)).pr).toMatchObject({ base: "release", state: "merged" });
-    expect(await pullRequests.verifyMerge(binding)).toMatchObject({ ok: false });
   });
 
   it("needs an explicit confirm and the head the user saw", async () => {

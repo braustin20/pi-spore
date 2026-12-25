@@ -57,14 +57,7 @@ export type RetentionListener = (cutoff: number) => Promise<void>;
  */
 export type DeleteListener = (workspace: Workspace) => Promise<void>;
 
-export interface WorkspaceReservation {
-  workspaceId: string;
-  check(): void;
-  beforeSetup(workspace: Workspace): Promise<void>;
-}
-
 export interface Workspaces {
-  onChange(listener: (workspace: Workspace) => void): void;
   /** Throws ApiError 404 if there is no such workspace. */
   get(id: string): Workspace;
   checkoutProtection(project: Project, id: string): Promise<CheckoutProtection>;
@@ -75,7 +68,7 @@ export interface Workspaces {
    */
   create(
     request: CreateWorkspaceRequest,
-    options?: { overrideSource?: "run"; reservation?: WorkspaceReservation },
+    options?: { overrideSource?: "run" },
   ): Promise<CreateWorkspaceResponse>;
   /**
    * The project's planner workspace, as `POST /api/workspaces/planner` gives it: found, or made in place on the first

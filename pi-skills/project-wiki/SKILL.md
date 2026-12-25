@@ -57,8 +57,6 @@ For a project with no `docs/index.md`:
 3. Write `docs/index.md` with the headings above.
 4. Add one line to the project's `AGENTS.md`: start with `docs/index.md`.
 
-A planner chat cannot write files. It adds a card for the setup instead, and an orchestrator does the card.
-
 ## Lint (read-only)
 
 A lint changes no files. It reports findings.
@@ -76,4 +74,4 @@ A lint changes no files. It reports findings.
    - what is wrong;
    - the evidence: a file and line in the code, or the missing path.
 
-A planner chat adds one card per stale doc. Other chats report the findings to the user.
+Report the findings to the user, or add one card per stale doc when tracking them on the board.

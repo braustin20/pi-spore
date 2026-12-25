@@ -267,13 +267,10 @@ describe("finding a PR by itself", () => {
 
   it("moves the card to Done, with Review in its history, for a PR found merged", async () => {
     const { workspace, cardId } = await setUp();
-    openOutside(workspace, { state: "MERGED", mergeCommit: { oid: "a".repeat(40) } });
+    openOutside(workspace, { state: "MERGED" });
     await lookNow();
     const { card, history } = await detail(cardId);
     expect(card.column).toBe("done");
-    expect(
-      await pullRequests.verifyMerge({ projectId: workspace.projectId, workspaceId: workspace.id }),
-    ).toMatchObject({ ok: false });
     expect(history.slice(-2).map((move) => move.reason)).toEqual(["PR #1 opened", "PR #1 merged"]);
   });
 

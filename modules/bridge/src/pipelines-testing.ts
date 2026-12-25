@@ -25,7 +25,6 @@ import { memoryModule } from "@pi-spore/mod-memory/server";
 import { type Pipelines, PipelinesKey, pipelinesModule } from "@pi-spore/mod-pipelines/server";
 import { projectsModule } from "@pi-spore/mod-projects/server";
 import { runsModule } from "@pi-spore/mod-runs/server";
-import { supervisionModule } from "@pi-spore/mod-supervision/server";
 import { vcsFolderModule } from "@pi-spore/mod-vcs-folder/server";
 import { vcsGitModule } from "@pi-spore/mod-vcs-git/server";
 import { workspacesModule } from "@pi-spore/mod-workspaces/server";
@@ -105,7 +104,6 @@ export async function start(
       pipelinesModule,
       runsModule,
       memoryModule,
-      supervisionModule,
       bridgeModule,
       ...(options.extraModules ?? []),
     ],

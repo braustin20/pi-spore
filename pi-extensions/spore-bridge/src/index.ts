@@ -25,7 +25,6 @@ import { registerReportTool } from "./report.js";
 import { applyRules } from "./rules.js";
 import { registerRunTools } from "./runs.js";
 import { registerProjectStatusTool } from "./status.js";
-import { registerSupervisionTools } from "./supervision.js";
 import { registerWorkspaceEvidence } from "./workspace-evidence.js";
 
 /** How long one wait for a run may hold a request; the server caps it at 30 s. */
@@ -286,14 +285,13 @@ export default function sporeBridge(pi: ExtensionAPI) {
   registerProjectQuestionTools(pi, client, env, evidenceKey);
   if (env.chatKind === "planner" && !env.runRole && !env.helper)
     registerWorkspaceEvidence(pi, client, evidenceKey);
-  registerSupervisionTools(pi, client, env);
   registerKnowledge(pi, client, env);
   registerMemoryTools(pi, client, env);
   registerArtifactTools(pi, client);
   registerReportTool(pi, client, env);
   registerRunTools(pi, client, env);
   registerPipelineTools(pi, client, env);
-  // The planner chat and the coordinator start read-only helpers, and only these two get the ceiling.
+  // The run coordinator starts read-only helpers and gets the capability ceiling.
   registerHelperTool(pi, env);
 
   pi.registerTool({

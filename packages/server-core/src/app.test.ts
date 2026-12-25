@@ -27,6 +27,7 @@ function counterModule() {
     requires: [],
     core: false,
     setup(host) {
+      host.routes.get("/value", (c) => c.json({ calls }));
       host.routes.post("/bump", async (c) => {
         calls++;
         return c.json({ calls, body: await c.req.json() }, 201);
@@ -396,6 +397,96 @@ describe("agent tokens", () => {
 
     const other = await server.request("POST", "/api/bridge/echo", { n: 1 }, as("a2"));
     expect(await other.json()).toMatchObject({ calls: 2, caller: { agentId: "a2" } });
+  });
+
+  it("allows readApi tokens on non-bridge GET routes only and refuses mutations", async () => {
+    const counter = counterModule();
+    const prStub: ServerModule = {
+      id: "github-pr",
+      requires: [],
+      core: false,
+      setup(host) {
+        host.routes.get("/workspaces/:id", (c) => c.json({ ok: true }));
+      },
+    };
+    const agentsStub: ServerModule = {
+      id: "agents",
+      requires: [],
+      core: false,
+      setup(host) {
+        host.routes.get("/:id", (c) => c.json({ ok: true }));
+        host.routes.get("/:id/models", (c) => c.json({ ok: true }));
+        host.routes.get("/:id/commands", (c) => c.json({ ok: true }));
+        host.routes.get("/:id/children/:runId/transcript", (c) => c.json({ ok: true }));
+      },
+    };
+    server = await createTestServer([counter.module, bridgeModule().module, prStub, agentsStub]);
+    const reader = server.agentTokens.issue({ agentId: "p1", workspaceId: "w1", readApi: true });
+    const plain = server.agentTokens.issue({ agentId: "a1", workspaceId: "w1" });
+
+    const viaHeader = await server.request("GET", "/api/counter/value", undefined, {
+      "x-pi-spore-token": reader,
+    });
+    expect(viaHeader.status).toBe(200);
+    const viaBearer = await server.request("GET", "/api/counter/value", undefined, {
+      "x-pi-spore-token": "",
+      authorization: `Bearer ${reader}`,
+    });
+    expect(viaBearer.status).toBe(200);
+    expect(
+      (
+        await server.request("GET", "/api/github-pr/workspaces/w1", undefined, {
+          "x-pi-spore-token": reader,
+        })
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await server.request("GET", "/api/agents/a1", undefined, {
+          "x-pi-spore-token": reader,
+        })
+      ).status,
+    ).toBe(200);
+    const onBridge = await server.request(
+      "POST",
+      "/api/bridge/echo",
+      {},
+      { "x-pi-spore-token": "", authorization: `Bearer ${reader}` },
+    );
+    expect(onBridge.status).toBe(200);
+    expect(await onBridge.json()).toMatchObject({ caller: { agentId: "p1", readApi: true } });
+
+    for (const path of [
+      "/api/github-pr/workspaces/w1?refresh=1",
+      "/api/agents/a1/models",
+      "/api/agents/a1/commands",
+      "/api/agents/a1/children/r1/transcript",
+    ]) {
+      expect(
+        (await server.request("GET", path, undefined, { "x-pi-spore-token": reader })).status,
+      ).toBe(401);
+      expect((await server.request("GET", path)).status).toBe(200);
+    }
+
+    const mutated = await server.request(
+      "POST",
+      "/api/counter/bump",
+      {},
+      { "x-pi-spore-token": reader },
+    );
+    expect(mutated.status).toBe(401);
+    expect(counter.calls()).toBe(0);
+
+    const ordinaryGet = await server.request("GET", "/api/counter/value", undefined, {
+      "x-pi-spore-token": plain,
+    });
+    expect(ordinaryGet.status).toBe(401);
+
+    server.agentTokens.revoke(reader);
+    const revoked = await server.request("GET", "/api/counter/value", undefined, {
+      "x-pi-spore-token": reader,
+    });
+    expect(revoked.status).toBe(401);
   });
 });
 

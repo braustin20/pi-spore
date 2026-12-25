@@ -143,13 +143,10 @@ export const projectsModule: ServerModule = {
       addRemovalGuard(guard) {
         guards.push(guard);
       },
-      registration(id) {
+      async get(id) {
         const row = host.store.get<Row>("SELECT * FROM projects_projects WHERE id = ?", id);
         if (!row) throw new ApiError(404, "project_not_found", `No project ${id}`);
-        return registration(row);
-      },
-      async get(id) {
-        return withTraits(projects.registration(id));
+        return withTraits(registration(row));
       },
       async list() {
         const rows = host.store.all<Row>(

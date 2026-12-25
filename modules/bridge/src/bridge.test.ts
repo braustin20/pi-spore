@@ -26,7 +26,6 @@ import { memoryModule } from "@pi-spore/mod-memory/server";
 import { pipelinesModule } from "@pi-spore/mod-pipelines/server";
 import { projectsModule } from "@pi-spore/mod-projects/server";
 import { runsModule } from "@pi-spore/mod-runs/server";
-import { supervisionModule } from "@pi-spore/mod-supervision/server";
 import { vcsFolderModule } from "@pi-spore/mod-vcs-folder/server";
 import { vcsGitModule } from "@pi-spore/mod-vcs-git/server";
 import { workspacesModule } from "@pi-spore/mod-workspaces/server";
@@ -101,7 +100,6 @@ async function start(
       pipelinesModule,
       runsModule,
       memoryModule,
-      supervisionModule,
       bridgeModule,
     ],
     {
@@ -165,10 +163,7 @@ async function sibling(server: TestServer, of: string, name: string) {
   return { workspaceId: workspace.id, agentId: agent.id };
 }
 
-/**
- * The project's planner workspace, with a chat in it. `of` is any other workspace of the project.
- * The manager gives a planner chat a read-only token, so callers pass `readOnly` to `asAgent`.
- */
+/** The project's planner workspace, with a chat in it. `of` is any other workspace of the project. */
 async function plannerChat(server: TestServer, of: string) {
   const { workspace: parent } = await json<{ workspace: { projectId: string } }>(
     await server.request("GET", `/api/workspaces/${of}`),
@@ -433,8 +428,8 @@ describe("request_human_input", () => {
     // Put the store back to the one of the release before this column: attention at version 7.
     const db = new DatabaseSync(server.paths.database);
     db.exec(`
-      DROP TABLE attention_resolution_reports;
-      DROP TABLE attention_supervised_decisions;
+      DROP TABLE IF EXISTS attention_resolution_reports;
+      DROP TABLE IF EXISTS attention_supervised_decisions;
       DROP TABLE attention_inquiry_calls;
       DROP TABLE attention_project_questions;
       ALTER TABLE attention_questions DROP COLUMN artifacts;
@@ -1096,11 +1091,11 @@ describe("cards from agents", () => {
     expect((await call("GET", "cards")).status).toBe(200);
   });
 
-  it("lets a planner chat write cards, and nothing else", async () => {
+  it("lets a planner chat manage cards, artifacts, actions, and start requests, while refusing workspace-only routes", async () => {
     const server = await start();
     const home = await workspace(server, "plan-write");
     const plan = await plannerChat(server, home.workspaceId);
-    const call = asAgent(server, plan.agentId, plan.workspaceId, true);
+    const call = asAgent(server, plan.agentId, plan.workspaceId);
     const author = { agentId: plan.agentId, workspaceId: plan.workspaceId };
 
     const { card } = await json<{ card: Card }>(
@@ -1136,28 +1131,46 @@ describe("cards from agents", () => {
       changedBy: author,
     });
 
-    for (const [path, body] of [
-      ["cards", { title: "Started", column: "in-progress" }],
-      [`cards/${card.id}`, { column: "review" }],
-      [`cards/${card.id}/start`, { target: { kind: "new", isolation: "new" }, reason: "go" }],
-      ["pipelines", { brief: "plans/brief.md" }],
-      ["artifacts", { scope: "workspace", path: "note.md", content: "no" }],
-      ["workspace/pr", { title: "A PR", body: "Shipped it" }],
-    ] as const) {
-      const refused = await call("POST", path, body);
-      expect(refused.status).toBe(403);
-      expect(await refused.json()).toMatchObject({ error: { code: "read_only_chat" } });
-    }
-    // A card the user moved into work stays there: the planner may edit it, not move it back.
-    const owner = asAgent(server, home.agentId, home.workspaceId);
+    // Project Agents can manage cards across all columns.
     const { card: working } = await json<{ card: Card }>(
-      await owner("POST", "cards", { title: "Working", column: "in-progress" }),
+      await call("POST", "cards", { title: "Working", column: "in-progress" }),
       201,
     );
-    const pulled = await call("POST", `cards/${working.id}`, { column: "backlog" });
-    expect(pulled.status).toBe(403);
-    expect(await pulled.json()).toMatchObject({ error: { code: "read_only_chat" } });
-    await json(await call("POST", `cards/${working.id}`, { body: "More notes" }));
+    expect(working.column).toBe("in-progress");
+    const moved = await json<{ card: Card }>(
+      await call("POST", `cards/${working.id}`, { column: "review" }),
+    );
+    expect(moved.card.column).toBe("review");
+
+    // Project Agents can write artifacts and file Home card-start approvals.
+    await json(
+      await call("POST", "artifacts", { scope: "workspace", path: "note.md", content: "plan" }),
+    );
+    const { approval } = await json<{ approval: Approval }>(
+      await call("POST", `cards/${card.id}/start`, {
+        target: { kind: "new", isolation: "new" },
+        reason: "go",
+      }),
+      201,
+    );
+    expect(approval.kind).toBe("card-start");
+
+    // Workspace-only mutation routes stay refused in the planner workspace.
+    for (const [path, body] of [
+      ["pipelines", { brief: "note.md" }],
+      ["pipelines/p1/recheck", { failureId: "f1" }],
+      ["pipelines/p1/cut", { cuts: "drop extra comment" }],
+      ["stage-answers", { questionId: "q1", answer: "yes" }],
+      ["workspace/pr", { title: "A PR", body: "Shipped it" }],
+      ["workspace/push", {}],
+      ["lanes", { name: "l1", brief: "note.md", wave: 1 }],
+      ["coordinator/questions", { question: "hi" }],
+      ["coordinator/answers", { questionId: "q1", answer: "yes" }],
+    ] as const) {
+      const refused = await call("POST", path, body);
+      expect(refused.status, path).toBe(403);
+      expect(await refused.json(), path).toMatchObject({ error: { code: "planner_workspace" } });
+    }
 
     const listed = await json<{ cards: Card[] }>(await call("GET", "cards"));
     expect(listed.cards.map((card) => card.title).sort()).toEqual([
@@ -1167,13 +1180,29 @@ describe("cards from agents", () => {
     ]);
   });
 
+  it("lets a planner chat run and cancel actions in the planner workspace", async () => {
+    const server = await start();
+    const home = await workspace(server, "plan-actions", '[actions.echo]\nrun = ["true"]\n');
+    const plan = await plannerChat(server, home.workspaceId);
+    const call = asAgent(server, plan.agentId, plan.workspaceId);
+    const { run } = await json<{ run: { id: string; status: string } }>(
+      await call("POST", "runs", { action: "echo" }),
+      201,
+    );
+    expect(run.id).toBeTruthy();
+    const done = await json<{ run: { status: string } }>(
+      await call("GET", `runs/${run.id}?wait=5000`),
+    );
+    expect(done.run.status).toBe("succeeded");
+  });
+
   it("leaves the planner workspace out of the start targets every chat sees", async () => {
     const server = await start();
     const home = await workspace(server, "plan-targets");
     const plan = await plannerChat(server, home.workspaceId);
     for (const call of [
       asAgent(server, home.agentId, home.workspaceId),
-      asAgent(server, plan.agentId, plan.workspaceId, true),
+      asAgent(server, plan.agentId, plan.workspaceId),
     ]) {
       const listed = await json<{ workspaces: { id: string }[] }>(await call("GET", "cards"));
       expect(listed.workspaces.map((workspace) => workspace.id)).toEqual([home.workspaceId]);

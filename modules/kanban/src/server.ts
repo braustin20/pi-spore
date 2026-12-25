@@ -29,13 +29,7 @@ import {
 } from "@pi-spore/shared";
 import { dueState, localDay } from "./board.js";
 import { cardContext, cardQuery } from "./context.js";
-import {
-  BoardChangesKey,
-  type Cards,
-  CardsKey,
-  type IsolatedStart,
-  IsolatedStartKey,
-} from "./contract.js";
+import { type Cards, CardsKey } from "./contract.js";
 
 export * from "./contract.js";
 
@@ -286,9 +280,7 @@ export const kanbanModule: ServerModule = {
     };
 
     // The board is small and has one user, so every change sends the whole board.
-    const listeners: (() => void)[] = [];
     const publish = () => {
-      for (const listener of listeners) listener();
       const event: BoardEvent = { type: "board", cards: listCards({}) };
       host.events.publish(BOARD_TOPIC, event);
       homeItems.changed();
@@ -539,29 +531,17 @@ export const kanbanModule: ServerModule = {
       }
     };
 
-    const starting = new Map<string, { workspaceId?: string; isolated: boolean }>();
+    const starting = new Set<string>();
     const startCard = async (...args: Parameters<typeof performStart>) => {
-      const [id, target, options] = args;
-      const isolated = "prepare" in options ? options : undefined;
-      const workspaceId = target.kind === "existing" ? target.workspaceId : isolated?.workspaceId;
-      if (
-        starting.has(id) ||
-        (workspaceId &&
-          [...starting.values()].some(
-            (s) => s.workspaceId === workspaceId && (isolated || s.isolated),
-          ))
-      )
-        throw new ApiError(
-          409,
-          "card_starting",
-          "Work is already starting for this card or workspace",
-        );
-      starting.set(id, { ...(workspaceId && { workspaceId }), isolated: !!isolated });
+      const [id] = args;
+      if (starting.has(id)) {
+        throw new ApiError(409, "card_starting", "Work is already starting for this card");
+      }
+      starting.add(id);
       try {
         return await performStart(...args);
       } finally {
         starting.delete(id);
-        if (!isolated) for (const listener of listeners) listener();
       }
     };
 
@@ -574,11 +554,8 @@ export const kanbanModule: ServerModule = {
     const performStart = async (
       id: string,
       target: CardStartTarget,
-      options:
-        | IsolatedStart
-        | { projectId?: string; confirmBlocked?: boolean; model?: string; origin: string },
+      options: { projectId?: string; confirmBlocked?: boolean; model?: string; origin: string },
     ): Promise<StartCardResponse> => {
-      const isolated = "prepare" in options ? options : undefined;
       const row = load(id);
       refuseOpenWorkspace(row);
       const existing = target.kind === "existing" ? targetWorkspace(target.workspaceId) : undefined;
@@ -604,7 +581,7 @@ export const kanbanModule: ServerModule = {
         throw new ApiError(400, "project_required", "The card has no project; choose one");
       }
       const card = toCard(row);
-      if (card.blocked && (!("confirmBlocked" in options) || options.confirmBlocked !== true)) {
+      if (card.blocked && options.confirmBlocked !== true) {
         throw new ApiError(
           409,
           "card_blocked",
@@ -627,31 +604,19 @@ export const kanbanModule: ServerModule = {
         );
         workspace = workspaces.get(run.workspaceId);
       } else if (target.kind === "new") {
-        const create = () =>
-          workspaces.create(
-            {
-              projectId,
-              name: row.title,
-              isolation: target.isolation,
-              ...(target.line ? { line: target.line } : {}),
-              ...(target.base ? { base: target.base } : {}),
-            },
-            isolated && { reservation: isolated },
-          );
-        if (isolated) workspace = await isolated.prepare(create);
-        else {
-          created = await create();
-          workspace = created.workspace;
-        }
+        created = await workspaces.create({
+          projectId,
+          name: row.title,
+          isolation: target.isolation,
+          ...(target.line ? { line: target.line } : {}),
+          ...(target.base ? { base: target.base } : {}),
+        });
+        workspace = created.workspace;
       } else workspace = existing as Workspace;
-      const chat =
-        isolated ??
+      const chatId =
         run?.coordinatorAgentId ??
         (await agents.activeWorker(workspace.id, model === undefined ? {} : { model })).id;
-      const chatId = host.store.transaction(() => {
-        isolated?.check();
-        const worker =
-          typeof chat === "string" ? chat : agents.createFirstWorker(workspace.id, chat.model).id;
+      host.store.transaction(() => {
         host.store.run(
           "UPDATE kanban_cards SET workspace_id = ?, project_id = ?, updated_at = ? WHERE id = ?",
           workspace.id,
@@ -662,13 +627,11 @@ export const kanbanModule: ServerModule = {
         move(load(row.id), "in-progress", undefined, run ? "run-started" : "workspace-started");
         const linked = toCard(load(row.id));
         const ordinary = !run && !runs.runOf(workspace.id) && !runs.laneOf(workspace.id);
-        const deliveryId = agents.deliver(
-          worker,
+        agents.deliver(
+          chatId,
           cardBrief(linked, options.origin),
           ordinary ? cardQuery(linked) : undefined,
         );
-        isolated?.complete(worker, deliveryId);
-        return worker;
       });
       publish();
       return {
@@ -715,10 +678,6 @@ export const kanbanModule: ServerModule = {
           ? `a new workspace (${target.isolation === "new" ? "new worktree or copy" : target.isolation})`
           : `the workspace "${workspaces.get(target.workspaceId).name}"`;
 
-    host.provide(IsolatedStartKey, async (id, start) => {
-      await startCard(id, { kind: "new", isolation: "new", base: start.base }, start);
-    });
-    host.provide(BoardChangesKey, (listener) => listeners.push(listener));
     host.provide(CardsKey, {
       forWorkspace: (workspaceId) => listCards({ workspaceId }),
       workChanged,

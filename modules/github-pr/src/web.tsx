@@ -389,12 +389,7 @@ function PrView({
         )}
       </section>
 
-      {pr.state === "open" && status.supervised && (
-        <Notice tone="info">
-          See the Project Agent’s Current work for supervised PR checks and merge status.
-        </Notice>
-      )}
-      {pr.state === "open" && !status.supervised && (
+      {pr.state === "open" && (
         <section aria-label="Watch" className="flex flex-col gap-2">
           <div className="flex items-center gap-2">
             <SectionLabel>Watch</SectionLabel>

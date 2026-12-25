@@ -28,6 +28,8 @@ import {
   type HomeItems,
   HomeItemsKey,
   INBOX_TOPIC,
+  type ProjectQuestions,
+  ProjectQuestionsKey,
   type Questions,
   QuestionsKey,
 } from "./server.js";
@@ -48,6 +50,7 @@ let heldReads: Promise<HomeNotice[]>[];
 let sourceReads: number;
 let agentsApi: Agents;
 let questions: Questions;
+let projectQuestions: ProjectQuestions;
 /** What the test gate was asked to carry out; `fail` makes it throw. `decided` lists its decided() calls. */
 let gate: {
   approved: unknown[];
@@ -67,6 +70,8 @@ const gateModule: ServerModule = {
     agentsApi = host.use(AgentsKey);
     approvals = host.use(ApprovalsKey);
     questions = host.use(QuestionsKey);
+    projectQuestions = host.use(ProjectQuestionsKey);
+    projectQuestions.setWorkerCheck(() => {});
     approvals.register({
       kind: "test-gate",
       subject: Type.Object({ model: Type.String() }, { additionalProperties: false }),
@@ -964,5 +969,104 @@ describe("Home interrupted work", () => {
       await second.own.manager().stopAll();
       second.opened.close();
     }
+  });
+});
+
+describe("workspace inquiries", () => {
+  it("delivers ordinary inquiries and ignores historical assigned rows", async () => {
+    const folder = join(scratch, "inquiries");
+    mkdirSync(folder);
+    const { project } = await json<{ project: { id: string } }>(
+      await server.request("POST", "/api/projects", { path: folder }),
+      201,
+    );
+    const { workspace: plannerWs } = await json<{ workspace: { id: string } }>(
+      await server.request("POST", "/api/workspaces/planner", { projectId: project.id }),
+    );
+    const { agent: planner } = await json<{ agent: { id: string } }>(
+      await server.request("POST", "/api/agents", { workspaceId: plannerWs.id }),
+      201,
+    );
+    const { workspace: workerWs } = await json<{ workspace: { id: string } }>(
+      await server.request("POST", "/api/workspaces", {
+        projectId: project.id,
+        name: "feature",
+        isolation: "in-place",
+      }),
+      201,
+    );
+    const { agent: worker } = await json<{ agent: { id: string } }>(
+      await server.request("POST", "/api/agents", { workspaceId: workerWs.id }),
+      201,
+    );
+
+    // Seed historical assigned rows to ensure they never surface on Home or hide finished work.
+    server.store.run(
+      `INSERT INTO attention_project_questions
+       (id, project_id, workspace_id, agent_id, planner_id, request, ask_key, ask_hash, state, failure, updated_at, assignment, inquiry)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'failed', ?, ?, ?, 0),
+              (?, ?, ?, ?, ?, ?, ?, ?, 'pending', NULL, ?, ?, 0)`,
+      "legacy-failed",
+      project.id,
+      workerWs.id,
+      worker.id,
+      planner.id,
+      JSON.stringify({ scope: "old", question: "old?" }),
+      "legacy-key-1",
+      "h1",
+      "Old failure",
+      100,
+      JSON.stringify({ reference: "ref-1", versionId: "v1", cardId: "c1" }),
+      "legacy-pending",
+      project.id,
+      workerWs.id,
+      worker.id,
+      planner.id,
+      JSON.stringify({ scope: "old", question: "old?" }),
+      "legacy-key-2",
+      "h2",
+      100,
+      JSON.stringify({ reference: "ref-2", versionId: "v1", cardId: "c2" }),
+    );
+
+    const receipt = await projectQuestions.inquire(
+      { agentId: planner.id, workspaceId: plannerWs.id },
+      { workspaceId: workerWs.id, kind: "status" },
+      { key: "inq-1", hash: "hash-1" },
+    );
+    expect(receipt.state).toBe("pending");
+    await until(
+      async () =>
+        server.store.get<{ count: number }>(
+          "SELECT COUNT(*) AS count FROM agents_deliveries WHERE agent_id = ? AND state = 'done'",
+          worker.id,
+        )?.count === 1,
+    );
+
+    const replied = await projectQuestions.reply(
+      { agentId: worker.id, workspaceId: workerWs.id },
+      { requestId: receipt.requestId, answer: "All checks green", source: "check run 1" },
+      { key: "rep-1", hash: "hash-2" },
+      true,
+    );
+    expect(replied).toEqual({ requestId: receipt.requestId, state: "answered" });
+    await until(
+      async () =>
+        server.store.get<{ count: number }>(
+          "SELECT COUNT(*) AS count FROM agents_deliveries WHERE agent_id = ? AND state = 'done'",
+          planner.id,
+        )?.count === 1,
+    );
+
+    await until(async () =>
+      (await inbox()).items.some((item) => item.kind === "finished" && item.agentId === worker.id),
+    );
+    const current = await inbox();
+    expect(
+      current.items.some((item) => item.kind === "notice" && item.id === "legacy-failed"),
+    ).toBe(false);
+    expect(
+      current.items.some((item) => item.kind === "finished" && item.agentId === worker.id),
+    ).toBe(true);
   });
 });

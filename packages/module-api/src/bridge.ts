@@ -5,13 +5,16 @@ import { ApiError } from "./errors.js";
 export interface BridgeCaller {
   agentId: string;
   workspaceId: string;
-  /** A read-only side chat: bridge routes that run commands refuse it. */
+  /** A read-only chat: bridge routes that edit or run commands refuse it. */
   readOnly?: boolean;
+  /** Permits read-only GET requests on non-bridge `/api/*` routes; mutating routes still require the user token. */
+  readApi?: boolean;
 }
 
 /**
- * Tokens for agent processes. Each process gets its own; it is valid only on bridge routes (`/api/bridge/`) and
- * names that process's agent and workspace. The user's token never reaches an agent.
+ * Tokens for agent processes. Each process gets its own; it is valid on bridge routes (`/api/bridge/`) and names
+ * that process's agent and workspace. Tokens with `readApi` may also call read-only `GET /api/*` routes. The user's
+ * token never reaches an agent.
  */
 export interface AgentTokens {
   issue(caller: BridgeCaller): string;

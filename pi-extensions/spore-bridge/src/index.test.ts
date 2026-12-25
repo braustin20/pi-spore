@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -6,11 +6,6 @@ import { join } from "node:path";
 import type { Tool as PiTool, ToolCall } from "@earendil-works/pi-ai";
 import { validateToolArguments } from "@earendil-works/pi-ai/utils/validation";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import type {
-  ProposeSupervisionRequest,
-  SupervisionDraft,
-  SupervisionReview,
-} from "@pi-spore/shared";
 import { resolveCurrentSubagentCapabilityCeiling } from "pi-subagents/capability-ceiling";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { bridgeEnv } from "./client.js";
@@ -20,7 +15,7 @@ import {
   COORDINATOR_RULES,
   DOCS_RULES,
   LANE_RULES,
-  PLANNER_RULES,
+  loadProjectAgentPrompt,
   PRIVACY_RULES,
   PROJECT_AGENT_ANSWER_RULES,
   PROJECT_AGENT_ASK_RULES,
@@ -29,7 +24,6 @@ import {
   SIDE_RULES,
   STAGE_REVIEWER_RULES,
   STAGE_WORKER_RULES,
-  SUPERVISION_RULES,
 } from "./rules.js";
 
 interface Seen {
@@ -629,18 +623,12 @@ describe("spore-bridge", () => {
       "Get the plan's Yes before the first run",
     ],
     [
-      "planner",
-      { PI_SPORE_CHAT_KIND: "planner" },
-      "write the proposed cards only",
-      "Proposed card adds and updates require a Yes",
-    ],
-    [
       "coordinator",
       { PI_SPORE_RUN_ROLE: "coordinator", PI_SPORE_RUN_ID: "U1" },
       "write the agreed spec artifact",
       "A spec Yes alone grants no lane authority",
     ],
-  ])("gives the %s one final named-action confirmation", async (role, env, action, boundary) => {
+  ])("gives the %s one final named-action confirmation", async (_role, env, action, boundary) => {
     for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
     const options = { contextFiles: [], sections: {} as Record<string, string> };
     await fakePi().handlers.get("before_agent_start")?.({ systemPromptOptions: options }, {});
@@ -649,7 +637,7 @@ describe("spore-bridge", () => {
 
     expect(oneLine).toContain("**Is this the shared understanding?**");
     expect(oneLine).toContain("**Outcome** - ");
-    expect(oneLine.includes("- End with one final request_human_input")).toBe(role !== "workspace");
+    expect(oneLine).toContain("- End with one final request_human_input");
     for (const phrase of [
       "**Decisions**",
       "**Assumptions**",
@@ -682,11 +670,7 @@ describe("spore-bridge", () => {
     expect(confirmAt).toBeGreaterThan(planAt);
     for (const phrase of [
       "Write the full plan with `artifacts_write` before work",
-      "Only when `plan_coverage` returns no coverage, end with one final request_human_input",
-      "For supervised work, verify live coverage instead.",
-      "A plan alone never authorizes publication or merge.",
-      "use only open_supervised_pr",
-      "Only pi-spore may merge.",
+      "End with one final request_human_input call on Home.",
       "Attach the plan, each relevant existing brief, and approved visuals",
       "optional reading",
       "self-contained Markdown",
@@ -706,12 +690,6 @@ describe("spore-bridge", () => {
       () => RULES,
       "Pick a pipeline for each slice.",
       ["unless the plan names another", "Prove each new test can fail", "in one batch"],
-    ],
-    [
-      "planner rules",
-      () => PLANNER_RULES,
-      "Investigate directly by default",
-      ["start agents", "in one batch"],
     ],
     [
       "coordinator rules",
@@ -765,30 +743,37 @@ describe("spore-bridge", () => {
     expect(SIDE_RULES).toContain("read-only");
   });
 
-  it("gives a planner chat the planner rules", async () => {
+  it("gives a Project Agent concise Markdown guidance and supports PI_SPORE_HOME override", async () => {
     vi.stubEnv("PI_SPORE_CHAT_KIND", "planner");
+    vi.stubEnv("PI_SPORE_HOME", "");
+    const bundled = loadProjectAgentPrompt("");
     const options = { contextFiles: [], sections: {} as Record<string, string> };
     await fakePi().handlers.get("before_agent_start")?.({ systemPromptOptions: options }, {});
     expect(options.sections[RULES_SECTION]).toBe(
-      assembledRules(`${PLANNER_RULES}\n\n${PROJECT_AGENT_ANSWER_RULES}\n\n${SUPERVISION_RULES}`),
+      assembledRules(`${bundled}\n\n${PROJECT_AGENT_ANSWER_RULES}`),
     );
-    expect(SUPERVISION_RULES).toContain(
-      "Only the user can separately choose Open and merge eligible PRs",
-    );
-    expect(PLANNER_RULES).toContain("You are the planner chat of one project");
-    expect(PLANNER_RULES).toContain("write it down as kanban cards");
-    expect(PLANNER_RULES).toContain("kanban_list_cards");
-    expect(PLANNER_RULES).toContain("kanban_read_card");
-    expect(PLANNER_RULES).toContain("blockedBy");
-    expect(PLANNER_RULES).toContain("exceptionally large investigation");
-    expect(PLANNER_RULES).toContain("project_status");
-    expect(PLANNER_RULES).toContain("memory_list");
-    expect(PLANNER_RULES).toContain("requestId");
-    expect(PLANNER_RULES).toContain("500 UTF-16 units");
-    expect(PLANNER_RULES).toContain("No automatic ingestion");
-    expect(PLANNER_RULES).toContain("last-known");
-    expect(PLANNER_RULES).toContain("Done");
-    expect(PLANNER_RULES).not.toContain("before you read deeply");
+    expect(bundled).toContain("fully capable Pi coding agent");
+    expect(bundled).toContain("kanban_start_card");
+    expect(bundled).toContain("pi-spore health");
+    expect(bundled).not.toContain("You cannot change");
+    expect(bundled.split("\n").length).toBeLessThanOrEqual(45);
+
+    const home = mkdtempSync(join(tmpdir(), "pi-spore-prompt-"));
+    try {
+      mkdirSync(home, { recursive: true });
+      writeFileSync(join(home, "project-agent.md"), "   \n");
+      expect(loadProjectAgentPrompt(home)).toBe(bundled);
+
+      writeFileSync(join(home, "project-agent.md"), "Custom Project Agent prompt.\n");
+      vi.stubEnv("PI_SPORE_HOME", home);
+      const custom = { contextFiles: [], sections: {} as Record<string, string> };
+      await fakePi().handlers.get("before_agent_start")?.({ systemPromptOptions: custom }, {});
+      expect(custom.sections[RULES_SECTION]).toBe(
+        assembledRules(`Custom Project Agent prompt.\n\n${PROJECT_AGENT_ANSWER_RULES}`),
+      );
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 
   it("parses the planner chat kind", () => {
@@ -802,7 +787,7 @@ describe("spore-bridge", () => {
     ).toEqual({ url: "http://x", token: "t", serverPid: 1, chatKind: "planner" });
   });
 
-  it("gives a planner chat the card tools and none of the worker's", () => {
+  it("gives a Project Agent its workbench tools and server guard, without workspace-only or supervision tools", () => {
     vi.stubEnv("PI_SPORE_CHAT_KIND", "planner");
     const pi = fakePi();
     expect(pi.tools.size).toBeGreaterThan(0);
@@ -811,14 +796,38 @@ describe("spore-bridge", () => {
       "kanban_read_card",
       "kanban_add_card",
       "kanban_update_card",
+      "kanban_start_card",
+      "artifacts_write",
+      "check",
+      "run_action",
+      "stop_action",
+      "request_human_input",
+      "project_status",
     ]) {
-      expect(pi.tools.has(name)).toBe(true);
+      expect(pi.tools.has(name), name).toBe(true);
     }
-    for (const name of ["open_pr", "push_line", "start_pipeline", "report"]) {
-      expect(pi.tools.has(name)).toBe(false);
+    for (const name of [
+      "open_pr",
+      "push_line",
+      "start_pipeline",
+      "cut_run",
+      "recheck_gate",
+      "answer_stage",
+      "report",
+      "start_helper",
+      "propose_supervision",
+      "review_supervision",
+      "request_supervision_approval",
+      "plan_coverage",
+      "open_supervised_pr",
+      "review_pr_feedback",
+      "update_supervised_pr",
+      "submit_non_code_result",
+      "ask_assigned_orchestrator",
+    ]) {
+      expect(pi.tools.has(name), name).toBe(false);
     }
-    // A planner chat has no `kanban_start_card`: its launch tool list leaves it out, not this extension.
-    expect(pi.tools.has("request_human_input")).toBe(true);
+    expect(pi.handlers.has("tool_call")).toBe(true);
   });
 
   it("returns a workspace mockup as Pi image content with a checkable source, not encoded text", async () => {
@@ -1357,7 +1366,6 @@ describe("project agent tools", () => {
       const where = JSON.stringify(test.env);
       expect(pi.tools.has("ask_project_agent"), where).toBe(test.ask);
       expect(pi.tools.has("answer_project_question"), where).toBe(test.answer);
-      expect(pi.tools.has("ask_assigned_orchestrator"), where).toBe(test.answer);
       expect(pi.tools.has("ask_workspace_orchestrator"), where).toBe(test.answer);
       for (const name of [
         "find_workspaces",
@@ -1536,196 +1544,6 @@ describe("project agent tools", () => {
       call({ requestId: "req-1", kind: "sourced", answer: "Keep", sources: ["docs/a"] }),
     ).not.toThrow();
     expect(() => call({ requestId: "req-1", kind: "other" })).toThrow();
-  });
-});
-
-describe("supervision tools", () => {
-  const envKeys = [
-    "PI_SPORE_CHAT_KIND",
-    "PI_SPORE_RUN_ROLE",
-    "PI_SPORE_RUN_ID",
-    "PI_SUBAGENT_CHILD",
-    "PI_SUBAGENT_EXTENSION_BINDINGS",
-  ] as const;
-
-  it("registers draft and approval request tools only for planner chats, not helpers or other contexts", () => {
-    const cases = [
-      [{}, false],
-      [{ PI_SUBAGENT_CHILD: "1" }, false],
-      [{ PI_SUBAGENT_EXTENSION_BINDINGS: "e30=" }, false],
-      [{ PI_SPORE_CHAT_KIND: "planner" }, true],
-      [{ PI_SPORE_CHAT_KIND: "side" }, false],
-      [{ PI_SPORE_CHAT_KIND: "planner", PI_SUBAGENT_CHILD: "1" }, false],
-      [{ PI_SPORE_CHAT_KIND: "planner", PI_SUBAGENT_EXTENSION_BINDINGS: "e30=" }, false],
-      [
-        {
-          PI_SPORE_CHAT_KIND: "planner",
-          PI_SPORE_RUN_ROLE: "coordinator",
-          PI_SPORE_RUN_ID: "U1",
-        },
-        false,
-      ],
-    ] as const;
-    for (const [env, expected] of cases) {
-      for (const key of envKeys) vi.stubEnv(key, undefined);
-      for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
-      const pi = fakePi();
-      const where = JSON.stringify(env);
-      expect(pi.tools.has("propose_supervision"), where).toBe(expected);
-      expect(pi.tools.has("review_supervision"), where).toBe(expected);
-      expect(pi.tools.has("request_supervision_approval"), where).toBe(expected);
-      for (const tool of [
-        "plan_coverage",
-        "open_supervised_pr",
-        "review_pr_feedback",
-        "update_supervised_pr",
-      ])
-        expect(pi.tools.has(tool), where).toBe(Object.keys(env).length === 0);
-      expect(pi.tools.has("submit_non_code_result"), where).toBe(Object.keys(env).length === 0);
-    }
-  });
-
-  it("sends exact inspections for delegated creation and updates and stops", async () => {
-    const inspection = {
-      repository: "github.com/example/game",
-      line: "topic",
-      base: "main",
-      baseId: "a".repeat(40),
-      headId: "b".repeat(40),
-      title: "Contrast",
-      body: "Tested",
-      inspectedScopeChecksAndPrivacy: true,
-    };
-    const pr = {
-      number: 42,
-      url: `https://${inspection.repository}/pull/42`,
-      headId: inspection.headId,
-    };
-    for (const [name, route] of [
-      ["open_supervised_pr", "pr"],
-      ["update_supervised_pr", "push"],
-    ] as const) {
-      const path = `/api/bridge/workspace/${route}`;
-      reply(`POST ${path}`, { body: { pr } });
-      expect(await fakePi().tool(name).execute(name, inspection)).toMatchObject({
-        details: pr,
-        terminate: true,
-      });
-      expect(seen.at(-1)).toMatchObject({ path, body: inspection, receipt: name });
-    }
-  });
-
-  it("requests approval for one exact version with a receipt and stops for Home", async () => {
-    vi.stubEnv("PI_SPORE_CHAT_KIND", "planner");
-    const body = { approvalId: "approval-1" };
-    reply("POST /api/bridge/supervision/request-approval", { status: 201, body });
-    const result = await fakePi()
-      .tool("request_supervision_approval")
-      .execute("delegate", { versionId: "version-1" });
-    expect(seen).toEqual([
-      {
-        method: "POST",
-        path: "/api/bridge/supervision/request-approval",
-        auth: "Bearer agent-token",
-        receipt: "delegate",
-        body: { versionId: "version-1" },
-      },
-    ]);
-    expect(result).toMatchObject({ details: body, terminate: true });
-  });
-
-  it("submits only the workspace artifact path with a receipt and stops for Home review", async () => {
-    const body = { approvalId: "approval-1", version: 2 };
-    reply("POST /api/bridge/supervision/results", { status: 201, body });
-    const result = await fakePi()
-      .tool("submit_non_code_result")
-      .execute("submit", { path: "reports/audit.md" });
-    expect(seen).toEqual([
-      {
-        method: "POST",
-        path: "/api/bridge/supervision/results",
-        auth: "Bearer agent-token",
-        receipt: "submit",
-        body: { path: "reports/audit.md" },
-      },
-    ]);
-    expect(result).toMatchObject({ details: body, terminate: true });
-  });
-
-  it("round-trips an inert proposal and an exact review with the write receipt", async () => {
-    vi.stubEnv("PI_SPORE_CHAT_KIND", "planner");
-    const plan: ProposeSupervisionRequest["plans"][number] = {
-      cardId: "card-1",
-      outcome: "A readable plan",
-      scope: "Layout only",
-      slices: [{ scope: "Layout", pipeline: "default", reason: "Visual work" }],
-      checks: ["Check the layout"],
-      openDecisions: [],
-      result: { kind: "non-code", base: "main", summary: "Layout report" },
-      after: [],
-    };
-    const input: ProposeSupervisionRequest = {
-      selection: { cardIds: ["card-1"] },
-      plans: [plan],
-    };
-    const draft: SupervisionDraft = {
-      versionId: "version-1",
-      createdAt: 1,
-      projectId: "project-1",
-      vcs: "git",
-      isolation: "new",
-      selection: input.selection,
-      activeLimit: 2,
-      allowedPipelines: ["default"],
-      members: [
-        {
-          ...plan,
-          facts: {
-            column: "backlog",
-            archived: false,
-            blocked: false,
-            blockers: [],
-            unresolvedTarget: false,
-          },
-          independentOf: [],
-        },
-      ],
-    };
-    const review: SupervisionReview = {
-      draft,
-      current: [{ cardId: "card-1", changes: ["scope"] }],
-    };
-    reply("POST /api/bridge/supervision/propose", { status: 201, body: draft });
-    reply("POST /api/bridge/supervision/review", { body: review });
-    const pi = fakePi();
-
-    const proposed = await pi.tool("propose_supervision").execute("toolu_supervision", input);
-    const reviewed = await pi
-      .tool("review_supervision")
-      .execute("toolu_supervision_review", { versionId: "version-1" });
-
-    expect(seen).toEqual([
-      {
-        method: "POST",
-        path: "/api/bridge/supervision/propose",
-        auth: "Bearer agent-token",
-        receipt: "toolu_supervision",
-        body: input,
-      },
-      {
-        method: "POST",
-        path: "/api/bridge/supervision/review",
-        auth: "Bearer agent-token",
-        receipt: undefined,
-        body: { versionId: "version-1" },
-      },
-    ]);
-    expect(proposed.details).toEqual(draft);
-    expect(reviewed.details).toEqual(review);
-    expect(proposed.content[0]?.text).toContain("not consent");
-    expect(reviewed.content[0]?.text).toContain("scope");
-    expect(proposed.terminate).toBeUndefined();
-    expect(reviewed.terminate).toBeUndefined();
   });
 });
 
@@ -2523,7 +2341,7 @@ describe("spore-bridge run tools", () => {
   });
 });
 
-// A planner chat and a run coordinator start read-only scouts and researchers with start_helper,
+// A run coordinator starts read-only scouts and researchers with start_helper,
 // through pi-subagents' event-bus RPC. A fake bus stands in for pi-subagents; no helper runs here.
 describe("start_helper", () => {
   const READY = "subagents:rpc:v1:ready";
@@ -2545,9 +2363,10 @@ describe("start_helper", () => {
   type FakePi = ReturnType<typeof fakePi>;
   type Request = { version: number; requestId: string; method: string; params: unknown };
 
-  /** A planner chat with pi-subagents loaded: the tool is registered and the RPC answered ready. */
+  /** A run coordinator with pi-subagents loaded: the tool is registered and the RPC answered ready. */
   function chatWithSubagents() {
-    vi.stubEnv("PI_SPORE_CHAT_KIND", "planner");
+    vi.stubEnv("PI_SPORE_RUN_ROLE", "coordinator");
+    vi.stubEnv("PI_SPORE_RUN_ID", "U1");
     const pi = fakePi();
     pi.bus.emit(READY, { version: 1 });
     return pi;
@@ -2571,8 +2390,9 @@ describe("start_helper", () => {
   const call = (pi: FakePi, agent: string, ctx: unknown = CTX, signal?: AbortSignal) =>
     pi.tool("start_helper").execute("t1", { agent, task: TASK }, signal, undefined, ctx);
 
-  it("is registered in a planner chat and a run coordinator, and nowhere else", () => {
-    vi.stubEnv("PI_SPORE_CHAT_KIND", "planner");
+  it("is registered in a run coordinator only, and nowhere else", () => {
+    vi.stubEnv("PI_SPORE_RUN_ROLE", "coordinator");
+    vi.stubEnv("PI_SPORE_RUN_ID", "U1");
     const pi = fakePi();
     expect(pi.tools.has("start_helper")).toBe(true);
     const helper = pi.tool("start_helper") as Tool & {
@@ -2587,11 +2407,6 @@ describe("start_helper", () => {
     expect(guidance).toContain("If you delegate");
     expect(guidance).toContain("exceptionally large investigation");
 
-    vi.stubEnv("PI_SPORE_CHAT_KIND", undefined);
-    vi.stubEnv("PI_SPORE_RUN_ROLE", "coordinator");
-    vi.stubEnv("PI_SPORE_RUN_ID", "U1");
-    expect(fakePi().tools.has("start_helper")).toBe(true);
-
     const elsewhere = (env: Record<string, string>) => {
       vi.stubEnv("PI_SPORE_CHAT_KIND", undefined);
       vi.stubEnv("PI_SPORE_RUN_ROLE", undefined);
@@ -2603,12 +2418,14 @@ describe("start_helper", () => {
       expect(pi.bus.live()).toBe(0);
     };
     elsewhere({});
+    elsewhere({ PI_SPORE_CHAT_KIND: "planner" });
     elsewhere({ PI_SPORE_CHAT_KIND: "side" });
     elsewhere({ PI_SPORE_RUN_ROLE: "lane", PI_SPORE_RUN_ID: "U1" });
   });
 
   it("refuses another agent by name, and takes only agent and task", () => {
-    vi.stubEnv("PI_SPORE_CHAT_KIND", "planner");
+    vi.stubEnv("PI_SPORE_RUN_ROLE", "coordinator");
+    vi.stubEnv("PI_SPORE_RUN_ID", "U1");
     const tool = fakePi().tool("start_helper");
     const parameters = { name: "start_helper", parameters: tool.parameters } as unknown as PiTool;
     const toolCall = {
@@ -2651,7 +2468,8 @@ describe("start_helper", () => {
   });
 
   it("fails when pi-subagents never answered ready", async () => {
-    vi.stubEnv("PI_SPORE_CHAT_KIND", "planner");
+    vi.stubEnv("PI_SPORE_RUN_ROLE", "coordinator");
+    vi.stubEnv("PI_SPORE_RUN_ID", "U1");
     const pi = fakePi();
     await expect(call(pi, "scout")).rejects.toThrow(
       /^start_helper needs the pi-subagents Pi package, and it is not loaded in this chat\.$/,
@@ -2744,8 +2562,19 @@ describe("start_helper", () => {
     }
   });
 
-  it("registers the ceiling for the session, and drops it at shutdown", async () => {
+  it("registers the ceiling for a coordinator session, not a planner, and drops it at shutdown", async () => {
     vi.stubEnv("PI_SPORE_CHAT_KIND", "planner");
+    const plannerPi = fakePi();
+    const plannerCtx = { sessionManager: { getSessionId: () => "s-planner" } };
+    await plannerPi.handlers.get("session_start")?.(
+      { type: "session_start", reason: "startup" },
+      plannerCtx,
+    );
+    expect(resolveCurrentSubagentCapabilityCeiling("s-planner")).toBeUndefined();
+
+    vi.stubEnv("PI_SPORE_CHAT_KIND", undefined);
+    vi.stubEnv("PI_SPORE_RUN_ROLE", "coordinator");
+    vi.stubEnv("PI_SPORE_RUN_ID", "U1");
     const pi = fakePi();
     const ctx = { sessionManager: { getSessionId: () => "s1" } };
 

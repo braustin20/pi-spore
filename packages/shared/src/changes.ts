@@ -40,8 +40,6 @@ export const ChangedFile = Type.Object({
 });
 export type ChangedFile = Static<typeof ChangedFile>;
 
-export const GitRemoteName = Type.String({ pattern: "^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$" });
-
 const Revision = Type.String({ pattern: "^(?:[0-9a-f]{40}|[0-9a-f]{64})$" });
 const Mode = Type.String({ pattern: "^[0-7]{6}$" });
 

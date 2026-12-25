@@ -99,7 +99,6 @@ export const PrStatus = Type.Object({
   mergeBlocked: Type.Optional(Type.String()),
   /** The user chose that the watch merges this PR when it is ready. */
   mergeWhenReady: Type.Boolean(),
-  supervised: Type.Optional(Type.Boolean()),
   watch: Type.Object({
     state: PrWatchState,
     tries: Type.Integer(),
@@ -143,25 +142,6 @@ export const OpenWorkspacePrRequest = Type.Object(
   { additionalProperties: false },
 );
 export type OpenWorkspacePrRequest = Static<typeof OpenWorkspacePrRequest>;
-
-const Commit = Type.String({ pattern: "^(?!0{40}$)[0-9a-f]{40}$" });
-
-/** The assigned chat inspected this comparison, outgoing text and images for scope and privacy. */
-export const PublicationInspection = Type.Object(
-  {
-    ...OpenWorkspacePrRequest.properties,
-    repository: Type.String({
-      pattern: "^github\\.com/[A-Za-z0-9-]+/(?!\\.{1,2}$)[A-Za-z0-9_.-]+$",
-    }),
-    line: PublishRequest.properties.base,
-    base: PublishRequest.properties.base,
-    baseId: Commit,
-    headId: Commit,
-    inspectedScopeChecksAndPrivacy: Type.Literal(true),
-  },
-  { additionalProperties: false },
-);
-export type PublicationInspection = Static<typeof PublicationInspection>;
 
 /** A chat pushes its workspace's branch. It names nothing: the branch is the workspace's own. */
 export const PushLineRequest = Type.Object({}, { additionalProperties: false });

@@ -302,7 +302,7 @@ export function registerCardTools(pi: ExtensionAPI, client: BridgeClient, env: B
     promptSnippet: "Ask the user to open this workspace's PR when the work is done",
     promptGuidelines: [
       "After a decline, refile only by direction. Changed work needs independent review and gates on the final commit. Never push instead.",
-      "Never use open_pr for delegated publication or a non-code result. Call open_pr alone, as the last tool call of your turn, then stop.",
+      "Call open_pr alone, as the last tool call of your turn, then stop.",
     ],
     parameters: Type.Object({
       title: Type.String({ minLength: 1, maxLength: 256, description: "The PR title" }),
@@ -332,8 +332,7 @@ export function registerCardTools(pi: ExtensionAPI, client: BridgeClient, env: B
     name: "push_line",
     label: "Push the workspace's branch",
     description:
-      "Push this workspace's branch to its remote. It never force-pushes. Use it to push fixes for the " +
-      "workspace's PR only outside delegated publication.",
+      "Push this workspace's branch to its remote. It never force-pushes. Use it to push fixes for the workspace's PR.",
     promptSnippet: "Push this workspace's branch to its remote",
     parameters: Type.Object({}),
     async execute(toolCallId, _params, signal) {

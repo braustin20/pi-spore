@@ -45,7 +45,6 @@ import type {
 import { ChatImages } from "./images.js";
 import {
   modelArgs,
-  PLANNER_CHAT_TOOLS,
   type RoleDefaults,
   SIDE_CHAT_TOOLS,
   STAGE_REVIEWER_TOOLS,
@@ -196,8 +195,6 @@ interface Live {
    * their line can come before the continuation of a prompt Pi answered "started", so a token kept there could stay.
    */
   unstarted: Set<symbol>;
-  /** Last assigned input's position in Pi's FIFO follow-ups; zero means it awaits agent_settled. */
-  assignedThrough?: number;
   /** Server time of the first streamed delta of the assistant message being written. */
   firstTokenAt?: number;
   /** An assistant message did not match `AssistantCall`; logged once per agent. */
@@ -241,22 +238,20 @@ const isAssistant = (message: unknown): boolean =>
 const TOKEN_DELTAS = new Set(["text_delta", "thinking_delta", "toolcall_delta"]);
 
 /**
- * Whether the agent's bridge token is read-only and its tools are an allowlist. Side chats and planner chats are;
- * so are the reviewer stage roles. The pipeline checks their work, so they must not change files or run commands.
+ * Whether the agent's bridge token is read-only and its tools are an allowlist. Side chats and the reviewer stage
+ * roles are. The pipeline checks their work, so they must not change files or run commands.
  */
 const isReadOnly = ({ kind, role }: AgentRecord): boolean =>
-  kind === "side" || role === "planner" || (kind === "stage" && role !== "worker");
+  kind === "side" || (kind === "stage" && role !== "worker");
 
 /**
- * The tool arguments of an agent: a workspace chat gets Pi's normal tools less `subagents_enable`, and a stage worker
- * gets them less `contact_supervisor`. A launch hook's tools replace them, except for a planner chat, which is
- * read-only whatever a hook says.
+ * The tool arguments of an agent: a workspace chat (orchestrator or planner) gets Pi's normal tools less
+ * `subagents_enable`, and a stage worker gets them less `contact_supervisor`. A launch hook's tools replace them,
+ * except for a planner chat, which keeps Pi's normal tools.
  */
 const toolArgs = (record: AgentRecord, tools?: readonly string[]): readonly string[] => {
-  if (record.role === "planner") {
-    if (tools) throw new Error(`A launch hook gave tools to planner chat ${record.id}`);
-    return PLANNER_CHAT_TOOLS;
-  }
+  if (tools && record.role === "planner")
+    throw new Error(`A launch hook gave tools to planner chat ${record.id}`);
   if (tools) return ["--tools", tools.join(","), "--exclude-tools", "mcp__*"];
   if (record.kind === "side") return SIDE_CHAT_TOOLS;
   if (record.kind === "stage")
@@ -405,21 +400,6 @@ export class AgentManager {
     };
   }
 
-  busy(id: string, assignedOnly = false): boolean {
-    const live = this.get(id);
-    if (assignedOnly) return live.assignedThrough !== undefined;
-    return !!(
-      live.starting ||
-      live.unstarted.size ||
-      live.status === "busy" ||
-      live.chat.busy ||
-      live.dialogs.size ||
-      runningCount(live.children) ||
-      live.chat.queue.steering.length ||
-      live.chat.queue.followUp.length
-    );
-  }
-
   liveState(id: string): AgentLiveState {
     const live = this.get(id);
     const model = chatModel(live);
@@ -560,8 +540,6 @@ export class AgentManager {
     whileBusy: "steer" | "followUp" = "steer",
     images: readonly { type: "image"; data: string; mimeType: string }[] = [],
     prepare?: (workspace: Workspace) => Promise<DeliveryContext>,
-    recheck?: () => void,
-    assigned = false,
   ) {
     const live = this.get(id);
     let process: PiProcess;
@@ -569,13 +547,11 @@ export class AgentManager {
     // A waiting agent must not evict this process while the delivery reads its sources.
     if (prepare) live.preparingContext = true;
     try {
-      process = await this.ensureRunning(live, undefined, recheck);
-      recheck?.();
+      process = await this.ensureRunning(live);
       this.clearIdle(live);
       if (prepare) {
         context = await prepare(this.options.workspace(live.record.workspaceId));
         if (context.text === undefined) {
-          recheck?.();
           return { disposition: "skipped", commit: context.commit };
         }
         this.assertCanRun(live);
@@ -611,7 +587,6 @@ export class AgentManager {
     live.unstarted.add(token);
     let result: { disposition?: string } | undefined;
     try {
-      recheck?.();
       result = await process.request<{ disposition?: string }>("prompt", fields);
     } catch (error) {
       live.unstarted.delete(token);
@@ -621,10 +596,6 @@ export class AgentManager {
     const disposition = result?.disposition ?? "started";
     // Only a started run sends the `agent_start` that clears it; a command or a queued message never does.
     if (disposition !== "started") live.unstarted.delete(token);
-    if (assigned) {
-      const position = disposition === "queued" ? live.chat.queue.followUp.length : 0;
-      if (position || live.unstarted.has(token) || live.chat.busy) live.assignedThrough = position;
-    }
     return { disposition, commit: context?.commit };
   }
 
@@ -922,8 +893,8 @@ export class AgentManager {
     }
   }
 
-  async withQuestionSlot(run: () => Promise<string>, quiet = true): Promise<string> {
-    await this.acquireSlot(undefined, quiet);
+  async withQuestionSlot(run: () => Promise<string>): Promise<string> {
+    await this.acquireSlot(undefined, true);
     try {
       return await run();
     } finally {
@@ -1110,11 +1081,7 @@ export class AgentManager {
     live.loaded = true;
   }
 
-  private ensureRunning(
-    live: Live,
-    replacement?: ModelPick,
-    recheck?: () => void,
-  ): Promise<PiProcess> {
+  private ensureRunning(live: Live, replacement?: ModelPick): Promise<PiProcess> {
     if (live.starting) return live.starting;
     if (live.process?.alive) return Promise.resolve(live.process);
     try {
@@ -1122,7 +1089,7 @@ export class AgentManager {
     } catch (error) {
       return Promise.reject(error);
     }
-    live.starting = this.start(live, replacement, recheck).finally(() => {
+    live.starting = this.start(live, replacement).finally(() => {
       delete live.starting;
       if (!live.process) this.releaseSlot();
     });
@@ -1177,11 +1144,7 @@ export class AgentManager {
     (this.waiting.shift() ?? this.waitingQuestions.shift())?.();
   }
 
-  private async start(
-    live: Live,
-    replacement?: ModelPick,
-    recheck?: () => void,
-  ): Promise<PiProcess> {
+  private async start(live: Live, replacement?: ModelPick): Promise<PiProcess> {
     await this.acquireSlot(live);
     const { record } = live;
     const workspace = this.options.workspace(record.workspaceId);
@@ -1225,16 +1188,11 @@ export class AgentManager {
     }
     const args = [...(await this.options.resourceArgs(workspace.path)), ...sessionArgs];
     const environment = await this.options.env(record, workspace);
-    try {
-      recheck?.();
-    } catch (error) {
-      this.setStatus(live, "stopped");
-      throw error;
-    }
     const token = this.options.tokens.issue({
       agentId: record.id,
       workspaceId: workspace.id,
       ...(isReadOnly(record) ? { readOnly: true } : {}),
+      ...(record.role === "planner" && record.kind === "worker" ? { readApi: true } : {}),
     });
     const env = {
       ...environment,
@@ -1364,19 +1322,13 @@ export class AgentManager {
   private onEvent(live: Live, raw: Record<string, unknown>): void {
     // Image data stays on the server; pages fetch it by ref.
     const event = this.images.strip(live.record.id, raw);
-    const previous = live.chat.queue.followUp.length;
     live.chat = applyPiEvent(live.chat, event);
-    if (live.assignedThrough && live.chat.queue.followUp.length < previous) {
-      const consumed = previous - live.chat.queue.followUp.length;
-      live.assignedThrough = Math.max(0, live.assignedThrough - consumed);
-    }
     this.publish(live, { type: "pi", event });
     if (event.type === "agent_start") {
       live.unstarted.clear();
       this.clearIdle(live);
       this.setStatus(live, "busy");
     } else if (event.type === "agent_settled") {
-      if (live.assignedThrough === 0) delete live.assignedThrough;
       live.unstarted.clear();
       this.setRouterStatus(live, undefined);
       if (event.aborted !== true) this.setWaiting(live, this.options.now());
@@ -1536,7 +1488,6 @@ export class AgentManager {
     if (live.process !== process) return;
     this.clearIdle(live);
     live.unstarted.clear();
-    delete live.assignedThrough;
     delete live.process;
     // The helpers' status came from this process. Their runners may live on, but nothing reports them now.
     if (live.children.length > 0) {

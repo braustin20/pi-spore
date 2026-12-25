@@ -46,6 +46,7 @@ export interface JobServiceOptions {
 export interface JobService extends JobRunner {
   /** The runner a module sees: it can define only kinds that start with `<module id>.`. */
   forModule(moduleId: string): JobRunner;
+  hasDefinition(kind: string): boolean;
   get(id: string): JobView | undefined;
   /** Runs an `interrupted` or `waiting` job's step again, now. Other states are not changed. */
   retry(id: string): void;
@@ -100,6 +101,10 @@ class Jobs implements JobService {
     if (this.definitions.has(kind)) throw new Error(`Job kind "${kind}" is already defined`);
     if (steps.length === 0) throw new Error(`Job kind "${kind}" has no steps`);
     this.definitions.set(kind, steps as readonly AnyStep[]);
+  }
+
+  hasDefinition(kind: string): boolean {
+    return this.definitions.has(kind);
   }
 
   start(

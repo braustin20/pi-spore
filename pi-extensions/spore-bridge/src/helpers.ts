@@ -1,7 +1,7 @@
 /**
- * The planner chat and the run coordinator start read-only helpers. They have no `subagent` tool, which
- * could start a writing `worker`, so this file gives them one narrow tool, `start_helper`, built on pi-subagents'
- * in-process RPC, and a capability ceiling that keeps those helpers and their children read-only.
+ * The run coordinator starts read-only helpers. It has no `subagent` tool, which could start a writing `worker`,
+ * so this file gives it one narrow tool, `start_helper`, built on pi-subagents' in-process RPC, and a capability
+ * ceiling that keeps those helpers and their children read-only.
  */
 import { randomUUID } from "node:crypto";
 import type { EventBus, ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -90,11 +90,11 @@ function wait<T>(
 }
 
 /**
- * Registers `start_helper` and the session's capability ceiling, in a planner chat and in a run coordinator only.
+ * Registers `start_helper` and the session's capability ceiling in a run coordinator only.
  * It needs no bridge client: the helper runs in this Pi process, not on the pi-spore server.
  */
 export function registerHelperTool(pi: ExtensionAPI, env: BridgeEnv): void {
-  if (env.chatKind !== "planner" && env.runRole !== "coordinator") return;
+  if (env.runRole !== "coordinator") return;
 
   // pi-subagents emits ready in its own `session_start`, so this listener has to exist before that handler runs.
   let ready = false;

@@ -53,73 +53,12 @@ export interface StartRunRequest {
   review?: { approvalId: string; tests: TestProof[] };
 }
 
-/** Prepare delegated starts only. The returned check runs in the insert transaction. */
-export type PipelineAdmission = (
-  workspaceId: string,
-  request: Readonly<StartRunRequest>,
-  cutOf?: string,
-) => Promise<
-  | ((
-      runId: string,
-      workerModel: string | undefined,
-    ) => { line: string; base: string; supervised: true | "configured" } | undefined)
-  | undefined
->;
-
-export const PipelineAdmissionKey = defineInterface<(prepare: PipelineAdmission) => void>(
-  "pipelines",
-  "admission",
-);
-
-export interface PipelineReturns {
-  governed(runId: string): boolean;
-  prepareRecheck(
-    workspaceId: string,
-    chatId: string,
-    runId: string,
-    pipeline: string,
-    requesting: boolean,
-  ): Promise<(() => void) | undefined>;
-  queued(workspaceId: string): void;
-  pendingDelivery(agentId: string): boolean;
-  prepare(
-    workspaceId: string,
-    chatId: string,
-    runId: string,
-    intent: string,
-  ): Promise<false | (() => boolean)>;
-}
-
-export const PipelineReturnsKey = defineInterface<
-  (gate: PipelineReturns) => {
-    pending(
-      workspaceId: string,
-    ):
-      | { runId: string; chatId: string; intent: string | null; stages: string[]; running: boolean }
-      | undefined;
-    bindStage(agentId: string, deliveryId: string): void;
-    stage(
-      agentId: string,
-      deliveryId?: string,
-    ):
-      | { runId: string; chatId: string; local: boolean; intent?: string }
-      | "unresolved"
-      | undefined;
-    wake(workspaceId: string): void;
-  }
->("pipelines", "returns");
-
 export interface Pipelines {
   setPrDeclineReader(
     read: (workspaceId: string, reviewing: boolean) => PrDecline | undefined,
   ): void;
   /** The newest run independently approved and checked this clean PR diff after the decline. */
   reviewedPr(decline: PrDecline, current: PrRevision): Promise<boolean>;
-  passedWithoutPublicationEvidence?(workspaceId: string): boolean;
-  reviewedPublication?(
-    caller: BridgeCaller,
-    current: PrRevision,
-  ): Promise<{ runId: string; from: string; recheck(): void }>;
   /**
    * Starts a run as `POST /api/pipelines/workspaces/:id/runs` does, with the same errors: 409 `workspace_not_active`,
    * 409 `pipeline_running`, 404 `pipeline_not_found`, 422 `bad_pipeline`.
@@ -139,8 +78,6 @@ export interface Pipelines {
    * `callerAgentId` is the agent that waits on the answer; see `Agents.availableModels`.
    */
   requireModel(model: string, callerAgentId?: string): Promise<void>;
-  /** Valid pipelines that start a fresh worker on this model without overrides. */
-  freshPipelines(workspaceId: string, model: string): Promise<string[]>;
   /** The run as `GET /api/pipelines/runs/:id` returns it. Throws 404 `run_not_found`. */
   get(runId: string): PipelineRun;
   /** The workspace's runs, newest first, as `GET /api/pipelines/workspaces/:id/runs` returns them. */

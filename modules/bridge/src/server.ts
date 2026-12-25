@@ -6,7 +6,6 @@ import { CardsKey } from "@pi-spore/mod-kanban/server";
 import { LatestPipelineKey, PipelinesKey } from "@pi-spore/mod-pipelines/server";
 import { ProjectsKey } from "@pi-spore/mod-projects/server";
 import { RunsKey } from "@pi-spore/mod-runs/server";
-import { SupervisionKey } from "@pi-spore/mod-supervision/server";
 import { WorkspacesKey } from "@pi-spore/mod-workspaces/server";
 import { ApiError, type BridgeCaller, bridgeCaller, type ServerModule } from "@pi-spore/module-api";
 import {
@@ -17,7 +16,6 @@ import {
   AskCoordinatorRequest,
   AskProjectAgentRequest,
   AskStageRequest,
-  AssignedInquiry,
   AssignedReply,
   BridgeAddCardRequest,
   type BridgeArtifactFile,
@@ -38,21 +36,13 @@ import {
   MergeLaneRequest,
   OpenRunPrRequest,
   OpenWorkspacePrRequest,
-  PlanCoverageRequest,
-  ProposeSupervisionRequest,
-  PublicationFeedbackReview,
-  PublicationInspection,
   PushLineRequest,
-  parse,
   parseJsonBody,
   RecheckGateRequest,
-  ReviewSupervisionRequest,
   ReviseLaneRequest,
   StageReport,
   StartBridgeRunRequest,
   StartLaneRequest,
-  SubmitNonCodeRequest,
-  SupervisionApprovalRequest,
   slugify,
   WorkspaceInquiry,
 } from "@pi-spore/shared";
@@ -98,7 +88,6 @@ export const bridgeModule: ServerModule = {
     "pipelines",
     "runs",
     "projects",
-    "supervision",
   ],
   core: false,
   setup(host) {
@@ -112,7 +101,6 @@ export const bridgeModule: ServerModule = {
     const pipelines = host.use(PipelinesKey);
     const runs = host.use(RunsKey);
     const projects = host.use(ProjectsKey);
-    const supervision = host.use(SupervisionKey);
     const latestPipeline = host.use(LatestPipelineKey);
     let cachedPr: CachedPrReader | undefined;
     const readProjectStatus = (projectId: string) =>
@@ -127,15 +115,9 @@ export const bridgeModule: ServerModule = {
     workspaces.setProjectStatusReader(readProjectStatus);
     registerMemory(host, readProjectStatus);
     let requestWorkspacePr: Parameters<Bridge["setPrRequester"]>[0] | undefined;
-    let delegated: Parameters<Bridge["setPrRequester"]>[1] | undefined;
-    let reviewFeedback: Parameters<Bridge["setFeedbackReviewer"]>[0] | undefined;
-    let readCoverage: Parameters<Bridge["setCoverageReader"]>[0] | undefined;
-    let requestSupervision: Parameters<Bridge["setSupervisionRequester"]>[0] | undefined;
-    let submitResult: Parameters<Bridge["setResultSubmitter"]>[0] | undefined;
     let readDecline: Parameters<Bridge["setPrDeclineReader"]>[0] | undefined;
-    const isSupervised = async (caller: BridgeCaller) => !!(await readCoverage?.(caller));
     const declinedPr: Bridge["declinedPr"] = async (caller) => {
-      if (!readDecline || caller.readOnly || (await isSupervised(caller))) return;
+      if (!readDecline || caller.readOnly) return;
       const decline = readDecline(caller.workspaceId);
       if (decline?.agentId !== caller.agentId) return;
       requireWorker(caller, "orchestrator");
@@ -143,23 +125,6 @@ export const bridgeModule: ServerModule = {
     };
     host.provide(BridgeKey, {
       declinedPr,
-      isSupervised,
-      setFeedbackReviewer(review) {
-        if (reviewFeedback) throw new Error("The bridge already has a feedback reviewer");
-        reviewFeedback = review;
-      },
-      setCoverageReader(read) {
-        if (readCoverage) throw new Error("The bridge already has a plan coverage reader");
-        readCoverage = read;
-      },
-      setSupervisionRequester(request) {
-        if (requestSupervision) throw new Error("The bridge already has a supervision requester");
-        requestSupervision = request;
-      },
-      setResultSubmitter(submit) {
-        if (submitResult) throw new Error("The bridge already has a result submitter");
-        submitResult = submit;
-      },
       setCachedPrReader(read) {
         if (cachedPr) throw new Error("The bridge module already has a cached PR reader");
         cachedPr = read;
@@ -173,10 +138,9 @@ export const bridgeModule: ServerModule = {
           return decline;
         });
       },
-      setPrRequester: (request, publication) => {
+      setPrRequester(request) {
         if (requestWorkspacePr) throw new Error("The bridge module already has a PR requester");
         requestWorkspacePr = request;
-        delegated = publication;
       },
     });
 
@@ -194,23 +158,13 @@ export const bridgeModule: ServerModule = {
         throw new ApiError(403, "read_only_chat", `A read-only chat cannot ${what}`);
     };
 
-    /**
-     * A planner chat is read-only too, but writing cards is its whole job, so it may. It moves a card
-     * only within the columns the user works from; the user moves a card into `in-progress`, `review`, or `done`
-     * themselves, and they start it. `columns` are the column the request asks for and, for a move, the card's column
-     * now, so a planner cannot pull a card out of work either.
-     */
-    const refuseReadOnlyUnlessPlanner = (
-      caller: BridgeCaller,
-      what: string,
-      ...columns: (CardColumn | undefined)[]
-    ) => {
-      if (!caller.readOnly) return;
-      const planning = columns.every(
-        (column) => column === undefined || column === "backlog" || column === "ready",
-      );
-      if (planning && workspaces.get(caller.workspaceId).planner) return;
-      refuseReadOnly(caller, what);
+    const refusePlanner = (caller: BridgeCaller, what: string) => {
+      if (workspaces.get(caller.workspaceId).planner)
+        throw new ApiError(
+          403,
+          "planner_workspace",
+          `A Project Agent chat cannot ${what} in the planner workspace`,
+        );
     };
 
     /** A run's coordinator lists and adds cards; the user changes and starts them. */
@@ -297,7 +251,7 @@ export const bridgeModule: ServerModule = {
     host.routes.post("/cards", async (c) => {
       const caller = bridgeCaller(c);
       const request = parseJsonBody(BridgeAddCardRequest, await c.req.text(), "card");
-      refuseReadOnlyUnlessPlanner(caller, "add cards", request.column);
+      refuseReadOnly(caller, "add cards");
       const { blockedBy: ids, ...fields } = request;
       const blockedBy = blockers(caller, ids);
       // A coordinator's card waits in the backlog, marked with its run, until the user moves it.
@@ -324,12 +278,7 @@ export const bridgeModule: ServerModule = {
       const caller = bridgeCaller(c);
       const request = parseJsonBody(BridgeUpdateCardRequest, await c.req.text(), "card change");
       const card = ownCard(caller, c.req.param("id"));
-      refuseReadOnlyUnlessPlanner(
-        caller,
-        "change cards",
-        request.column,
-        request.column === undefined ? undefined : card.column,
-      );
+      refuseReadOnly(caller, "change cards");
       refuseCoordinator(caller);
       const { blockedBy: ids, ...fields } = request;
       const blockedBy = blockers(caller, ids);
@@ -430,6 +379,7 @@ export const bridgeModule: ServerModule = {
     host.routes.post("/lanes", async (c) => {
       const caller = bridgeCaller(c);
       refuseReadOnly(caller, "start lanes");
+      refusePlanner(caller, "start lanes");
       const request = parseJsonBody(StartLaneRequest, await c.req.text(), "lane");
       return c.json({ lane: await runs.startLane(caller, request) }, 201);
     });
@@ -437,6 +387,7 @@ export const bridgeModule: ServerModule = {
     host.routes.post("/pipelines", async (c) => {
       const caller = bridgeCaller(c);
       refuseReadOnly(caller, "start pipeline runs");
+      refusePlanner(caller, "start pipeline runs");
       const request = parseJsonBody(BridgeStartPipelineRequest, await c.req.text(), "pipeline run");
       const brief = await readBrief(caller, request.brief);
       const decline = request.review && (await declinedPr(caller));
@@ -462,6 +413,7 @@ export const bridgeModule: ServerModule = {
     host.routes.post("/pipelines/:id/recheck", async (c) => {
       const caller = bridgeCaller(c);
       refuseReadOnly(caller, "recheck tests");
+      refusePlanner(caller, "recheck tests");
       const { failureId } = parseJsonBody(RecheckGateRequest, await c.req.text(), "gate recheck");
       return c.json({ run: await pipelines.recheck(c.req.param("id"), failureId, caller) });
     });
@@ -469,6 +421,7 @@ export const bridgeModule: ServerModule = {
     host.routes.post("/pipelines/:id/cut", async (c) => {
       const caller = bridgeCaller(c);
       refuseReadOnly(caller, "send cuts");
+      refusePlanner(caller, "send cuts");
       const request = parseJsonBody(BridgeCutRunRequest, await c.req.text(), "cuts");
       const id = c.req.param("id");
       const passed = pipelines.runsOf(caller.workspaceId).find((run) => run.id === id);
@@ -487,6 +440,7 @@ export const bridgeModule: ServerModule = {
     host.routes.post("/lanes/revise", async (c) => {
       const caller = bridgeCaller(c);
       refuseReadOnly(caller, "revise lanes");
+      refusePlanner(caller, "revise lanes");
       const request = parseJsonBody(ReviseLaneRequest, await c.req.text(), "lane revision");
       return c.json({ lane: await runs.reviseLane(caller, request) });
     });
@@ -494,6 +448,7 @@ export const bridgeModule: ServerModule = {
     host.routes.post("/lanes/cut", async (c) => {
       const caller = bridgeCaller(c);
       refuseReadOnly(caller, "send lane cuts");
+      refusePlanner(caller, "send lane cuts");
       const request = parseJsonBody(CutLaneRequest, await c.req.text(), "lane cuts");
       return c.json({ lane: await runs.cutLane(caller, request) });
     });
@@ -501,6 +456,7 @@ export const bridgeModule: ServerModule = {
     host.routes.post("/lanes/merge", async (c) => {
       const caller = bridgeCaller(c);
       refuseReadOnly(caller, "merge lanes");
+      refusePlanner(caller, "merge lanes");
       const request = parseJsonBody(MergeLaneRequest, await c.req.text(), "lane merge");
       return c.json({ lane: await runs.mergeLane(caller, request) });
     });
@@ -508,6 +464,7 @@ export const bridgeModule: ServerModule = {
     host.routes.post("/lanes/decline", async (c) => {
       const caller = bridgeCaller(c);
       refuseReadOnly(caller, "decline lanes");
+      refusePlanner(caller, "decline lanes");
       const request = parseJsonBody(DeclineLaneRequest, await c.req.text(), "lane decline");
       return c.json({ lane: runs.declineLane(caller, request) });
     });
@@ -515,6 +472,7 @@ export const bridgeModule: ServerModule = {
     host.routes.post("/coordinator/pr", async (c) => {
       const caller = bridgeCaller(c);
       refuseReadOnly(caller, "open the run's PR");
+      refusePlanner(caller, "open the run's PR");
       const request = parseJsonBody(OpenRunPrRequest, await c.req.text(), "run PR request");
       return c.json({ approval: await runs.requestPr(caller, request) }, 201);
     });
@@ -522,13 +480,12 @@ export const bridgeModule: ServerModule = {
     host.routes.post("/workspace/pr", async (c) => {
       const caller = bridgeCaller(c);
       refuseReadOnly(caller, "open the workspace's PR");
-      const body = await c.req.text();
-      if (delegated?.bound(caller.workspaceId)) {
-        const inspection = parseJsonBody(PublicationInspection, body, "publication inspection");
-        const call = projectCall(caller, c.req.header("idempotency-key"), body);
-        return c.json({ pr: await delegated.publish(caller, inspection, "create", call) }, 201);
-      }
-      const request = parseJsonBody(OpenWorkspacePrRequest, body, "workspace PR request");
+      refusePlanner(caller, "open the workspace's PR");
+      const request = parseJsonBody(
+        OpenWorkspacePrRequest,
+        await c.req.text(),
+        "workspace PR request",
+      );
       if (!requestWorkspacePr) {
         throw new ApiError(
           422,
@@ -543,14 +500,9 @@ export const bridgeModule: ServerModule = {
     host.routes.post("/workspace/push", async (c) => {
       const caller = bridgeCaller(c);
       refuseReadOnly(caller, "push the branch");
+      refusePlanner(caller, "push the branch");
       refuseCoordinator(caller);
-      const body = await c.req.text();
-      if (delegated?.bound(caller.workspaceId)) {
-        const inspection = parseJsonBody(PublicationInspection, body, "publication inspection");
-        const call = projectCall(caller, c.req.header("idempotency-key"), body);
-        return c.json({ pr: await delegated.publish(caller, inspection, "update", call) });
-      }
-      parseJsonBody(PushLineRequest, body, "push request");
+      parseJsonBody(PushLineRequest, await c.req.text(), "push request");
       const workspace = workspaces.get(caller.workspaceId);
       const provider = projects.vcsFor(await projects.get(workspace.projectId));
       const line = workspace.line;
@@ -568,6 +520,7 @@ export const bridgeModule: ServerModule = {
     // Lane reviewers are read-only and may ask their coordinator, so this route does not refuse read-only callers.
     host.routes.post("/coordinator/questions", async (c) => {
       const caller = bridgeCaller(c);
+      refusePlanner(caller, "ask a coordinator");
       const request = parseJsonBody(AskCoordinatorRequest, await c.req.text(), "question");
       return c.json({ question: runs.askCoordinator(caller, request) }, 201);
     });
@@ -575,6 +528,7 @@ export const bridgeModule: ServerModule = {
     host.routes.post("/coordinator/answers", async (c) => {
       const caller = bridgeCaller(c);
       refuseReadOnly(caller, "answer lanes");
+      refusePlanner(caller, "answer lanes");
       const request = parseJsonBody(AnswerLaneRequest, await c.req.text(), "answer");
       return c.json({ question: runs.answerLane(caller, request) });
     });
@@ -629,14 +583,6 @@ export const bridgeModule: ServerModule = {
       const request = parseJsonBody(WorkspaceInquiry, body, "workspace inquiry");
       return c.json(await projectQuestions.inquire(caller, request, call), 201);
     });
-    host.routes.post("/assigned-inquiries", async (c) => {
-      const caller = bridgeCaller(c);
-      const body = await c.req.text();
-      requireWorker(caller, "planner");
-      const call = projectCall(caller, c.req.header("idempotency-key"), body);
-      const request = parseJsonBody(AssignedInquiry, body, "assignment inquiry");
-      return c.json(await projectQuestions.inquire(caller, request, call), 201);
-    });
     host.routes.post("/assigned-replies", async (c) => {
       const caller = bridgeCaller(c);
       const body = await c.req.text();
@@ -679,65 +625,6 @@ export const bridgeModule: ServerModule = {
       const request = parseJsonBody(AnswerProjectQuestionRequest, body, "project answer");
       return c.json(await projectQuestions.answer(caller, request, call));
     });
-    host.routes.get("/supervision/coverage", async (c) => {
-      const caller = bridgeCaller(c);
-      requireWorker(caller, "orchestrator");
-      parse(PlanCoverageRequest, c.req.query(), "plan coverage");
-      c.header("Cache-Control", "no-store");
-      return c.json(readCoverage ? await readCoverage(caller) : null);
-    });
-    host.routes.post("/supervision/feedback", async (c) => {
-      const caller = bridgeCaller(c);
-      requireWorker(caller, "orchestrator");
-      const body = await c.req.text();
-      const { key } = projectCall(caller, c.req.header("idempotency-key"), body);
-      const request = parseJsonBody(PublicationFeedbackReview, body, "PR feedback review");
-      if (!reviewFeedback)
-        throw new ApiError(422, "not_supported", "Supervision dispatch is disabled");
-      await reviewFeedback(caller, request, key);
-      return c.json(request);
-    });
-    host.routes.post("/supervision/results", async (c) => {
-      const caller = bridgeCaller(c);
-      const body = await c.req.text();
-      requireWorker(caller, "orchestrator");
-      const { key } = projectCall(caller, c.req.header("idempotency-key"), body);
-      const { path } = parseJsonBody(SubmitNonCodeRequest, body, "non-code result");
-      if (!submitResult)
-        throw new ApiError(422, "not_supported", "Supervision dispatch is disabled");
-      return c.json(await submitResult(caller, path, key), 201);
-    });
-    host.routes.post("/supervision/propose", async (c) => {
-      const caller = bridgeCaller(c);
-      const body = await c.req.text();
-      const workspace = requireWorker(caller, "planner");
-      const call = projectCall(caller, c.req.header("idempotency-key"), body);
-      const request = parseJsonBody(ProposeSupervisionRequest, body, "supervision proposal");
-      const project = await projects.get(workspace.projectId);
-      return c.json(supervision.propose(project, call, request), 201);
-    });
-    host.routes.post("/supervision/review", async (c) => {
-      const caller = bridgeCaller(c);
-      const workspace = requireWorker(caller, "planner");
-      const request = parseJsonBody(
-        ReviewSupervisionRequest,
-        await c.req.text(),
-        "supervision review",
-      );
-      const project = await projects.get(workspace.projectId);
-      return c.json(supervision.review(project, request));
-    });
-
-    host.routes.post("/supervision/request-approval", async (c) => {
-      const caller = bridgeCaller(c);
-      const body = await c.req.text();
-      requireWorker(caller, "planner");
-      const { key } = projectCall(caller, c.req.header("idempotency-key"), body);
-      const { versionId } = parseJsonBody(SupervisionApprovalRequest, body, "supervision approval");
-      if (!requestSupervision)
-        throw new ApiError(422, "not_supported", "Supervision dispatch is disabled");
-      return c.json(await requestSupervision(caller, versionId, key), 201);
-    });
 
     // A stage agent asks its run's asking chat. Reviewers are read-only and may ask.
     host.routes.post("/stage-questions", async (c) => {
@@ -749,6 +636,7 @@ export const bridgeModule: ServerModule = {
     host.routes.post("/stage-answers", async (c) => {
       const caller = bridgeCaller(c);
       refuseReadOnly(caller, "answer stage questions");
+      refusePlanner(caller, "answer stage questions");
       const request = parseJsonBody(AnswerStageRequest, await c.req.text(), "answer");
       return c.json({ question: pipelines.answerStage(caller, request) });
     });

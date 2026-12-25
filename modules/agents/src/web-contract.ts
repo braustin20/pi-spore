@@ -17,21 +17,9 @@ export type UseUserWaits = () => ReadonlyMap<string, UserWait>;
 /** A React hook that returns, for one chat, what to show under the reply that ends a run; undefined shows nothing. */
 export type UseReplyFooter = (agentId: string) => ((message: ChatMessage) => ReactNode) | undefined;
 
-export interface CurrentWorkExtension {
-  topic(projectId: string): string;
-  read(projectId: string): Promise<
-    | {
-        summary: ReactNode;
-        details(refresh: () => Promise<void>): ReactNode;
-      }
-    | undefined
-  >;
-}
-
 /** What the agents web module shares with other pages, so Home shows the same dialog cards as the chat. */
 export interface AgentsWeb {
   ModelServersSection: ComponentType;
-  setCurrentWork(extension: CurrentWorkExtension): void;
   /**
    * Adds (or replaces, by `id`) a component the chat page shows at the end of an active chat's scrolling list. It gets the chat's id. The attention
    * module uses it for the chat's open questions and approvals.

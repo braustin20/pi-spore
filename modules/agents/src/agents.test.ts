@@ -30,7 +30,6 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FAKE_PNG } from "../test-fixtures/png.mjs";
 import type { AgentChange, Agents, LaunchHook } from "./contract.js";
-import { PiProcess } from "./rpc.js";
 import type { AgentsModuleOptions } from "./server.js";
 import { type AgentEvent, AgentsKey, createAgentsModule } from "./server.js";
 import { reduceAgentList, workspaceStatus } from "./status.js";
@@ -1176,7 +1175,7 @@ describe("agents", () => {
           name: "planner",
           kind: "role",
           fallback: "orchestrator",
-          description: "The read-only chat that plans a project and adds its cards.",
+          description: "The chat that plans a project and adds its cards.",
         },
         {
           name: "coordinator",
@@ -1525,44 +1524,6 @@ function agentsProbe() {
   };
 }
 
-it("sends clarification only to the virtual router, not a physical model named spore/auto", async () => {
-  const probe = agentsProbe();
-  await setup(
-    {},
-    { PI_SPORE_TOKEN: "synthetic-token", PI_SPORE_URL: "https://bridge.invalid" },
-    {},
-    [probe.module],
-  );
-  const { agentId } = await makeAgent();
-  const clarify = () => probe.agents().clarify(agentId, "Home answer", () => {});
-  const request = vi.spyOn(PiProcess.prototype, "request");
-  try {
-    await expect(clarify()).rejects.toThrow("clarification model");
-    expect(request.mock.calls.some(([type]) => type === "prompt")).toBe(false);
-
-    request.mockResolvedValueOnce({
-      model: { provider: "spore", id: "auto", api: "pi-virtual" },
-      messageCount: 0,
-    });
-    await expect(clarify()).resolves.toBe("echo: Home answer");
-    const launch = launches().at(-1);
-    expect(launch?.argv).toEqual(
-      expect.arrayContaining([
-        "--no-session",
-        "--no-tools",
-        "--no-mcp",
-        "--no-extensions",
-        "--exclude-tools",
-        "*",
-      ]),
-    );
-    expect(launch?.env).not.toHaveProperty("PI_SPORE_TOKEN");
-    expect(launch?.env).not.toHaveProperty("PI_SPORE_URL");
-  } finally {
-    request.mockRestore();
-  }
-});
-
 describe("each agent's last activity", () => {
   const activity = async (agentId: string) =>
     agentsModule
@@ -1910,7 +1871,7 @@ describe("chats", () => {
     );
   });
 
-  it("launches a planner workspace's chats read-only with the planner tools and model", async () => {
+  it("launches a planner workspace's chats with normal workspace tools, its model, and a readApi token", async () => {
     await setup({
       roleDefaults: async (role) =>
         role === "planner" ? { provider: "fake", modelId: "plan-1" } : { modelId: "other" },
@@ -1933,13 +1894,6 @@ describe("chats", () => {
     await replied(agent.id, 2);
 
     const launch = launches()[0];
-    // These two first, so a wrong tool list names the tool it got wrong and not the whole argv.
-    // A planner chat starts read-only helpers with `start_helper`; the raw `subagent` tool could start a worker.
-    const argv = launch?.argv ?? [];
-    const plannerTools = argv[argv.indexOf("--tools") + 1]?.split(",") ?? [];
-    expect(plannerTools).toContain("project_status");
-    expect(plannerTools).toContain("start_helper");
-    expect(plannerTools).not.toContain("subagent");
     expect(launch?.argv).toEqual([
       "--mode",
       "rpc",
@@ -1950,16 +1904,16 @@ describe("chats", () => {
       "fake",
       "--model",
       "plan-1",
-      "--tools",
-      "read,grep,find,ls,request_human_input,artifacts_list,artifacts_read,project_status,find_workspaces,workspace_artifacts_list,workspace_artifacts_read,workspace_files_find,workspace_file_read,workspace_chats_search,workspace_message_read,answer_project_question,ask_assigned_orchestrator,ask_workspace_orchestrator,propose_supervision,review_supervision,request_supervision_approval,knowledge_search,knowledge_read,memory_list,memory_read,memory_save,memory_correct,memory_forget,kanban_list_cards,kanban_read_card,kanban_add_card,kanban_update_card,web_search,fetch_content,get_search_content,start_helper",
       "--exclude-tools",
-      "mcp__*",
+      "subagents_enable",
     ]);
+    expect(launch?.argv).not.toContain("--tools");
+    expect(launch?.argv).not.toContain("mcp__*");
     expect(launch?.env.PI_SPORE_CHAT_KIND).toBe("planner");
     expect(server.agentTokens.find(launch?.env.PI_SPORE_TOKEN)).toEqual({
       agentId: agent.id,
       workspaceId: workspace.id,
-      readOnly: true,
+      readApi: true,
     });
 
     expect(await code(await newChat(workspace.id, "side"), 409)).toBe("planner_no_side_chats");
@@ -2040,7 +1994,7 @@ describe("chats", () => {
     await json(await prompt(agent.id, "hello"));
     await until(() => existsSync(record));
     const argv = launches()[0]?.argv ?? [];
-    expect(argv.slice(argv.indexOf("--provider"), argv.indexOf("--tools"))).toEqual([
+    expect(argv.slice(argv.indexOf("--provider"), argv.indexOf("--exclude-tools"))).toEqual([
       "--provider",
       "fake",
       "--model",
@@ -2977,7 +2931,11 @@ describe("stage agents", () => {
     await replied(stage.id, 1);
     const launch = launches()[0];
     expect(launch?.argv).toEqual(expect.arrayContaining(["--exclude-tools", "mcp__*"]));
-    expect(server.agentTokens.find(launch?.env.PI_SPORE_TOKEN)).toMatchObject({ readOnly: true });
+    expect(server.agentTokens.find(launch?.env.PI_SPORE_TOKEN)).toEqual({
+      agentId: stage.id,
+      workspaceId,
+      readOnly: true,
+    });
   });
 
   it("starts no process until the first delivery, and none when the transaction rolls back", async () => {
@@ -3456,7 +3414,14 @@ describe("launch hooks", () => {
     expect(laneLaunch?.argv).toEqual(
       expect.arrayContaining(["--tools", "a,b", "--exclude-tools", "mcp__*"]),
     );
-    expect(server.agentTokens.find(laneLaunch?.env.PI_SPORE_TOKEN)).not.toHaveProperty("readOnly");
+    expect(server.agentTokens.find(laneLaunch?.env.PI_SPORE_TOKEN)).toEqual({
+      agentId: lane.agentId,
+      workspaceId: lane.workspaceId,
+    });
+    expect(server.agentTokens.find(plainLaunch?.env.PI_SPORE_TOKEN)).toEqual({
+      agentId: plain.agentId,
+      workspaceId: plain.workspaceId,
+    });
     expect(plainLaunch?.env.PI_SPORE_LANE).toBeUndefined();
     expect(plainLaunch?.argv).not.toContain("--tools");
   });

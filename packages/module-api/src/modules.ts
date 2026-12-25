@@ -51,23 +51,6 @@ export interface Exec {
   (command: string, args: readonly string[], options: ExecOptions): Promise<ExecResult>;
 }
 
-/** Preparation is read-only. Verify evidence after setup, then submit synchronously at dispatch. */
-export interface ReviewedPushOps {
-  publicationRepository(path: string): Promise<string>;
-  prepareReviewedPush(
-    path: string,
-    target: {
-      repository: string;
-      line: string;
-      headId: string;
-      baseId: string;
-      from: string;
-      /** Only trusted evidence of an owned branch permits a fast-forward. Omit for creation. */
-      expectedPriorHeadId?: string;
-    },
-  ): Promise<(verify: () => Promise<void>, submit: () => void) => Promise<void>>;
-}
-
 export interface HomePaths {
   root: string;
   worktrees: string;

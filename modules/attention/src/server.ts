@@ -28,7 +28,6 @@ import {
   type QuestionStep,
   type RunningItem,
   type StepAnswer,
-  SUPERVISION_APPROVAL,
 } from "@pi-spore/shared";
 import {
   type ApprovalKind,
@@ -43,7 +42,6 @@ import {
 } from "./contract.js";
 import { PROJECT_QUESTIONS, registerProjectQuestions } from "./project-questions.js";
 import { ensureVapidKeys, type PushSender, sendWebPush } from "./push.js";
-import { LINKED_DECISIONS, SUPERVISED_DECISIONS } from "./supervised-decisions.js";
 
 export * from "./contract.js";
 export type { PushSender } from "./push.js";
@@ -103,18 +101,10 @@ const MIGRATIONS = [
      ask_key TEXT PRIMARY KEY, ask_hash TEXT NOT NULL,
      request_id TEXT NOT NULL REFERENCES attention_project_questions(id) ON DELETE CASCADE
    )`,
-  SUPERVISED_DECISIONS,
-  LINKED_DECISIONS,
-  `CREATE TABLE attention_resolution_reports (
-    delivery_id TEXT PRIMARY KEY,
-    request_id TEXT NOT NULL REFERENCES attention_project_questions(id) ON DELETE CASCADE,
-    home_id TEXT NOT NULL,
-    agent_id TEXT NOT NULL,
-    planner_id TEXT NOT NULL,
-    prompt_id TEXT NOT NULL UNIQUE,
-    reason TEXT,
-    source TEXT
-  )`,
+  // Retired schema slots kept so existing databases keep their positional migration count.
+  "SELECT 1",
+  "SELECT 1",
+  "SELECT 1",
 ];
 
 interface SubscriptionRow {
@@ -422,36 +412,23 @@ export const createAttentionModule = ({
       const all = agents.attention();
       const chats = new Map(all.map(({ agent }) => [agent.id, chatOf(agent)]));
       const open = host.store.all<Row>("SELECT * FROM attention_questions WHERE state = 'open'");
-      function decisionChat(item: Question | Approval): InboxChat | undefined {
-        const { id, agentId, workspaceId } = item;
-        const origin = chats.get(agentId);
-        if (!projectQuestions.owner(id) && !("kind" in item && item.kind === SUPERVISION_APPROVAL))
-          return origin;
-        return {
-          id: agentId,
-          kind: origin?.kind ?? "worker",
-          title: workspaces.get(workspaceId).planner ? "Project Agent" : "Assigned chat",
-          active: origin?.active ?? false,
-          unavailable: !origin,
-        };
-      }
       // An open question or approval already says why the agent stopped.
       const asking = new Set([
         ...open.map((row) => row.agent_id),
         ...host.store
           .all<{ agent_id: string }>(
             `SELECT agent_id FROM attention_approvals WHERE state = 'open'
-             UNION ALL SELECT agent_id FROM attention_project_questions WHERE state = 'pending' AND inquiry = 0`,
+             UNION ALL SELECT agent_id FROM attention_project_questions
+             WHERE state = 'pending' AND inquiry = 0 AND assignment IS NULL`,
           )
           .map((row) => row.agent_id),
       ]);
       const items: InboxItem[] = [];
       for (const row of open) {
         const question = toQuestion(row);
-        projectQuestions.describePublication(question);
         const workspace = places.get(question.workspaceId);
         if (!workspace) continue;
-        const chat = decisionChat(question);
+        const chat = chats.get(question.agentId);
         if (chat)
           items.push({
             kind: "question",
@@ -467,7 +444,7 @@ export const createAttentionModule = ({
         .map(toApproval)) {
         const workspace = places.get(approval.workspaceId);
         if (!workspace) continue;
-        const chat = decisionChat(approval);
+        const chat = chats.get(approval.agentId);
         if (chat)
           items.push({
             kind: "approval",
@@ -649,26 +626,20 @@ export const createAttentionModule = ({
     const closeQuestions = (agentId: string) => {
       const { changes } = host.store.run(
         `UPDATE attention_questions SET state = 'closed' WHERE agent_id = ? AND state = 'open'
-         AND NOT EXISTS (SELECT 1 FROM attention_project_questions WHERE home_id = attention_questions.id)
-         AND NOT EXISTS (SELECT 1 FROM attention_supervised_decisions WHERE home_id = attention_questions.id AND affected IS NOT NULL)`,
+         AND NOT EXISTS (
+           SELECT 1 FROM attention_project_questions
+           WHERE home_id = attention_questions.id AND assignment IS NULL
+         )`,
         agentId,
       );
       if (changes > 0)
         host.log.info("Closed the questions of an inactive chat", { agent: agentId });
     };
-    const decisionListeners: (() => void)[] = [];
-    function decisionsChanged() {
-      for (const listener of decisionListeners) listener();
-      changed();
-    }
     host.jobs.onChange(changed);
     agents.onChange((agentId, change) => {
       // Home shows only the running count (`helpers`), not each helper step or tool.
       if (change === "children") return;
-      if (change === "chat" && !agents.get(agentId).active) {
-        closeQuestions(agentId);
-        return decisionsChanged();
-      }
+      if (change === "chat" && !agents.get(agentId).active) closeQuestions(agentId);
       changed();
     });
     // A run starting or ending can change Home's running workspace counts.
@@ -679,27 +650,18 @@ export const createAttentionModule = ({
         const exchange =
           column === "agent_id"
             ? "assignment IS NULL AND (agent_id = ? OR (inquiry = 1 AND planner_id = ?))"
-            : "workspace_id = ?";
+            : "assignment IS NULL AND workspace_id = ?";
         const ids = column === "agent_id" ? [id, id] : [id];
         const rows = host.store.all<{ delivery_id: string | null }>(
           `SELECT delivery_id FROM attention_project_questions WHERE ${exchange}`,
           ...ids,
         );
         for (const { delivery_id } of rows) if (delivery_id) agents.cancelDelivery(delivery_id);
-        const keepLinked =
-          column === "agent_id"
-            ? "AND id NOT IN (SELECT home_id FROM attention_supervised_decisions WHERE affected IS NOT NULL)"
-            : "";
-        host.store.run(`DELETE FROM attention_questions WHERE ${column} = ? ${keepLinked}`, id);
-        host.store.run(
-          `DELETE FROM attention_approvals WHERE ${column} = ? ${keepLinked} AND (? OR kind != ?)`,
-          id,
-          Number(column === "workspace_id"),
-          SUPERVISION_APPROVAL,
-        );
+        host.store.run(`DELETE FROM attention_questions WHERE ${column} = ?`, id);
+        host.store.run(`DELETE FROM attention_approvals WHERE ${column} = ?`, id);
         host.store.run(`DELETE FROM attention_project_questions WHERE ${exchange}`, ...ids);
       });
-      decisionsChanged();
+      changed();
     };
     agents.beforeDeleteChat((agentId) => deleteWhere("agent_id", agentId));
     workspaces.beforeDeleteWorkspace(async (workspace) =>
@@ -711,10 +673,9 @@ export const createAttentionModule = ({
     );
 
     const questions: Questions = {
-      onDecisionChange: (listener) => decisionListeners.push(listener),
       openDecisions(workspaceIds) {
         // Approval titles can embed the names of blockers from other projects.
-        const rows = host.store.all<OpenDecision & { agentId: string; scope: string | null }>(
+        const rows = host.store.all<OpenDecision & { agentId: string }>(
           `WITH places AS (SELECT value FROM json_each(?)), decisions AS (
              SELECT id, workspace_id AS workspaceId, agent_id AS agentId, 'question' AS kind,
                     NULL AS approvalKind, created_at FROM attention_questions
@@ -723,14 +684,11 @@ export const createAttentionModule = ({
              SELECT id, workspace_id, agent_id, 'approval', kind, created_at FROM attention_approvals
              WHERE state = 'open' AND workspace_id IN places
            )
-           SELECT decisions.*, CASE WHEN d.home_id IS NOT NULL THEN
-                  json_object('versionId', d.version_id, 'cardId', d.card_id, 'affected', json(d.affected)) END AS scope
-           FROM decisions LEFT JOIN attention_supervised_decisions d ON d.home_id = decisions.id AND d.affected IS NOT NULL
+           SELECT id, workspaceId, agentId, kind, approvalKind FROM decisions
            ORDER BY created_at DESC, id DESC`,
           JSON.stringify([...workspaceIds]),
         );
-        return rows.flatMap(({ scope, agentId, ...row }): OpenDecision[] => {
-          if (scope) return [{ ...row, supervised: JSON.parse(scope) }];
+        return rows.flatMap(({ agentId, ...row }): OpenDecision[] => {
           try {
             return workspaceIds.has(agents.get(agentId).workspaceId) && !agents.isClosed(agentId)
               ? [row]
@@ -805,16 +763,15 @@ export const createAttentionModule = ({
         return toQuestion(row);
       },
     };
-    // Project questions notify only after linking the decision to its owner.
     host.provide(QuestionsKey, {
       ...questions,
       file(caller, request) {
         const question = questions.file(caller, request);
-        decisionsChanged();
+        changed();
         return question;
       },
     });
-    const projectQuestions = registerProjectQuestions(host, questions, decisionsChanged);
+    const projectQuestions = registerProjectQuestions(host, questions, changed);
     sources.set("project-questions", projectQuestions.failures);
 
     const kinds = new Map<string, ApprovalKind>();
@@ -881,7 +838,7 @@ export const createAttentionModule = ({
           row.subject,
           row.created_at,
         );
-        decisionsChanged();
+        changed();
         return toApproval(row);
       },
     };
@@ -932,9 +889,7 @@ export const createAttentionModule = ({
           decided_at: now,
         });
         kinds.get(row.kind)?.decided?.(decided.subject, decided, approved);
-        if (!projectQuestions.linkedOriginGone(decided))
-          agents.deliver(row.agent_id, decisionMessage(decided, approved, outcome));
-        for (const listener of decisionListeners) listener();
+        agents.deliver(row.agent_id, decisionMessage(decided, approved, outcome));
         return decided;
       });
 
@@ -1095,7 +1050,7 @@ export const createAttentionModule = ({
           agents.deliver(row.agent_id, answerMessage(answered, answer));
         return answered;
       });
-      decisionsChanged();
+      changed();
       return c.json({ question });
     });
   },

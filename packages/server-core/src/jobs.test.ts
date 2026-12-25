@@ -649,6 +649,35 @@ describe("the job API", () => {
     expect(await response.json()).toMatchObject({ id, state: "cancelled" });
     expect(live()).toHaveLength(0);
   });
+
+  it("refuses to retry a job whose kind is not registered", async () => {
+    const home = newHome();
+    const first = await open(
+      [
+        testModule((host) => {
+          host.jobs.define("t.flaky", [
+            {
+              name: "only",
+              async run(): Promise<never> {
+                throw new Error("boom");
+              },
+            },
+          ]);
+        }),
+      ],
+      { home },
+    );
+    const id = first.services.jobs.start("t.flaky", {});
+    await ticks();
+    expect(job(first, id).state).toBe("waiting");
+    shutdown(first);
+
+    const second = await open([], { home, firstId: 1_000 });
+    const retry = await second.request("POST", `/api/jobs/${id}/retry`);
+    expect(retry.status).toBe(409);
+    expect(await retry.json()).toMatchObject({ error: { code: "job_not_retryable" } });
+    expect(job(second, id).state).toBe("waiting");
+  });
 });
 
 describe("changes and pruning", () => {

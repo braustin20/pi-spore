@@ -32,9 +32,8 @@ import {
   type Workspace,
   WorkspacePrSubject,
 } from "@pi-spore/shared";
-import { type PullRequests, PullRequestsKey } from "./contract.js";
-import { type BotComment, Gh, type GhCommand, jobIdOf, type PrView, tail } from "./gh.js";
-import { type Delegated, migration, publications } from "./publication.js";
+import { PullRequestsKey } from "./contract.js";
+import { type BotComment, Gh, type GhCommand, jobIdOf, tail } from "./gh.js";
 
 export * from "./contract.js";
 export type { GhCommand } from "./gh.js";
@@ -79,10 +78,11 @@ const MIGRATIONS = [
   // The user's choice on the approval, and the head whose conflicts went to the chat.
   "ALTER TABLE github_pr_prs ADD COLUMN merge_when_ready INTEGER NOT NULL DEFAULT 0",
   "ALTER TABLE github_pr_prs ADD COLUMN conflict_head TEXT",
-  // Why the workspace did not archive after its PR merged, for Home. Null when there is nothing to tell.
+  // Why the merged PR's workspace did not archive after its PR merged, for Home. Null when there is nothing to tell.
   "ALTER TABLE github_pr_prs ADD COLUMN archive_message TEXT",
-  "ALTER TABLE github_pr_prs ADD COLUMN published_base TEXT",
-  "ALTER TABLE github_pr_prs ADD COLUMN merge_oid TEXT",
+  // Retired migration slots kept as no-ops so existing stores retain their migration count.
+  "SELECT 1",
+  "SELECT 1",
   `ALTER TABLE github_pr_asks ADD COLUMN agent_id TEXT;
    ALTER TABLE github_pr_asks ADD COLUMN line TEXT;
    ALTER TABLE github_pr_asks ADD COLUMN head_id TEXT;`,
@@ -98,24 +98,17 @@ const MIGRATIONS = [
   `ALTER TABLE github_pr_asks ADD COLUMN refines TEXT;
    UPDATE github_pr_asks SET refines = (SELECT approval_id FROM github_pr_declines
      WHERE workspace_id = github_pr_asks.workspace_id);`,
-  migration,
-  "ALTER TABLE github_pr_publications ADD COLUMN submittedAt INTEGER NOT NULL DEFAULT 0",
-  `ALTER TABLE github_pr_publications ADD COLUMN agentId TEXT;
-   ALTER TABLE github_pr_publications ADD COLUMN mergeSubmittedAt INTEGER;
-   ALTER TABLE github_pr_publications ADD COLUMN mergeOid TEXT;`,
-  `CREATE TABLE github_pr_calls (
-    callKey TEXT PRIMARY KEY, request TEXT NOT NULL, intent TEXT, number INTEGER
-  )`,
-  `ALTER TABLE github_pr_holds ADD COLUMN evidence TEXT;
-   ALTER TABLE github_pr_calls ADD COLUMN rejected INTEGER NOT NULL DEFAULT 0;`,
+  "SELECT 1",
+  "SELECT 1",
+  "SELECT 1",
+  "SELECT 1",
+  "SELECT 1",
 ];
 
 interface PrRow {
   workspace_id: string;
   number: number;
   url: string;
-  published_base: string | null;
-  merge_oid: string | null;
   /** The PullRequest as last seen, as JSON this module wrote. */
   view: string;
   watch_state: PrWatchState;
@@ -232,7 +225,6 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
         }
       };
 
-      const listeners: ((workspaceId: string) => void)[] = [];
       /** Writes the changed fields over the stored row. One fixed statement keeps column names out of the SQL text. */
       const update = (workspaceId: string, fields: Partial<Omit<PrRow, "workspace_id">>) => {
         const row = load(workspaceId);
@@ -241,7 +233,7 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
         host.store.run(
           `UPDATE github_pr_prs SET view = ?, watch_state = ?, tries = ?, handled_head = ?, clean_head = ?,
              message = ?, polled_at = ?, next_poll_at = ?, interval_ms = ?, merge_when_ready = ?, conflict_head = ?,
-             archive_message = ?, merge_oid = COALESCE(merge_oid, ?)
+             archive_message = ?
            WHERE workspace_id = ?`,
           next.view,
           next.watch_state,
@@ -255,15 +247,8 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
           next.merge_when_ready,
           next.conflict_head,
           next.archive_message,
-          next.merge_oid,
           workspaceId,
         );
-        if (
-          row.view !== next.view ||
-          row.watch_state !== next.watch_state ||
-          row.merge_oid !== next.merge_oid
-        )
-          for (const listener of listeners) listener(workspaceId);
         homeItems.changed();
       };
 
@@ -365,12 +350,7 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
           )
           .map((entry): PrTry => ({ at: entry.at, headId: entry.head_id, summary: entry.summary }));
         const pr = row ? viewOf(row) : undefined;
-        const supervised = pr && publication.bound(workspace.id);
-        const blocked = supervised
-          ? "This PR uses supervised merging"
-          : pr
-            ? mergeBlocked(workspace, pr)
-            : undefined;
+        const blocked = pr ? mergeBlocked(workspace, pr) : undefined;
         return {
           workspaceId: workspace.id,
           publishable: reason === undefined,
@@ -382,7 +362,6 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
           },
           ...(pr ? { pr } : {}),
           ...(blocked ? { mergeBlocked: blocked } : {}),
-          ...(supervised && { supervised }),
           mergeWhenReady: row?.merge_when_ready === 1,
           watch: {
             state: row?.watch_state ?? "off",
@@ -502,21 +481,15 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
        */
       const watchStep = async (workspaceId: string): Promise<StepOutcome<never>> => {
         const row = load(workspaceId);
-        if (
-          !row ||
-          row.watch_state === "off" ||
-          row.watch_state === "done" ||
-          publication.bound(workspaceId)
-        )
-          return { next: null };
+        if (!row || row.watch_state === "off" || row.watch_state === "done") return { next: null };
         const workspace = workspaces.get(workspaceId);
         // The watch also ends if the folder is gone; the job is cancelled when the workspace is parked or archived.
         if (workspace.state !== "active" || !existsSync(workspace.path)) return { next: null };
         const before = viewOf(row);
         const now = host.now();
-        let view: PrView | undefined;
+        let found: PullRequest | undefined;
         try {
-          view = await gh.view(workspace.path, String(row.number));
+          found = await gh.view(workspace.path, String(row.number));
         } catch (error) {
           const interval = Math.min(row.interval_ms * 2, maxInterval);
           return {
@@ -531,9 +504,7 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
               }),
           };
         }
-        if (!view) throw new ApiError(404, "pr_not_found", `PR #${row.number} is gone`);
-        if (publication.bound(workspaceId)) return { next: null };
-        let { pr: found, mergeOid } = view;
+        if (!found) throw new ApiError(404, "pr_not_found", `PR #${row.number} is gone`);
         // The user chose, on this PR's approval, that the watch merges it. The read took time, so look
         // again at the row and the workspace: the user may have turned the choice or the watch off, or parked the
         // workspace, and a merge cannot be taken back.
@@ -554,7 +525,7 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
             });
             const merged = await gh.view(workspace.path, String(found.number));
             if (!merged) throw new ApiError(404, "pr_not_found", `PR #${found.number} is gone`);
-            ({ pr: found, mergeOid } = merged);
+            found = merged;
           } catch (error) {
             // A refusal that lasts (a repo rule pi-spore cannot see) backs off as a failed read does.
             const interval = Math.min(row.interval_ms * 2, maxInterval);
@@ -573,7 +544,6 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
         }
         const fields: Partial<PrRow> = {
           view: JSON.stringify(found),
-          merge_oid: mergeOid,
           polled_at: now,
           message: row.watch_state === "waiting" ? row.message : null,
         };
@@ -770,34 +740,12 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
        * Used by a refresh and a push.
        */
       const refreshView = async (workspace: Workspace, row: PrRow): Promise<void> => {
-        const owned = publication.publicationStatus(workspace.id);
-        if (owned && (!owned.published || owned.mergeOid)) return;
         try {
-          const view = await gh.view(workspace.path, owned ? row.url : String(row.number));
-          if (!view) throw new ApiError(404, "pr_not_found", `PR #${row.number} is gone`);
-          const { pr, mergeOid } = view;
-          if (owned) {
-            const now = publication.publicationStatus(workspace.id);
-            if (now?.mergeOid || !now?.published || now.head !== owned.head) return;
-            if (
-              pr.url !== row.url ||
-              pr.number !== row.number ||
-              pr.base !== row.published_base ||
-              pr.line !== workspace.line ||
-              pr.headId !== owned.head
-            )
-              throw staleProposal();
-            if (pr.state === "merged") {
-              const result = await publication.reconcileMerge(workspace.id);
-              if (result.state !== "merged") throw staleProposal();
-              await publishStatus(workspace.id);
-              return;
-            }
-          }
+          const pr = await gh.view(workspace.path, String(row.number));
+          if (!pr) throw new ApiError(404, "pr_not_found", `PR #${row.number} is gone`);
           stateChanged(workspace.id, viewOf(row), pr);
           update(workspace.id, {
             view: JSON.stringify(pr),
-            merge_oid: mergeOid,
             polled_at: host.now(),
             message: row.watch_state === "waiting" ? row.message : null,
             ...(pr.state !== "open"
@@ -807,7 +755,7 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
           if (pr.state !== "open") cancelWatchJobs(workspace.id);
         } catch (error) {
           update(workspace.id, {
-            message: owned ? "Cannot verify the published PR" : (error as Error).message,
+            message: (error as Error).message,
             polled_at: host.now(),
           });
         }
@@ -817,15 +765,15 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
       /** Stores a PR pi-spore has not seen yet for this workspace. */
       const adopt = (
         workspace: Workspace,
-        { pr, mergeOid }: PrView,
-        publication?: { base: string; mergeWhenReady: boolean; delegated?: true },
+        pr: PullRequest,
+        options?: { watch?: boolean; mergeWhenReady?: boolean },
       ) => {
-        const watch = publication && !publication.delegated && pr.state === "open";
+        const watch = options?.watch === true && pr.state === "open";
         host.store.transaction(() => {
           host.store.run(
             `INSERT INTO github_pr_prs (workspace_id, number, url, view, watch_state, tries, interval_ms, created_at,
-               merge_when_ready, published_base, merge_oid)
-             VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)`,
+               merge_when_ready)
+             VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?)`,
             workspace.id,
             pr.number,
             pr.url,
@@ -833,23 +781,19 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
             pr.state !== "open" ? "done" : watch ? "watching" : "off",
             minInterval,
             host.now(),
-            publication?.mergeWhenReady ? 1 : 0,
-            publication?.base ?? null,
-            mergeOid,
+            options?.mergeWhenReady ? 1 : 0,
           );
           host.store.run("DELETE FROM github_pr_declines WHERE workspace_id = ?", workspace.id);
         });
-        for (const listener of listeners) listener(workspace.id);
         stateChanged(workspace.id, undefined, pr);
         if (watch) startWatch(workspace.id, minInterval);
       };
 
       /** Stores the PR of the workspace's branch if there is one and pi-spore has none stored yet. */
       const adoptByBranch = async (workspace: Workspace, line: string): Promise<void> => {
-        if (publication.bound(workspace.id)) return;
         const found = await gh.view(workspace.path, line);
         // A second look may have stored the PR while gh answered.
-        if (!found || load(workspace.id) || publication.bound(workspace.id)) return;
+        if (!found || load(workspace.id)) return;
         adopt(workspace, found);
         await publishStatus(workspace.id);
       };
@@ -972,22 +916,15 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
       /** The one path for the publish route and the `PullRequestsKey` interface. */
       const openPullRequest = async (
         workspaceId: string,
-        request:
-          | Delegated
-          | {
-              title: string;
-              body: string;
-              base: string;
-              draft?: boolean;
-              mergeWhenReady?: boolean;
-            },
+        request: {
+          title: string;
+          body: string;
+          base: string;
+          draft?: boolean;
+          mergeWhenReady?: boolean;
+        },
         approval?: Approval,
       ): Promise<PullRequest> => {
-        if ("inspection" in request) {
-          const pr = await publication.execute(request);
-          await publishStatus(workspaceId);
-          return pr;
-        }
         const { workspace, push, line } = await publishable(workspaceId);
         let pinned: string | undefined;
         if (approval) {
@@ -1019,10 +956,9 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
           body: request.body,
           draft: request.draft === true,
         });
-        const view = await gh.view(workspace.path, String(number));
-        if (!view)
+        const pr = await gh.view(workspace.path, String(number));
+        if (!pr)
           throw new ApiError(422, "gh_failed", `gh cannot find PR #${number} it just opened`);
-        const { pr } = view;
         if (pr.number !== number || pr.url !== url || pr.line !== line || pr.base !== base)
           throw new ApiError(
             422,
@@ -1033,64 +969,10 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
           host.store.run("DELETE FROM github_pr_prs WHERE workspace_id = ?", workspace.id);
           host.store.run("DELETE FROM github_pr_sent WHERE workspace_id = ?", workspace.id);
         }
-        adopt(workspace, view, { base, mergeWhenReady: request.mergeWhenReady === true });
+        adopt(workspace, pr, { watch: true, mergeWhenReady: request.mergeWhenReady === true });
         host.log.info("PR opened", { workspace: workspace.id, number });
         await publishStatus(workspace.id);
         return pr;
-      };
-
-      const verifyMerge: PullRequests["verifyMerge"] = async ({ projectId, workspaceId, base }) => {
-        const hold = (reason: string) => ({ ok: false as const, reason });
-        try {
-          const workspace = workspaces.get(workspaceId);
-          const line = workspace.line;
-          if (workspace.projectId !== projectId || !line)
-            return hold("No matching project and workspace branch");
-          const row = load(workspaceId);
-          if (!row?.published_base) return hold("No published PR for this workspace");
-          const { number, url, published_base: intended } = row;
-          if (base !== undefined && base !== intended)
-            return hold(`PR #${number} was published into ${intended}, not ${base}`);
-
-          const owned = publication.publicationStatus(workspaceId);
-          if (owned) {
-            if (
-              !owned.mergeOid ||
-              publication.publicationHeld(workspaceId) ||
-              owned.mergeOid !== row.merge_oid ||
-              viewOf(row).state !== "merged"
-            )
-              return hold(`No verified merge for PR #${number}`);
-            const { result, pr } = await publication.verifyMerged(workspaceId);
-            if (pr.line !== line || result.mergeOid !== owned.mergeOid)
-              return hold("Merge evidence changed");
-            return { ok: true, number, url, line, base: intended, mergeOid: result.mergeOid };
-          }
-          const project = await projects.get(projectId);
-          const fresh = await gh.view(project.path, String(number));
-          if (!fresh) return hold(`PR #${number} not found`);
-          const current = load(workspaceId);
-          if (
-            current?.url !== url ||
-            current.number !== number ||
-            current.published_base !== intended
-          )
-            return hold("The workspace PR changed during verification");
-          const stored = viewOf(current);
-          for (const pr of [stored, fresh.pr]) {
-            if (pr.url !== url || pr.number !== number || pr.line !== line || pr.base !== intended)
-              return hold(`PR does not match ${url} from ${line} into ${intended}`);
-          }
-          if (fresh.pr.state !== "merged") return hold(`PR #${number} is ${fresh.pr.state}`);
-          const { mergeOid } = fresh;
-          if (!mergeOid || (stored.state === "merged" && !current.merge_oid))
-            return hold(`Missing merge commit for PR #${number}`);
-          if (current.merge_oid && current.merge_oid !== mergeOid)
-            return hold(`Merge commit changed for PR #${number}`);
-          return { ok: true, number, url, line, base: intended, mergeOid };
-        } catch (error) {
-          return hold((error as Error).message);
-        }
       };
 
       const pending = (workspaceId: string) =>
@@ -1123,66 +1005,9 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
         // A legacy decline can target a full review, never prove the work unchanged.
         return { ...prior, line: workspaces.get(workspaceId).line ?? null, headId: null };
       };
-      const publication = publications(host, gh, {
-        stored(id) {
-          const row = load(id);
-          if (!row) return;
-          const pr = viewOf(row);
-          if (pr.number === row.number && pr.url === row.url && pr.base === row.published_base)
-            return { pr, mergeOid: row.merge_oid };
-        },
-        refusePending,
-        changed: (id) => {
-          for (const listener of listeners) listener(id);
-        },
-        merged(id, pr, mergeOid) {
-          const merged = { ...pr, state: "merged" } as const;
-          update(id, {
-            view: JSON.stringify(merged),
-            merge_oid: mergeOid,
-            watch_state: "done",
-            polled_at: host.now(),
-            message: null,
-          });
-          stateChanged(id, pr, merged);
-        },
-        record(workspace, view) {
-          if (load(workspace.id))
-            update(workspace.id, { view: JSON.stringify(view.pr), polled_at: host.now() });
-          else
-            adopt(workspace, view, { base: view.pr.base, mergeWhenReady: false, delegated: true });
-        },
-      });
       host.provide(PullRequestsKey, {
-        setPublicationAuthority: publication.setPublicationAuthority,
-        publicationAuthority: publication.publicationAuthority,
-        watchLimits: { maxTries, minInterval, maxInterval },
-        publicationRepository: publication.publicationRepository,
-        publicationStatus: publication.publicationStatus,
-        publicationHeld: publication.publicationHeld,
-        publicationHold: publication.publicationHold,
-        recheckOpening: publication.recheckOpening,
-        unreconciledPublications: publication.unreconciledPublications,
-        ownsOpen: publication.ownsOpen,
-        preflightPublication: publication.preflightPublication,
-        assessPublication: publication.assessPublication,
-        mergePublication: publication.mergePublication,
-        reconcileMerge: publication.reconcileMerge,
         open: openPullRequest,
         declined,
-        onChange: (listener) => listeners.push(listener),
-        storedState(workspaceId) {
-          const row = load(workspaceId);
-          return row && viewOf(row).state;
-        },
-        verifyMerge,
-        waitingForUser: (id) => load(id)?.watch_state === "waiting",
-        storedOpen(workspaceId) {
-          const row = load(workspaceId);
-          if (!row) return;
-          const pr = viewOf(row);
-          if (pr.state === "open" && pr.number === row.number && pr.url === row.url) return pr;
-        },
       });
       host.use(RunsKey).setPrOpener(openPullRequest);
 
@@ -1204,9 +1029,7 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
           );
         }
         const decline = reviewTarget(workspace.id);
-        // Supervised work can release its slot while the approval is on Home.
-        const refinement = decline && !(await bridge.isSupervised(caller)) ? decline : undefined;
-        if (refinement) await requireReview(refinement, line, base, headId);
+        if (decline) await requireReview(decline, line, base, headId);
         if (declined(workspace.id)?.approvalId !== decline?.approvalId) throw staleProposal();
         refuseOpenPr(workspace.id);
         refusePending(workspace.id);
@@ -1231,22 +1054,13 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
             filed.agentId,
             line,
             headId,
-            refinement?.approvalId ?? null,
+            decline?.approvalId ?? null,
           );
           return filed;
         });
       };
       const bridge = host.use(BridgeKey);
-      bridge.setPrRequester(requestWorkspacePr, {
-        bound: publication.bound,
-        async publish(caller, inspection, operation, call) {
-          const request = { caller, inspection, operation, call };
-          const replay = publication.receipt(request);
-          if (replay) return replay;
-          const { number, url, headId } = await openPullRequest(caller.workspaceId, request);
-          return { number, url, headId };
-        },
-      });
+      bridge.setPrRequester(requestWorkspacePr);
       bridge.setPrDeclineReader((id) => (pending(id) ? undefined : reviewTarget(id)));
       bridge.setCachedPrReader((workspaceId) => {
         const row = load(workspaceId);
@@ -1351,10 +1165,6 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
         {
           name: "look",
           run: async () => {
-            for (const receipt of publication.unreconciledPublications()) {
-              if (publication.publicationStatus(receipt.workspaceId)?.mergeSubmittedAt != null)
-                await publication.reconcileMerge(receipt.workspaceId);
-            }
             for (const workspace of workspaces.list({ state: "active" })) await look(workspace.id);
             return { next: "look", after: discoverInterval };
           },
@@ -1392,11 +1202,6 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
       for (const row of host.store.all<PrRow>(
         "SELECT * FROM github_pr_prs WHERE watch_state IN ('watching', 'waiting')",
       )) {
-        if (publication.bound(row.workspace_id)) {
-          cancelWatchJobs(row.workspace_id);
-          update(row.workspace_id, { watch_state: "off", merge_when_ready: 0, next_poll_at: null });
-          continue;
-        }
         const hasJob =
           host.jobs.list({ kind: WATCH_JOB, key: row.workspace_id, states: NOT_ENDED }).length > 0;
         if (hasJob || workspaces.get(row.workspace_id).state !== "active") continue;
@@ -1451,9 +1256,7 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
       host.routes.post("/workspaces/:id/push", async (c) => {
         parseJsonBody(PushRequest, await c.req.text(), "push request");
         const { workspace, push, line } = await publishable(c.req.param("id"));
-        await publication.manualSend(workspace.id, () =>
-          push({ path: workspace.path, line }, line),
-        );
+        await push({ path: workspace.path, line }, line);
         const row = load(workspace.id);
         if (row) await refreshView(workspace, row);
         return c.json(await status(workspace.id));
@@ -1464,26 +1267,20 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
         const workspace = workspaces.get(c.req.param("id"));
         const row = load(workspace.id);
         if (!row) throw new ApiError(404, "no_pr", "The workspace has no PR to merge");
-        const refuseBound = () => {
-          if (publication.bound(workspace.id))
-            throw new ApiError(409, "publication_bound", "This PR uses supervised merging");
-        };
-        refuseBound();
         if (workspace.state !== "active") {
           throw new ApiError(409, "pr_not_mergeable", `The workspace is ${workspace.state}`);
         }
         const fresh = await gh.view(workspace.path, String(row.number));
         if (!fresh) throw new ApiError(404, "pr_not_found", `PR #${row.number} is gone`);
-        const blocked = mergeBlocked(workspace, fresh.pr);
+        const blocked = mergeBlocked(workspace, fresh);
         if (blocked) throw new ApiError(409, "pr_not_mergeable", blocked);
-        if (fresh.pr.headId !== request.headId) {
+        if (fresh.headId !== request.headId) {
           throw new ApiError(
             409,
             "pr_changed",
             `PR #${row.number} has new commits since you looked. Look again.`,
           );
         }
-        refuseBound();
         await gh.merge(workspace.path, row.number, request.headId);
         host.log.info("PR merged by the user", { workspace: workspace.id, number: row.number });
         await refreshView(workspace, row);
@@ -1503,8 +1300,6 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
         const workspace = workspaces.get(c.req.param("id"));
         const row = load(workspace.id);
         if (!row) throw new ApiError(404, "no_pr", "The workspace has no PR to watch");
-        if (publication.bound(workspace.id))
-          throw new ApiError(409, "publication_bound", "This PR uses supervised feedback");
         if (viewOf(row).state !== "open") {
           throw new ApiError(409, "pr_not_open", `PR #${row.number} is ${viewOf(row).state}`);
         }

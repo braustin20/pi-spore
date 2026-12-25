@@ -12,9 +12,6 @@ import { messagingWeb } from "@pi-spore/mod-messaging/web";
 import { pipelinesWeb } from "@pi-spore/mod-pipelines/web";
 import { projectsWeb } from "@pi-spore/mod-projects/web";
 import { runsWeb } from "@pi-spore/mod-runs/web";
-import { supervisionWeb } from "@pi-spore/mod-supervision/web";
-import { supervisionDispatchWeb } from "@pi-spore/mod-supervision-dispatch/web";
-import { supervisionEvidenceWeb } from "@pi-spore/mod-supervision-evidence/web";
 import { terminalsWeb } from "@pi-spore/mod-terminals/web";
 import { unityWeb } from "@pi-spore/mod-unity/web";
 import { usageWeb } from "@pi-spore/mod-usage/web";
@@ -31,9 +28,6 @@ export const webModules: readonly WebModule[] = [
   unityWeb,
   usageWeb,
   kanbanWeb,
-  supervisionWeb,
-  supervisionEvidenceWeb,
-  supervisionDispatchWeb,
   terminalsWeb,
   changesWeb,
   artifactsWeb,

@@ -128,7 +128,6 @@ describe("the Artifacts tab", () => {
   function tab(): WorkspaceTab {
     let added: WorkspaceTab | undefined;
     artifactsWeb.setup({
-      provide: () => {},
       use: (key: unknown) => {
         if (key === WorkspaceViewKey) return { addTab: (each: WorkspaceTab) => (added = each) };
         if (key === AgentsWebKey) return { setFileLink: () => {} };
@@ -275,7 +274,6 @@ describe("a file a question links", () => {
   function link(): ArtifactLink {
     let set: ArtifactLink | undefined;
     artifactsWeb.setup({
-      provide: () => {},
       use: (key: unknown) => {
         if (key === WorkspaceViewKey) return { addTab: () => {} };
         if (key === AgentsWebKey) return { setFileLink: () => {} };
@@ -333,7 +331,6 @@ describe("a linked file on a question on Home", () => {
       },
     } as unknown as WebHost);
     artifactsWeb.setup({
-      provide: () => {},
       use: (key: unknown) => {
         if (key === WorkspaceViewKey) return { addTab: () => {} };
         if (key === AgentsWebKey) return { setFileLink: () => {} };

@@ -51,7 +51,7 @@ async function planner(server: TestServer, projectId: string, status = 200) {
     await server.request("POST", "/api/agents", { workspaceId: workspace.id }),
     status,
   );
-  return { agentId: agent.id, workspaceId: workspace.id, readOnly: true };
+  return { agentId: agent.id, workspaceId: workspace.id };
 }
 
 async function busy(server: TestServer, agentId: string) {
@@ -285,18 +285,6 @@ it("rejects wrong roles, destinations and foreign replies and surfaces a closed 
     { ...origin, workspaceId: other.workspaceId },
   ])
     await json(await post(server, caller, ask, "denied"), 403);
-  const inquiry = { versionId: "version", cardId: "card", kind: "status" };
-  await json(await post(server, origin, inquiry, "inquire", "assigned-inquiries"), 403);
-  await json(
-    await post(
-      server,
-      foreign,
-      { ...inquiry, workspaceId: origin.workspaceId },
-      "override",
-      "assigned-inquiries",
-    ),
-    400,
-  );
   await json(
     await post(
       server,

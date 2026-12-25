@@ -20,8 +20,6 @@ export const DELIVERIES_OPTIONS_MIGRATION = "ALTER TABLE agents_deliveries ADD C
 
 export const DELIVERY_JOB = "agents.delivery";
 
-export class DeliveryHeld extends Error {}
-
 export function pendingDeliveryHeaders({ store, hasTable }: StartupReads): string[] {
   if (!hasTable("agents_deliveries")) return [];
   // User prompts and private context carry options; older queues only held plain follow-ups.
@@ -49,7 +47,6 @@ export interface DeliveryOptions {
   /** How the message goes in while the chat works. */
   whileBusy: "steer" | "followUp";
   context?: DeliveryQuery | DeliveryNotice;
-  assigned?: true;
   images: { type: "image"; data: string; mimeType: string }[];
 }
 
@@ -64,7 +61,6 @@ export interface DeliveriesOptions {
   canRun(agentId: string): boolean;
   /** Sends the message to the agent, starting it first if needed. Resolves when Pi accepts it. */
   send(
-    deliveryId: string,
     agentId: string,
     message: string,
     options?: DeliveryOptions,
@@ -72,7 +68,7 @@ export interface DeliveriesOptions {
   /** The error of an agent's pending delivery was set or cleared. Called inside the step's commit. */
   changed(agentId: string): void;
   /** A message for the agent was stored. Called inside `add`'s transaction. */
-  queued(agentId: string, deliveryId: string, assigned: boolean): void;
+  queued(agentId: string): void;
 }
 
 /**
@@ -116,8 +112,8 @@ export class Deliveries {
         options ? JSON.stringify(options) : null,
         this.options.now(),
       );
-      // A queued message is work for the agent, so it stops waiting for the user (architecture 11b).
-      this.options.queued(agentId, id, !!options?.assigned);
+      // A queued message is work for the agent, so it stops waiting for the user.
+      this.options.queued(agentId);
       this.startJob(id, agentId);
       // An older row that waits after a failed send blocks this one, so a new message tries it again.
       this.options.jobs.wake(DELIVERY_JOB, agentId);
@@ -179,7 +175,7 @@ export class Deliveries {
   /** Deletes the agent's pending rows and cancels their jobs. */
   drop(agentId: string, noticesOnly = false): void {
     this.options.store.transaction(() => {
-      const rows = this.pendingRows(agentId, noticesOnly ? "notices" : undefined);
+      const rows = this.pendingRows(agentId, noticesOnly);
       for (const row of rows) {
         this.options.jobs.cancel(row.job_id);
         this.options.store.run("DELETE FROM agents_deliveries WHERE id = ?", row.id);
@@ -213,13 +209,8 @@ export class Deliveries {
     });
   }
 
-  pendingRows(agentId: string, only?: "notices" | "assigned") {
-    const filter =
-      only === "assigned"
-        ? "AND json_extract(options, '$.assigned') = 1"
-        : only === "notices"
-          ? "AND json_extract(options, '$.context.id') IS NOT NULL"
-          : "";
+  private pendingRows(agentId: string, noticesOnly = false) {
+    const filter = noticesOnly ? "AND json_extract(options, '$.context.id') IS NOT NULL" : "";
     return this.options.store.all<{ id: string; job_id: string; error: string | null }>(
       `SELECT id, job_id, error FROM agents_deliveries WHERE agent_id = ? AND state = 'pending' AND job_id IS NOT NULL
        ${filter} ORDER BY created_at, id`,
@@ -259,26 +250,13 @@ export class Deliveries {
     try {
       const workspace = this.options.workspaceOf(row.agent_id);
       if (workspace.state !== "active" || !this.options.canRun(row.agent_id)) return { wait: true };
-      accepted = await this.options.send(row.id, row.agent_id, row.message, options);
+      accepted = await this.options.send(row.agent_id, row.message, options);
     } catch (error) {
-      if (error instanceof DeliveryHeld) {
-        // A retry now waits for admission, not another retry of the failed send.
-        if (row.error === null) return { wait: true };
-        return {
-          wait: true,
-          commit: () => {
-            store.run("UPDATE agents_deliveries SET error = NULL WHERE id = ?", row.id);
-            this.options.changed(row.agent_id);
-          },
-        };
-      }
-      const message = options?.assigned
-        ? "Assignment delivery failed. Check the agent before retrying."
-        : options?.context
-          ? "Private context delivery failed. Check Memory and the agent, then retry."
-          : error instanceof Error
-            ? error.message
-            : String(error);
+      const message = options?.context
+        ? "Private context delivery failed. Check Memory and the agent, then retry."
+        : error instanceof Error
+          ? error.message
+          : String(error);
       log.warn("A delivery to an agent failed; it stays pending", {
         agent: row.agent_id,
         delivery: row.id,
