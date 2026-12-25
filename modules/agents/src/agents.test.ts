@@ -485,6 +485,34 @@ describe("agents", () => {
     expect(settled.at(-1)).toMatchObject({ aborted: true });
   });
 
+  it("keeps each continuation when prompts overlap before the first start", async () => {
+    const probe = agentsProbe();
+    const hold = join(scratch, "hold-start");
+    writeFileSync(hold, "");
+    await setup({}, { FAKE_PI_HOLD_START: hold }, {}, [probe.module]);
+    const { agentId } = await makeAgent();
+    const outcomes: (string | undefined)[] = [];
+    probe.agents().onChange((id, change, settled) => {
+      if (id === agentId && change === "turn") outcomes.push(settled);
+    });
+
+    const manager = agentsModule.manager();
+    const first = manager.prompt(agentId, "first", "followUp", [], undefined, true);
+    const second = manager.prompt(agentId, "second", "followUp", [], undefined, true);
+    expect(await Promise.all([first, second])).toEqual([
+      { disposition: "started", commit: undefined },
+      { disposition: "queued", commit: undefined },
+    ]);
+    await until(async () => (await chat(agentId)).queue.followUp.some((text) => text === "second"));
+    expect(piTypes(agentId)).not.toContain("agent_start");
+
+    rmSync(hold);
+    await until(() => turnEnds(agentId) === 2 && status(agentId) === "idle");
+    await json(await prompt(agentId, "ordinary"));
+    await until(() => turnEnds(agentId) === 3 && status(agentId) === "idle");
+    expect(outcomes).toEqual(["continued", "continued", "reported"]);
+  });
+
   it("reports a crash with Pi's stderr and starts again on the next prompt", async () => {
     await setup();
     const { agentId } = await makeAgent();

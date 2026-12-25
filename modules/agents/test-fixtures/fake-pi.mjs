@@ -64,6 +64,8 @@
 // FAKE_PI_LAZY_SESSION=1 writes a new session file only at its first assistant message, as Pi does.
 // FAKE_PI_REFUSE_FILE=<file>: while the file exists, every prompt fails with the file's text, as Pi refuses a prompt
 // for a provider with no API key. The process stays up and idle.
+// FAKE_PI_HOLD_START=<file>: holds the first agent_start until the file is removed. While it exists, a prompt without
+// streamingBehavior is accepted as a follow-up, so a test can overlap prompts before Pi's first start event.
 // A `.fake-pi-hold-turn` file in the workspace holds accepted prompts before their first event until removed.
 // Assistant messages stream as Pi's do: a run's final reply streams its text (after a thinking block with
 //   FAKE_PI_CALL's `thinking`), and a tool-call message streams its call (`toolcall_start`, two `toolcall_delta`s with
@@ -217,6 +219,7 @@ let abortRun = null;
 /** Set while a `bash:<command>` run waits for its `bash-done` command. */
 let bashDone = null;
 const followUps = [];
+const startGate = process.env.FAKE_PI_HOLD_START;
 // Real time, like Pi: a resumed session must not reuse the first process's message timestamps.
 let clock = Date.now();
 const dialogs = new Map();
@@ -606,6 +609,7 @@ async function run(text, images = [], queuedFollowUp, emitStart = true) {
   };
   const gate = join(process.cwd(), ".fake-pi-hold-turn");
   if (existsSync(gate)) await waitUntilGone(gate);
+  if (emitStart && startGate && existsSync(startGate)) await waitUntilGone(startGate);
   if (emitStart) write({ type: "agent_start" });
   if (queuedFollowUp !== undefined)
     write({ type: "queue_update", steering: [], followUp: queuedFollowUp });
@@ -839,17 +843,19 @@ const handle = async (command) => {
         return respond(id, type, { disposition: "handled" });
       }
       if (badImages(command.images)) return fail(id, type, "images must be ImageContent blocks");
-      if (streaming && !command.streamingBehavior)
-        return fail(id, type, "Agent is streaming; set streamingBehavior");
       if (streaming) {
+        const behavior =
+          command.streamingBehavior ??
+          (startGate && existsSync(startGate) ? "followUp" : undefined);
+        if (!behavior) return fail(id, type, "Agent is streaming; set streamingBehavior");
         const queued = command.images
           ? `${command.message} [${command.images.length} images]`
           : command.message;
-        if (command.streamingBehavior === "followUp")
+        if (behavior === "followUp")
           followUps.push({ message: command.message, images: command.images, label: queued });
         write({
           type: "queue_update",
-          steering: command.streamingBehavior === "steer" ? [queued] : [],
+          steering: behavior === "steer" ? [queued] : [],
           followUp: followUps.map((entry) => entry.label),
         });
         return respond(id, type, { disposition: "queued" });
