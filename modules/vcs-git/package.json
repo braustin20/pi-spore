@@ -18,7 +18,7 @@
   "dependencies": {
     "@pi-spore/module-api": "0.0.0",
     "@pi-spore/shared": "0.0.0",
-    "hono": "4.13.16",
+    "hono": "4.13.28",
     "react": "19.3.1",
     "@pi-spore/mod-projects": "0.0.0"
   },
