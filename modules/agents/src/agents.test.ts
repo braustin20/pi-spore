@@ -591,6 +591,69 @@ describe("agents", () => {
     expect(outcomes).toEqual(["continued", "reported"]);
   });
 
+  it("keeps a continuation start ahead of an unresolved command", async () => {
+    const probe = agentsProbe();
+    const hold = join(scratch, "hold-command");
+    writeFileSync(hold, "helper-clear");
+    await setup({}, { FAKE_PI_HOLD_PROMPT: hold, FAKE_PI_COALESCE_START: "continuation" }, {}, [
+      probe.module,
+    ]);
+    const { agentId } = await makeAgent();
+    const manager = agentsModule.manager();
+    const command = manager.prompt(agentId, "helper-clear");
+    await until(() => existsSync(`${hold}.sent`));
+
+    const outcomes: (string | undefined)[] = [];
+    probe.agents().onChange((id, change, settled) => {
+      if (id === agentId && change === "turn") outcomes.push(settled);
+    });
+    const continuation = manager.prompt(agentId, "continuation", "followUp", [], undefined, true);
+    expect((await continuation).disposition).toBe("started");
+    await until(() => turnEnds(agentId) === 1 && status(agentId) === "idle");
+    rmSync(hold);
+    expect((await command).disposition).toBe("handled");
+
+    await json(await prompt(agentId, "ordinary"));
+    await until(() => turnEnds(agentId) === 2 && status(agentId) === "idle");
+    expect(outcomes).toEqual(["continued", "reported"]);
+  });
+
+  it("keeps queue growth with the prompt that actually queued", async () => {
+    const probe = agentsProbe();
+    const hold = join(scratch, "hold-command");
+    const replies = join(scratch, "hold-queue-replies");
+    writeFileSync(hold, "helper-clear");
+    writeFileSync(replies, "");
+    await setup({}, { FAKE_PI_HOLD_PROMPT: hold, FAKE_PI_HOLD_QUEUE_REPLIES: replies }, {}, [
+      probe.module,
+    ]);
+    const { agentId, folder } = await makeAgent();
+    const settle = join(folder, ".fake-pi-hold-settle");
+    writeFileSync(settle, "");
+    await json(await prompt(agentId, "turns:1"));
+    await until(() => turnEnds(agentId) === 1 && status(agentId) === "busy");
+
+    const outcomes: (string | undefined)[] = [];
+    probe.agents().onChange((id, change, settled) => {
+      if (id === agentId && change === "turn") outcomes.push(settled);
+    });
+    const manager = agentsModule.manager();
+    const command = manager.prompt(agentId, "helper-clear", "followUp");
+    await until(() => existsSync(`${hold}.sent`));
+    const continuation = manager.prompt(agentId, "continuation", "followUp", [], undefined, true);
+    await until(async () => (await chat(agentId)).queue.followUp.includes("continuation"));
+    rmSync(hold);
+    expect((await command).disposition).toBe("handled");
+    rmSync(replies);
+    expect((await continuation).disposition).toBe("queued");
+
+    rmSync(settle);
+    await until(() => turnEnds(agentId) === 2 && status(agentId) === "idle");
+    await json(await prompt(agentId, "ordinary"));
+    await until(() => turnEnds(agentId) === 3 && status(agentId) === "idle");
+    expect(outcomes).toEqual(["continued", "reported"]);
+  });
+
   it("reports a crash with Pi's stderr and starts again on the next prompt", async () => {
     await setup();
     const { agentId } = await makeAgent();
