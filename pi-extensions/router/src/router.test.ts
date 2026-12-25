@@ -487,6 +487,12 @@ describe("Router: first request of a session", () => {
     const cloud = { route: "cloud", rung: 2, model: SONNET };
     writeFileSync(join(cwd, "src/db.ts"), "x".repeat(300_000));
     expect((await router.route(request, ctx)).state).toMatchObject(cloud);
+    expect((await readRecords(home, 1)).records[0]).toMatchObject({
+      kind: "initial",
+      route: "cloud",
+      rung: 2,
+      model: SONNET,
+    });
     expect(announced).toEqual([]);
     writeFileSync(join(cwd, "src/db.ts"), "export const db = {};");
     health.ok = false;
