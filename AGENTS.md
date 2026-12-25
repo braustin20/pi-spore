@@ -36,19 +36,20 @@ agents across Git projects, with first-class Unity support. Read these before ch
 
 ## Delegation (ADR 0120, ADR 0162, ADR 0244, ADR 0250)
 
-- The chat plans and checks. Normally the pipeline writes the feature code: one slice is one `start_pipeline` run,
-  its worker on `spore/auto`. The chat may write failing tests first, edit docs, and make tiny corrections.
+**Project Agents** follow `pi-extensions/spore-bridge/prompts/project-agent.md` or the override at
+`<PI_SPORE_HOME>/project-agent.md`. Prefer Kanban cards, dedicated workspaces and pipelines for substantial
+implementation. Investigate directly. Make, test and repair changes directly when appropriate or requested.
+
+**Workspace orchestrators and coordinators** follow the delivery rules below:
+
+- The orchestrator plans and checks. Normally the pipeline writes the feature code: one slice is one `start_pipeline`
+  run, its worker on `spore/auto`. The orchestrator may write failing tests first, edit docs and make tiny corrections.
 - `scout` and `researcher` remain read-only helpers; a `reviewer` is not a routine plan prerequisite and runs when
   explicitly requested. After drafting the full plan with `artifacts_write`, ask once on Home with one final bulleted
   shared-understanding confirm. The plan's Yes covers implementation, runs, fixes, and cuts within its named scope,
   even small jobs; No starts nothing. Reconfirm only material scope, design, or pipeline changes. Coordinator actions
   use the same confirm. Pipeline reviews, tests, gates, required visual comparisons, and separate GitHub, model, and
   Unity permissions remain in force.
-- Project Agents run with normal Pi capabilities and concise Markdown guidance
-  (`pi-extensions/spore-bridge/prompts/project-agent.md`, overridden by `<PI_SPORE_HOME>/project-agent.md` when
-  present). For substantial implementation work, prefer Kanban cards (`kanban_start_card` files a Home approval),
-  dedicated workspaces, and pipelines; investigate, run diagnostics, or edit directly when appropriate or requested
-  (ADR 0250).
 - Only after an actual `workspace-pr` decline may the requesting ordinary orchestrator refine code directly. Not a
   pending request, review verdict or failed run. A bare decline starts nothing. Answer feedback here, not through
   the Project Agent. Get one named refinement agreement on Home as above, including allowed routes, pipeline and
