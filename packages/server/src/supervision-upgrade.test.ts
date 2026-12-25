@@ -352,6 +352,7 @@ it("retires legacy supervision state cleanly across repeated restarts while pres
   expect(migrationCount("pipelines")).toBe(34);
 
   db.exec(`
+      DELETE FROM core_migrations WHERE module = 'supervision-retired';
       INSERT INTO core_migrations (module, version, applied_at) VALUES
         ('supervision', 1, 100), ('supervision', 2, 100),
         ('supervision-evidence', 1, 100),
@@ -574,7 +575,7 @@ it("retires legacy supervision state cleanly across repeated restarts while pres
   const originTipBefore = git(origin, "rev-parse", workLine);
   fetchSpy.mockClear();
 
-  const verifyUpgraded = async (server: TestServer) => {
+  const verifyUpgraded = async (server: TestServer, rewatchedJobId?: string) => {
     const health = await json<HealthResponse>(await server.request("GET", "/api/health"));
     expect(health.modules.some((id) => id.startsWith("supervision"))).toBe(false);
 
@@ -733,15 +734,32 @@ it("retires legacy supervision state cleanly across repeated restarts while pres
       await server.request("GET", `/api/github-pr/workspaces/${workWs.id}`),
     );
     expect(prStatus.pr?.number).toBe(42);
-    expect(prStatus.mergeBlocked).toBeUndefined();
     expect(prStatus.mergeWhenReady).toBe(false);
-    expect(prStatus.watch.state).toBe("off");
     expect("supervised" in prStatus).toBe(false);
     expect(
       server.store.get<{ state: string }>(
         "SELECT state FROM core_jobs WHERE id = 'job-sup-pr-watch'",
       )?.state,
     ).toBe("cancelled");
+    if (rewatchedJobId) {
+      expect(prStatus.watch.state).toBe("watching");
+      expect(["waiting", "running"]).toContain(
+        server.store.get<{ state: string }>(
+          "SELECT state FROM core_jobs WHERE id = ?",
+          rewatchedJobId,
+        )?.state,
+      );
+      expect(server.store.all("SELECT id FROM github_pr_publications ORDER BY id")).toEqual([
+        { id: "pub-1969" },
+      ]);
+      expect(server.store.all("SELECT id FROM github_pr_holds ORDER BY id")).toEqual([
+        { id: "hold-json" },
+        { id: "hold-null" },
+      ]);
+    } else {
+      expect(prStatus.mergeBlocked).toBeUndefined();
+      expect(prStatus.watch.state).toBe("off");
+    }
 
     const ordPrStatus = await json<PrStatus>(
       await server.request("GET", `/api/github-pr/workspaces/${ordWs.id}`),
@@ -786,10 +804,34 @@ it("retires legacy supervision state cleanly across repeated restarts while pres
     workerHistory.some((line) => line.includes("LEGACY SUPERVISION ASSIGNMENT MUST NOT DELIVER")),
   ).toBe(false);
   await verifyUpgraded(restart1);
+
+  // Enable an ordinary PR watch on the formerly supervised workspace with checks pending.
+  const ghJson = JSON.parse(readFileSync(ghState, "utf8")) as {
+    prs: { number: number; statusCheckRollup: unknown[] }[];
+    calls: string[][];
+  };
+  for (const pr of ghJson.prs) {
+    if (pr.number === 42) {
+      pr.statusCheckRollup = [{ name: "ci", status: "IN_PROGRESS", conclusion: "" }];
+    }
+  }
+  writeFileSync(ghState, JSON.stringify(ghJson));
+  const rewatched = await json<PrStatus>(
+    await restart1.request("POST", `/api/github-pr/workspaces/${workWs.id}/watch`, { on: true }),
+  );
+  expect(rewatched.watch.state).toBe("watching");
+  expect(rewatched.mergeWhenReady).toBe(false);
+  const rewatchedJob = restart1.store.get<{ id: string }>(
+    `SELECT id FROM core_jobs
+     WHERE kind = 'github-pr.watch' AND key = ? AND id != 'job-sup-pr-watch'
+       AND state NOT IN ('done', 'cancelled')`,
+    workWs.id,
+  );
+  expect(rewatchedJob).toBeDefined();
   await stopServer();
 
-  // Restart 2: verify idempotence and zero side effects on a consecutive reboot.
+  // Restart 2: verify the one-time marker leaves the newly enabled watch and historical rows intact.
   const restart2 = await bootServer(home, ghState, launchLog, 2000);
-  await verifyUpgraded(restart2);
+  await verifyUpgraded(restart2, rewatchedJob?.id);
   await stopServer();
 });

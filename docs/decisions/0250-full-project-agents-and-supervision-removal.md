@@ -115,7 +115,10 @@ instructions, using pi-spore's ordinary Kanban, workspace, pipeline, and approva
        `round_action`, leaving ordinary running pipeline runs untouched;
      - neutralize formerly-supervised PR rows in `github_pr_prs` matching `github_pr_publications` or
        `github_pr_holds` (`watch_state = 'off'`, `merge_when_ready = 0`) and cancel their non-ended
-       `github-pr.watch` jobs, leaving ordinary watched PRs untouched.
+       `github-pr.watch` jobs, leaving ordinary watched PRs untouched;
+     - record a one-time completion marker (`supervision-retired`, version 1) in `core_migrations` inside the
+       same transaction so later restarts never alter newly enabled watches or resumed runs on formerly
+       supervised workspaces.
    - Existing pre-upgrade Project Agent chats remain readable with their history intact, drop removed supervision
      tools, activate newly registered extension tools, and receive the updated guidance and global `AGENTS.md`.
      Because Pi restores built-in tool selections from the recorded transcript loadout, older chats keep

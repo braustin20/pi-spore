@@ -729,7 +729,9 @@ See [ADR 0004](decisions/0004-state-in-sqlite.md).
   (`paused_at`, clearing `return_id`, `return_error`, and `round_action`) without touching ordinary runs, and
   neutralizes formerly-supervised `github_pr_prs` rows matching `github_pr_publications` or `github_pr_holds`
   (`watch_state = 'off'`, `merge_when_ready = 0`) while cancelling their non-ended `github-pr.watch` jobs and
-  leaving ordinary watched PRs untouched.
+  leaving ordinary watched PRs untouched. Inside the same transaction, `retireSupervisionState` records a
+  one-time completion marker (`supervision-retired`, version 1) in `core_migrations` so later restarts never
+  alter newly enabled watches or resumed runs on formerly supervised workspaces.
 - This is weaker than Pi Durable in one place: a model turn cut off by a crash is not replayed token by token. Pi's
   session file keeps everything up to the last completed message, and the job decides how to continue.
 

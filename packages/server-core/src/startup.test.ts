@@ -320,6 +320,11 @@ describe("setupModules", () => {
     ]);
     // Historical tables stay intact.
     expect(store.get("SELECT id FROM supervision_versions WHERE id = 'v1'")).toEqual({ id: "v1" });
+    expect(
+      store.get(
+        "SELECT module, version, applied_at FROM core_migrations WHERE module = 'supervision-retired' AND version = 1",
+      ),
+    ).toEqual({ module: "supervision-retired", version: 1, applied_at: 2_000 });
     expect(firstLogs).toEqual([
       {
         message: "Retired legacy supervision state",
@@ -337,6 +342,16 @@ describe("setupModules", () => {
       },
     ]);
 
+    // A watch re-enabled after retirement survives later boots even while historical rows remain.
+    store.run(
+      "UPDATE github_pr_prs SET watch_state = 'watching', merge_when_ready = 1 WHERE workspace_id = 'w-pub'",
+    );
+    store.run(
+      `INSERT INTO core_jobs
+         (id, kind, key, subject, state, step, run_at, started_at, attempts, created_at, updated_at)
+       VALUES ('j-pr-pub-new', 'github-pr.watch', 'w-pub', '{}', 'waiting', 'poll', 999, NULL, 0, 2_500, 2_500)`,
+    );
+
     server.close();
     server = undefined;
 
@@ -348,6 +363,20 @@ describe("setupModules", () => {
       log: recordLog(secondLogs),
     });
     expect(secondLogs).toEqual([]);
+    expect(
+      server.store.get("SELECT id FROM github_pr_publications WHERE workspace_id = 'w-pub'"),
+    ).toEqual({ id: "pub-1" });
+    expect(
+      server.store.get("SELECT id FROM github_pr_holds WHERE workspace_id = 'w-hold'"),
+    ).toEqual({ id: "hold-1" });
+    expect(
+      server.store.get(
+        "SELECT watch_state, merge_when_ready FROM github_pr_prs WHERE workspace_id = 'w-pub'",
+      ),
+    ).toEqual({ watch_state: "watching", merge_when_ready: 1 });
+    expect(server.store.get("SELECT state FROM core_jobs WHERE id = 'j-pr-pub-new'")).toEqual({
+      state: "waiting",
+    });
   });
 
   it("rolls back supervision retirement atomically and skips job resume on failure", async () => {
@@ -483,6 +512,11 @@ describe("setupModules", () => {
           "SELECT watch_state, merge_when_ready FROM github_pr_prs WHERE workspace_id = 'w-pub'",
         ),
       ).toEqual({ watch_state: "watching", merge_when_ready: 1 });
+      expect(
+        store.get(
+          "SELECT 1 FROM core_migrations WHERE module = 'supervision-retired' AND version = 1",
+        ),
+      ).toBeUndefined();
       first.jobs.stop();
 
       store.run("DROP TRIGGER crash_pipelines");
@@ -512,6 +546,11 @@ describe("setupModules", () => {
       expect(store.get("SELECT paused_at FROM pipelines_runs WHERE id = 'r-1'")).toEqual({
         paused_at: 2_000,
       });
+      expect(
+        store.get(
+          "SELECT module, version, applied_at FROM core_migrations WHERE module = 'supervision-retired' AND version = 1",
+        ),
+      ).toEqual({ module: "supervision-retired", version: 1, applied_at: 2_000 });
       expect(logs).toHaveLength(1);
       second.jobs.stop();
 

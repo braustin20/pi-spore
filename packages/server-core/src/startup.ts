@@ -135,6 +135,8 @@ export async function setupModules(
   return { modules: result, remoteAccess };
 }
 
+const RETIREMENT_MARKER = "supervision-retired";
+
 /**
  * Settles leftover active supervision state in upgraded databases without dropping historical tables.
  */
@@ -145,6 +147,13 @@ export function retireSupervisionState(store: Store, now: () => number, log: Log
     new Set(store.all<{ name: string }>(`PRAGMA table_info(${table})`).map((col) => col.name));
 
   const summary = store.transaction(() => {
+    const migrationsPresent = hasTable("core_migrations");
+    if (
+      migrationsPresent &&
+      store.get("SELECT 1 FROM core_migrations WHERE module = ? AND version = 1", RETIREMENT_MARKER)
+    ) {
+      return undefined;
+    }
     const at = now();
     const jobsCancelled = store.run(
       `UPDATE core_jobs
@@ -317,6 +326,14 @@ export function retireSupervisionState(store: Store, now: () => number, log: Log
       }
     }
 
+    if (migrationsPresent) {
+      store.run(
+        "INSERT INTO core_migrations (module, version, applied_at) VALUES (?, 1, ?)",
+        RETIREMENT_MARKER,
+        at,
+      );
+    }
+
     return {
       jobsCancelled,
       deliveryJobsCancelled,
@@ -330,7 +347,7 @@ export function retireSupervisionState(store: Store, now: () => number, log: Log
     };
   });
 
-  if (Object.values(summary).some((count) => count > 0)) {
+  if (summary && Object.values(summary).some((count) => count > 0)) {
     log.info("Retired legacy supervision state", summary);
   }
 }
