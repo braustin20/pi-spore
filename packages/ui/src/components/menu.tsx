@@ -66,7 +66,25 @@ export function MenuItem({
   if (href !== undefined) {
     return (
       <DropdownMenu.Item asChild className={ITEM}>
-        <a href={href} title={title} aria-current={current ? "page" : undefined}>
+        <a
+          href={href}
+          title={title}
+          aria-current={current ? "page" : undefined}
+          onClick={(event) => {
+            if (
+              !onSelect ||
+              event.button !== 0 ||
+              event.metaKey ||
+              event.ctrlKey ||
+              event.shiftKey ||
+              event.altKey
+            )
+              return;
+            // Cancel native navigation only. Preventing the React event also stops Radix closing the menu.
+            event.nativeEvent.preventDefault();
+            onSelect();
+          }}
+        >
           {children}
         </a>
       </DropdownMenu.Item>

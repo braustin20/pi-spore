@@ -93,6 +93,7 @@ import {
   type WorkspaceTab,
   type WorkspaceTarget,
   WorkspaceViewKey,
+  workspaceDestinationHref,
 } from "./web-contract.js";
 
 export * from "./agent-read.js";
@@ -1097,7 +1098,24 @@ function WorkspacesView({
     <>
       <MenuLabel>Workspace tools</MenuLabel>
       {paneTabs.map(({ id, title }) => (
-        <MenuItem key={id} onSelect={() => (shown === "main" ? openPane(id) : switchPane(id))}>
+        <MenuItem
+          key={id}
+          current={id === requestedTab}
+          href={
+            id === requestedTab
+              ? hash
+              : workspaceDestinationHref({
+                  workspaceId: workspace.id,
+                  chatId: params.chatId,
+                  tab: id,
+                })
+          }
+          onSelect={() => {
+            if (id === requestedTab) return;
+            if (shown === "main") openPane(id);
+            else switchPane(id);
+          }}
+        >
           <span className="flex-1">{title}</span>
           <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted" />
         </MenuItem>

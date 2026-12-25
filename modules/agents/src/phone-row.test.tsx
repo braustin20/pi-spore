@@ -344,9 +344,11 @@ it("opens a registered workspace tool and returns to the selected side chat with
   await vi.waitFor(() => expect(byName("Remove image map.png")).toBeDefined());
   expect(byName("Pipeline")).toBeUndefined();
   const menu = await open(byName("Chat actions"));
-  expect(
-    [...menu.querySelectorAll('[role="menuitem"]')].slice(0, 4).map((item) => item.textContent),
-  ).toEqual(["Details", "Pipeline", "Run", "Compact"]);
+  expect([...menu.querySelectorAll("a")].map((link) => [link.textContent, link.hash])).toEqual([
+    ["Details", `${chat}?pane=details`],
+    ["Pipeline", `${chat}?pane=pipeline`],
+    ["Run", `${chat}?pane=run`],
+  ]);
   const navigate = (action: () => void) =>
     act(async () => {
       const changed = new Promise<void>((resolve) => {
@@ -365,6 +367,16 @@ it("opens a registered workspace tool and returns to the selected side chat with
   expect(document.activeElement).toBe(byName("Chat actions"));
   expect(document.querySelector("textarea")?.value).toBe("Unsent");
   expect(byName("Remove image map.png")).toBeDefined();
+
+  const target = `${chat}?pane=pipeline&run=r1&turn=t1&finding=2`;
+  await navigate(() => {
+    window.location.hash = target;
+  });
+  const tools = await open(byName("Chat actions"));
+  expect(byName("Pipeline", tools)?.getAttribute("href")).toBe(target);
+  await choose(tools, "Pipeline");
+  expect(document.querySelector('[role="menu"]')).toBeNull();
+  expect(window.location.hash).toBe(target);
 });
 
 describe("Current work in the Project Agent chat", () => {
