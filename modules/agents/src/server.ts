@@ -334,8 +334,13 @@ export function createAgentsModule(
         },
         deliveryError: (agentId) => queue.failure(agentId),
         onChange: (agentId, change, settled, queue) => {
-          // Activity, children and queue changes are not on the agent view, so the list has nothing new to send.
-          if (change !== "activity" && change !== "children" && change !== "queue")
+          // Activity, children, queue and turn changes are not on the agent view, so the list has nothing new to send.
+          if (
+            change !== "activity" &&
+            change !== "children" &&
+            change !== "queue" &&
+            change !== "turn"
+          )
             host.events.publish(
               "agents:list",
               agents.isClosed(agentId)

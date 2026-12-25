@@ -127,6 +127,15 @@ async function delegate(
 const notices = async (server: TestServer, id: string) =>
   (await chat(server, id)).filter((m) => m.startsWith("user: Delegated workspace "));
 
+const queued = async (server: TestServer, agentId: string, text: string) => {
+  await until(async () => {
+    const [snapshot] = (await server.events.snapshot(`agent:${agentId}`)) as {
+      chat: { queue: { followUp: string[] } };
+    }[];
+    return snapshot?.chat.queue.followUp.some((message) => message.includes(text)) ?? false;
+  });
+};
+
 it("sends one report-only follow-up to a busy planner, excluding the turn already underway", async () => {
   const server = await start();
   const origin = await workspace(server, "reports");
@@ -158,6 +167,43 @@ it("tracks a second card approved during a busy ordinary follow-up", async () =>
     `user: Delegated workspace ${origin.workspaceId} · cards ${first} · reported ${origin.agentId}`,
     grouped,
   ]);
+});
+
+it("preserves a card report before a queued Home continuation", async () => {
+  const server = await start();
+  const origin = await workspace(server, "mixed-follow-up");
+  const adviser = await planner(server, origin.projectId, 201);
+  const { question } = await json<{ question: { id: string } }>(
+    await asAgent(server, origin.agentId, origin.workspaceId)("POST", "questions", {
+      question: "Continue?",
+    }),
+    201,
+  );
+  const resume = await busy(server, origin.agentId);
+  const card = await delegate(server, origin, adviser);
+  await queued(server, origin.agentId, card);
+  await json(
+    await server.request("POST", `/api/attention/questions/${question.id}/answer`, {
+      answer: "Yes",
+    }),
+  );
+  await queued(server, origin.agentId, "Answer: Yes");
+  await resume(card);
+
+  const expected = `user: Delegated workspace ${origin.workspaceId} · cards ${card} · reported ${origin.agentId}`;
+  await deliveredWith(server, adviser.agentId, expected);
+  await until(() => servers[0]?.agents.manager().view(origin.agentId).status === "idle");
+  expect(await notices(server, adviser.agentId)).toEqual([expected]);
+  const events = (await server.events.eventsOf(`agent:${origin.agentId}`)) as {
+    type: string;
+    event?: { type: string };
+  }[];
+  expect(
+    events.filter((event) => event.type === "pi" && event.event?.type === "agent_start"),
+  ).toHaveLength(1);
+  expect(
+    events.filter((event) => event.type === "pi" && event.event?.type === "agent_settled"),
+  ).toHaveLength(1);
 });
 
 it("groups delegated cards for one user-owned question and retires a Done link even after reopening", async () => {

@@ -15,6 +15,22 @@ type Stop =
   | "pipeline-blocked"
   | "pipeline-failed";
 
+interface Turn {
+  cards: string[];
+  handled: boolean;
+  continued: boolean;
+  reported: boolean;
+  suppressed: boolean;
+}
+
+const newTurn = (cards: string[], continued = false, handled = false): Turn => ({
+  cards,
+  handled,
+  continued,
+  reported: false,
+  suppressed: false,
+});
+
 export function registerDelegatedNotices(host: ServerHost) {
   const { store } = host;
   const agents = host.use(AgentsKey);
@@ -26,7 +42,7 @@ export function registerDelegatedNotices(host: ServerHost) {
   const workspaces = host.use(WorkspacesKey);
 
   // Pi can repeat agent_start during one run. A card added mid-run belongs to the follow-up.
-  const turns = new Map<string, { cards: string[]; handled: boolean }>();
+  const turns = new Map<string, Turn>();
   function suppressReport(agentId: string) {
     const turn = turns.get(agentId);
     if (turn) turn.handled = true;
@@ -145,7 +161,7 @@ export function registerDelegatedNotices(host: ServerHost) {
   });
 
   agents.onChange((agentId, change, settled, queue) => {
-    if (!["status", "delivery", "working", "helpers", "queue"].includes(change)) return;
+    if (!["status", "delivery", "working", "helpers", "queue", "turn"].includes(change)) return;
     const agent = agents.get(agentId);
     if (!worker(agent)) {
       turns.delete(agentId);
@@ -153,13 +169,35 @@ export function registerDelegatedNotices(host: ServerHost) {
     }
     const { workspaceId, status } = agent;
     if (change === "queue") {
-      if (!queue?.consumed || status !== "busy") return;
       const turn = turns.get(agentId);
+      if (!queue?.consumed) {
+        if (turn && queue) turn.continued = queue.continued;
+        return;
+      }
+      if (status !== "busy") return;
+      const continued = queue.continued === true;
+      if (turn && !turn.continued && continued && turn.reported && !turn.suppressed)
+        notify(workspaceId, "reported", agentId, turn);
       const cards = delegations.cardIds(workspaceId);
-      if (turn?.handled) {
+      if (continued) {
+        turns.set(agentId, newTurn(cards, true, true));
+      } else if (turn?.continued) {
+        turns.set(agentId, newTurn(cards));
+      } else if (turn?.handled) {
         const added = cards.filter((card) => !turn.cards.includes(card));
-        if (added.length) turns.set(agentId, { cards: added, handled: false });
-      } else turns.set(agentId, { cards, handled: false });
+        if (added.length) turns.set(agentId, newTurn(added));
+      } else if (turn) {
+        turn.cards = cards;
+      } else turns.set(agentId, newTurn(cards));
+      return;
+    }
+    if (change === "turn") {
+      const turn = turns.get(agentId);
+      if (!turn) return;
+      turn.reported = settled === "reported";
+      if (settled === "continued") turn.continued = true;
+      else if (settled === "reported") turn.continued = false;
+      turn.suppressed ||= turn.handled || !!agent.helpersRunning || !!agent.workingFor;
       return;
     }
     if (change === "helpers") {
@@ -175,7 +213,7 @@ export function registerDelegatedNotices(host: ServerHost) {
       if (status === "busy") {
         if (turn) return;
         const cards = delegations.cardIds(workspaceId);
-        turns.set(agentId, { cards, handled: false });
+        turns.set(agentId, newTurn(cards));
         if (!cards.length) return;
       } else turns.delete(agentId);
     }
@@ -185,7 +223,10 @@ export function registerDelegatedNotices(host: ServerHost) {
     }
     if (change === "delivery" || status === "busy") transition(workspaceId, "failed_agent", null);
     if (!settled || settled === "continued" || !turn?.cards.length) return;
-    if (settled === "reported" && (turn.handled || agent.helpersRunning || agent.workingFor))
+    if (
+      settled === "reported" &&
+      (turn.handled || turn.suppressed || agent.helpersRunning || agent.workingFor)
+    )
       return;
     notify(workspaceId, settled, agentId, turn);
   });

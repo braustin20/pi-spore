@@ -1358,6 +1358,7 @@ export class AgentManager {
       this.options.onChange(live.record.id, "queue", undefined, {
         followUp: count,
         consumed: count < previous,
+        continued: live.continued,
       });
     } else if (event.type === "agent_start") {
       if (live.status !== "busy" && live.pendingContinuation) {
@@ -1368,6 +1369,11 @@ export class AgentManager {
       this.clearIdle(live);
       if (live.status !== "busy") delete live.lastStopReason;
       this.setStatus(live, "busy");
+      this.options.onChange(live.record.id, "queue", undefined, {
+        followUp: live.followUpCount,
+        consumed: false,
+        continued: live.continued,
+      });
     } else if (event.type === "agent_settled") {
       live.unstarted.clear();
       this.setRouterStatus(live, undefined);
@@ -1386,6 +1392,16 @@ export class AgentManager {
       void this.refreshStats(live);
       this.armIdle(live);
     } else if (event.type === "turn_end") {
+      const reason = live.lastStopReason;
+      const settled =
+        !reason || reason === "aborted"
+          ? undefined
+          : reason === "error"
+            ? "failed"
+            : live.continued
+              ? "continued"
+              : "reported";
+      this.options.onChange(live.record.id, "turn", settled);
       // One model response and its tool calls. A run that never settles until its work is done, such as a pipeline
       // worker's, would else show no context until it ends (section 2, Context meter).
       live.turnStats ??= this.refreshStats(live).finally(() => {

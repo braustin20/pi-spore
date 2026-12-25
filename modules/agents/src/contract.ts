@@ -20,6 +20,7 @@ import type { RoleDefaults } from "./launch.js";
  * while `helpers` stays rare for Home. `working`: its `workingFor` label. `activity`: its `activity` text.
  * `delivery`: the error of its pending delivery was set or cleared.
  * `queue`: the follow-up queue changed; the listener's fourth argument carries its size and consumption.
+ * `turn`: one model response ended; the listener's third argument carries its outcome.
  */
 export type AgentChange =
   | "status"
@@ -32,12 +33,14 @@ export type AgentChange =
   | "working"
   | "activity"
   | "delivery"
-  | "queue";
+  | "queue"
+  | "turn";
 
-/** Follow-up queue size after a Pi queue update, and whether a message was consumed. */
+/** Follow-up queue size, consumption, and whether the consumed message continues an exchange. */
 export interface AgentQueueUpdate {
   followUp: number;
   consumed: boolean;
+  continued: boolean;
 }
 
 /** Only the idle transition after a non-aborted Pi run carries its outcome. */
