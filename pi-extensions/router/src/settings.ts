@@ -176,21 +176,21 @@ const RouterSection = Type.Object(
         minItems: 1,
         title: "Local targets",
         description:
-          "Models the router prefers for easy tasks (rung 1), usually ones that run on your own machine. It uses the first one found in the model catalog when the task fits. This is a preference, not a privacy or billing control: the classifier still reads the task. A busy target may make the task queue first, up to Max queued, and one that is full or unreachable sends it to the cloud.",
+          "Models the router prefers for routine tasks and eligible reviewed implementation (rungs 1 and 2), usually ones that run on your own machine. It uses the first one found in the model catalog when the task fits. This is a preference, not a privacy or billing control: the classifier still reads the task. A busy target may make the task queue first, up to Max queued, and one that is full or unreachable sends it to the cloud.",
       }),
     ),
     threshold: Type.Optional(
       fraction({
         title: "Cheap threshold",
         description:
-          "A share from 0 to 1. A task goes to rung 1 (a local or the cheapest model) only when the classifier's confidence that it is bounded, explicit, and straightforward reaches this on each. Raise it to send fewer tasks to rung 1; lower it to send more. This is the normal rule: usage pressure swaps in the pressure threshold, and Explore chance can send a task to rung 1 anyway.",
+          "A share from 0 to 1. Confidence that scope is bounded and requirements are explicit must reach this or the task goes to rung 3. A routine task must also be this likely to be straightforward for rung 1, unless usage pressure relaxes that last check.",
       }),
     ),
     heavyThreshold: Type.Optional(
       fraction({
         title: "Heavy threshold",
         description:
-          "A share from 0 to 1. A task goes to rung 3 (the strongest) when the classifier's confidence that it is non-visual, routine, and has its design given falls below this on any of them. Raise it to send more tasks to rung 3. This is the normal rule: usage pressure never lowers it, but Explore chance can pull a visual task down to rung 1.",
+          "A share from 0 to 1. Confidence that design and difficult decisions are settled must reach this or the task goes to rung 3. Confidence that work is nonvisual and routine must also reach this on each for rung 1. Usage pressure and exploration never relax these checks.",
       }),
     ),
     large: Type.Optional(
@@ -221,14 +221,14 @@ const RouterSection = Type.Object(
       fraction({
         title: "Explore chance",
         description:
-          "A share from 0 to 1. A pipeline worker task that only the straightforward or visual question keeps from rung 1 goes to the local target with this chance, so the router can learn from the outcome. 0 never explores.",
+          "Legacy setting. No effect: a task that misses the straightforward bar stays on rung 2 and needs review and gates to go local.",
       }),
     ),
     pressureThreshold: Type.Optional(
       fraction({
         title: "Pressure threshold",
         description:
-          "A share from 0 to 1 that replaces the cheap threshold while the first plan with room is under usage pressure. Lower than the cheap threshold, it sends more tasks to rung 1 and spares the plan.",
+          "A share from 0 to 1 that replaces the cheap threshold for the straightforward question while the first plan with room is under usage pressure.",
       }),
     ),
     pressure: Type.Optional(
@@ -309,17 +309,17 @@ export interface RouterSettings {
   localTargets: LocalTarget[];
   /** Least probability of every cheap "good" Jev answer for rung 1. */
   threshold: number;
-  /** Rung 3 when a good answer of visual, design, or foundational is below this. Pressure never lowers it. */
+  /** Fixed bar for visual, design and foundational. */
   heavyThreshold: number;
   /** Rung 3 when the token estimate is above this. */
   large: number;
   /** Most sessions that may wait for a busy local target; more go to the cloud. */
   maxQueued: number;
-  /** Local first-token time, in whole seconds, above which the cloud takes a rung-1 task. 0 means no limit. */
+  /** Local first-token time, in whole seconds, above which the task goes to the cloud. 0 means no limit. */
   localMaxFirstTokenSeconds: number;
-  /** Chance a pipeline worker task goes local when "straightforward" or "visual" is its only blocker. */
+  /** Legacy setting retained for compatibility. It no longer changes routing. */
   explore: number;
-  /** The same under usage pressure. The visual question keeps `threshold`. */
+  /** The straightforward bar under usage pressure. */
   pressureThreshold: number;
   /** Claude usage pressure: weekly above `weekly`, or 5-hour at or above `fiveHour`. */
   pressure: { weekly: number; fiveHour: number };

@@ -214,6 +214,7 @@ export function agentEnv(
 ): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(base)) {
+    if (key === "PI_SPORE_STAGE_ROLE" || key === "PI_SPORE_REVIEWED_TASK") continue;
     if (value !== undefined && !/^(ORCA|HERDR)_/.test(key)) env[key] = value;
   }
   return { ...env, ...extra };

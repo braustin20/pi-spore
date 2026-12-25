@@ -1017,8 +1017,9 @@ fail_first = "artifact"
   the next turns), `await` (wait for every open turn of the group and run its gates), `decide` (apply the
   verdicts and red gates), and `finish` (start the next group's job in the same commit, or end the run `passed`). A turn's row, its stage agent, and the prompt's delivery commit
   together. Prompts name the turn on a `Turn: <id>` line, and the brief is the workspace artifact
-  `pipelines/<run>/brief.md`. A worker's task prompt also holds the brief's full text under `## Brief`, so
-  `spore/auto` scores the real task on a new worker's first message (ADR 0144).
+  `pipelines/<run>/brief.md`. The worker task prompt ends with `## Brief` and the full brief. Both the pipeline
+  and router use `WORKER_BRIEF` for that heading. Orchestrators and coordinators put settled decisions, open
+  choices, any references and how to reach them, and objective stopping criteria in the brief itself.
 - **Reports.** The bridge passes `report` calls to `PipelinesKey.report`. Only the turn's agent may report (403
   `not_your_turn`), once per turn (a repeat returns the stored turn; an older turn is 409 `turn_closed`; the other reviews of the same group
   round do not close a turn). Reviewers
@@ -1515,7 +1516,9 @@ The `runs` module (not core, requires `projects`, `workspaces`, `agents`, `artif
 See [ADR 0009](decisions/0009-model-routing.md), [ADR 0010](decisions/0010-local-model-queue.md),
 [ADR 0023](decisions/0023-model-tiers.md), [ADR 0024](decisions/0024-routing-thresholds.md),
 [ADR 0141](decisions/0141-router-ladders.md), [ADR 0144](decisions/0144-routing-calibration.md),
-[ADR 0213](decisions/0213-router-reads-measured-local-speed.md), and [ADR 0217](decisions/0217-validate-the-selected-route.md).
+[ADR 0213](decisions/0213-router-reads-measured-local-speed.md), [ADR 0217](decisions/0217-validate-the-selected-route.md),
+[ADR 0255](decisions/0255-route-by-remaining-judgment.md) and
+[ADR 0256](decisions/0256-reviewed-local-implementation.md).
 
 - `pi-extensions/router/` (package `@pi-spore/router`) registers the virtual model `spore/auto` with
   `pi.registerVirtualModel`. pi-spore agents load it with one more `-e` (section 2). Plain `pi` loads it with
@@ -1529,46 +1532,66 @@ See [ADR 0009](decisions/0009-model-routing.md), [ADR 0010](decisions/0010-local
   If the model is missing or the level unsupported, the request ends with that error, not a different route or level.
 - Ladders (ADR 0141): `router.ladders` lists plans in order (default `claude`, `codex`, `openrouter`). Each plan has
   three rungs, cheapest first, and each rung has a model and a thinking level. The router sends the entry's level,
-  never the level the user picked for `spore/auto`. Rung 1 tries the local target first. The router never routes to
-  a model of tier `top` (Fable) or to `spore/auto`.
+  never the level the user picked for `spore/auto`. Rung 1 and eligible rung 2 tasks try the local target first.
+  The router never routes to a model of tier `top` (Fable) or to `spore/auto`.
+- The pipelines launch hook gives `PI_SPORE_REVIEWED_TASK` only to the stage worker on an open, fresh task
+  turn. The run's stored definition must require a downstream reviewer or adversarial reviewer, both `check` and
+  `test` gates and, on bug fixes, `fail_first = "artifact"`. The configured `min_strength_over` rules still apply;
+  the separate PR-only policy does not apply here. Agents discard inherited stage role and task values. The router
+  matches the launch value to the turn id on a new worker request. A heading or worker role alone grants nothing.
 - On a session's first request (no router state yet, or a state from before ADR 0141):
   1. Estimate tokens at about 4 characters per token: the conversation so far (system prompt and brief) plus the
-     size of every existing file the brief names.
-  2. Ask the classifier (`router.classifier`, default `openrouter/~typesafe/jev-latest`) six choice questions about
-     the brief in one call: bounded, explicit requirements, visual, straightforward, foundational (core, foundational,
-     or novel work), and design (design judgment, planning, or feel).
-  3. Pick the rung. Rung 3 if the good answer of visual, design, or foundational is below `router.heavyThreshold`,
-     the estimate is above `router.large`, or the classifier failed. Else rung 1 if bounded, explicit, and
-     straightforward reach `router.threshold` (`router.pressureThreshold` under usage pressure). Else rung 2.
-     Explore (ADR 0144, 0173): when the only failed answer is "straightforward" or "visual" (not both), the
-     estimate is not above `router.large`, the session is a pipeline worker stage
-     (`PI_SPORE_STAGE_ROLE=worker`, so a stronger reviewer checks it), the local target can take the task, and a
-     random draw is below `router.explore`, the task goes local anyway. The record has `explore: true`. Workspace
-     slices reach it too, because the orchestrator sends them through the pipeline (ADR 0162).
+     size of every existing file the brief names. Add Pi's image token estimate for attachments.
+  2. Ask the classifier (`router.classifier`, default `openrouter/~typesafe/jev-latest`) six choice questions in
+     one call. Use the last user text, or for `PI_SPORE_STAGE_ROLE=worker` the brief after the heading, without
+     reporting instructions or handoff notes. The estimate still counts the whole message. Missing worker heading,
+     blank task or more than 16,000 characters of task text means rung 3 rather than scoring a fragment.
+  3. Pick the rung from the good-answer probabilities, in this order:
+     - Rung 3 for classifier failure, estimate above `router.large`, `bounded` (finite scope and checkable end) or
+       `explicit` (clear requirements and necessary reference evidence) below `router.threshold`, or `design`
+       (settled decisions without difficult novel reasoning) below `router.heavyThreshold`. Architecture choices,
+       original mockups, independent fidelity judgment and uncertainty about necessary references belong here.
+     - Otherwise rung 2 if `visual` (nonvisual) or `foundational` (small, familiar, non-infrastructure work) falls
+       below `router.heavyThreshold`. A large fixed migration, specified infrastructure or adaptation of a named
+       existing component or available approved mockup can qualify.
+     - Otherwise rung 1 if `straightforward` reaches `router.threshold` (`router.pressureThreshold` under pressure),
+       else rung 2. No exploration draw changes the rung.
+     - Only for authorized rung 2 tasks, ask `inputs` in a separate call: text only, images required (including
+       screenshot checks), or insufficient evidence. Require text or image confidence at `router.threshold` or
+       above and verify every declared reference. Use one plain workspace-relative path per line:
+       `Component: src/Row.tsx`, `Approved mockup: art/row.png` or `Reference: docs/spec.md`. Visual adaptation
+       needs a component source or approved mockup image, not just a file to edit. Require readable, nonempty
+       regular files counted in the estimate, without symlinks or traversal. Check metadata, not file contents.
+       Missing or uncertain evidence means rung 3.
   4. Pick the plan: the first ladder plan that is not full. A plan with no fresh numbers counts as having room; the
      reason says "usage unknown". If every plan is full, the route is `wait`: the request ends with an error that
      names the first reset, and no state is stored, so the next message routes again.
-  5. Rung 1 goes local when the first local target is in the catalog, the estimate fits its budget (default 50% of
-     its context), and the queue is short (below). Otherwise it goes to the plan's rung-1 cloud model.
+  5. Try local on rung 1 and on rung 2 with the task authorization above. For rung 2 require catalog
+     support for text and, when required by the brief, declared images or attachments, image input. The estimate
+     must fit the first catalog target's budget (default 50% of its context) and the queue must be short (below).
+     Otherwise use the chosen rung's cloud model.
   6. First-token check (ADR 0213): the router reads `~/.pi-spore/router-stats.json`. The local target's cold prefill
      speed is its tokens ÷ its seconds, and the estimate ÷ that speed is the expected first-token time. Over
      `router.localMaxFirstTokenSeconds` (0 = no limit), the local target is passed over like one over its budget, and
-     the reason says so. Explore never overrides it. The router ignores the measurement, and decides as before, when
+     the reason says so. The router ignores the measurement, and decides as before, when
      the file does not exist, is older than 60 minutes, or has fewer than 10 cold calls for the model. A file that
      does not parse adds the reason `router stats ignored: <error>` and never sends the task to rung 3. The router
      only reads the file.
   7. Store the choice (rung, plan, model, thinking level) as router state on the session branch. Later requests stay
      on it, to keep the prompt cache. Requests outside the agent loop (`direct`, such as compaction) go to the model
-     that answered last, at its level.
-- Escalation is the only move: on any rung below 3, a context overflow or the second failed request in a row moves
+     that answered last, at its level. A new worker brief on a local pin is classified again without authorization.
+     Local rung 2 stores the authorized turn id. A different launch grant, a new user message without a brief
+     (including a fix, polish or cut), or an image the pinned model cannot inspect escalates to cloud rung 3.
+- On any rung below 3, a context overflow or the second failed request in a row moves
   the session up one rung, on the first plan with room. A `queue_wait_timeout` error (Strata busy, spike Q3) does not
   count as a failure. Rung 3 does not escalate.
 - If the router fails itself in another way, it routes to the first ladder's rung 3, pins the session there, records
   `kind: "error"` with the message, and shows a warning.
 - Every decision is appended to `~/.pi-spore/usage/routing.jsonl`: time, kind (`initial`, `escalation`, `error`),
   route (`local`, `cloud`, `wait`; old lines may say `spill`), rung, plan, model, thinking level, reasons, Jev's
-  good-answer probabilities, the estimate and budget, `threshold` and `heavyThreshold`, `explore`, `measured` (the
-  local target's model, the stats time, the calls, `prefillTps`, and `firstTokenSeconds`, or `ignored` with the
+  probabilities (including `textInputs` and `imageInputs` when asked), the estimate and budget, `threshold` and
+  `heavyThreshold`, historical `explore`, `measured` (the local target's model, the stats time, the calls,
+  `prefillTps`, and `firstTokenSeconds`, or `ignored` with the
   reason; absent when there is no stats file), the plan windows it saw, and the session id, file, and folder. Inside
   pi-spore it also has the agent and workspace ids. The chat shows
   each decision as a notice (`spore/auto: rung 2 claude → <model> (high) (...)`), which is live only. A new `info`
@@ -1583,20 +1606,19 @@ See [ADR 0009](decisions/0009-model-routing.md), [ADR 0010](decisions/0010-local
   `$XDG_RUNTIME_DIR/pi-spore/<target>.<n>.lock`, one per slot up to `concurrency`. The file holds the pid; a lock of a
   dead process is taken over. A busy target makes the request wait, with a "Waiting for <model>" status and notice,
   and a wait file `<target>.wait.<pid>.lock` that other sessions count. When every slot is busy and
-  `router.maxQueued` sessions already wait, a new rung-1 task goes to the plan's rung-1 cloud model instead. Wait
+  `router.maxQueued` sessions already wait, a new task uses its rung's cloud model instead. Wait
   files of dead processes do not count. In pi-spore the agents module forwards the status (key `pi-spore-router`) as
   the agent view's `routerStatus`, cleared when the run settles or the process exits. The workspace list and Home's
   running list show it (tone `warn`) while the agent is busy (R4.5). The slot is held for the agent run and freed on
   `agent_settled`, on session shutdown, and on escalation. The same files work in pi-spore and in plain `pi`.
-  Without `XDG_RUNTIME_DIR` the router cannot lock, and rung 1 goes to the cloud model.
+  Without `XDG_RUNTIME_DIR` the router cannot lock, so new tasks go to the cloud.
 - Starting a local target: before the first local request of a run, the router emits `pi-spore:local-route` on
   `pi.events` with `{ provider, modelId, ctx, wait(promise) }`. The extension that runs the target starts it and passes
   its "ready" promise to `wait`; the router awaits it. The user's `strata-model.ts` does this for Strata. Then the
-  router checks `healthUrl`. A failure frees the slot; a new task goes to the rung-1 cloud model, a pinned session
+  router checks `healthUrl`. A failure frees the slot; a new task goes to its rung's cloud model, a pinned session
   escalates. The router never starts or stops a server itself.
 - Usage pressure (R4.10): the router reads the plan snapshots (section 11a). If the chosen plan has a fresh weekly
-  window above 75% or a 5-hour window at 100%, it lowers the rung-1 bar. It never lowers `heavyThreshold`, so the
-  visual check never relaxes.
+  window above 75% or a 5-hour window at 100%, it lowers the straightforward bar only.
 - Pipelines use the router through `tier = "route"`, the built-in default's implement stage (section 8, R4.9). A
   worker pinned to a cloud model under usage pressure gets the `pipeline-local-implementer` approval (section 8,
   R4.10).
@@ -1654,12 +1676,13 @@ defaults apply to every key left out. Unknown `router` keys and wrong values are
   which names the key and the file. A catalog mismatch does not stop the page from showing the saved values.
   Settings checks thinking against Pi when saving a ladder or local target list (section 13). These keys are read
   only from `settings.json`, never from `config.toml` (R17.3).
-- `threshold` is the rung-1 bar, `heavyThreshold` the rung-3 bar for visual, design, and foundational, `large` the
-  rung-3 token estimate, `maxQueued` the most sessions that may wait for a busy local target, and
+- `threshold` is the normal bar for bounded, explicit and straightforward. `heavyThreshold` is the fixed bar for
+  visual, design and foundational. `large` is the rung-3 token estimate, `maxQueued` the most sessions that may
+  wait for a busy local target, and
   `localMaxFirstTokenSeconds` the longest expected wait for the local target's first token (whole seconds, 0 = no
   limit).
-- `explore` (0 to 1, default 0) is the chance of the explore route above. pi-spore never changes a bar by itself;
-  the calibration report (section 11a) only suggests a `threshold`. The user sets it by hand, or with the confirmed
+- `explore` (0 to 1, default 0) is read for compatibility and no longer changes routing. pi-spore never changes
+  a bar by itself. The calibration report (section 11a) only suggests a `threshold`. The user sets it by hand, or with the confirmed
   button on the Usage page. Its outcomes come from pipeline runs: lanes, and
   workspace slices that the orchestrator starts with `start_pipeline` (ADR 0162).
 - `plans` maps a provider to the subscription plan it draws on, for pipeline pressure checks (section 8). `tiers`
@@ -1796,7 +1819,9 @@ See [ADR 0022](decisions/0022-usage-tracking.md).
     buckets (answers, local outcomes, passed; old lines lack `foundational` and `design`), and for bars 0.1 to 0.9
     how many decisions would have gone local and how many of those passed. A decision clears a bar when its bounded,
     explicit, and straightforward answers reach it and its visual, design, and foundational answers reach
-    `heavyThreshold` (ADR 0141). A share under 20 local outcomes has `enough: false`. `suggestedBar` is the lowest bar
+    `heavyThreshold`. These are normal bars without pressure or exploration. Older answers retain their original
+    meanings, so the buckets can mix judgments from different question wordings (ADR 0255).
+    A share under 20 local outcomes has `enough: false`. `suggestedBar` is the lowest bar
     with 20 local outcomes and 90% passed. It is only a suggestion. `rungs` counts decisions, outcomes, and passes per
     rung and place (`local` or the plan), for every decision with a rung. It also returns `explore`. The buckets,
     bars, `outcomes`, and `suggestedBar` count only the local outcomes whose decision names `model`, the first local

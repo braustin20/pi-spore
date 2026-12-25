@@ -1,4 +1,4 @@
-import { CHEAP_QUESTIONS, GOOD, HEAVY_QUESTIONS, type JevAnswers, type Question } from "./jev.js";
+import { GOOD, HEAVY_QUESTIONS, type JevAnswers, type Question } from "./jev.js";
 import type { LadderEntry, RouterSettings, ThinkingLevel } from "./settings.js";
 import type { PlanState } from "./usage.js";
 
@@ -22,10 +22,8 @@ export interface DecideInput {
   jev?: JevAnswers | { error: string };
   /** Usage state by plan name. */
   plans: Readonly<Record<string, PlanState>>;
-  /**
-   * The `router.explore` draw came up: send the task local when its only blocker is "straightforward" or "visual".
-   */
-  explore?: boolean;
+  /** Only for a fresh implementation with mandatory downstream review and gates. */
+  reviewed?: "ready" | "missing reference" | "unsupported input";
 }
 
 export type Rung = 1 | 2 | 3;
@@ -43,9 +41,7 @@ export interface Decision {
   reasons: string[];
   /** Usage pressure on the first plan that is not full. */
   pressure: boolean;
-  /** The task went local only because of the explore draw. */
-  explore?: boolean;
-  /** The confidence the cheap Jev answers needed. */
+  /** Confidence required for straightforward. */
   threshold: number;
   /** For `wait`: the first reset of a full window, epoch ms. */
   resetsAt?: number;
@@ -90,39 +86,31 @@ export function ladderChoice(
 const probability = (question: Question, answers: JevAnswers, bar: number): string =>
   `${question}: ${GOOD[question]} ${answers[question].toFixed(2)} < ${bar}`;
 
-/**
- * The rung the task needs, why, every question it failed, heavy ones first, and whether the estimate is over
- * `router.large`. The failed questions and the size are what explore weighs.
- */
-function rungFor(
-  input: DecideInput,
-  threshold: number,
-): { rung: Rung; why: string[]; failed: Question[]; large: boolean } {
+function rungFor(input: DecideInput, threshold: number): { rung: Rung; why: string[] } {
   const { settings, jev, estimate } = input;
-  const large = estimate > settings.large;
-  if (!jev) return { rung: 3, why: ["classifier not asked"], failed: [], large };
-  if ("error" in jev) return { rung: 3, why: [jev.error], failed: [], large };
-  const heavyFailed = HEAVY_QUESTIONS.filter((question) => jev[question] < settings.heavyThreshold);
-  const cheapFailed = CHEAP_QUESTIONS.filter((question) => jev[question] < threshold);
-  const failed = [...heavyFailed, ...cheapFailed];
-  if (heavyFailed.length > 0 || large) {
-    const why = heavyFailed.map((question) => probability(question, jev, settings.heavyThreshold));
-    if (large) why.push(`estimate ${estimate} tokens is over router.large ${settings.large}`);
-    return { rung: 3, why, failed, large };
+  if (!jev) return { rung: 3, why: ["classifier not asked"] };
+  if ("error" in jev) return { rung: 3, why: [jev.error] };
+
+  const bar = (question: Question) =>
+    HEAVY_QUESTIONS.includes(question) ? settings.heavyThreshold : settings.threshold;
+  const failures = (...questions: Question[]) =>
+    questions.filter((q) => jev[q] < bar(q)).map((q) => probability(q, jev, bar(q)));
+  const unresolved = failures("bounded", "explicit", "design");
+  if (estimate > settings.large) {
+    unresolved.push(`estimate ${estimate} tokens is over router.large ${settings.large}`);
   }
-  if (cheapFailed.length === 0) {
-    return {
-      rung: 1,
-      why: [`${CHEAP_QUESTIONS.join(", ")} reach ${threshold}`],
-      failed,
-      large,
-    };
+  if (unresolved.length) return { rung: 3, why: unresolved };
+
+  const substantial = failures("visual", "foundational");
+  if (!substantial.length && jev.straightforward >= threshold) {
+    return { rung: 1, why: [`routine task; straightforward reaches ${threshold}`] };
+  }
+  if (input.reviewed === "missing reference") {
+    return { rung: 3, why: ["required reference missing or uncertain"] };
   }
   return {
     rung: 2,
-    why: cheapFailed.map((question) => probability(question, jev, threshold)),
-    failed,
-    large,
+    why: substantial.length ? substantial : [probability("straightforward", jev, threshold)],
   };
 }
 
@@ -145,28 +133,30 @@ function localBlock({ local, estimate, settings }: DecideInput): string | undefi
 
 /**
  * Routes a new task: picks a rung from the Jev answers and the size, then the first plan that is
- * not full. Rung 1 goes to the local target when it can take the task. Usage pressure lowers the cheap bar only.
+ * not full. Try local for routine work and eligible reviewed implementation.
  */
 export function decide(input: DecideInput): Decision {
   const { settings, local, plans } = input;
   const plan = openPlan(settings, plans);
   const pressure = plan !== undefined && plans[plan]?.pressure === true;
   const threshold = pressure ? settings.pressureThreshold : settings.threshold;
-  const pressureNote = pressure ? [`${plan} usage pressure: threshold ${threshold}`] : [];
+  const pressureNote = pressure
+    ? [`${plan} usage pressure: straightforward threshold ${threshold}`]
+    : [];
 
-  const picked = rungFor(input, threshold);
-  const explore =
-    input.explore === true &&
-    picked.failed.length === 1 &&
-    (picked.failed[0] === "straightforward" || picked.failed[0] === "visual") &&
-    !picked.large &&
-    localBlock(input) === undefined;
-  const rung: Rung = explore ? 1 : picked.rung;
-  const rungReasons = picked.why.map((why) => `rung ${rung}: ${why}`);
+  const { rung, why } = rungFor(input, threshold);
+  const rungReasons = why.map((reason) => `rung ${rung}: ${reason}`);
   const base = { rung, pressure, threshold };
 
   let notLocal: string[] = [];
-  if (rung === 1) {
+  if (rung === 2 && input.reviewed !== "ready") {
+    notLocal = [
+      input.reviewed === "unsupported input"
+        ? "local model does not support required inputs"
+        : "no reviewed implementation task with required gates",
+    ];
+  } else if (rung !== 3) {
+    if (rung === 2) rungReasons.push("reviewed implementation with required gates");
     const block = localBlock(input);
     if (block === undefined && !("missing" in local)) {
       return {
@@ -175,12 +165,7 @@ export function decide(input: DecideInput): Decision {
         ...(plan === undefined ? {} : { plan }),
         model: local.model,
         thinking: local.thinking,
-        reasons: [
-          ...rungReasons,
-          ...pressureNote,
-          ...(explore ? ["explore: sent local to record an outcome (ADR 0144)"] : []),
-        ],
-        ...(explore ? { explore: true } : {}),
+        reasons: [...rungReasons, ...pressureNote],
       };
     }
     notLocal = [block as string];

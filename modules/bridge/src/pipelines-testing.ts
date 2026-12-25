@@ -270,7 +270,11 @@ export async function stageAgent(server: TestServer, agentId: string) {
     .map((line) => JSON.parse(line) as { argv: string[]; env: Record<string, string> })
     .find((entry) => entry.env.PI_SPORE_AGENT_ID === agentId);
   const { argv } = launched as { argv: string[] };
-  return { agent, tools: argv[argv.indexOf("--tools") + 1] };
+  return {
+    agent,
+    tools: argv[argv.indexOf("--tools") + 1],
+    reviewedTask: launched?.env.PI_SPORE_REVIEWED_TASK,
+  };
 }
 
 /** The `provider/id` an agent's process was launched with. */

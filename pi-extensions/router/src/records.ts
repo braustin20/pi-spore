@@ -54,6 +54,8 @@ export const RoutingRecord = Type.Object({
         explicit: Probability,
         visual: Probability,
         straightforward: Probability,
+        textInputs: Type.Optional(Probability),
+        imageInputs: Type.Optional(Probability),
         // Lines written before rungs and plans existed lack these two.
         foundational: Type.Optional(Probability),
         design: Type.Optional(Probability),
@@ -64,7 +66,7 @@ export const RoutingRecord = Type.Object({
   threshold: Type.Optional(Type.Number()),
   heavyThreshold: Type.Optional(Type.Number()),
   pressure: Type.Optional(Type.Boolean()),
-  /** Set when the task went local only because of the `router.explore` draw. */
+  /** Historical decisions sent local only by the `router.explore` draw. */
   explore: Type.Optional(Type.Boolean()),
   /** The local target's measured speed. Absent when there was no stats file. */
   measured: Type.Optional(Measured),

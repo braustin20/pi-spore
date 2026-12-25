@@ -89,6 +89,12 @@ const RECHECK = `When a test waits after two failures, inspect the evidence read
 const BUG_FIX_BRIEF = `A failed gate alone is not a bug fix. For a bug fix, ask for an existing test that reproduces the bug or a
   new one if none does. Require proof that each regression test fails for that bug without the fix and passes with it.`;
 
+const BRIEF_EVIDENCE = `State settled decisions and any remaining judgment in the brief itself. Give objective stopping criteria.
+  For adaptations, name the existing component or approved mockup and exactly what to match. List each
+  necessary reference file on its own line as Component: src/Row.tsx, Approved mockup: art/row.png or
+  Reference: docs/spec.md (plain workspace-relative paths). State any required image checks. Flag missing
+  references or open choices; do not assume access or approval.`;
+
 /**
  * The rules pi-spore agents get in place of the user's global AGENTS.md. Tool-specific advice lives in
  * each tool's `promptGuidelines`.
@@ -134,6 +140,7 @@ Build
   test file to copy), the pass or fail command, and what to report, and wait for its result. Then call start_pipeline
   with its path in your next step, after that result, in the same turn. Do not end your turn between them.
   Pass the slice's name from the plan as \`name\`.
+- ${BRIEF_EVIDENCE}
 - Every brief has a short Out of scope part, a few lines: the trust boundary (for example: files under
   \`~/.pi-spore\` are trusted, like \`settings.json\`; read them the same way), the defences and features not to add,
   and the existing code to match (one sibling to copy). The reviewers check the change against it.
@@ -424,6 +431,7 @@ ${interviewRules({
   to copy), and a pass or fail check. Write it with artifacts_write and wait for its result. Then call
   start_lane or revise_lane in your next step, after that result, in the same turn. Do not end your turn between
   them.
+- ${BRIEF_EVIDENCE}
 - Before a lane brief asks for a new ADR, check the three ADR tests in Docs below.
 - For a lane question follow the Project Agent question rules below, then answer_lane with the resolution and limits.
 - When a lane passes, read its diff artifact, then check its tests. Each test the lane brief suggested, or a better

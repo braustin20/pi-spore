@@ -157,6 +157,16 @@ export type AgentEvent =
   | { type: "dialog_closed"; dialogId: string }
   | { type: "notice"; level: string; message: string };
 
+interface PendingPrompt {
+  continuation: boolean;
+  followUp: boolean;
+  /** Sent while busy, or answered as queued. */
+  queued: boolean;
+  disposition?: string;
+  message: string;
+  queueLabel: string;
+}
+
 interface Live {
   record: AgentRecord;
   status: AgentStatus;
@@ -195,7 +205,10 @@ interface Live {
    * their line can come before the continuation of a prompt Pi answered "started", so a token kept there could stay.
    */
   unstarted: Set<symbol>;
-  pendingContinuation?: symbol;
+  /** Prompts whose start or follow-up event has not been matched, in send order. */
+  pendingPrompts: PendingPrompt[];
+  /** An agent_start waiting for the user message that identifies its prompt. */
+  awaitingStartMessage: boolean;
   followUpContinuations: boolean[];
   continued: boolean;
   /** Server time of the first streamed delta of the assistant message being written. */
@@ -204,6 +217,9 @@ interface Live {
   badModelCall?: boolean;
   lastStopReason?: string;
 }
+
+const canStartPrompt = (live: Live, prompt: PendingPrompt): boolean =>
+  prompt.disposition !== "queued" && (!prompt.queued || live.chat.queue.followUp.length === 0);
 
 /** The fields of Pi's assistant message a model call reads. Open: Pi has more, content among them. */
 const AssistantCall = Type.Object({
@@ -377,6 +393,8 @@ export class AgentManager {
         workingFor: new Map(),
         inspects: new Map(),
         unstarted: new Set(),
+        pendingPrompts: [],
+        awaitingStartMessage: false,
         followUpContinuations: [],
         continued: false,
       });
@@ -600,23 +618,39 @@ export class AgentManager {
       ...(live.chat.busy ? { streamingBehavior: whileBusy } : {}),
     };
     const token = Symbol("prompt");
+    const pending: PendingPrompt = {
+      continuation,
+      followUp: whileBusy === "followUp",
+      queued: live.chat.busy,
+      message: fields.message,
+      queueLabel:
+        images.length > 0 ? `${fields.message} [${images.length} images]` : fields.message,
+    };
+    live.pendingPrompts.push(pending);
     live.unstarted.add(token);
-    if (continuation) live.pendingContinuation = token;
     let result: { disposition?: string } | undefined;
     try {
       result = await process.request<{ disposition?: string }>("prompt", fields);
     } catch (error) {
-      if (live.pendingContinuation === token) delete live.pendingContinuation;
+      const index = live.pendingPrompts.indexOf(pending);
+      if (index >= 0) live.pendingPrompts.splice(index, 1);
       live.unstarted.delete(token);
       this.armIdle(live);
       throw error;
     }
     const disposition = result?.disposition ?? "started";
-    // Only a started run sends the `agent_start` that clears it; a command or a queued message never does.
-    if (disposition !== "started") {
-      if (live.pendingContinuation === token) delete live.pendingContinuation;
-      live.unstarted.delete(token);
+    if (live.pendingPrompts.includes(pending)) {
+      pending.disposition = disposition;
+      if (disposition === "started") pending.queued = false;
+      if (disposition === "queued" && whileBusy === "followUp") pending.queued = true;
     }
+    // A queued follow-up still needs its queue event to receive its own attribution.
+    if (disposition !== "started" && (disposition !== "queued" || whileBusy !== "followUp")) {
+      const index = live.pendingPrompts.indexOf(pending);
+      if (index >= 0) live.pendingPrompts.splice(index, 1);
+    }
+    // Only a started run sends the `agent_start` that clears it; a command or a queued message never does.
+    if (disposition !== "started") live.unstarted.delete(token);
     if (!continuation) return { disposition, commit: context?.commit };
     return {
       disposition,
@@ -1365,8 +1399,24 @@ export class AgentManager {
       const previous = origins.length;
       const count = live.chat.queue.followUp.length;
       if (count > previous) {
-        origins[count - 1] = !!live.pendingContinuation;
-        delete live.pendingContinuation;
+        // Match Pi's queue label when possible; otherwise use only an unambiguous request.
+        for (let index = previous; index < count; index++) {
+          const label = live.chat.queue.followUp[index];
+          let promptIndex = live.pendingPrompts.findIndex(
+            (prompt) =>
+              prompt.followUp && prompt.queueLabel === label && prompt.disposition !== "started",
+          );
+          if (promptIndex < 0) {
+            const candidates = live.pendingPrompts.filter(
+              (prompt) => prompt.followUp && prompt.disposition !== "started",
+            );
+            const candidate = candidates.length === 1 ? candidates[0] : undefined;
+            if (candidate) promptIndex = live.pendingPrompts.indexOf(candidate);
+          }
+          const prompt = promptIndex >= 0 ? live.pendingPrompts[promptIndex] : undefined;
+          origins[index] = prompt?.continuation ?? false;
+          if (prompt) live.pendingPrompts.splice(promptIndex, 1);
+        }
       } else if (count < previous) {
         live.continued = origins.splice(0, previous - count).includes(true);
       }
@@ -1375,19 +1425,38 @@ export class AgentManager {
         continued: live.continued,
       });
     } else if (event.type === "agent_start") {
-      if (live.status !== "busy" && live.pendingContinuation) {
-        live.continued = true;
-        delete live.pendingContinuation;
+      if (live.status !== "busy") {
+        const confirmed = live.pendingPrompts.findIndex(
+          (prompt) => prompt.disposition === "started",
+        );
+        const candidates = live.pendingPrompts.filter((prompt) => canStartPrompt(live, prompt));
+        const candidate = candidates.length === 1 ? candidates[0] : undefined;
+        const index =
+          confirmed >= 0 ? confirmed : candidate ? live.pendingPrompts.indexOf(candidate) : -1;
+        const prompt = index >= 0 ? live.pendingPrompts[index] : undefined;
+        if (prompt) {
+          live.continued = prompt.continuation;
+          live.pendingPrompts.splice(index, 1);
+          live.awaitingStartMessage = false;
+        } else {
+          live.awaitingStartMessage =
+            candidates.length > 1 && live.chat.queue.followUp.length === 0;
+          if (live.awaitingStartMessage) live.continued = false;
+        }
       }
       live.unstarted.clear();
       this.clearIdle(live);
       if (live.status !== "busy") delete live.lastStopReason;
       this.setStatus(live, "busy");
-      this.options.onChange(live.record.id, "queue", undefined, {
-        consumed: false,
-        continued: live.continued,
-      });
+      if (!live.awaitingStartMessage) {
+        this.options.onChange(live.record.id, "queue", undefined, {
+          consumed: false,
+          continued: live.continued,
+        });
+      }
     } else if (event.type === "agent_settled") {
+      if (live.awaitingStartMessage) live.continued = false;
+      live.awaitingStartMessage = false;
       live.unstarted.clear();
       this.setRouterStatus(live, undefined);
       if (event.aborted !== true) this.setWaiting(live, this.options.now());
@@ -1423,6 +1492,32 @@ export class AgentManager {
     } else if (event.type === "thinking_level_changed" && typeof event.level === "string") {
       live.thinkingLevel = event.level;
       this.publishModel(live);
+    } else if (
+      event.type === "message_start" &&
+      (event.message as { role?: unknown })?.role === "user" &&
+      live.awaitingStartMessage
+    ) {
+      const message = event.message as { content?: unknown };
+      const text = textOf(message.content);
+      const index = live.pendingPrompts.findIndex(
+        (prompt) => prompt.message === text && canStartPrompt(live, prompt),
+      );
+      let prompt = index >= 0 ? live.pendingPrompts[index] : undefined;
+      if (!prompt) {
+        const candidates = live.pendingPrompts.filter((candidate) =>
+          canStartPrompt(live, candidate),
+        );
+        if (candidates.length === 1) prompt = candidates[0];
+      }
+      if (prompt) {
+        live.continued = prompt.continuation;
+        live.pendingPrompts.splice(live.pendingPrompts.indexOf(prompt), 1);
+      }
+      live.awaitingStartMessage = false;
+      this.options.onChange(live.record.id, "queue", undefined, {
+        consumed: false,
+        continued: live.continued,
+      });
     } else if (event.type === "message_start" && isAssistant(event.message)) {
       delete live.firstTokenAt;
     } else if (event.type === "message_update") {
@@ -1568,7 +1663,8 @@ export class AgentManager {
     if (live.process !== process) return;
     this.clearIdle(live);
     live.unstarted.clear();
-    delete live.pendingContinuation;
+    live.pendingPrompts.length = 0;
+    live.awaitingStartMessage = false;
     live.followUpContinuations.length = 0;
     live.continued = false;
     delete live.process;

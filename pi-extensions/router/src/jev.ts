@@ -6,24 +6,25 @@ export const QUESTIONS = {
   bounded: {
     type: "choice",
     instructions:
-      "Is the software engineering work requested in `prompt` bounded: a small, well-scoped change with a clear end?",
+      "Does `prompt` define finite work with an objective stopping point? Judge scope, not size: even a large migration can have a fixed mapping and verifiable end.",
     criteria: {
-      bounded: "Small and scoped, with a clear end",
-      open: "Open-ended, large, or exploratory",
+      bounded: "Defined scope and checkable completion criteria",
+      open: "Open-ended, exploratory, or unclear when to stop",
     },
   },
   explicit: {
     type: "choice",
-    instructions: "Are the requirements in `prompt` explicit and well defined?",
+    instructions:
+      "Does `prompt` give the material requirements? For visual adaptation require a named existing component or a specific approved mockup described as available to the worker, and what to match. Do not infer availability from a keyword, path or approval alone.",
     criteria: {
-      explicit: "Explicit, well-defined requirements",
-      vague: "Vague, missing, or left to judgment",
+      explicit: "Concrete requirements with the necessary references identified and available",
+      vague: "Ambiguous, conflicting, missing or uncertain requirements or references",
     },
   },
   visual: {
     type: "choice",
     instructions:
-      "Is the task in `prompt` visual: judged by looking at the result, such as UI layout, scenes, prefabs, shaders, or art?",
+      "Does `prompt` involve visual implementation, including adapting a UI layout, scene, prefab, shader or art to an existing reference?",
     criteria: {
       nonvisual: "Not visual",
       visual: "Visual",
@@ -31,28 +32,42 @@ export const QUESTIONS = {
   },
   straightforward: {
     type: "choice",
-    instructions: "Is the code change requested in `prompt` straightforward?",
+    instructions: "Are the implementation steps in `prompt` straightforward?",
     criteria: {
-      straightforward: "A straightforward change",
-      hard: "Subtle design, cross-cutting changes, or hard debugging",
+      straightforward: "Direct, mechanical edits",
+      hard: "Subtle steps, coordination or debugging",
     },
   },
   foundational: {
     type: "choice",
     instructions:
-      "Does the work requested in `prompt` build core infrastructure or foundations that other code will rest on, or a novel feature with no existing pattern to follow?",
+      "Is `prompt` a small, familiar change rather than substantial or foundational implementation? Even fully specified infrastructure or a large mechanical migration is not small routine work.",
     criteria: {
-      routine: "Routine work that follows existing patterns",
-      foundational: "Core infrastructure, foundational, or novel work",
+      routine: "Small change following a familiar pattern",
+      foundational: "Substantial, cross-cutting, infrastructure or unfamiliar work",
     },
   },
   design: {
     type: "choice",
     instructions:
-      "Does the task in `prompt` need design judgment or a sense of feel, such as architecture, API or UX design, planning, or gameplay feel?",
+      "What judgment remains in `prompt`? Implementing a settled architecture or adapting a supplied design to objective criteria need not require new design. Consider difficult novel reasoning even when the goal is explicit.",
     criteria: {
-      given: "Carries out a design that is already decided",
-      design: "Needs design judgment, planning, or feel",
+      given: "Decisions settled; known approach and no independent design or fidelity judgment",
+      design:
+        "Unresolved or uncertain choices, architecture or API design, hard novel reasoning, planning, original design or mockup, feel or independent visual fidelity judgment",
+    },
+  },
+} as const;
+
+export const INPUT_QUESTION = {
+  inputs: {
+    type: "choice",
+    instructions:
+      "What inputs does `prompt` require? Every necessary reference file must be listed on its own Component:, Approved mockup: or Reference: line, with a workspace-relative path. For visual adaptation require a relevant Component: or Approved mockup: line and objective criteria. An unrelated file or target to edit is not evidence. Include any required screenshot inspection.",
+    criteria: {
+      text: "Self-contained or all references listed; only text or source needed",
+      image: "All references listed; also requires seeing images",
+      missing: "Missing, uncertain or unlisted reference, or needs another modality",
     },
   },
 } as const;
@@ -69,23 +84,21 @@ export const GOOD: Readonly<Record<Question, string>> = {
   design: "given",
 };
 
-/** Rung 3 when one of these falls below `router.heavyThreshold`. */
+/** The fixed-confidence answers, also used by calibration. */
 export const HEAVY_QUESTIONS: Question[] = ["visual", "design", "foundational"];
 
-/** Rung 1 only when all of these reach `router.threshold`. */
+/** Calibration varies this bar. On a live request only straightforward can relax. */
 export const CHEAP_QUESTIONS: Question[] = ["bounded", "explicit", "straightforward"];
 
 /** Probability of the good answer per question. */
-export type JevAnswers = Record<Question, number>;
+export type JevAnswers = Record<Question, number> & { textInputs?: number; imageInputs?: number };
 
-/** The brief is cut to this many characters for the classifier. */
+export const WORKER_BRIEF = "## Brief\n\n";
+
+/** Maximum complete task the router will send to the classifier. */
 export const MAX_PROMPT_CHARS = 16_000;
 
-/**
- * Reads the good-answer probabilities from a classifier result. Throws when the result is an error or an answer is
- * missing or malformed, so the router records why and goes to rung 3.
- */
-export function readAnswers(result: unknown): JevAnswers {
+export function readAnswers(result: unknown, prior?: JevAnswers): JevAnswers {
   const { stopReason, errorMessage, answers } = (result ?? {}) as {
     stopReason?: unknown;
     errorMessage?: unknown;
@@ -96,11 +109,11 @@ export function readAnswers(result: unknown): JevAnswers {
       `Classifier failed (${String(stopReason)})${typeof errorMessage === "string" ? `: ${errorMessage}` : ""}`,
     );
   }
-  const read = (question: Question): number => {
+  const score = (question: Question | "inputs", choice: string) => {
     const answer = answers?.[question] as
       | { type?: unknown; probabilities?: Record<string, unknown> }
       | undefined;
-    const probability = answer?.probabilities?.[GOOD[question]];
+    const probability = answer?.probabilities?.[choice];
     if (
       answer?.type !== "choice" ||
       typeof probability !== "number" ||
@@ -110,6 +123,9 @@ export function readAnswers(result: unknown): JevAnswers {
     }
     return probability;
   };
+  if (prior)
+    return { ...prior, textInputs: score("inputs", "text"), imageInputs: score("inputs", "image") };
+  const read = (question: Question) => score(question, GOOD[question]);
   return {
     bounded: read("bounded"),
     explicit: read("explicit"),

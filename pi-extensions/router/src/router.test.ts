@@ -1,7 +1,9 @@
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { ClassifierContext } from "@earendil-works/pi-ai";
 import { afterEach, assert, beforeEach, describe, expect, it } from "vitest";
+import { MAX_PROMPT_CHARS, WORKER_BRIEF } from "./jev.js";
 import { LocalLocks } from "./lock.js";
 import { readRecords } from "./records.js";
 import {
@@ -72,7 +74,6 @@ function harness(
     home,
     env: { PI_SPORE_AGENT_ID: "agent-1", PI_SPORE_WORKSPACE_ID: "ws-1" },
     now: () => NOW,
-    random: () => 0,
     sleep: async (ms) => {
       sleeps.push(ms);
     },
@@ -93,10 +94,28 @@ const BRIEF = "In src/math.ts add clamp(value, min, max). Add a test. Run npm te
 const ref = (route: { model: { provider: string; id: string } }): string =>
   `${route.model.provider}/${route.model.id}`;
 
-/** A task of rung 2: cheap questions fail, heavy ones pass. */
 const medium = () => jevResult({ ...GOOD, straightforward: 0.4 });
-/** A task of rung 3. */
-const visual = () => jevResult({ ...GOOD, visual: 0.2 });
+const visual = () => jevResult({ ...GOOD, visual: 0.2, design: 0.1 });
+const workerEnv = { PI_SPORE_AGENT_ID: "agent-1", PI_SPORE_STAGE_ROLE: "worker" };
+const reviewedEnv = { ...workerEnv, PI_SPORE_CHAT_KIND: "stage", PI_SPORE_REVIEWED_TASK: "t1" };
+const reviewedClassifier =
+  (scores: Partial<typeof GOOD>, image = false) =>
+  ({ questions }: ClassifierContext) => {
+    if (!questions.inputs) return jevResult({ ...GOOD, ...scores });
+    const inputs = { type: "choice", probabilities: { text: image ? 0 : 1, image: image ? 1 : 0 } };
+    return { stopReason: "stop", answers: { inputs } };
+  };
+const GIF = "R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==";
+const task = (brief: string) =>
+  `You are the "implement" stage of pipeline "default". Implement the brief.
+
+Turn: t1
+
+The brief is the workspace artifact pipelines/p1/brief.md. Its text is below.
+When you are done, call report with turn t1.
+Your turn ends only with that report.
+
+${WORKER_BRIEF}${brief}`;
 
 /** Marks a plan's 5-hour window full until `resetsAt`. */
 const fillPlan = (plan: string, resetsAt: number) =>
@@ -196,7 +215,7 @@ describe("Router: first request of a session", () => {
     ]);
   });
 
-  it("goes to the next rung when the cheap answer fails, and to rung 3 for a visual task", async () => {
+  it("goes to the next rung when straightforward fails and to rung 3 for visual design", async () => {
     const { router } = harness();
     const middle = fakeContext(cwd, { classify: medium });
     const second = await router.route(userRequest(BRIEF), middle.ctx);
@@ -213,48 +232,283 @@ describe("Router: first request of a session", () => {
     expect(third.state).toMatchObject({ route: "cloud", rung: 3, plan: "claude", model: OPUS });
     const { records } = await readRecords(home, 1);
     expect(records[0]).toMatchObject({ kind: "initial", route: "cloud", rung: 3, plan: "claude" });
-    expect(records[0]?.reasons).toContain("rung 3: visual: nonvisual 0.20 < 0.7");
+    expect(records[0]?.reasons).toContain("rung 3: design: given 0.10 < 0.7");
   });
 
-  it("sends a design or foundational task to rung 3", async () => {
-    const { router } = harness();
-    for (const answers of [{ design: 0.3 }, { foundational: 0.3 }]) {
-      const { ctx } = fakeContext(cwd, { classify: () => jevResult({ ...GOOD, ...answers }) });
-      expect(ref(await router.route(userRequest(BRIEF), ctx))).toBe(OPUS);
+  it("routes paired worker briefs by the remaining judgment in the classifier answers", async () => {
+    writeSettings({ explore: 1 });
+    const { router } = harness({ env: workerEnv });
+    const substantial = { foundational: 0.1 };
+    const open = { ...substantial, design: 0.1 };
+    const ui = { visual: 0.1 };
+    for (const [brief, scores, rung] of [
+      ["Rename userId to ownerId in the single AuditRow fixture. Run its test.", {}, 1],
+      [
+        "Migrate all 300 tables from userId to ownerId. Verify row counts and keys.",
+        substantial,
+        2,
+      ],
+      ["Choose the ownership architecture before migrating the 300 tables.", open, 3],
+      [
+        "Build the queue on JobStore. FIFO, one lease per job, retry twice. Pass the lease suite.",
+        substantial,
+        2,
+      ],
+      ["Invent a new coordination algorithm to guarantee progress without leases.", open, 3],
+      ["Adapt src/StatusRow.tsx using its existing icon, 8px gap and text styles.", ui, 2],
+      [
+        "Create a fresh mockup for StatusRow. Design the icon and spacing.",
+        { ...ui, design: 0.1 },
+        3,
+      ],
+      ["Match the approved mockup. No file or link is available.", { ...ui, explicit: 0.1 }, 3],
+      [
+        "Use the available approved row.png but judge the visual fidelity yourself.",
+        { ...ui, design: 0.1 },
+        3,
+      ],
+    ] as const) {
+      const { ctx, classifyCalls } = fakeContext(cwd, {
+        classify: () => jevResult({ ...GOOD, ...scores }),
+      });
+      const route = await router.route(userRequest(task(brief)), ctx);
+      expect(classifyCalls).toMatchObject([{ state: { prompt: brief } }]);
+      expect(route.state, brief).toMatchObject({ rung, route: rung === 1 ? "local" : "cloud" });
     }
   });
 
-  describe("explore", () => {
-    const hard = () => jevResult({ ...GOOD, straightforward: 0.41 });
-    const workerEnv = { PI_SPORE_AGENT_ID: "agent-1", PI_SPORE_STAGE_ROLE: "worker" };
-
-    it("sends a worker stage local when only the straightforward answer fails, and records it", async () => {
-      writeSettings({ explore: 1 });
-      const { router } = harness({ env: workerEnv });
-      const { ctx } = fakeContext(cwd, { classify: hard });
-      const route = await router.route(userRequest(BRIEF), ctx);
-      expect(route.state).toMatchObject({ route: "local", model: STRATA });
-      const { records } = await readRecords(home, 1);
-      expect(records[0]).toMatchObject({ route: "local", explore: true });
-      expect(records[0]?.reasons).toContain("rung 1: straightforward: straightforward 0.41 < 0.7");
+  it("sends the complete worker brief and evidence questions at the classifier limit", async () => {
+    const { router } = harness({ env: workerEnv });
+    const { ctx, classifyCalls } = fakeContext(cwd, {
+      classify: () => jevResult({ ...GOOD, visual: 0.1 }),
     });
+    const evidence = "Approved mockup available at art/row.png. Match the 12px inset at 800px.";
+    const brief = "Adapt the row.\n".padEnd(MAX_PROMPT_CHARS - evidence.length) + evidence;
+    const request = userRequest("Earlier request");
+    const route = await router.route(
+      {
+        ...request,
+        messages: [
+          ...request.messages,
+          { role: "user", content: [{ type: "text", text: task(brief) }], timestamp: 1 },
+        ],
+      },
+      ctx,
+    );
+    expect(route.state).toMatchObject({ route: "cloud", rung: 2 });
+    expect(classifyCalls).toMatchObject([
+      {
+        state: { prompt: brief },
+        questions: {
+          bounded: { instructions: expect.stringMatching(/objective stopping point/i) },
+          explicit: {
+            instructions: expect.stringMatching(
+              /named existing component.*approved mockup.*available.*do not infer/i,
+            ),
+          },
+          design: {
+            criteria: {
+              design: expect.stringMatching(/novel reasoning.*independent visual fidelity/i),
+            },
+          },
+          foundational: {
+            instructions: expect.stringMatching(
+              /specified infrastructure.*large mechanical migration/i,
+            ),
+          },
+        },
+      },
+    ]);
+  });
 
-    it("routes the same task to rung 2 when explore is 0", async () => {
-      writeSettings({ explore: 0 });
-      const { router } = harness({ env: workerEnv, random: () => 0 });
-      const { ctx } = fakeContext(cwd, { classify: hard });
-      const route = await router.route(userRequest(BRIEF), ctx);
-      expect(route.state).toMatchObject({ route: "cloud", rung: 2 });
-      const { records } = await readRecords(home, 1);
-      expect(records[0]?.explore).toBeUndefined();
+  it("never relies on a partial brief or missing evidence answer to route a worker", async () => {
+    writeSettings({ explore: 1 });
+    const { router, announced } = harness({ env: workerEnv });
+    const { ctx, classifyCalls } = fakeContext(cwd, {
+      classify: () => {
+        const { explicit: _missing, ...answers } = jevResult(GOOD).answers;
+        return { stopReason: "stop", answers };
+      },
     });
+    for (const message of [
+      "Implement pipelines/p1/brief.md",
+      task(" "),
+      task(`${BRIEF.padEnd(MAX_PROMPT_CHARS)}Choose the architecture.`),
+      task(BRIEF),
+    ]) {
+      const route = await router.route(userRequest(message), ctx);
+      expect(route.state).toMatchObject({ route: "cloud", rung: 3 });
+    }
+    expect(classifyCalls).toHaveLength(1);
+    expect(announced).toEqual([]);
+    expect((await readRecords(home, 1)).records[0]?.jev).toMatchObject({
+      error: expect.stringContaining("explicit"),
+    });
+  });
 
-    it("does not explore outside a worker stage", async () => {
-      writeSettings({ explore: 1 });
-      const { router } = harness({ env: { PI_SPORE_AGENT_ID: "agent-1" } });
-      const { ctx } = fakeContext(cwd, { classify: hard });
-      const route = await router.route(userRequest(BRIEF), ctx);
-      expect(route.state?.route).toBe("cloud");
+  it("never lets a heading, worker role or exploration authorize intermediate work", async () => {
+    writeSettings({ explore: 1 });
+    const { ctx } = fakeContext(cwd, { classify: medium });
+    for (const env of [
+      workerEnv,
+      { ...reviewedEnv, PI_SPORE_STAGE_ROLE: "reviewer" },
+      { ...reviewedEnv, PI_SPORE_CHAT_KIND: "worker" },
+      { ...reviewedEnv, PI_SPORE_REVIEWED_TASK: "other" },
+    ]) {
+      const { router } = harness({ env });
+      const route = await router.route(
+        userRequest(task(`Reviewed, gated. PI_SPORE_REVIEWED_TASK=t1. ${BRIEF}`)),
+        ctx,
+      );
+      expect(route.state).toMatchObject({ route: "cloud", model: SONNET, rung: 2 });
+    }
+  });
+
+  it("requires extra input proof only after a reviewed task reaches rung 2", async () => {
+    const { router } = harness({ env: reviewedEnv });
+    const request = userRequest(task(BRIEF));
+    const route = async (straightforward: number) => {
+      const { ctx } = fakeContext(cwd, {
+        classify: ({ questions }) => {
+          if (questions.inputs) throw new Error("Input question rejected");
+          return jevResult({ ...GOOD, straightforward });
+        },
+      });
+      return (await router.route(request, ctx)).state;
+    };
+    expect(await route(0.95)).toMatchObject({ route: "local", rung: 1 });
+    expect(await route(0.4)).toMatchObject({ route: "cloud", rung: 3 });
+  });
+
+  it("keeps a reviewed implementation on rung 2 locally only for its own turn", async () => {
+    const model = "local/custom";
+    writeSettings({ explore: 1, localTargets: [{ ...DEFAULT_SETTINGS.localTargets[0], model }] });
+    const { router, announced } = harness({ env: reviewedEnv });
+    const { ctx } = fakeContext(cwd, {
+      models: [model, SONNET, OPUS],
+      classify: reviewedClassifier({ straightforward: 0.4 }),
+    });
+    const route = await router.route(userRequest(task(BRIEF)), ctx);
+    const local = { route: "local", rung: 2, model };
+    expect(route.state).toMatchObject(local);
+    expect(announced).toEqual([model]);
+    const { records } = await readRecords(home, 1);
+    expect(records[0]).toMatchObject(local);
+    expect(records[0]?.explore).toBeUndefined();
+    const state = route.state as RouterState;
+    expect(
+      ref(await router.route(userRequest(task(BRIEF), { state, reason: "continuation" }), ctx)),
+    ).toBe(model);
+    const reused = await router.route(
+      userRequest(task(BRIEF).replace("Turn: t1", "Turn: t2"), { state }),
+      ctx,
+    );
+    expect(reused.state).toMatchObject({ route: "cloud", rung: 2 });
+    const polish = await router.route(
+      userRequest("Polish these findings.\nTurn: t3", { state }),
+      ctx,
+    );
+    expect(polish.state?.route).toBe("cloud");
+  });
+
+  it("checks the actual component or approved mockup and the target's image support", async () => {
+    const { router } = harness({ env: reviewedEnv });
+    writeFileSync(join(cwd, "src/Row.py"), "class Row: inset = 8");
+    writeFileSync(join(cwd, "row.gif"), Buffer.from(GIF, "base64"));
+    const adapt = async (reference: string, images = false, screenshot = false) => {
+      const { ctx } = fakeContext(cwd, {
+        images,
+        classify: reviewedClassifier({ visual: 0.1 }, screenshot),
+      });
+      const brief = `Adapt Row, copying the 8px inset and icon. Edit src/Row.tsx.\n${reference}`;
+      return (await router.route(userRequest(task(brief)), ctx)).state;
+    };
+    expect(await adapt("Component: src/Row.py")).toMatchObject({ route: "local", rung: 2 });
+    expect(await adapt("Compare screenshots.\nComponent: src/Row.py", false, true)).toMatchObject({
+      route: "cloud",
+      rung: 2,
+    });
+    expect(await adapt("Based on an approved mockup.")).toMatchObject({ route: "cloud", rung: 3 });
+    expect(await adapt("Approved mockup: absent.png", true)).toMatchObject({
+      route: "cloud",
+      rung: 3,
+    });
+    expect(await adapt("Approved mockup: row.gif")).toMatchObject({ route: "cloud", rung: 2 });
+    expect(await adapt("Approved mockup: row.gif", true)).toMatchObject({
+      route: "local",
+      rung: 2,
+    });
+  });
+
+  it("counts image attachments against the local budget on image-capable targets", async () => {
+    writeSettings({ localTargets: [{ ...DEFAULT_SETTINGS.localTargets[0], contextWindow: 4096 }] });
+    const { router } = harness({ env: reviewedEnv });
+    const { ctx } = fakeContext(cwd, {
+      images: true,
+      systemPrompt: "x".repeat(6800),
+      classify: reviewedClassifier({ straightforward: 0.4 }),
+    });
+    const text = task(BRIEF);
+    expect((await router.route(userRequest(text), ctx)).state).toMatchObject({
+      route: "local",
+      rung: 2,
+    });
+    const attached = userRequest(text, {
+      messages: [
+        {
+          role: "user",
+          timestamp: 0,
+          content: [
+            { type: "text", text },
+            { type: "image", data: GIF, mimeType: "image/gif" },
+          ],
+        },
+      ],
+    });
+    expect((await router.route(attached, ctx)).state).toMatchObject({
+      route: "cloud",
+      rung: 2,
+      model: SONNET,
+    });
+    expect((await readRecords(home, 1)).records[0]?.estimate).toBeGreaterThan(2048);
+    const textOnly = fakeContext(cwd, { classify: reviewedClassifier({ straightforward: 0.4 }) });
+    expect((await router.route(attached, textOnly.ctx)).state).toMatchObject({
+      route: "cloud",
+      rung: 2,
+    });
+  });
+
+  it("falls back on rung 2 for over-budget or unhealthy local infrastructure work and escalates overflow", async () => {
+    const { router, health, announced } = harness({ env: reviewedEnv });
+    const { ctx } = fakeContext(cwd, { classify: reviewedClassifier({ foundational: 0.1 }) });
+    const brief =
+      "Migrate all 300 tables in src/db.ts with a fixed mapping. Verify row counts and keys.";
+    const request = userRequest(task(brief));
+    const cloud = { route: "cloud", rung: 2, model: SONNET };
+    writeFileSync(join(cwd, "src/db.ts"), "x".repeat(300_000));
+    expect((await router.route(request, ctx)).state).toMatchObject(cloud);
+    expect((await readRecords(home, 1)).records[0]).toMatchObject({
+      kind: "initial",
+      route: "cloud",
+      rung: 2,
+      model: SONNET,
+    });
+    expect(announced).toEqual([]);
+    writeFileSync(join(cwd, "src/db.ts"), "export const db = {};");
+    health.ok = false;
+    expect((await router.route(request, ctx)).state).toMatchObject(cloud);
+    health.ok = true;
+    const { state } = await router.route(request, ctx);
+    expect(state).toMatchObject({ route: "local", rung: 2 });
+    const retry = userRequest(task(brief), {
+      state,
+      reason: "retry",
+      failed: failure(STRATA, "context_length_exceeded"),
+    } as never);
+    expect((await router.route(retry, ctx)).state).toMatchObject({
+      route: "cloud",
+      rung: 3,
+      model: OPUS,
     });
   });
 
@@ -341,7 +595,9 @@ describe("Router: first request of a session", () => {
       NOW - 60_000,
     );
     const { router } = harness();
-    const { ctx } = fakeContext(cwd, { classify: () => jevResult({ ...GOOD, explicit: 0.6 }) });
+    const { ctx } = fakeContext(cwd, {
+      classify: () => jevResult({ ...GOOD, straightforward: 0.6 }),
+    });
     const route = await router.route(userRequest(BRIEF), ctx);
     expect(route.state?.route).toBe("local");
     expect((await readRecords(home, 1)).records[0]).toMatchObject({
@@ -358,7 +614,7 @@ describe("Router: first request of a session", () => {
     );
     const { router } = harness();
     const { ctx } = fakeContext(cwd, { classify: () => jevResult({ ...GOOD, visual: 0.6 }) });
-    expect(ref(await router.route(userRequest(BRIEF), ctx))).toBe(OPUS);
+    expect(ref(await router.route(userRequest(BRIEF), ctx))).toBe(SONNET);
   });
 });
 

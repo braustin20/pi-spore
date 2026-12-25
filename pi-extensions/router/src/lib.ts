@@ -5,6 +5,7 @@ export {
   MAX_PROMPT_CHARS,
   QUESTIONS,
   type Question,
+  WORKER_BRIEF,
 } from "./jev.js";
 export { pruneRecords, RoutingRecord, readRecords, routingFile } from "./records.js";
 export {
