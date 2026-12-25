@@ -47,6 +47,7 @@ export interface DeliveryOptions {
   /** How the message goes in while the chat works. */
   whileBusy: "steer" | "followUp";
   context?: DeliveryQuery | DeliveryNotice;
+  continuation?: boolean;
   images: { type: "image"; data: string; mimeType: string }[];
 }
 

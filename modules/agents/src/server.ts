@@ -403,6 +403,7 @@ export function createAgentsModule(
             options?.whileBusy ?? "followUp",
             options?.images,
             context && ((workspace) => prepareContext(workspace, context)),
+            options?.continuation,
           );
           return commit;
         },
@@ -554,7 +555,9 @@ export function createAgentsModule(
           return queue.add(
             agentId,
             message,
-            context && { context, whileBusy: "followUp", images: [] },
+            context === "continuation"
+              ? { continuation: true, whileBusy: "followUp", images: [] }
+              : context && { context, whileBusy: "followUp", images: [] },
           );
         },
         deliveryPending: (id) => !!queue.pendingAgent(id),

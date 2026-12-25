@@ -131,14 +131,14 @@ export function registerDelegatedNotices(host: ServerHost) {
       } else turns.delete(agentId);
     }
     if (failed(agent)) {
-      transition(workspaceId, "failed_agent", agentId, turn?.handled ? [] : turn?.cards);
+      transition(workspaceId, "failed_agent", agentId, turn?.cards);
       return;
     }
     if (change === "delivery" || status === "busy") transition(workspaceId, "failed_agent", null);
-    if (!settled || !turn?.cards.length || turn.handled) return;
+    if (!settled || settled === "continued" || !turn?.cards.length) return;
     if (
       settled === "reported" &&
-      (agent.helpersRunning || agent.workingFor || questions.hasPending(agentId))
+      (turn.handled || agent.helpersRunning || agent.workingFor || questions.hasPending(agentId))
     )
       return;
     notify(workspaceId, settled, agentId, turn.cards);

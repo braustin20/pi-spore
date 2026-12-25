@@ -195,6 +195,9 @@ interface Live {
    * their line can come before the continuation of a prompt Pi answered "started", so a token kept there could stay.
    */
   unstarted: Set<symbol>;
+  pendingContinuation?: symbol;
+  followUpContinuations: boolean[];
+  continued: boolean;
   /** Server time of the first streamed delta of the assistant message being written. */
   firstTokenAt?: number;
   /** An assistant message did not match `AssistantCall`; logged once per agent. */
@@ -374,6 +377,8 @@ export class AgentManager {
         workingFor: new Map(),
         inspects: new Map(),
         unstarted: new Set(),
+        followUpContinuations: [],
+        continued: false,
       });
     }
   }
@@ -541,6 +546,7 @@ export class AgentManager {
     whileBusy: "steer" | "followUp" = "steer",
     images: readonly { type: "image"; data: string; mimeType: string }[] = [],
     prepare?: (workspace: Workspace) => Promise<DeliveryContext>,
+    continuation = false,
   ) {
     const live = this.get(id);
     let process: PiProcess;
@@ -586,17 +592,22 @@ export class AgentManager {
     };
     const token = Symbol("prompt");
     live.unstarted.add(token);
+    if (continuation) live.pendingContinuation = token;
     let result: { disposition?: string } | undefined;
     try {
       result = await process.request<{ disposition?: string }>("prompt", fields);
     } catch (error) {
+      if (live.pendingContinuation === token) delete live.pendingContinuation;
       live.unstarted.delete(token);
       this.armIdle(live);
       throw error;
     }
     const disposition = result?.disposition ?? "started";
     // Only a started run sends the `agent_start` that clears it; a command or a queued message never does.
-    if (disposition !== "started") live.unstarted.delete(token);
+    if (disposition !== "started") {
+      if (live.pendingContinuation === token) delete live.pendingContinuation;
+      live.unstarted.delete(token);
+    }
     return { disposition, commit: context?.commit };
   }
 
@@ -1001,7 +1012,7 @@ export class AgentManager {
     live: Live,
     status: AgentStatus,
     error?: string,
-    settled?: "reported" | "failed",
+    settled?: "reported" | "continued" | "failed",
   ): void {
     // Pi sends `agent_start` again inside one run when it retries or compacts and continues. The work has not
     // restarted, so the chat keeps counting from the time it went busy.
@@ -1330,7 +1341,21 @@ export class AgentManager {
     const event = this.images.strip(live.record.id, raw);
     live.chat = applyPiEvent(live.chat, event);
     this.publish(live, { type: "pi", event });
-    if (event.type === "agent_start") {
+    if (event.type === "queue_update") {
+      // Pi publishes the follow-up queue before accepting a queued prompt and again as it consumes it.
+      const origins = live.followUpContinuations;
+      const count = live.chat.queue.followUp.length;
+      if (count > origins.length) {
+        origins[count - 1] = !!live.pendingContinuation;
+        delete live.pendingContinuation;
+      } else if (count < origins.length) {
+        live.continued = origins.splice(0, origins.length - count).includes(true);
+      }
+    } else if (event.type === "agent_start") {
+      if (live.status !== "busy" && live.pendingContinuation) {
+        live.continued = true;
+        delete live.pendingContinuation;
+      }
       live.unstarted.clear();
       this.clearIdle(live);
       if (live.status !== "busy") delete live.lastStopReason;
@@ -1345,7 +1370,10 @@ export class AgentManager {
           ? undefined
           : reason === "error"
             ? "failed"
-            : "reported";
+            : live.continued
+              ? "continued"
+              : "reported";
+      live.continued = false;
       this.setStatus(live, "idle", undefined, settled);
       void this.refreshStats(live);
       this.armIdle(live);
@@ -1503,6 +1531,9 @@ export class AgentManager {
     if (live.process !== process) return;
     this.clearIdle(live);
     live.unstarted.clear();
+    delete live.pendingContinuation;
+    live.followUpContinuations.length = 0;
+    live.continued = false;
     delete live.process;
     // The helpers' status came from this process. Their runners may live on, but nothing reports them now.
     if (live.children.length > 0) {

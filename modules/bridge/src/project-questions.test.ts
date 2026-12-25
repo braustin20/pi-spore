@@ -194,7 +194,7 @@ it("groups delegated cards for one user-owned question and retires a Done link e
   ]);
 });
 
-it("skips failures without a planner and avoids echoing project questions to its replacement", async () => {
+it("skips a missing planner, keeps advice quiet and reports a crash after a Home question", async () => {
   const server = await start();
   const origin = await workspace(server, "replacement");
   const old = await planner(server, origin.projectId, 201);
@@ -216,13 +216,21 @@ it("skips failures without a planner and avoids echoing project questions to its
   await deliveredWith(server, current.agentId, requestId);
   await json(await post(server, current, { requestId, ...choice }, "answer", "project-answers"));
   await resume(requestId);
-  await deliveredWith(server, origin.agentId, requestId);
+  await deliveredWith(server, origin.agentId, `assistant: echo: [Project Agent]`);
   await until(() => servers[0]?.agents.manager().view(origin.agentId).status === "idle");
+  await busy(server, origin.agentId);
+  const { question } = await json<{ question: { id: string } }>(
+    await asAgent(server, origin.agentId, origin.workspaceId)("POST", "questions", {
+      question: "Continue?",
+    }),
+    201,
+  );
+  await deliveredWith(server, current.agentId, `· question ${question.id}`);
   await crash();
   await deliveredWith(server, current.agentId, "· failed");
   const prefix = `user: Delegated workspace ${origin.workspaceId} · cards ${card} ·`;
   expect(await notices(server, current.agentId)).toEqual([
-    `${prefix} reported ${origin.agentId}`,
+    `${prefix} question ${question.id}`,
     `${prefix} failed ${origin.agentId}`,
   ]);
 });
@@ -253,12 +261,13 @@ it("deduplicates a pipeline block across restart and re-arms after recovery", as
   });
   await retry();
   await untilState(server, run.id, "passed");
-  await until(
-    async () =>
-      (await notices(server, adviser.agentId)).filter((m) => m.includes("reported")).length === 2,
-  );
+  await deliveredWith(server, origin.agentId, "ended passed");
+  await until(() => servers[0]?.agents.manager().view(origin.agentId).status === "idle");
+  const next = await delegate(server, origin, adviser);
+  const report = `user: Delegated workspace ${origin.workspaceId} · cards ${card}, ${next} · reported ${origin.agentId}`;
+  await deliveredWith(server, adviser.agentId, report);
   const messages = await notices(server, adviser.agentId);
-  expect(messages.slice(1)).toEqual([blocked, blocked, messages[0]]);
+  expect(messages.slice(1)).toEqual([blocked, blocked, report]);
 });
 
 it("carries the linked card to a busy planner and cited advice back to the busy origin", async () => {

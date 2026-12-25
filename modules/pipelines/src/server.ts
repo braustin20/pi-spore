@@ -1041,7 +1041,7 @@ export const pipelinesModule: ServerModule = {
       );
       for (const listener of endListeners) listener(ended, retries.join("\n") || undefined);
       if (!laneLookup?.(ended.workspaceId))
-        agents.deliver(row.asking_agent_id, endMessage(ended, retries));
+        agents.deliver(row.asking_agent_id, endMessage(ended, retries), "continuation");
     };
 
     /** The run this step belongs to, or undefined when the run was stopped or has moved on: the job just ends. */
@@ -1151,6 +1151,7 @@ export const pipelinesModule: ServerModule = {
             `Pipeline run ${runId} on ${workspaceLabel(current.workspace_id)} is blocked at stage "${stage.name}": ${error}`,
             `Fix the cause, then Retry the run on its Pipeline tab (POST /api/pipelines/runs/${runId}/retry). Retry runs the step again.`,
           ].join("\n"),
+          "continuation",
         );
       });
 
@@ -2920,6 +2921,7 @@ export const pipelinesModule: ServerModule = {
                 `For one recheck on unchanged approved work, call recheck_gate with run ${run.id} and failureId ${candidate.failureId}. The user shares this attempt. Changed work needs normal review and gates.`,
                 first.message,
               ].join("\n"),
+              "continuation",
             );
           },
         };
@@ -3253,7 +3255,11 @@ export const pipelinesModule: ServerModule = {
           host.now(),
         );
         const row = loadQuestion(id) as QuestionRow;
-        agents.deliver(askedId, questionMessage(run, turn, titleOf(caller.agentId), row));
+        agents.deliver(
+          askedId,
+          questionMessage(run, turn, titleOf(caller.agentId), row),
+          "continuation",
+        );
         return questionToView(row);
       });
       publish(caller.workspaceId);

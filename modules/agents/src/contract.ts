@@ -36,7 +36,7 @@ export type AgentChange =
 export type AgentChangeListener = (
   agentId: string,
   change: AgentChange,
-  settled?: "reported" | "failed",
+  settled?: "reported" | "continued" | "failed",
 ) => void;
 
 /** What an agent's live process shows now, for the agent graph. Models are `provider/id`. */
@@ -169,9 +169,13 @@ export interface Agents {
    * Queues a message for the agent as a durable delivery: a prompt when it is idle, a follow-up when
    * it is busy, a start first when it is stopped. A parked workspace keeps it until it is resumed. The row and its
    * job on the runner are written at once, so a caller inside `store.transaction` commits them together with its own
-   * changes.
+   * changes. A continuation resumes an existing exchange rather than producing a new report.
    */
-  deliver(agentId: string, message: string, context?: DeliveryQuery | DeliveryNotice): string;
+  deliver(
+    agentId: string,
+    message: string,
+    context?: DeliveryQuery | DeliveryNotice | "continuation",
+  ): string;
   deliveryPending(deliveryId: string): boolean;
   deliveryState(deliveryId: string): "pending" | "failed" | "done" | "missing";
   /** Cancels just this delivery. Returns false if it is no longer pending. */
