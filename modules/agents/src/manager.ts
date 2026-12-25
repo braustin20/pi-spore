@@ -159,7 +159,6 @@ export type AgentEvent =
 
 interface PendingPrompt {
   continuation: boolean;
-  /** Requested Pi follow-up behavior. */
   followUp: boolean;
   /** Sent while busy, or answered as queued. */
   queued: boolean;
@@ -209,7 +208,7 @@ interface Live {
   /** Prompts whose start or follow-up event has not been matched, in send order. */
   pendingPrompts: PendingPrompt[];
   /** An agent_start waiting for the user message that identifies its prompt. */
-  awaitingStartMessage?: boolean;
+  awaitingStartMessage: boolean;
   followUpContinuations: boolean[];
   continued: boolean;
   /** Server time of the first streamed delta of the assistant message being written. */
@@ -1393,10 +1392,8 @@ export class AgentManager {
             const candidates = live.pendingPrompts.filter(
               (prompt) => prompt.followUp && prompt.disposition !== "started",
             );
-            if (candidates.length === 1)
-              promptIndex = live.pendingPrompts.findIndex(
-                (prompt) => prompt.followUp && prompt.disposition !== "started",
-              );
+            const candidate = candidates.length === 1 ? candidates[0] : undefined;
+            if (candidate) promptIndex = live.pendingPrompts.indexOf(candidate);
           }
           const prompt = promptIndex >= 0 ? live.pendingPrompts[promptIndex] : undefined;
           origins[index] = prompt?.continuation ?? false;
@@ -1415,12 +1412,9 @@ export class AgentManager {
           (prompt) => prompt.disposition === "started",
         );
         const candidates = live.pendingPrompts.filter((prompt) => canStartPrompt(live, prompt));
+        const candidate = candidates.length === 1 ? candidates[0] : undefined;
         const index =
-          confirmed >= 0
-            ? confirmed
-            : candidates.length === 1
-              ? live.pendingPrompts.findIndex((prompt) => canStartPrompt(live, prompt))
-              : -1;
+          confirmed >= 0 ? confirmed : candidate ? live.pendingPrompts.indexOf(candidate) : -1;
         const prompt = index >= 0 ? live.pendingPrompts[index] : undefined;
         if (prompt) {
           live.continued = prompt.continuation;
