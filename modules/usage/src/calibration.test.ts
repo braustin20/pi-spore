@@ -283,6 +283,52 @@ describe("GET /api/usage/calibration", () => {
     expect(body.buckets.bounded[8]).toMatchObject({ answers: 2, localOutcomes: 2 });
   });
 
+  it("reads legacy records and counts intermediate decisions on local and cloud routes separately", async () => {
+    const intermediate = { ...all(0.8), foundational: 0.2 };
+    await start([
+      {
+        at: 500,
+        kind: "initial",
+        route: "local",
+        reasons: [],
+        agentId: "legacy",
+        sessionId: "session-legacy",
+        model: TARGET,
+        jev: {
+          bounded: 0.8,
+          explicit: 0.8,
+          visual: 0.8,
+          straightforward: 0.8,
+        },
+      },
+      decision("local-intermediate", "local", intermediate, 1000, rung(2)),
+      decision("cloud-intermediate", "cloud", intermediate, 1000, rung(2, "claude")),
+    ]);
+    for (const id of ["legacy", "local-intermediate", "cloud-intermediate"]) finish(id, "approve");
+
+    const body = await report();
+    expect(body).toMatchObject({ decisions: 3, outcomes: 2, skipped: 0 });
+    expect(body.rungs).toEqual([
+      { rung: 2, place: "claude", decisions: 1, outcomes: 1, passed: 1 },
+      { rung: 2, place: "local", decisions: 1, outcomes: 1, passed: 1 },
+    ]);
+    expect(body.buckets.bounded[8]).toMatchObject({
+      answers: 3,
+      localOutcomes: 2,
+      passed: 2,
+    });
+    expect(body.buckets.foundational[2]).toMatchObject({
+      answers: 2,
+      localOutcomes: 1,
+      passed: 1,
+    });
+    expect(body.buckets.design[8]).toMatchObject({
+      answers: 2,
+      localOutcomes: 1,
+      passed: 1,
+    });
+  });
+
   it("ignores a decision whose heavy answer is under heavyThreshold when it sweeps the bars", async () => {
     // "design" 0.5 is under 0.7, so that decision clears no bar. "old" has no design answer and clears.
     const { design: _design, ...old } = all(0.8);
