@@ -32,11 +32,7 @@ export type AttachmentDraft = {
 
 /** A phone keeps pending images across chat switches, but never beyond the workspace. */
 export function useAttachmentDraft(chatId: string | undefined): AttachmentDraft {
-  const phone = usePhone();
   const [drafts, setDrafts] = useState<Record<string, Attachment[]>>({});
-  useEffect(() => {
-    if (!phone) setDrafts((all) => (chatId && all[chatId] ? { [chatId]: all[chatId] } : {}));
-  }, [phone, chatId]);
   return {
     items: (chatId && drafts[chatId]) || [],
     update(change) {

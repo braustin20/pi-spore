@@ -720,7 +720,7 @@ function ChatView({
           <Composer
             hidden={hidden}
             chatId={agentId}
-            attachmentDraft={attachmentDraft}
+            {...(phone ? { attachmentDraft } : {})}
             busy={busy}
             disabled={!active}
             loadCommands={loadCommands}

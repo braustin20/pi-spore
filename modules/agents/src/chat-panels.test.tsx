@@ -572,13 +572,14 @@ describe("chat panels", () => {
     expect(geometry.top).toBe(1240);
   });
 
-  async function attachImage(section: HTMLElement) {
+  async function attachImage(section: HTMLElement, delay?: Promise<void>) {
     vi.stubGlobal(
       "FileReader",
       class {
         result = "data:image/png;base64,ZGF0YQ==";
         onload?: () => void;
-        readAsDataURL() {
+        async readAsDataURL() {
+          await delay;
           this.onload?.();
         }
       },
@@ -590,8 +591,19 @@ describe("chat panels", () => {
     await act(async () => {
       picker.dispatchEvent(new Event("change", { bubbles: true }));
     });
-    expect(section.querySelector('img[alt="draft.png"]')).not.toBeNull();
+    if (!delay) expect(section.querySelector('img[alt="draft.png"]')).not.toBeNull();
   }
+
+  it("discards a desktop image that finishes loading after switching chats", async () => {
+    const side = { ...agent, id: "other", kind: "side" } as const;
+    const { section, select } = await renderChat([], false, [agent, side]);
+    const read = Promise.withResolvers<void>();
+    await attachImage(section, read.promise);
+    await select(side.id);
+    await act(async () => read.resolve());
+    await select(agent.id);
+    expect(container?.querySelector('img[alt="draft.png"]')).toBeNull();
+  });
 
   it("keeps phone drafts and images with their chat until leaving the workspace", async () => {
     const side = { ...agent, id: "other", kind: "side" } as const;
