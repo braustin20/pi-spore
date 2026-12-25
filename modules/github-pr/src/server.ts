@@ -466,11 +466,11 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
         }
         if (conflicts) {
           parts.push(
-            `PR #${pr.number} has conflicts with ${pr.base}. Merge ${pr.base} into this branch, fix the conflicts, run check and test, and push. Do not force push.`,
+            `PR #${pr.number} has conflicts with ${pr.base}. Get approval for a fresh PR-conflict task with the current tips, independent review, check and test. For a finished run use a new lane. Do not merge locally yourself.`,
           );
         }
         parts.push(
-          "Fix what needs fixing, commit, and push the branch again. Do not force-push. Do not merge or close the pull request.",
+          "Update this PR through the normal workspace or finished-run flow. Do not force-push. Do not merge or close the pull request.",
         );
         return parts.join("\n\n");
       };
@@ -1010,6 +1010,37 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
         declined,
       });
       host.use(RunsKey).setPrOpener(openPullRequest);
+      pipelines.setPrConflictReader(async (owner, request) => {
+        const changed = () =>
+          new ApiError(
+            409,
+            "conflict_changed",
+            "Expected the tracked open PR at the approved base and head",
+          );
+        const row = load(owner.id);
+        if (!row || row.number !== request.number) throw changed();
+        const fresh = await gh.conflictPr(owner.path, row.number);
+        const current = load(owner.id);
+        if (!current || current.number !== row.number || current.url !== row.url) throw changed();
+        const tracked = viewOf(current);
+        if (
+          tracked.state !== "open" ||
+          tracked.number !== request.number ||
+          tracked.url !== row.url ||
+          !row.url.endsWith(`/pull/${request.number}`) ||
+          tracked.line !== owner.line ||
+          tracked.base !== request.base ||
+          tracked.headId !== request.headOid ||
+          fresh.number !== request.number ||
+          fresh.url !== row.url ||
+          fresh.headRefName !== owner.line ||
+          fresh.baseRefName !== request.base ||
+          fresh.baseRefOid !== request.baseOid ||
+          fresh.headRefOid !== request.headOid
+        )
+          throw changed();
+        return row.url;
+      });
 
       /** Files a `workspace-pr` approval for the caller's workspace. Nothing is pushed or created until approve. */
       const requestWorkspacePr = async (

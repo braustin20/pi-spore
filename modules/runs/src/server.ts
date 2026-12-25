@@ -198,6 +198,7 @@ interface MergeCheckpoint {
   attempt: number;
   setup?: true;
   failure?: { action: string; logTail: string };
+  verifiedLane?: string;
 }
 
 /** How much of a failed gate's log goes to the coordinator. */
@@ -287,18 +288,29 @@ const answerMessage = (question: QuestionRow, answer: string) =>
     `Answer: ${answer}`,
   ].join("\n");
 
-const passedMessage = (lane: LaneRow, diffPath: string, cutLines: readonly string[]) =>
+const freshConflict =
+  "For another repair, get a fresh approved PR conflict lane. Do not cut or revise this one.";
+
+const passedMessage = (
+  lane: LaneRow,
+  diffPath: string,
+  cutLines: readonly string[],
+  conflict: boolean,
+) =>
   [
-    `Lane "${lane.name}" (${lane.id}) passed its pipeline. Its diff is the artifact ${diffPath}. Review it, then call merge_lane to merge it, cut_lane to send leftover cuts, or revise_lane for a real fix.`,
+    `Lane "${lane.name}" (${lane.id}) passed its pipeline. Its diff is the artifact ${diffPath}.`,
+    conflict
+      ? `Review both pinned comparisons before merge_lane. ${freshConflict}`
+      : "Review it, then call merge_lane to merge it, cut_lane to send leftover cuts, or revise_lane for a real fix.",
     ...(lane.message ? [lane.message] : []),
     ...cutLines,
   ].join("\n");
 
-const failedMessage = (lane: LaneRow) =>
+const failedMessage = (lane: LaneRow, conflict = false) =>
   [
     `Lane "${lane.name}" (${lane.id}) failed its pipeline.`,
     ...(lane.message ? [lane.message] : []),
-    "You can call revise_lane with a new brief to run it again.",
+    conflict ? freshConflict : "You can call revise_lane with a new brief to run it again.",
   ].join("\n");
 
 const workerGoneMessage = (lane: LaneRow) =>
@@ -313,7 +325,7 @@ const REVISE_PIPELINE = "revise";
 const conflictMessage = (lane: LaneRow, line: string, files: readonly string[]) =>
   [
     `Lane "${lane.name}" (${lane.id}) conflicts with ${line} in: ${files.join(", ")}.`,
-    `The run line did not move. You can call revise_lane with a brief that tells the lane to merge ${line} into its branch and resolve these files.`,
+    "The run line did not move. A revise_lane brief cannot authorize a merge. Stop and agree on a new lane from the current tip.",
   ].join("\n");
 
 const emptyLaneMessage = (lane: LaneRow, line: string) =>
@@ -326,12 +338,13 @@ const gateFailedMessage = (
   lane: LaneRow,
   failure: { action: string; logTail: string },
   diffPath: string,
+  conflict: boolean,
 ) =>
   [
     `Lane "${lane.name}" (${lane.id}) merged, but the gate ${failure.action} failed on the merged tree. The run line did not move.`,
     `The lane's diff is the artifact ${diffPath}. The end of the gate log:`,
     failure.logTail,
-    "You can call revise_lane with a new brief to fix it.",
+    conflict ? freshConflict : "You can call revise_lane with a new brief to fix it.",
   ].join("\n");
 
 /** What the coordinator of a `running` run is told once every lane is merged or declined. */
@@ -755,7 +768,11 @@ export const runsModule: ServerModule = {
         throw new ApiError(404, "lane_not_found", `No lane ${request.laneId} in run ${run.id}`);
       }
       if (!REVISABLE.includes(lane.state)) throw notRevisable(lane);
-      await readBrief(run, request.brief);
+      if (
+        (lane.pipeline_run_id && pipelines.conflictOf(lane.pipeline_run_id)) ||
+        /^PR-conflict\b/.test(await readBrief(run, request.brief))
+      )
+        throw new ApiError(409, "conflict_bound", freshConflict);
       if (request.model) await pipelines.requireModel(request.model, caller.agentId);
       const higher = request.model ? await aboveWorkerTier(request.model) : undefined;
       host.store.transaction(() => {
@@ -1270,19 +1287,23 @@ export const runsModule: ServerModule = {
       const lane = loadLane(subject.laneId);
       if (lane?.state !== "passed" && lane?.state !== "failed") return { next: null };
       const run = requireRun(lane.run_id);
+      const pipelineId = lane.pipeline_run_id as string;
+      const conflict = !!pipelines.conflictOf(pipelineId);
       if (lane.state === "failed") {
         return {
           next: null,
-          commit: () => tellCoordinator(run.id, failedMessage(lane)),
+          commit: () => tellCoordinator(run.id, failedMessage(lane, conflict)),
         };
       }
       const { integrate } = await integrateOf(run.project_id);
       const runWorkspace = workspaces.get(run.workspace_id);
       const laneWorkspace = workspaces.get(lane.workspace_id as string);
-      const diff = await integrate.diff(
-        { path: runWorkspace.path, line: run.line },
-        laneWorkspace.line as string,
-      );
+      const diff = conflict
+        ? await pipelines.conflictDiff(pipelineId)
+        : await integrate.diff(
+            { path: runWorkspace.path, line: run.line },
+            laneWorkspace.line as string,
+          );
       const path = laneDiffPath(run.id, lane.id);
       await artifacts.write({ scope: "workspace", id: run.workspace_id }, path, diff);
       return {
@@ -1290,11 +1311,7 @@ export const runsModule: ServerModule = {
         commit: () =>
           tellCoordinator(
             run.id,
-            passedMessage(
-              lane,
-              path,
-              cutAnswerLines(pipelines.get(lane.pipeline_run_id as string)),
-            ),
+            passedMessage(lane, path, cutAnswerLines(pipelines.get(pipelineId)), conflict),
           ),
       };
     };
@@ -1336,11 +1353,39 @@ export const runsModule: ServerModule = {
     /** The run's worktree and the lane's branch: where a merge happens, and what it merges. */
     const mergeSite = async (run: RunRow, lane: LaneRow) => {
       const { project, integrate } = await integrateOf(run.project_id);
+      const pipelineId = lane.pipeline_run_id as string;
+      const conflict = pipelines.conflictOf(pipelineId);
+      const owner = workspaces.get(run.workspace_id);
+      const worker = workspaces.get(lane.workspace_id as string);
+      const site = { project, integrate, owner, location: { path: owner.path, line: run.line } };
+      if (!conflict) return { ...site, laneLine: worker.line as string, resolution: undefined };
+      const { target, revision } = conflict;
+      const pipeline = pipelines.get(pipelineId);
+      if (
+        !revision ||
+        pipeline.state !== "passed" ||
+        run.state !== "finished" ||
+        target.laneId !== lane.id ||
+        target.ownerId !== owner.id ||
+        target.workspaceId !== worker.id
+      )
+        throw new ApiError(
+          409,
+          "conflict_changed",
+          "Expected the reviewed lane of the finished run",
+        );
       return {
-        project,
-        integrate,
-        location: { path: workspaces.get(run.workspace_id).path, line: run.line },
-        laneLine: workspaces.get(lane.workspace_id as string).line as string,
+        ...site,
+        laneLine: revision,
+        resolution: {
+          head: target.headOid,
+          verify: (phase: "prepare" | "pending") =>
+            pipelines.verifyPrConflict(worker.id, pipeline.brief, {
+              target,
+              revision,
+              phase,
+            }),
+        },
       };
     };
 
@@ -1384,7 +1429,9 @@ export const runsModule: ServerModule = {
       if (!lane) return { next: null };
       setMergeStep(lane.id, "merging");
       const run = requireRun(lane.run_id);
-      const { project, integrate, location, laneLine } = await mergeSite(run, lane);
+      const { project, integrate, location, laneLine, resolution } = await mergeSite(run, lane);
+      await resolution?.verify("prepare");
+      if (!mergingLane(subject)) return { next: null };
       // A restart may have left an earlier try of this merge in progress.
       await integrate.abort(location);
       // A lane without commits would "merge" as a no-op. Say so instead of showing it as merged.
@@ -1457,8 +1504,24 @@ export const runsModule: ServerModule = {
       const attempt = checkpoint?.attempt ?? 0;
       const action = list[index] as string;
       setMergeStep(lane.id, `gate ${action}`);
+      const conflict = pipelines.conflictOf(lane.pipeline_run_id as string);
       const started = await actions.start(run.workspace_id, action, "pipeline", {
         key: `${run.id}:${lane.id}:${id}:${action}:${attempt}`,
+        ...(conflict && {
+          checkGate: async () => {
+            const project = await projects.get(run.project_id);
+            const verify = projects.vcsFor(project).verifyConflict;
+            if (!verify || !conflict.revision)
+              throw new Error("Cannot verify the pending resolution");
+            const { headOid } = conflict.target;
+            await verify(project, workspaces.get(run.workspace_id), headOid, undefined, {
+              kind: "pending",
+              headOid,
+              laneOid: conflict.revision,
+            });
+            if (!mergingLane(subject)) throw new Error("Lane is no longer merging");
+          },
+        }),
       });
       gateActions.set(run.id, started.id);
       const ended = await actions.wait(started.id).finally(() => gateActions.delete(run.id));
@@ -1484,11 +1547,14 @@ export const runsModule: ServerModule = {
     }: {
       subject: LaneSubject;
       checkpoint: MergeCheckpoint | undefined;
-    }): Promise<StepOutcome<never>> => {
+    }): Promise<StepOutcome<MergeCheckpoint>> => {
       const lane = mergingLane(subject);
       if (!lane) return { next: null };
       const run = requireRun(lane.run_id);
-      const { project, integrate, location, laneLine } = await mergeSite(run, lane);
+      const { project, integrate, location, laneLine, resolution, owner } = await mergeSite(
+        run,
+        lane,
+      );
       const failure = checkpoint?.failure;
       if (failure) {
         const path = `runs/${run.id}/lanes/${lane.id}-gates.diff`;
@@ -1506,7 +1572,7 @@ export const runsModule: ServerModule = {
               `gate ${failure.action} failed`,
               lane.id,
             );
-            tellCoordinator(run.id, gateFailedMessage(lane, failure, path));
+            tellCoordinator(run.id, gateFailedMessage(lane, failure, path, !!resolution));
           },
         };
       }
@@ -1518,8 +1584,32 @@ export const runsModule: ServerModule = {
       // After a restart the commit may already be made. Then the lane adds nothing to the run line, and a second
       // commit would fail on an empty merge.
       setMergeStep(lane.id, "committing");
-      if ((await integrate.diff(location, laneLine)) !== "") {
-        await integrate.commit(location, `Merge lane ${lane.name} (${lane.id})`);
+      const message = `Merge lane ${lane.name} (${lane.id})`;
+      let pinnedHeadId: string | undefined;
+      if (resolution) {
+        const provider = projects.vcsFor(project);
+        let head = await provider.changes?.head(location);
+        if (!head || !provider.verifyConflict)
+          throw new Error("Cannot verify the integrated resolution");
+        // A different HEAD is restart evidence only after this job verified the pending merge on green.
+        if (checkpoint?.verifiedLane !== laneLine) {
+          await resolution.verify("pending");
+          return { next: "finish", checkpoint: { gate: 0, attempt: 0, verifiedLane: laneLine } };
+        }
+        if (head === resolution.head) {
+          await resolution.verify("pending");
+          if (!mergingLane(subject)) return { next: null };
+          head = await integrate.commit(location, message);
+        }
+        await provider.verifyConflict(project, owner, head, undefined, {
+          kind: "integrated",
+          headOid: resolution.head,
+          laneOid: laneLine,
+        });
+        if (!mergingLane(subject)) return { next: null };
+        pinnedHeadId = head;
+      } else if ((await integrate.diff(location, laneLine)) !== "") {
+        await integrate.commit(location, message);
       }
       // The user approved this branch on GitHub with the run PR, so each green merge goes to it. A failed
       // push leaves the lane merged and goes into the message.
@@ -1535,7 +1625,7 @@ export const runsModule: ServerModule = {
               `${project.vcs} projects do not support publish: the provider has no publish capability`,
             );
           }
-          await publish.push(location, run.line);
+          await publish.push(location, run.line, pinnedHeadId);
         } catch (error) {
           if (!(error instanceof ApiError)) throw error;
           pushError = `${error.code}: ${error.message}`;
@@ -1757,6 +1847,17 @@ export const runsModule: ServerModule = {
         runningPipelineId:
           run.state !== "cancelled" && lane.state === "running" ? lane.pipeline_run_id : null,
         runWorkspaceId: run.workspace_id,
+        ...(run.state === "finished" &&
+        ["starting", "running", "passed", "merging"].includes(lane.state)
+          ? {
+              conflictRun: {
+                projectId: run.project_id,
+                line: run.line,
+                base: run.base,
+                fresh: lane.state === "starting" && lane.pipeline_run_id === null,
+              },
+            }
+          : {}),
         openQuestion: (agentId, since) =>
           host.store.get<QuestionRow>(
             `SELECT * FROM runs_questions WHERE lane_id = ? AND agent_id = ? AND state = 'open' AND created_at >= ?

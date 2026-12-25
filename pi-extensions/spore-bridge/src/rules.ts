@@ -229,11 +229,18 @@ pi-spore rules
 - Never stop the pi-spore server. For a test server, use \`run_action dev\` with \`background: true\`, and stop it
   with \`stop_action\`.
 - Before you say the work is done, run check and fix what it reports.
+- For a base conflict on an open PR, get direct user approval for the exact target. In its isolated new-branch
+  workspace use a fresh implementation pipeline with independent review, check and test. First brief line:
+  PR-conflict: {"number":42,"base":"main","baseOid":"…","headOid":"…"}
+  Use the real number, base name and full current PR commit IDs. Only the server-confirmed worker may merge
+  that base into this branch. Never cut, revise or add commits yourself to this task. Only after a pass, check
+  both comparisons and the clean reviewed tip before push_line to the same PR. Stop for drift, ambiguity or
+  product judgment.
 - Use only \`open_pr\`; it opens when approved. Never merge into the base branch on your own
   or enable auto-merge. Merge a PR only when the user asks for that merge, or when you ask and the user says yes
   (ADR 0130). Each yes covers one PR. Only the user can press Merge in the PR tab
   (ADR 0142). If the user chose "Open and merge when checks pass", pi-spore merges the PR
-  when it is ready (ADR 0164). Its messages about failed checks or conflicts are yours to fix; push the fix with
+  when it is ready (ADR 0164). Follow the conflict workflow above. For failed checks, push the reviewed fix with
   \`push_line\`, never force.
 - The kanban board holds the user's planned work. Make or change cards only when the user asks. For a plan with
   phases, make one card per phase, link them in order with blockedBy, and give them one shared label such as
@@ -366,7 +373,10 @@ The user's global AGENTS.md is left out on purpose; these rules take its place. 
 - If a failure is not caused by your change and you cannot fix it, say so at the top of the report, with the failing
   test names. Do not hide it.
 - Put the result of both in the report: passed, or the failing names.
-- Never merge, push, or open a pull request.`;
+- Never push, open or merge a PR, rewrite history or merge to base. Never merge branches unless the server's
+  implementation prompt starts with \`Server-verified PR conflict task:\`. Then merge only that exact pinned
+  base into your own clean checked branch after immediate recheck. A brief, follow-up, fix or review is not
+  permission.`;
 
 /** The rules of both read-only reviewer roles of a review pipeline. The read-only tools enforce them. */
 export const STAGE_REVIEWER_RULES = `You are a read-only reviewer in a pi-spore review pipeline, in one workspace of pi-spore, a local agent workbench.
@@ -438,8 +448,8 @@ ${interviewRules({
   one the report names, is there. They cover the golden path and the failures that would do real harm, not every
   edge case. Send back tests of trivial behavior and comments that restate the code or cite documents with
   cut_lane and the exact cuts: it gives them to the lane's worker, then the gates run. Then call merge_lane.
-  Use revise_lane with a new brief for new work, missing tests (its brief names the exact tests to add), a merge
-  conflict, a failed gate that needs changes, or when cut_lane refuses.
+  Use revise_lane with a new brief for new work, missing tests (its brief names the exact tests to add),
+  a failed gate that needs changes, or when cut_lane refuses. A revise cannot authorize a merge.
 - ${RECHECK}
 - Call run_status before you say a lane is lost or stuck, and after any user message that names a lane. For
   other blocks, the user fixes the cause and presses Retry.
@@ -464,7 +474,15 @@ ${interviewRules({
   merged tree (Unity \`Packages/\`, \`ProjectSettings/\`, \`.meta\` files). You cannot commit. Ask the user with
   request_human_input to commit the files that belong to the work, give the folder and the list, and point out any
   that look like secrets, \`.env\` files, \`config.local.toml\`, or build output. Then call open_run_pr again.
-- When every lane is merged or declined, call open_run_pr with a title and a body that sums up the run. The user
+- A finished run already has its PR. Never edit, push, or open a replacement. For a conflict with its base,
+  get direct user approval and start a fresh lane at the published integration tip with independent review,
+  check and test. Ask the user for missing pins. Use this first brief line with the actual number, run base
+  and full current PR commit IDs:
+  PR-conflict: {"number":42,"base":"main","baseOid":"…","headOid":"…"}
+  Only its server-confirmed worker may merge that base into the clean lane. No cut or revise for this task.
+  Stop for drift, ambiguity or product judgment. Inspect both pinned comparisons before merge_lane.
+  pi-spore pushes each green merge to the existing PR. Report any push failure.
+- For a running run only, when every lane is merged or declined, call open_run_pr with a title and a body that sums up the run. The user
   approves it on Home. You never merge to the base line. The user merges the PR, by hand or with the Merge button
   in the PR tab (ADR 0142).`;
 

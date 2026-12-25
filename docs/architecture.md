@@ -763,6 +763,7 @@ export interface VcsProvider {
   lines?: { list(project) };                             // branches (git)
   changes?: ChangeOps;                                   // scopes, files, diffs, records (git)
   evidence?: { identity(path); inspect(project, workspace, protection, input) }; // restricted file evidence
+  verifyConflict?(project, workspace, revision, published?, result?); // checkout, PR tips and merge result (git)
   publish?: PublishOps;                                  // push a line, never force (git)
   integrate?: IntegrateOps;                              // join lines in a run's copy (git)
 }
@@ -960,6 +961,19 @@ fail_first = "artifact"
   turn or a last fix covered ends with `. Fixed`, `. Declined: <reason>`, or `. No response` (ADR 0209, ADR 0214). A passed run's message
   says to read the diff. A lane run gets none: the
   runs module tells its coordinator (section 9).
+- **PR conflict repair** ([ADR 0258](decisions/0258-pinned-pr-conflict-repair.md)). A first brief line of
+  `PR-conflict: {"number":42,"base":"main","baseOid":"…","headOid":"…"}` with full commit IDs requests a
+  verified merge. Only fresh implementation with independent review, check and test qualifies. Pipelines stores
+  the checked PR and workspace identities in `pipelines_runs.pr_review` instead of a decline. It rechecks before
+  task and fix dispatch, including replacements. Only the confirmed task may merge the base by ID, after the
+  worker's own immediate recheck. A cut, revise, review-only run or brief alone cannot grant this permission.
+  After a failed or stopped repair, an unmarked run requires a clean checkout at the original head.
+  - The nearest first-parent merge must have exactly the original head then the pinned base as parents. Linear
+    fixes must descend from the checked result. Pin the clean head and gate definitions even for nonrepeatable
+    tests. Review the result against both pinned commits, with one digest covering both omission inventories.
+    Every reviewer and gate must cover that revision. Allow a fix only when all reviewers can return within
+    their rounds and no earlier group would be skipped. No unreviewed last fix, polish or round-limit bypass.
+    Check the evidence, PR and worktrees again before passing. A failure cannot fall back to ordinary review.
 - **Review of a declined PR** ([ADR 0244](decisions/0244-declined-workspace-pr.md)). Only the requesting
   ordinary orchestrator, with no replacement approval pending, may pass `review` through the bridge. The server
   checks the actual decline. No skip option on user runs. The selected declared
@@ -1374,7 +1388,8 @@ The `runs` module (not core, requires `projects`, `workspaces`, `agents`, `artif
     workspace and delivers it to the coordinator, or delivers the failure.
   - `afterRunEnded` moves the lane to `passed` or `failed` in the pipeline's own transaction.
   - `revise_lane` sends a `passed` or `failed` lane back with a new brief (409 `lane_not_revisable` otherwise). It
-    is the answer to a conflict, a red gate, new work, or missing tests. `launch` starts the built-in `revise` pipeline with the
+    is for a red gate, new work, or missing tests, not permission to merge. A verified PR conflict lane refuses
+    cuts and revisions. `launch` starts the built-in `revise` pipeline with the
     lane's last pipeline run as `previousRunId` (ADR 0158): the lane's worker chat gets the brief, then one
     reviewer and the gates check it. When that worker chat is gone (deleted or closed) or the lane has no earlier
     run, the lane's own pipeline runs from the first stage, and the coordinator is told why.
@@ -1422,6 +1437,11 @@ The `runs` module (not core, requires `projects`, `workspaces`, `agents`, `artif
   `finished` run, `finish` pushes the run line after the commit with the VCS `publish` push, never forced, so the
   open PR shows the merge (ADR 0165). The message says so and never names `open_run_pr`. A failed push leaves the
   lane `merged`, and the message gives the error and says the PR does not show the merge.
+  For a PR conflict lane, the coordinator gets both reviewed comparisons. Recheck the PR, owner and lane before
+  merging the reviewed commit by ID, not the movable lane branch. After green gates, require the original run
+  tip, only that lane as `MERGE_HEAD`, its exact tree in the index and no other edits. Checkpoint this before
+  committing. Verify the integration commit's parents and tree and push that exact commit by ID, including
+  on restart.
   Each step keeps its name in memory, as the lane's `mergeStep`: `merging`, `gate <action>` (also `gate setup`),
   `committing`, `pushing`.
   The Runs panel chip reads `Merging: <step>`. `publish` also sets the coordinator's working label under source `runs`,
@@ -2276,6 +2296,15 @@ Requirements R9.
   with the same errors. The module also sets the same function as the runs module's PR opener with `RunsKey.setPrOpener`, so the runs
   module opens a run's PR when the user approves a `run-pr` approval (section 9) and does not depend on this module
   (kanban requires runs, and this module requires kanban).
+- `PipelinesKey.verifyPrConflict` verifies an explicit PR conflict target for implementation, review and lane
+  integration (sections 8 and 9). `github-pr` registers a reader that compares the tracked open PR with fresh `gh pr view`
+  evidence: same repository, URL, number, branches and approved commits. The worker needs its original isolated
+  worktree on its own new branch. For a fresh lane the runs lookup must identify a finished run. Its workspace
+  owns the PR and its integration tip must match the PR head. The lane starts at that tip, not at the PR base.
+  Git checks both remote tips and obtains a missing base commit by ID with an empty fetch refmap, without moving
+  branches. It refuses a shared branch, wrong revision, dirty index, changed or untracked files or pending operation.
+  A later check takes the original target and expected worker revision; the PR and integration tips stay pinned
+  until integration. Only the expected pending lane merge is allowed in the run worktree during that step.
 - Workspace PR by approval (ADR 0163). The module sets the bridge's requester with `BridgeKey.setPrRequester`, so
   the bridge does not depend on it. `open_pr` (bridge `POST /api/bridge/workspace/pr`, refusing read-only callers
   with 403 `read_only_chat` and planner chats with 403 `planner_workspace`)
