@@ -48,6 +48,7 @@ export interface DeliveryOptions {
   whileBusy: "steer" | "followUp";
   context?: DeliveryQuery | DeliveryNotice;
   continuation?: boolean;
+  chatBound?: boolean;
   peer?: "peer" | "peer-notice";
   images: { type: "image"; data: string; mimeType: string }[];
 }
@@ -180,7 +181,7 @@ export class Deliveries {
   /** Deletes the agent's pending rows and cancels their jobs. */
   drop(agentId: string, noticesOnly = false): void {
     this.options.store.transaction(() => {
-      const rows = this.pendingRows(agentId, noticesOnly);
+      const rows = this.pendingRows(agentId, noticesOnly ? "notices" : "transferable");
       for (const row of rows) {
         this.options.jobs.cancel(row.job_id);
         this.options.store.run("DELETE FROM agents_deliveries WHERE id = ?", row.id);
@@ -195,7 +196,7 @@ export class Deliveries {
    */
   move(fromAgentId: string, toAgentId: string): void {
     this.options.store.transaction(() => {
-      const rows = this.pendingRows(fromAgentId);
+      const rows = this.pendingRows(fromAgentId, "transferable");
       for (const row of rows) {
         this.options.jobs.cancel(row.job_id);
         this.options.store.run(
@@ -214,8 +215,13 @@ export class Deliveries {
     });
   }
 
-  private pendingRows(agentId: string, noticesOnly = false) {
-    const filter = noticesOnly ? "AND json_extract(options, '$.context.id') IS NOT NULL" : "";
+  private pendingRows(agentId: string, kind?: "notices" | "transferable") {
+    const filter =
+      kind === "notices"
+        ? "AND json_extract(options, '$.context.id') IS NOT NULL"
+        : kind === "transferable"
+          ? "AND json_extract(options, '$.chatBound') IS NOT 1"
+          : "";
     return this.options.store.all<{ id: string; job_id: string; error: string | null }>(
       `SELECT id, job_id, error FROM agents_deliveries WHERE agent_id = ? AND state = 'pending' AND job_id IS NOT NULL
        ${filter} ORDER BY created_at, id`,

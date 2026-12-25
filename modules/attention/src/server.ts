@@ -1009,6 +1009,7 @@ export const createAttentionModule = ({
 
     host.routes.post("/questions/:id/answer", async (c) => {
       const request = parseJsonBody(AnswerQuestionRequest, await c.req.text(), "answer");
+      const checkPlan = await projectQuestions.prepareHomePlanCheck(c.req.param("id"));
       const question = host.store.transaction(() => {
         const row = load(c.req.param("id"));
         if (row.state === "closed") {
@@ -1049,6 +1050,7 @@ export const createAttentionModule = ({
                     `${index + 1}. ${step.prompt.trim().split("\n")[0]}\nAnswer: ${texts[index]}`,
                 )
                 .join("\n\n");
+        if (checkPlan && !checkPlan()) return;
         const now = host.now();
         host.store.run(
           "UPDATE attention_questions SET state = 'answered', answer = ?, answered_at = ? WHERE id = ?",
@@ -1058,10 +1060,13 @@ export const createAttentionModule = ({
         );
         const answered = toQuestion({ ...row, state: "answered", answer, answered_at: now });
         if (workspaces.get(row.workspace_id).state === "archived") return answered;
-        if (!projectQuestions.answerHome(answered, answer))
+        if (!projectQuestions.answerHome(answered, answer, request))
           agents.deliver(row.agent_id, answerMessage(answered, answer), "continuation");
         return answered;
       });
+      // Commit closure of a stale plan before returning the conflict.
+      if (!question)
+        throw new ApiError(409, "plan_changed", "A fresh plan confirmation is required");
       changed();
       return c.json({ question });
     });

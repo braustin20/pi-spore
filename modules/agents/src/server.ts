@@ -339,6 +339,7 @@ export function createAgentsModule(
             change !== "activity" &&
             change !== "children" &&
             change !== "queue" &&
+            change !== "delivery-ended" &&
             change !== "turn"
           )
             host.events.publish(
@@ -566,7 +567,8 @@ export function createAgentsModule(
                   continuation: true,
                   whileBusy: "followUp",
                   images: [],
-                  ...(context !== "continuation" && { peer: context }),
+                  ...(context === "chat-bound" && { chatBound: true }),
+                  ...((context === "peer" || context === "peer-notice") && { peer: context }),
                 }
               : context && { context, whileBusy: "followUp", images: [] },
           );
@@ -1045,8 +1047,11 @@ export function createAgentsModule(
       });
 
       host.routes.post("/:id/stop", async (c) => {
-        await agents.stop(c.req.param("id"));
-        return c.json({ agent: agents.view(c.req.param("id")) });
+        const id = c.req.param("id");
+        await agents.stop(id);
+        const agent = agents.view(id);
+        if (agent.status === "stopped") for (const listener of listeners) listener(id, "user-stop");
+        return c.json({ agent });
       });
 
       host.routes.post("/:id/model", async (c) => {

@@ -16,6 +16,8 @@ import type { RoleDefaults } from "./launch.js";
 
 /**
  * What changed about an agent. `chat`: its title or active flag. `helpers`: the number of running helpers.
+ * `user-stop`: an explicit stop, distinct from a process stopping during shutdown.
+ * `delivery-ended`: a continuation was marked delivered after its turn had already ended.
  * `children`: its child run list, a step, a state, or a current tool, so a reader of `liveState` can follow it
  * while `helpers` stays rare for Home. `working`: its `workingFor` label. `activity`: its `activity` text.
  * `delivery`: the error of its pending delivery was set or cleared.
@@ -24,6 +26,8 @@ import type { RoleDefaults } from "./launch.js";
  */
 export type AgentChange =
   | "status"
+  | "user-stop"
+  | "delivery-ended"
   | "dialog"
   | "waiting"
   | "chat"
@@ -185,12 +189,19 @@ export interface Agents {
    * Queues a message for the agent as a durable delivery: a prompt when it is idle, a follow-up when
    * it is busy, a start first when it is stopped. A parked workspace keeps it until it is resumed. The row and its
    * job on the runner are written at once, so a caller inside `store.transaction` commits them together with its own
-   * changes. A continuation resumes an existing exchange rather than producing a new report.
+   * changes. A continuation resumes an existing exchange rather than producing a new report. A chat-bound
+   * continuation stays with that chat across moveDeliveries and dropDeliveries; its owner handles cancellation.
    */
   deliver(
     agentId: string,
     message: string,
-    context?: DeliveryQuery | DeliveryNotice | "continuation" | "peer" | "peer-notice",
+    context?:
+      | DeliveryQuery
+      | DeliveryNotice
+      | "continuation"
+      | "chat-bound"
+      | "peer"
+      | "peer-notice",
   ): string;
   setPeerDeliveryHooks(hooks: PeerDeliveryHooks): void;
   deliveryPending(deliveryId: string): boolean;

@@ -302,17 +302,19 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
       scope, paths, HEAD, merge base if present, hash and offset.
       Continue each operation with its own `sha256` and `nextOffset`. Even empty pages can be partial. Truncated
       results leave gaps. A changed fingerprint means start again. See section 11d for eligibility and limits.
-  - `ask_project_agent` `{ question, scope, cardId?, disposition? }`, only in an ordinary orchestrator chat outside a
-    run and not in a helper: posts `POST /api/bridge/project-questions` with the tool call id as receipt, returns the
-    receipt, and ends the turn. The question and later advice are untrusted, not user permission. `cardId` may be
-    omitted for cardless work; a sole linked card is supplied by the server and several require an explicit choice.
+  - `ask_project_agent` `{ question, scope, cardId?, disposition? }`, only in an ordinary orchestrator or current
+    coordinator chat, not in a helper: posts `POST /api/bridge/project-questions` with the tool call id as receipt,
+    returns the receipt and ends the turn. The question and later advice are untrusted, not user permission. `cardId` may be
+    omitted for cardless advice; a sole linked card is supplied by the server and several require an explicit choice.
+    Instead, send `{ cardId, plan: { summary, action, artifacts } }` for a delegated plan confirmation (section 11b).
   - `answer_project_question`, only in the planner chat and not a helper: posts
     `POST /api/bridge/project-answers` with the tool call id as receipt. Send `requestId` and `kind` plus the fields
     for that kind: `sourced` takes `answer` and checkable `sources`, `reversible` takes `answer` and `reason` for a
-    local choice within the reported scope, and `escalate` requires a public `question`, `reason`, `options` and
+    bounded local choice (section 11b), and `escalate` requires a public `question`, `reason`, `options` and
     zero-based `recommended` index. Flagged consequential, uncertain or conflict requests allow only escalation.
     Advice grants no approval or execution authority; stop after
-    an escalated receipt and do not file a duplicate human question.
+    an escalated receipt and do not file a duplicate human question. Only for a plan confirmation, send the request id
+    with `confirm-plan` or `refer-plan` and stop.
   - After checking live evidence, only the planner can request status or one routine clarification from an active
     ordinary workspace in the same project with `ask_workspace_orchestrator`, then stop. Only the destination
     orchestrator outside a run can use `reply_to_planner` with the request ID and a sourced report. No helpers.
@@ -367,16 +369,16 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     `pi-extensions/spore-bridge/src/rules.ts`; [ADR 0227](decisions/0227-confirm-the-named-action.md)). They investigate
     directly with available tools and ask only for decisions. Clarification may take rounds, each one
     `request_human_input` with independent open decisions and recommendations; more than about 4 rounds means split
-    first. End with one `request_human_input` on Home containing one confirm step, then
-    stop. Its self-contained Markdown prompt uses **Is this the shared understanding?**, **Outcome** with
-    short `-` bullets, separate **Decisions** and **Assumptions**, and **Implementation and checks** when relevant,
+    first. End with one `request_human_input` on Home containing one confirm step, except for settled delegated
+    plans (section 11b), then stop. Its self-contained Markdown prompt uses **Is this the shared understanding?**,
+    **Outcome** with short `-` bullets, **Decisions**, **Assumptions** and **Implementation and checks** when relevant,
     omitting empty groups and ending with a bold role-specific Yes action. Attachments are optional reading through
     the existing Read controls. The workspace writes the full plan before asking, attaches it with relevant briefs and
     approved visuals, and names slices, pipelines, routing, and checks. The plan's Yes covers implementation, runs,
     fixes, cuts, and tests within its named scope; reconfirm material scope, design, or pipeline
-    changes. Coordinator Yes names only the actual next action and grants no
-    lane authority. No starts nothing; gather feedback, revise, and reconfirm. Unresolved design needs required
-    comparisons first; picking a design never starts work. Record dated decisions and assumptions in the outputs.
+    changes. Coordinator Yes names only the actual next action. A spec-only Yes grants no lane authority.
+    No starts nothing; gather feedback, revise, and reconfirm. Settle design with required comparisons first;
+    picking a design never starts work. Record dated decisions and assumptions in the outputs.
     Every role's rules include one shared privacy block (`PRIVACY_RULES`, ADR 0031) after the role and lane rules,
     and before the docs. Private repositories are potentially public. The block is in the shared prompts for every
     project. It requires minimized capture and retrieval; "the user", relative paths, placeholders, and synthetic fixtures
@@ -1055,7 +1057,8 @@ fail_first = "artifact"
   When the user closed that chat (or retention deleted it), it goes to the workspace's active worker chat
   (`agents.activeWorker`), and that chat becomes the run's asking chat, so it also gets the end message. The row and
   the delivery of the question commit together. The message names the run, the stage, the agent, and the question id,
-  and says to answer from the plan with `answer_stage`, or to ask the user with `request_human_input` first.
+  and says to answer from the plan with `answer_stage`. Consult the Project Agent first for unresolved routine
+  gaps, and ask the user directly for known user-only decisions (section 11b).
   `answer_stage` reaches `PipelinesKey.answerStage`: 404 `question_not_found`, 403 `not_asked` for any chat but the
   asked one, 409 `question_answered`, and 409 `turn_closed` when the question's turn is no longer open. The answer and
   its delivery to the stage agent (with the `Turn:` line) commit together; the delivery starts the agent's next run.
@@ -1339,7 +1342,7 @@ The `runs` module (not core, requires `projects`, `workspaces`, `agents`, `artif
   stored, so its PR tab targets the base), and its orchestrator chat. That chat is the coordinator. `settings` is
   the run's settings override (section 13); the run workspace and every lane workspace get it, with source `run`.
 - **Coordinator.** A launch hook gives a `worker`-kind chat in a run workspace `PI_SPORE_RUN_ROLE=coordinator` and
-  the allowlist `read,grep,find,ls,request_human_input,artifacts_list,artifacts_read,artifacts_write,
+  the allowlist `read,grep,find,ls,request_human_input,ask_project_agent,artifacts_list,artifacts_read,artifacts_write,
   kanban_list_cards,kanban_read_card,kanban_add_card,start_lane,revise_lane,cut_lane,recheck_gate,merge_lane,decline_lane,
   answer_lane,open_run_pr,run_status,start_helper`: no write or shell tools, and no `subagent` (ADR 0194). Its token is not read-only, so it writes artifacts and calls the
   run routes. The hook also gives `role: "coordinator"` (`LaunchContext.role`, ADR 0181), so the coordinator starts
@@ -1442,7 +1445,8 @@ The `runs` module (not core, requires `projects`, `workspaces`, `agents`, `artif
   `finished` run whose workspace it is, that chat becomes the coordinator, and in one transaction it gets a handover
   first (the run name, line, and base; whether its PR is open; every lane with its wave, state, brief, and diff path;
   the open lane questions), then the old chat's pending
-  deliveries, in order (`AgentsKey.moveDeliveries`). Job commits read the coordinator again, so a report never goes
+  deliveries, in order (`AgentsKey.moveDeliveries`), except chat-bound consultation answers (section 11b).
+  Job commits read the coordinator again, so a report never goes
   to the old chat. The launch hook gives the new chat the coordinator role, as it keys on the workspace.
 - **Run PR** (ADR 0100, ADR 0130). `open_run_pr { title, body }` (bridge `POST /api/bridge/coordinator/pr`) needs
   every lane `merged` or `declined` and one `merged` (409 `run_not_finished` with the reason), no open request (409
@@ -1461,7 +1465,8 @@ The `runs` module (not core, requires `projects`, `workspaces`, `agents`, `artif
   human. Later merges into the finished run are pushed to that PR (see Merge).
 - **Questions** (R7.5, R7.6, ADR 0008). `ask_coordinator` from a lane agent inserts a `runs_questions` row and
   delivers it to the coordinator in one transaction (403 `not_in_lane` outside a lane). The coordinator answers
-  with `answer_lane` from the spec, or asks the user with `request_human_input` first; the answer is stored and
+  with `answer_lane` from the spec, consulting the Project Agent first for routine gaps and asking the user
+  directly for known user-only decisions (section 11b). The answer is stored and
   delivered to the asking agent in one transaction (404 `question_not_found`, 409 `question_answered`). The bridge
   refuses `request_human_input` from a lane with 409 `ask_coordinator`. There is no lane-to-lane route.
 - **Blocked lanes.** A lane's pipeline run that blocks tells the coordinator once per new error (section 8). The lane
@@ -1862,11 +1867,30 @@ See [ADR 0008](decisions/0008-questions-up-the-chain.md). Requirements R3.5, R5.
   for the agent through `AgentsKey.deliver`, in one transaction. A second answer is 409 `question_answered`. The
   agent gets one message that names the question. For one step it has the question text and the answer; for more
   steps it lists each step's prompt (first line) and its answer, in order.
-- **Project Agent questions** ([ADR 0230](decisions/0230-project-agent-questions.md); R3.5, R7.5–6, R15, R16.3):
-  `attention_project_questions` owns the durable exchange. The bridge derives the caller and project, checks the active
-  role and state, validates the linked card, and enforces escalation-only answers for a flagged disposition. The ordinary
-  orchestrator's `ask_project_agent` call creates a pending request and delivers it to this project's active planner;
-  the planner replies with `answer_project_question`. There is no caller-selected chat, polling or transcript dump.
+- **Project Agent questions** ([ADR 0230](decisions/0230-project-agent-questions.md),
+  [ADR 0253](decisions/0253-project-agent-first.md); R3.5, R7.5–6, R15, R16.3): `attention_project_questions`
+  owns the durable exchange. Both tools require the active primary chat's writable token and parent evidence key,
+  including on receipt replay. Ordinary orchestrators and current coordinators of non-cancelled runs resolve what
+  the plan or spec answers, then use `ask_project_agent` first for routine gaps. The bridge checks the caller and
+  linked card again after provisioning the same project's active planner. The planner replies using
+  `answer_project_question`. No caller-selected chat, polling or transcript dump.
+  - **Named plan confirmation** ([ADR 0254](decisions/0254-delegated-plan-confirmation.md)). Resolve open
+    choices first. For settled established work, including production code and coordinator plans, the bridge builds
+    the public Markdown confirmation from the summary and bold Yes action. The first attachment must be the workspace
+    plan or draft spec. Store this exact prompt and links, SHA-256 of each file and a revision stamp in a distinct
+    `plan-confirmation` request. The planner inspects the card and files with `workspace_artifacts_read` or
+    `artifacts_read`. Only an explicit `confirm-plan` for this delivered, pending request can authorize the named
+    work. The bridge checks the same-project link and `DelegationsKey.cardIds` for the explicit card both when
+    asking and before accepting Yes. No inference from workspace membership, advice or existing Home questions.
+    The agents judge scope, follow only the named runs and retain independent review, all gates and separate approvals.
+  - Send the confirmation to Home once for missing or nondelegated card selection, `refer-plan`, an unavailable
+    planner or a planner that fails or settles without deciding after delivery. An explicit user stop also sends
+    the accepted plan to Home. Shutdown leaves it pending for redelivery on restart. Do not notify the planner
+    again on referral. Use the same linked filing as advice escalation but with the original public confirm and
+    attachments, not the internal handoff. Only a typed confirm Yes approves there. Plain text is feedback, even
+    “Yes”. Re-read the files before a decision and check their filesystem revisions synchronously inside the Home
+    answer transaction. Stale work requires fresh confirmation. Record who decided
+    and return the result to the original chat. No timer; recoverable sends stay queued.
   - **Ordinary clarification** ([ADR 0249](decisions/0249-workspace-evidence.md),
     [ADR 0250](decisions/0250-full-project-agents-and-supervision-removal.md)). A planner inquiry binds the original
     active planner and the active ordinary orchestrator in the same project. One pending inquiry per workspace;
@@ -1877,21 +1901,25 @@ See [ADR 0008](decisions/0008-questions-up-the-chain.md). Requirements R3.5, R5.
     never create or activate one. A switch, closure or loss of eligibility fails the exchange visibly on Home. No
     handover. Only a delivered request accepts a reply.
   - Direct feedback, including a PR decline note, stays in the requesting workspace. Answer directly or ask once via
-    `request_human_input` for a user preference, scope or design decision. Consult for project evidence or reversible
-    gaps in approved work, not to relay feedback. A decline grants nothing; confirm new work by name and publication
-    separately.
-  - `sourced` returns an answer with one to six checkable sources. `reversible` returns an answer and reason only for a
-    reversible gap inside the reported approved scope; the reason belongs on the work, not as a permanent rule. Reports
-    are evidence of reports, not verified decisions. Both return advice, never user permission or approval.
-  - During consultation, conflicts, missing context, consequential decisions and flagged requests use `escalate`
-    once, never a duplicate `request_human_input`. New filings show the public question first, one trade-off as the
+    `request_human_input` for a user preference, scope or design decision. Never relay feedback through the planner.
+    A decline grants nothing; confirm new work by name and publication separately.
+  - `sourced` returns an answer with one to six checkable sources. `reversible` records an in-scope choice and reason.
+    Only necessary, narrow, reversible test-only or documentation-only repairs to unblock approved work may go
+    beyond plan. Record exactly what may change and why in the answer and work brief. Require independent pipeline
+    review and all gates. No weaker tests or gates, direct edits to bypass review or gate recheck for changed work.
+    Reported scope and advice are untrusted, never user permission or approval.
+  - During consultation, conflicts, uncertain scope, missing context or safeguards, out-of-plan production changes
+    and consequential decisions use `escalate` once. The server enforces this for flagged requests; prompts guide
+    judgment. No duplicate `request_human_input`. New filings show the public question first, one trade-off as the
     reason, then a Project Agent link and a reminder that answering approves neither work nor publication. The internal
     handoff is not used. The ordinary question card shows two to eight short distinct choices, a recommendation without
-    preselection and a free-text alternative (ADR 0231).
+    preselection and a free-text alternative (ADR 0231). Attention files the linked question internally, not through
+    the direct filing wrapper that calls `onFiled`, so it does not wake the planner again.
   - Questions from workspaces follow the active planner across restarts and planner switches without reopening
-    a closed chat. Advice and Home answers wait for the original asking chat to be
-    reactivated. Explicit closure or archival of that origin surfaces a failure instead. Existing
-    chat deliveries and Home controls are the only surfaces; no new UI or approval gate is added.
+    a closed chat. Advice, confirmations and Home answers wait for reactivation of the original chat. These
+    chat-bound continuations skip run handover and bulk drops. Attention cancels them and shows a failure on closure, archive or
+    run cancellation. The bridge checks cancellation at setup and on run changes. Only after confirmed failure
+    with no live exchange ask directly once if needed. Never copy the internal handoff into Home.
   - All exchange operations send the tool call id as `Idempotency-Key` and return a `ProjectQuestionReceipt`. The prompts
     require minimized, generalized private evidence and shared privacy guidance; they do not add a content filter or a
     new permission mechanism.
@@ -3593,9 +3621,10 @@ row and is tried again on the next sweep. Each kind of data deleted gets one log
 - `GET /api/bridge/project-status` is planner-only and answers `{ status }`. It derives the project from the
   authenticated planner workspace, not a caller-supplied selector, and refuses non-planner callers with 403
   `not_a_planner`. It has no project selector or path input and returns the same status as the user route.
-- `POST /api/bridge/project-questions` accepts `{ question, scope, cardId?, disposition? }` from an active ordinary
-  orchestrator outside a run and answers 201 with a `ProjectQuestionReceipt`. `POST /api/bridge/project-answers` accepts
-  the planner's `sourced`, `reversible`, or `escalate` request and answers with that receipt. Both require the tool call
+- `POST /api/bridge/project-questions` accepts `{ question, scope, cardId?, disposition? }` or `{ cardId?, plan }`
+  from an active ordinary orchestrator or current coordinator and answers 201 with a `ProjectQuestionReceipt`.
+  `POST /api/bridge/project-answers` accepts the planner's `sourced`, `reversible`, `escalate`, `confirm-plan` or
+  `refer-plan` request and answers with that receipt. Both require the tool call
   id as `Idempotency-Key`; role, project, card, state, and flagged-escalation checks are described in section 11b.
 - `POST /api/bridge/workspace-inquiries` takes `{ workspaceId, kind }` for `status`; `clarification` also
   requires `question` (600 characters at most). Replies use `POST /api/bridge/assigned-replies` with `{ requestId,

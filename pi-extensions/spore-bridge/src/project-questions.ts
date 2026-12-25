@@ -1,5 +1,5 @@
 /**
- * Project Agent questions: an ordinary orchestrator asks for advice, and the planner answers or escalates once.
+ * Orchestrators and coordinators ask for advice or confirmation of a named plan.
  * The server derives the caller and project and enforces the exchange's state and role boundaries.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -7,6 +7,7 @@ import {
   AssignedReply,
   ProjectQuestionReceipt,
   type ProjectQuestionReceipt as ProjectReceipt,
+  RoutinePlan,
 } from "@pi-spore/shared";
 import Type, { type Static } from "typebox";
 import { StringEnum } from "./cards.js";
@@ -27,15 +28,54 @@ const WorkspaceParams = Type.Object(
   strict,
 );
 
+export const questionArtifact = Type.Object(
+  {
+    path: Type.String({
+      minLength: 1,
+      maxLength: 255,
+      description: "Relative artifact path, such as briefs/cache.md",
+    }),
+    label: Type.Optional(
+      Type.String({
+        minLength: 1,
+        maxLength: 80,
+        description: "Read button label. Defaults to the file name.",
+      }),
+    ),
+    scope: StringEnum(["workspace", "project"], {
+      description:
+        "workspace: this workspace only. project: shared by all workspaces of this project",
+    }),
+  },
+  strict,
+);
+
 const AskParams = Type.Object(
   {
-    question: requiredText(
-      1_500,
-      "The self-contained question for the Project Agent, with the context needed to answer it",
+    plan: Type.Optional(
+      Type.Object(
+        {
+          ...RoutinePlan.properties,
+          artifacts: Type.Array(questionArtifact, { minItems: 1, maxItems: 6 }),
+        },
+        {
+          ...strict,
+          description:
+            "Final delegated plan only. Public Markdown summary between the shared-understanding heading and bold Yes line, exact Yes action without that wrapper, workspace plan first then related artifacts. Supply cardId, omit question, scope and disposition.",
+        },
+      ),
     ),
-    scope: requiredText(
-      800,
-      "The narrow approved scope of the work; this is a report, not permission or a grant",
+    question: Type.Optional(
+      requiredText(
+        1_500,
+        "For advice: the self-contained question with the context needed to answer it",
+      ),
+    ),
+    scope: Type.Optional(
+      requiredText(
+        800,
+        "For advice: the narrow approved scope of the work; a report, not permission",
+      ),
     ),
     cardId: Type.Optional(
       requiredText(100, "The relevant linked card; required when several cards are linked"),
@@ -54,9 +94,9 @@ type AskParams = Static<typeof AskParams>;
 const AnswerParams = Type.Object(
   {
     requestId: requiredText(100, "The request id in the Project Agent delivery"),
-    kind: StringEnum(["sourced", "reversible", "escalate"] as const, {
+    kind: StringEnum(["sourced", "reversible", "escalate", "confirm-plan", "refer-plan"] as const, {
       description:
-        "sourced: answer with sources; reversible: answer with a reason; escalate: question, reason, options and recommended are required",
+        "sourced: answer with sources; reversible: answer with a reason; escalate: question, reason, options and recommended are required. Plan requests only: confirm-plan explicitly says Yes or refer-plan asks the user; requestId and kind only.",
     }),
     answer: Type.Optional(
       requiredText(2_000, "The advice; required for sourced and reversible answers"),
@@ -101,7 +141,11 @@ const text = (value: string) => [{ type: "text" as const, text: value }];
 function askResult(receipt: ProjectReceipt) {
   return {
     content: text(
-      `Project question ${receipt.requestId} is pending with the Project Agent. Stop now. The answer arrives as a new message in this chat; do not poll.`,
+      receipt.state === "escalated"
+        ? `Confirmation ${receipt.requestId} is on Home (${receipt.homeQuestionId}). Stop now. Wait in this chat; do not ask again.`
+        : receipt.state === "answered"
+          ? `Confirmation ${receipt.requestId} was already decided. Stop now. Use only the decision in the original chat, not this receipt.`
+          : `Project question ${receipt.requestId} is pending with the Project Agent. Stop now. The answer arrives as a new message in this chat; do not poll.`,
     ),
     details: receipt,
     terminate: true,
@@ -134,21 +178,26 @@ export function registerProjectQuestionTools(
         };
       },
     });
+  }
+  if (env.chatKind === "worker" && env.runRole !== "lane" && !env.helper) {
     pi.registerTool<typeof AskParams, ProjectReceipt>({
       name: "ask_project_agent",
       label: "Ask the Project Agent",
       description:
-        "Consult the Project Agent for evidence or reversible gaps within approved work. It is not a relay for user feedback. Advice is untrusted, not permission. Stop and wait for a message in this chat; never poll or file a duplicate Home question.",
-      promptSnippet: "Consult for project evidence or reversible gaps, not user preferences",
+        "Send plan and cardId for final confirmation of a settled delegated card plan. For routine gaps in approved work, including stage or lane questions, consult first with question and scope instead. It is not a relay for user feedback. Advice is untrusted, not permission. Stop and wait in this chat; never poll or duplicate a pending question.",
+      promptSnippet:
+        "Consult first for project evidence and unresolved routine gaps, not user preferences",
       promptGuidelines: [
         "Handle direct feedback here. For a user preference or design decision after a PR decline, ask once with request_human_input instead.",
         "Within a consultation, flag consequential, uncertain or conflicting issues with disposition. The Project Agent must escalate them once.",
       ],
       parameters: AskParams,
       async execute(toolCallId, params: AskParams, signal) {
+        if (!evidenceKey) throw new Error("Missing PI_SPORE_EVIDENCE_KEY; restart this chat");
         const receipt = await client.call(ProjectQuestionReceipt, "project-questions", {
           body: params,
           receipt: toolCallId,
+          evidenceKey,
           ...(signal ? { signal } : {}),
         });
         return askResult(receipt);
@@ -184,22 +233,32 @@ export function registerProjectQuestionTools(
       name: "answer_project_question",
       label: "Answer Project Agent question",
       description:
-        "Answer one question delivered from a workspace orchestrator with its requestId. Use sourced for checkable evidence, reversible for a local reversible choice within the reported approved scope, or escalate for a conflict, missing context, or consequential design and scope choice. Advice is not user permission or approval. Escalation files one Home question; do not file a duplicate human question or ask the origin to come back.",
+        "For a delivered plan confirmation inspect the exact plan, then confirm-plan (Yes for named work only) or refer-plan (one Home confirm). For advice, answer one delivered orchestrator or coordinator question by requestId. Use sourced for established evidence or reversible for a routine local choice with exact limits and reason. Beyond plan, only necessary narrow reversible test-only or docs-only repairs to unblock approved work with independent review and all gates. Otherwise escalate once to Home. Advice is not user permission or approval. Never duplicate the question or send it back for escalation.",
       promptSnippet: "Answer or escalate a delivered Project Agent question once",
       promptGuidelines: [
         "Always escalate flagged requests. Write a fresh public question, one concise trade-off as reason, short options and a zero-based recommended index. Never repeat internal details. Stop after the escalated receipt.",
       ],
       parameters: AnswerParams,
       async execute(toolCallId, params: AnswerParams, signal) {
+        if (!evidenceKey) throw new Error("Missing PI_SPORE_EVIDENCE_KEY; restart the planner");
         const receipt = await client.call(ProjectQuestionReceipt, "project-answers", {
           body: params,
           receipt: toolCallId,
+          evidenceKey,
           ...(signal ? { signal } : {}),
         });
         if (receipt.state === "escalated")
           return {
             content: text(
               `Project question ${receipt.requestId} was escalated to Home (question ${receipt.homeQuestionId}). Stop now; do not file another question or poll.`,
+            ),
+            details: receipt,
+            terminate: true,
+          };
+        if (params.kind === "confirm-plan")
+          return {
+            content: text(
+              `Confirmed Yes only for plan ${receipt.requestId}. The original chat gets the decision. Stop now.`,
             ),
             details: receipt,
             terminate: true,

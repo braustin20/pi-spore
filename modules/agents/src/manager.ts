@@ -617,7 +617,16 @@ export class AgentManager {
       if (live.pendingContinuation === token) delete live.pendingContinuation;
       live.unstarted.delete(token);
     }
-    return { disposition, commit: context?.commit };
+    if (!continuation) return { disposition, commit: context?.commit };
+    return {
+      disposition,
+      commit: () => {
+        context?.commit?.();
+        // Pi can settle in the same RPC batch as its acknowledgment, before the delivery commits.
+        if (!live.unstarted.size && (live.status === "idle" || live.status === "failed"))
+          this.options.onChange(id, "delivery-ended");
+      },
+    };
   }
 
   /**

@@ -117,7 +117,17 @@ export const AssignedReply = Type.Object(
 );
 export type AssignedReply = Static<typeof AssignedReply>;
 
-export const AskProjectAgentRequest = Type.Object(
+export const RoutinePlan = Type.Object(
+  {
+    summary: requiredText(3400),
+    action: requiredText(500),
+    artifacts: Type.Array(QuestionArtifact, { minItems: 1, maxItems: 6 }),
+  },
+  strict,
+);
+export type RoutinePlan = Static<typeof RoutinePlan>;
+
+const AdviceRequest = Type.Object(
   {
     question: requiredText(1_500),
     scope: requiredText(800),
@@ -133,9 +143,15 @@ export const AskProjectAgentRequest = Type.Object(
   },
   strict,
 );
+export const AskProjectAgentRequest = Type.Union([
+  AdviceRequest,
+  Type.Object({ cardId: Type.Optional(requestId), plan: RoutinePlan }, strict),
+]);
 export type AskProjectAgentRequest = Static<typeof AskProjectAgentRequest>;
 
 export const AnswerProjectQuestionRequest = Type.Union([
+  Type.Object({ requestId, kind: Type.Literal("confirm-plan") }, strict),
+  Type.Object({ requestId, kind: Type.Literal("refer-plan") }, strict),
   Type.Object(
     {
       requestId,

@@ -106,6 +106,7 @@ export function registerPipelineTools(pi: ExtensionAPI, client: BridgeClient, en
     // Pi then runs this message's tool calls one by one, so an artifacts_write before it is done first.
     executionMode: "sequential",
     promptGuidelines: [
+      "Start only runs covered by the named plan Yes. Delegated plan confirmation requires independent review and all gates. Never start from advice or a pending receipt.",
       "Write the slice's brief with artifacts_write first, then call start_pipeline with its path. Then stop and wait for the end message; do not poll.",
     ],
     parameters: Type.Object({
@@ -213,7 +214,7 @@ export function registerPipelineTools(pi: ExtensionAPI, client: BridgeClient, en
       "as a message, and its stage goes on.",
     promptSnippet: "Answer a stage agent's question",
     promptGuidelines: [
-      "Answer from your plan. If the plan does not say, ask the user with request_human_input first, then call answer_stage.",
+      "Answer from your plan. Consult ask_project_agent first for unresolved routine gaps. Wait for the result before calling answer_stage. Keep known user-only decisions direct.",
     ],
     parameters: Type.Object({
       questionId: Type.String({ minLength: 1, description: "The question id in the message" }),

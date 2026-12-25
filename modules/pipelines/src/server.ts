@@ -763,7 +763,7 @@ const questionMessage = (run: RunRow, turn: TurnRow, title: string, question: Qu
   [
     `Stage "${turn.stage}" of pipeline run ${run.id} asks (question ${question.id}). The ${turn.role} agent "${title}" wrote:`,
     question.question,
-    "Answer it from your plan with answer_stage. If the plan does not say, ask the user with request_human_input first, then call answer_stage. The stage waits for your answer.",
+    "Answer from your plan with answer_stage. For unresolved routine gaps consult ask_project_agent first. Use request_human_input for known user-only decisions. Never duplicate a pending question. The stage waits for your answer.",
   ].join("\n");
 
 const answerMessage = (question: QuestionRow, answer: string) =>
