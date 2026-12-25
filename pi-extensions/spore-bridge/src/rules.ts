@@ -493,17 +493,20 @@ function rulesFor(chat: ChatRoles): string {
 }
 
 /**
- * Drops the context files that sit directly in Pi's agent folder (the global AGENTS.md and its variants) and adds
- * the pi-spore rules. Pi rebuilds these options for every run, so this runs on every `before_agent_start`.
+ * Drops the context files that sit directly in Pi's agent folder (the global AGENTS.md and its variants) except for
+ * Project Agents, and adds the pi-spore rules. Pi rebuilds these options for every run, so this runs on every
+ * `before_agent_start`.
  */
 export function applyRules(
   options: PromptOptions,
   agentDir: string,
   chat: ChatRoles = { chatKind: "worker" },
 ): void {
-  const global = resolve(agentDir);
-  options.contextFiles = options.contextFiles.filter(
-    (file) => dirname(resolve(file.path)) !== global,
-  );
+  if (chat.chatKind !== "planner") {
+    const global = resolve(agentDir);
+    options.contextFiles = options.contextFiles.filter(
+      (file) => dirname(resolve(file.path)) !== global,
+    );
+  }
   options.sections[RULES_SECTION] = rulesFor(chat);
 }

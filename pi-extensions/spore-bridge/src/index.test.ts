@@ -12,6 +12,7 @@ import { bridgeEnv } from "./client.js";
 import { STOP_REASON } from "./guard.js";
 import sporeBridge from "./index.js";
 import {
+  applyRules,
   COORDINATOR_RULES,
   DOCS_RULES,
   LANE_RULES,
@@ -743,6 +744,28 @@ describe("spore-bridge", () => {
     expect(SIDE_RULES).toContain("read-only");
   });
 
+  it.each([
+    ["planner", { chatKind: "planner" as const }, true],
+    ["worker", { chatKind: "worker" as const }, false],
+    ["side", { chatKind: "side" as const }, false],
+    ["stage", { chatKind: "stage" as const, stageRole: "worker" as const }, false],
+    ["coordinator", { chatKind: "worker" as const, runRole: "coordinator" as const }, false],
+  ])("handles global AGENTS.md for %s via applyRules", (_name, chat, keepGlobal) => {
+    const globalPath = join("/fake/agent", "AGENTS.md");
+    const projectPath = "/work/project/AGENTS.md";
+    const options = {
+      contextFiles: [
+        { path: globalPath, content: "Global rules" },
+        { path: projectPath, content: "Project rules" },
+      ],
+      sections: {} as Record<string, string>,
+    };
+    applyRules(options, "/fake/agent", chat);
+    expect(options.contextFiles.map((file) => file.path)).toEqual(
+      keepGlobal ? [globalPath, projectPath] : [projectPath],
+    );
+  });
+
   it("gives a Project Agent concise Markdown guidance and supports PI_SPORE_HOME override", async () => {
     vi.stubEnv("PI_SPORE_CHAT_KIND", "planner");
     vi.stubEnv("PI_SPORE_HOME", "");
@@ -753,8 +776,11 @@ describe("spore-bridge", () => {
       assembledRules(`${bundled}\n\n${PROJECT_AGENT_ANSWER_RULES}`),
     );
     expect(bundled).toContain("fully capable Pi coding agent");
+    expect(bundled).toContain("Your normal global Pi and project AGENTS.md instructions apply.");
+    expect(bundled).not.toContain("global AGENTS.md is left out");
     expect(bundled).toContain("kanban_start_card");
     expect(bundled).toContain("pi-spore health");
+    expect(bundled).toContain("pi-spore pr status <workspace> --cached");
     expect(bundled).not.toContain("You cannot change");
     expect(bundled.split("\n").length).toBeLessThanOrEqual(45);
 

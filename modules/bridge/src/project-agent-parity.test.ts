@@ -11,6 +11,12 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  createAgentSession,
+  DefaultResourceLoader,
+  SessionManager,
+  SettingsManager,
+} from "@earendil-works/pi-coding-agent";
 import { actionsModule } from "@pi-spore/mod-actions/server";
 import {
   type Agents,
@@ -48,6 +54,9 @@ import { chat, json, until } from "./testing.js";
 const FAKE_PI = fileURLToPath(new URL("../../agents/test-fixtures/fake-pi.mjs", import.meta.url));
 const FAKE_GH = fileURLToPath(
   new URL("../../github-pr/test-fixtures/fake-gh.mjs", import.meta.url),
+);
+const SPORE_BRIDGE_EXT = fileURLToPath(
+  new URL("../../../pi-extensions/spore-bridge/src/index.ts", import.meta.url),
 );
 
 interface LaunchRecord {
@@ -755,5 +764,217 @@ describe("Project Agent Pi parity and role boundaries", () => {
     );
     expect(ghCalls().filter((call) => call[0] === "pr" && call[1] === "create")).toHaveLength(1);
     expect(git(origin, "branch", "--list", isolatedWs.line as string)).not.toBe("");
+  });
+
+  it("resumes a pre-upgrade Project Agent session cleanly while fresh sessions get full built-in tools", {
+    timeout: 15_000,
+  }, async () => {
+    const { repo } = initGitRepo("session-migration");
+    const agentDir = join(scratch, "migration-agent-dir");
+    const sessionDir = join(scratch, "migration-sessions");
+    mkdirSync(agentDir, { recursive: true });
+    mkdirSync(sessionDir, { recursive: true });
+    const globalAgentsPath = join(agentDir, "AGENTS.md");
+    const globalAgentsContent = "# Global Rules\n\nGLOBAL_AGENTS_MARKER_FOR_MIGRATION\n";
+    writeFileSync(globalAgentsPath, globalAgentsContent);
+
+    const oldTools = [
+      "read",
+      "grep",
+      "find",
+      "ls",
+      "request_human_input",
+      "propose_supervision",
+      "start_helper",
+    ].map((name) => ({
+      name,
+      description: `Legacy tool ${name}`,
+      parameters: { type: "object", properties: {} },
+    }));
+
+    const sessionFile = join(sessionDir, "legacy-planner.jsonl");
+    const entries = [
+      {
+        type: "session",
+        version: 3,
+        id: "legacy-planner-session",
+        timestamp: "2026-12-01T00:00:00.000Z",
+        cwd: repo,
+      },
+      {
+        type: "message",
+        id: "entry-sys-1",
+        parentId: null,
+        timestamp: "2026-12-01T00:00:01.000Z",
+        message: {
+          role: "system",
+          content: "Legacy planner prompt",
+          toolsAdded: oldTools,
+          timestamp: 1_796_083_201_000,
+        },
+      },
+      {
+        type: "message",
+        id: "entry-user-1",
+        parentId: "entry-sys-1",
+        timestamp: "2026-12-01T00:00:02.000Z",
+        message: {
+          role: "user",
+          content: [{ type: "text", text: "Keep this earlier question verbatim." }],
+          timestamp: 1_796_083_202_000,
+        },
+      },
+      {
+        type: "message",
+        id: "entry-asst-1",
+        parentId: "entry-user-1",
+        timestamp: "2026-12-01T00:00:03.000Z",
+        message: {
+          role: "assistant",
+          content: [{ type: "text", text: "Retained earlier assistant reply." }],
+          api: "openai-completions",
+          provider: "fake",
+          model: "fake-1",
+          usage: {
+            input: 10,
+            output: 5,
+            cacheRead: 0,
+            cacheWrite: 0,
+            totalTokens: 15,
+            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+          },
+          stopReason: "stop",
+          timestamp: 1_796_083_203_000,
+        },
+      },
+    ];
+    writeFileSync(sessionFile, `${entries.map((entry) => JSON.stringify(entry)).join("\n")}\n`);
+
+    const savedEnv = {
+      PI_SPORE_URL: process.env.PI_SPORE_URL,
+      PI_SPORE_TOKEN: process.env.PI_SPORE_TOKEN,
+      PI_SPORE_SERVER_PID: process.env.PI_SPORE_SERVER_PID,
+      PI_SPORE_AGENT_ID: process.env.PI_SPORE_AGENT_ID,
+      PI_SPORE_WORKSPACE_ID: process.env.PI_SPORE_WORKSPACE_ID,
+      PI_SPORE_CHAT_KIND: process.env.PI_SPORE_CHAT_KIND,
+      PI_SPORE_RUN_ROLE: process.env.PI_SPORE_RUN_ROLE,
+      PI_SPORE_STAGE_ROLE: process.env.PI_SPORE_STAGE_ROLE,
+      PI_SPORE_HELPER: process.env.PI_SPORE_HELPER,
+      PI_SPORE_EVIDENCE_KEY: process.env.PI_SPORE_EVIDENCE_KEY,
+      PI_SPORE_HOME: process.env.PI_SPORE_HOME,
+    };
+    const restoreEnv = () => {
+      for (const [key, value] of Object.entries(savedEnv)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    };
+
+    try {
+      process.env.PI_SPORE_URL = "http://127.0.0.1:1";
+      process.env.PI_SPORE_TOKEN = "test-planner-token";
+      process.env.PI_SPORE_SERVER_PID = String(process.pid);
+      process.env.PI_SPORE_AGENT_ID = "planner-agent-1";
+      process.env.PI_SPORE_WORKSPACE_ID = "planner-ws-1";
+      process.env.PI_SPORE_CHAT_KIND = "planner";
+      delete process.env.PI_SPORE_RUN_ROLE;
+      delete process.env.PI_SPORE_STAGE_ROLE;
+      delete process.env.PI_SPORE_HELPER;
+      delete process.env.PI_SPORE_EVIDENCE_KEY;
+      delete process.env.PI_SPORE_HOME;
+
+      const settingsManager = SettingsManager.inMemory();
+      const resourceLoader = new DefaultResourceLoader({
+        cwd: repo,
+        agentDir,
+        settingsManager,
+        noExtensions: true,
+        noSkills: true,
+        noPromptTemplates: true,
+        noThemes: true,
+        additionalExtensionPaths: [SPORE_BRIDGE_EXT],
+      });
+      await resourceLoader.reload();
+
+      const resumed = await createAgentSession({
+        cwd: repo,
+        agentDir,
+        settingsManager,
+        resourceLoader,
+        sessionManager: SessionManager.open(sessionFile, sessionDir, repo),
+        excludeTools: ["subagents_enable"],
+      });
+
+      const resumedHistory = resumed.session.messages
+        .filter((message) => message.role === "user" || message.role === "assistant")
+        .map((message) => ({
+          role: message.role,
+          content: message.content,
+        }));
+      expect(resumedHistory).toEqual([
+        { role: "user", content: [{ type: "text", text: "Keep this earlier question verbatim." }] },
+        {
+          role: "assistant",
+          content: [{ type: "text", text: "Retained earlier assistant reply." }],
+        },
+      ]);
+
+      const resumedTools = resumed.session.getActiveToolNames();
+      expect(resumedTools).not.toContain("propose_supervision");
+      expect(resumedTools).not.toContain("start_helper");
+      expect(resumedTools).toEqual(
+        expect.arrayContaining(["check", "run_action", "artifacts_write", "kanban_start_card"]),
+      );
+      // Pi keeps omitted built-in tools inactive when restoring a transcript loadout.
+      expect(resumedTools).not.toContain("bash");
+      expect(resumedTools).not.toContain("edit");
+      expect(resumedTools).not.toContain("write");
+
+      const promptResult = await resumed.session.extensionRunner.emitBeforeAgentStart(
+        { messageType: "user", prompt: "Follow-up question" },
+        {
+          cwd: repo,
+          contextFiles: [{ path: globalAgentsPath, content: globalAgentsContent }],
+          sections: {},
+        },
+      );
+      expect(promptResult.systemPromptOptions.contextFiles).toEqual(
+        expect.arrayContaining([{ path: globalAgentsPath, content: globalAgentsContent }]),
+      );
+      expect(promptResult.systemPromptOptions.sections.pi_spore_rules).toContain(
+        "You are the Project Agent",
+      );
+      expect(promptResult.systemPromptOptions.sections.pi_spore_rules).not.toContain(
+        "global AGENTS.md is left out",
+      );
+      resumed.session.dispose();
+
+      const fresh = await createAgentSession({
+        cwd: repo,
+        agentDir,
+        settingsManager,
+        resourceLoader,
+        sessionManager: SessionManager.inMemory(repo),
+        excludeTools: ["subagents_enable"],
+      });
+      const freshTools = fresh.session.getActiveToolNames();
+      expect(freshTools).toEqual(
+        expect.arrayContaining([
+          "read",
+          "bash",
+          "edit",
+          "write",
+          "check",
+          "run_action",
+          "artifacts_write",
+          "kanban_start_card",
+        ]),
+      );
+      expect(freshTools).not.toContain("propose_supervision");
+      expect(freshTools).not.toContain("start_helper");
+      fresh.session.dispose();
+    } finally {
+      restoreEnv();
+    }
   });
 });

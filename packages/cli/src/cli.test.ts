@@ -1530,7 +1530,9 @@ describe("pi-spore pr", () => {
     const { deps, out, sent } = fakeDeps(() => Response.json(opened));
     expect(await run(["pr", "status", "W1"], deps)).toBe(0);
     expect(sent[0]?.url).toBe("http://127.0.0.1:7420/api/github-pr/workspaces/W1?refresh=1");
-    expect(out).toEqual([
+    expect(await run(["pr", "status", "W1", "--cached"], deps)).toBe(0);
+    expect(sent[1]?.url).toBe("http://127.0.0.1:7420/api/github-pr/workspaces/W1");
+    expect(out.slice(0, 10)).toEqual([
       "#7 open  spore/fix-ui -> main  https://github.com/o/r/pull/7",
       "  Fix UI",
       "Review: review required   Mergeable: conflicts with main",

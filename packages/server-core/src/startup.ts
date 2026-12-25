@@ -278,6 +278,45 @@ export function retireSupervisionState(store: Store, now: () => number, log: Log
       }
     }
 
+    let prWatchesNeutralized = 0;
+    let prWatchJobsCancelled = 0;
+    const wsColOf = (table: string): string | undefined => {
+      if (!hasTable(table)) return undefined;
+      const cols = columnsOf(table);
+      if (cols.has("workspace_id")) return "workspace_id";
+      if (cols.has("workspaceId")) return "workspaceId";
+      return undefined;
+    };
+    const prSources: string[] = [];
+    for (const table of ["github_pr_publications", "github_pr_holds"] as const) {
+      const col = wsColOf(table);
+      if (col) prSources.push(`SELECT ${col} FROM ${table}`);
+    }
+    if (prSources.length > 0 && hasTable("github_pr_prs")) {
+      const prCols = columnsOf("github_pr_prs");
+      if (
+        prCols.has("workspace_id") &&
+        prCols.has("watch_state") &&
+        prCols.has("merge_when_ready")
+      ) {
+        const match = prSources.join(" UNION ");
+        prWatchesNeutralized = store.run(
+          `UPDATE github_pr_prs
+           SET watch_state = 'off', merge_when_ready = 0
+           WHERE workspace_id IN (${match})
+             AND (watch_state != 'off' OR merge_when_ready != 0)`,
+        ).changes;
+        prWatchJobsCancelled = store.run(
+          `UPDATE core_jobs
+           SET state = 'cancelled', run_at = NULL, started_at = NULL, updated_at = ?
+           WHERE kind = 'github-pr.watch'
+             AND state NOT IN ('done', 'cancelled')
+             AND key IN (${match})`,
+          at,
+        ).changes;
+      }
+    }
+
     return {
       jobsCancelled,
       deliveryJobsCancelled,
@@ -286,6 +325,8 @@ export function retireSupervisionState(store: Store, now: () => number, log: Log
       approvalsDeclined,
       questionsClosed,
       runsPaused,
+      prWatchesNeutralized,
+      prWatchJobsCancelled,
     };
   });
 

@@ -48,7 +48,7 @@ const MUTATING = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 const BRIDGE_PREFIX = "/api/bridge/";
 
 const AGENT_SIDE_EFFECT_GET =
-  /^\/api\/agents\/[^/]+\/(?:models|commands|children\/[^/]+\/transcript)\/?$/;
+  /^\/api\/agents\/(?:models|[^/]+\/(?:models|commands|children\/[^/]+\/transcript))\/?$/;
 const GITHUB_PR_WORKSPACE_GET = /^\/api\/github-pr\/workspaces\/[^/]+\/?$/;
 
 /** GET routes that spawn processes, send prompts, or update PR state stay user-token-only. */

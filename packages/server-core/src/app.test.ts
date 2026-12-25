@@ -414,6 +414,7 @@ describe("agent tokens", () => {
       requires: [],
       core: false,
       setup(host) {
+        host.routes.get("/models", (c) => c.json({ ok: true }));
         host.routes.get("/:id", (c) => c.json({ ok: true }));
         host.routes.get("/:id/models", (c) => c.json({ ok: true }));
         host.routes.get("/:id/commands", (c) => c.json({ ok: true }));
@@ -458,6 +459,7 @@ describe("agent tokens", () => {
 
     for (const path of [
       "/api/github-pr/workspaces/w1?refresh=1",
+      "/api/agents/models",
       "/api/agents/a1/models",
       "/api/agents/a1/commands",
       "/api/agents/a1/children/r1/transcript",

@@ -47,7 +47,8 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
   already loads it), `-e <repo>/pi-extensions/spore-bridge` and `-e <repo>/pi-extensions/catalog` (the same way).
   Agents and model probes get `PI_SPORE_HOME`; probes get no bridge URL or token. After the user's skills comes
   `--skill <repo>/pi-skills/project-wiki` (`SPORE_SKILLS`, ADR 0193; skipped the same way). The cwd is the
-  workspace directory. pi-spore's rules come from spore-bridge (ADR 0031), with Project Agent guidance loaded from
+  workspace directory. pi-spore's rules come from spore-bridge (ADR 0031), with Project Agents inheriting global Pi
+  `AGENTS.md` while other roles drop it, and Project Agent guidance loaded from
   `<PI_SPORE_HOME>/project-agent.md` when present and non-whitespace, falling back to
   `pi-extensions/spore-bridge/prompts/project-agent.md` (ADR 0250).
 - Env given to each chat agent (the server's env minus `ORCA_*` and `HERDR_*`): `PI_SPORE_URL`, `PI_SPORE_TOKEN` (this
@@ -122,8 +123,9 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     `agentOverrides.orchestrator` (ADR 0175), launch with `WORKSPACE_CHAT_TOOLS`
     (`--exclude-tools subagents_enable`, no `--tools` allowlist and no `--exclude-tools mcp__*`) so they inherit
     Pi's normal tools, user-enabled extensions, skills, prompt templates, MCP servers, and `subagent`, receive a
-    non-`readOnly` bridge token with `readApi: true` (allowing read-only `GET /api/*` CLI and API inspection while
-    mutations stay user-only), and set `PI_SPORE_CHAT_KIND=planner`. A launch hook that gives a planner chat tools
+    non-`readOnly` bridge token with `readApi: true` (allowing read-only `GET /api/*` CLI and API inspection such as
+    `pi-spore pr status <workspace> --cached`, while mutations and side-effecting `GET` routes including
+    `GET /api/agents/models` stay user-only), inherit global Pi `AGENTS.md`, and set `PI_SPORE_CHAT_KIND=planner`. A launch hook that gives a planner chat tools
     fails the launch. Side chats in it answer 409 `planner_no_side_chats`. The bridge lets a Project Agent manage
     cards across columns, request `kanban_start_card` (Home `card-start` approval), read and write artifacts, run
     project actions (`check`, `run_action`, `stop_action`), inspect `project_status` and workspace evidence, make
@@ -133,7 +135,9 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     it does not block removing the project. Kanban pickers leave it out.
     Each conversation has its own chat id and session. New chat starts empty, without a fork or a transcript
     import. An inactive chat stays readable until closed; Make active resumes that chat instead of seeding a new
-    one. The usual busy, close and retention rules apply.
+    one. Pre-upgrade Project Agent chats remain readable with their history, drop removed supervision tools, and
+    activate new extension tools, but Pi keeps `bash`, `edit`, and `write` inactive from the recorded transcript
+    loadout; use New chat to get the full built-in toolset. The usual busy, close and retention rules apply.
   - **First-task orientation** ([ADR 0223](decisions/0223-planner-knowledge.md)). Only the planner, not helpers,
     watches Pi's user `message_start`. Before Pi records the message, spore-bridge checks the active branch for
     earlier conversation, compaction or a branch summary. A fresh task supplies the query from its first text
@@ -332,11 +336,12 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     `{ scope, path, content }`, which replaces a file at that path. The bridge takes the folder from the token,
     never from the request. Read-only side chats and stage reviewers may list and read; a write answers 403
     `read_only_chat`.
-  - Every run of the agent replaces the global `AGENTS.md` in the prompt with pi-spore's rules (ADR 0031). Side
-    chats (`PI_SPORE_CHAT_KIND=side`) get side chat rules instead (ADR 0033). Project Agent chats
-    (`PI_SPORE_CHAT_KIND=planner`) load concise Markdown guidance from `<PI_SPORE_HOME>/project-agent.md` when
-    present and non-whitespace, else `pi-extensions/spore-bridge/prompts/project-agent.md`, followed by
-    `PROJECT_AGENT_ANSWER_RULES` for active non-helper planner chats (ADR 0250). Stage agents get stage worker or
+  - Every run of a non-planner agent replaces the global `AGENTS.md` in the prompt with pi-spore's rules (ADR 0031).
+    Side chats (`PI_SPORE_CHAT_KIND=side`) get side chat rules instead (ADR 0033). Project Agent chats
+    (`PI_SPORE_CHAT_KIND=planner`) inherit global Pi `AGENTS.md` and load concise Markdown guidance from
+    `<PI_SPORE_HOME>/project-agent.md` when present and non-whitespace, else
+    `pi-extensions/spore-bridge/prompts/project-agent.md`, followed by `PROJECT_AGENT_ANSWER_RULES` for active
+    non-helper planner chats (ADR 0250). Stage agents get stage worker or
     stage reviewer rules: end every turn with `report`, and, on a bug-fix run, record a fail-first proof for each
     regression test, existing or new (ADR 0241). Reviewers check the brief's tests and the evidence of failure
     without the fix and success with it (section 8). The stage worker runs `check`, then
@@ -720,8 +725,11 @@ See [ADR 0004](decisions/0004-state-in-sqlite.md).
   transaction that cancels non-ended `supervision*.*` jobs, removes stale `assigned` deliveries (excluding active
   ordinary inquiries) and cancels their `agents.delivery` jobs, clears `delivery_id` on historical
   `assignment IS NOT NULL` inquiries, silently declines open `supervision-plan` and `non-code-result` approvals,
-  closes open unlinked (`linked = 0`) supervision Home questions, and pauses held supervised pipeline runs
-  (`paused_at`, clearing `return_id`, `return_error`, and `round_action`).
+  closes open unlinked (`linked = 0`) supervision Home questions, pauses held supervised pipeline runs
+  (`paused_at`, clearing `return_id`, `return_error`, and `round_action`) without touching ordinary runs, and
+  neutralizes formerly-supervised `github_pr_prs` rows matching `github_pr_publications` or `github_pr_holds`
+  (`watch_state = 'off'`, `merge_when_ready = 0`) while cancelling their non-ended `github-pr.watch` jobs and
+  leaving ordinary watched PRs untouched.
 - This is weaker than Pi Durable in one place: a model turn cut off by a crash is not replayed token by token. Pi's
   session file keeps everything up to the last completed message, and the job decides how to continue.
 
@@ -2270,9 +2278,10 @@ Requirements R9.
 | `POST /api/github-pr/workspaces/:id/merge` `{ confirm: true, headId }` | Merges the PR with a merge commit (ADR 0142). |
 | `DELETE /api/github-pr/workspaces/:id/merge-when-ready` | Turns off "merge when checks pass" (ADR 0164). No PR is 404 `no_pr`. |
 
-CLI: `pi-spore pr status <workspace>`, `pi-spore pr open <workspace> [--title t] [--body b] [--base branch]
+CLI: `pi-spore pr status <workspace> [--cached]`, `pi-spore pr open <workspace> [--title t] [--body b] [--base branch]
 [--draft]` (the form defaults fill what is not given), `pi-spore pr push <workspace>`, and `pi-spore pr watch
-<workspace> on|off`.
+<workspace> on|off`. `pr status` sends `?refresh=1` by default; `--cached` reads cached status without refreshing
+GitHub so it works under a Project Agent's `readApi` token.
 
 - The web module adds a PR tab (after Changes) and a "Pull request" panel in Details. The tab asks GitHub on open
   (`refresh=1`) and follows the topic. Without a PR it shows the publish form (title, description, into branch,
@@ -3491,7 +3500,9 @@ row and is tried again on the next sweep. Each kind of data deleted gets one log
   WebSocket). Agent tokens are never accepted. `ApiClient.socketUrl(path)` builds the URL in the page.
 - Routes under `/api/bridge/` are for spore-bridge and take only agent tokens; other `/api/*` routes take the user's
   token, plus read-only `GET /api/*` for Project Agent tokens issued with `readApi: true` (ADR 0032, ADR 0250).
-  All mutating non-bridge routes and WebSockets require the user's token. Card routes (ADR 0100):
+  All mutating non-bridge routes, WebSockets, and side-effecting `GET` routes (`GET /api/agents/models`,
+  `GET /api/agents/:id/models`, `GET /api/agents/:id/commands`, child transcripts, and
+  `GET /api/github-pr/workspaces/:id?refresh=1`) require the user's token. Card routes (ADR 0100):
   `GET /api/bridge/cards?label=&column=`, `GET /api/bridge/cards/:id` (one card with its body; a read-only token may
   read), `POST /api/bridge/cards`, `POST /api/bridge/cards/:id` (change), and `POST /api/bridge/cards/:id/start`
   (files an approval). The mutating ones refuse read-only chats (`side`, reviewer `stage`) with 403 `read_only_chat`.
@@ -3579,7 +3590,7 @@ row and is tried again on the next sweep. Each kind of data deleted gets one log
 
   | Route | Does |
   |---|---|
-  | `GET /api/agents/models` | The models Pi offers, `{ models }`, even without a chat (ADR 0120). Each model with known reasoning support has `thinkingLevels` from Pi's `getSupportedThinkingLevels` (ADR 0215). Starts a short-lived Pi process that counts against `agents.maxLive`; cached for 60 s. 502 `models_unavailable` if Pi fails or answers badly. A model listed in `tiers` in `settings.json` has its router `tier`. The tiers are read on each call, not cached. If `settings.json` is bad, the models still list without tiers, and `tierError` names the problem. |
+  | `GET /api/agents/models` | The models Pi offers, `{ models }`, even without a chat (ADR 0120). User token only (`readApi` agent tokens get 401 because it can start a short-lived Pi process, ADR 0250). Each model with known reasoning support has `thinkingLevels` from Pi's `getSupportedThinkingLevels` (ADR 0215). Starts a short-lived Pi process that counts against `agents.maxLive`; cached for 60 s. 502 `models_unavailable` if Pi fails or answers badly. A model listed in `tiers` in `settings.json` has its router `tier`. The tiers are read on each call, not cached. If `settings.json` is bad, the models still list without tiers, and `tierError` names the problem. |
   | `GET /api/agents/role-models` | Each role and subagent type with its saved model and thinking overrides from Pi's `settings.json` (ADR 0181, ADR 0215, section 13). 409 `pi_settings_not_json` or `pi_settings_shape` for a file pi-spore cannot read. |
   | `PUT /api/agents/role-models/:name` | Sets `{ model }` or `{ thinking }`, or clears one with `{ unset: true }` or `{ thinking: null }` respectively. Answers the new list (ADR 0181, ADR 0215). 422 `unknown_model` or `unsupported_thinking`, 404 `unknown_role`. |
   | `GET /api/agents/:id/models` | The chat's models and thinking levels, `{ models, thinkingLevels }`, asked of its Pi process. Models get `tier` and the answer gets `tierError` the same way as above. |

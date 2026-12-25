@@ -3,11 +3,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { defineInterface, type Logger, type ServerModule } from "@pi-spore/module-api";
 import { HealthResponse, parse } from "@pi-spore/shared";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { AgentTokenStore } from "./agent-tokens.js";
 import { CORE_MIGRATIONS } from "./app.js";
+import { exec as realExec } from "./exec.js";
 import { ensureHome, resolveHome } from "./home.js";
+import { createJobService, realTimer } from "./jobs.js";
+import { SocketRouter } from "./sockets.js";
+import { setupModules } from "./startup.js";
 import { SqliteStore } from "./store.js";
-import { createTestServer, type TestServer } from "./testing.js";
+import { createTestServer, MemoryHub, type TestServer } from "./testing.js";
 
 let server: TestServer | undefined;
 const homes: string[] = [];
@@ -115,16 +120,23 @@ describe("setupModules", () => {
       CREATE TABLE pipelines_runs (
         id TEXT PRIMARY KEY, state TEXT NOT NULL, paused_at INTEGER,
         return_id TEXT, return_error TEXT, round_action TEXT
-      );`,
+      );
+      CREATE TABLE github_pr_prs (
+        workspace_id TEXT PRIMARY KEY, watch_state TEXT NOT NULL,
+        merge_when_ready INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE TABLE github_pr_publications (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL);
+      CREATE TABLE github_pr_holds (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL);`,
     ]);
 
-    const insertJob = (id: string, kind: string, state: string) =>
+    const insertJob = (id: string, kind: string, state: string, key: string | null = null) =>
       seed.run(
         `INSERT INTO core_jobs
            (id, kind, key, subject, state, step, run_at, started_at, attempts, created_at, updated_at)
-         VALUES (?, ?, NULL, '{}', ?, 'step', 999, 100, 0, 1, 1)`,
+         VALUES (?, ?, ?, '{}', ?, 'step', 999, 100, 0, 1, 1)`,
         id,
         kind,
+        key,
         state,
       );
     insertJob("j-sup-run", "supervision.plan", "running");
@@ -134,6 +146,10 @@ describe("setupModules", () => {
     insertJob("j-del-sup", "agents.delivery", "waiting");
     insertJob("j-del-inq", "agents.delivery", "waiting");
     insertJob("j-ordinary", "ordinary.work", "waiting");
+    insertJob("j-pr-pub", "github-pr.watch", "waiting", "w-pub");
+    insertJob("j-pr-hold", "github-pr.watch", "running", "w-hold");
+    insertJob("j-pr-pub-done", "github-pr.watch", "done", "w-pub");
+    insertJob("j-pr-ordinary", "github-pr.watch", "waiting", "w-ordinary");
 
     seed.run("INSERT INTO supervision_versions (id) VALUES ('v1')");
     seed.run(
@@ -189,6 +205,14 @@ describe("setupModules", () => {
               ('r-ordinary', 'running', NULL, NULL, NULL, NULL),
               ('r-done', 'passed', NULL, NULL, NULL, NULL)`,
     );
+    seed.run(`INSERT INTO github_pr_publications (id, workspace_id) VALUES ('pub-1', 'w-pub')`);
+    seed.run(`INSERT INTO github_pr_holds (id, workspace_id) VALUES ('hold-1', 'w-hold')`);
+    seed.run(
+      `INSERT INTO github_pr_prs (workspace_id, watch_state, merge_when_ready)
+       VALUES ('w-pub', 'watching', 1),
+              ('w-hold', 'off', 1),
+              ('w-ordinary', 'watching', 1)`,
+    );
     seed.close();
 
     const firstLogs: { message: string; fields?: Record<string, unknown> }[] = [];
@@ -209,8 +233,21 @@ describe("setupModules", () => {
       { id: "j-disp-wait", state: "cancelled" },
       { id: "j-ev-int", state: "cancelled" },
       { id: "j-ordinary", state: "waiting" },
+      { id: "j-pr-hold", state: "cancelled" },
+      { id: "j-pr-ordinary", state: "waiting" },
+      { id: "j-pr-pub", state: "cancelled" },
+      { id: "j-pr-pub-done", state: "done" },
       { id: "j-sup-done", state: "done" },
       { id: "j-sup-run", state: "cancelled" },
+    ]);
+    expect(
+      store.all<{ workspace_id: string; watch_state: string; merge_when_ready: number }>(
+        "SELECT workspace_id, watch_state, merge_when_ready FROM github_pr_prs ORDER BY workspace_id",
+      ),
+    ).toEqual([
+      { workspace_id: "w-hold", watch_state: "off", merge_when_ready: 0 },
+      { workspace_id: "w-ordinary", watch_state: "watching", merge_when_ready: 1 },
+      { workspace_id: "w-pub", watch_state: "off", merge_when_ready: 0 },
     ]);
     expect(
       store.all<{ id: string }>("SELECT id FROM agents_deliveries ORDER BY id").map((r) => r.id),
@@ -294,6 +331,8 @@ describe("setupModules", () => {
           approvalsDeclined: 2,
           questionsClosed: 1,
           runsPaused: 2,
+          prWatchesNeutralized: 2,
+          prWatchJobsCancelled: 2,
         },
       },
     ]);
@@ -309,5 +348,179 @@ describe("setupModules", () => {
       log: recordLog(secondLogs),
     });
     expect(secondLogs).toEqual([]);
+  });
+
+  it("rolls back supervision retirement atomically and skips job resume on failure", async () => {
+    const home = mkdtempSync(join(tmpdir(), "pi-spore-retire-atomic-"));
+    homes.push(home);
+    const paths = resolveHome({ PI_SPORE_HOME: home });
+    ensureHome(paths);
+    const store = new SqliteStore(paths.database);
+    try {
+      store.migrate("core", CORE_MIGRATIONS);
+      store.migrate("legacy", [
+        `CREATE TABLE supervision_dispatch_runs (runId TEXT PRIMARY KEY);
+        CREATE TABLE agents_deliveries (
+          id TEXT PRIMARY KEY, state TEXT NOT NULL, job_id TEXT, options TEXT
+        );
+        CREATE TABLE attention_approvals (
+          id TEXT PRIMARY KEY, kind TEXT NOT NULL, state TEXT NOT NULL,
+          outcome TEXT, decided_at INTEGER
+        );
+        CREATE TABLE attention_questions (id TEXT PRIMARY KEY, state TEXT NOT NULL);
+        CREATE TABLE attention_supervised_decisions (home_id TEXT PRIMARY KEY, linked INTEGER NOT NULL);
+        CREATE TABLE pipelines_runs (id TEXT PRIMARY KEY, state TEXT NOT NULL, paused_at INTEGER);
+        CREATE TABLE github_pr_prs (
+          workspace_id TEXT PRIMARY KEY, watch_state TEXT NOT NULL,
+          merge_when_ready INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE github_pr_publications (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL);
+        CREATE TRIGGER crash_pipelines BEFORE UPDATE ON pipelines_runs
+        BEGIN SELECT RAISE(ABORT, 'simulated crash'); END;`,
+      ]);
+      store.run(
+        `INSERT INTO core_jobs
+           (id, kind, key, subject, state, step, run_at, started_at, attempts, created_at, updated_at)
+         VALUES ('j-sup', 'supervision.plan', NULL, '{}', 'running', 'step', 100, 10, 0, 1, 1),
+                ('j-del', 'agents.delivery', NULL, '{}', 'waiting', 'step', 100, 10, 0, 1, 1),
+                ('j-pr', 'github-pr.watch', 'w-pub', '{}', 'waiting', 'step', 100, 10, 0, 1, 1),
+                ('j-probe', 'probe.work', NULL, '{}', 'waiting', 'run', 100, NULL, 0, 1, 1)`,
+      );
+      store.run(
+        `INSERT INTO agents_deliveries (id, state, job_id, options)
+         VALUES ('d-sup', 'pending', 'j-del', '{"assigned":true}')`,
+      );
+      store.run(
+        `INSERT INTO attention_approvals (id, kind, state) VALUES ('ap-1', 'supervision-plan', 'open')`,
+      );
+      store.run(`INSERT INTO attention_questions (id, state) VALUES ('q-1', 'open')`);
+      store.run(`INSERT INTO attention_supervised_decisions (home_id, linked) VALUES ('q-1', 0)`);
+      store.run(`INSERT INTO supervision_dispatch_runs (runId) VALUES ('r-1')`);
+      store.run(
+        `INSERT INTO pipelines_runs (id, state, paused_at) VALUES ('r-1', 'running', NULL)`,
+      );
+      store.run(`INSERT INTO github_pr_publications (id, workspace_id) VALUES ('pub-1', 'w-pub')`);
+      store.run(
+        `INSERT INTO github_pr_prs (workspace_id, watch_state, merge_when_ready)
+         VALUES ('w-pub', 'watching', 1)`,
+      );
+
+      let probeRuns = 0;
+      const probe: ServerModule = {
+        id: "probe",
+        requires: [],
+        core: false,
+        setup(host) {
+          host.jobs.define("probe.work", [
+            {
+              name: "run",
+              run: async () => {
+                probeRuns++;
+                return {};
+              },
+            },
+          ]);
+        },
+      };
+      const logs: Record<string, unknown>[] = [];
+      const log: Logger = {
+        info: (_msg, fields) => {
+          if (fields) logs.push(fields);
+        },
+        warn: () => {},
+        error: () => {},
+      };
+      const makeServices = () => {
+        const jobs = createJobService({
+          store,
+          log,
+          now: () => 2_000,
+          newId: () => "id",
+          timer: realTimer,
+        });
+        return {
+          jobs,
+          services: {
+            events: new MemoryHub(),
+            log,
+            store,
+            home: paths,
+            exec: realExec,
+            now: () => 2_000,
+            newId: () => "id",
+            url: "http://127.0.0.1:7420",
+            agentTokens: new AgentTokenStore(),
+            sockets: new SocketRouter(log),
+            jobs,
+          },
+        };
+      };
+
+      const first = makeServices();
+      const resumeSpy = vi.spyOn(first.jobs, "resume");
+      await expect(setupModules([probe], [], first.services)).rejects.toThrow("simulated crash");
+      expect(resumeSpy).not.toHaveBeenCalled();
+      expect(probeRuns).toBe(0);
+      expect(
+        store.all<{ id: string; state: string }>("SELECT id, state FROM core_jobs ORDER BY id"),
+      ).toEqual([
+        { id: "j-del", state: "waiting" },
+        { id: "j-pr", state: "waiting" },
+        { id: "j-probe", state: "waiting" },
+        { id: "j-sup", state: "running" },
+      ]);
+      expect(store.get("SELECT id FROM agents_deliveries WHERE id = 'd-sup'")).toEqual({
+        id: "d-sup",
+      });
+      expect(store.get("SELECT state FROM attention_approvals WHERE id = 'ap-1'")).toEqual({
+        state: "open",
+      });
+      expect(store.get("SELECT state FROM attention_questions WHERE id = 'q-1'")).toEqual({
+        state: "open",
+      });
+      expect(
+        store.get(
+          "SELECT watch_state, merge_when_ready FROM github_pr_prs WHERE workspace_id = 'w-pub'",
+        ),
+      ).toEqual({ watch_state: "watching", merge_when_ready: 1 });
+      first.jobs.stop();
+
+      store.run("DROP TRIGGER crash_pipelines");
+      const second = makeServices();
+      await setupModules([probe], [], second.services);
+      await vi.waitFor(() => expect(probeRuns).toBe(1));
+      expect(
+        store.all<{ id: string; state: string }>("SELECT id, state FROM core_jobs ORDER BY id"),
+      ).toEqual([
+        { id: "j-del", state: "cancelled" },
+        { id: "j-pr", state: "cancelled" },
+        { id: "j-probe", state: "done" },
+        { id: "j-sup", state: "cancelled" },
+      ]);
+      expect(store.get("SELECT id FROM agents_deliveries WHERE id = 'd-sup'")).toBeUndefined();
+      expect(store.get("SELECT state FROM attention_approvals WHERE id = 'ap-1'")).toEqual({
+        state: "declined",
+      });
+      expect(store.get("SELECT state FROM attention_questions WHERE id = 'q-1'")).toEqual({
+        state: "closed",
+      });
+      expect(
+        store.get(
+          "SELECT watch_state, merge_when_ready FROM github_pr_prs WHERE workspace_id = 'w-pub'",
+        ),
+      ).toEqual({ watch_state: "off", merge_when_ready: 0 });
+      expect(store.get("SELECT paused_at FROM pipelines_runs WHERE id = 'r-1'")).toEqual({
+        paused_at: 2_000,
+      });
+      expect(logs).toHaveLength(1);
+      second.jobs.stop();
+
+      const third = makeServices();
+      await setupModules([probe], [], third.services);
+      expect(logs).toHaveLength(1);
+      third.jobs.stop();
+    } finally {
+      store.close();
+    }
   });
 });

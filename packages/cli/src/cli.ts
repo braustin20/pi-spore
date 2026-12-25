@@ -185,7 +185,7 @@ Commands:
   usage compare <provider/model> <provider/model> [--since <n>d|all] [--project <project>] [--role <r>]
                 [--place local|cloud] [--stage <s>]
                                            Two models side by side
-  pr status <workspace>                    Show the workspace's PR, its checks, and the watch
+  pr status <workspace> [--cached]       Show the workspace's PR, its checks, and the watch
   pr open <workspace> [--title <t>] [--body <b>] [--base <branch>] [--draft]
                                            Push the branch and open a PR on GitHub (outward-facing)
   pr push <workspace>                      Push new commits to the PR's branch (never forced)
@@ -1837,8 +1837,11 @@ async function prCommand(api: Api, deps: CliDeps, args: string[], json: boolean)
   const [sub, ...rest] = args;
   const show = (status: PrStatus) =>
     json ? deps.out(JSON.stringify(status)) : printPr(deps, status);
-  if (sub === "status" && rest.length === 1) {
-    return show(await api.call("GET", `github-pr/workspaces/${rest[0]}?refresh=1`, PrStatus));
+  if (sub === "status") {
+    const { positional, on } = parseArgs(rest, [], ["cached"]);
+    if (positional.length !== 1) throw usageError("pr status takes one workspace id");
+    const query = on.has("cached") ? "" : "?refresh=1";
+    return show(await api.call("GET", `github-pr/workspaces/${positional[0]}${query}`, PrStatus));
   }
   if (sub === "open") {
     const { positional, options, on } = parseArgs(rest, ["title", "body", "base"], ["draft"]);

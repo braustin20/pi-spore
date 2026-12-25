@@ -104,7 +104,7 @@ section, update this map in the same change.
 - [0030](decisions/0030-chats-per-workspace.md): One writing agent per workspace, fresh chats, and read-only side
   chats. Accepted.
 - [0031](decisions/0031-agent-rules-from-spore-bridge.md): spore-bridge replaces the global AGENTS.md in agents
-  with pi-spore's rules. Accepted.
+  with pi-spore's rules. Accepted; amended by 0250 for Project Agents.
 - [0032](decisions/0032-agent-tokens-and-bridge-routes.md): Agent tokens, bridge routes, and receipts through
   idempotency keys. Accepted.
 - [0033](decisions/0033-side-chat-tools-and-closed-questions.md): Side chat tools, and questions of older worker
@@ -340,7 +340,7 @@ section, update this map in the same change.
   Accepted; amends 0008, 0070, 0174, 0218, 0223, 0230 and 0231; amended by 0250.
 - [0250](decisions/0250-full-project-agents-and-supervision-removal.md): Restore normal Pi capabilities for
   Project Agents with concise Markdown guidance and remove supervision. Accepted; supersedes 0232, 0233,
-  0237–0240 and 0245–0248; amends 0008, 0100, 0142, 0162–0164, 0174, 0194, 0218, 0219, 0227, 0230, 0231,
+  0237–0240 and 0245–0248; amends 0008, 0031, 0100, 0142, 0162–0164, 0174, 0194, 0218, 0219, 0227, 0230, 0231,
   0243, 0244 and 0249.
 
 ## Hermes operator docs

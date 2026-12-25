@@ -14,6 +14,7 @@
   [0247](0247-eligible-pr-consent.md),
   [0248](0248-configured-publication.md)
 - Amends: [0008](0008-questions-up-the-chain.md),
+  [0031](0031-agent-rules-from-spore-bridge.md),
   [0100](0100-agent-cards-and-approvals.md),
   [0142](0142-merge-button.md),
   [0162](0162-orchestrator-starts-pipeline-runs.md),
@@ -52,8 +53,14 @@ instructions, using pi-spore's ordinary Kanban, workspace, pipeline, and approva
      or `--exclude-tools mcp__*`. They inherit Pi's normal tools, user-enabled extensions, skills, prompt
      templates, MCP servers, and `subagent` on turn 1 while respecting the user's Pi settings and exclusions.
    - Remove `role === "planner"` from `isReadOnly`. Issue `readApi: true` on the Project Agent's bridge token
-     so it can run read-only `GET /api/*` CLI and HTTP inspection (`pi-spore` read subcommands), while all
-     mutating `/api/*` routes still require the user token.
+     so it can run read-only `GET /api/*` CLI and HTTP inspection (including `pi-spore pr status <workspace> --cached`,
+     which omits `?refresh=1` to avoid mutating PR/Kanban state), while all mutating `/api/*` routes and
+     side-effecting `GET` routes (`GET /api/agents/models`, `GET /api/agents/:id/models`,
+     `GET /api/agents/:id/commands`, child transcripts, and `GET /api/github-pr/workspaces/:id?refresh=1`) stay
+     user-only.
+   - Preserve global Pi `AGENTS.md` files (and variants directly in Pi's agent directory) in
+     `systemPromptOptions.contextFiles` for Project Agents, amending ADR 0031 for Project Agents only;
+     orchestrator (`worker`), side, stage, and coordinator chats continue dropping them.
    - Replace `PLANNER_RULES` with concise Markdown guidance loaded from `<PI_SPORE_HOME>/project-agent.md`
      when present and non-whitespace, falling back to `pi-extensions/spore-bridge/prompts/project-agent.md`.
    - Give Project Agents full access to ordinary card management (`kanban_list_cards`, `kanban_read_card`,
@@ -105,7 +112,14 @@ instructions, using pi-spore's ordinary Kanban, workspace, pipeline, and approva
      - close open unlinked (`linked = 0`) supervision Home questions in `attention_questions` while keeping
        linked (`linked = 1`) ordinary questions open;
      - pause held supervised pipeline runs (`paused_at`) and clear `return_id`, `return_error`, and
-       `round_action`.
+       `round_action`, leaving ordinary running pipeline runs untouched;
+     - neutralize formerly-supervised PR rows in `github_pr_prs` matching `github_pr_publications` or
+       `github_pr_holds` (`watch_state = 'off'`, `merge_when_ready = 0`) and cancel their non-ended
+       `github-pr.watch` jobs, leaving ordinary watched PRs untouched.
+   - Existing pre-upgrade Project Agent chats remain readable with their history intact, drop removed supervision
+     tools, activate newly registered extension tools, and receive the updated guidance and global `AGENTS.md`.
+     Because Pi restores built-in tool selections from the recorded transcript loadout, older chats keep
+     `bash`, `edit`, and `write` inactive; start a new chat (`+ New chat`) to obtain the full built-in toolset.
    - Refuse retries of unregistered job kinds with `409 job_not_retryable`, and guard Home timestamp rendering
      against non-finite or non-positive values so epoch 0 never displays as `1969`.
 

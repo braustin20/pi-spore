@@ -199,6 +199,20 @@ it("retires legacy supervision state cleanly across repeated restarts while pres
   git(workWs.path, "push", "-q", "origin", workLine);
   const headId = git(workWs.path, "rev-parse", "HEAD");
 
+  const { workspace: ordWs } = await json<{ workspace: Workspace }>(
+    await seed.request("POST", "/api/workspaces", {
+      projectId: project.id,
+      name: "ordinary-watched",
+      isolation: "new",
+    }),
+    201,
+  );
+  writeFileSync(join(ordWs.path, "app.txt"), "ordinary\n");
+  git(ordWs.path, "commit", "-qam", "ordinary commit");
+  const ordLine = ordWs.line as string;
+  git(ordWs.path, "push", "-q", "origin", ordLine);
+  const ordHeadId = git(ordWs.path, "rev-parse", "HEAD");
+
   const { workspace: plannerWs } = await json<{ workspace: Workspace }>(
     await seed.request("POST", "/api/workspaces/planner", { projectId: project.id }),
   );
@@ -269,7 +283,7 @@ it("retires legacy supervision state cleanly across repeated restarts while pres
   const openPr = {
     number: 42,
     url: "https://github.com/owner/repo/pull/42",
-    title: "Ordinary PR",
+    title: "Formerly supervised PR",
     state: "open",
     draft: false,
     head: workLine,
@@ -279,14 +293,48 @@ it("retires legacy supervision state cleanly across repeated restarts while pres
     review: "approved",
     checks: [],
   };
+  const ordPr = {
+    number: 43,
+    url: "https://github.com/owner/repo/pull/43",
+    title: "Ordinary watched PR",
+    state: "open",
+    draft: false,
+    head: ordLine,
+    base: "main",
+    headId: ordHeadId,
+    mergeable: "mergeable",
+    review: "approved",
+    checks: [{ name: "ci", state: "pending", conclusion: null, url: null }],
+  };
+  const farFuture = seed.services.now() + 3_600_000;
   seed.store.run(
     `INSERT INTO github_pr_prs
-         (workspace_id, number, url, view, watch_state, tries, interval_ms, created_at, merge_when_ready)
-       VALUES (?, ?, ?, ?, 'off', 0, 30000, 1000, 0)`,
+         (workspace_id, number, url, view, watch_state, tries, interval_ms, created_at, next_poll_at, merge_when_ready)
+       VALUES (?, ?, ?, ?, 'watching', 0, 30000, 1000, ?, 1),
+              (?, ?, ?, ?, 'watching', 0, 30000, 1000, ?, 1)`,
     workWs.id,
     openPr.number,
     openPr.url,
     JSON.stringify(openPr),
+    farFuture,
+    ordWs.id,
+    ordPr.number,
+    ordPr.url,
+    JSON.stringify(ordPr),
+    farFuture,
+  );
+  seed.store.run(
+    `INSERT INTO core_jobs
+         (id, kind, key, subject, state, step, checkpoint, run_at, started_at, attempts, error, created_at, updated_at)
+       VALUES
+         ('job-sup-pr-watch', 'github-pr.watch', ?, ?, 'waiting', 'poll', NULL, ?, NULL, 0, NULL, 1000, 1000),
+         ('job-ord-pr-watch', 'github-pr.watch', ?, ?, 'waiting', 'poll', NULL, ?, NULL, 0, NULL, 1000, 1000)`,
+    workWs.id,
+    JSON.stringify({ workspaceId: workWs.id }),
+    farFuture,
+    ordWs.id,
+    JSON.stringify({ workspaceId: ordWs.id }),
+    farFuture,
   );
   const dbPath = seed.paths.database;
   await stopServer();
@@ -388,7 +436,7 @@ it("retires legacy supervision state cleanly across repeated restarts while pres
       ALTER TABLE pipelines_runs ADD COLUMN committed_return_id TEXT;
     `);
 
-  // Held supervised pipeline run with a waiting pipelines.stage job.
+  // Held supervised pipeline run with a waiting pipelines.stage job, plus an unrelated ordinary running run.
   db.prepare(
     `INSERT INTO pipelines_runs (
          id, workspace_id, pipeline_id, source, path, hash, stages, brief, asking_agent_id,
@@ -399,8 +447,13 @@ it("retires legacy supervision state cleanly across repeated restarts while pres
          '[{"name":"implement","role":"worker","tier":"route"}]',
          'Legacy supervised slice', ?, NULL, 'running', 0, NULL, '[]', 500, NULL, NULL,
          'ret-1', 'waiting on supervision', 'fix'
+       ), (
+         'ord-run-1', ?, 'light', 'builtin', NULL, 'hash',
+         '[{"name":"implement","role":"worker","tier":"route"}]',
+         'Ordinary running slice', ?, NULL, 'running', 0, NULL, '[]', 501, NULL, NULL,
+         NULL, NULL, NULL
        )`,
-  ).run(workWs.id, worker.id);
+  ).run(workWs.id, worker.id, ordWs.id, worker.id);
   db.prepare(
     `INSERT INTO core_jobs
          (id, kind, key, subject, state, step, checkpoint, run_at, started_at, attempts, error, created_at, updated_at)
@@ -500,6 +553,19 @@ it("retires legacy supervision state cleanly across repeated restarts while pres
           reviewDecision: "APPROVED",
           mergeable: "MERGEABLE",
           statusCheckRollup: [],
+        },
+        {
+          number: 43,
+          url: ordPr.url,
+          title: ordPr.title,
+          state: "OPEN",
+          isDraft: false,
+          headRefName: ordLine,
+          baseRefName: "main",
+          headRefOid: ordHeadId,
+          reviewDecision: "APPROVED",
+          mergeable: "MERGEABLE",
+          statusCheckRollup: [{ name: "ci", status: "IN_PROGRESS", conclusion: "" }],
         },
       ],
       calls: [],
@@ -608,7 +674,7 @@ it("retires legacy supervision state cleanly across repeated restarts while pres
       )?.state,
     ).toBe("closed");
 
-    // Held supervised pipeline run stays paused and never spawns stage agents.
+    // Held supervised pipeline run stays paused while unrelated ordinary run stays running.
     const supRun = server.store.get<{
       paused_at: number | null;
       return_id: string | null;
@@ -621,6 +687,10 @@ it("retires legacy supervision state cleanly across repeated restarts while pres
     expect(supRun?.return_id).toBeNull();
     expect(supRun?.return_error).toBeNull();
     expect(supRun?.round_action).toBeNull();
+    const ordRun = server.store.get<{ state: string; paused_at: number | null }>(
+      "SELECT state, paused_at FROM pipelines_runs WHERE id = 'ord-run-1'",
+    );
+    expect(ordRun).toEqual({ state: "running", paused_at: null });
     expect(
       readLaunches(launchLog).filter((entry) => entry.env.PI_SPORE_CHAT_KIND === "stage"),
     ).toHaveLength(0);
@@ -664,7 +734,26 @@ it("retires legacy supervision state cleanly across repeated restarts while pres
     );
     expect(prStatus.pr?.number).toBe(42);
     expect(prStatus.mergeBlocked).toBeUndefined();
+    expect(prStatus.mergeWhenReady).toBe(false);
+    expect(prStatus.watch.state).toBe("off");
     expect("supervised" in prStatus).toBe(false);
+    expect(
+      server.store.get<{ state: string }>(
+        "SELECT state FROM core_jobs WHERE id = 'job-sup-pr-watch'",
+      )?.state,
+    ).toBe("cancelled");
+
+    const ordPrStatus = await json<PrStatus>(
+      await server.request("GET", `/api/github-pr/workspaces/${ordWs.id}`),
+    );
+    expect(ordPrStatus.pr?.number).toBe(43);
+    expect(ordPrStatus.mergeWhenReady).toBe(true);
+    expect(ordPrStatus.watch.state).toBe("watching");
+    expect(
+      server.store.get<{ state: string }>(
+        "SELECT state FROM core_jobs WHERE id = 'job-ord-pr-watch'",
+      )?.state,
+    ).toBe("running");
 
     // Zero external writes, merges, pushes, or network fetches across boots.
     const calls = (JSON.parse(readFileSync(ghState, "utf8")) as { calls?: string[][] }).calls ?? [];
