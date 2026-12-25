@@ -2,8 +2,8 @@
 
 - Status: Accepted; changed by [0173](0173-explore-visual-tasks.md) for the explore rule and by
   [0213](0213-router-reads-measured-local-speed.md) for outcomes per model; brief classification and exploration
-  amended by [0251](0251-route-by-remaining-judgment.md); exploration retired by
-  [0252](0252-reviewed-local-implementation.md).
+  amended by [0255](0255-route-by-remaining-judgment.md); exploration retired by
+  [0256](0256-reviewed-local-implementation.md).
 - Date: 2026-11-08
 - Requirements: R4.2, R4.3, R4.7, R18
 

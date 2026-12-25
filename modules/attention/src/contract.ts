@@ -6,8 +6,12 @@ import type {
   AssignedReply,
   FileQuestionRequest,
   HomeNotice,
+  PeerMessage,
+  PeerReceipt,
+  ProjectPeers,
   ProjectQuestionReceipt,
   Question,
+  RoutinePlan,
   WorkspaceInquiry,
 } from "@pi-spore/shared";
 import type { Static, TSchema } from "typebox";
@@ -45,7 +49,27 @@ export interface ProjectCall {
   hash: string;
 }
 
+export const ProjectPeersKey = defineInterface<{
+  list(caller: BridgeCaller): ProjectPeers;
+  send(caller: BridgeCaller, message: PeerMessage, call: ProjectCall): PeerReceipt;
+}>("attention", "project-peers");
+
+export interface PlanConfirmation {
+  cardId?: string;
+  prompt: string;
+  artifacts: RoutinePlan["artifacts"];
+  revision: string;
+  hashes: string[];
+}
+
 export interface ProjectQuestions {
+  setPlanChecks(checks: {
+    current(caller: BridgeCaller, plan: PlanConfirmation): boolean;
+    eligible(caller: BridgeCaller, cardId?: string): boolean;
+    hashes(caller: BridgeCaller, artifacts: RoutinePlan["artifacts"]): Promise<string[]>;
+  }): void;
+  confirm(caller: BridgeCaller, plan: PlanConfirmation, call: ProjectCall): ProjectQuestionReceipt;
+  failCancelled(isCancelled: (workspaceId: string) => boolean): void;
   setWorkerCheck(check: (caller: BridgeCaller, role: "planner" | "orchestrator") => void): void;
   inquire(
     caller: BridgeCaller,
@@ -62,7 +86,7 @@ export interface ProjectQuestions {
   ask(
     caller: BridgeCaller,
     plannerId: string,
-    request: AskProjectAgentRequest,
+    request: Exclude<AskProjectAgentRequest, { plan: RoutinePlan }>,
     call: ProjectCall,
   ): Promise<ProjectQuestionReceipt>;
   answer(

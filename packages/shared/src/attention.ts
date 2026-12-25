@@ -76,6 +76,32 @@ const requiredText = (maxLength: number) => Type.String({ pattern: "\\S", maxLen
 const requestId = requiredText(100);
 const strict = { additionalProperties: false };
 
+export const PEER_STARTS = 3;
+export const PEER_MESSAGES = 6;
+const peer = Type.Object({ projectId: requestId, name: Type.String() }, strict);
+const startsRemaining = Type.Integer({ minimum: 0, maximum: PEER_STARTS });
+const peerText = requiredText(1500);
+export const ProjectPeerQuery = Type.Object({}, strict);
+export const ProjectPeers = Type.Object({ peers: Type.Array(peer), startsRemaining }, strict);
+export type ProjectPeers = Static<typeof ProjectPeers>;
+export const OpenPeerThread = Type.Object({ projectId: requestId, text: peerText }, strict);
+export const ReplyToPeer = Type.Object({ replyTo: requestId, text: peerText }, strict);
+export const PeerMessage = Type.Union([OpenPeerThread, ReplyToPeer]);
+export type PeerMessage = Static<typeof PeerMessage>;
+export const PeerReceipt = Type.Object(
+  {
+    peer,
+    threadId: requestId,
+    messageId: requestId,
+    replyTo: Type.Optional(requestId),
+    sequence: Type.Integer({ minimum: 1, maximum: PEER_MESSAGES }),
+    messagesRemaining: Type.Integer({ minimum: 0, maximum: PEER_MESSAGES - 1 }),
+    startsRemaining,
+  },
+  strict,
+);
+export type PeerReceipt = Static<typeof PeerReceipt>;
+
 export const WorkspaceInquiry = Type.Union([
   Type.Object({ workspaceId: requestId, kind: Type.Literal("status") }, strict),
   Type.Object(
@@ -91,7 +117,17 @@ export const AssignedReply = Type.Object(
 );
 export type AssignedReply = Static<typeof AssignedReply>;
 
-export const AskProjectAgentRequest = Type.Object(
+export const RoutinePlan = Type.Object(
+  {
+    summary: requiredText(3400),
+    action: requiredText(500),
+    artifacts: Type.Array(QuestionArtifact, { minItems: 1, maxItems: 6 }),
+  },
+  strict,
+);
+export type RoutinePlan = Static<typeof RoutinePlan>;
+
+const AdviceRequest = Type.Object(
   {
     question: requiredText(1_500),
     scope: requiredText(800),
@@ -107,9 +143,15 @@ export const AskProjectAgentRequest = Type.Object(
   },
   strict,
 );
+export const AskProjectAgentRequest = Type.Union([
+  AdviceRequest,
+  Type.Object({ cardId: Type.Optional(requestId), plan: RoutinePlan }, strict),
+]);
 export type AskProjectAgentRequest = Static<typeof AskProjectAgentRequest>;
 
 export const AnswerProjectQuestionRequest = Type.Union([
+  Type.Object({ requestId, kind: Type.Literal("confirm-plan") }, strict),
+  Type.Object({ requestId, kind: Type.Literal("refer-plan") }, strict),
   Type.Object(
     {
       requestId,

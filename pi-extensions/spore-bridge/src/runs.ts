@@ -137,6 +137,7 @@ export function registerRunTools(pi: ExtensionAPI, client: BridgeClient, env: Br
     // Pi then runs this message's tool calls one by one, so an artifacts_write before it is done first.
     executionMode: "sequential",
     promptGuidelines: [
+      "A spec-only Yes, advice or pending receipt never authorizes lanes. Stay within the named action and runs. Keep independent review, all gates and separate approvals.",
       "Write each lane's brief with artifacts_write first, then call start_lane with its path.",
     ],
     parameters: Type.Object({
@@ -313,7 +314,7 @@ export function registerRunTools(pi: ExtensionAPI, client: BridgeClient, env: Br
       "Answer a question a lane agent asked with ask_coordinator. The answer is delivered to that agent as a message.",
     promptSnippet: "Answer a lane agent's question",
     promptGuidelines: [
-      "Answer from the spec. If the spec does not say, ask the user with request_human_input first, then call answer_lane.",
+      "Answer from the spec. Consult ask_project_agent first for unresolved routine gaps. Wait for the result before calling answer_lane. Keep known user-only decisions direct.",
     ],
     parameters: Type.Object({
       questionId: Type.String({ minLength: 1, description: "The question id in the message" }),

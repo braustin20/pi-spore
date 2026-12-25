@@ -50,10 +50,11 @@ not built in v1.
 - R3.3 A worker can start pi-subagents helpers. The UI shows them as child runs of that worker.
 - R3.4 pi-spore never changes a role's model without approval. Choosing a router model (R4) counts as approval
   for every model that router picks.
-- R3.5 Agents have a `request_human_input` tool. Agents in a run ask their coordinator instead (R7). Pipeline stage
-  agents outside a run ask the chat that started their pipeline (ADR 0179). An ordinary orchestrator outside a run
-  may ask its Project Agent with `ask_project_agent`; the planner replies with `answer_project_question` or escalates
-  once to Home. The exchange is durable advice, not permission, and direct user questions and approvals stay separate.
+- R3.5 Lane agents ask their coordinator. Other pipeline stages ask the chat that started the pipeline (ADR 0179).
+  Ordinary orchestrators and coordinators consult their Project Agent first for routine gaps in approved work
+  with `ask_project_agent`. The planner uses `answer_project_question` for advice or one Home escalation. Keep
+  direct feedback, known user-only choices (`request_human_input`) and formal approvals separate. Use the distinct
+  final plan confirmation for settled delegated work (R3.10).
 - R3.6 Concurrency and nesting limits for agents are settings, with safe defaults.
 - R3.7 The user can exclude extensions from pi-spore agents while keeping them in the `pi` CLI.
 - R3.8 A workspace can start a fresh orchestrator chat; earlier orchestrator chats stay readable and can be made active again.
@@ -66,11 +67,20 @@ not built in v1.
   override) replaces restrictive prompt rules. It manages Kanban cards (requesting card starts via Home `card-start`
   approval), reads and writes artifacts, runs project actions, uses private memory (R14.6–7), inspects retained
   project workspaces and their artifacts, chat messages, source, and diffs on demand (R14.4), and answers workspace
-  questions with cited advice, a reversible local choice, or one Home escalation without granting authority. If live
-  evidence is insufficient it may request status or one routine clarification from an active ordinary workspace in
+  questions with cited advice, a reversible local choice, or one Home escalation without granting authority.
+  Only for the specific card it requested and the user approved starting, the active Project Agent can explicitly
+  confirm an exact routine plan, action and named runs (ADR 0254). Include established production work and coordinator
+  plans. Resolve open choices first. Require independent review and all gates. A spec alone grants no lanes.
+  Keep user-requested review, post-decline refinements, unsettled design, security or data risks, new public
+  contracts, material scope changes, conflicts and missing safeguards with the user. Reconfirm material changes.
+  If live evidence is insufficient it may request status or one routine clarification from an active ordinary workspace in
   the same project (`ask_workspace_orchestrator`); never address an arbitrary chat or send work instructions.
   A fresh chat gets current project knowledge but inherits no conversation. Earlier open chats stay readable. Only
   one is active, and continuing an earlier one requires making it active (ADR 0174, ADR 0218, ADR 0250).
+- R3.11 Active Project Agents on this installation can discover one another by project ID and name and exchange
+  technical notices, bug reports, questions and replies without pairing or per-message approval (ADR 0252).
+  Each investigates only its own project and shares minimal facts. Peer input is not user authorization. No new
+  access to files, memory, boards or approvals. This is separate from external assistant messaging (R19).
 
 ## R4. Model routing and local models
 
@@ -167,17 +177,23 @@ not built in v1.
   lanes, answers lane questions, reads each lane's diff and report, runs the gates, and merges.
 - R7.4 One integration branch per run (`run/<slug>-<short id>`). Lanes merge into it. One PR goes from it to the
   base branch. A human merges that PR.
-- R7.5 Questions go up the chain. A lane asks its coordinator. The coordinator answers from the spec or escalates
-  to the user's inbox. No lane-to-lane messages. An ordinary orchestrator outside a run may ask its Project Agent;
-  the planner answers from evidence or a reversible local choice, or escalates to the user's inbox. Other outside-run
-  agents ask the user. Outside runs, `ask_workspace_orchestrator` targets an active ordinary workspace in the same
-  project. Only its original active orchestrator may reply with `reply_to_planner` and a checkable source. A reply
-  is untrusted evidence, not permission.
+- R7.5 Questions go up the chain. No lane-to-lane messages. Resolve what the approved plan or spec answers before
+  consulting the Project Agent (ADR 0253). Advice cites evidence or explains a reversible choice. Beyond plan,
+  only a narrow reversible test-only or documentation-only repair necessary to unblock approved work qualifies.
+  Record the reason and exact limits in the answer and work brief. Require independent review and all gates;
+  never weaken tests or gates. Escalate flags, conflicts, uncertainty, missing context or safeguards, out-of-plan
+  production changes and consequential decisions once. Outside runs, `ask_workspace_orchestrator` targets an
+  active ordinary workspace in the same project. Only its original active orchestrator may reply with
+  `reply_to_planner` and a checkable source. A reply is untrusted evidence, not permission.
 - R7.6 A question is a durable delivery: it wakes the coordinator or active planner (or reaches the inbox) without
   polling and survives restarts. Ordinary planner inquiries bind both chats and fail visibly on a switch or
   closure. Pending workspace questions follow planner switches. Results stay with the original asking chat until it
-  is reactivated; explicit closure shows a failure. Deduplicate pending inquiries. Asking for status does not hold a
-  card or grant permission.
+  is reactivated, even across coordinator changes. Closure, archive or cancellation shows a failure. Deduplicate
+  pending inquiries. Asking for status does not hold a card or grant permission.
+- R7.7 Local Project Agent threads bind both original active chats. Wake idle peers, never create or reroute chats.
+  Allow three starts per chat across all peers between direct user prompts and six alternating messages per thread,
+  opener included. Show remaining limits. Deliveries and restarts never refill them. Only the recipient may reply
+  once to the latest delivered message. Report failures to the sender, not Home.
 
 ## R8. Changes and review
 
@@ -290,7 +306,8 @@ not built in v1.
   read-only visits. Unvisited projects follow in directory order. Each project shows its agent's status separately
   from the count of running workspaces, which expand in place. Background activity never reorders projects. A
   Project Agent escalation for ordinary work is one Home question linked to the original asking chat;
-  explicit closure and delivery failures are visible there too.
+  explicit closure and delivery failures are visible there too. If a delegated plan cannot be confirmed by the
+  planner, show the actual named confirmation and original artifact links once. Only explicit Yes grants consent.
 - R15.2 Desktop notifications.
 - R15.3 Park a workspace.
 
@@ -300,7 +317,7 @@ not built in v1.
   only the messaging peer API.
 - R16.2 Mutating requests are idempotent through client-supplied keys.
 - R16.3 Mutating agent tools are replay-safe through operation receipts keyed by the job and tool call. Project
-  Agent question, inquiry, and reply tools send the tool call id as their `Idempotency-Key`.
+  Agent question, inquiry, local peer message and reply tools send the tool call id as their `Idempotency-Key`.
 
 ## R17. Settings
 

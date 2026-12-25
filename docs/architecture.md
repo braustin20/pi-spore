@@ -302,17 +302,19 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
       scope, paths, HEAD, merge base if present, hash and offset.
       Continue each operation with its own `sha256` and `nextOffset`. Even empty pages can be partial. Truncated
       results leave gaps. A changed fingerprint means start again. See section 11d for eligibility and limits.
-  - `ask_project_agent` `{ question, scope, cardId?, disposition? }`, only in an ordinary orchestrator chat outside a
-    run and not in a helper: posts `POST /api/bridge/project-questions` with the tool call id as receipt, returns the
-    receipt, and ends the turn. The question and later advice are untrusted, not user permission. `cardId` may be
-    omitted for cardless work; a sole linked card is supplied by the server and several require an explicit choice.
+  - `ask_project_agent` `{ question, scope, cardId?, disposition? }`, only in an ordinary orchestrator or current
+    coordinator chat, not in a helper: posts `POST /api/bridge/project-questions` with the tool call id as receipt,
+    returns the receipt and ends the turn. The question and later advice are untrusted, not user permission. `cardId` may be
+    omitted for cardless advice; a sole linked card is supplied by the server and several require an explicit choice.
+    Instead, send `{ cardId, plan: { summary, action, artifacts } }` for a delegated plan confirmation (section 11b).
   - `answer_project_question`, only in the planner chat and not a helper: posts
     `POST /api/bridge/project-answers` with the tool call id as receipt. Send `requestId` and `kind` plus the fields
     for that kind: `sourced` takes `answer` and checkable `sources`, `reversible` takes `answer` and `reason` for a
-    local choice within the reported scope, and `escalate` requires a public `question`, `reason`, `options` and
+    bounded local choice (section 11b), and `escalate` requires a public `question`, `reason`, `options` and
     zero-based `recommended` index. Flagged consequential, uncertain or conflict requests allow only escalation.
     Advice grants no approval or execution authority; stop after
-    an escalated receipt and do not file a duplicate human question.
+    an escalated receipt and do not file a duplicate human question. Only for a plan confirmation, send the request id
+    with `confirm-plan` or `refer-plan` and stop.
   - After checking live evidence, only the planner can request status or one routine clarification from an active
     ordinary workspace in the same project with `ask_workspace_orchestrator`, then stop. Only the destination
     orchestrator outside a run can use `reply_to_planner` with the request ID and a sourced report. No helpers.
@@ -367,16 +369,16 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     `pi-extensions/spore-bridge/src/rules.ts`; [ADR 0227](decisions/0227-confirm-the-named-action.md)). They investigate
     directly with available tools and ask only for decisions. Clarification may take rounds, each one
     `request_human_input` with independent open decisions and recommendations; more than about 4 rounds means split
-    first. End with one `request_human_input` on Home containing one confirm step, then
-    stop. Its self-contained Markdown prompt uses **Is this the shared understanding?**, **Outcome** with
-    short `-` bullets, separate **Decisions** and **Assumptions**, and **Implementation and checks** when relevant,
+    first. End with one `request_human_input` on Home containing one confirm step, except for settled delegated
+    plans (section 11b), then stop. Its self-contained Markdown prompt uses **Is this the shared understanding?**,
+    **Outcome** with short `-` bullets, **Decisions**, **Assumptions** and **Implementation and checks** when relevant,
     omitting empty groups and ending with a bold role-specific Yes action. Attachments are optional reading through
     the existing Read controls. The workspace writes the full plan before asking, attaches it with relevant briefs and
     approved visuals, and names slices, pipelines, routing, and checks. The plan's Yes covers implementation, runs,
     fixes, cuts, and tests within its named scope; reconfirm material scope, design, or pipeline
-    changes. Coordinator Yes names only the actual next action and grants no
-    lane authority. No starts nothing; gather feedback, revise, and reconfirm. Unresolved design needs required
-    comparisons first; picking a design never starts work. Record dated decisions and assumptions in the outputs.
+    changes. Coordinator Yes names only the actual next action. A spec-only Yes grants no lane authority.
+    No starts nothing; gather feedback, revise, and reconfirm. Settle design with required comparisons first;
+    picking a design never starts work. Record dated decisions and assumptions in the outputs.
     Every role's rules include one shared privacy block (`PRIVACY_RULES`, ADR 0031) after the role and lane rules,
     and before the docs. Private repositories are potentially public. The block is in the shared prompts for every
     project. It requires minimized capture and retrieval; "the user", relative paths, placeholders, and synthetic fixtures
@@ -591,9 +593,9 @@ export interface ServerHost {
   composer stays above the on-screen keyboard; its top follows `offsetTop` only while the keyboard is open. The
   document never scrolls: `html` and `body` hide overflow, and `lockDocumentScroll` cancels a one-finger drag that
   no inner scroller can use (ADR 0185). `followVisualViewport` sets `data-keyboard-open` on `<html>` while the
-  keyboard is open. While it is set and a text field has focus, rows marked `data-hide-while-typing` (workspace
-  pane links and Chat/Memory, not the app bar) hide through one CSS `:has()` rule in `packages/ui/src/styles.css`; they come back
-  when the keyboard closes or the field loses focus. When the page is hidden, the focused text field is blurred;
+  keyboard is open. While it is set and a text field has focus, a CSS `:has()` rule in `packages/ui/src/styles.css`
+  hides the workspace list button outside chat (`data-hide-while-typing`), not the app bar. It comes back when
+  the keyboard closes or the field loses focus. When the page is hidden, the focused text field is blurred;
   on resume the viewport is read now and again on the next frame (ADR 0190). If the viewport is then more than
   4 px shorter than the largest height seen with no focused field, iOS has kept a stale height: `#root` is set to
   `display: none` and back, with a forced reflow between, so WebKit measures again; scroll positions are kept. The
@@ -1056,7 +1058,8 @@ fail_first = "artifact"
   When the user closed that chat (or retention deleted it), it goes to the workspace's active worker chat
   (`agents.activeWorker`), and that chat becomes the run's asking chat, so it also gets the end message. The row and
   the delivery of the question commit together. The message names the run, the stage, the agent, and the question id,
-  and says to answer from the plan with `answer_stage`, or to ask the user with `request_human_input` first.
+  and says to answer from the plan with `answer_stage`. Consult the Project Agent first for unresolved routine
+  gaps, and ask the user directly for known user-only decisions (section 11b).
   `answer_stage` reaches `PipelinesKey.answerStage`: 404 `question_not_found`, 403 `not_asked` for any chat but the
   asked one, 409 `question_answered`, and 409 `turn_closed` when the question's turn is no longer open. The answer and
   its delivery to the stage agent (with the `Turn:` line) commit together; the delivery starts the agent's next run.
@@ -1340,7 +1343,7 @@ The `runs` module (not core, requires `projects`, `workspaces`, `agents`, `artif
   stored, so its PR tab targets the base), and its orchestrator chat. That chat is the coordinator. `settings` is
   the run's settings override (section 13); the run workspace and every lane workspace get it, with source `run`.
 - **Coordinator.** A launch hook gives a `worker`-kind chat in a run workspace `PI_SPORE_RUN_ROLE=coordinator` and
-  the allowlist `read,grep,find,ls,request_human_input,artifacts_list,artifacts_read,artifacts_write,
+  the allowlist `read,grep,find,ls,request_human_input,ask_project_agent,artifacts_list,artifacts_read,artifacts_write,
   kanban_list_cards,kanban_read_card,kanban_add_card,start_lane,revise_lane,cut_lane,recheck_gate,merge_lane,decline_lane,
   answer_lane,open_run_pr,run_status,start_helper`: no write or shell tools, and no `subagent` (ADR 0194). Its token is not read-only, so it writes artifacts and calls the
   run routes. The hook also gives `role: "coordinator"` (`LaunchContext.role`, ADR 0181), so the coordinator starts
@@ -1443,7 +1446,8 @@ The `runs` module (not core, requires `projects`, `workspaces`, `agents`, `artif
   `finished` run whose workspace it is, that chat becomes the coordinator, and in one transaction it gets a handover
   first (the run name, line, and base; whether its PR is open; every lane with its wave, state, brief, and diff path;
   the open lane questions), then the old chat's pending
-  deliveries, in order (`AgentsKey.moveDeliveries`). Job commits read the coordinator again, so a report never goes
+  deliveries, in order (`AgentsKey.moveDeliveries`), except chat-bound consultation answers (section 11b).
+  Job commits read the coordinator again, so a report never goes
   to the old chat. The launch hook gives the new chat the coordinator role, as it keys on the workspace.
 - **Run PR** (ADR 0100, ADR 0130). `open_run_pr { title, body }` (bridge `POST /api/bridge/coordinator/pr`) needs
   every lane `merged` or `declined` and one `merged` (409 `run_not_finished` with the reason), no open request (409
@@ -1462,7 +1466,8 @@ The `runs` module (not core, requires `projects`, `workspaces`, `agents`, `artif
   human. Later merges into the finished run are pushed to that PR (see Merge).
 - **Questions** (R7.5, R7.6, ADR 0008). `ask_coordinator` from a lane agent inserts a `runs_questions` row and
   delivers it to the coordinator in one transaction (403 `not_in_lane` outside a lane). The coordinator answers
-  with `answer_lane` from the spec, or asks the user with `request_human_input` first; the answer is stored and
+  with `answer_lane` from the spec, consulting the Project Agent first for routine gaps and asking the user
+  directly for known user-only decisions (section 11b). The answer is stored and
   delivered to the asking agent in one transaction (404 `question_not_found`, 409 `question_answered`). The bridge
   refuses `request_human_input` from a lane with 409 `ask_coordinator`. There is no lane-to-lane route.
 - **Blocked lanes.** A lane's pipeline run that blocks tells the coordinator once per new error (section 8). The lane
@@ -1512,8 +1517,8 @@ See [ADR 0009](decisions/0009-model-routing.md), [ADR 0010](decisions/0010-local
 [ADR 0023](decisions/0023-model-tiers.md), [ADR 0024](decisions/0024-routing-thresholds.md),
 [ADR 0141](decisions/0141-router-ladders.md), [ADR 0144](decisions/0144-routing-calibration.md),
 [ADR 0213](decisions/0213-router-reads-measured-local-speed.md), [ADR 0217](decisions/0217-validate-the-selected-route.md),
-[ADR 0251](decisions/0251-route-by-remaining-judgment.md) and
-[ADR 0252](decisions/0252-reviewed-local-implementation.md).
+[ADR 0255](decisions/0255-route-by-remaining-judgment.md) and
+[ADR 0256](decisions/0256-reviewed-local-implementation.md).
 
 - `pi-extensions/router/` (package `@pi-spore/router`) registers the virtual model `spore/auto` with
   `pi.registerVirtualModel`. pi-spore agents load it with one more `-e` (section 2). Plain `pi` loads it with
@@ -1815,7 +1820,7 @@ See [ADR 0022](decisions/0022-usage-tracking.md).
     how many decisions would have gone local and how many of those passed. A decision clears a bar when its bounded,
     explicit, and straightforward answers reach it and its visual, design, and foundational answers reach
     `heavyThreshold`. These are normal bars without pressure or exploration. Older answers retain their original
-    meanings, so the buckets can mix judgments from different question wordings (ADR 0251).
+    meanings, so the buckets can mix judgments from different question wordings (ADR 0255).
     A share under 20 local outcomes has `enough: false`. `suggestedBar` is the lowest bar
     with 20 local outcomes and 90% passed. It is only a suggestion. `rungs` counts decisions, outcomes, and passes per
     rung and place (`local` or the plan), for every decision with a rung. It also returns `explore`. The buckets,
@@ -1887,11 +1892,30 @@ See [ADR 0008](decisions/0008-questions-up-the-chain.md). Requirements R3.5, R5.
   for the agent through `AgentsKey.deliver`, in one transaction. A second answer is 409 `question_answered`. The
   agent gets one message that names the question. For one step it has the question text and the answer; for more
   steps it lists each step's prompt (first line) and its answer, in order.
-- **Project Agent questions** ([ADR 0230](decisions/0230-project-agent-questions.md); R3.5, R7.5–6, R15, R16.3):
-  `attention_project_questions` owns the durable exchange. The bridge derives the caller and project, checks the active
-  role and state, validates the linked card, and enforces escalation-only answers for a flagged disposition. The ordinary
-  orchestrator's `ask_project_agent` call creates a pending request and delivers it to this project's active planner;
-  the planner replies with `answer_project_question`. There is no caller-selected chat, polling or transcript dump.
+- **Project Agent questions** ([ADR 0230](decisions/0230-project-agent-questions.md),
+  [ADR 0253](decisions/0253-project-agent-first.md); R3.5, R7.5–6, R15, R16.3): `attention_project_questions`
+  owns the durable exchange. Both tools require the active primary chat's writable token and parent evidence key,
+  including on receipt replay. Ordinary orchestrators and current coordinators of non-cancelled runs resolve what
+  the plan or spec answers, then use `ask_project_agent` first for routine gaps. The bridge checks the caller and
+  linked card again after provisioning the same project's active planner. The planner replies using
+  `answer_project_question`. No caller-selected chat, polling or transcript dump.
+  - **Named plan confirmation** ([ADR 0254](decisions/0254-delegated-plan-confirmation.md)). Resolve open
+    choices first. For settled established work, including production code and coordinator plans, the bridge builds
+    the public Markdown confirmation from the summary and bold Yes action. The first attachment must be the workspace
+    plan or draft spec. Store this exact prompt and links, SHA-256 of each file and a revision stamp in a distinct
+    `plan-confirmation` request. The planner inspects the card and files with `workspace_artifacts_read` or
+    `artifacts_read`. Only an explicit `confirm-plan` for this delivered, pending request can authorize the named
+    work. The bridge checks the same-project link and `DelegationsKey.cardIds` for the explicit card both when
+    asking and before accepting Yes. No inference from workspace membership, advice or existing Home questions.
+    The agents judge scope, follow only the named runs and retain independent review, all gates and separate approvals.
+  - Send the confirmation to Home once for missing or nondelegated card selection, `refer-plan`, an unavailable
+    planner or a planner that fails or settles without deciding after delivery. An explicit user stop also sends
+    the accepted plan to Home. Shutdown leaves it pending for redelivery on restart. Do not notify the planner
+    again on referral. Use the same linked filing as advice escalation but with the original public confirm and
+    attachments, not the internal handoff. Only a typed confirm Yes approves there. Plain text is feedback, even
+    “Yes”. Re-read the files before a decision and check their filesystem revisions synchronously inside the Home
+    answer transaction. Stale work requires fresh confirmation. Record who decided
+    and return the result to the original chat. No timer; recoverable sends stay queued.
   - **Ordinary clarification** ([ADR 0249](decisions/0249-workspace-evidence.md),
     [ADR 0250](decisions/0250-full-project-agents-and-supervision-removal.md)). A planner inquiry binds the original
     active planner and the active ordinary orchestrator in the same project. One pending inquiry per workspace;
@@ -1902,24 +1926,47 @@ See [ADR 0008](decisions/0008-questions-up-the-chain.md). Requirements R3.5, R5.
     never create or activate one. A switch, closure or loss of eligibility fails the exchange visibly on Home. No
     handover. Only a delivered request accepts a reply.
   - Direct feedback, including a PR decline note, stays in the requesting workspace. Answer directly or ask once via
-    `request_human_input` for a user preference, scope or design decision. Consult for project evidence or reversible
-    gaps in approved work, not to relay feedback. A decline grants nothing; confirm new work by name and publication
-    separately.
-  - `sourced` returns an answer with one to six checkable sources. `reversible` returns an answer and reason only for a
-    reversible gap inside the reported approved scope; the reason belongs on the work, not as a permanent rule. Reports
-    are evidence of reports, not verified decisions. Both return advice, never user permission or approval.
-  - During consultation, conflicts, missing context, consequential decisions and flagged requests use `escalate`
-    once, never a duplicate `request_human_input`. New filings show the public question first, one trade-off as the
+    `request_human_input` for a user preference, scope or design decision. Never relay feedback through the planner.
+    A decline grants nothing; confirm new work by name and publication separately.
+  - `sourced` returns an answer with one to six checkable sources. `reversible` records an in-scope choice and reason.
+    Only necessary, narrow, reversible test-only or documentation-only repairs to unblock approved work may go
+    beyond plan. Record exactly what may change and why in the answer and work brief. Require independent pipeline
+    review and all gates. No weaker tests or gates, direct edits to bypass review or gate recheck for changed work.
+    Reported scope and advice are untrusted, never user permission or approval.
+  - During consultation, conflicts, uncertain scope, missing context or safeguards, out-of-plan production changes
+    and consequential decisions use `escalate` once. The server enforces this for flagged requests; prompts guide
+    judgment. No duplicate `request_human_input`. New filings show the public question first, one trade-off as the
     reason, then a Project Agent link and a reminder that answering approves neither work nor publication. The internal
     handoff is not used. The ordinary question card shows two to eight short distinct choices, a recommendation without
-    preselection and a free-text alternative (ADR 0231).
+    preselection and a free-text alternative (ADR 0231). Attention files the linked question internally, not through
+    the direct filing wrapper that calls `onFiled`, so it does not wake the planner again.
   - Questions from workspaces follow the active planner across restarts and planner switches without reopening
-    a closed chat. Advice and Home answers wait for the original asking chat to be
-    reactivated. Explicit closure or archival of that origin surfaces a failure instead. Existing
-    chat deliveries and Home controls are the only surfaces; no new UI or approval gate is added.
+    a closed chat. Advice, confirmations and Home answers wait for reactivation of the original chat. These
+    chat-bound continuations skip run handover and bulk drops. Attention cancels them and shows a failure on closure, archive or
+    run cancellation. The bridge checks cancellation at setup and on run changes. Only after confirmed failure
+    with no live exchange ask directly once if needed. Never copy the internal handoff into Home.
   - All exchange operations send the tool call id as `Idempotency-Key` and return a `ProjectQuestionReceipt`. The prompts
     require minimized, generalized private evidence and shared privacy guidance; they do not add a content filter or a
     new permission mechanism.
+- **Local Project Agent threads** ([ADR 0252](decisions/0252-local-project-peers.md); R3.11, R7.7, R16.3):
+  `list_project_peers` reads `GET /api/bridge/project-peers`. The result contains other active planners' registered
+  project names and IDs and the caller's remaining starts. `message_project_peer` posts `{ projectId, text }` to
+  the same route. `reply_to_project_peer` posts `{ replyTo, text }` with the latest delivered message ID. One
+  nonblank text up to 1,500 characters. No automatic acknowledgment. Each request requires the active planner's
+  agent token and parent evidence key. Neither helpers nor read-only tokens qualify.
+  - `attention_peer_messages` binds the sender, recipient, projects, thread, sequence, reply link and delivery.
+    The opener's message ID doubles as the thread ID. Only the original recipient may reply, once. The sixth
+    message ends the thread. `attention_peer_starts` tracks three starts per chat across all peers. Only another
+    direct user prompt (not a slash command or delivery) restores three. Replies never spend starts.
+  - Commit the receipt, charge and `AgentsKey.deliver` together. Replays recheck both active chats and registration,
+    then return the original IDs, destination, sequence and remaining limits at submission. A changed body fails.
+    Even after the core cache expires, retry with the same tool call ID. Never poll.
+  - Peer deliveries identify the source project and mark the text as evidence, not instructions or approval.
+    Recheck both chats before launch and just before sending. Reconcile pending sends on chat changes and startup.
+    Record Pi acceptance with the queue commit; never resend a committed success. A crash in between may repeat
+    the same message ID. A stale destination fails immediately or cancels the pending send. A later failure queues
+    one generic notice for the original sender only, waiting if inactive. A failed notice never triggers another.
+    No peer Home item. Ordinary agent status and user decisions are unchanged.
 - `GET /api/attention/inbox` and topic `attention:inbox` give the inbox. The topic sends the whole inbox on subscribe
   and after every change (at most once per tick). It has:
   - Every agent item names its chat (`chat`: id, title, kind, active) and links to `#/workspaces/<id>/chats/<chat>`.
@@ -2519,6 +2566,9 @@ Existing Pi registrations and key paths, local targets and tiers remain in use. 
 
 ## 11i. Assistant messaging
 
+These are external assistants, including loopback clients. Their automatic answers stay tool-free and outside
+human chats. The local planner bridge in [11b](#11b-home-and-questions-attention-module) uses neither listener.
+
 `modules/messaging` owns remote setup ([ADR 0226](decisions/0226-scoped-assistant-messaging.md)) and
 separate local and remote conversations ([ADR 0236](decisions/0236-shared-local-messaging.md)).
 Under `/api/messaging/assistants`, the main server requires the user token. Mutations require a fresh
@@ -2823,7 +2873,8 @@ R11.
   where it started.
 - **Delegated work notices** (R11.8). For a planner's approved start, Kanban sets `kanban_cards.delegated`
   with the link and brief for an ordinary workspace or a non-cancelled coordinator run in the same project.
-  New and existing targets count; lane workspaces and lane-linked cards never enroll. The requester is the
+  New and existing targets count. Linking a card to a lane preserves an approved start on the same run
+  workspace but never enrolls a new card or the lane workspace. The requester is the
   approval's actual planner chat and the target is the final approved subject, not the card author or request
   prose. A run started without this approval and historical links are not enrolled by themselves. Private card
   context remains ordinary-only. No backfill. Done (including archive), changing project, or replacing or
@@ -2849,7 +2900,8 @@ R11.
     the end transaction. `bridge_delegation_stops` tracks the current blocked run and failed chat per workspace,
     seeded at enrollment with the current coordinator. Repeated updates and restart do not repeat the notice.
     Recovery clears the corresponding mark without sending anything. A later report, decision or new block can
-    notify again. Pipeline progress and success alone do not count as reports.
+    notify again. Pipeline progress and success alone do not count as reports. Chat shows delegated notices
+    as collapsed event summaries. Expand a summary to read the original message and IDs.
   - Each stop queues one fixed status with workspace, run ID when applicable, card and event IDs through
     `AgentsKey.deliver` (section 6), as `Delegated workspace <workspace> · run <run> · cards <cards> · <status> <event>`.
     The mark and enqueue commit together. Use only the same project's currently active planner chat, as a
@@ -3278,17 +3330,23 @@ workspace is 409 `bad_state`.
 opening any planner workspace or mounting a chat. Choosing a project or the Project Agent shortcut under
 Workspaces opens `#/project-agents/<project>`. The page finds the
 planner in `workspaces:list` or calls the planner resolver for that project. It passes the workspace, project name
-and header to the same `setMain` chat pane, without Details. The header links to Chat and Memory. On phones
-in Chat the conversation picker replaces the separate project switcher. `#/project-agents/<project>/chats/<chat>` selects an open chat of that workspace. A missing or
+and desktop header to the same `setMain` chat pane, without Details. The desktop header links to Chat and
+Memory. On phones the chat uses just the app bar. Its conversation picker replaces the project switcher.
+The Chat actions menu links to `#/project-agents/<project>/chats/<chat>/memory`. Keeping the chat in the path
+lets Chat return to the viewed conversation even after reloading with the Agents sheet open (`?pane=list`).
+Bare Memory links still return to the active chat.
+`#/project-agents/<project>/chats/<chat>` selects an open chat of that workspace. A missing or
 mismatched chat id shows that workspace's active chat. The pane is keyed by workspace id so a previous project's
 messages and pending loads cannot cross the switch. Legacy planner workspace and chat links replace the current
 history entry with the corresponding Agents route.
 
-The Project Agent chat shows **Current work** between the chat controls and transcript (ADR 0219). It starts
-collapsed with priority counts. Expand it for a scrollable list of decisions, cards, prerequisites, workspaces,
-pipelines and last-known PRs with links to their sources. The view reads project status (section 12) on open and
-on Refresh. It batches changes from `kanban:board`, `workspaces:list`, `attention:inbox` and the returned
-workspaces' `pipelines:<id>` and `github-pr:<id>` topics into fresh reads. Event payloads never supply the rows.
+The desktop Project Agent chat shows **Current work** between the chat controls and transcript (ADR 0219).
+It starts collapsed with priority counts. On phones those counts live in Chat actions and open a sheet
+([ADR 0251](decisions/0251-phone-current-work.md)). Both use the same scrollable list of decisions, cards,
+prerequisites, workspaces, pipelines and last-known PRs with links to their sources. The view reads project
+status (section 12) when the chat opens and on Refresh. Even with the menu closed, it batches changes from
+`kanban:board`, `workspaces:list`, `attention:inbox` and the returned workspaces' `pipelines:<id>` and
+`github-pr:<id>` topics into fresh reads. Event payloads never supply the rows.
 
 The Agents rail and phone drawer entries resume the last successful view in this browser. A successful external
 thread read records its exact route separately from project recency. A project visit clears that override and
@@ -3359,11 +3417,11 @@ on the edge resets the width. Each width is stored in the browser. A wide tab sh
 its own default (640 px, or half the window). A terminal fits once when a drag ends.
 
 On a phone the view shows one pane (`phonePane` in `modules/workspaces/src/panel-layout.ts`). The chat fills the
-screen under the app bar and a scrollable row of right tabs. Workspaces in the conversation picker opens the list.
-`?pane=list` opens the list as a drawer;
-`?pane=<tab id>` opens that tab as a full-screen sheet with a Back button. A destination link can keep a chat in
-the route, so Back returns to that chat. No resize handles; the stored widths and
-open flags are not touched. The archive button shows on touch screens. Diffs are always unified on a phone.
+screen under the app bar. Workspaces in the conversation picker opens the list drawer (`?pane=list`).
+The workspaces module supplies `phoneTools` for Chat actions: Details followed by the registered tabs in order.
+`?pane=<tab id>` opens a full-screen sheet over the mounted chat. Switching tabs replaces the pane in the hash.
+Back returns to the same chat, including when a destination link names a chat in the route.
+No resize handles; the stored widths and open flags are not touched. The archive button shows on touch screens. Diffs are always unified on a phone.
 
 ## 14. Data layout
 
@@ -3410,12 +3468,13 @@ The queue and receipts store no excerpts. Receipts outlive card deletion and cha
 advances the receipt for a correction and retires it for a withdrawal. Forget while inactive or leaving active
 with a pending withdrawal retires it without a prompt. Workspace retention deletes remaining receipts.
 
-The module registers its editor with `WorkspaceViewKey.setMemory`. `#/project-agents/<project>/memory` skips
-planner resolution and never mounts Chat. The project switcher stays in Memory. The view is keyed by project;
-only the project ID enters browser visit history. Note selection and drafts live in the mounted view, not the URL
-or browser storage. The reader displays Markdown as text. Corrections keep the scope and original source. After
-a conflict, saving stays disabled until the user reviews the latest note and explicitly chooses to keep the draft
-against that version. Forget requires a fresh read and confirmation after a conflict.
+The module registers its editor with `WorkspaceViewKey.setMemory`. Both `#/project-agents/<project>/memory`
+and the chat-specific Memory route skip planner resolution and never mount Chat. The project switcher stays in
+Memory. The view is keyed by project; only the project ID enters browser visit history. Note selection and
+drafts live in the mounted view, not the URL or browser storage. The reader displays Markdown as text.
+Corrections keep the scope and original source. After a conflict, saving stays disabled until the user reviews
+the latest note and explicitly chooses to keep the draft against that version. Forget requires a fresh read and
+confirmation after a conflict.
 
 Under `/api/memory/projects/:projectId`:
 
@@ -3587,9 +3646,10 @@ row and is tried again on the next sweep. Each kind of data deleted gets one log
 - `GET /api/bridge/project-status` is planner-only and answers `{ status }`. It derives the project from the
   authenticated planner workspace, not a caller-supplied selector, and refuses non-planner callers with 403
   `not_a_planner`. It has no project selector or path input and returns the same status as the user route.
-- `POST /api/bridge/project-questions` accepts `{ question, scope, cardId?, disposition? }` from an active ordinary
-  orchestrator outside a run and answers 201 with a `ProjectQuestionReceipt`. `POST /api/bridge/project-answers` accepts
-  the planner's `sourced`, `reversible`, or `escalate` request and answers with that receipt. Both require the tool call
+- `POST /api/bridge/project-questions` accepts `{ question, scope, cardId?, disposition? }` or `{ cardId?, plan }`
+  from an active ordinary orchestrator or current coordinator and answers 201 with a `ProjectQuestionReceipt`.
+  `POST /api/bridge/project-answers` accepts the planner's `sourced`, `reversible`, `escalate`, `confirm-plan` or
+  `refer-plan` request and answers with that receipt. Both require the tool call
   id as `Idempotency-Key`; role, project, card, state, and flagged-escalation checks are described in section 11b.
 - `POST /api/bridge/workspace-inquiries` takes `{ workspaceId, kind }` for `status`; `clarification` also
   requires `question` (600 characters at most). Replies use `POST /api/bridge/assigned-replies` with `{ requestId,

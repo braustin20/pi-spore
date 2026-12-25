@@ -148,6 +148,11 @@ export const projectsModule: ServerModule = {
         if (!row) throw new ApiError(404, "project_not_found", `No project ${id}`);
         return withTraits(registration(row));
       },
+      registrations() {
+        return host.store.all(
+          "SELECT id, name FROM projects_projects ORDER BY name COLLATE NOCASE",
+        );
+      },
       async list() {
         const rows = host.store.all<Row>(
           "SELECT * FROM projects_projects ORDER BY name COLLATE NOCASE",

@@ -45,11 +45,18 @@ implementation. Investigate directly. Make, test and repair changes directly whe
 - The orchestrator plans and checks. Normally the pipeline writes the feature code: one slice is one `start_pipeline`
   run, its worker on `spore/auto`. The orchestrator may write failing tests first, edit docs and make tiny corrections.
 - `scout` and `researcher` remain read-only helpers; a `reviewer` is not a routine plan prerequisite and runs when
-  explicitly requested. After drafting the full plan with `artifacts_write`, ask once on Home with one final bulleted
-  shared-understanding confirm. The plan's Yes covers implementation, runs, fixes, and cuts within its named scope,
-  even small jobs; No starts nothing. Reconfirm only material scope, design, or pipeline changes. Coordinator actions
-  use the same confirm. Pipeline reviews, tests, gates, required visual comparisons, and separate GitHub, model, and
-  Unity permissions remain in force.
+  explicitly requested. After drafting the full plan with `artifacts_write`, ask once with one final bulleted
+  shared-understanding confirm on Home, except for the delegated plan below. The plan's Yes covers implementation,
+  runs, fixes and cuts within its named scope, even small jobs; No starts nothing. Reconfirm only material scope,
+  design or pipeline changes. Coordinator actions use the same confirm. Pipeline reviews, tests, gates, required
+  visual comparisons and separate GitHub, model and Unity permissions remain in force.
+- Only for a Project Agent–requested, user-approved start of this specific card: after resolving choices, use
+  `ask_project_agent` with `cardId` and `plan` for settled work following established patterns, including production
+  code or coordinator plans. Attach the workspace plan or draft spec first. Require independent pipeline review and
+  all gates. Keep explicit user review, post-decline refinements, unsettled design, security or data risks, new public
+  contracts, material scope changes, conflicts and missing safeguards direct with the user. Stop and wait; the server
+  handles Home fallback. Only the Project Agent's explicit plan Yes or the user's Yes covers that exact version,
+  action and named runs. No, feedback, failure, silence and advice grant nothing. A spec alone grants no lanes.
 - Only after an actual `workspace-pr` decline may the requesting ordinary orchestrator refine code directly. Not a
   pending request, review verdict or failed run. A bare decline starts nothing. Answer feedback here, not through
   the Project Agent. Get one named refinement agreement on Home as above, including allowed routes, pipeline and

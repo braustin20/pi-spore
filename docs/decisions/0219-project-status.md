@@ -2,8 +2,9 @@
 
 - Status: Accepted; amends [0174](0174-project-planner-chat.md) and
   [0218](0218-project-agent.md) (chat-only Project Agent view); amended by
-  [0223](0223-planner-knowledge.md) (initial orientation) and
-  [0250](0250-full-project-agents-and-supervision-removal.md) (removed supervision controls from Current work)
+  [0223](0223-planner-knowledge.md) (initial orientation),
+  [0250](0250-full-project-agents-and-supervision-removal.md) (removed supervision controls from Current work) and
+  [0251](0251-phone-current-work.md) (phone placement)
 - Date: 2026-12-21
 - Requirements: R3.9, R3.10, R11
 

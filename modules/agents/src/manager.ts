@@ -565,6 +565,7 @@ export class AgentManager {
     images: readonly { type: "image"; data: string; mimeType: string }[] = [],
     prepare?: (workspace: Workspace) => Promise<DeliveryContext>,
     continuation = false,
+    beforeDispatch?: () => void,
   ) {
     const live = this.get(id);
     let process: PiProcess;
@@ -588,6 +589,14 @@ export class AgentManager {
       if (prepare) {
         delete live.preparingContext;
         if (context?.text === undefined) this.armIdle(live);
+      }
+    }
+    if (beforeDispatch) {
+      try {
+        beforeDispatch();
+      } catch (error) {
+        this.armIdle(live);
+        throw error;
       }
     }
     this.setWaiting(live, null);
@@ -642,7 +651,16 @@ export class AgentManager {
     }
     // Only a started run sends the `agent_start` that clears it; a command or a queued message never does.
     if (disposition !== "started") live.unstarted.delete(token);
-    return { disposition, commit: context?.commit };
+    if (!continuation) return { disposition, commit: context?.commit };
+    return {
+      disposition,
+      commit: () => {
+        context?.commit?.();
+        // Pi can settle in the same RPC batch as its acknowledgment, before the delivery commits.
+        if (!live.unstarted.size && (live.status === "idle" || live.status === "failed"))
+          this.options.onChange(id, "delivery-ended");
+      },
+    };
   }
 
   /**

@@ -1,8 +1,9 @@
 # 0008. Questions go up the chain as durable deliveries
 
 - Status: Accepted; amended by [0230](0230-project-agent-questions.md) (ordinary orchestrator Project Agent questions),
-  [0249](0249-workspace-evidence.md) (ordinary planner inquiries), and
-  [0250](0250-full-project-agents-and-supervision-removal.md) (removed supervised inquiries from 0239)
+  [0249](0249-workspace-evidence.md) (ordinary planner inquiries),
+  [0250](0250-full-project-agents-and-supervision-removal.md) (removed supervised inquiries from 0239) and
+  [0253](0253-project-agent-first.md) (routine gaps); amended by [0254](0254-delegated-plan-confirmation.md)
 - Date: 2026-11-06
 - Requirements: R3.5, R7.5, R7.6
 

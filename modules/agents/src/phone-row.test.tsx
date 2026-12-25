@@ -1,6 +1,10 @@
 // @vitest-environment happy-dom
-import type { WorkspaceMainProps } from "@pi-spore/mod-workspaces/web";
-import { type ApiClient, ApiContext, type WebHost } from "@pi-spore/module-api";
+import {
+  type WorkspaceMainProps,
+  type WorkspaceView,
+  workspacesWeb,
+} from "@pi-spore/mod-workspaces/web";
+import { type ApiClient, ApiContext, type WebHost, type WebPage } from "@pi-spore/module-api";
 import type { Agent, ProjectStatus, Workspace } from "@pi-spore/shared";
 import { PHONE_QUERY, PhoneHeaderSlot, TooltipProvider } from "@pi-spore/ui";
 import type { ComponentType } from "react";
@@ -70,24 +74,33 @@ afterEach(() => {
   window.location.hash = "";
 });
 
-function mount(api: ApiClient) {
-  const Pane = mainPane();
+function mountView(api: ApiClient) {
   container = document.body.appendChild(document.createElement("div"));
   const slot = container.appendChild(document.createElement("header"));
   root = createRoot(container.appendChild(document.createElement("main")));
-  return (props: WorkspaceMainProps) =>
+  return (view: React.ReactNode) =>
     act(async () => {
       root?.render(
         <ApiContext value={api}>
           <TooltipProvider>
-            <PhoneHeaderSlot value={slot}>
-              <Pane {...props} />
-            </PhoneHeaderSlot>
+            <PhoneHeaderSlot value={slot}>{view}</PhoneHeaderSlot>
           </TooltipProvider>
         </ApiContext>,
       );
     });
 }
+
+function mount(api: ApiClient) {
+  const Pane = mainPane();
+  const show = mountView(api);
+  return (props: WorkspaceMainProps) => show(<Pane {...props} />);
+}
+
+const projectAgent = {
+  name: "Harbor",
+  header: null,
+  memoryHref: () => "#/project-agents/p1/memory",
+};
 
 async function render({
   phone,
@@ -121,7 +134,7 @@ async function render({
   await mount(api)({
     workspace: shown,
     chatId: agent.id,
-    ...(shown.planner ? { projectAgent: { name: "Harbor", header: null } } : {}),
+    ...(shown.planner ? { projectAgent } : {}),
   });
   return sent;
 }
@@ -290,6 +303,82 @@ describe("the chat row on a phone", () => {
   });
 });
 
+const pages: WebPage[] = [];
+workspacesWeb.setup({
+  provide: (_key: unknown, view: WorkspaceView) => {
+    view.setMain(mainPane());
+    view.setMemory(({ project }) => <p>Notes for {project.name}</p>);
+    view.addTab({ id: "run", title: "Run", order: 2, component: () => null });
+    view.addTab({ id: "pipeline", title: "Pipeline", order: 1, component: () => null });
+  },
+  addPage: (page: WebPage) => pages.push(page),
+} as unknown as WebHost);
+
+it("opens a registered workspace tool and returns to the selected side chat with its draft and image", async () => {
+  screen(true);
+  const chat = "#/workspaces/w1/chats/a2";
+  window.location.hash = chat;
+  writeDraft(localStorage, side.id, "Unsent");
+  const Page = pages.find(
+    (page) => page.path === "/workspaces/:workspaceId/chats/:chatId",
+  )?.component;
+  if (!Page) throw new Error("Missing workspace chat page");
+  const show = mountView({
+    get: async (path: string) =>
+      path === "projects" ? { projects: [] } : { agents: [worker, side] },
+    send: async () => ({}),
+    subscribe(topic: string, listener: (event: unknown) => void) {
+      if (topic === "workspaces:list") listener({ type: "snapshot", workspaces: [workspace] });
+      if (topic === "agent:a2") listener({ type: "snapshot", agent: side });
+      return () => {};
+    },
+  } as unknown as ApiClient);
+  await show(<Page params={{ workspaceId: workspace.id, chatId: side.id }} />);
+  const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+  Object.defineProperty(input, "files", {
+    value: [new File(["data"], "map.png", { type: "image/png" })],
+  });
+  await act(async () => {
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await vi.waitFor(() => expect(byName("Remove image map.png")).toBeDefined());
+  expect(byName("Pipeline")).toBeUndefined();
+  const menu = await open(byName("Chat actions"));
+  expect([...menu.querySelectorAll("a")].map((link) => [link.textContent, link.hash])).toEqual([
+    ["Details", `${chat}?pane=details`],
+    ["Pipeline", `${chat}?pane=pipeline`],
+    ["Run", `${chat}?pane=run`],
+  ]);
+  const navigate = (action: () => void) =>
+    act(async () => {
+      const changed = new Promise<void>((resolve) => {
+        window.addEventListener("hashchange", () => resolve(), { once: true });
+      });
+      action();
+      await changed;
+    });
+  await navigate(() => byName("Pipeline", menu)?.click());
+  expect(window.location.hash).toBe(`${chat}?pane=pipeline`);
+  expect(document.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe(
+    "Pipeline",
+  );
+  await navigate(() => byName("Back")?.click());
+  expect(window.location.hash).toBe(chat);
+  expect(document.activeElement).toBe(byName("Chat actions"));
+  expect(document.querySelector("textarea")?.value).toBe("Unsent");
+  expect(byName("Remove image map.png")).toBeDefined();
+
+  const target = `${chat}?pane=pipeline&run=r1&turn=t1&finding=2`;
+  await navigate(() => {
+    window.location.hash = target;
+  });
+  const tools = await open(byName("Chat actions"));
+  expect(byName("Pipeline", tools)?.getAttribute("href")).toBe(target);
+  await choose(tools, "Pipeline");
+  expect(document.querySelector('[role="menu"]')).toBeNull();
+  expect(window.location.hash).toBe(target);
+});
+
 describe("Current work in the Project Agent chat", () => {
   const empty: ProjectStatus = {
     projectId: "p1",
@@ -380,7 +469,7 @@ describe("Current work in the Project Agent chat", () => {
     const openProject = (projectId = "p1") =>
       show({
         workspace: { ...workspace, id: `plan-${projectId}`, projectId, planner: true },
-        projectAgent: { name: projectId, header: null },
+        projectAgent,
       });
     return { openProject, show, read, events };
   }
@@ -391,13 +480,18 @@ describe("Current work in the Project Agent chat", () => {
     await act(async () => vi.advanceTimersByTimeAsync(1000));
     expect(read).toHaveBeenCalledWith("workspaces/projects/p1/status");
     expect(read).toHaveBeenCalledTimes(2);
-    expect(container?.textContent).toContain("1 decision · 1 blocked · 1 in review");
+    expect(container?.textContent).not.toMatch(/Current work|1 decision|Memory/);
+    const menu = await open(byName("Chat actions"));
+    expect(byName(/^Current work/, menu)?.textContent).toContain(
+      "1 decision · 1 blocked · 1 in review",
+    );
     expect(byName("Publish sample")).toBeUndefined();
     const composer = container?.querySelector("textarea");
-    await act(async () => byName("Current work")?.click());
-    expect(container?.textContent).toContain("waits for Export colors");
-    expect(container?.textContent?.match(/last known, stale/g)).toHaveLength(1);
-    expect(container?.textContent).toContain("docs/index.md");
+    await choose(menu, /^Current work/);
+    const sheet = document.querySelector("[role=dialog]");
+    expect(sheet?.textContent).toContain("waits for Export colors");
+    expect(sheet?.textContent?.match(/last known, stale/g)).toHaveLength(1);
+    expect(sheet?.textContent).toContain("docs/index.md");
     expect(byName(/Question · Palette/)?.getAttribute("href")).toBe("#/");
     expect(byName("Sketch")?.getAttribute("href")).toBe("#/workspaces/other");
     expect(byName(/Pipeline running .*paused, asking, blocked/)?.getAttribute("href")).toBe(
@@ -420,11 +514,71 @@ describe("Current work in the Project Agent chat", () => {
     }
     await act(async () => vi.advanceTimersByTimeAsync(1000));
     expect(read).toHaveBeenCalledTimes(3);
-    expect(container?.textContent).toContain("No current work");
-    expect(container?.textContent).not.toMatch(/Unrelated|Export colors|docs\/index.md/);
-    expect(byName("Current work")?.getAttribute("aria-expanded")).toBe("true");
+    expect(sheet?.textContent).toContain("No current work");
+    expect(sheet?.textContent).not.toMatch(/Unrelated|Export colors|docs\/index.md/);
+    read.mockRejectedValueOnce(new Error("Offline"));
+    await act(async () => byName("Refresh current work")?.click());
+    expect(sheet?.textContent).toContain("Unavailable");
+    await act(async () => byName("Close")?.click());
+    expect((await open(byName("Chat actions"))).textContent).toContain("Unavailable");
     expect(container?.querySelector("textarea")).toBe(composer);
     expect(events.has("pipelines:palette")).toBe(false);
+  });
+
+  it("returns from Memory to the selected phone chat with its unsent draft", async () => {
+    screen(true);
+    const project = {
+      id: "p1",
+      name: "Harbor",
+      slug: "harbor",
+      path: "/tmp/harbor",
+      vcs: "git",
+      traits: [],
+      createdAt: 0,
+    };
+    const show = mountView({
+      get: async (path: string) =>
+        path === "projects"
+          ? { projects: [project] }
+          : path.startsWith("agents?")
+            ? { agents: [worker] }
+            : empty,
+      send: async () => ({}),
+      subscribe(topic: string, listener: (event: unknown) => void) {
+        if (topic === "workspaces:list")
+          listener({ type: "snapshot", workspaces: [{ ...workspace, planner: true }] });
+        if (topic === "agent:a1") listener({ type: "snapshot", agent: worker });
+        return () => {};
+      },
+    } as unknown as ApiClient);
+    const Chat = pages.find(
+      (page) => page.path === "/project-agents/:projectId/chats/:chatId",
+    )?.component;
+    const Memory = pages.find(
+      (page) => page.path === "/project-agents/:projectId/chats/:chatId/memory",
+    )?.component;
+    if (!Chat || !Memory) throw new Error("Missing Project Agent pages");
+    const params = { projectId: "p1", chatId: worker.id };
+    window.location.hash = "#/project-agents/p1/chats/a1";
+    await show(<Chat params={params} />);
+    const box = container?.querySelector("textarea");
+    if (!box) throw new Error("Missing composer");
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(
+        box,
+        "Unsent",
+      );
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(byName("Memory")).toBeUndefined();
+    await choose(await open(byName("Chat actions")), /^Memory/);
+    expect(window.location.hash).toBe("#/project-agents/p1/chats/a1/memory");
+    await show(<Memory params={params} />);
+    expect(container?.textContent).toContain("Notes for Harbor");
+    await act(async () => byName("Chat")?.click());
+    expect(window.location.hash).toBe("#/project-agents/p1/chats/a1");
+    await show(<Chat params={params} />);
+    expect(container?.querySelector("textarea")?.value).toBe("Unsent");
   });
 
   it("recovers from unavailable status and distinguishes partial records from empty work", async () => {

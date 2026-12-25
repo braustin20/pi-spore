@@ -1,6 +1,6 @@
 # 0173. Explore also sends visual pipeline worker tasks local
 
-- Status: Superseded by [0251](0251-route-by-remaining-judgment.md); changed [0144](0144-routing-calibration.md)
+- Status: Superseded by [0255](0255-route-by-remaining-judgment.md); changed [0144](0144-routing-calibration.md)
   for the explore rule.
 - Date: 2026-11-11
 - Requirements: R4.2, R4.3, R4.7, R4.10

@@ -339,6 +339,7 @@ export function createAgentsModule(
             change !== "activity" &&
             change !== "children" &&
             change !== "queue" &&
+            change !== "delivery-ended" &&
             change !== "turn"
           )
             host.events.publish(
@@ -400,7 +401,7 @@ export function createAgentsModule(
         newId: host.newId,
         workspaceOf: (agentId) => workspaces.get(agents.view(agentId).workspaceId),
         canRun: (agentId) => agents.view(agentId).active,
-        send: async (agentId, message, options) => {
+        send: async (agentId, message, options, beforeDispatch) => {
           const context = options?.context;
           const { commit } = await agents.prompt(
             agentId,
@@ -409,6 +410,7 @@ export function createAgentsModule(
             options?.images,
             context && ((workspace) => prepareContext(workspace, context)),
             options?.continuation,
+            beforeDispatch,
           );
           return commit;
         },
@@ -560,10 +562,19 @@ export function createAgentsModule(
           return queue.add(
             agentId,
             message,
-            context === "continuation"
-              ? { continuation: true, whileBusy: "followUp", images: [] }
+            typeof context === "string"
+              ? {
+                  continuation: true,
+                  whileBusy: "followUp",
+                  images: [],
+                  ...(context === "chat-bound" && { chatBound: true }),
+                  ...((context === "peer" || context === "peer-notice") && { peer: context }),
+                }
               : context && { context, whileBusy: "followUp", images: [] },
           );
+        },
+        setPeerDeliveryHooks(hooks) {
+          queue.peerHooks = hooks;
         },
         deliveryPending: (id) => !!queue.pendingAgent(id),
         deliveryState: (id) => queue.deliveryState(id),
@@ -1036,8 +1047,11 @@ export function createAgentsModule(
       });
 
       host.routes.post("/:id/stop", async (c) => {
-        await agents.stop(c.req.param("id"));
-        return c.json({ agent: agents.view(c.req.param("id")) });
+        const id = c.req.param("id");
+        await agents.stop(id);
+        const agent = agents.view(id);
+        if (agent.status === "stopped") for (const listener of listeners) listener(id, "user-stop");
+        return c.json({ agent });
       });
 
       host.routes.post("/:id/model", async (c) => {

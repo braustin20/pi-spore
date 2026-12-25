@@ -305,6 +305,25 @@ function goalOnly() {
   };
 }
 
+const noticeLabels = new Map([
+  ["reported", "sent a report"],
+  ["failed", "agent failed"],
+  ["question", "asked a question"],
+  ["approval", "requested approval"],
+  ["pipeline-blocked", "pipeline is blocked"],
+  ["pipeline-failed", "pipeline failed"],
+]);
+
+function delegatedNotice(text: string) {
+  const match =
+    /^Delegated workspace [0-9A-Z]{26}( · run [0-9A-Z]{26})? · cards [0-9A-Z]{26}(?:, [0-9A-Z]{26})* · ([a-z-]+) [0-9A-Z]{26}$/.exec(
+      text,
+    );
+  if (!match?.[2]) return;
+  const label = noticeLabels.get(match[2]);
+  return label && `${match[1] ? "Coordinator" : "Workspace"} ${label}`;
+}
+
 const UserMessage = memo(function UserMessage({
   content,
   text,
@@ -318,7 +337,20 @@ const UserMessage = memo(function UserMessage({
   remember: ReturnType<typeof useDisclosures>;
   queued: boolean;
 }) {
-  const card = !Array.isArray(content) || content.length === 1 ? cardHandoff(text) : undefined;
+  const single = !Array.isArray(content) || content.length === 1;
+  const notice = single && delegatedNotice(text);
+  if (notice) {
+    return (
+      <Fold
+        label={queued ? `Queued: ${notice}` : notice}
+        ref={remember([`notice:${occurrence}:${text}`])}
+        className="[overflow-wrap:anywhere]"
+      >
+        {text}
+      </Fold>
+    );
+  }
+  const card = single ? cardHandoff(text) : undefined;
   if (queued && !card) return <p className="m-0">Queued (follow-up): {text}</p>;
   const foldRef = (key: string) => remember([`card:${occurrence}:${key}:${text}`]);
   return (

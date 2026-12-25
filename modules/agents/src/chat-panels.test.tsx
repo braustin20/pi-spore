@@ -188,6 +188,20 @@ describe("chat panels", () => {
     "Documents are from the registered checkout, including local edits. Check applicability. Git is authoritative.",
   ].join("\n");
 
+  it("folds delegated notices but leaves surrounding user text visible", async () => {
+    const id = "A".repeat(26);
+    const notice = `Delegated workspace ${id} · cards ${id} · question ${id}`;
+    const { scroller } = await renderChat([
+      { role: "user", content: notice },
+      { role: "user", content: `${notice} was unexpected` },
+    ]);
+    const fold = scroller.querySelector("details");
+    expect(fold?.open).toBe(false);
+    expect(fold?.querySelector("summary")?.textContent).toBe("Workspace asked a question");
+    expect(fold?.textContent).toContain(notice);
+    expect(scroller.querySelectorAll("details")).toHaveLength(1);
+  });
+
   it("keeps the original brief and individual handoff sources folded independently while streaming", async () => {
     const passage = { line: 18, offset: 200, clipped: true };
     const note = {

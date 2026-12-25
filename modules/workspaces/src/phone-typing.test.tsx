@@ -107,7 +107,7 @@ afterEach(() => {
   window.location.hash = "";
 });
 
-describe("the phone pane row", () => {
+describe("phone panes", () => {
   it("reveals the selected Run tab when opening a direct workspace link", async () => {
     vi.stubGlobal("matchMedia", (query: string) => ({
       matches: query === PHONE_QUERY,
@@ -125,7 +125,7 @@ describe("the phone pane row", () => {
     expect(scroll.mock.contexts).toEqual([selected]);
   });
 
-  it("opens a linked tab on a phone and Back returns to its chat", async () => {
+  it("switches tabs after direct entry and Back returns to the linked chat", async () => {
     vi.stubGlobal("matchMedia", (query: string) => ({
       matches: query === PHONE_QUERY,
       addEventListener() {},
@@ -146,6 +146,13 @@ describe("the phone pane row", () => {
     ]);
 
     expect(element.querySelector("[data-pipeline-target]")?.textContent).toBe("b:run-b:turn-b");
+    const run = [...element.querySelectorAll('[role="tab"]')].find(
+      (tab) => tab.textContent === "Run",
+    );
+    await act(async () => {
+      run?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
+    });
+    expect(window.location.hash).toBe("#/workspaces/b/chats/chat-b?pane=run");
     const back = element.querySelector('button[aria-label="Back"]') as HTMLButtonElement;
     await act(async () => back.click());
     expect(window.location.hash).toBe("#/workspaces/b/chats/chat-b");
@@ -189,7 +196,7 @@ describe("the phone pane row", () => {
     expect(element.querySelector("[data-pipeline-target]")?.textContent).toBe("b:run-c:turn-b");
   });
 
-  it("opens the workspace list from the picker without a second switcher in the pane row", async () => {
+  it("opens the workspace list from the picker without a pane row", async () => {
     vi.stubGlobal("matchMedia", (query: string) => ({
       matches: query === PHONE_QUERY,
       addEventListener() {},
@@ -198,14 +205,41 @@ describe("the phone pane row", () => {
     window.location.hash = "#/workspaces/a/chats/c1";
     const Page = listPage("/workspaces/:workspaceId/chats/:chatId");
     const element = await mountPage(Page, { workspaceId: "a", chatId: "c1" }, [workspace]);
-    expect(element.querySelector("[data-hide-while-typing]")?.textContent).toContain("Pipeline");
+    expect(element.textContent).not.toContain("Pipeline");
     expect(element.querySelector('button[aria-label="Workspaces"]')).toBeNull();
     expect(element.querySelector('a[href="#/project-agents"]')).not.toBeNull();
     await act(async () => element.querySelector<HTMLButtonElement>("nav button")?.click());
     expect(window.location.hash).toBe("#/workspaces/a/chats/c1?pane=list");
   });
 
-  it("keeps the project filter on Workspaces and the selected conversation on Chat", async () => {
+  it("keeps the earlier chat when closing a reloaded Agents sheet in Memory and reopening it", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query === PHONE_QUERY,
+      addEventListener() {},
+      removeEventListener() {},
+    }));
+    const chat = "#/project-agents/p1/chats/earlier";
+    window.location.hash = `${chat}/memory?pane=list`;
+    const Memory = listPage("/project-agents/:projectId/chats/:chatId/memory");
+    const element = await mountPage(Memory, { projectId: "p1", chatId: "earlier" }, []);
+    await act(async () => {
+      const closed = new Promise<void>((resolve) => {
+        window.addEventListener("hashchange", () => resolve(), { once: true });
+      });
+      document.querySelector<HTMLButtonElement>('button[aria-label="Close"]')?.click();
+      await closed;
+    });
+    expect(window.location.hash).toBe(`${chat}/memory`);
+    expect(
+      element.querySelector<HTMLAnchorElement>('nav[aria-label="Project Agent"] a')?.hash,
+    ).toBe(chat);
+    await act(async () =>
+      element.querySelector<HTMLButtonElement>('button[aria-label="Agents"]')?.click(),
+    );
+    expect(window.location.hash).toBe(`${chat}/memory?pane=list`);
+  });
+
+  it("keeps the project filter in the phone picker without a second row of tabs", async () => {
     vi.stubGlobal("matchMedia", (query: string) => ({
       matches: query === PHONE_QUERY,
       addEventListener() {},
@@ -217,8 +251,6 @@ describe("the phone pane row", () => {
     ]);
     expect(element.querySelector('button[aria-label="Agents"]')).toBeNull();
     expect([...element.querySelectorAll("a")].map((a) => a.hash)).toEqual([
-      "#/project-agents/p1/chats/c1",
-      "#/project-agents/p1/memory",
       "#/project-agents",
       "#/workspaces/in/p1?pane=list",
     ]);

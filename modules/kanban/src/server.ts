@@ -769,7 +769,8 @@ export const kanbanModule: ServerModule = {
       refuseOpenWorkspace(row, runWorkspaceId);
       // The card links to the run workspace, not the lane's: the run's PR and archive move it, not the lane's state.
       host.store.run(
-        "UPDATE kanban_cards SET workspace_id = ?, delegated = 0, updated_at = ? WHERE id = ?",
+        "UPDATE kanban_cards SET workspace_id = ?, delegated = delegated AND workspace_id IS ?, updated_at = ? WHERE id = ?",
+        runWorkspaceId,
         runWorkspaceId,
         host.now(),
         row.id,

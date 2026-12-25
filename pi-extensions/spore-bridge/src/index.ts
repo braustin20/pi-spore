@@ -5,7 +5,7 @@
 import { type ExtensionAPI, getAgentDir } from "@earendil-works/pi-coding-agent";
 import Type from "typebox";
 import { registerArtifactTools } from "./artifacts.js";
-import { registerCardTools, StringEnum } from "./cards.js";
+import { registerCardTools } from "./cards.js";
 import {
   BridgeClient,
   type BridgeEnv,
@@ -20,7 +20,8 @@ import { registerHelperTool } from "./helpers.js";
 import { registerKnowledge } from "./knowledge.js";
 import { registerMemoryTools } from "./memory.js";
 import { registerPipelineTools } from "./pipeline.js";
-import { registerProjectQuestionTools } from "./project-questions.js";
+import { registerProjectPeers } from "./project-peers.js";
+import { questionArtifact, registerProjectQuestionTools } from "./project-questions.js";
 import { registerReportTool } from "./report.js";
 import { applyRules } from "./rules.js";
 import { registerRunTools } from "./runs.js";
@@ -78,30 +79,6 @@ const choiceStep = <T extends "select" | "multiselect">(type: T) =>
     },
     { additionalProperties: false },
   );
-
-/** One file to read before answering. Same shape and limits as shared's `QuestionArtifact`. */
-const questionArtifact = Type.Object(
-  {
-    scope: StringEnum(["workspace", "project"], {
-      description:
-        "workspace: this workspace only. project: shared by all workspaces of this project",
-    }),
-    path: Type.String({
-      minLength: 1,
-      maxLength: 255,
-      description:
-        "Relative path of a file you wrote with artifacts_write, for optional reading, such as briefs/auth.md",
-    }),
-    label: Type.Optional(
-      Type.String({
-        minLength: 1,
-        maxLength: 80,
-        description: "The button text after Read, such as brief. Default: the file name",
-      }),
-    ),
-  },
-  { additionalProperties: false },
-);
 
 /** One step of a multi-step question. Same shape and limits as shared's `QuestionStep`. */
 const questionStep = Type.Union([
@@ -212,9 +189,9 @@ export default function sporeBridge(pi: ExtensionAPI) {
       promptGuidelines: [
         "Use request_human_input when you need a decision or information only the user has. Call it alone, as the last tool call of your turn, then stop.",
         "If an ask_user tool is also available, use ask_user only for a quick choice while the user is watching the chat; it blocks and is lost if the process stops. Prefer request_human_input otherwise.",
-        ...(env.chatKind === "worker" && !env.runRole && !env.helper
+        ...(env.chatKind === "worker" && !env.helper
           ? [
-              "Answer feedback directly when possible. Ask here once for user preferences, scope or design decisions, including after a PR decline. Do not relay them through ask_project_agent or duplicate a pending escalation.",
+              "Use ask_project_agent first for unresolved routine gaps and settled delegated card plans. Keep user-requested review, feedback and PR decline decisions here. Never duplicate a pending consultation or Home question.",
             ]
           : []),
         "Ask several related decisions in one request_human_input call with steps; put each option's details in its description and a code example or text diagram in its preview.",
@@ -283,8 +260,10 @@ export default function sporeBridge(pi: ExtensionAPI) {
   registerCardTools(pi, client, env);
   registerProjectStatusTool(pi, client, env);
   registerProjectQuestionTools(pi, client, env, evidenceKey);
-  if (env.chatKind === "planner" && !env.runRole && !env.helper)
+  if (env.chatKind === "planner" && !env.runRole && !env.helper) {
     registerWorkspaceEvidence(pi, client, evidenceKey);
+    registerProjectPeers(pi, client, evidenceKey);
+  }
   registerKnowledge(pi, client, env);
   registerMemoryTools(pi, client, env);
   registerArtifactTools(pi, client);

@@ -1,8 +1,8 @@
-# 0252. Allow reviewed intermediate implementation on the local target
+# 0256. Allow reviewed intermediate implementation on the local target
 
 - Status: Accepted; amends [0009](0009-model-routing.md), [0141](0141-router-ladders.md),
   [0144](0144-routing-calibration.md), [0213](0213-router-reads-measured-local-speed.md) and
-  [0251](0251-route-by-remaining-judgment.md).
+  [0255](0255-route-by-remaining-judgment.md).
 - Date: 2026-12-25
 - Requirements: R4.2, R4.3, R4.4, R4.7, R4.9, R4.10
 

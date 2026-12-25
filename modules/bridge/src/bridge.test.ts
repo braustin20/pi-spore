@@ -430,6 +430,8 @@ describe("request_human_input", () => {
     db.exec(`
       DROP TABLE IF EXISTS attention_resolution_reports;
       DROP TABLE IF EXISTS attention_supervised_decisions;
+      DROP TABLE attention_peer_messages;
+      DROP TABLE attention_peer_starts;
       DROP TABLE attention_inquiry_calls;
       DROP TABLE attention_project_questions;
       ALTER TABLE attention_questions DROP COLUMN artifacts;
