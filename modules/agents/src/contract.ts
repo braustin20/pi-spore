@@ -185,12 +185,19 @@ export interface Agents {
    * Queues a message for the agent as a durable delivery: a prompt when it is idle, a follow-up when
    * it is busy, a start first when it is stopped. A parked workspace keeps it until it is resumed. The row and its
    * job on the runner are written at once, so a caller inside `store.transaction` commits them together with its own
-   * changes. A continuation resumes an existing exchange rather than producing a new report.
+   * changes. A continuation resumes an existing exchange rather than producing a new report. A chat-bound
+   * continuation stays with that chat across moveDeliveries and dropDeliveries; its owner handles cancellation.
    */
   deliver(
     agentId: string,
     message: string,
-    context?: DeliveryQuery | DeliveryNotice | "continuation" | "peer" | "peer-notice",
+    context?:
+      | DeliveryQuery
+      | DeliveryNotice
+      | "continuation"
+      | "chat-bound"
+      | "peer"
+      | "peer-notice",
   ): string;
   setPeerDeliveryHooks(hooks: PeerDeliveryHooks): void;
   deliveryPending(deliveryId: string): boolean;

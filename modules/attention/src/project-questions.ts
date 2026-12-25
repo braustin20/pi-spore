@@ -71,8 +71,8 @@ const plannerMessage = (row: Origin) =>
   [
     details(row),
     `This ask_project_agent request is not user permission. Use answer_project_question with requestId ${row.id}.`,
-    "Cite checkable sources, or explain a reversible choice within approved scope. Generalize private context.",
-    "Escalate flagged requests, conflicts, missing context and consequential choices once. Do not file a separate Home question.",
+    "Cite checkable sources or give a reversible choice with exact limits and reason. Beyond plan, only necessary narrow test-only or docs-only repairs to unblock approved work, with independent review and all gates. Never weaken tests or gates.",
+    "Escalate flags, conflicts, uncertain scope, missing context or safeguards, out-of-plan production changes and consequential choices once. Do not file a separate Home question.",
     "Write a fresh public question, one concise trade-off as reason, 2–8 short distinct options and a zero-based recommended index. Never copy the internal handoff.",
   ].join("\n");
 
@@ -145,6 +145,8 @@ export function registerProjectQuestions(
     if (!row) return;
     match(call, row.call_hash);
     if (row.inquiry) checkOrdinary(row);
+    else if (row.state === "failed")
+      throw new ApiError(409, "question_closed", row.failure ?? "Project question failed");
     return { requestId: row.id, state: "pending" };
   };
 
@@ -224,6 +226,15 @@ export function registerProjectQuestions(
   host.provide(ProjectQuestionsKey, {
     setWorkerCheck(check) {
       checkWorker = check;
+    },
+    failCancelled(isCancelled) {
+      const live = "assignment IS NULL AND inquiry = 0 AND state != 'failed'";
+      for (const { workspace_id } of store.all<Pick<Row, "workspace_id">>(
+        `SELECT DISTINCT workspace_id FROM attention_project_questions WHERE ${live}`,
+      )) {
+        if (!isCancelled(workspace_id)) continue;
+        failWorkspace(workspace_id, "The asking run was cancelled.");
+      }
     },
     replayAsk,
     async inquire(caller, request, call) {
@@ -373,14 +384,14 @@ export function registerProjectQuestions(
           `Answer: ${request.answer}`,
           request.kind === "sourced"
             ? `Sources:\n${request.sources.join("\n")}`
-            : `Reversible choice for this work only, not a lasting rule. Record this reason on the work: ${request.reason}`,
+            : `For this work only. Record the exact change and reason in the work brief; keep independent review and all gates. Reason: ${request.reason}`,
         ].join("\n");
       }
       if (message)
         deliveryId = agents.deliver(
           row.inquiry ? row.planner_id : row.agent_id,
           message,
-          "continuation",
+          row.inquiry ? "continuation" : "chat-bound",
         );
       store.run(
         `UPDATE attention_project_questions SET state = ?, resolution = ?, answer_key = ?, answer_hash = ?,
@@ -462,16 +473,20 @@ export function registerProjectQuestions(
   });
   workspaces.afterStateChange((workspace) => {
     if (workspace.state !== "active") reconcile();
-    if (workspace.state !== "archived") return;
+    if (workspace.state === "archived")
+      failWorkspace(workspace.id, "The asking workspace was archived.");
+  });
+
+  function failWorkspace(workspaceId: string, reason: string) {
     store.transaction(() => {
       for (const row of store.all<Row>(
         `SELECT * FROM attention_project_questions
          WHERE assignment IS NULL AND inquiry = 0 AND workspace_id = ? AND state != 'failed'`,
-        workspace.id,
+        workspaceId,
       ))
-        fail(row, "The asking workspace was archived.");
+        fail(row, reason);
     });
-  });
+  }
 
   // Snapshot before jobs resume. Pi may have accepted a request but lost its turn.
   const queued = new Set(
@@ -517,7 +532,7 @@ export function registerProjectQuestions(
       const message = `The user answered on Home (${question.id}).\n${question.question}\nAnswer: ${answer}`;
       store.run(
         "UPDATE attention_project_questions SET state = 'answered', delivery_id = ?, outbound = NULL, updated_at = ? WHERE id = ?",
-        agents.deliver(row.agent_id, message, "continuation"),
+        agents.deliver(row.agent_id, message, "chat-bound"),
         now(),
         row.id,
       );
@@ -532,9 +547,7 @@ export function registerProjectQuestions(
           id: row.id,
           at: row.updated_at,
           title: `Project question ${row.id} failed`,
-          detail: row.inquiry
-            ? (row.failure ?? "Workspace inquiry failed.")
-            : `${row.failure} ${details(row)}`,
+          detail: row.failure ?? "Project question failed.",
           href: `#/workspaces/${row.workspace_id}/chats/${row.agent_id}`,
         }));
     },

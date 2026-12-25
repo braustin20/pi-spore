@@ -47,6 +47,7 @@ import {
   StartBridgeRunRequest,
   StartLaneRequest,
   slugify,
+  type Workspace,
   WorkspaceInquiry,
 } from "@pi-spore/shared";
 
@@ -608,7 +609,7 @@ export const bridgeModule: ServerModule = {
         );
       return { key: digest([caller.agentId, key]), hash: digest(body) };
     };
-    const requireWorker = (caller: BridgeCaller, role: "orchestrator" | "planner") => {
+    const activeWorker = (caller: BridgeCaller, role: "orchestrator" | "planner") => {
       const agent = agents.get(caller.agentId);
       const workspace = workspaces.get(caller.workspaceId);
       if (
@@ -618,30 +619,41 @@ export const bridgeModule: ServerModule = {
         !agent.active ||
         agents.isClosed(agent.id) ||
         workspace.state !== "active" ||
-        workspace.planner !== (role === "planner") ||
-        (role === "orchestrator" &&
-          (caller.readOnly || runs.runOf(workspace.id) || runs.laneOf(workspace.id)))
+        workspace.planner !== (role === "planner")
       )
-        throw new ApiError(403, "wrong_chat", `This requires an active ${role} chat outside a run`);
+        throw new ApiError(403, "wrong_chat", `This requires an active ${role} chat`);
+      return workspace;
+    };
+    const requireWorker = (caller: BridgeCaller, role: "orchestrator" | "planner") => {
+      const workspace = activeWorker(caller, role);
+      if (
+        role === "orchestrator" &&
+        (caller.readOnly || runs.runOf(workspace.id) || runs.laneOf(workspace.id))
+      )
+        throw new ApiError(
+          403,
+          "wrong_chat",
+          "This requires an active orchestrator chat outside a run",
+        );
       return workspace;
     };
     const isParent = registerWorkspaceEvidence(host, requireWorker);
     const peers = host.use(ProjectPeersKey);
-    const requirePeer = (caller: BridgeCaller, proof: string | undefined) => {
+    const requirePlanner = (caller: BridgeCaller, proof: string | undefined) => {
       requireWorker(caller, "planner");
       if (caller.readOnly || !isParent(caller, proof))
-        throw new ApiError(403, "wrong_chat", "Peer exchanges require the planner itself");
+        throw new ApiError(403, "wrong_chat", "This requires the active Project Agent itself");
     };
     host.routes.get("/project-peers", (c) => {
       const caller = bridgeCaller(c);
-      requirePeer(caller, c.req.header("x-spore-evidence"));
+      requirePlanner(caller, c.req.header("x-spore-evidence"));
       parse(ProjectPeerQuery, c.req.query(), "peer discovery");
       return c.json(peers.list(caller));
     });
     host.routes.post("/project-peers", async (c) => {
       const caller = bridgeCaller(c);
       const body = await c.req.text();
-      requirePeer(caller, c.req.header("x-spore-evidence"));
+      requirePlanner(caller, c.req.header("x-spore-evidence"));
       const call = projectCall(caller, c.req.header("idempotency-key"), body);
       return c.json(
         peers.send(caller, parseJsonBody(PeerMessage, body, "peer message"), call),
@@ -649,6 +661,10 @@ export const bridgeModule: ServerModule = {
       );
     });
     projectQuestions.setWorkerCheck(requireWorker);
+    const failCancelled = () =>
+      projectQuestions.failCancelled((id) => runs.runOf(id)?.state === "cancelled");
+    failCancelled();
+    runs.onChange(failCancelled);
     host.routes.post("/workspace-inquiries", async (c) => {
       const caller = bridgeCaller(c);
       const body = await c.req.text();
@@ -669,8 +685,29 @@ export const bridgeModule: ServerModule = {
       suppressReport(caller.agentId);
       return c.json(receipt);
     });
-    const linkedCard = (workspaceId: string, cardId?: string) => {
-      const linked = cards.forWorkspace(workspaceId);
+    const requireAsker = (caller: BridgeCaller, proof: string | undefined) => {
+      const workspace = activeWorker(caller, "orchestrator");
+      const run = runs.runOf(workspace.id);
+      if (
+        caller.readOnly ||
+        !isParent(caller, proof) ||
+        runs.laneOf(workspace.id) ||
+        (run &&
+          (run.projectId !== workspace.projectId ||
+            run.state === "cancelled" ||
+            run.coordinatorAgentId !== caller.agentId))
+      )
+        throw new ApiError(
+          403,
+          "wrong_chat",
+          "Only the active orchestrator or current coordinator can consult the Project Agent",
+        );
+      return workspace;
+    };
+    const linkedCard = (workspace: Workspace, cardId?: string) => {
+      const linked = cards
+        .forWorkspace(workspace.id)
+        .filter((card) => card.projectId === workspace.projectId);
       if (cardId && !linked.some((card) => card.id === cardId))
         throw new ApiError(404, "card_not_found", "That card is not linked to this workspace");
       if (!cardId && linked.length > 1)
@@ -680,7 +717,8 @@ export const bridgeModule: ServerModule = {
     host.routes.post("/project-questions", async (c) => {
       const caller = bridgeCaller(c);
       const body = await c.req.text();
-      const workspace = requireWorker(caller, "orchestrator");
+      const proof = c.req.header("x-spore-evidence");
+      const workspace = requireAsker(caller, proof);
       const call = projectCall(caller, c.req.header("idempotency-key"), body);
       const request = parseJsonBody(AskProjectAgentRequest, body, "project question");
       const replay = projectQuestions.replayAsk(call);
@@ -688,13 +726,20 @@ export const bridgeModule: ServerModule = {
         suppressReport(caller.agentId);
         return c.json(replay, 201);
       }
-      linkedCard(workspace.id, request.cardId);
+      const cardId = linkedCard(workspace, request.cardId);
       const planner = await workspaces.planner(workspace.projectId);
       const agent = await agents.activeWorker(planner.id);
       // Either chat or the linked work can change while the planner is being created.
-      requireWorker(caller, "orchestrator");
-      requireWorker({ agentId: agent.id, workspaceId: planner.id }, "planner");
-      const cardId = linkedCard(workspace.id, request.cardId);
+      const origin = requireAsker(caller, proof);
+      const target = requireWorker({ agentId: agent.id, workspaceId: planner.id }, "planner");
+      if (target.projectId !== origin.projectId)
+        throw new ApiError(403, "wrong_project", "The Project Agent must belong to this project");
+      if (linkedCard(origin, request.cardId) !== cardId)
+        throw new ApiError(
+          409,
+          "card_changed",
+          "The linked work changed while opening the Project Agent",
+        );
       if (cardId) request.cardId = cardId;
       const receipt = await projectQuestions.ask(caller, agent.id, request, call);
       suppressReport(caller.agentId);
@@ -703,7 +748,7 @@ export const bridgeModule: ServerModule = {
     host.routes.post("/project-answers", async (c) => {
       const caller = bridgeCaller(c);
       const body = await c.req.text();
-      requireWorker(caller, "planner");
+      requirePlanner(caller, c.req.header("x-spore-evidence"));
       const call = projectCall(caller, c.req.header("idempotency-key"), body);
       const request = parseJsonBody(AnswerProjectQuestionRequest, body, "project answer");
       return c.json(await projectQuestions.answer(caller, request, call));

@@ -313,7 +313,7 @@ export function registerRunTools(pi: ExtensionAPI, client: BridgeClient, env: Br
       "Answer a question a lane agent asked with ask_coordinator. The answer is delivered to that agent as a message.",
     promptSnippet: "Answer a lane agent's question",
     promptGuidelines: [
-      "Answer from the spec. If the spec does not say, ask the user with request_human_input first, then call answer_lane.",
+      "Answer from the spec. Consult ask_project_agent first for unresolved routine gaps. Wait for the result before calling answer_lane. Keep known user-only decisions direct.",
     ],
     parameters: Type.Object({
       questionId: Type.String({ minLength: 1, description: "The question id in the message" }),

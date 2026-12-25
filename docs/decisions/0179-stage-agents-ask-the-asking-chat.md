@@ -1,6 +1,6 @@
 # 0179. A stage agent asks the chat that started its pipeline, and the stage waits for the answer
 
-- Status: Accepted
+- Status: Accepted; amended by [0253](0253-project-agent-first.md) for routine gaps in the plan
 - Date: 2026-11-15
 - Requirements: R3.5, R6, R6.6
 - Changes: [ADR 0169](0169-remind-a-stage-agent-once-then-block.md)

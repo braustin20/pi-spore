@@ -192,6 +192,8 @@ export function createApp(options: AppOptions): Hono {
         stored.status < 300 &&
         (c.req.path === "/api/bridge/workspace-inquiries" ||
           c.req.path === "/api/bridge/assigned-replies" ||
+          c.req.path === "/api/bridge/project-questions" ||
+          c.req.path === "/api/bridge/project-answers" ||
           c.req.path === "/api/bridge/project-peers")
       )
         return next();

@@ -1,7 +1,7 @@
 # 0157. A finished run follows the active chat too
 
 - Status: Accepted; changes [0151](0151-run-cancel-handover-and-pr-approval.md) for finished runs; changed by
-  [0165](0165-finished-run-pushes-each-merge.md)
+  [0165](0165-finished-run-pushes-each-merge.md); amended by [0253](0253-project-agent-first.md) for chat-bound answers
 - Date: 2026-11-09
 - Requirements: R7.3
 

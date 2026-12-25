@@ -56,6 +56,7 @@ export const COORDINATOR_TOOLS: readonly string[] = [
   "find",
   "ls",
   "request_human_input",
+  "ask_project_agent",
   "artifacts_list",
   "artifacts_read",
   "artifacts_write",
@@ -276,7 +277,7 @@ const questionMessage = (lane: LaneRow, question: QuestionRow) =>
   [
     `Lane "${lane.name}" (${lane.id}) asks (question ${question.id}):`,
     question.question,
-    "Answer it from the spec with answer_lane. If the spec does not say, ask the user with request_human_input first, then answer.",
+    "Answer from the spec with answer_lane. For unresolved routine gaps consult ask_project_agent first. Use request_human_input for known user-only decisions. Never duplicate a pending question.",
   ].join("\n");
 
 const answerMessage = (question: QuestionRow, answer: string) =>

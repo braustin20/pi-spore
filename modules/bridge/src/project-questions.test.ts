@@ -49,13 +49,30 @@ const escalate = {
 const inbox = (server: TestServer) =>
   server.request("GET", "/api/attention/inbox").then((r) => json<Inbox>(r));
 
+const launches = () => join(scratch, "launches");
+const recorded = (options: Parameters<typeof start>[0] = {}) =>
+  start({ ...options, env: { FAKE_PI_RECORD: launches() } });
+
+function proofFor(agentId: string) {
+  return readFileSync(launches(), "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line).env)
+    .findLast((env) => env.PI_SPORE_AGENT_ID === agentId)?.PI_SPORE_EVIDENCE_KEY;
+}
+
+async function wake(server: TestServer, { agentId }: BridgeCaller) {
+  await json(await server.request("POST", `/api/agents/${agentId}/prompt`, { message: "tools" }));
+  await until(() => servers[0]?.agents.manager().view(agentId).status === "idle");
+}
+
 function post(
   server: TestServer,
   { agentId, workspaceId, readOnly }: BridgeCaller,
   body: unknown,
   key: string,
   route = "project-questions",
-  proof?: string,
+  proof = proofFor(agentId),
 ) {
   const token = server.agentTokens.issue({ agentId, workspaceId, readOnly: !!readOnly });
   return server.request("POST", `/api/bridge/${route}`, body, {
@@ -275,7 +292,7 @@ it("groups delegated cards for one user-owned question and retires a Done link e
 });
 
 it("skips a missing planner, keeps advice quiet and reports a crash after a Home question", async () => {
-  const server = await start();
+  const server = await recorded();
   const origin = await workspace(server, "replacement");
   const old = await planner(server, origin.projectId, 201);
   const card = await delegate(server, origin, old);
@@ -355,7 +372,7 @@ it("deduplicates a pipeline block across restart and re-arms after recovery", as
 });
 
 it("carries the linked card to a busy planner and cited advice back to the busy origin", async () => {
-  const server = await start();
+  const server = await recorded();
   const origin = await workspace(server, "keys");
   const { projectId, workspaceId } = origin;
   const link = async (title: string) => {
@@ -370,6 +387,7 @@ it("carries the linked card to a busy planner and cited advice back to the busy 
     return card.id;
   };
   const cardId = await link("Cache keys");
+  await deliveredWith(server, origin.agentId, cardId);
   const target = await planner(server, projectId, 201);
   const release = await busy(server, target.agentId);
   const { requestId } = await json<ProjectQuestionReceipt>(
@@ -387,32 +405,40 @@ it("carries the linked card to a busy planner and cited advice back to the busy 
   );
   await resume(requestId);
   expect(await deliveredWith(server, origin.agentId, requestId)).toContain(source);
+  expect((await inbox(server)).items.some((item) => item.kind === "question")).toBe(false);
   await link("Cleanup");
   await json(await post(server, origin, ask, "ambiguous"), 400);
   await json(await post(server, origin, { ...ask, cardId: "unlinked" }, "wrong"), 404);
   await json(await post(server, origin, { ...ask, cardId }, "selected"), 201);
+  const other = await workspace(server, "other");
+  await json(
+    await server.request("PATCH", `/api/kanban/cards/${cardId}`, { projectId: other.projectId }),
+  );
+  await json(await post(server, origin, { ...ask, cardId }, "moved"), 404);
 });
 
 it("recovers a cardless question, follows planner switches and replays both receipts after cache expiry", async () => {
   const home = join(scratch, "home");
-  let server = await start({ home });
+  let server = await recorded({ home });
   const restart = async (n: number) => {
     server.services.jobs.stop();
     await servers.pop()?.agents.manager().stopAll();
     server.close();
-    server = await start({
+    server = await recorded({
       home,
       firstId: 1000 * n,
       startAt: 1_700_000_000_000 + n * 31 * 86_400_000,
     });
   };
   const origin = await workspace(server, "cache");
+  await wake(server, origin);
   const send = () => post(server, origin, ask, "ask");
   const receipt = await json<ProjectQuestionReceipt>(await send(), 201);
   const old = await planner(server, origin.projectId);
   const { requestId } = receipt;
   expect(await deliveredWith(server, old.agentId, requestId)).toContain(origin.workspaceId);
   await restart(1);
+  await wake(server, origin);
   expect(await json(await send(), 201)).toEqual(receipt);
   await json(await post(server, origin, { ...ask, scope: "changed" }, "ask"), 422);
   await until(() => servers[0]?.agents.manager().view(old.agentId).status === "idle");
@@ -425,6 +451,7 @@ it("recovers a cardless question, follows planner switches and replays both rece
   const result = await json(await answer(current));
   expect(result).toEqual({ requestId, state: "answered" });
   await restart(2);
+  await wake(server, current);
   expect(await json(await answer(current))).toEqual(result);
   await json(await answer(current, "another"), 409);
   expect(await chat(server, other)).toEqual([]);
@@ -438,8 +465,11 @@ it("recovers a cardless question, follows planner switches and replays both rece
 });
 
 it("files only the public choice and queues the human answer only for the original chat", async () => {
-  const server = await start();
+  const server = await recorded();
   const origin = await workspace(server, "saves");
+  const target = await planner(server, origin.projectId, 201);
+  await delegate(server, origin, target);
+  await deliveredWith(server, target.agentId, "reported");
   const { requestId } = await json<ProjectQuestionReceipt>(
     await post(
       server,
@@ -453,7 +483,6 @@ it("files only the public choice and queues the human answer only for the origin
     ),
     201,
   );
-  const target = await planner(server, origin.projectId);
   await deliveredWith(server, target.agentId, requestId);
   const answer = (body: unknown, key: string) => post(server, target, body, key, "project-answers");
   await json(await answer({ requestId, ...choice }, "guess"), 409);
@@ -464,15 +493,18 @@ it("files only the public choice and queues the human answer only for the origin
   const receipt = await json<{ homeQuestionId: string }>(await file("file"));
   expect(await json(await file("file"))).toEqual(receipt);
   await json(await file("repeat"), 409);
-  await json(
+  const { question } = await json<{ question: { id: string } }>(
     await asAgent(server, origin.agentId, origin.workspaceId)("POST", "questions", {
       question: "Unrelated?",
     }),
     201,
   );
+  await deliveredWith(server, target.agentId, `· question ${question.id}`);
+  expect(await notices(server, target.agentId)).toHaveLength(2);
   const other = await newWorkerChat(server, origin.workspaceId);
   await stopped(server, target.agentId);
   await newWorkerChat(server, target.workspaceId);
+  await json(await file("file"), 403);
   const open = (await inbox(server)).items.filter(
     (i) => i.kind === "question" || i.kind === "approval",
   );
@@ -501,9 +533,67 @@ it("files only the public choice and queues the human answer only for the origin
   );
 });
 
+it("keeps queued repair advice with the asking coordinator across handover and restart", async () => {
+  const home = join(scratch, "home");
+  let server = await recorded({ home });
+  const { projectId } = await workspace(server, "repair", { git: true });
+  const { coordinator } = await createRun(server, projectId, "cache");
+  await wake(server, coordinator);
+  expect((await chat(server, coordinator.agentId)).join(" ")).toContain("ask_project_agent");
+  const send = () => post(server, coordinator, ask, "ask");
+  const { requestId } = await json<ProjectQuestionReceipt>(await send(), 201);
+  const target = await planner(server, projectId);
+  await deliveredWith(server, target.agentId, requestId);
+  server.services.jobs.stop();
+  const repair = {
+    requestId,
+    kind: "reversible",
+    answer:
+      "Only update the cache test fixture. Keep assertions, independent review and all gates.",
+    reason: "The obsolete fixture blocks the approved cache change.",
+  };
+  await json(await post(server, target, repair, "repair", "project-answers"));
+  const replacement = await newWorkerChat(server, coordinator.workspaceId);
+  await json(await send(), 403);
+  await servers.pop()?.agents.manager().stopAll();
+  server.close();
+  server = await recorded({ home, firstId: 1000 });
+  await deliveredWith(server, replacement, "run");
+  await stopped(server, replacement);
+  await json(await server.request("POST", `/api/agents/${coordinator.agentId}/activate`));
+  expect(await deliveredWith(server, coordinator.agentId, requestId)).toContain(repair.reason);
+  expect((await chat(server, replacement)).join(" ")).not.toContain(requestId);
+  expect((await inbox(server)).items.some((item) => item.kind === "question")).toBe(false);
+});
+
+it("fails visibly on planner closure and cancels unsent coordinator answers without rerouting", async () => {
+  const server = await recorded();
+  const { projectId } = await workspace(server, "cancel", { git: true });
+  const { run, coordinator } = await createRun(server, projectId, "cache");
+  await wake(server, coordinator);
+  const send = (key: string) => post(server, coordinator, ask, key);
+  const first = await json<ProjectQuestionReceipt>(await send("first"), 201);
+  const old = await planner(server, projectId);
+  await deliveredWith(server, old.agentId, first.requestId);
+  await stopped(server, old.agentId);
+  await json(await server.request("POST", `/api/agents/${old.agentId}/close`));
+  await json(await send("first"), 409);
+  const { requestId } = await json<ProjectQuestionReceipt>(await send("next"), 201);
+  const target = await planner(server, projectId);
+  await deliveredWith(server, target.agentId, requestId);
+  server.services.jobs.stop();
+  await json(await post(server, target, { requestId, ...choice }, "reply", "project-answers"));
+  await json(await server.request("POST", `/api/runs/${run.id}/cancel`));
+  await json(await send("next"), 403);
+  await json(await send("again"), 403);
+  const { items } = await inbox(server);
+  for (const id of [first.requestId, requestId])
+    expect(items).toContainEqual(expect.objectContaining({ id, kind: "notice" }));
+  expect(JSON.stringify(items)).not.toContain(ask.question);
+});
+
 it("refuses foreign, run and inactive inquiry targets without starting or creating chats", async () => {
-  const launches = join(scratch, "launches");
-  const server = await start({ env: { FAKE_PI_RECORD: launches } });
+  const server = await recorded();
   const target = await workspace(server, "target", { git: true });
   const other = await workspace(server, "other");
   const adviser = await planner(server, target.projectId, 201);
@@ -513,12 +603,8 @@ it("refuses foreign, run and inactive inquiry targets without starting or creati
       message: "Check status",
     }),
   );
-  const before = readFileSync(launches, "utf8");
-  const proof = before
-    .trim()
-    .split("\n")
-    .map((line) => JSON.parse(line).env)
-    .find((env) => env.PI_SPORE_AGENT_ID === adviser.agentId).PI_SPORE_EVIDENCE_KEY;
+  const before = readFileSync(launches(), "utf8");
+  const proof = proofFor(adviser.agentId);
   let call = 0;
   const ask = (workspaceId: string, caller: BridgeCaller = adviser, extra = {}) =>
     post(
@@ -541,15 +627,16 @@ it("refuses foreign, run and inactive inquiry targets without starting or creati
   expect(
     await json(await server.request("GET", `/api/agents?workspaceId=${target.workspaceId}`)),
   ).toEqual({ agents: [] });
-  expect(readFileSync(launches, "utf8") === before).toBe(true);
+  expect(readFileSync(launches(), "utf8") === before).toBe(true);
 });
 
 it("rejects wrong roles, destinations and foreign replies and surfaces a closed asking chat", async () => {
-  const server = await start();
-  const origin = await workspace(server, "origin", { git: true });
+  const server = await recorded();
+  const origin = await workspace(server, "origin");
   const other = await workspace(server, "other");
   const foreign = await planner(server, other.projectId, 201);
-  const { coordinator } = await createRun(server, origin.projectId, "feature");
+  await wake(server, origin);
+  await wake(server, foreign);
   const { agent } = await json<{ agent: { id: string } }>(
     await server.request("POST", "/api/agents/chats", {
       workspaceId: origin.workspaceId,
@@ -558,7 +645,7 @@ it("rejects wrong roles, destinations and foreign replies and surfaces a closed 
     201,
   );
   for (const caller of [
-    coordinator,
+    { ...origin, readOnly: true },
     foreign,
     { ...origin, agentId: agent.id },
     { ...origin, workspaceId: other.workspaceId },
@@ -581,6 +668,12 @@ it("rejects wrong roles, destinations and foreign replies and surfaces a closed 
     201,
   );
   const target = await planner(server, origin.projectId);
+  await deliveredWith(server, target.agentId, requestId);
+  await json(await post(server, origin, ask, "ask", "project-questions", ""), 403);
+  await json(
+    await post(server, target, { requestId, ...choice }, "helper", "project-answers", ""),
+    403,
+  );
   const resolve = (caller: BridgeCaller) =>
     post(server, caller, { requestId, ...choice }, "respond", "project-answers");
   await json(await resolve(foreign), 404);

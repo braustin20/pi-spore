@@ -54,6 +54,7 @@ export const ProjectPeersKey = defineInterface<{
 }>("attention", "project-peers");
 
 export interface ProjectQuestions {
+  failCancelled(isCancelled: (workspaceId: string) => boolean): void;
   setWorkerCheck(check: (caller: BridgeCaller, role: "planner" | "orchestrator") => void): void;
   inquire(
     caller: BridgeCaller,

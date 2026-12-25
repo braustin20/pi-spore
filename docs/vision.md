@@ -50,10 +50,10 @@ not built in v1.
 - R3.3 A worker can start pi-subagents helpers. The UI shows them as child runs of that worker.
 - R3.4 pi-spore never changes a role's model without approval. Choosing a router model (R4) counts as approval
   for every model that router picks.
-- R3.5 Agents have a `request_human_input` tool. Agents in a run ask their coordinator instead (R7). Pipeline stage
-  agents outside a run ask the chat that started their pipeline (ADR 0179). An ordinary orchestrator outside a run
-  may ask its Project Agent with `ask_project_agent`; the planner replies with `answer_project_question` or escalates
-  once to Home. The exchange is durable advice, not permission, and direct user questions and approvals stay separate.
+- R3.5 Lane agents ask their coordinator. Other pipeline stages ask the chat that started the pipeline (ADR 0179).
+  Ordinary orchestrators and coordinators consult their Project Agent first for routine gaps in approved work
+  with `ask_project_agent`. The planner uses `answer_project_question` for advice or one Home escalation. Keep
+  direct feedback, known user-only choices (`request_human_input`) and formal approvals separate.
 - R3.6 Concurrency and nesting limits for agents are settings, with safe defaults.
 - R3.7 The user can exclude extensions from pi-spore agents while keeping them in the `pi` CLI.
 - R3.8 A workspace can start a fresh orchestrator chat; earlier orchestrator chats stay readable and can be made active again.
@@ -165,17 +165,19 @@ not built in v1.
   lanes, answers lane questions, reads each lane's diff and report, runs the gates, and merges.
 - R7.4 One integration branch per run (`run/<slug>-<short id>`). Lanes merge into it. One PR goes from it to the
   base branch. A human merges that PR.
-- R7.5 Questions go up the chain. A lane asks its coordinator. The coordinator answers from the spec or escalates
-  to the user's inbox. No lane-to-lane messages. An ordinary orchestrator outside a run may ask its Project Agent;
-  the planner answers from evidence or a reversible local choice, or escalates to the user's inbox. Other outside-run
-  agents ask the user. Outside runs, `ask_workspace_orchestrator` targets an active ordinary workspace in the same
-  project. Only its original active orchestrator may reply with `reply_to_planner` and a checkable source. A reply
-  is untrusted evidence, not permission.
+- R7.5 Questions go up the chain. No lane-to-lane messages. Resolve what the approved plan or spec answers before
+  consulting the Project Agent (ADR 0253). Advice cites evidence or explains a reversible choice. Beyond plan,
+  only a narrow reversible test-only or documentation-only repair necessary to unblock approved work qualifies.
+  Record the reason and exact limits in the answer and work brief. Require independent review and all gates;
+  never weaken tests or gates. Escalate flags, conflicts, uncertainty, missing context or safeguards, out-of-plan
+  production changes and consequential decisions once. Outside runs, `ask_workspace_orchestrator` targets an
+  active ordinary workspace in the same project. Only its original active orchestrator may reply with
+  `reply_to_planner` and a checkable source. A reply is untrusted evidence, not permission.
 - R7.6 A question is a durable delivery: it wakes the coordinator or active planner (or reaches the inbox) without
   polling and survives restarts. Ordinary planner inquiries bind both chats and fail visibly on a switch or
   closure. Pending workspace questions follow planner switches. Results stay with the original asking chat until it
-  is reactivated; explicit closure shows a failure. Deduplicate pending inquiries. Asking for status does not hold a
-  card or grant permission.
+  is reactivated, even across coordinator changes. Closure, archive or cancellation shows a failure. Deduplicate
+  pending inquiries. Asking for status does not hold a card or grant permission.
 - R7.7 Local Project Agent threads bind both original active chats. Wake idle peers, never create or reroute chats.
   Allow three starts per chat across all peers between direct user prompts and six alternating messages per thread,
   opener included. Show remaining limits. Deliveries and restarts never refill them. Only the recipient may reply

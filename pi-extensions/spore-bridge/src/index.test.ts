@@ -13,6 +13,7 @@ import { STOP_REASON } from "./guard.js";
 import sporeBridge from "./index.js";
 import {
   applyRules,
+  CONSULTATION_RULES,
   COORDINATOR_RULES,
   DOCS_RULES,
   LANE_RULES,
@@ -1343,6 +1344,13 @@ describe("project agent tools", () => {
         env: { PI_SPORE_RUN_ROLE: "coordinator", PI_SPORE_RUN_ID: "U1" },
         human: true,
         ...excluded,
+        ask: true,
+        askRules: true,
+      },
+      {
+        env: { PI_SPORE_RUN_ROLE: "coordinator", PI_SPORE_RUN_ID: "U1", PI_SUBAGENT_CHILD: "1" },
+        human: undefined,
+        ...excluded,
       },
       {
         env: { PI_SPORE_CHAT_KIND: "stage", PI_SPORE_STAGE_ROLE: "worker" },
@@ -1406,10 +1414,15 @@ describe("project agent tools", () => {
         "workspace_message_read",
       ])
         expect(pi.tools.has(name), where).toBe(test.answer);
-      expect(pi.tools.has("reply_to_planner"), where).toBe(test.ask);
-      expect(rules.includes("Use ask_project_agent for a narrow question"), where).toBe(
-        test.askRules,
-      );
+      const ordinary = test.ask && !("PI_SPORE_RUN_ROLE" in test.env);
+      expect(pi.tools.has("reply_to_planner"), where).toBe(ordinary);
+      expect(rules.includes("reply_to_planner"), where).toBe(ordinary);
+      expect(rules.includes("Use ask_project_agent first"), where).toBe(test.askRules);
+      if (test.ask || test.answer) {
+        expect(rules).toContain("test-only or documentation-only");
+        expect(rules).toContain("independent review");
+        expect(rules).toContain("out-of-plan production changes");
+      }
       expect(rules.includes("Answer a delivered ask_project_agent request"), where).toBe(
         test.answerRules,
       );
@@ -1434,6 +1447,7 @@ describe("project agent tools", () => {
   });
 
   it("posts ask_project_agent with the receipt and stops for the durable answer", async () => {
+    vi.stubEnv("PI_SPORE_EVIDENCE_KEY", "parent-only");
     reply("POST /api/bridge/project-questions", {
       status: 201,
       body: { requestId: "req-1", state: "pending" },
@@ -1452,6 +1466,7 @@ describe("project agent tools", () => {
         path: "/api/bridge/project-questions",
         auth: "Bearer agent-token",
         receipt: "toolu_project_ask",
+        evidenceKey: "parent-only",
         body: input,
       },
     ]);
@@ -1463,6 +1478,7 @@ describe("project agent tools", () => {
 
   it("passes sourced and reversible answers with their receipts", async () => {
     vi.stubEnv("PI_SPORE_CHAT_KIND", "planner");
+    vi.stubEnv("PI_SPORE_EVIDENCE_KEY", "parent-only");
     reply(
       "POST /api/bridge/project-answers",
       { body: { requestId: "req-1", state: "answered" } },
@@ -1498,6 +1514,7 @@ describe("project agent tools", () => {
 
   it("files one consequential Home escalation and stops the planner", async () => {
     vi.stubEnv("PI_SPORE_CHAT_KIND", "planner");
+    vi.stubEnv("PI_SPORE_EVIDENCE_KEY", "parent-only");
     reply("POST /api/bridge/project-answers", {
       body: { requestId: "req-3", state: "escalated", homeQuestionId: "home-3" },
     });
@@ -1522,6 +1539,7 @@ describe("project agent tools", () => {
         path: "/api/bridge/project-answers",
         auth: "Bearer agent-token",
         receipt: "toolu_escalate",
+        evidenceKey: "parent-only",
         body: input,
       },
     ]);
@@ -1837,7 +1855,7 @@ describe("spore-bridge run tools", () => {
     for (const name of RUN_TOOLS) expect(pi.tools.has(name)).toBe(true);
     expect(pi.tools.has("request_human_input")).toBe(true);
     expect(pi.tools.has("ask_coordinator")).toBe(false);
-    expect(await rulesOf(pi)).toBe(assembledRules(COORDINATOR_RULES));
+    expect(await rulesOf(pi)).toBe(assembledRules(`${COORDINATOR_RULES}\n\n${CONSULTATION_RULES}`));
     expect(COORDINATOR_RULES).toContain("never edit files or run commands");
     expect(COORDINATOR_RULES).toContain("exceptionally large investigation");
     expect(COORDINATOR_RULES).not.toContain("before you read deeply");

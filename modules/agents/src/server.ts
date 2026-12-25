@@ -566,7 +566,8 @@ export function createAgentsModule(
                   continuation: true,
                   whileBusy: "followUp",
                   images: [],
-                  ...(context !== "continuation" && { peer: context }),
+                  ...(context === "chat-bound" && { chatBound: true }),
+                  ...((context === "peer" || context === "peer-notice") && { peer: context }),
                 }
               : context && { context, whileBusy: "followUp", images: [] },
           );

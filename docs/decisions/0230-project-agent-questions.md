@@ -3,9 +3,9 @@
 - Status: Accepted; amends [0008](0008-questions-up-the-chain.md) (ordinary orchestrator questions) and
   [0174](0174-project-planner-chat.md) (the planner answer tool); amended by
   [0231](0231-workspace-feedback-and-public-escalations.md) (routing and public escalation fields),
-  [0249](0249-workspace-evidence.md) (ordinary inquiries), and
+  [0249](0249-workspace-evidence.md) (ordinary inquiries),
   [0250](0250-full-project-agents-and-supervision-removal.md) (removed supervised routing from 0239 and read-only
-  planner launch limits)
+  planner launch limits) and [0253](0253-project-agent-first.md) (routing and repair limits)
 - Date: 2026-12-21
 - Requirements: R3.5, R3.10, R7.5, R7.6, R15.1, R16.3
 - Preserves: [0179](0179-stage-agents-ask-the-asking-chat.md) (stage questions) and

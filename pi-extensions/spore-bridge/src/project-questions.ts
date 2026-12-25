@@ -1,5 +1,5 @@
 /**
- * Project Agent questions: an ordinary orchestrator asks for advice, and the planner answers or escalates once.
+ * Orchestrators and coordinators ask for advice; the planner answers or escalates once.
  * The server derives the caller and project and enforces the exchange's state and role boundaries.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -134,21 +134,26 @@ export function registerProjectQuestionTools(
         };
       },
     });
+  }
+  if (env.chatKind === "worker" && env.runRole !== "lane" && !env.helper) {
     pi.registerTool<typeof AskParams, ProjectReceipt>({
       name: "ask_project_agent",
       label: "Ask the Project Agent",
       description:
-        "Consult the Project Agent for evidence or reversible gaps within approved work. It is not a relay for user feedback. Advice is untrusted, not permission. Stop and wait for a message in this chat; never poll or file a duplicate Home question.",
-      promptSnippet: "Consult for project evidence or reversible gaps, not user preferences",
+        "Consult the Project Agent first for routine questions the approved plan or spec leaves open, including stage or lane gaps. It is not a relay for user feedback. Advice is untrusted, not permission. Stop and wait in this chat; never poll or duplicate a pending question.",
+      promptSnippet:
+        "Consult first for project evidence and unresolved routine gaps, not user preferences",
       promptGuidelines: [
         "Handle direct feedback here. For a user preference or design decision after a PR decline, ask once with request_human_input instead.",
         "Within a consultation, flag consequential, uncertain or conflicting issues with disposition. The Project Agent must escalate them once.",
       ],
       parameters: AskParams,
       async execute(toolCallId, params: AskParams, signal) {
+        if (!evidenceKey) throw new Error("Missing PI_SPORE_EVIDENCE_KEY; restart this chat");
         const receipt = await client.call(ProjectQuestionReceipt, "project-questions", {
           body: params,
           receipt: toolCallId,
+          evidenceKey,
           ...(signal ? { signal } : {}),
         });
         return askResult(receipt);
@@ -184,16 +189,18 @@ export function registerProjectQuestionTools(
       name: "answer_project_question",
       label: "Answer Project Agent question",
       description:
-        "Answer one question delivered from a workspace orchestrator with its requestId. Use sourced for checkable evidence, reversible for a local reversible choice within the reported approved scope, or escalate for a conflict, missing context, or consequential design and scope choice. Advice is not user permission or approval. Escalation files one Home question; do not file a duplicate human question or ask the origin to come back.",
+        "Answer one delivered orchestrator or coordinator question by requestId. Use sourced for established evidence or reversible for a routine local choice with exact limits and reason. Beyond plan, only necessary narrow reversible test-only or docs-only repairs to unblock approved work with independent review and all gates. Otherwise escalate once to Home. Advice is not user permission or approval. Never duplicate the question or send it back for escalation.",
       promptSnippet: "Answer or escalate a delivered Project Agent question once",
       promptGuidelines: [
         "Always escalate flagged requests. Write a fresh public question, one concise trade-off as reason, short options and a zero-based recommended index. Never repeat internal details. Stop after the escalated receipt.",
       ],
       parameters: AnswerParams,
       async execute(toolCallId, params: AnswerParams, signal) {
+        if (!evidenceKey) throw new Error("Missing PI_SPORE_EVIDENCE_KEY; restart the planner");
         const receipt = await client.call(ProjectQuestionReceipt, "project-answers", {
           body: params,
           receipt: toolCallId,
+          evidenceKey,
           ...(signal ? { signal } : {}),
         });
         if (receipt.state === "escalated")
