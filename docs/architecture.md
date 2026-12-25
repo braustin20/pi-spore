@@ -704,6 +704,8 @@ See [ADR 0004](decisions/0004-state-in-sqlite.md).
   - The error of the agent's oldest pending delivery shows on the agent as `deliveryError`. The chat shows it in place
     of its empty state. Setting or clearing it publishes the agent and fires `onChange(agentId, "delivery")`, so a
     pipeline stage whose task Pi refused (such as a provider with no API key) blocks instead of waiting forever.
+  - Pipeline, project-exchange, lane and handover messages carry a continuation flag through the durable row
+    and Pi's follow-up queue, so their acknowledgements are not new delegated reports (section 12).
   - An ordinary card start opts in to `AgentsKey.setDeliveryContext` with a bounded query in the delivery's
     `options`. The message and chat title use the plain brief. After process startup, each send attempt prepares
     a fresh addition for Pi only. A refusal leaves the row pending and records no receipts. All deliveries
@@ -1343,6 +1345,10 @@ The `runs` module (not core, requires `projects`, `workspaces`, `agents`, `artif
   run routes. The hook also gives `role: "coordinator"` (`LaunchContext.role`, ADR 0181), so the coordinator starts
   on `subagents.agentOverrides.coordinator`, else `orchestrator`, else Pi's default. The chat row's role stays
   `orchestrator`. Every agent in a lane workspace gets `PI_SPORE_RUN_ROLE=lane`.
+  For a planner-approved card start targeting the run, the bridge uses the current `runs_runs.coordinator_agent_id`
+  for delegated notices. Coordinator reports, failures, blocks and Home filings can wake the planner with the run
+  ID; lane traffic and routine coordinator turns stay here. A handover is a continuation; cancellation ends the
+  enrollment (section 12).
 - **Follow-up cards** (ADR 0154). The coordinator adds a card for follow-up work out of the lanes' scope; it never
   changes or starts one. A card added from a run workspace goes to `backlog` with the label
   `from-run:<slug of the run name, up to 31 characters>`; the bridge sets both. A card change or start from a run
@@ -2790,6 +2796,42 @@ R11.
   a `card-start` approval (subject `{ cardId, target, model? }`); approving it starts the work as above, with the
   target and model the user chose (a changed subject is checked with the same schema), and tells the asking agent
   where it started.
+- **Delegated work notices** (R11.8). For a planner's approved start, Kanban sets `kanban_cards.delegated`
+  with the link and brief for an ordinary workspace or a non-cancelled coordinator run in the same project.
+  New and existing targets count; lane workspaces and lane-linked cards never enroll. The requester is the
+  approval's actual planner chat and the target is the final approved subject, not the card author or request
+  prose. A run started without this approval and historical links are not enrolled by themselves. Private card
+  context remains ordinary-only. No backfill. Done (including archive), changing project, or replacing or
+  removing the link retires that start; cancellation ends its notices. Moving back out of Done does not restore
+  it. Events from a chat that is no longer the
+  current `RunsKey` coordinator are ignored; a coordinator chat switch that stays under coordinator control
+  is a continuation, not a report.
+  - The bridge snapshots eligible IDs when the active ordinary orchestrator or current coordinator starts a
+    Pi run and again when Pi consumes a follow-up in the same run, then checks the link and current run identity
+    at the stop. A Home-handled run stays suppressed unless a newly enrolled card arrives in a later follow-up,
+    which is reported separately. Per-turn outcomes are retained across drained follow-ups, so a later
+    continuation does not erase an earlier normal result. It uses the settled result, not Home's unread mark.
+    Aborts, running helpers,
+    pipeline work, and planner exchanges do not produce generic
+    finish notices. Pipeline messages, project exchanges, Home replies, lane results and questions, and run
+    handovers carry a continuation flag through durable delivery and Pi's follow-up queue. Settling that
+    prompt is not a new report. Routine coordinator mutations are suppressed; waiting for lanes and receiving
+    lane status, failure or block stay with the coordinator. A direct Home filing by the current coordinator,
+    including `run-pr` and `lane-model`, sends its own notice in the filing transaction and suppresses only
+    that turn's generic finish, not a separate failure or a later report while the decision remains open.
+  - If a pipeline is already running or waiting for approval at enrollment, `bridge_run_exclusions` keeps
+    that card out of its block, failure and approval notices until the run ends. Pipeline failures notify in
+    the end transaction. `bridge_delegation_stops` tracks the current blocked run and failed chat per workspace,
+    seeded at enrollment with the current coordinator. Repeated updates and restart do not repeat the notice.
+    Recovery clears the corresponding mark without sending anything. A later report, decision or new block can
+    notify again. Pipeline progress and success alone do not count as reports.
+  - Each stop queues one fixed status with workspace, run ID when applicable, card and event IDs through
+    `AgentsKey.deliver` (section 6), as `Delegated workspace <workspace> · run <run> · cards <cards> · <status> <event>`.
+    The mark and enqueue commit together. Use only the same project's currently active planner chat, as a
+    follow-up if busy. Never create or reopen a chat or replay skipped stops. A wake can spend model tokens.
+    Verify live evidence before recommending action. This is not an instruction, proof of completion or permission.
+    Existing user decisions and project question routes stay separate (section 11b); all Home decisions remain
+    with the user.
 - Automatic moves happen only on a state change, so a manual move stays until the next one:
   - workspace or run started from the card, or a lane that names it → In progress;
   - workspace archived → Done (any archive; the user moves the card back if the work was dropped). The module

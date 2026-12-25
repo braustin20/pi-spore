@@ -48,6 +48,7 @@ import {
 } from "@pi-spore/shared";
 
 import { type Bridge, BridgeKey, type CachedPrReader } from "./contract.js";
+import { registerDelegatedNotices } from "./delegated-notices.js";
 import { registerMemory } from "./memory.js";
 import { digest } from "./memory-consent.js";
 import { projectStatus } from "./project-status.js";
@@ -113,7 +114,31 @@ export const bridgeModule: ServerModule = {
         cachedPr,
       });
     workspaces.setProjectStatusReader(readProjectStatus);
+    host.store.migrate("bridge", [
+      `CREATE TABLE bridge_memory_grants (
+        chat_id TEXT PRIMARY KEY,
+        request_id TEXT UNIQUE NOT NULL,
+        binding TEXT
+      )`,
+      `CREATE TABLE bridge_memory_calls (
+        tool_hash TEXT PRIMARY KEY,
+        change_hash TEXT NOT NULL,
+        approval_id TEXT
+      )`,
+      "CREATE INDEX bridge_memory_changes ON bridge_memory_calls (change_hash)",
+      `CREATE TABLE bridge_delegation_stops (
+        workspace_id TEXT PRIMARY KEY,
+        blocked_run TEXT,
+        failed_agent TEXT
+      )`,
+      `CREATE TABLE bridge_run_exclusions (
+        run_id TEXT NOT NULL,
+        card_id TEXT NOT NULL,
+        PRIMARY KEY (run_id, card_id)
+      )`,
+    ]);
     registerMemory(host, readProjectStatus);
+    const suppressReport = registerDelegatedNotices(host);
     let requestWorkspacePr: Parameters<Bridge["setPrRequester"]>[0] | undefined;
     let readDecline: Parameters<Bridge["setPrDeclineReader"]>[0] | undefined;
     const declinedPr: Bridge["declinedPr"] = async (caller) => {
@@ -175,6 +200,11 @@ export const bridgeModule: ServerModule = {
           "run_coordinator",
           "A run's coordinator only lists and adds cards; the user changes and starts them",
         );
+    };
+
+    const suppressCoordinatorReport = (caller: BridgeCaller) => {
+      const run = runs.runOf(caller.workspaceId);
+      if (run?.coordinatorAgentId === caller.agentId) suppressReport(caller.agentId);
     };
 
     /** A brief is an artifact of the caller's workspace. A missing one is a 404 that names it. */
@@ -265,6 +295,7 @@ export const bridgeModule: ServerModule = {
         { ...fields, projectId: projectOf(caller), ...(blockedBy ? { blockedBy } : {}) },
         author(caller),
       );
+      suppressCoordinatorReport(caller);
       return c.json({ card }, 201);
     });
 
@@ -343,6 +374,7 @@ export const bridgeModule: ServerModule = {
         request.content,
         caller.agentId,
       );
+      suppressCoordinatorReport(caller);
       return c.json({ artifact });
     });
 
@@ -381,7 +413,9 @@ export const bridgeModule: ServerModule = {
       refuseReadOnly(caller, "start lanes");
       refusePlanner(caller, "start lanes");
       const request = parseJsonBody(StartLaneRequest, await c.req.text(), "lane");
-      return c.json({ lane: await runs.startLane(caller, request) }, 201);
+      const lane = await runs.startLane(caller, request);
+      suppressCoordinatorReport(caller);
+      return c.json({ lane }, 201);
     });
 
     host.routes.post("/pipelines", async (c) => {
@@ -415,7 +449,9 @@ export const bridgeModule: ServerModule = {
       refuseReadOnly(caller, "recheck tests");
       refusePlanner(caller, "recheck tests");
       const { failureId } = parseJsonBody(RecheckGateRequest, await c.req.text(), "gate recheck");
-      return c.json({ run: await pipelines.recheck(c.req.param("id"), failureId, caller) });
+      const run = await pipelines.recheck(c.req.param("id"), failureId, caller);
+      suppressCoordinatorReport(caller);
+      return c.json({ run });
     });
 
     host.routes.post("/pipelines/:id/cut", async (c) => {
@@ -442,7 +478,9 @@ export const bridgeModule: ServerModule = {
       refuseReadOnly(caller, "revise lanes");
       refusePlanner(caller, "revise lanes");
       const request = parseJsonBody(ReviseLaneRequest, await c.req.text(), "lane revision");
-      return c.json({ lane: await runs.reviseLane(caller, request) });
+      const lane = await runs.reviseLane(caller, request);
+      suppressCoordinatorReport(caller);
+      return c.json({ lane });
     });
 
     host.routes.post("/lanes/cut", async (c) => {
@@ -450,7 +488,9 @@ export const bridgeModule: ServerModule = {
       refuseReadOnly(caller, "send lane cuts");
       refusePlanner(caller, "send lane cuts");
       const request = parseJsonBody(CutLaneRequest, await c.req.text(), "lane cuts");
-      return c.json({ lane: await runs.cutLane(caller, request) });
+      const lane = await runs.cutLane(caller, request);
+      suppressCoordinatorReport(caller);
+      return c.json({ lane });
     });
 
     host.routes.post("/lanes/merge", async (c) => {
@@ -458,7 +498,9 @@ export const bridgeModule: ServerModule = {
       refuseReadOnly(caller, "merge lanes");
       refusePlanner(caller, "merge lanes");
       const request = parseJsonBody(MergeLaneRequest, await c.req.text(), "lane merge");
-      return c.json({ lane: await runs.mergeLane(caller, request) });
+      const lane = await runs.mergeLane(caller, request);
+      suppressCoordinatorReport(caller);
+      return c.json({ lane });
     });
 
     host.routes.post("/lanes/decline", async (c) => {
@@ -466,7 +508,9 @@ export const bridgeModule: ServerModule = {
       refuseReadOnly(caller, "decline lanes");
       refusePlanner(caller, "decline lanes");
       const request = parseJsonBody(DeclineLaneRequest, await c.req.text(), "lane decline");
-      return c.json({ lane: runs.declineLane(caller, request) });
+      const lane = runs.declineLane(caller, request);
+      suppressCoordinatorReport(caller);
+      return c.json({ lane });
     });
 
     host.routes.post("/coordinator/pr", async (c) => {
@@ -474,7 +518,9 @@ export const bridgeModule: ServerModule = {
       refuseReadOnly(caller, "open the run's PR");
       refusePlanner(caller, "open the run's PR");
       const request = parseJsonBody(OpenRunPrRequest, await c.req.text(), "run PR request");
-      return c.json({ approval: await runs.requestPr(caller, request) }, 201);
+      const approval = await runs.requestPr(caller, request);
+      suppressCoordinatorReport(caller);
+      return c.json({ approval }, 201);
     });
 
     host.routes.post("/workspace/pr", async (c) => {
@@ -530,13 +576,18 @@ export const bridgeModule: ServerModule = {
       refuseReadOnly(caller, "answer lanes");
       refusePlanner(caller, "answer lanes");
       const request = parseJsonBody(AnswerLaneRequest, await c.req.text(), "answer");
-      return c.json({ question: runs.answerLane(caller, request) });
+      const question = runs.answerLane(caller, request);
+      suppressCoordinatorReport(caller);
+      return c.json({ question });
     });
 
     // It only reads, so lane reviewers and side chats may call it.
-    host.routes.get("/run-status/:id", (c) =>
-      c.json({ status: runs.status(bridgeCaller(c), c.req.param("id")) }),
-    );
+    host.routes.get("/run-status/:id", (c) => {
+      const caller = bridgeCaller(c);
+      const status = runs.status(caller, c.req.param("id"));
+      suppressCoordinatorReport(caller);
+      return c.json({ status });
+    });
 
     // Reviewers are read-only and report too, so this route does not refuse read-only callers.
     host.routes.post("/reports", async (c) => {
@@ -589,7 +640,9 @@ export const bridgeModule: ServerModule = {
       const call = projectCall(caller, c.req.header("idempotency-key"), body);
       const request = parseJsonBody(AssignedReply, body, "inquiry reply");
       const parent = isParent(caller, c.req.header("x-spore-evidence"));
-      return c.json(await projectQuestions.reply(caller, request, call, parent));
+      const receipt = await projectQuestions.reply(caller, request, call, parent);
+      suppressReport(caller.agentId);
+      return c.json(receipt);
     });
     const linkedCard = (workspaceId: string, cardId?: string) => {
       const linked = cards.forWorkspace(workspaceId);
@@ -606,7 +659,10 @@ export const bridgeModule: ServerModule = {
       const call = projectCall(caller, c.req.header("idempotency-key"), body);
       const request = parseJsonBody(AskProjectAgentRequest, body, "project question");
       const replay = projectQuestions.replayAsk(call);
-      if (replay) return c.json(replay, 201);
+      if (replay) {
+        suppressReport(caller.agentId);
+        return c.json(replay, 201);
+      }
       linkedCard(workspace.id, request.cardId);
       const planner = await workspaces.planner(workspace.projectId);
       const agent = await agents.activeWorker(planner.id);
@@ -615,7 +671,9 @@ export const bridgeModule: ServerModule = {
       requireWorker({ agentId: agent.id, workspaceId: planner.id }, "planner");
       const cardId = linkedCard(workspace.id, request.cardId);
       if (cardId) request.cardId = cardId;
-      return c.json(await projectQuestions.ask(caller, agent.id, request, call), 201);
+      const receipt = await projectQuestions.ask(caller, agent.id, request, call);
+      suppressReport(caller.agentId);
+      return c.json(receipt, 201);
     });
     host.routes.post("/project-answers", async (c) => {
       const caller = bridgeCaller(c);

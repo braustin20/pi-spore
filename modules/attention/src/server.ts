@@ -672,7 +672,9 @@ export const createAttentionModule = ({
       async (): Promise<InboxEvent[]> => [{ type: "inbox", inbox: await inbox() }],
     );
 
+    const filed: Parameters<Questions["onFiled"]>[0][] = [];
     const questions: Questions = {
+      onFiled: (listener) => filed.push(listener),
       openDecisions(workspaceIds) {
         // Approval titles can embed the names of blockers from other projects.
         const rows = host.store.all<OpenDecision & { agentId: string }>(
@@ -766,7 +768,11 @@ export const createAttentionModule = ({
     host.provide(QuestionsKey, {
       ...questions,
       file(caller, request) {
-        const question = questions.file(caller, request);
+        const question = host.store.transaction(() => {
+          const created = questions.file(caller, request);
+          for (const listener of filed) listener(caller, "question", created.id);
+          return created;
+        });
         changed();
         return question;
       },
@@ -826,18 +832,21 @@ export const createAttentionModule = ({
           created_at: host.now(),
           decided_at: null,
         };
-        host.store.run(
-          `INSERT INTO attention_approvals (id, kind, agent_id, workspace_id, title, reason, subject, state, created_at)
+        host.store.transaction(() => {
+          host.store.run(
+            `INSERT INTO attention_approvals (id, kind, agent_id, workspace_id, title, reason, subject, state, created_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, 'open', ?)`,
-          row.id,
-          row.kind,
-          row.agent_id,
-          row.workspace_id,
-          row.title,
-          row.reason,
-          row.subject,
-          row.created_at,
-        );
+            row.id,
+            row.kind,
+            row.agent_id,
+            row.workspace_id,
+            row.title,
+            row.reason,
+            row.subject,
+            row.created_at,
+          );
+          for (const listener of filed) listener(caller, "approval", row.id, request.pipelineRunId);
+        });
         changed();
         return toApproval(row);
       },
@@ -889,7 +898,7 @@ export const createAttentionModule = ({
           decided_at: now,
         });
         kinds.get(row.kind)?.decided?.(decided.subject, decided, approved);
-        agents.deliver(row.agent_id, decisionMessage(decided, approved, outcome));
+        agents.deliver(row.agent_id, decisionMessage(decided, approved, outcome), "continuation");
         return decided;
       });
 
@@ -1047,7 +1056,7 @@ export const createAttentionModule = ({
         const answered = toQuestion({ ...row, state: "answered", answer, answered_at: now });
         if (workspaces.get(row.workspace_id).state === "archived") return answered;
         if (!projectQuestions.answerHome(answered, answer))
-          agents.deliver(row.agent_id, answerMessage(answered, answer));
+          agents.deliver(row.agent_id, answerMessage(answered, answer), "continuation");
         return answered;
       });
       changed();

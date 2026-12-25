@@ -19,6 +19,8 @@ import type { RoleDefaults } from "./launch.js";
  * `children`: its child run list, a step, a state, or a current tool, so a reader of `liveState` can follow it
  * while `helpers` stays rare for Home. `working`: its `workingFor` label. `activity`: its `activity` text.
  * `delivery`: the error of its pending delivery was set or cleared.
+ * `queue`: the follow-up queue changed; the listener's fourth argument carries consumption and continuation.
+ * `turn`: one model response ended; the listener's third argument carries its outcome.
  */
 export type AgentChange =
   | "status"
@@ -30,7 +32,23 @@ export type AgentChange =
   | "children"
   | "working"
   | "activity"
-  | "delivery";
+  | "delivery"
+  | "queue"
+  | "turn";
+
+/** Whether a follow-up was consumed and whether it continues an exchange. */
+export interface AgentQueueUpdate {
+  consumed: boolean;
+  continued: boolean;
+}
+
+/** Only the idle transition after a non-aborted Pi run carries its outcome. */
+export type AgentChangeListener = (
+  agentId: string,
+  change: AgentChange,
+  settled?: "reported" | "continued" | "failed",
+  queue?: AgentQueueUpdate,
+) => void;
 
 /** What an agent's live process shows now, for the agent graph. Models are `provider/id`. */
 export interface AgentLiveState {
@@ -162,9 +180,13 @@ export interface Agents {
    * Queues a message for the agent as a durable delivery: a prompt when it is idle, a follow-up when
    * it is busy, a start first when it is stopped. A parked workspace keeps it until it is resumed. The row and its
    * job on the runner are written at once, so a caller inside `store.transaction` commits them together with its own
-   * changes.
+   * changes. A continuation resumes an existing exchange rather than producing a new report.
    */
-  deliver(agentId: string, message: string, context?: DeliveryQuery | DeliveryNotice): string;
+  deliver(
+    agentId: string,
+    message: string,
+    context?: DeliveryQuery | DeliveryNotice | "continuation",
+  ): string;
   deliveryPending(deliveryId: string): boolean;
   deliveryState(deliveryId: string): "pending" | "failed" | "done" | "missing";
   /** Cancels just this delivery. Returns false if it is no longer pending. */
@@ -287,7 +309,7 @@ export interface Agents {
    * Called after an agent's status, dialogs, or waiting mark change, and with `chat` after its title or active flag
    * changed (an older worker chat is not active).
    */
-  onChange(listener: (agentId: string, change: AgentChange) => void): void;
+  onChange(listener: AgentChangeListener): void;
   /**
    * Runs after a worker chat becomes its workspace's active worker chat: a new one from `POST /api/agents/chats` or
    * from `activeWorker`, or an older one made active by `POST /api/agents/:id/activate`. It gets the new active

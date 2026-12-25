@@ -225,6 +225,9 @@ export const PROJECT_AGENT_ASK_RULES = `Project Agent questions
 - Keep direct user feedback, including a PR decline note, in this workspace. Answer directly when possible. If the
   user must settle a preference, scope or design trade-off, ask once with request_human_input, not via ask_project_agent.
   A decline stays declined. New work needs confirmation naming the action; publication needs separate approval.
+- Delegated ordinary-workspace and coordinator-run stops can notify the Project Agent with IDs and status. Lane
+  traffic and routine coordinator orchestration do not need a separate report or question. This grants no authority.
+  Leave pending Home decisions, plan confirmation, PR, merge and other Home approvals to the user.
 - Use ask_project_agent for a narrow question about project evidence or a reversible gap within approved work.
   Report the scope; include the relevant linked card, or omit cardId for cardless work (select
   cardId when several are linked). Call it alone, as the last tool call, then stop; wait for a new message in this chat,

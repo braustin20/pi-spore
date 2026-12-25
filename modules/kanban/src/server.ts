@@ -29,7 +29,7 @@ import {
 } from "@pi-spore/shared";
 import { dueState, localDay } from "./board.js";
 import { cardContext, cardQuery } from "./context.js";
-import { type Cards, CardsKey } from "./contract.js";
+import { type Cards, CardsKey, DelegationsKey } from "./contract.js";
 
 export * from "./contract.js";
 
@@ -86,6 +86,7 @@ const MIGRATIONS = [
   `ALTER TABLE kanban_note_receipts ADD COLUMN skipped_revision INTEGER;
    UPDATE kanban_note_receipts SET skipped_revision = observed_revision, observed_revision = NULL
      WHERE pending_since IS NULL;`,
+  "ALTER TABLE kanban_cards ADD COLUMN delegated INTEGER NOT NULL DEFAULT 0",
 ];
 
 /** The approval kind of `kanban_start_card`. */
@@ -191,6 +192,17 @@ export const kanbanModule: ServerModule = {
     const homeItems = host.use(HomeItemsKey);
     const runs = host.use(RunsKey);
     const memory = host.use(MemoryKey);
+    const starts: ((workspaceId: string, agentId: string, cardId: string) => void)[] = [];
+    host.provide(DelegationsKey, {
+      onStart: (listener) => starts.push(listener),
+      cardIds: (workspaceId) =>
+        host.store
+          .all<{ id: string }>(
+            "SELECT id FROM kanban_cards WHERE workspace_id = ? AND delegated = 1 ORDER BY id",
+            workspaceId,
+          )
+          .map((row) => row.id),
+    });
 
     const load = (id: string): CardRow => {
       const row = host.store.get<CardRow>("SELECT * FROM kanban_cards WHERE id = ?", id);
@@ -357,6 +369,8 @@ export const kanbanModule: ServerModule = {
         if (column !== row.column_id) {
           renumber(row.column_id);
           record(row.id, row.column_id, column, reason);
+          if (column === "done")
+            host.store.run("UPDATE kanban_cards SET delegated = 0 WHERE id = ?", row.id);
           // A card the user moves has come back to the board.
           host.store.run(
             "UPDATE kanban_cards SET updated_at = ?, archived_at = NULL WHERE id = ?",
@@ -469,7 +483,7 @@ export const kanbanModule: ServerModule = {
       host.store.transaction(() => {
         host.store.run(
           `UPDATE kanban_cards SET title = ?, body = ?, project_id = ?, labels = ?, due = ?, model = ?,
-             changed_by = ?, updated_at = ?
+             changed_by = ?, updated_at = ?, delegated = delegated AND project_id IS ?
            WHERE id = ?`,
           next.title,
           next.body,
@@ -479,6 +493,7 @@ export const kanbanModule: ServerModule = {
           next.model,
           next.changed_by,
           next.updated_at,
+          next.project_id,
           row.id,
         );
         if (blockers) setBlockers(row.id, blockers);
@@ -554,7 +569,13 @@ export const kanbanModule: ServerModule = {
     const performStart = async (
       id: string,
       target: CardStartTarget,
-      options: { projectId?: string; confirmBlocked?: boolean; model?: string; origin: string },
+      options: {
+        projectId?: string;
+        confirmBlocked?: boolean;
+        model?: string;
+        origin: string;
+        plannerRequest?: boolean;
+      },
     ): Promise<StartCardResponse> => {
       const row = load(id);
       refuseOpenWorkspace(row);
@@ -617,16 +638,25 @@ export const kanbanModule: ServerModule = {
         run?.coordinatorAgentId ??
         (await agents.activeWorker(workspace.id, model === undefined ? {} : { model })).id;
       host.store.transaction(() => {
+        const coordinator = run ?? runs.runOf(workspace.id);
+        const lane = runs.laneOf(workspace.id);
+        const ordinary = !coordinator && !lane;
+        const delegated =
+          options.plannerRequest === true &&
+          options.projectId === workspace.projectId &&
+          !lane &&
+          coordinator?.state !== "cancelled";
         host.store.run(
-          "UPDATE kanban_cards SET workspace_id = ?, project_id = ?, updated_at = ? WHERE id = ?",
+          "UPDATE kanban_cards SET workspace_id = ?, project_id = ?, updated_at = ?, delegated = ? WHERE id = ?",
           workspace.id,
           projectId,
           host.now(),
+          Number(delegated),
           row.id,
         );
         move(load(row.id), "in-progress", undefined, run ? "run-started" : "workspace-started");
         const linked = toCard(load(row.id));
-        const ordinary = !run && !runs.runOf(workspace.id) && !runs.laneOf(workspace.id);
+        if (delegated) for (const listener of starts) listener(workspace.id, chatId, id);
         agents.deliver(
           chatId,
           cardBrief(linked, options.origin),
@@ -656,8 +686,14 @@ export const kanbanModule: ServerModule = {
           );
         }
         const asking = workspaces.get(approval.workspaceId);
+        const requester = agents.get(approval.agentId);
         const result = await startCard(subject.cardId, subject.target, {
           projectId: asking.projectId,
+          plannerRequest:
+            asking.planner &&
+            requester.workspaceId === asking.id &&
+            requester.kind === "worker" &&
+            requester.role === "planner",
           confirmBlocked: true,
           ...(subject.model === undefined ? {} : { model: subject.model }),
           origin: `The user approved starting it here, as an agent asked. The agent's reason: ${approval.reason}`,
@@ -733,7 +769,7 @@ export const kanbanModule: ServerModule = {
       refuseOpenWorkspace(row, runWorkspaceId);
       // The card links to the run workspace, not the lane's: the run's PR and archive move it, not the lane's state.
       host.store.run(
-        "UPDATE kanban_cards SET workspace_id = ?, updated_at = ? WHERE id = ?",
+        "UPDATE kanban_cards SET workspace_id = ?, delegated = 0, updated_at = ? WHERE id = ?",
         runWorkspaceId,
         host.now(),
         row.id,
@@ -758,7 +794,7 @@ export const kanbanModule: ServerModule = {
       host.store.transaction(() => {
         host.store.run("DELETE FROM kanban_note_receipts WHERE workspace_id = ?", workspace.id);
         host.store.run(
-          "UPDATE kanban_cards SET workspace_id = NULL, archived_at = ? WHERE workspace_id = ?",
+          "UPDATE kanban_cards SET workspace_id = NULL, delegated = 0, archived_at = ? WHERE workspace_id = ?",
           host.now(),
           workspace.id,
         );

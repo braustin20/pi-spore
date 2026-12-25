@@ -35,7 +35,7 @@ import {
 } from "./child-runs.js";
 import type {
   AgentAttention,
-  AgentChange,
+  AgentChangeListener,
   AgentHandoff,
   AgentLiveState,
   DeliveryContext,
@@ -117,7 +117,7 @@ export interface ManagerOptions {
   saveWaiting(agentId: string, since: number | null): void;
   saveTitle(agentId: string, title: string): void;
   /** Called after a status, dialog, or waiting change, for Home and deliveries. */
-  onChange(agentId: string, change: AgentChange): void;
+  onChange: AgentChangeListener;
   /** Called on each assistant `message_end` with its times and token counts. */
   onModelCall(call: ModelCall): void;
   /** The error of the agent's oldest pending delivery, if any (see `Agent.deliveryError`). */
@@ -195,10 +195,14 @@ interface Live {
    * their line can come before the continuation of a prompt Pi answered "started", so a token kept there could stay.
    */
   unstarted: Set<symbol>;
+  pendingContinuation?: symbol;
+  followUpContinuations: boolean[];
+  continued: boolean;
   /** Server time of the first streamed delta of the assistant message being written. */
   firstTokenAt?: number;
   /** An assistant message did not match `AssistantCall`; logged once per agent. */
   badModelCall?: boolean;
+  lastStopReason?: string;
 }
 
 /** The fields of Pi's assistant message a model call reads. Open: Pi has more, content among them. */
@@ -373,6 +377,8 @@ export class AgentManager {
         workingFor: new Map(),
         inspects: new Map(),
         unstarted: new Set(),
+        followUpContinuations: [],
+        continued: false,
       });
     }
   }
@@ -540,6 +546,7 @@ export class AgentManager {
     whileBusy: "steer" | "followUp" = "steer",
     images: readonly { type: "image"; data: string; mimeType: string }[] = [],
     prepare?: (workspace: Workspace) => Promise<DeliveryContext>,
+    continuation = false,
   ) {
     const live = this.get(id);
     let process: PiProcess;
@@ -585,17 +592,22 @@ export class AgentManager {
     };
     const token = Symbol("prompt");
     live.unstarted.add(token);
+    if (continuation) live.pendingContinuation = token;
     let result: { disposition?: string } | undefined;
     try {
       result = await process.request<{ disposition?: string }>("prompt", fields);
     } catch (error) {
+      if (live.pendingContinuation === token) delete live.pendingContinuation;
       live.unstarted.delete(token);
       this.armIdle(live);
       throw error;
     }
     const disposition = result?.disposition ?? "started";
     // Only a started run sends the `agent_start` that clears it; a command or a queued message never does.
-    if (disposition !== "started") live.unstarted.delete(token);
+    if (disposition !== "started") {
+      if (live.pendingContinuation === token) delete live.pendingContinuation;
+      live.unstarted.delete(token);
+    }
     return { disposition, commit: context?.commit };
   }
 
@@ -996,7 +1008,12 @@ export class AgentManager {
     this.options.events.publish(`agent:${live.record.id}`, event);
   }
 
-  private setStatus(live: Live, status: AgentStatus, error?: string): void {
+  private setStatus(
+    live: Live,
+    status: AgentStatus,
+    error?: string,
+    settled?: "reported" | "continued" | "failed",
+  ): void {
     // Pi sends `agent_start` again inside one run when it retries or compacts and continues. The work has not
     // restarted, so the chat keeps counting from the time it went busy.
     if (live.status !== status) live.since = this.options.now();
@@ -1009,7 +1026,7 @@ export class AgentManager {
       since: live.since,
       ...(error === undefined ? {} : { error }),
     });
-    this.options.onChange(live.record.id, "status");
+    this.options.onChange(live.record.id, "status", settled);
   }
 
   private setWaiting(live: Live, since: number | null): void {
@@ -1324,18 +1341,62 @@ export class AgentManager {
     const event = this.images.strip(live.record.id, raw);
     live.chat = applyPiEvent(live.chat, event);
     this.publish(live, { type: "pi", event });
-    if (event.type === "agent_start") {
+    if (event.type === "queue_update") {
+      // Pi publishes the follow-up queue before accepting a queued prompt and again as it consumes it.
+      const origins = live.followUpContinuations;
+      const previous = origins.length;
+      const count = live.chat.queue.followUp.length;
+      if (count > previous) {
+        origins[count - 1] = !!live.pendingContinuation;
+        delete live.pendingContinuation;
+      } else if (count < previous) {
+        live.continued = origins.splice(0, previous - count).includes(true);
+      }
+      this.options.onChange(live.record.id, "queue", undefined, {
+        consumed: count < previous,
+        continued: live.continued,
+      });
+    } else if (event.type === "agent_start") {
+      if (live.status !== "busy" && live.pendingContinuation) {
+        live.continued = true;
+        delete live.pendingContinuation;
+      }
       live.unstarted.clear();
       this.clearIdle(live);
+      if (live.status !== "busy") delete live.lastStopReason;
       this.setStatus(live, "busy");
+      this.options.onChange(live.record.id, "queue", undefined, {
+        consumed: false,
+        continued: live.continued,
+      });
     } else if (event.type === "agent_settled") {
       live.unstarted.clear();
       this.setRouterStatus(live, undefined);
       if (event.aborted !== true) this.setWaiting(live, this.options.now());
-      this.setStatus(live, "idle");
+      const reason = live.lastStopReason;
+      const settled =
+        event.aborted === true || !reason || reason === "aborted"
+          ? undefined
+          : reason === "error"
+            ? "failed"
+            : live.continued
+              ? "continued"
+              : "reported";
+      live.continued = false;
+      this.setStatus(live, "idle", undefined, settled);
       void this.refreshStats(live);
       this.armIdle(live);
     } else if (event.type === "turn_end") {
+      const reason = live.lastStopReason;
+      const settled =
+        !reason || reason === "aborted"
+          ? undefined
+          : reason === "error"
+            ? "failed"
+            : live.continued
+              ? "continued"
+              : "reported";
+      this.options.onChange(live.record.id, "turn", settled);
       // One model response and its tool calls. A run that never settles until its work is done, such as a pipeline
       // worker's, would else show no context until it ends (section 2, Context meter).
       live.turnStats ??= this.refreshStats(live).finally(() => {
@@ -1378,6 +1439,7 @@ export class AgentManager {
     }
     const { record } = live;
     const requestedModel = chatModel(live);
+    live.lastStopReason = checked.stopReason;
     const { usage } = checked;
     const cost = priceOf(usage.cost);
     this.options.onModelCall({
@@ -1488,6 +1550,9 @@ export class AgentManager {
     if (live.process !== process) return;
     this.clearIdle(live);
     live.unstarted.clear();
+    delete live.pendingContinuation;
+    live.followUpContinuations.length = 0;
+    live.continued = false;
     delete live.process;
     // The helpers' status came from this process. Their runners may live on, but nothing reports them now.
     if (live.children.length > 0) {

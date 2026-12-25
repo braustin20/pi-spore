@@ -42,19 +42,6 @@ export function registerMemory(
   const memory = host.use(MemoryKey);
   const approvals = host.use(ApprovalsKey);
   const pipelines = host.use(PipelinesKey);
-  store.migrate("bridge", [
-    `CREATE TABLE bridge_memory_grants (
-      chat_id TEXT PRIMARY KEY,
-      request_id TEXT UNIQUE NOT NULL,
-      binding TEXT
-    )`,
-    `CREATE TABLE bridge_memory_calls (
-      tool_hash TEXT PRIMARY KEY,
-      change_hash TEXT NOT NULL,
-      approval_id TEXT
-    )`,
-    "CREATE INDEX bridge_memory_changes ON bridge_memory_calls (change_hash)",
-  ]);
   const consume = memoryConsent(host, agents, workspaces, memory);
 
   function projectOf({ agentId, workspaceId }: BridgeCaller) {

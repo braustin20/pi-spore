@@ -169,9 +169,7 @@ describe("images in the chat", () => {
     await until(() => runs(agentId) === 1);
 
     await json(await prompt(agentId, { message: "slow:300" }));
-    await until(
-      () => piEvents(agentId).filter((event) => event.type === "agent_start").length === 2,
-    );
+    await until(() => agentsModule.manager().view(agentId).status === "busy");
     await json(
       await prompt(agentId, { message: "and this", images: [png, png], whileBusy: "followUp" }),
     );
@@ -191,9 +189,7 @@ describe("images in the chat", () => {
     ]);
 
     await json(await prompt(agentId, { message: "slow:300" }));
-    await until(
-      () => piEvents(agentId).filter((event) => event.type === "agent_start").length === 2,
-    );
+    await until(() => agentsModule.manager().view(agentId).status === "busy");
     const steering = () =>
       piEvents(agentId).flatMap((event) =>
         event.type === "queue_update" ? (event.steering as string[]) : [],

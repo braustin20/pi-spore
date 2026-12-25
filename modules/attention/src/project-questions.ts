@@ -172,7 +172,7 @@ export function registerProjectQuestions(
         if (!delivery || (row.state === "pending" && restart && !restart.has(row.id))) {
           if (delivery) agents.cancelDelivery(delivery);
           const message = row.outbound ?? inquiryMessage(row.id, JSON.parse(row.request));
-          delivery = agents.deliver(destination(row), message);
+          delivery = agents.deliver(destination(row), message, "continuation");
         }
         if (delivery !== row.delivery_id)
           store.run(
@@ -213,7 +213,7 @@ export function registerProjectQuestions(
       row.request,
       call.key,
       call.hash,
-      agents.deliver(recipient, message),
+      agents.deliver(recipient, message, "continuation"),
       now(),
       Number(inquiry),
     );
@@ -377,7 +377,11 @@ export function registerProjectQuestions(
         ].join("\n");
       }
       if (message)
-        deliveryId = agents.deliver(row.inquiry ? row.planner_id : row.agent_id, message);
+        deliveryId = agents.deliver(
+          row.inquiry ? row.planner_id : row.agent_id,
+          message,
+          "continuation",
+        );
       store.run(
         `UPDATE attention_project_questions SET state = ?, resolution = ?, answer_key = ?, answer_hash = ?,
            home_id = ?, delivery_id = ?, outbound = ?, updated_at = ? WHERE id = ?`,
@@ -420,7 +424,7 @@ export function registerProjectQuestions(
     store.run(
       "UPDATE attention_project_questions SET planner_id = ?, delivery_id = ? WHERE id = ?",
       plannerId,
-      agents.deliver(plannerId, plannerMessage(row)),
+      agents.deliver(plannerId, plannerMessage(row), "continuation"),
       row.id,
     );
   };
@@ -513,7 +517,7 @@ export function registerProjectQuestions(
       const message = `The user answered on Home (${question.id}).\n${question.question}\nAnswer: ${answer}`;
       store.run(
         "UPDATE attention_project_questions SET state = 'answered', delivery_id = ?, outbound = NULL, updated_at = ? WHERE id = ?",
-        agents.deliver(row.agent_id, message),
+        agents.deliver(row.agent_id, message, "continuation"),
         now(),
         row.id,
       );

@@ -598,7 +598,7 @@ async function scripted(text) {
   }
 }
 
-async function run(text, images = []) {
+async function run(text, images = [], queuedFollowUp, emitStart = true) {
   streaming = true;
   let aborted = false;
   abortRun = () => {
@@ -606,7 +606,9 @@ async function run(text, images = []) {
   };
   const gate = join(process.cwd(), ".fake-pi-hold-turn");
   if (existsSync(gate)) await waitUntilGone(gate);
-  write({ type: "agent_start" });
+  if (emitStart) write({ type: "agent_start" });
+  if (queuedFollowUp !== undefined)
+    write({ type: "queue_update", steering: [], followUp: queuedFollowUp });
   const user = {
     role: "user",
     content: images.length > 0 ? [{ type: "text", text }, ...images] : text,
@@ -747,24 +749,25 @@ async function run(text, images = []) {
     write({ type: "message_end", message: stopped });
     appendMessage(stopped);
   }
+  if (!aborted && !hang) write({ type: "turn_end", message: final, toolResults: [] });
   if (turns > 0 && !aborted) {
-    write({ type: "turn_end", message: final, toolResults: [] });
     // Hold the run here, so a test reads what the turns produced while it is still open.
     await waitUntilGone(join(process.cwd(), ".fake-pi-hold-settle"));
   }
   streaming = false;
   abortRun = null;
-  write({ type: "agent_end", messages: [] });
-  write({ type: "agent_settled", aborted });
   const next = followUps.shift();
   if (next) {
-    write({
-      type: "queue_update",
-      steering: [],
-      followUp: followUps.map((queued) => queued.label),
-    });
-    void run(next.message, next.images);
+    void run(
+      next.message,
+      next.images,
+      followUps.map((queued) => queued.label),
+      false,
+    );
+    return;
   }
+  write({ type: "agent_end", messages: [] });
+  write({ type: "agent_settled", aborted });
 }
 
 const handle = async (command) => {

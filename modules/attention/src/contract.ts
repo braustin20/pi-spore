@@ -22,6 +22,15 @@ export interface OpenDecision {
 /** Questions agents file for the user, for the bridge module. */
 export interface Questions {
   openDecisions(workspaceIds: ReadonlySet<string>): OpenDecision[];
+  /** Direct Home questions and approvals only, inside the filing transaction. */
+  onFiled(
+    listener: (
+      caller: BridgeCaller,
+      kind: "question" | "approval",
+      id: string,
+      pipelineRunId?: string,
+    ) => void,
+  ): void;
   /**
    * Files an open question from the calling agent. It shows on Home until the user answers it.
    * The caller checks that the request's `artifacts` exist; this only records their paths.
@@ -96,7 +105,13 @@ export interface Approvals {
   /** Files an open approval for the calling agent. The kind must be registered; its schema checks the subject. */
   file<S extends TSchema>(
     caller: BridgeCaller,
-    request: { kind: string; title: string; reason: string; subject: Static<S> },
+    request: {
+      kind: string;
+      title: string;
+      reason: string;
+      subject: Static<S>;
+      pipelineRunId?: string;
+    },
   ): Approval;
 }
 

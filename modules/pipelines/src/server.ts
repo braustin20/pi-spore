@@ -1041,7 +1041,7 @@ export const pipelinesModule: ServerModule = {
       );
       for (const listener of endListeners) listener(ended, retries.join("\n") || undefined);
       if (!laneLookup?.(ended.workspaceId))
-        agents.deliver(row.asking_agent_id, endMessage(ended, retries));
+        agents.deliver(row.asking_agent_id, endMessage(ended, retries), "continuation");
     };
 
     /** The run this step belongs to, or undefined when the run was stopped or has moved on: the job just ends. */
@@ -1151,6 +1151,7 @@ export const pipelinesModule: ServerModule = {
             `Pipeline run ${runId} on ${workspaceLabel(current.workspace_id)} is blocked at stage "${stage.name}": ${error}`,
             `Fix the cause, then Retry the run on its Pipeline tab (POST /api/pipelines/runs/${runId}/retry). Retry runs the step again.`,
           ].join("\n"),
+          "continuation",
         );
       });
 
@@ -1462,6 +1463,7 @@ export const pipelinesModule: ServerModule = {
               { agentId: run.asking_agent_id, workspaceId: run.workspace_id },
               {
                 kind: LOCAL_IMPLEMENTER,
+                pipelineRunId: run.id,
                 title: `Switch stage "${stage.name}" to the local implementer?`,
                 reason: `The worker model ${pinned.model} is pinned, and its plan is under usage pressure (${pinned.notes.join("; ")}). Approve runs this run's stage on ${ROUTE_MODEL}: the router sends it local only when the task is bounded, and visual work stays on the cloud. Decline keeps ${pinned.model}. Settings do not change.`,
                 subject: { runId: run.id },
@@ -2774,6 +2776,7 @@ export const pipelinesModule: ServerModule = {
         { agentId: run.asking_agent_id, workspaceId: run.workspace_id },
         {
           kind: ROUND_LIMIT,
+          pipelineRunId: run.id,
           title: `Review round limit in ${workspaceLabel(run.workspace_id)}: ${reviews.length === 1 ? "stage" : "stages"} ${names} of pipeline ${run.pipeline_id}`,
           reason: [
             ...reviews.flatMap(({ message, report }, index) => [
@@ -2920,6 +2923,7 @@ export const pipelinesModule: ServerModule = {
                 `For one recheck on unchanged approved work, call recheck_gate with run ${run.id} and failureId ${candidate.failureId}. The user shares this attempt. Changed work needs normal review and gates.`,
                 first.message,
               ].join("\n"),
+              "continuation",
             );
           },
         };
@@ -3253,7 +3257,11 @@ export const pipelinesModule: ServerModule = {
           host.now(),
         );
         const row = loadQuestion(id) as QuestionRow;
-        agents.deliver(askedId, questionMessage(run, turn, titleOf(caller.agentId), row));
+        agents.deliver(
+          askedId,
+          questionMessage(run, turn, titleOf(caller.agentId), row),
+          "continuation",
+        );
         return questionToView(row);
       });
       publish(caller.workspaceId);

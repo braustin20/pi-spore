@@ -1,10 +1,32 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { BridgeCaller } from "@pi-spore/module-api";
 import type { TestServer } from "@pi-spore/server-core/testing";
-import type { ChatState, Inbox, ProjectQuestionReceipt } from "@pi-spore/shared";
+import type {
+  Approval,
+  Card,
+  ChatState,
+  Inbox,
+  PipelineRun,
+  ProjectQuestionReceipt,
+} from "@pi-spore/shared";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { scratch, servers, setUp, start, tearDown, workspace } from "./pipelines-testing.js";
+import {
+  DONE,
+  getRun,
+  IMPLEMENT,
+  LIMIT,
+  scratch,
+  scriptEnv,
+  servers,
+  setUp,
+  start,
+  startRun,
+  tearDown,
+  untilState,
+  userPipeline,
+  workspace,
+} from "./pipelines-testing.js";
 import { createRun, deliveredWith, newWorkerChat, stopped } from "./runs-testing.js";
 import { asAgent, chat, json, until } from "./testing.js";
 
@@ -74,6 +96,263 @@ async function busy(server: TestServer, agentId: string) {
     );
   };
 }
+
+async function delegate(
+  server: TestServer,
+  origin: { projectId: string; workspaceId: string },
+  adviser: BridgeCaller,
+) {
+  const { card } = await json<{ card: Card }>(
+    await server.request("POST", "/api/kanban/cards", {
+      title: "Private task",
+      projectId: origin.projectId,
+    }),
+    201,
+  );
+  const { approval } = await json<{ approval: Approval }>(
+    await asAgent(server, adviser.agentId, adviser.workspaceId)("POST", `cards/${card.id}/start`, {
+      target: { kind: "new", isolation: "in-place" },
+      reason: "Private reason",
+    }),
+    201,
+  );
+  await json(
+    await server.request("POST", `/api/attention/approvals/${approval.id}/approve`, {
+      subject: { cardId: card.id, target: { kind: "existing", workspaceId: origin.workspaceId } },
+    }),
+  );
+  return card.id;
+}
+
+const notices = async (server: TestServer, id: string) =>
+  (await chat(server, id)).filter((m) => m.startsWith("user: Delegated workspace "));
+
+const queued = async (server: TestServer, agentId: string, text: string) => {
+  await until(async () => {
+    const [snapshot] = (await server.events.snapshot(`agent:${agentId}`)) as {
+      chat: { queue: { followUp: string[] } };
+    }[];
+    return snapshot?.chat.queue.followUp.some((message) => message.includes(text)) ?? false;
+  });
+};
+
+it("sends one report-only follow-up to a busy planner, excluding the turn already underway", async () => {
+  const server = await start();
+  const origin = await workspace(server, "reports");
+  const adviser = await planner(server, origin.projectId, 201);
+  const resume = await busy(server, origin.agentId);
+  const release = await busy(server, adviser.agentId);
+  const id = await delegate(server, origin, adviser);
+  await resume(id);
+  await release("reported");
+  await deliveredWith(server, adviser.agentId, "reported");
+  expect(await notices(server, adviser.agentId)).toEqual([
+    `user: Delegated workspace ${origin.workspaceId} · cards ${id} · reported ${origin.agentId}`,
+  ]);
+});
+
+it("tracks a second card approved during a busy ordinary follow-up", async () => {
+  const server = await start();
+  const origin = await workspace(server, "busy-follow-up");
+  const adviser = await planner(server, origin.projectId, 201);
+  const first = await delegate(server, origin, adviser);
+  await deliveredWith(server, adviser.agentId, "reported");
+
+  const resume = await busy(server, origin.agentId);
+  const second = await delegate(server, origin, adviser);
+  await resume(second);
+  const grouped = `user: Delegated workspace ${origin.workspaceId} · cards ${first}, ${second} · reported ${origin.agentId}`;
+  await deliveredWith(server, adviser.agentId, grouped);
+  expect(await notices(server, adviser.agentId)).toEqual([
+    `user: Delegated workspace ${origin.workspaceId} · cards ${first} · reported ${origin.agentId}`,
+    grouped,
+  ]);
+});
+
+it("preserves a card report before a queued Home continuation", async () => {
+  const server = await start();
+  const origin = await workspace(server, "mixed-follow-up");
+  const adviser = await planner(server, origin.projectId, 201);
+  const { question } = await json<{ question: { id: string } }>(
+    await asAgent(server, origin.agentId, origin.workspaceId)("POST", "questions", {
+      question: "Continue?",
+    }),
+    201,
+  );
+  const resume = await busy(server, origin.agentId);
+  const card = await delegate(server, origin, adviser);
+  await queued(server, origin.agentId, card);
+  await json(
+    await server.request("POST", `/api/attention/questions/${question.id}/answer`, {
+      answer: "Yes",
+    }),
+  );
+  await queued(server, origin.agentId, "Answer: Yes");
+  await resume(card);
+
+  const expected = `user: Delegated workspace ${origin.workspaceId} · cards ${card} · reported ${origin.agentId}`;
+  await deliveredWith(server, adviser.agentId, expected);
+  await until(() => servers[0]?.agents.manager().view(origin.agentId).status === "idle");
+  expect(await notices(server, adviser.agentId)).toEqual([expected]);
+  const events = (await server.events.eventsOf(`agent:${origin.agentId}`)) as {
+    type: string;
+    event?: { type: string };
+  }[];
+  expect(
+    events.filter((event) => event.type === "pi" && event.event?.type === "agent_start"),
+  ).toHaveLength(1);
+  expect(
+    events.filter((event) => event.type === "pi" && event.event?.type === "agent_settled"),
+  ).toHaveLength(1);
+});
+
+it("groups delegated cards for one user-owned question and retires a Done link even after reopening", async () => {
+  const server = await start();
+  const origin = await workspace(server, "decisions");
+  const adviser = await planner(server, origin.projectId, 201);
+  const { card } = await json<{ card: Card }>(
+    await asAgent(server, adviser.agentId, adviser.workspaceId)("POST", "cards", {
+      title: "Manual",
+    }),
+    201,
+  );
+  await json(
+    await server.request("POST", `/api/kanban/cards/${card.id}/start`, {
+      workspaceId: origin.workspaceId,
+    }),
+    201,
+  );
+  await deliveredWith(server, origin.agentId, `card ${card.id}`);
+  const first = await delegate(server, origin, adviser);
+  await deliveredWith(server, adviser.agentId, "reported");
+  const second = await delegate(server, origin, adviser);
+  await until(async () => (await notices(server, adviser.agentId)).length === 2);
+  await json(
+    await server.request("POST", `/api/agents/${origin.agentId}/prompt`, {
+      message: "ask:Private choice?",
+    }),
+  );
+  await deliveredWith(server, adviser.agentId, "· question ");
+  const decision = (await inbox(server)).items.find((item) => item.kind === "question");
+  if (!decision) throw new Error("Missing Home question");
+  expect(decision.question.state).toBe("open");
+  const path = `/api/attention/questions/${decision.question.id}/answer`;
+  expect(
+    (
+      await server.request(
+        "POST",
+        path,
+        { answer: "Yes" },
+        { authorization: `Bearer ${server.agentTokens.issue(adviser)}`, "x-pi-spore-token": "" },
+      )
+    ).status,
+  ).toBe(401);
+  for (const column of ["done", "ready"])
+    await json(await server.request("POST", `/api/kanban/cards/${first}/move`, { column }));
+  const idle = () => servers[0]?.agents.manager().view(origin.agentId).status === "idle";
+  await until(idle);
+  await json(
+    await server.request("POST", `/api/agents/${origin.agentId}/prompt`, {
+      message: "Report other findings",
+    }),
+  );
+  await deliveredWith(server, adviser.agentId, `cards ${second} · reported`);
+  await json(await server.request("POST", path, { answer: "Yes" }));
+  await deliveredWith(
+    server,
+    origin.agentId,
+    `request_human_input, question ${decision.question.id}`,
+  );
+  await until(idle);
+  const third = await delegate(server, origin, adviser);
+  await deliveredWith(server, adviser.agentId, `cards ${second}, ${third} · reported`);
+  const messages = await notices(server, adviser.agentId);
+  expect(messages.slice(2)).toEqual([
+    `user: Delegated workspace ${origin.workspaceId} · cards ${first}, ${second} · question ${decision.question.id}`,
+    `user: Delegated workspace ${origin.workspaceId} · cards ${second} · reported ${origin.agentId}`,
+    `user: Delegated workspace ${origin.workspaceId} · cards ${second}, ${third} · reported ${origin.agentId}`,
+  ]);
+});
+
+it("skips a missing planner, keeps advice quiet and reports a crash after a Home question", async () => {
+  const server = await start();
+  const origin = await workspace(server, "replacement");
+  const old = await planner(server, origin.projectId, 201);
+  const card = await delegate(server, origin, old);
+  await deliveredWith(server, old.agentId, "reported");
+  await stopped(server, old.agentId);
+  await json(await server.request("POST", `/api/agents/${old.agentId}/close`));
+  const crash = async () => {
+    await server.request("POST", `/api/agents/${origin.agentId}/prompt`, { message: "crash" });
+    await until(() => servers[0]?.agents.manager().view(origin.agentId).status === "failed");
+  };
+  await crash();
+  const current = await planner(server, origin.projectId, 201);
+  const resume = await busy(server, origin.agentId);
+  const { requestId } = await json<ProjectQuestionReceipt>(
+    await post(server, origin, ask, "ask"),
+    201,
+  );
+  await deliveredWith(server, current.agentId, requestId);
+  await json(await post(server, current, { requestId, ...choice }, "answer", "project-answers"));
+  await resume(requestId);
+  await deliveredWith(server, origin.agentId, `assistant: echo: [Project Agent]`);
+  await until(() => servers[0]?.agents.manager().view(origin.agentId).status === "idle");
+  await busy(server, origin.agentId);
+  const { question } = await json<{ question: { id: string } }>(
+    await asAgent(server, origin.agentId, origin.workspaceId)("POST", "questions", {
+      question: "Continue?",
+    }),
+    201,
+  );
+  await deliveredWith(server, current.agentId, `· question ${question.id}`);
+  await crash();
+  await deliveredWith(server, current.agentId, "· failed");
+  const prefix = `user: Delegated workspace ${origin.workspaceId} · cards ${card} ·`;
+  expect(await notices(server, current.agentId)).toEqual([
+    `${prefix} question ${question.id}`,
+    `${prefix} failed ${origin.agentId}`,
+  ]);
+});
+
+it("deduplicates a pipeline block across restart and re-arms after recovery", async () => {
+  const home = join(scratch, "home");
+  const env = scriptEnv({ worker: [{ error: LIMIT }, { error: LIMIT }, DONE] });
+  let server = await start({ home, env });
+  const origin = await workspace(server, "blocks");
+  const adviser = await planner(server, origin.projectId, 201);
+  const card = await delegate(server, origin, adviser);
+  await deliveredWith(server, adviser.agentId, "reported");
+  userPipeline(home, "p", IMPLEMENT);
+  const hold = join(origin.folder, ".fake-pi-hold-turn");
+  writeFileSync(hold, "");
+  const { run } = await json<{ run: PipelineRun }>(await startRun(server, origin.workspaceId), 201);
+  const late = await delegate(server, origin, adviser);
+  rmSync(hold);
+  const blocked = `user: Delegated workspace ${origin.workspaceId} · cards ${card} · pipeline-blocked ${run.id}`;
+  await deliveredWith(server, adviser.agentId, `pipeline-blocked ${run.id}`);
+  await deliveredWith(server, origin.agentId, "is blocked");
+  server.services.jobs.stop();
+  await servers.pop()?.agents.manager().stopAll();
+  server.close();
+  server = await start({ home, env, firstId: 1000 });
+  const retry = () =>
+    server.request("POST", `/api/pipelines/runs/${run.id}/retry`).then((r) => json(r));
+  await retry();
+  await until(async () => {
+    const again = await getRun(server, run.id);
+    return again.turns[0]?.attempts === 2 && !!again.blocked;
+  });
+  await retry();
+  await untilState(server, run.id, "passed");
+  await deliveredWith(server, origin.agentId, "ended passed");
+  await until(() => servers[0]?.agents.manager().view(origin.agentId).status === "idle");
+  const next = await delegate(server, origin, adviser);
+  const report = `user: Delegated workspace ${origin.workspaceId} · cards ${card}, ${late}, ${next} · reported ${origin.agentId}`;
+  await deliveredWith(server, adviser.agentId, report);
+  const messages = await notices(server, adviser.agentId);
+  expect(messages.slice(1)).toEqual([blocked, blocked, report]);
+});
 
 it("carries the linked card to a busy planner and cited advice back to the busy origin", async () => {
   const server = await start();
