@@ -1,15 +1,21 @@
-import { Button, Dialog, ListRow, Menu, SectionLabel } from "@pi-spore/ui";
+import { Button, Dialog, ListRow, Menu, SectionLabel, usePhone } from "@pi-spore/ui";
 import { ChevronDown, ChevronRight, Ellipsis, Plus, X } from "lucide-react";
 import type { ReactNode, RefObject } from "react";
 import { type ChatBarProps, group, hint, isWorking, label, NEW_CHATS } from "./chats.js";
 
 type ActionsRef = RefObject<HTMLButtonElement | null>;
 
-export function ChatMenu({ children, trigger }: { children: ReactNode; trigger?: ActionsRef }) {
+export function ChatMenu({
+  children,
+  trigger,
+}: {
+  children: ReactNode;
+  trigger?: ActionsRef | undefined;
+}) {
   return (
     <Menu
       align="end"
-      tooltip="Chat actions"
+      tooltip={usePhone() ? undefined : "Chat actions"}
       trigger={
         <Button ref={trigger} variant="ghost" size="icon-sm" aria-label="Chat actions">
           <Ellipsis />

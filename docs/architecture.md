@@ -591,9 +591,9 @@ export interface ServerHost {
   composer stays above the on-screen keyboard; its top follows `offsetTop` only while the keyboard is open. The
   document never scrolls: `html` and `body` hide overflow, and `lockDocumentScroll` cancels a one-finger drag that
   no inner scroller can use (ADR 0185). `followVisualViewport` sets `data-keyboard-open` on `<html>` while the
-  keyboard is open. While it is set and a text field has focus, rows marked `data-hide-while-typing` (workspace
-  pane links, not the app bar) hide through one CSS `:has()` rule in `packages/ui/src/styles.css`; they come back
-  when the keyboard closes or the field loses focus. When the page is hidden, the focused text field is blurred;
+  keyboard is open. While it is set and a text field has focus, a CSS `:has()` rule in `packages/ui/src/styles.css`
+  hides the workspace list button outside chat (`data-hide-while-typing`), not the app bar. It comes back when
+  the keyboard closes or the field loses focus. When the page is hidden, the focused text field is blurred;
   on resume the viewport is read now and again on the next frame (ADR 0190). If the viewport is then more than
   4 px shorter than the largest height seen with no focused field, iOS has kept a stale height: `#root` is set to
   `display: none` and back, with a forced reflow between, so WebKit measures again; scroll positions are kept. The
@@ -3340,11 +3340,11 @@ on the edge resets the width. Each width is stored in the browser. A wide tab sh
 its own default (640 px, or half the window). A terminal fits once when a drag ends.
 
 On a phone the view shows one pane (`phonePane` in `modules/workspaces/src/panel-layout.ts`). The chat fills the
-screen under the app bar and a scrollable row of right tabs. Workspaces in the conversation picker opens the list.
-`?pane=list` opens the list as a drawer;
-`?pane=<tab id>` opens that tab as a full-screen sheet with a Back button. A destination link can keep a chat in
-the route, so Back returns to that chat. No resize handles; the stored widths and
-open flags are not touched. The archive button shows on touch screens. Diffs are always unified on a phone.
+screen under the app bar. Workspaces in the conversation picker opens the list drawer (`?pane=list`).
+The workspaces module supplies `phoneTools` for Chat actions: Details followed by the registered tabs in order.
+`?pane=<tab id>` opens a full-screen sheet over the mounted chat. Switching tabs replaces the pane in the hash.
+Back returns to the same chat, including when a destination link names a chat in the route.
+No resize handles; the stored widths and open flags are not touched. The archive button shows on touch screens. Diffs are always unified on a phone.
 
 ## 14. Data layout
 

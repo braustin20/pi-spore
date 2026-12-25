@@ -107,7 +107,7 @@ afterEach(() => {
   window.location.hash = "";
 });
 
-describe("the phone pane row", () => {
+describe("phone panes", () => {
   it("reveals the selected Run tab when opening a direct workspace link", async () => {
     vi.stubGlobal("matchMedia", (query: string) => ({
       matches: query === PHONE_QUERY,
@@ -125,7 +125,7 @@ describe("the phone pane row", () => {
     expect(scroll.mock.contexts).toEqual([selected]);
   });
 
-  it("opens a linked tab on a phone and Back returns to its chat", async () => {
+  it("switches tabs after direct entry and Back returns to the linked chat", async () => {
     vi.stubGlobal("matchMedia", (query: string) => ({
       matches: query === PHONE_QUERY,
       addEventListener() {},
@@ -146,6 +146,13 @@ describe("the phone pane row", () => {
     ]);
 
     expect(element.querySelector("[data-pipeline-target]")?.textContent).toBe("b:run-b:turn-b");
+    const run = [...element.querySelectorAll('[role="tab"]')].find(
+      (tab) => tab.textContent === "Run",
+    );
+    await act(async () => {
+      run?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
+    });
+    expect(window.location.hash).toBe("#/workspaces/b/chats/chat-b?pane=run");
     const back = element.querySelector('button[aria-label="Back"]') as HTMLButtonElement;
     await act(async () => back.click());
     expect(window.location.hash).toBe("#/workspaces/b/chats/chat-b");
@@ -189,7 +196,7 @@ describe("the phone pane row", () => {
     expect(element.querySelector("[data-pipeline-target]")?.textContent).toBe("b:run-c:turn-b");
   });
 
-  it("opens the workspace list from the picker without a second switcher in the pane row", async () => {
+  it("opens the workspace list from the picker without a pane row", async () => {
     vi.stubGlobal("matchMedia", (query: string) => ({
       matches: query === PHONE_QUERY,
       addEventListener() {},
@@ -198,7 +205,7 @@ describe("the phone pane row", () => {
     window.location.hash = "#/workspaces/a/chats/c1";
     const Page = listPage("/workspaces/:workspaceId/chats/:chatId");
     const element = await mountPage(Page, { workspaceId: "a", chatId: "c1" }, [workspace]);
-    expect(element.querySelector("[data-hide-while-typing]")?.textContent).toContain("Pipeline");
+    expect(element.textContent).not.toContain("Pipeline");
     expect(element.querySelector('button[aria-label="Workspaces"]')).toBeNull();
     expect(element.querySelector('a[href="#/project-agents"]')).not.toBeNull();
     await act(async () => element.querySelector<HTMLButtonElement>("nav button")?.click());

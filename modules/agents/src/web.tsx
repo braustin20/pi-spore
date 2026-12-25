@@ -157,7 +157,13 @@ function StateChip({ agent }: { agent: Agent }) {
  * The middle pane of the workspace view: the workspace's chats and the selected one. Without a chat in
  * the route it shows the active worker chat, which the first visit creates.
  */
-function ChatPane({ workspace, chatId, projectAgent, phoneDestinations }: WorkspaceMainProps) {
+function ChatPane({
+  workspace,
+  chatId,
+  projectAgent,
+  phoneDestinations,
+  phoneTools,
+}: WorkspaceMainProps) {
   const api = useApi();
   const workspaceId = workspace.id;
   const href = workspace.planner
@@ -250,10 +256,12 @@ function ChatPane({ workspace, chatId, projectAgent, phoneDestinations }: Worksp
       <>
         <PhoneHeader
           actions={
-            projectAgent && (
+            projectAgent ? (
               <ChatMenu>
                 <MenuItem href={projectAgent.memoryHref(chatId)}>Memory</MenuItem>
               </ChatMenu>
+            ) : (
+              phoneTools && <ChatMenu trigger={phoneTools.trigger}>{phoneTools.items}</ChatMenu>
             )
           }
           title={
@@ -300,6 +308,7 @@ function ChatPane({ workspace, chatId, projectAgent, phoneDestinations }: Worksp
         agentId={selected.id}
         attachmentDraft={attachmentDraft}
         phoneDestinations={phoneDestinations}
+        phoneTools={phoneTools}
         projectAgent={projectAgent}
         bar={{
           href,
@@ -338,6 +347,7 @@ function ChatView({
   workspace,
   projectAgent,
   phoneDestinations,
+  phoneTools,
   agentId,
   attachmentDraft,
   bar,
@@ -348,6 +358,7 @@ function ChatView({
   workspace: Workspace;
   projectAgent: WorkspaceMainProps["projectAgent"];
   phoneDestinations: WorkspaceMainProps["phoneDestinations"];
+  phoneTools: WorkspaceMainProps["phoneTools"];
   agentId: string;
   attachmentDraft: AttachmentDraft;
   /** The chat bar. A phone merges it with the header into one row. */
@@ -508,7 +519,11 @@ function ChatView({
           {chatItems}
         </PhoneProjectMenu>
       ) : (
-        <ChatMenu>{chatItems}</ChatMenu>
+        <ChatMenu trigger={phoneTools?.trigger}>
+          {phoneTools?.items}
+          {phoneTools && <MenuLabel>Chat</MenuLabel>}
+          {chatItems}
+        </ChatMenu>
       )}
     </>
   );

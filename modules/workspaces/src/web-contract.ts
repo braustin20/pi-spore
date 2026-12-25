@@ -7,7 +7,7 @@ import type {
 } from "@pi-spore/shared";
 import type { Tone } from "@pi-spore/ui";
 import type { LucideIcon } from "lucide-react";
-import type { ComponentType, ReactNode } from "react";
+import type { ComponentType, ReactNode, RefObject } from "react";
 
 /**
  * A section another web module adds to the workspace's right column, such as Actions or Unity. It renders its own
@@ -185,6 +185,8 @@ export interface WorkspaceMainProps {
   projectAgent?: { name: string; header: ReactNode; memoryHref(chatId?: string): string };
   /** Context links for the phone conversation sheet. */
   phoneDestinations?: ReactNode;
+  /** Menu items and focus return for a phone workspace sheet. */
+  phoneTools?: { items: ReactNode; trigger: RefObject<HTMLButtonElement | null> };
 }
 
 export interface ProjectAgentData {
