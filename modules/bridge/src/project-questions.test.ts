@@ -16,6 +16,7 @@ import {
   getRun,
   IMPLEMENT,
   LIMIT,
+  said,
   scratch,
   scriptEnv,
   servers,
@@ -63,7 +64,9 @@ function proofFor(agentId: string) {
 
 async function wake(server: TestServer, { agentId }: BridgeCaller) {
   await json(await server.request("POST", `/api/agents/${agentId}/prompt`, { message: "tools" }));
-  await until(() => servers[0]?.agents.manager().view(agentId).status === "idle");
+  const tools = () => said(server, agentId).find((line) => line.startsWith("assistant: tools:"));
+  await until(() => !!tools() && servers[0]?.agents.manager().view(agentId).status === "idle");
+  return tools();
 }
 
 function post(
@@ -538,8 +541,7 @@ it("keeps queued repair advice with the asking coordinator across handover and r
   let server = await recorded({ home });
   const { projectId } = await workspace(server, "repair", { git: true });
   const { coordinator } = await createRun(server, projectId, "cache");
-  await wake(server, coordinator);
-  expect((await chat(server, coordinator.agentId)).join(" ")).toContain("ask_project_agent");
+  expect(await wake(server, coordinator)).toContain("ask_project_agent");
   const send = () => post(server, coordinator, ask, "ask");
   const { requestId } = await json<ProjectQuestionReceipt>(await send(), 201);
   const target = await planner(server, projectId);
