@@ -508,6 +508,25 @@ it("keeps one public plan confirmation across referral, restart and late answers
   expect(await deliveredWith(server, origin.agentId, requestId)).toContain("NOT approved");
 });
 
+it("files one Home confirmation when a stopped planner loses an accepted plan", async () => {
+  const server = await recorded();
+  const { origin, target, cardId } = await delegatedPlan(server);
+  await busy(server, target.agentId);
+  const send = () => post(server, origin, { cardId, plan }, "ask");
+  const { requestId } = await json<ProjectQuestionReceipt>(await send(), 201);
+  await queued(server, target.agentId, requestId);
+  await stopped(server, target.agentId);
+  const receipt = await json<ProjectQuestionReceipt>(await send(), 201);
+  expect(receipt).toMatchObject({ requestId, state: "escalated" });
+  await json(
+    await post(server, target, { requestId, kind: "confirm-plan" }, "late", "project-answers"),
+    409,
+  );
+  expect((await inbox(server)).items.filter((item) => item.kind === "question")).toMatchObject([
+    { agentId: origin.agentId, question: { steps: [{ type: "confirm" }] } },
+  ]);
+});
+
 it("falls back once when the planner finishes without a decision or is unavailable", async () => {
   const server = await recorded();
   const { origin, target, cardId } = await delegatedPlan(server);

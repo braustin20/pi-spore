@@ -1883,9 +1883,10 @@ See [ADR 0008](decisions/0008-questions-up-the-chain.md). Requirements R3.5, R5.
     work. The bridge checks the same-project link and `DelegationsKey.cardIds` for the explicit card both when
     asking and before accepting Yes. No inference from workspace membership, advice or existing Home questions.
     The agents judge scope, follow only the named runs and retain independent review, all gates and separate approvals.
-  - Missing or nondelegated card selection, `refer-plan`, an unavailable planner, or a planner that fails or settles
-    without deciding after delivery goes to Home once, without a second planner notification. Use the same linked
-    internal filing as advice escalation but with the original public confirm and attachments, no internal handoff.
+  - Send the confirmation to Home once for missing or nondelegated card selection, `refer-plan`, an unavailable
+    planner or a planner that stops, fails or settles without deciding after delivery. Do not notify the planner
+    again. Use the same linked filing as advice escalation but with the original public confirm and attachments,
+    not the internal handoff.
     Only a typed confirm Yes approves there. Plain text is feedback, even “Yes”. Re-read the files before a decision
     and check their filesystem revisions synchronously. Stale work requires fresh confirmation. Record who decided
     and return the result to the original chat. No timer; recoverable sends stay queued.

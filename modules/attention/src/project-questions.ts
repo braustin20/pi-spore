@@ -613,7 +613,7 @@ export function registerProjectQuestions(
   agents.onChange((id, change) => {
     if (change === "status") {
       const { role, status } = agents.get(id);
-      if (role !== "planner" || (status !== "idle" && status !== "failed")) return;
+      if (role !== "planner" || !["idle", "failed", "stopped"].includes(status)) return;
       store.transaction(() => {
         for (const row of store.all<Row>(
           `SELECT * FROM attention_project_questions
