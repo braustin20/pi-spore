@@ -584,8 +584,12 @@ it("fails visibly on planner closure and cancels unsent coordinator answers with
   const target = await planner(server, projectId);
   await deliveredWith(server, target.agentId, requestId);
   server.services.jobs.stop();
-  await json(await post(server, target, { requestId, ...choice }, "reply", "project-answers"));
+  const reply = () => post(server, target, { requestId, ...choice }, "reply", "project-answers");
+  await json(await reply());
   await json(await server.request("POST", `/api/runs/${run.id}/cancel`));
+  expect(await json(await reply(), 409)).toMatchObject({
+    error: { code: "question_closed", message: "The asking run was cancelled." },
+  });
   await json(await send("next"), 403);
   await json(await send("again"), 403);
   const { items } = await inbox(server);

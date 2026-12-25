@@ -88,9 +88,11 @@ function destination(row: Pick<Row, "state" | "inquiry" | "agent_id" | "planner_
   return (row.state === "pending") === !!row.inquiry ? row.agent_id : row.planner_id;
 }
 
-function match(call: ProjectCall, hash: string) {
+function checkReplay(call: ProjectCall, hash: string, row: Row) {
   if (call.hash !== hash)
     throw new ApiError(422, "idempotency_mismatch", "This tool call id was already used");
+  if (!row.inquiry && row.state === "failed")
+    throw new ApiError(409, "question_closed", row.failure ?? "Project question failed");
 }
 
 export function registerProjectQuestions(
@@ -143,10 +145,8 @@ export function registerProjectQuestions(
       call.key,
     );
     if (!row) return;
-    match(call, row.call_hash);
+    checkReplay(call, row.call_hash, row);
     if (row.inquiry) checkOrdinary(row);
-    else if (row.state === "failed")
-      throw new ApiError(409, "question_closed", row.failure ?? "Project question failed");
     return { requestId: row.id, state: "pending" };
   };
 
@@ -309,7 +309,7 @@ export function registerProjectQuestions(
         checkWorker(caller, "orchestrator");
       }
       if (replay) {
-        match(call, replay.answer_hash);
+        checkReplay(call, replay.answer_hash, replay);
         checkReply(replay);
         return replay.home_id
           ? { requestId, state: "escalated", homeQuestionId: replay.home_id }
