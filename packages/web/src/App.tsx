@@ -238,7 +238,11 @@ export function App({ pages }: { pages: readonly WebPage[] }) {
       <div className="flex h-full flex-col">
         {phone ? (
           <div className="shrink-0 bg-panel pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]">
-            <header className="flex h-14 items-center gap-2 border-b border-line px-2">
+            {/* biome-ignore lint/a11y/useAriaPropsSupportedByRole: top-level app shell header has implicit banner role */}
+            <header
+              aria-label="pi-spore"
+              className="flex h-14 items-center gap-2 border-b border-line px-2"
+            >
               <PhoneMenu items={items} path={path} ok={ok} />
               <div ref={setSlot} className="min-w-0 flex-1">
                 <div className="hidden truncate text-base font-semibold only:block">
@@ -257,7 +261,11 @@ export function App({ pages }: { pages: readonly WebPage[] }) {
             )}
           </div>
         ) : (
-          <header className="flex h-11 shrink-0 items-center gap-3 border-b border-line bg-panel pr-2 pl-4">
+          // biome-ignore lint/a11y/useAriaPropsSupportedByRole: top-level app shell header has implicit banner role
+          <header
+            aria-label="pi-spore"
+            className="flex h-11 shrink-0 items-center gap-3 border-b border-line bg-panel pr-2 pl-4"
+          >
             <a href="#/" className="flex items-center gap-2 font-semibold text-fg no-underline">
               <SporeLogo className="size-5 text-accent" />
               pi-spore
