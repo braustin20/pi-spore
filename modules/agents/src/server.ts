@@ -400,7 +400,7 @@ export function createAgentsModule(
         newId: host.newId,
         workspaceOf: (agentId) => workspaces.get(agents.view(agentId).workspaceId),
         canRun: (agentId) => agents.view(agentId).active,
-        send: async (agentId, message, options) => {
+        send: async (agentId, message, options, beforeDispatch) => {
           const context = options?.context;
           const { commit } = await agents.prompt(
             agentId,
@@ -409,6 +409,7 @@ export function createAgentsModule(
             options?.images,
             context && ((workspace) => prepareContext(workspace, context)),
             options?.continuation,
+            beforeDispatch,
           );
           return commit;
         },
@@ -560,10 +561,18 @@ export function createAgentsModule(
           return queue.add(
             agentId,
             message,
-            context === "continuation"
-              ? { continuation: true, whileBusy: "followUp", images: [] }
+            typeof context === "string"
+              ? {
+                  continuation: true,
+                  whileBusy: "followUp",
+                  images: [],
+                  ...(context !== "continuation" && { peer: context }),
+                }
               : context && { context, whileBusy: "followUp", images: [] },
           );
+        },
+        setPeerDeliveryHooks(hooks) {
+          queue.peerHooks = hooks;
         },
         deliveryPending: (id) => !!queue.pendingAgent(id),
         deliveryState: (id) => queue.deliveryState(id),

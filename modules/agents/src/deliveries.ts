@@ -1,6 +1,6 @@
 import type { JobRunner, Logger, StartupReads, StepOutcome, Store } from "@pi-spore/module-api";
 import type { Workspace } from "@pi-spore/shared";
-import type { DeliveryNotice, DeliveryQuery } from "./contract.js";
+import type { DeliveryNotice, DeliveryQuery, PeerDeliveryHooks } from "./contract.js";
 
 export const DELIVERIES_MIGRATION = `CREATE TABLE agents_deliveries (
   id TEXT PRIMARY KEY,
@@ -48,6 +48,7 @@ export interface DeliveryOptions {
   whileBusy: "steer" | "followUp";
   context?: DeliveryQuery | DeliveryNotice;
   continuation?: boolean;
+  peer?: "peer" | "peer-notice";
   images: { type: "image"; data: string; mimeType: string }[];
 }
 
@@ -65,6 +66,7 @@ export interface DeliveriesOptions {
     agentId: string,
     message: string,
     options?: DeliveryOptions,
+    beforeDispatch?: () => void,
   ): Promise<StepOutcome<never>["commit"]>;
   /** The error of an agent's pending delivery was set or cleared. Called inside the step's commit. */
   changed(agentId: string): void;
@@ -80,6 +82,8 @@ export interface DeliveriesOptions {
  * write sends the message again.
  */
 export class Deliveries {
+  peerHooks?: PeerDeliveryHooks;
+
   constructor(private readonly options: DeliveriesOptions) {
     options.jobs.define<{ deliveryId: string }, never>(DELIVERY_JOB, [
       { name: "send", run: ({ subject }) => this.send(subject.deliveryId) },
@@ -247,17 +251,34 @@ export class Deliveries {
     // Retention deleted it.
     if (!row) return { next: null };
     const options = row.options ? (JSON.parse(row.options) as DeliveryOptions) : undefined;
+    const hooks = this.peerHooks;
+    if (options?.peer && !hooks) throw new Error("Missing peer delivery hooks");
+    const check = options?.peer
+      ? () => hooks?.check(row.id, row.agent_id, options.peer === "peer-notice")
+      : undefined;
     let accepted: StepOutcome<never>["commit"];
     try {
       const workspace = this.options.workspaceOf(row.agent_id);
       if (workspace.state !== "active" || !this.options.canRun(row.agent_id)) return { wait: true };
-      accepted = await this.options.send(row.agent_id, row.message, options);
+      check?.();
+      accepted = await this.options.send(row.agent_id, row.message, options, check);
     } catch (error) {
-      const message = options?.context
-        ? "Private context delivery failed. Check Memory and the agent, then retry."
-        : error instanceof Error
-          ? error.message
-          : String(error);
+      if (options?.peer === "peer") {
+        return {
+          next: null,
+          commit: () => {
+            store.run("DELETE FROM agents_deliveries WHERE id = ?", row.id);
+            hooks?.settled(row.id, false);
+          },
+        };
+      }
+      const message = options?.peer
+        ? "Peer failure notice could not be delivered."
+        : options?.context
+          ? "Private context delivery failed. Check Memory and the agent, then retry."
+          : error instanceof Error
+            ? error.message
+            : String(error);
       log.warn("A delivery to an agent failed; it stays pending", {
         agent: row.agent_id,
         delivery: row.id,
@@ -286,6 +307,7 @@ export class Deliveries {
           row.id,
         );
         accepted?.();
+        if (options?.peer === "peer") hooks?.settled(row.id, true);
         if (row.error !== null) this.options.changed(row.agent_id);
       },
     };

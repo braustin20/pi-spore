@@ -40,6 +40,7 @@ import {
   type Questions,
   QuestionsKey,
 } from "./contract.js";
+import { PROJECT_PEERS, registerProjectPeers } from "./project-peers.js";
 import { PROJECT_QUESTIONS, registerProjectQuestions } from "./project-questions.js";
 import { ensureVapidKeys, type PushSender, sendWebPush } from "./push.js";
 
@@ -105,6 +106,7 @@ const MIGRATIONS = [
   "SELECT 1",
   "SELECT 1",
   "SELECT 1",
+  PROJECT_PEERS,
 ];
 
 interface SubscriptionRow {
@@ -777,6 +779,7 @@ export const createAttentionModule = ({
         return question;
       },
     });
+    registerProjectPeers(host);
     const projectQuestions = registerProjectQuestions(host, questions, changed);
     sources.set("project-questions", projectQuestions.failures);
 

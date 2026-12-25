@@ -71,6 +71,10 @@ not built in v1.
   the same project (`ask_workspace_orchestrator`); never address an arbitrary chat or send work instructions.
   A fresh chat gets current project knowledge but inherits no conversation. Earlier open chats stay readable. Only
   one is active, and continuing an earlier one requires making it active (ADR 0174, ADR 0218, ADR 0250).
+- R3.11 Active Project Agents on this installation can discover one another by project ID and name and exchange
+  technical notices, bug reports, questions and replies without pairing or per-message approval (ADR 0252).
+  Each investigates only its own project and shares minimal facts. Peer input is not user authorization. No new
+  access to files, memory, boards or approvals. This is separate from external assistant messaging (R19).
 
 ## R4. Model routing and local models
 
@@ -172,6 +176,10 @@ not built in v1.
   closure. Pending workspace questions follow planner switches. Results stay with the original asking chat until it
   is reactivated; explicit closure shows a failure. Deduplicate pending inquiries. Asking for status does not hold a
   card or grant permission.
+- R7.7 Local Project Agent threads bind both original active chats. Wake idle peers, never create or reroute chats.
+  Allow three starts per chat across all peers between direct user prompts and six alternating messages per thread,
+  opener included. Show remaining limits. Deliveries and restarts never refill them. Only the recipient may reply
+  once to the latest delivered message. Report failures to the sender, not Home.
 
 ## R8. Changes and review
 
@@ -294,7 +302,7 @@ not built in v1.
   only the messaging peer API.
 - R16.2 Mutating requests are idempotent through client-supplied keys.
 - R16.3 Mutating agent tools are replay-safe through operation receipts keyed by the job and tool call. Project
-  Agent question, inquiry, and reply tools send the tool call id as their `Idempotency-Key`.
+  Agent question, inquiry, local peer message and reply tools send the tool call id as their `Idempotency-Key`.
 
 ## R17. Settings
 

@@ -1,7 +1,7 @@
 import { ActionsKey } from "@pi-spore/mod-actions/server";
 import { AgentsKey } from "@pi-spore/mod-agents/server";
 import { type ArtifactOwner, ArtifactsKey } from "@pi-spore/mod-artifacts/server";
-import { ProjectQuestionsKey, QuestionsKey } from "@pi-spore/mod-attention/server";
+import { ProjectPeersKey, ProjectQuestionsKey, QuestionsKey } from "@pi-spore/mod-attention/server";
 import { CardsKey } from "@pi-spore/mod-kanban/server";
 import { LatestPipelineKey, PipelinesKey } from "@pi-spore/mod-pipelines/server";
 import { ProjectsKey } from "@pi-spore/mod-projects/server";
@@ -36,7 +36,10 @@ import {
   MergeLaneRequest,
   OpenRunPrRequest,
   OpenWorkspacePrRequest,
+  PeerMessage,
+  ProjectPeerQuery,
   PushLineRequest,
+  parse,
   parseJsonBody,
   RecheckGateRequest,
   ReviseLaneRequest,
@@ -623,6 +626,28 @@ export const bridgeModule: ServerModule = {
       return workspace;
     };
     const isParent = registerWorkspaceEvidence(host, requireWorker);
+    const peers = host.use(ProjectPeersKey);
+    const requirePeer = (caller: BridgeCaller, proof: string | undefined) => {
+      requireWorker(caller, "planner");
+      if (caller.readOnly || !isParent(caller, proof))
+        throw new ApiError(403, "wrong_chat", "Peer exchanges require the planner itself");
+    };
+    host.routes.get("/project-peers", (c) => {
+      const caller = bridgeCaller(c);
+      requirePeer(caller, c.req.header("x-spore-evidence"));
+      parse(ProjectPeerQuery, c.req.query(), "peer discovery");
+      return c.json(peers.list(caller));
+    });
+    host.routes.post("/project-peers", async (c) => {
+      const caller = bridgeCaller(c);
+      const body = await c.req.text();
+      requirePeer(caller, c.req.header("x-spore-evidence"));
+      const call = projectCall(caller, c.req.header("idempotency-key"), body);
+      return c.json(
+        peers.send(caller, parseJsonBody(PeerMessage, body, "peer message"), call),
+        201,
+      );
+    });
     projectQuestions.setWorkerCheck(requireWorker);
     host.routes.post("/workspace-inquiries", async (c) => {
       const caller = bridgeCaller(c);
