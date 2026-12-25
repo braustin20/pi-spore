@@ -201,8 +201,7 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     Pi's normal tools less `contact_supervisor` (`--exclude-tools contact_supervisor`): that pi-subagents tool works
     only in a child pi-subagents started, so it always fails in a stage agent (ADR 0179).
   - The model cannot change (`POST /api/agents/:id/model` answers 409 `stage_model_fixed`; the picker shows a
-    fixed model and still lets the user change effort), because the pipeline judges a reviewer
-    by the model it ran on (R4.4). A stage whose agent failed continues on Retry, or gets a fresh agent on Fresh
+    fixed model and still lets the user change effort). A stage whose agent failed continues on Retry, or gets a fresh agent on Fresh
     agent (section 8, "Failed turns").
   - `turnError(agentId)` says why the agent's last run failed, as `{ error, provider? }`: the error of a `failed`
     status, or the `errorMessage` of the last assistant message when Pi ended the turn with `stopReason: "error"` (a
@@ -848,7 +847,6 @@ role = "reviewer"
 rounds = 2                # the most reviewer runs; a fresh read-only agent each round
 early_stop = "jev"        # Jev may end the review early; it never adds a round
 fix_passes = 1            # a REVISE on round 2 gets one fix, with no review after it
-min_strength_over = "implement"   # a cloud worker may be reviewed by its own tier; a local worker needs a higher tier
 
 [[stage]]
 name = "adversarial"
@@ -882,7 +880,6 @@ role = "reviewer"
 rounds = 2
 fix_passes = 1
 early_stop = "jev"
-min_strength_over = "implement"
 
 [[stage]]
 name = "gates"
@@ -907,7 +904,6 @@ name = "review"
 role = "reviewer"
 rounds = 1
 fix_passes = 1            # a REVISE gets one last fix, with no review after it
-min_strength_over = "fix"
 
 [[stage]]
 name = "gates"
@@ -973,11 +969,11 @@ fail_first = "artifact"
   returns findings to the chat. No task, fix, polish, cut, round-limit acceptance or worker calibration. Resolve
   findings within the agreement and review the final commit again.
   - A qualifying normal pipeline can supply the same evidence without changing its own pass rules. `pr_review`
-    binds the decline ID and author to the clean branch, base, head and stages checked. Check reviewer strength
-    before dispatch and against actual models used, including the original chat, asking chat and workspace
-    pipeline workers as possible authors. Include failed workers that used a model. A worker with no recorded
-    model, report, assistant text or tool call can have failed before its first reply and does not count.
-    Equal cloud tiers count; local authors require stronger reviewers.
+    binds the decline ID and author to the clean branch, base, head and stages checked. Every PR reviewer needs a
+    configured model before dispatch and a recorded model on report. Check recorded models for possible authors
+    at both points: the original chat, asking chat and workspace pipeline workers, including failed workers.
+    A worker with no recorded model, report, assistant text or tool call can have failed before its first reply
+    and does not count.
   - Compare immutable Git commits from the resolved fork to the proposed head. Include mode changes and renames.
     Hash the rendered diff and inventory, including both commit IDs. For binary, oversized and overflow changes,
     `pipelines/<run>/omitted.json` lists every omission, even beyond the file list limit, with status, paths,
@@ -1097,8 +1093,8 @@ fail_first = "artifact"
   Fresh agent (`POST /api/pipelines/runs/:id/fresh`) writes the error on the turn, and `await` then replaces it in
   one commit: the old agent is renamed `<title> (failed)`, keeps its tab, and loses its
   pending deliveries, and a fresh
-  agent takes the turn. A task or review turn goes back to `advance`, so the round number stays and `min_strength_over`
-  is checked again; a fix turn goes to a fresh worker with the same findings, and the run's worker becomes it. The fresh
+  agent takes the turn. A task or review turn goes back to `advance` in the same round. A fix turn goes to a
+  fresh worker with the same findings, and the run's worker becomes it. The fresh
   agent has the stage's or run's model, else the role default read when it starts, so a settings fix works. A fresh
   worker (task or fix turn) also gets a handoff note before its normal prompt, built by code from `agents.handoff`:
   `This is attempt <N> of this turn.`, the failed agent's title and failure (the block message without its choices
@@ -1176,13 +1172,12 @@ fail_first = "artifact"
   coordinator, else the asking chat. A `waiting_user` or ended run gives no label. The module syncs it at every `publish`, at boot, and when the runs
   module calls `Pipelines.refreshWorking` after a new coordinator took over. A target that retention deleted (the
   chat, or the run workspace of a lane) is skipped.
-- **min_strength_over** (R4.4, ADR 0023, 0152). Before a reviewer starts, its model (stage `model`, `spore/auto`
-  for `route`, else the role default) must have a tier at or above every model in `modelsUsed` of the worker, and
-  strictly above it when that model's tier is `local`. A cloud model may be reviewed by its own tier, the same model
-  included, because the review runs in a fresh read-only chat. A missing model or tier, or a tier below, throws: the
-  job waits with the error, shown on the run as `blocked`, and Retry checks again after the user fixes the settings.
-  When the report comes, the reviewer's own `modelsUsed` is checked the same way; a failure ends the run `failed`.
-  The worker's models are those of every worker agent of the run, a failed one included.
+- **Independent review** (R4.4, [ADR 0257](decisions/0257-tier-independent-review.md)). Each reviewer runs in a
+  fresh read-only chat. Any tier can review any other, including local on local. The built-in `reviewer` role
+  needs a configured model. Custom and adversarial reviewers can use Pi's default if neither the stage nor the
+  role sets a model. Check the worker's recorded model before dispatch and both agents' records on review.
+  `min_strength_over` is deprecated. Reviewer stages still accept a stage-name string, but neither the target nor
+  the tiers are checked. Retry uses the saved stages without rewriting them.
 - **Local implementer** (R4.10, R3.4). Before the worker starts, its model is the stage `model`, else the worker role
   default. If that model is not `spore/auto`, its tier is not `local`, and its plan (`router.plans`) has fresh usage
   pressure (the router's thresholds), the run is `waiting_user` with a `pipeline-local-implementer` approval on Home
@@ -1194,7 +1189,7 @@ fail_first = "artifact"
   the reviewer takes another model: the rung models of `router.ladders`, same tier first, then each higher tier, in
   ladder order, and the first whose plan is not full. A model with no plan (OpenRouter) or with no fresh numbers
   counts as having room, as in the router. The review turn stores the swap as `modelNote`, and the Runs page shows
-  it. min_strength_over checks the chosen model. When no candidate has room, the step throws with the plan and its
+  it. When no candidate has room, the step throws with the plan and its
   reset, so the run is `blocked` until Retry. A pinned stage model is never swapped. Settings never change.
 - **Route** (R4.7). A worker report stores the newest `routing.jsonl` record for the worker agent on its turn
   (`routing`: route, model, reasons). A stage on a fixed model has none.
@@ -1536,8 +1531,8 @@ See [ADR 0009](decisions/0009-model-routing.md), [ADR 0010](decisions/0010-local
   The router never routes to a model of tier `top` (Fable) or to `spore/auto`.
 - The pipelines launch hook gives `PI_SPORE_REVIEWED_TASK` only to the stage worker on an open, fresh task
   turn. The run's stored definition must require a downstream reviewer or adversarial reviewer, both `check` and
-  `test` gates and, on bug fixes, `fail_first = "artifact"`. The configured `min_strength_over` rules still apply;
-  the separate PR-only policy does not apply here. Agents discard inherited stage role and task values. The router
+  `test` gates and, on bug fixes, `fail_first = "artifact"`. The separate PR-only policy does not apply here.
+  Agents discard inherited stage role and task values. The router
   matches the launch value to the turn id on a new worker request. A heading or worker role alone grants nothing.
 - On a session's first request (no router state yet, or a state from before ADR 0141):
   1. Estimate tokens at about 4 characters per token: the conversation so far (system prompt and brief) plus the

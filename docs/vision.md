@@ -98,9 +98,9 @@ not built in v1.
 - R4.3 TypeSafe Jev assesses the task from its text, not a claim of difficulty or a reference keyword. Missing or
   incomplete task text and classifier failure require the heavy rung. A deterministic token estimate checks context
   fit and keeps the large-context cutoff independent of implementation scope.
-- R4.4 The pipeline enforces its review policy, not the prompt. Where `min_strength_over` applies, a local model
-  needs a strictly stronger reviewer. Intermediate local execution requires independent review even in a custom
-  pipeline without a tier rule.
+- R4.4 The pipeline enforces independent review with a fresh, read-only agent. Any reviewer may review any
+  worker regardless of tier, including the same local model. Intermediate local execution requires independent
+  review even in a custom pipeline.
 - R4.5 The local model runs one job at a time. A second job routed to it waits in line, and the UI shows
   "waiting for Strata".
 - R4.6 The router supports more than one local target, each with its own context limit and concurrency, so the

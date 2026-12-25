@@ -2,7 +2,8 @@
 
 - Status: Accepted; amended by [0244](0244-declined-workspace-pr.md) for declined workspace PRs and by
   [0250](0250-full-project-agents-and-supervision-removal.md) (removed supervised plan consent from 0237);
-  amended by [0254](0254-delegated-plan-confirmation.md) for delegated plan consent
+  amended by [0254](0254-delegated-plan-confirmation.md) for delegated plan consent and
+  [0257](0257-tier-independent-review.md) for reviewer tiers.
 - Date: 2026-11-09
 - Requirements: R4.2, R4.9, R6, R16.3
 - Amends: [ADR 0120](0120-orchestrator-chat-and-card-models.md)

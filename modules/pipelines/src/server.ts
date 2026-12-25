@@ -1344,48 +1344,9 @@ export const pipelinesModule: ServerModule = {
       return { model: chosen, note: `${model}: plan ${own.plan} is full${until}; took ${chosen}` };
     };
 
-    /**
-     * The models every worker of the run ran on, failed ones too: a failed worker may have written code. A
-     * worker that reported has a session, so none recorded is an error.
-     */
-    const workerModels = async (run: RunRow): Promise<string[]> => {
-      const workers = [
-        ...new Set(
-          turnRows(run.id)
-            .filter((turn) => turn.role === "worker")
-            .map((turn) => turn.agent_id),
-        ),
-      ];
-      const used = new Set<string>();
-      for (const worker of workers)
-        for (const model of await agents.modelsUsed(worker)) used.add(model);
-      if (used.size === 0) {
-        throw new Error(`Pi recorded no model for the worker agent ${run.worker_agent_id}`);
-      }
-      return [...used];
-    };
-
-    /**
-     * The first reviewer model that may not review a worker model, as a
-     * sentence. A worker of the `local` tier needs a reviewer of a strictly higher tier; any other worker accepts a
-     * reviewer of its own tier, the same model included.
-     */
-    const notStronger = (
-      settings: RouterSettings,
-      reviewers: readonly string[],
-      workers: readonly string[],
-    ): string | undefined => {
-      for (const reviewer of reviewers) {
-        const reviewerTier = tierOf(settings, reviewer);
-        for (const worker of workers) {
-          const workerTier = tierOf(settings, worker);
-          const gap = TIERS.indexOf(reviewerTier) - TIERS.indexOf(workerTier);
-          if (gap < (workerTier === "local" ? 1 : 0)) {
-            return `${reviewer} (tier ${reviewerTier}) is not above ${worker} (tier ${workerTier})`;
-          }
-        }
-      }
-      return undefined;
+    const requireRecordedModel = async (id: string, role: StageRole) => {
+      if (!(await agents.modelsUsed(id)).length)
+        throw new Error(`Pi recorded no model for the ${role} agent ${id}`);
     };
 
     /**
@@ -1845,7 +1806,7 @@ export const pipelinesModule: ServerModule = {
     };
 
     // Any worker in the workspace may have contributed to the full diff, even one whose turn failed.
-    const checkStrength = async (run: RunRow, review: PrReview, models: string[]) => {
+    const checkPrAuthors = async (run: RunRow, review: PrReview) => {
       const workers = host.store.all<{ agent_id: string; reports: number }>(
         `SELECT t.agent_id, COUNT(t.report) AS reports
          FROM pipelines_turns t JOIN pipelines_runs r ON r.id = t.run_id
@@ -1855,7 +1816,6 @@ export const pipelinesModule: ServerModule = {
       const needsModel = new Map(workers.map(({ agent_id, reports }) => [agent_id, reports > 0]));
       needsModel.set(review.agentId, true);
       needsModel.set(run.asking_agent_id, true);
-      const used = new Set<string>();
       for (const [id, required] of needsModel) {
         const actual = await agents.modelsUsed(id);
         if (!actual.length && !required) {
@@ -1864,10 +1824,7 @@ export const pipelinesModule: ServerModule = {
           if (!lastText && !toolCalls.length) continue;
         }
         if (!actual.length) throw new Error(`Pi recorded no model for author ${id}`);
-        for (const model of actual) used.add(model);
       }
-      const weak = notStronger(await loadSettings(host.home.root), models, [...used]);
-      if (weak) throw new Error(`PR reviewer model ${weak}`);
     };
 
     const captureComparison = async (run: RunRow, review: PrReview) => {
@@ -2035,33 +1992,22 @@ export const pipelinesModule: ServerModule = {
       for (const index of openMembers(run, group, turns, round)) {
         if (liveTurn(turns, "review", round, index)) continue;
         const stage = stageOf(run, index);
-        const role = stage.role as StageRole;
         // Read only when a reviewer starts, so a group of gates alone does not depend on settings.json.
         settings ??= await loadSettings(host.home.root);
         const chosen = await reviewerModel(stage, settings);
-        if (stage.min_strength_over && !pr?.only) {
-          // Checked before any reviewer exists, so a refused model creates no agent. A throw waits for a settings fix.
-          if (!chosen.model) {
-            throw new Error(
-              `stage ${stage.name}: min_strength_over needs the ${role} model, but the stage sets no model and the ${role} role has no default; set "model" in the stage or the ${role} model in the pi-subagents settings`,
-            );
-          }
-          const problem = notStronger(settings, [chosen.model], await workerModels(run));
-          if (problem) {
-            throw new Error(
-              `stage ${stage.name} (min_strength_over ${stage.min_strength_over}): reviewer model ${problem}; set a reviewer model of a high enough tier in the stage or fix "tiers" in settings.json, then retry`,
-            );
-          }
-        }
+        if (!pr?.only && run.source === "built-in" && stage.role === "reviewer" && !chosen.model)
+          throw new Error(
+            `stage ${stage.name}: set the reviewer model in the pi-subagents settings`,
+          );
         members.push({ index, stage, ...chosen });
       }
+      if (members.length && !pr?.only)
+        await requireRecordedModel(run.worker_agent_id as string, "worker");
       const refused = await checkPr(run, pr, async (review) => {
-        if (members.length) {
-          const models = members.flatMap(({ model }) => model ?? []);
-          if (models.length !== members.length)
-            throw new Error("Set a model for every PR reviewer");
-          await checkStrength(run, review, models);
-        }
+        if (!members.length) return;
+        if (members.some(({ model }) => !model))
+          throw new Error("Set a model for every PR reviewer");
+        await checkPrAuthors(run, review);
       });
       if (refused) return refused;
       // Every member of the round reads the same diff, rendered once. Gates read the working copy, not a diff.
@@ -2766,20 +2712,6 @@ export const pipelinesModule: ServerModule = {
     const atLimit = (stage: PipelineStage, round: number) =>
       round >= rounds(stage) && stage.fix_passes !== 1;
 
-    /** On the report, the models the reviewer really ran on must be allowed to review the worker's. */
-    const reviewerWeakness = async (
-      run: RunRow,
-      stage: PipelineStage,
-      review: TurnRow,
-    ): Promise<string | undefined> => {
-      if (!stage.min_strength_over) return undefined;
-      const used = await agents.modelsUsed(review.agent_id);
-      if (used.length === 0) {
-        throw new Error(`Pi recorded no model for the reviewer agent ${review.agent_id}`);
-      }
-      return notStronger(await loadSettings(host.home.root), used, await workerModels(run));
-    };
-
     /** Files one round-limit approval for every member in `limited`, the round's reviews at their limit. */
     const askRoundLimit = (run: RunRow, limited: readonly TurnRow[]) => {
       const reviews = limited.map((review) => {
@@ -2858,17 +2790,22 @@ export const pipelinesModule: ServerModule = {
       const round = reviewRound(turns);
       const reviews = group.flatMap((index) => liveTurn(turns, "review", round, index) ?? []);
       const pr = prOf(run);
+      const fix = liveFix(turns, round);
+      const checkingReviews = reviews.length > 0 && !fix;
+      const checkReviewers = () =>
+        Promise.all(reviews.map((turn) => requireRecordedModel(turn.agent_id, turn.role)));
+      if (checkingReviews && !pr?.only) {
+        await requireRecordedModel(run.worker_agent_id as string, "worker");
+        await checkReviewers();
+      }
       if (pr?.headId) {
         const refused = await checkPr(run, pr, async (evidence) => {
-          if (!reviews.length || liveFix(turns, round)) return;
-          const models = await Promise.all(reviews.map((turn) => agents.modelsUsed(turn.agent_id)));
-          if (models.some((used) => !used.length))
-            throw new Error("Pi recorded no model for a PR reviewer");
-          await checkStrength(run, evidence, models.flat());
+          if (!checkingReviews) return;
+          if (evidence.only) await checkReviewers();
+          await checkPrAuthors(run, evidence);
         });
         if (refused) return refused;
       }
-      const fix = liveFix(turns, round);
       const request = recheckOf(run);
       if (request) {
         if (request.caller === undefined) return { wait: true };
@@ -2914,17 +2851,6 @@ export const pipelinesModule: ServerModule = {
         if (!hasGates) return afterWork(run, "finish");
         // The final gate run ran: it gets no fix.
         return first ? failOn(first) : { next: "finish" };
-      }
-      for (const review of reviews) {
-        const stage = stageOf(run, review.stage_index);
-        const weak = pr?.only ? undefined : await reviewerWeakness(run, stage, review);
-        if (weak) {
-          return {
-            next: null,
-            commit: () =>
-              endRun(run.id, "failed", `R4.4: stage ${stage.name}: reviewer model ${weak}`),
-          };
-        }
       }
       const final = failures.find(({ red }) => red.final);
       if (final) return failOn(final.red);

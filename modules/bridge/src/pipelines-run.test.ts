@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { JobView } from "@pi-spore/module-api";
 import type { TestServer } from "@pi-spore/server-core/testing";
@@ -14,6 +14,7 @@ import type {
 } from "@pi-spore/shared";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
+  config,
   DONE,
   FINDING,
   FIX,
@@ -497,7 +498,7 @@ describe("a restart in the middle of a stage", () => {
 });
 
 describe("a review stage", () => {
-  it("sends a REVISE to the same worker, then a fresh reviewer runs round 2, and APPROVE passes", async () => {
+  it("sends a local reviewer's REVISE back to the same local model and starts a fresh review", async () => {
     const server = await start({
       env: scriptEnv({
         worker: [DONE, FIX],
@@ -508,7 +509,12 @@ describe("a review stage", () => {
       }),
     });
 
-    const { run } = await runUntil(server, "revise", withReview("rounds = 2"), "passed");
+    writeTiers(server.paths.root, TIERS);
+    const pipeline = withReview('model = "fake/weak"', "rounds = 2").replace(
+      'tier = "route"',
+      'model = "fake/weak"',
+    );
+    const { run } = await runUntil(server, "revise", pipeline, "passed");
 
     expect(kinds(run)).toEqual(["task1", "review1", "fix1", "review2"]);
     const [task, first, fix, second] = run.turns as [
@@ -517,6 +523,9 @@ describe("a review stage", () => {
       PipelineTurn,
       PipelineTurn,
     ];
+    expect(task.model).toBe("fake/weak");
+    expect(first.model).toBe(task.model);
+    expect(first.agentId).not.toBe(task.agentId);
     expect(fix.agentId).toBe(task.agentId);
     expect(second.agentId).not.toBe(first.agentId);
     const prompt = (await chat(server, task.agentId)).find((message) =>
@@ -956,90 +965,52 @@ describe("the round limit", () => {
   });
 });
 
-describe("min_strength_over", () => {
-  const WEAK_REVIEW = withReview('model = "fake/weak"', 'min_strength_over = "implement"');
-
-  it("starts no reviewer of a local worker's own tier, and a settings fix plus a retry starts it", async () => {
-    // A local worker still needs a strictly higher tier.
-    const server = await start({
-      env: scriptEnv({ worker: [DONE], reviewer: [{ summary: "Good", verdict: "approve" }] }),
-    });
-    writeTiers(server.paths.root, TIERS);
-    const { workspaceId } = await workspace(server, "weak");
-    userPipeline(server.paths.root, "p", WEAK_REVIEW);
-    const { run: started } = await json<{ run: PipelineRun }>(
-      await startRun(server, workspaceId),
-      201,
-    );
-
-    await until(async () => (await getRun(server, started.id)).blocked !== undefined);
-
-    const blocked = await getRun(server, started.id);
-    expect(blocked.state).toBe("running");
-    expect(blocked.blocked).toContain("fake/weak (tier local)");
-    expect(blocked.blocked).toContain("spore/auto (tier local)");
-    expect(blocked.turns).toHaveLength(1);
-    const records = readFileSync(join(scratch, "record.jsonl"), "utf8");
-    expect(records).not.toContain('"PI_SPORE_STAGE_ROLE":"reviewer"');
-    writeTiers(server.paths.root, { ...TIERS, "fake/weak": "heavy" });
-    await json(await server.request("POST", `/api/pipelines/runs/${started.id}/retry`));
-    await until(async () => (await getRun(server, started.id)).state === "passed");
-    expect((await getRun(server, started.id)).blocked).toBeUndefined();
-  });
-
-  const tierCases = [
-    {
-      title: "starts a reviewer on the worker's own cloud model",
-      tiers: { "spore/auto": "medium" },
-      model: "spore/auto",
-    },
-    {
-      title: "starts a reviewer on another model of the worker's cloud tier",
-      tiers: { "spore/auto": "medium", "fake/mid": "medium" },
-      model: "fake/mid",
-    },
-    {
-      title: "starts no reviewer on a lower cloud tier",
-      tiers: { "spore/auto": "medium", "fake/weak": "light" },
-      model: "fake/weak",
-      refusal: "fake/weak (tier light) is not above spore/auto (tier medium)",
-    },
-    {
-      title: "accepts a reviewer that really ran on the worker's cloud tier",
-      tiers: { ...TIERS, "spore/auto": "medium" },
-      model: "fake/strong",
-      used: "fake/mid",
-    },
-  ];
-
-  it.each(tierCases)("$title", async (testCase) => {
+describe("pipeline retry", () => {
+  it("retries a saved built-in review with the old tier key once the reviewer model is set", async () => {
+    let configured = false;
     const server = await start({
       env: scriptEnv({
-        worker: [DONE],
-        reviewer: [
-          {
-            summary: "Good",
-            verdict: "approve",
-            ...(testCase.used ? { model: testCase.used } : {}),
-          },
-        ],
+        worker: [{ ...DONE, model: "fake/strong" }],
+        reviewer: [{ summary: "Good", verdict: "approve", model: "fake/weak" }],
       }),
+      roleDefaults: async (role) =>
+        configured && role === "reviewer" ? { provider: "fake", modelId: "mid" } : {},
     });
-    writeTiers(server.paths.root, testCase.tiers);
-    const pipeline = withReview(`model = "${testCase.model}"`, 'min_strength_over = "implement"');
+    writeTiers(server.paths.root, TIERS);
+    const { workspaceId, folder } = await workspace(server, "retry", {
+      config: config({ check: "pass", test: "pass" }),
+    });
+    const hold = join(folder, ".fake-pi-hold-turn");
+    writeFileSync(hold, "");
+    const { run } = await json<{ run: PipelineRun }>(
+      await startRun(server, workspaceId, "light"),
+      201,
+    );
+    // Seed the earlier built-in snapshot before the worker reports.
+    const stages = run.stages.map((stage) =>
+      stage.role === "reviewer" ? { ...stage, min_strength_over: "implement" } : stage,
+    );
+    server.store.run(
+      "UPDATE pipelines_runs SET stages = ? WHERE id = ?",
+      JSON.stringify(stages),
+      run.id,
+    );
+    rmSync(hold);
+    await until(async () => !!(await getRun(server, run.id)).blocked);
+    const blocked = await getRun(server, run.id);
+    expect(blocked.blocked).toContain("reviewer model");
+    expect(kinds(blocked)).toEqual(["task1"]);
 
-    if (testCase.refusal === undefined) {
-      const { run } = await runUntil(server, "tier", pipeline, "passed");
-      expect(kinds(run)).toEqual(["task1", "review1"]);
-    } else {
-      const { workspaceId } = await workspace(server, "tier");
-      userPipeline(server.paths.root, "p", pipeline);
-      const { run } = await json<{ run: PipelineRun }>(await startRun(server, workspaceId), 201);
-
-      await until(async () => (await getRun(server, run.id)).blocked !== undefined);
-
-      expect((await getRun(server, run.id)).blocked).toContain(testCase.refusal);
-    }
+    configured = true;
+    await json(await server.request("POST", `/api/pipelines/runs/${run.id}/retry`));
+    await until(async () => (await getRun(server, run.id)).state === "passed");
+    const done = await getRun(server, run.id);
+    expect(done.stages).toEqual(stages);
+    expect(done.turns).toMatchObject([
+      { kind: "task", model: "fake/strong" },
+      { kind: "review", model: "fake/weak" },
+    ]);
+    expect(modelOf((done.turns[1] as PipelineTurn).agentId)).toBe("fake/mid");
   });
 
   it("answers 409 to a retry of a run with no waiting job", async () => {
@@ -1050,40 +1021,5 @@ describe("min_strength_over", () => {
 
     expect(response.status).toBe(409);
     expect(await response.json()).toMatchObject({ error: { code: "run_not_waiting" } });
-  });
-
-  it("names the missing tier setting when the reviewer model has no tier", async () => {
-    const server = await start({ env: scriptEnv({ worker: [DONE], reviewer: [] }) });
-    writeTiers(server.paths.root, { "spore/auto": "local" });
-    const { workspaceId } = await workspace(server, "notier");
-    userPipeline(
-      server.paths.root,
-      "p",
-      withReview('model = "fake/unlisted"', 'min_strength_over = "implement"'),
-    );
-    const { run } = await json<{ run: PipelineRun }>(await startRun(server, workspaceId), 201);
-
-    await until(async () => (await getRun(server, run.id)).blocked !== undefined);
-
-    expect((await getRun(server, run.id)).blocked).toContain("fake/unlisted has no tier");
-  });
-
-  it("fails the run when the reviewer ran on a weaker model than it started on", async () => {
-    const server = await start({
-      env: scriptEnv({
-        worker: [DONE],
-        reviewer: [{ summary: "Good", verdict: "approve", model: "fake/weak" }],
-      }),
-    });
-    writeTiers(server.paths.root, { ...TIERS, "spore/auto": "light" });
-    const { run } = await runUntil(
-      server,
-      "weaker",
-      withReview('model = "fake/strong"', 'min_strength_over = "implement"'),
-      "failed",
-    );
-
-    expect(run.message).toContain("R4.4");
-    expect(run.message).toContain("fake/weak (tier local) is not above spore/auto (tier light)");
   });
 });

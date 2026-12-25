@@ -1,6 +1,7 @@
 # 0023. Models are ranked by an editable tier list
 
-- Status: Accepted; superseded in part by [0141](0141-router-ladders.md) and [0152](0152-equal-tier-reviews.md)
+- Status: Accepted; superseded in part by [0141](0141-router-ladders.md), [0152](0152-equal-tier-reviews.md)
+  and [0257](0257-tier-independent-review.md).
 - Date: 2026-11-06
 - Requirements: R4.4, R4.8
 
