@@ -27,6 +27,7 @@ export interface DiffRender {
   inventory?: {
     from: string;
     to: string;
+    original?: DiffRender["inventory"];
     omitted: (ChangeComparison["files"][number] & { reason: DiffNote | "overflow" })[];
   };
 }

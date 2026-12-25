@@ -60,6 +60,8 @@ export function fakePipelines(): {
     start: THROWS,
     setPrConflictReader: THROWS,
     verifyPrConflict: THROWS,
+    conflictOf: THROWS,
+    conflictDiff: THROWS,
     setPrDeclineReader: THROWS,
     reviewedPr: THROWS,
     cut: THROWS,

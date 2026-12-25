@@ -61,7 +61,7 @@ import {
 } from "./contract.js";
 import { type AddedLines, type DiffRender, NO_DIFF, renderDiff } from "./diff.js";
 import { cutPipeline, loadPipelines, ROUTE_MODEL } from "./files.js";
-import { verifyPrConflict } from "./pr-conflict.js";
+import { conflictPrompt, verifyPrConflict } from "./pr-conflict.js";
 import {
   type PrReview,
   requireApprovals,
@@ -531,7 +531,7 @@ const reviewPrompt = (
   stage: PipelineStage,
   round: number,
   turnId: string,
-  paths: { brief: string; diff: string; omissions?: string },
+  paths: { brief: string; diff: string; omissions?: string; conflict?: boolean },
   tests: readonly TestProof[],
   bugFix: boolean,
   earlier?: { review: StageReport; fix: StageReport },
@@ -551,6 +551,11 @@ const reviewPrompt = (
     `The brief is the workspace artifact ${paths.brief}.`,
     "Read the brief's Out of scope part: the trust boundary, the defences and features not to add, and the code to match. Code the brief did not ask for is an important finding with the exact cut, and your verdict is revise.",
     `The diff is the workspace artifact ${paths.diff}: the commits since the base, then the uncommitted and untracked files. A note marks any file whose diff is cut short; read that file.`,
+    ...(paths.conflict
+      ? [
+          "Inspect the result against both the pinned base and original PR head. Reject lost intent on either side and unrelated edits.",
+        ]
+      : []),
     ...(paths.omissions
       ? [
           `For PR coverage, independently inspect every change in the workspace artifact ${paths.omissions} against its listed revisions. Only after full inspection and applicable visual checks report its digest as inspectedOmissions. Otherwise explain the gap and omit the field.`,
@@ -1196,27 +1201,31 @@ export const pipelinesModule: ServerModule = {
     };
     /**
      * The reviewer members that run in `round`: all in round 1, then each that said REVISE and has rounds left. Gate
-     * members run every round; see `gateMembers`.
+     * members run every round. A pinned resolution needs every reviewer back or no fix.
      */
     const openMembers = (
       run: RunRow,
       group: readonly number[],
       turns: readonly TurnRow[],
       round: number,
-    ) =>
-      round === 1
-        ? group.filter((index) => isReviewer(stageOf(run, index)))
-        : group.filter((index) => {
-            const stage = stageOf(run, index);
-            const review = liveTurn(turns, "review", round - 1, index);
-            return (
-              review !== undefined &&
-              review.report !== null &&
-              reportOf(review).verdict === "revise" &&
-              round - 1 < rounds(stage) &&
-              !stopsEarly(stage, review)
-            );
-          });
+    ) => {
+      const reviewers = group.filter((index) => isReviewer(stageOf(run, index)));
+      if (round === 1) return reviewers;
+      const conflict = prOf(run)?.conflict;
+      if (conflict && group[0] !== 1) return [];
+      const returning = reviewers.filter((index) => {
+        const stage = stageOf(run, index);
+        const review = liveTurn(turns, "review", round - 1, index);
+        return (
+          review !== undefined &&
+          review.report !== null &&
+          (conflict || reportOf(review).verdict === "revise") &&
+          round - 1 < rounds(stage) &&
+          !stopsEarly(stage, review)
+        );
+      });
+      return conflict && returning.length !== reviewers.length ? [] : returning;
+    };
     const isReviewer = (stage: PipelineStage) =>
       stage.role !== undefined && stage.role !== "worker";
     agents.addLaunchContext((agent) => {
@@ -1375,6 +1384,15 @@ export const pipelinesModule: ServerModule = {
       return used?.state.pressure ? { model, notes: used.state.notes } : undefined;
     };
 
+    const verifyDispatch = async (run: RunRow) => {
+      const target = prOf(run)?.conflict;
+      if (target)
+        await api.verifyPrConflict(run.workspace_id, run.brief, {
+          target,
+          revision: target.headOid,
+        });
+    };
+
     const advanceWorker = async (
       run: RunRow,
       stage: PipelineStage,
@@ -1388,6 +1406,7 @@ export const pipelinesModule: ServerModule = {
         )
         .at(-1);
       const note = failed ? await handoffNote(run, failed) : "";
+      const target = prOf(run)?.conflict;
       const giveTask = (agentId: string, reused: boolean) => {
         const turnId = insertTurn(run, stageIndex, stage, 1, "task", "worker", agentId, {
           attempts: failed && failed.attempts + 1,
@@ -1399,7 +1418,8 @@ export const pipelinesModule: ServerModule = {
         );
         agents.deliver(
           agentId,
-          note +
+          (target ? conflictPrompt(target) : "") +
+            note +
             (run.cuts === null
               ? taskPrompt(
                   stage,
@@ -1413,17 +1433,22 @@ export const pipelinesModule: ServerModule = {
               : cutPrompt(JSON.parse(run.cuts) as string[], turnId)),
         );
       };
-      const giveFresh = (model: string | undefined): StepOutcome<StageCheckpoint> => ({
-        checkpoint: { boot: bootId },
-        commit: () => {
-          const agent = agents.createStage(run.workspace_id, {
-            role: "worker",
-            title: stageTitle(run, stage.name),
-            ...(model ? { model } : {}),
-          });
-          giveTask(agent.id, false);
-        },
-      });
+      const giveFresh = async (
+        model: string | undefined,
+      ): Promise<StepOutcome<StageCheckpoint>> => {
+        await verifyDispatch(run);
+        return {
+          checkpoint: { boot: bootId },
+          commit: () => {
+            const agent = agents.createStage(run.workspace_id, {
+              role: "worker",
+              title: stageTitle(run, stage.name),
+              ...(model ? { model } : {}),
+            });
+            giveTask(agent.id, false);
+          },
+        };
+      };
       // Fresh agent replaced the failed task, on a reuse stage too: that worker is the one that failed. As in
       // `replaceFailed`, the local-implementer question is not asked again.
       if (failed) return giveFresh(run.worker_model ?? modelOf(stage));
@@ -1489,9 +1514,12 @@ export const pipelinesModule: ServerModule = {
       const turnId = host.newId();
       // Even an unchanged head cannot carry approvals across a fix or polish turn.
       if (role === "worker" && kind !== "task" && run.pr_review) {
-        const { approvalId, agentId, line, base, only } = prOf(run) as PrReview;
+        const { approvalId, agentId, line, base, only, conflict, headId, ancestor } = prOf(
+          run,
+        ) as PrReview;
         savePr(run, {
-          approvalId,
+          ...(approvalId && { approvalId }),
+          ...(conflict && { conflict, ancestor: headId ?? ancestor ?? conflict.headOid }),
           agentId,
           line,
           base,
@@ -1555,7 +1583,11 @@ export const pipelinesModule: ServerModule = {
       const gated = gateMembers(run, groupOf(run, groupStart)).length > 0;
       agents.deliver(
         worker,
-        (fresh?.note ?? "") + fixPrompt(reviews, reds, turnId, last, gated, run.bug_fix === 1),
+        (prOf(run)?.conflict
+          ? "Only linear fixes on the verified resolution. No further merge or rewrite.\n"
+          : "") +
+          (fresh?.note ?? "") +
+          fixPrompt(reviews, reds, turnId, last, gated, run.bug_fix === 1),
       );
     };
 
@@ -1700,9 +1732,12 @@ export const pipelinesModule: ServerModule = {
       };
     };
 
-    const prepareSnapshot = async (run: RunRow) => {
-      const snapshot = await gateSnapshot(run, false);
+    const prepareSnapshot = async (run: RunRow, review?: PrReview) => {
+      const snapshot = await gateSnapshot(run, !!review?.conflict);
+      if (review?.conflict && (!snapshot || snapshot.head !== review.headId))
+        throw new Error("Expected check and test on the verified resolution commit");
       return () => {
+        if (review?.conflict) savePr(run, review);
         host.store.run(
           "UPDATE pipelines_runs SET gate_snapshot = ? WHERE id = ?",
           snapshot ? JSON.stringify(snapshot) : null,
@@ -1711,10 +1746,14 @@ export const pipelinesModule: ServerModule = {
       };
     };
 
-    const afterWork = async (run: RunRow, next: string): Promise<StepOutcome<StageCheckpoint>> => ({
-      next,
-      commit: await prepareSnapshot(run),
-    });
+    const afterWork = async (run: RunRow, next: string): Promise<StepOutcome<StageCheckpoint>> => {
+      const review = prOf(run);
+      if (review?.conflict) {
+        const refused = await checkPr(run, review);
+        if (refused) return refused;
+      }
+      return { next, commit: await prepareSnapshot(run, review) };
+    };
 
     const verifySnapshot = async (run: RunRow) => {
       if (!run.gate_snapshot) return;
@@ -1753,9 +1792,29 @@ export const pipelinesModule: ServerModule = {
       const { workspace, project, ops, location } = await changesOf(run.workspace_id);
       const review = fixBase === undefined ? prOf(run) : undefined;
       if (review) {
-        if (!ops?.comparison) throw new Error("PR review needs a complete change inventory");
-        const comparison = await ops.comparison(location, review.base);
-        return renderDiff(ops, location, review.base, comparison);
+        const inventory = ops?.comparison;
+        if (!ops || !inventory) throw new Error("PR review needs a complete change inventory");
+        const target = review.conflict;
+        const compare = async (base: string) => {
+          const comparison = await inventory(location, base);
+          if (target && comparison.from !== base)
+            throw new Error("Expected the pinned comparison commit");
+          return renderDiff(ops, location, base, comparison);
+        };
+        const diff = await compare(target?.baseOid ?? review.base);
+        if (!target) return diff;
+        const original = await compare(target.headOid);
+        if (!diff.inventory || !original.inventory || original.inventory.to !== diff.inventory.to)
+          throw new Error("Expected complete non-empty comparisons against both PR tips");
+        diff.inventory.original = original.inventory;
+        diff.text = [
+          `PR #${target.number} resolution ${diff.inventory.to}. Inspect both sides for lost intent or unrelated changes.`,
+          `Pinned base ${target.base} (${target.baseOid}) to result:`,
+          diff.text,
+          `Original PR head ${target.line} (${target.headOid}) to result:`,
+          original.text,
+        ].join("\n");
+        return diff;
       }
       const base =
         fixBase === undefined
@@ -1796,15 +1855,26 @@ export const pipelinesModule: ServerModule = {
         await check?.(review);
         const current = await cleanRevision(run.workspace_id);
         if (!sameTarget(review, current))
-          throw new Error("PR review needs the branch and base of the declined proposal");
+          throw new Error("PR review needs the original workspace branch and base");
         if (review.headId && review.headId !== current.headId)
           throw new Error("The workspace changed during PR review. Review the final commit again.");
+        if (review.conflict && !review.headId) await verifyResolution(run, review, current.headId);
         review.headId = current.headId;
       } catch (error) {
-        if (review.only)
+        if (review.only || review.conflict)
           return { next: null, commit: () => endRun(run.id, "failed", (error as Error).message) };
         savePr(run);
       }
+    };
+
+    const verifyResolution = async (run: RunRow, review: PrReview, revision: string) => {
+      if (review.conflict)
+        await api.verifyPrConflict(run.workspace_id, run.brief, {
+          target: review.conflict,
+          revision,
+          phase: "resolution",
+          ...(review.ancestor && { ancestor: review.ancestor }),
+        });
     };
 
     // Any worker in the workspace may have contributed to the full diff, even one whose turn failed.
@@ -1841,7 +1911,7 @@ export const pipelinesModule: ServerModule = {
     };
 
     const verifyPr = async (run: RunRow, review: PrReview) => {
-      if (!review.digest) throw new Error("Missing PR review evidence");
+      if (!review.digest || !review.headId) throw new Error("Missing PR review evidence");
       requireApprovals(viewOf(run), review);
       const { inventory } = reviewEvidence(await renderChanges(run), review);
       if (inventory) {
@@ -1852,6 +1922,7 @@ export const pipelinesModule: ServerModule = {
         )
           throw new Error("The omitted PR change inventory changed during review");
       }
+      await verifyResolution(run, review, review.headId);
     };
 
     const newestRun = (workspaceId: string) =>
@@ -2009,7 +2080,7 @@ export const pipelinesModule: ServerModule = {
         if (!members.length) return;
         if (members.some(({ model }) => !model))
           throw new Error("Set a model for every PR reviewer");
-        await checkPrAuthors(run, review);
+        if (!review.conflict) await checkPrAuthors(run, review);
       });
       if (refused) return refused;
       // Every member of the round reads the same diff, rendered once. Gates read the working copy, not a diff.
@@ -2058,6 +2129,7 @@ export const pipelinesModule: ServerModule = {
           brief: `pipelines/${run.id}/brief.md`,
           diff: `pipelines/${run.id}/${stage.name}-${round}.diff`,
           ...(run.pr_review && pr?.omissions ? { omissions: pr.omissions } : {}),
+          ...(pr?.conflict && { conflict: true }),
         };
         if (diff !== undefined) await writeArtifact(run, paths.diff, diff.text);
         const fixPass: FixPass | undefined =
@@ -2553,6 +2625,8 @@ export const pipelinesModule: ServerModule = {
       // Retry asked these agents to continue their failed turns: each gets one continue message, and the other turns
       // what this step would give them now.
       const continued = open.filter((turn) => turn.retry_error !== null);
+      if (run.stage_index === 0 && (continued.length || wasPaused || checkpoint.boot !== bootId))
+        await verifyDispatch(run);
       if (continued.length > 0) {
         const others = waitingOf(open.filter((turn) => turn.retry_error === null));
         const wake = wasPaused
@@ -2804,7 +2878,7 @@ export const pipelinesModule: ServerModule = {
         const refused = await checkPr(run, pr, async (evidence) => {
           if (!checkingReviews) return;
           if (evidence.only) await checkReviewers();
-          await checkPrAuthors(run, evidence);
+          if (!evidence.conflict) await checkPrAuthors(run, evidence);
         });
         if (refused) return refused;
       }
@@ -2885,7 +2959,8 @@ export const pipelinesModule: ServerModule = {
       }
       const redGates = failures.map(({ index }) => index);
       const revisers = reviews.filter((review) => reportOf(review).verdict === "revise");
-      if (pr?.only) {
+      if (pr?.conflict && !first && !revisers.length) return { next: "finish" };
+      if (pr?.only || (pr?.conflict && !openMembers(run, group, turns, round + 1).length)) {
         if (first) return failOn(first);
         return revisers.length
           ? {
@@ -3398,6 +3473,22 @@ export const pipelinesModule: ServerModule = {
       if ("error" in entry) throw new ApiError(422, "bad_pipeline", entry.error);
       const only = request.review !== undefined;
       const eligible = !cutOf && supportsReview(entry.stages, !!request.bugFix);
+      const conflict = await api.verifyPrConflict(workspace.id, request.brief);
+      if (
+        conflict &&
+        (!eligible ||
+          only ||
+          request.cuts ||
+          request.previousRunId ||
+          request.testsFrom ||
+          entry.id === "revise" ||
+          entry.id === "cut")
+      )
+        throw new ApiError(
+          422,
+          "bad_pipeline",
+          "PR conflict repair needs fresh implementation, independent review, check and test",
+        );
       if (only) {
         if (source !== "agent" || !request.askingAgentId)
           throw new ApiError(
@@ -3439,6 +3530,7 @@ export const pipelinesModule: ServerModule = {
             `No pipeline run ${request.previousRunId} in this workspace`,
           );
         }
+        if (prOf(previous)?.conflict) throw conflictContinuation();
         if (previous.worker_agent_id === null) {
           throw new ApiError(
             409,
@@ -3469,6 +3561,7 @@ export const pipelinesModule: ServerModule = {
             `No pipeline run ${request.testsFrom} in this workspace`,
           );
         }
+        if (prOf(source)?.conflict) throw conflictContinuation();
         seedTests = source.tests;
       }
       const askingAgentId = request.askingAgentId ?? (await agents.activeWorker(workspace.id)).id;
@@ -3477,10 +3570,18 @@ export const pipelinesModule: ServerModule = {
         if (cutOf) requireNewest(cutOf);
         if (cutOf) requireWorker(cutOf);
         const id = host.newId();
-        const decline = eligible ? readDecline?.(workspace.id, only) : undefined;
+        const decline = eligible && !conflict ? readDecline?.(workspace.id, only) : undefined;
         const createdAt = host.now();
-        const review: PrReview | undefined =
-          decline?.line && createdAt > decline.declinedAt
+        const review: PrReview | undefined = conflict
+          ? {
+              conflict,
+              agentId: askingAgentId,
+              line: conflict.workerLine,
+              base: workspace.base as string,
+              only: false,
+              stages: [],
+            }
+          : decline?.line && createdAt > decline.declinedAt
             ? {
                 approvalId: decline.approvalId,
                 agentId: decline.agentId,
@@ -3588,7 +3689,29 @@ export const pipelinesModule: ServerModule = {
       publish(run.workspace_id);
     };
 
+    const conflictContinuation = () =>
+      new ApiError(
+        409,
+        "conflict_bound",
+        "Cannot continue a verified conflict task with a cut or revise",
+      );
+
     const api: Pipelines = {
+      conflictOf(runId) {
+        const pr = prOf(requireRun(runId));
+        return pr?.conflict
+          ? { target: pr.conflict, ...(pr.headId && { revision: pr.headId }) }
+          : undefined;
+      },
+      async conflictDiff(runId) {
+        const run = requireRun(runId);
+        const review = prOf(run);
+        if (!review?.conflict || !review.digest || run.state !== "passed")
+          throw new Error("Expected a reviewed conflict resolution");
+        const diff = await renderChanges(run);
+        const { inventory } = reviewEvidence(diff, review);
+        return inventory ? `${diff.text}\nOmitted changes to inspect:\n${inventory}` : diff.text;
+      },
       setPrConflictReader(read) {
         if (readConflict) throw new Error("Pipeline PR conflict reader already set");
         readConflict = read;

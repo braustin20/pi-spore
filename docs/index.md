@@ -356,6 +356,8 @@ section, update this map in the same change.
   local target. Accepted; amends 0009, 0141, 0144, 0213 and 0255; amended by 0257.
 - [0257](decisions/0257-tier-independent-review.md): Independent review does not depend on model tier.
   Accepted; supersedes 0152 and parts of 0023 and 0140; amends 0009, 0141, 0158, 0162, 0178 and 0256.
+- [0258](decisions/0258-pinned-pr-conflict-repair.md): Only a verified implementation task may merge the pinned
+  PR base. Accepted.
 
 ## Hermes operator docs
 

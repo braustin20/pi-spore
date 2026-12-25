@@ -355,7 +355,7 @@ describe("merge when checks pass", () => {
     await tick();
     await until(() => said(agentId).length === 1);
     expect(said(agentId)[0]).toContain(
-      "PR #1 has conflicts with main. Merge main into this branch, fix the conflicts, run check and test, and push. Do not force push.",
+      "PR #1 has conflicts with main. Get approval for a fresh PR-conflict task",
     );
     expect((await status(workspace.id)).tries).toMatchObject([
       { summary: "Sent conflicts with main to the worker (try 1 of 3)" },

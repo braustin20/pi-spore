@@ -466,11 +466,11 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
         }
         if (conflicts) {
           parts.push(
-            `PR #${pr.number} has conflicts with ${pr.base}. Merge ${pr.base} into this branch, fix the conflicts, run check and test, and push. Do not force push.`,
+            `PR #${pr.number} has conflicts with ${pr.base}. Get approval for a fresh PR-conflict task with the current tips, independent review, check and test. For a finished run use a new lane. Do not merge locally yourself.`,
           );
         }
         parts.push(
-          "Fix what needs fixing, commit, and push the branch again. Do not force-push. Do not merge or close the pull request.",
+          "Update this PR through the normal workspace or finished-run flow. Do not force-push. Do not merge or close the pull request.",
         );
         return parts.join("\n\n");
       };

@@ -1,11 +1,19 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { TestServer } from "@pi-spore/server-core/testing";
-import type { Lane, PipelineRun, RunPrSubject, StartLaneRequest } from "@pi-spore/shared";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type {
+  Lane,
+  PipelineRun,
+  RunPrSubject,
+  StartLaneRequest,
+  Workspace,
+} from "@pi-spore/shared";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  actions,
   artifacts,
   cards,
+  counterLines,
   createRun,
   deliveredWith,
   getRun,
@@ -45,7 +53,11 @@ describe("the run PR", () => {
   /** A run whose only lane is merged with green gates, in a project that has a bare `origin` for the push. */
   async function mergedRun(
     name: string,
-    options: { withoutGithubPr?: boolean; gates?: Record<string, string> } = {},
+    options: {
+      withoutGithubPr?: boolean;
+      gates?: Record<string, string>;
+      script?: Record<string, unknown[]>;
+    } = {},
   ) {
     const server = await start(options);
     const { projectId, folder } = await project(server, name, options.gates ?? GREEN);
@@ -55,7 +67,7 @@ describe("the run PR", () => {
     git(folder, "push", "-q", "origin", "main");
     const { run, coordinator } = await createRun(server, projectId, name);
     const lane = await startLane(run, coordinator, "only");
-    await laneChanges(server, run, lane.id, "feature.txt", "x\n");
+    await laneChanges(server, run, lane.id, "a.txt", "feature\n");
     await runs.mergeLane(coordinator, { laneId: lane.id });
     await until(async () => (await laneOf(server, run.id, lane.id)).state === "merged");
     return { server, run, coordinator, origin, lane, folder };
@@ -186,19 +198,252 @@ describe("the run PR", () => {
     expect(await laneOf(server, run.id, lane.id)).toMatchObject({ state: "failed" });
   });
 
-  /** A run whose PR is open, with a new chat as its coordinator and a second lane that passed. */
-  async function finishedRunWithLane(name: string) {
-    const { server, run, coordinator, origin, folder } = await mergedRun(name);
+  async function finishedRun(name: string, script?: Record<string, unknown[]>) {
+    const { server, run, coordinator, origin, folder } = await mergedRun(
+      name,
+      script ? { script } : {},
+    );
     const filed = await runs.requestPr(coordinator, { title: "Ship it", body: "" });
     await json(await decide(server, filed.id, "approve", {}));
     await deliveredWith(server, run.coordinatorAgentId, "Opened PR #1");
     await stopped(server, run.coordinatorAgentId);
     const chatId = await newWorkerChat(server, run.workspaceId);
     const caller = { agentId: chatId, workspaceId: run.workspaceId };
+    return { server, run, chatId, caller, origin, folder };
+  }
+
+  async function finishedRunWithLane(name: string) {
+    const { server, run, chatId, caller, origin, folder } = await finishedRun(name);
     const lane = await startLane(run, caller, "more");
     await laneChanges(server, run, lane.id, "more.txt", "more\n");
     return { server, run, chatId, caller, origin, lane, folder };
   }
+
+  const approve = { summary: "Both edits preserved", verdict: "approve" };
+  const revise = {
+    summary: "Wrong",
+    verdict: "revise",
+    findings: [{ severity: "blocking", title: "Wrong decision" }],
+  };
+  const script = {
+    worker: ["hang", "hang"],
+    reviewer: [approve],
+    "adversarial-reviewer": [approve],
+  };
+
+  function diverge(folder: string, line: string) {
+    const headOid = git(folder, "rev-parse", line);
+    writeFileSync(join(folder, "a.txt"), "base edit\n");
+    git(folder, "commit", "-qam", "base edit");
+    git(folder, "push", "-q", "origin", "main");
+    const baseOid = git(folder, "rev-parse", "main");
+    const state = JSON.parse(readFileSync(ghState(), "utf8"));
+    Object.assign(state.prs[0], {
+      baseRefOid: baseOid,
+      isCrossRepository: false,
+      mergeable: "CONFLICTING",
+    });
+    writeFileSync(ghState(), JSON.stringify(state));
+    const brief = `PR-conflict: ${JSON.stringify({ number: 1, base: "main", headOid, baseOid })}\nPreserve both edits.`;
+    return { brief, baseOid, headOid };
+  }
+
+  async function repairLane(reject = false) {
+    const flow = await finishedRun("repair", reject ? { ...script, reviewer: [revise] } : script);
+    const { server, run, folder, caller } = flow;
+    const { brief, baseOid, headOid } = diverge(folder, run.line);
+    const owner = { scope: "workspace" as const, id: run.workspaceId };
+    await artifacts.write(owner, "repair.md", brief);
+    const { id } = await startLane(run, caller, "repair", {
+      brief: "repair.md",
+      pipeline: "default",
+    });
+    const lane = () => laneOf(server, run.id, id);
+    await until(async () => (await lane()).state === "running");
+    const started = await lane();
+    const worker = await laneWorker(server, started);
+    const { path, id: workspaceId } = await workspaceOf(server, started.workspaceId as string);
+    expect(await deliveredWith(server, worker.agentId, "Server-verified PR conflict")).toContain(
+      `git merge --no-ff --no-commit ${baseOid}`,
+    );
+    expect(git(path, "rev-parse", "HEAD")).toBe(headOid);
+    expect(() => git(path, "merge", "--no-ff", "--no-commit", baseOid)).toThrow();
+    expect(git(path, "status", "--porcelain")).toBe("UU a.txt");
+    writeFileSync(join(path, "a.txt"), "feature + base edit\n");
+    git(path, "commit", "-qam", "preserve both");
+    const revision = git(path, "rev-parse", "HEAD");
+    await json(
+      await asAgent(server, worker.agentId, workspaceId)("POST", "reports", {
+        turn: worker.turnId,
+        summary: "Resolved",
+      }),
+    );
+    await until(() => laneJob(server, id).state === "done");
+    return { ...flow, lane: await lane(), owner, path, revision, headOid, baseOid };
+  }
+
+  it("reviews both sides of a finished PR conflict and pushes only the exact green merge", {
+    timeout: 15_000,
+  }, async () => {
+    const { run, folder, origin, caller, owner, lane, revision, headOid, baseOid, server } =
+      await repairLane();
+    expect(lane.state).toBe("passed");
+    const review = await artifacts.read(
+      { scope: "workspace", id: lane.workspaceId as string },
+      `pipelines/${lane.pipelineRunId}/review-1.diff`,
+    );
+    const evidence = review.bytes.toString();
+    expect(evidence).toContain(`Committed since ${baseOid}`);
+    expect(evidence).toContain("-base edit\n+feature + base edit");
+    expect(evidence).toContain(`Committed since ${headOid}`);
+    expect(evidence).toContain("-feature\n+feature + base edit");
+    expect(
+      (await artifacts.read(owner, `runs/${run.id}/lanes/${lane.id}.diff`)).bytes.toString(),
+    ).toBe(evidence);
+    expect(git(origin, "rev-parse", run.line)).toBe(headOid);
+    expect(git(folder, "show", "-s", "--format=%P", revision)).toBe(`${headOid} ${baseOid}`);
+    await expect(
+      runs.reviseLane(caller, { laneId: lane.id, brief: "repair.md" }),
+    ).rejects.toMatchObject({ code: "conflict_bound" });
+    await expect(runs.cutLane(caller, { laneId: lane.id, cuts: ["edit"] })).rejects.toMatchObject({
+      code: "conflict_bound",
+    });
+    await runs.mergeLane(caller, { laneId: lane.id });
+    await until(async () => (await laneOf(server, run.id, lane.id)).state === "merged");
+    expect(counterLines()).toEqual(["check", "test", "check", "test", "check", "test"]);
+    expect(git(origin, "show", "-s", "--format=%P", run.line)).toBe(`${headOid} ${revision}`);
+    expect(git(origin, "show", `${run.line}:a.txt`)).toBe("feature + base edit");
+    expect(git(origin, "merge-base", run.line, "main")).toBe(baseOid);
+    expect(git(folder, "rev-parse", "main")).toBe(baseOid);
+    expect(prCreates()).toHaveLength(1);
+  });
+
+  it("does not integrate a resolution rejected by review", { timeout: 15_000 }, async () => {
+    const { run, origin, lane, caller, headOid } = await repairLane(true);
+    expect(lane.state).toBe("failed");
+    await expect(runs.mergeLane(caller, { laneId: lane.id })).rejects.toMatchObject({
+      code: "lane_not_mergeable",
+    });
+    expect(git(origin, "rev-parse", run.line)).toBe(headOid);
+  });
+
+  it("blocks a moved lane and a staged substitution before commit or push", {
+    timeout: 15_000,
+  }, async () => {
+    const {
+      server,
+      run,
+      origin,
+      lane,
+      caller,
+      folder,
+      headOid,
+      path: lanePath,
+      revision,
+    } = await repairLane();
+    const { path } = await workspaceOf(server, run.workspaceId);
+    const wait = actions.wait.bind(actions);
+    vi.spyOn(actions, "wait")
+      .mockImplementationOnce(wait)
+      .mockImplementationOnce(async (id) => {
+        const gate = await wait(id);
+        writeFileSync(join(path, "a.txt"), "substitution\n");
+        git(path, "add", "a.txt");
+        return gate;
+      });
+    const blocked = () =>
+      server.services.jobs.list({ kind: "runs.merge" }).find((job) => job.error);
+    git(lanePath, "commit", "--allow-empty", "-qm", "unreviewed");
+    await runs.mergeLane(caller, { laneId: lane.id });
+    await until(() => blocked()?.step === "merge");
+    expect(git(path, "status", "--porcelain")).toBe("");
+    git(lanePath, "reset", "--hard", revision);
+    server.services.jobs.retry(blocked()?.id as string);
+    await until(() => blocked()?.step === "finish");
+    expect(blocked()?.error).toContain("reviewed lane merge");
+    expect(git(folder, "rev-parse", run.line)).toBe(headOid);
+    expect(git(origin, "rev-parse", run.line)).toBe(headOid);
+  });
+
+  it("accepts an ordinary PR resolution with reviewed linear fixes but refuses reversed parents", {
+    timeout: 15_000,
+  }, async () => {
+    const server = await start({ script: { ...script, reviewer: [revise, approve] } });
+    const { projectId, folder } = await project(server, "ordinary", GREEN);
+    const origin = join(scratch, "ordinary.git");
+    git(scratch, "init", "-q", "--bare", origin);
+    git(folder, "remote", "add", "origin", origin);
+    git(folder, "push", "-q", "origin", "main");
+    const { workspace } = await json<{ workspace: Workspace }>(
+      await server.request("POST", "/api/workspaces", {
+        projectId,
+        name: "ordinary",
+        isolation: "new",
+      }),
+      201,
+    );
+    const { path, id } = workspace;
+    writeFileSync(join(path, "a.txt"), "feature\n");
+    git(path, "commit", "-qam", "feature");
+    await json(
+      await server.request("POST", `/api/github-pr/workspaces/${id}/publish`, {
+        title: "feature",
+        body: "",
+        base: "main",
+        confirm: true,
+      }),
+      201,
+    );
+    const { brief, headOid, baseOid } = diverge(folder, workspace.line as string);
+    const startTask = (pipeline: string) =>
+      server.request("POST", `/api/pipelines/workspaces/${id}/runs`, { pipeline, brief });
+    expect((await startTask("p")).status).toBe(422);
+    for (const reversed of [true, false]) {
+      const { run } = await json<{ run: PipelineRun }>(await startTask("light"), 201);
+      const status = async () =>
+        (
+          await json<{ run: PipelineRun }>(
+            await server.request("GET", `/api/pipelines/runs/${run.id}`),
+          )
+        ).run;
+      await until(async () => !!(await status()).workerAgentId);
+      const [turn] = (await status()).turns;
+      if (!turn) throw new Error("Missing worker");
+      await deliveredWith(server, turn.agentId, "Server-verified PR conflict");
+      writeFileSync(join(path, "a.txt"), "feature + base edit\n");
+      git(path, "add", "a.txt");
+      const tree = git(path, "write-tree");
+      const merge = git(
+        path,
+        "commit-tree",
+        tree,
+        "-p",
+        reversed ? baseOid : headOid,
+        "-p",
+        reversed ? headOid : baseOid,
+        "-m",
+        "resolution",
+      );
+      git(path, "reset", "--hard", merge);
+      const report = asAgent(server, turn.agentId, id);
+      await json(await report("POST", "reports", { turn: turn.id, summary: "Resolved" }));
+      if (!reversed) {
+        await until(async () => (await status()).turns.at(-1)?.kind === "fix");
+        writeFileSync(join(path, "a.txt"), "base edit + feature\n");
+        git(path, "commit", "-qam", "linear fix");
+        await json(
+          await report("POST", "reports", {
+            turn: (await status()).turns.at(-1)?.id,
+            summary: "Fixed",
+          }),
+        );
+      }
+      await until(async () => (await status()).state !== "running");
+      expect((await status()).state).toBe(reversed ? "failed" : "passed");
+      if (reversed) git(path, "reset", "--hard", headOid);
+    }
+    expect(git(origin, "rev-parse", workspace.line as string)).toBe(headOid);
+  });
 
   // The user approved this branch on GitHub when they approved the PR, so pi-spore pushes each green merge.
   it("pushes a lane merged into a finished run to its open PR, and does not ask for open_run_pr", async () => {

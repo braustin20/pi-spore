@@ -91,7 +91,7 @@ describe("merging a lane", () => {
     const delivery = await deliveredWith(server, run.coordinatorAgentId, "conflicts with");
     expect(delivery).toContain("a.txt");
     expect(delivery).toContain("revise_lane");
-    expect(delivery).toContain(`merge ${run.line} into its branch`);
+    expect(delivery).not.toContain(`merge ${run.line} into its branch`);
     expect(await laneOf(server, run.id, lane.id)).toMatchObject({
       state: "passed",
       message: "merge conflict in a.txt",

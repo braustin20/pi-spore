@@ -167,6 +167,9 @@ export interface VcsProvider {
     workspace: Workspace,
     revision: string,
     published?: { base: string; baseOid: string; headOid: string },
+    result?:
+      | { kind: "resolution"; headOid: string; baseOid: string; ancestor?: string }
+      | { kind: "prepare" | "pending" | "integrated"; headOid: string; laneOid: string },
   ): Promise<void>;
   publish?: PublishOps;
   integrate?: IntegrateOps;

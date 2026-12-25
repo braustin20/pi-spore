@@ -6,6 +6,15 @@ import { ChangeComparison, parseJsonBody } from "@pi-spore/shared";
 import Type, { type Static } from "typebox";
 import type { Pipelines, PrConflictTarget } from "./contract.js";
 
+export const conflictPrompt = (target: PrConflictTarget) =>
+  [
+    `Server-verified PR conflict task: ${target.url}. Only this implementation turn may merge ${target.baseOid} into your own branch ${target.workerLine} at ${target.headOid}.`,
+    `Immediately before merging recheck the owned worktree, branch, clean status including untracked files, no pending operation, HEAD, and fresh open same-repository PR and remote tips (${target.line} and ${target.base}).`,
+    `Use git merge --no-ff --no-commit ${target.baseOid}. Preserve both histories and both edits' intent. Commit the resolution and only necessary linear fixes.`,
+    "Stop and ask for drift, ambiguity, unrelated edits or product judgment. Never rewrite, push, merge to base, merge a PR or open a replacement.",
+    "",
+  ].join("\n");
+
 const ConflictRequest = Type.Object(
   {
     number: Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }),
@@ -104,8 +113,25 @@ export async function verifyPrConflict(
   if (previous && !isDeepStrictEqual(target, previous.target))
     throw new ApiError(409, "conflict_changed", "The verified PR conflict target changed");
   const revision = previous?.revision ?? request.headOid;
-  await verify(project, owner, lane ? request.headOid : revision, request);
-  if (lane) await verify(project, worker, revision);
+  const phase = previous?.phase;
+  const resolution = phase && {
+    kind: "resolution" as const,
+    headOid: request.headOid,
+    baseOid: request.baseOid,
+    ...(previous.ancestor && { ancestor: previous.ancestor }),
+  };
+  await verify(
+    project,
+    owner,
+    lane ? request.headOid : revision,
+    request,
+    !lane
+      ? resolution
+      : phase && phase !== "resolution"
+        ? { kind: phase, headOid: request.headOid, laneOid: revision }
+        : undefined,
+  );
+  if (lane) await verify(project, worker, revision, undefined, resolution);
   requireOwnership();
   return target;
 }

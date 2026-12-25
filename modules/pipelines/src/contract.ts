@@ -71,8 +71,15 @@ export interface Pipelines {
   verifyPrConflict(
     workspaceId: string,
     brief: string,
-    previous?: { target: PrConflictTarget; revision: string },
+    previous?: {
+      target: PrConflictTarget;
+      revision: string;
+      phase?: "resolution" | "prepare" | "pending";
+      ancestor?: string;
+    },
   ): Promise<PrConflictTarget | undefined>;
+  conflictOf(runId: string): { target: PrConflictTarget; revision?: string } | undefined;
+  conflictDiff(runId: string): Promise<string>;
   setPrDeclineReader(
     read: (workspaceId: string, reviewing: boolean) => PrDecline | undefined,
   ): void;

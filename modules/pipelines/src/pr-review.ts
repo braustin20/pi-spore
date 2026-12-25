@@ -1,9 +1,12 @@
 import { createHash } from "node:crypto";
 import type { PipelineRun, PipelineStage } from "@pi-spore/shared";
-import type { PrDecline, PrRevision } from "./contract.js";
+import type { PrConflictTarget, PrDecline, PrRevision } from "./contract.js";
 import type { DiffRender } from "./diff.js";
 
-export interface PrReview extends Pick<PrDecline, "approvalId" | "agentId" | "line" | "base"> {
+export interface PrReview extends Pick<PrDecline, "agentId" | "line" | "base"> {
+  approvalId?: string;
+  conflict?: PrConflictTarget;
+  ancestor?: string;
   only: boolean;
   headId?: string;
   digest?: string;
@@ -41,9 +44,10 @@ export function reviewEvidence(diff: DiffRender, review: PrReview) {
     .digest("hex");
   if (review.digest && review.digest !== digest)
     throw new Error("The PR diff changed during review");
-  const inventory = diff.inventory.omitted.length
-    ? JSON.stringify({ ...diff.inventory, digest }, null, 2)
-    : undefined;
+  const inventory =
+    diff.inventory.omitted.length || diff.inventory.original?.omitted.length
+      ? JSON.stringify({ ...diff.inventory, digest }, null, 2)
+      : undefined;
   return { digest, inventory };
 }
 
