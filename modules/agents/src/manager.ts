@@ -547,6 +547,7 @@ export class AgentManager {
     images: readonly { type: "image"; data: string; mimeType: string }[] = [],
     prepare?: (workspace: Workspace) => Promise<DeliveryContext>,
     continuation = false,
+    beforeDispatch?: () => void,
   ) {
     const live = this.get(id);
     let process: PiProcess;
@@ -570,6 +571,14 @@ export class AgentManager {
       if (prepare) {
         delete live.preparingContext;
         if (context?.text === undefined) this.armIdle(live);
+      }
+    }
+    if (beforeDispatch) {
+      try {
+        beforeDispatch();
+      } catch (error) {
+        this.armIdle(live);
+        throw error;
       }
     }
     this.setWaiting(live, null);

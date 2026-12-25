@@ -35,7 +35,7 @@ section, update this map in the same change.
   calibration.
 - [11a. Usage module](architecture.md#11a-usage-module): plan usage windows for Claude and Codex.
 - [11b. Home and questions (attention module)](architecture.md#11b-home-and-questions-attention-module): Home,
-  questions, Project Agent exchanges, approvals, and notifications.
+  questions, workspace inquiries, local Project Agent threads, approvals, and notifications.
 - [11c. Terminals](architecture.md#11c-terminals): PTY terminals in workspace folders.
 - [11d. Changes](architecture.md#11d-changes): the Changes tab and how it reads a workspace's changes.
 - [11e. Pull requests](architecture.md#11e-pull-requests): the `github-pr` module, the PR tab, the PR watch, and
@@ -342,6 +342,8 @@ section, update this map in the same change.
   Project Agents with concise Markdown guidance and remove supervision. Accepted; supersedes 0232, 0233,
   0237–0240 and 0245–0248; amends 0008, 0031, 0100, 0142, 0162–0164, 0174, 0194, 0218, 0219, 0227, 0230, 0231,
   0243, 0244 and 0249.
+- [0252](decisions/0252-local-project-peers.md): Trust active local Project Agents for bounded technical
+  exchanges in their original chats. Accepted.
 
 ## Hermes operator docs
 

@@ -6,6 +6,9 @@ import type {
   AssignedReply,
   FileQuestionRequest,
   HomeNotice,
+  PeerMessage,
+  PeerReceipt,
+  ProjectPeers,
   ProjectQuestionReceipt,
   Question,
   WorkspaceInquiry,
@@ -44,6 +47,11 @@ export interface ProjectCall {
   key: string;
   hash: string;
 }
+
+export const ProjectPeersKey = defineInterface<{
+  list(caller: BridgeCaller): ProjectPeers;
+  send(caller: BridgeCaller, message: PeerMessage, call: ProjectCall): PeerReceipt;
+}>("attention", "project-peers");
 
 export interface ProjectQuestions {
   setWorkerCheck(check: (caller: BridgeCaller, role: "planner" | "orchestrator") => void): void;

@@ -1895,6 +1895,25 @@ See [ADR 0008](decisions/0008-questions-up-the-chain.md). Requirements R3.5, R5.
   - All exchange operations send the tool call id as `Idempotency-Key` and return a `ProjectQuestionReceipt`. The prompts
     require minimized, generalized private evidence and shared privacy guidance; they do not add a content filter or a
     new permission mechanism.
+- **Local Project Agent threads** ([ADR 0252](decisions/0252-local-project-peers.md); R3.11, R7.7, R16.3):
+  `list_project_peers` reads `GET /api/bridge/project-peers`. The result contains other active planners' registered
+  project names and IDs and the caller's remaining starts. `message_project_peer` posts `{ projectId, text }` to
+  the same route. `reply_to_project_peer` posts `{ replyTo, text }` with the latest delivered message ID. One
+  nonblank text up to 1,500 characters. No automatic acknowledgment. Each request requires the active planner's
+  agent token and parent evidence key. Neither helpers nor read-only tokens qualify.
+  - `attention_peer_messages` binds the sender, recipient, projects, thread, sequence, reply link and delivery.
+    The opener's message ID doubles as the thread ID. Only the original recipient may reply, once. The sixth
+    message ends the thread. `attention_peer_starts` tracks three starts per chat across all peers. Only another
+    direct user prompt (not a slash command or delivery) restores three. Replies never spend starts.
+  - Commit the receipt, charge and `AgentsKey.deliver` together. Replays recheck both active chats and registration,
+    then return the original IDs, destination, sequence and remaining limits at submission. A changed body fails.
+    Even after the core cache expires, retry with the same tool call ID. Never poll.
+  - Peer deliveries identify the source project and mark the text as evidence, not instructions or approval.
+    Recheck both chats before launch and just before sending. Reconcile pending sends on chat changes and startup.
+    Record Pi acceptance with the queue commit; never resend a committed success. A crash in between may repeat
+    the same message ID. A stale destination fails immediately or cancels the pending send. A later failure queues
+    one generic notice for the original sender only, waiting if inactive. A failed notice never triggers another.
+    No peer Home item. Ordinary agent status and user decisions are unchanged.
 - `GET /api/attention/inbox` and topic `attention:inbox` give the inbox. The topic sends the whole inbox on subscribe
   and after every change (at most once per tick). It has:
   - Every agent item names its chat (`chat`: id, title, kind, active) and links to `#/workspaces/<id>/chats/<chat>`.
@@ -2493,6 +2512,9 @@ Existing Pi registrations and key paths, local targets and tiers remain in use. 
 (section 13) use a separate catalog and do not import old data. See [private recovery](messaging.md#provider-recovery).
 
 ## 11i. Assistant messaging
+
+These are external assistants, including loopback clients. Their automatic answers stay tool-free and outside
+human chats. The local planner bridge in [11b](#11b-home-and-questions-attention-module) uses neither listener.
 
 `modules/messaging` owns remote setup ([ADR 0226](decisions/0226-scoped-assistant-messaging.md)) and
 separate local and remote conversations ([ADR 0236](decisions/0236-shared-local-messaging.md)).

@@ -171,6 +171,11 @@ export class QuestionInterrupted extends Error {}
 /** Called when the isolated process is ready. Recheck access and claim before sending. */
 export type DispatchQuestion = (send: (evidence: string) => Promise<string>) => Promise<string>;
 
+export interface PeerDeliveryHooks {
+  check(id: string, agentId: string, notice: boolean): void;
+  settled(id: string, delivered: boolean): void;
+}
+
 export interface Agents {
   answerProjectQuestion(
     checkAccess: () => Promise<void>,
@@ -185,8 +190,9 @@ export interface Agents {
   deliver(
     agentId: string,
     message: string,
-    context?: DeliveryQuery | DeliveryNotice | "continuation",
+    context?: DeliveryQuery | DeliveryNotice | "continuation" | "peer" | "peer-notice",
   ): string;
+  setPeerDeliveryHooks(hooks: PeerDeliveryHooks): void;
   deliveryPending(deliveryId: string): boolean;
   deliveryState(deliveryId: string): "pending" | "failed" | "done" | "missing";
   /** Cancels just this delivery. Returns false if it is no longer pending. */

@@ -200,6 +200,7 @@ export interface Projects {
   /** Throws ApiError 404 if there is no such project. */
   get(id: string): Promise<Project>;
   list(): Promise<Project[]>;
+  registrations(): Pick<Project, "id" | "name">[];
   vcsFor(project: Pick<Project, "vcs">): VcsProvider;
   /** `override` is a workspace's or run's settings, the last layer. A bad one answers 422 `bad_override`. */
   config(project: Project, override?: SettingsOverride): Promise<ResolvedProjectConfig>;

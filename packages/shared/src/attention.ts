@@ -76,6 +76,32 @@ const requiredText = (maxLength: number) => Type.String({ pattern: "\\S", maxLen
 const requestId = requiredText(100);
 const strict = { additionalProperties: false };
 
+export const PEER_STARTS = 3;
+export const PEER_MESSAGES = 6;
+const peer = Type.Object({ projectId: requestId, name: Type.String() }, strict);
+const startsRemaining = Type.Integer({ minimum: 0, maximum: PEER_STARTS });
+const peerText = requiredText(1500);
+export const ProjectPeerQuery = Type.Object({}, strict);
+export const ProjectPeers = Type.Object({ peers: Type.Array(peer), startsRemaining }, strict);
+export type ProjectPeers = Static<typeof ProjectPeers>;
+export const OpenPeerThread = Type.Object({ projectId: requestId, text: peerText }, strict);
+export const ReplyToPeer = Type.Object({ replyTo: requestId, text: peerText }, strict);
+export const PeerMessage = Type.Union([OpenPeerThread, ReplyToPeer]);
+export type PeerMessage = Static<typeof PeerMessage>;
+export const PeerReceipt = Type.Object(
+  {
+    peer,
+    threadId: requestId,
+    messageId: requestId,
+    replyTo: Type.Optional(requestId),
+    sequence: Type.Integer({ minimum: 1, maximum: PEER_MESSAGES }),
+    messagesRemaining: Type.Integer({ minimum: 0, maximum: PEER_MESSAGES - 1 }),
+    startsRemaining,
+  },
+  strict,
+);
+export type PeerReceipt = Static<typeof PeerReceipt>;
+
 export const WorkspaceInquiry = Type.Union([
   Type.Object({ workspaceId: requestId, kind: Type.Literal("status") }, strict),
   Type.Object(

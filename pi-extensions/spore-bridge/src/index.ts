@@ -20,6 +20,7 @@ import { registerHelperTool } from "./helpers.js";
 import { registerKnowledge } from "./knowledge.js";
 import { registerMemoryTools } from "./memory.js";
 import { registerPipelineTools } from "./pipeline.js";
+import { registerProjectPeers } from "./project-peers.js";
 import { registerProjectQuestionTools } from "./project-questions.js";
 import { registerReportTool } from "./report.js";
 import { applyRules } from "./rules.js";
@@ -283,8 +284,10 @@ export default function sporeBridge(pi: ExtensionAPI) {
   registerCardTools(pi, client, env);
   registerProjectStatusTool(pi, client, env);
   registerProjectQuestionTools(pi, client, env, evidenceKey);
-  if (env.chatKind === "planner" && !env.runRole && !env.helper)
+  if (env.chatKind === "planner" && !env.runRole && !env.helper) {
     registerWorkspaceEvidence(pi, client, evidenceKey);
+    registerProjectPeers(pi, client, evidenceKey);
+  }
   registerKnowledge(pi, client, env);
   registerMemoryTools(pi, client, env);
   registerArtifactTools(pi, client);
