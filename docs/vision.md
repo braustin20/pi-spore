@@ -53,7 +53,8 @@ not built in v1.
 - R3.5 Lane agents ask their coordinator. Other pipeline stages ask the chat that started the pipeline (ADR 0179).
   Ordinary orchestrators and coordinators consult their Project Agent first for routine gaps in approved work
   with `ask_project_agent`. The planner uses `answer_project_question` for advice or one Home escalation. Keep
-  direct feedback, known user-only choices (`request_human_input`) and formal approvals separate.
+  direct feedback, known user-only choices (`request_human_input`) and formal approvals separate. Use the distinct
+  final plan confirmation for settled delegated work (R3.10).
 - R3.6 Concurrency and nesting limits for agents are settings, with safe defaults.
 - R3.7 The user can exclude extensions from pi-spore agents while keeping them in the `pi` CLI.
 - R3.8 A workspace can start a fresh orchestrator chat; earlier orchestrator chats stay readable and can be made active again.
@@ -66,8 +67,13 @@ not built in v1.
   override) replaces restrictive prompt rules. It manages Kanban cards (requesting card starts via Home `card-start`
   approval), reads and writes artifacts, runs project actions, uses private memory (R14.6–7), inspects retained
   project workspaces and their artifacts, chat messages, source, and diffs on demand (R14.4), and answers workspace
-  questions with cited advice, a reversible local choice, or one Home escalation without granting authority. If live
-  evidence is insufficient it may request status or one routine clarification from an active ordinary workspace in
+  questions with cited advice, a reversible local choice, or one Home escalation without granting authority.
+  Only for the specific card it requested and the user approved starting, the active Project Agent can explicitly
+  confirm an exact routine plan, action and named runs (ADR 0254). Include established production work and coordinator
+  plans. Resolve open choices first. Require independent review and all gates. A spec alone grants no lanes.
+  Keep user-requested review, post-decline refinements, unsettled design, security or data risks, new public
+  contracts, material scope changes, conflicts and missing safeguards with the user. Reconfirm material changes.
+  If live evidence is insufficient it may request status or one routine clarification from an active ordinary workspace in
   the same project (`ask_workspace_orchestrator`); never address an arbitrary chat or send work instructions.
   A fresh chat gets current project knowledge but inherits no conversation. Earlier open chats stay readable. Only
   one is active, and continuing an earlier one requires making it active (ADR 0174, ADR 0218, ADR 0250).
@@ -294,7 +300,8 @@ not built in v1.
   read-only visits. Unvisited projects follow in directory order. Each project shows its agent's status separately
   from the count of running workspaces, which expand in place. Background activity never reorders projects. A
   Project Agent escalation for ordinary work is one Home question linked to the original asking chat;
-  explicit closure and delivery failures are visible there too.
+  explicit closure and delivery failures are visible there too. If a delegated plan cannot be confirmed by the
+  planner, show the actual named confirmation and original artifact links once. Only explicit Yes grants consent.
 - R15.2 Desktop notifications.
 - R15.3 Park a workspace.
 

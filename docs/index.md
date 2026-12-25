@@ -67,7 +67,7 @@ section, update this map in the same change.
 - [0006](decisions/0006-declared-pipelines.md): Declared review pipelines in TOML, user and project. Accepted.
 - [0007](decisions/0007-coordinator-runs.md): Coordinator runs over lanes in waves. Accepted.
 - [0008](decisions/0008-questions-up-the-chain.md): Questions go up the chain as durable deliveries. Accepted;
-  amended by 0230 for ordinary orchestrator questions, 0249 for ordinary inquiries, 0250 and 0253.
+  amended by 0230 for ordinary orchestrator questions, 0249 for ordinary inquiries, 0250, 0253 and 0254.
 - [0009](decisions/0009-model-routing.md): A router virtual model sends bounded tasks to local models. Accepted;
   superseded in part by 0141.
 - [0010](decisions/0010-local-model-queue.md): Local models run one job at a time; others wait. Accepted.
@@ -161,7 +161,7 @@ section, update this map in the same change.
 - [0161](decisions/0161-dev-server-for-the-user.md): The dev server keeps its home and has a sample project.
   Accepted.
 - [0162](decisions/0162-orchestrator-starts-pipeline-runs.md): The orchestrator sends each slice through the
-  workspace's pipeline. Accepted; amended by 0244 for declined PRs and 0250.
+  workspace's pipeline. Accepted; amended by 0244 for declined PRs, 0250 and 0254.
 - [0163](decisions/0163-card-work-ends-with-a-pr-by-approval.md): Card work ends with a PR, opened on the user's
   approval. Accepted; amended by 0244 for resubmission and 0250.
 - [0164](decisions/0164-merge-when-checks-pass.md): "Open and merge when checks pass" on the workspace PR approval.
@@ -293,16 +293,16 @@ section, update this map in the same change.
 - [0226](decisions/0226-scoped-assistant-messaging.md): One messaging grant per assistant and project.
   Accepted; supersedes 0202 only for assistant messaging; amended by 0229 and 0236, clarified by 0234.
 - [0227](decisions/0227-confirm-the-named-action.md): One final shared-understanding confirm for the named action.
-  Accepted; amends only the routine plan-review offer in 0120; amended by 0250.
+  Accepted; amends only the routine plan-review offer in 0120; amended by 0250 and 0254.
 - [0228](decisions/0228-model-change-receipts.md): Any current project grant may signal a global trusted model
   server. Accepted; extends 0226; clarified by 0236.
 - [0229](decisions/0229-isolated-project-answers.md): Automatic, isolated Project Agent answers to new assistant
   questions. Accepted; amends 0226 and 0220; clarified by 0236.
 - [0230](decisions/0230-project-agent-questions.md): Durable Project Agent questions return advice or one Home
   escalation without granting authority. Accepted; amends 0008 and 0174; preserves 0179 and 0202 as amended;
-  amended by 0231, 0249, 0250 and 0253.
+  amended by 0231, 0249, 0250, 0253 and 0254.
 - [0231](decisions/0231-workspace-feedback-and-public-escalations.md): Keep direct feedback in the workspace and
-  require separate public escalation fields. Accepted; amends 0230; amended by 0249, 0250 and 0253.
+  require separate public escalation fields. Accepted; amends 0230; amended by 0249, 0250, 0253 and 0254.
 - [0232](decisions/0232-planner-supervision-drafts.md): Planners can save and review inert supervision versions
   without gaining authority. Superseded by 0250.
 - [0233](decisions/0233-non-code-result-evidence.md): Bind Home acceptance to one current non-code result.
@@ -342,11 +342,13 @@ section, update this map in the same change.
 - [0250](decisions/0250-full-project-agents-and-supervision-removal.md): Restore normal Pi capabilities for
   Project Agents with concise Markdown guidance and remove supervision. Accepted; supersedes 0232, 0233,
   0237–0240 and 0245–0248; amends 0008, 0031, 0100, 0142, 0162–0164, 0174, 0194, 0218, 0219, 0227, 0230, 0231,
-  0243, 0244 and 0249; amended by 0253.
+  0243, 0244 and 0249; amended by 0253 and 0254.
 - [0252](decisions/0252-local-project-peers.md): Trust active local Project Agents for bounded technical
   exchanges in their original chats. Accepted.
 - [0253](decisions/0253-project-agent-first.md): Consult the Project Agent first for routine gaps, with bounded
-  test or documentation repairs. Accepted; amends 0008, 0151, 0157, 0179, 0230, 0231 and 0250.
+  test or documentation repairs. Accepted; amends 0008, 0151, 0157, 0179, 0230, 0231 and 0250; amended by 0254.
+- [0254](decisions/0254-delegated-plan-confirmation.md): Confirm a named routine plan for a delegated card.
+  Accepted; amends 0008, 0162, 0227, 0230, 0231, 0250 and 0253.
 
 ## Hermes operator docs
 

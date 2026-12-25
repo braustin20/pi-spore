@@ -1,8 +1,9 @@
+import { createHash } from "node:crypto";
 import { ActionsKey } from "@pi-spore/mod-actions/server";
 import { AgentsKey } from "@pi-spore/mod-agents/server";
 import { type ArtifactOwner, ArtifactsKey } from "@pi-spore/mod-artifacts/server";
 import { ProjectPeersKey, ProjectQuestionsKey, QuestionsKey } from "@pi-spore/mod-attention/server";
-import { CardsKey } from "@pi-spore/mod-kanban/server";
+import { CardsKey, DelegationsKey } from "@pi-spore/mod-kanban/server";
 import { LatestPipelineKey, PipelinesKey } from "@pi-spore/mod-pipelines/server";
 import { ProjectsKey } from "@pi-spore/mod-projects/server";
 import { RunsKey } from "@pi-spore/mod-runs/server";
@@ -43,6 +44,7 @@ import {
   parseJsonBody,
   RecheckGateRequest,
   ReviseLaneRequest,
+  type RoutinePlan,
   StageReport,
   StartBridgeRunRequest,
   StartLaneRequest,
@@ -714,6 +716,46 @@ export const bridgeModule: ServerModule = {
         throw new ApiError(400, "card_required", "Select the relevant linked card with cardId");
       return cardId ?? linked[0]?.id;
     };
+    const delegations = host.use(DelegationsKey);
+    const revision = (caller: BridgeCaller, files: RoutinePlan["artifacts"]) => {
+      const stamps = files.map(({ scope, path }) =>
+        artifacts.revision(artifactOwner(caller, scope), path),
+      );
+      if (stamps.includes(undefined)) return;
+      return digest([projectOf(caller), runs.runOf(caller.workspaceId)?.id, stamps]);
+    };
+    const hashes = (caller: BridgeCaller, files: RoutinePlan["artifacts"]) =>
+      Promise.all(
+        files.map(async ({ scope, path }) => {
+          const { bytes } =
+            scope === "workspace"
+              ? await artifacts.readEvidence(caller.workspaceId, path)
+              : await artifacts.read(artifactOwner(caller, scope), path);
+          return createHash("sha256").update(bytes).digest("hex");
+        }),
+      );
+    projectQuestions.setPlanChecks({
+      hashes,
+      current(caller, plan) {
+        const { workspaceId } = caller;
+        return (
+          !runs.laneOf(workspaceId) &&
+          runs.runOf(workspaceId)?.state !== "cancelled" &&
+          (!plan.cardId ||
+            cards
+              .forWorkspace(workspaceId)
+              .some((card) => card.id === plan.cardId && card.projectId === projectOf(caller))) &&
+          revision(caller, plan.artifacts) === plan.revision
+        );
+      },
+      eligible({ workspaceId }, cardId) {
+        return (
+          !!cardId &&
+          delegations.cardIds(workspaceId).includes(cardId) &&
+          !readDecline?.(workspaceId)
+        );
+      },
+    });
     host.routes.post("/project-questions", async (c) => {
       const caller = bridgeCaller(c);
       const body = await c.req.text();
@@ -725,6 +767,29 @@ export const bridgeModule: ServerModule = {
       if (replay) {
         suppressReport(caller.agentId);
         return c.json(replay, 201);
+      }
+      if ("plan" in request) {
+        const { summary, action, artifacts: files } = request.plan;
+        if (files[0]?.scope !== "workspace")
+          throw new ApiError(400, "plan_required", "Attach the workspace plan first");
+        const stamp = revision(caller, files);
+        if (!stamp)
+          throw new ApiError(
+            400,
+            "artifact_unavailable",
+            "Expected regular, unprotected plan artifacts",
+          );
+        const plan = {
+          ...(request.cardId && { cardId: request.cardId }),
+          prompt: `**Is this the shared understanding?**\n\n${summary}\n\n**Yes: ${action}**`,
+          artifacts: files,
+          revision: stamp,
+          hashes: await hashes(caller, files),
+        };
+        requireAsker(caller, proof);
+        const receipt = projectQuestions.confirm(caller, plan, call);
+        suppressReport(caller.agentId);
+        return c.json(receipt, 201);
       }
       const cardId = linkedCard(workspace, request.cardId);
       const planner = await workspaces.planner(workspace.projectId);

@@ -110,6 +110,7 @@ export {
   QuestionOption,
   QuestionStep,
   ReplyToPeer,
+  RoutinePlan,
   RunningItem,
   StartBridgeRunRequest,
   StepAnswer,

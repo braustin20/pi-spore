@@ -639,7 +639,8 @@ describe("spore-bridge", () => {
 
     expect(oneLine).toContain("**Is this the shared understanding?**");
     expect(oneLine).toContain("**Outcome** - ");
-    expect(oneLine).toContain("- End with one final request_human_input");
+    expect(oneLine).toContain("end with one final request_human_input");
+    expect(oneLine).toContain("Use cardId and plan only");
     for (const phrase of [
       "**Decisions**",
       "**Assumptions**",
@@ -672,7 +673,7 @@ describe("spore-bridge", () => {
     expect(confirmAt).toBeGreaterThan(planAt);
     for (const phrase of [
       "Write the full plan with `artifacts_write` before work",
-      "End with one final request_human_input call on Home.",
+      "end with one final request_human_input call on Home.",
       "Attach the plan, each relevant existing brief, and approved visuals",
       "optional reading",
       "self-contained Markdown",
@@ -1476,6 +1477,39 @@ describe("project agent tools", () => {
     expect(result.content[0]?.text).toContain("do not poll");
   });
 
+  it("stops the coordinator and planner at the named plan exchange", async () => {
+    vi.stubEnv("PI_SPORE_RUN_ROLE", "coordinator");
+    vi.stubEnv("PI_SPORE_RUN_ID", "U1");
+    vi.stubEnv("PI_SPORE_EVIDENCE_KEY", "parent-only");
+    const requestId = "plan-1";
+    reply("POST /api/bridge/project-questions", {
+      status: 201,
+      body: { requestId, state: "pending" },
+    });
+    const input = {
+      cardId: "card-1",
+      plan: {
+        summary: "- Cache keys",
+        action: "write the spec",
+        artifacts: [{ scope: "workspace", path: "plan.md" }],
+      },
+    };
+    expect((await fakePi().tool("ask_project_agent").execute("ask", input)).terminate).toBe(true);
+    vi.stubEnv("PI_SPORE_RUN_ROLE", undefined);
+    vi.stubEnv("PI_SPORE_RUN_ID", undefined);
+    vi.stubEnv("PI_SPORE_CHAT_KIND", "planner");
+    vi.stubEnv("PI_SPORE_EVIDENCE_KEY", "planner-only");
+    reply("POST /api/bridge/project-answers", { body: { requestId, state: "answered" } });
+    const answer = { requestId, kind: "confirm-plan" };
+    expect(
+      (await fakePi().tool("answer_project_question").execute("confirm", answer)).terminate,
+    ).toBe(true);
+    expect(seen).toMatchObject([
+      { receipt: "ask", body: input, evidenceKey: "parent-only" },
+      { receipt: "confirm", body: answer, evidenceKey: "planner-only" },
+    ]);
+  });
+
   it("passes sourced and reversible answers with their receipts", async () => {
     vi.stubEnv("PI_SPORE_CHAT_KIND", "planner");
     vi.stubEnv("PI_SPORE_EVIDENCE_KEY", "parent-only");
@@ -1573,7 +1607,13 @@ describe("project agent tools", () => {
     const answerSchema = answer.parameters as unknown as {
       properties: Record<string, { enum?: string[] }>;
     };
-    expect(answerSchema.properties.kind?.enum).toEqual(["sourced", "reversible", "escalate"]);
+    expect(answerSchema.properties.kind?.enum).toEqual([
+      "sourced",
+      "reversible",
+      "escalate",
+      "confirm-plan",
+      "refer-plan",
+    ]);
     expect(JSON.stringify(answer.parameters)).not.toContain("anyOf");
     const parameters = {
       name: "answer_project_question",

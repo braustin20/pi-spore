@@ -374,6 +374,177 @@ it("deduplicates a pipeline block across restart and re-arms after recovery", as
   expect(messages.slice(1)).toEqual([blocked, blocked, report]);
 });
 
+const plan = {
+  summary: "**Outcome**\n\n- Cache the keys. Run default with independent review and all gates.",
+  action: "implement the cache slice",
+  artifacts: [{ scope: "workspace", path: "cache.md", label: "Plan" }],
+};
+
+const writePlan = (server: TestServer, origin: BridgeCaller, content = plan.summary) =>
+  asAgent(server, origin.agentId, origin.workspaceId)("POST", "artifacts", {
+    scope: "workspace",
+    path: "cache.md",
+    content,
+  }).then((r) => json(r));
+
+async function delegatedPlan(server: TestServer, run = false) {
+  const workspaceChat = await workspace(server, "cache", { git: run });
+  const { projectId } = workspaceChat;
+  const origin = run
+    ? (await createRun(server, projectId, "cache-run")).coordinator
+    : workspaceChat;
+  const target = await planner(server, projectId, 201);
+  const cardId = await delegate(server, { ...origin, projectId }, target);
+  await deliveredWith(server, target.agentId, "reported");
+  await until(() => servers[0]?.agents.manager().view(target.agentId).status === "idle");
+  await writePlan(server, origin);
+  return { origin, target, cardId };
+}
+
+it.each([false, true])(
+  "accepts only the explicit named plan Yes once without Home (coordinator: %s)",
+  async (run) => {
+    const server = await recorded();
+    const { origin, target, cardId } = await delegatedPlan(server, run);
+    await busy(server, target.agentId);
+    const action = run ? "write the spec" : plan.action;
+    const input = { cardId, plan: { ...plan, action } };
+    const { requestId } = await json<ProjectQuestionReceipt>(
+      await post(server, origin, input, "ask"),
+      201,
+    );
+    await queued(server, target.agentId, requestId);
+    const reply = (body: unknown, key: string) =>
+      post(server, target, body, key, "project-answers");
+    await json(await reply({ requestId, ...choice, answer: "Yes" }, "advice"), 409);
+    const yes = { requestId, kind: "confirm-plan" };
+    await json(await reply(yes, "confirm"));
+    await json(await reply(yes, "confirm"));
+    await json(await reply(yes, "late"), 409);
+    expect(await json(await post(server, origin, input, "ask"), 201)).toEqual({
+      requestId,
+      state: "answered",
+    });
+    const result = await deliveredWith(server, origin.agentId, requestId);
+    expect(result).toContain("[Project Agent]");
+    expect(result).toContain(`**Yes: ${action}**`);
+    expect(result).toContain("cache.md (sha256");
+    expect((await inbox(server)).items.some((item) => item.kind === "question")).toBe(false);
+  },
+);
+
+it("binds delegated decisions and Home fallback to the selected card and original artifacts", async () => {
+  const server = await recorded();
+  const { origin, target, cardId } = await delegatedPlan(server);
+  await busy(server, target.agentId);
+  const send = (key: string) =>
+    post(server, origin, { cardId, plan }, key).then((r) => json<ProjectQuestionReceipt>(r, 201));
+  const { requestId } = await send("first");
+  await queued(server, target.agentId, requestId);
+  await writePlan(server, origin, "New scope");
+  const confirm = (id: string) =>
+    post(server, target, { requestId: id, kind: "confirm-plan" }, id, "project-answers");
+  await json(await confirm(requestId), 409);
+  await deliveredWith(server, origin.agentId, "Nothing authorized");
+  const next = await send("second");
+  await queued(server, target.agentId, next.requestId);
+  await json(await server.request("POST", `/api/kanban/cards/${cardId}/move`, { column: "done" }));
+  await json(await confirm(next.requestId), 409);
+  const [open] = (await inbox(server)).items.filter((item) => item.kind === "question");
+  if (!open) throw new Error("No Home confirmation");
+  await writePlan(server, origin, "Different scope");
+  await json(
+    await server.request("POST", `/api/attention/questions/${open.question.id}/answer`, {
+      answers: [{ type: "confirm", yes: true }],
+    }),
+    409,
+  );
+  const home = await send("not-delegated");
+  expect(home.state).toBe("escalated");
+  await json(await confirm(home.requestId), 409);
+  expect((await chat(server, origin.agentId)).join(" ")).not.toContain("confirmed Yes");
+});
+
+it("keeps one public plan confirmation across referral, restart and late answers", async () => {
+  const home = join(scratch, "home");
+  let server = await recorded({ home });
+  const { origin, target, cardId } = await delegatedPlan(server);
+  await busy(server, target.agentId);
+  const send = () => post(server, origin, { cardId, plan }, "ask");
+  const { requestId } = await json<ProjectQuestionReceipt>(await send(), 201);
+  await queued(server, target.agentId, requestId);
+  const refer = () =>
+    post(server, target, { requestId, kind: "refer-plan" }, "refer", "project-answers");
+  const receipt = await json<{ homeQuestionId: string }>(await refer());
+  expect(await notices(server, target.agentId)).toHaveLength(1);
+  server.services.jobs.stop();
+  await servers.pop()?.agents.manager().stopAll();
+  server.close();
+  server = await recorded({ home, firstId: 1000 });
+  await wake(server, target);
+  await wake(server, origin);
+  expect(await json(await send(), 201)).toEqual(receipt);
+  expect(await json(await refer())).toEqual(receipt);
+  await json(
+    await post(server, target, { requestId, kind: "confirm-plan" }, "late", "project-answers"),
+    409,
+  );
+  const prompt = `**Is this the shared understanding?**\n\n${plan.summary}\n\n**Yes: ${plan.action}**`;
+  expect((await inbox(server)).items.filter((item) => item.kind === "question")).toMatchObject([
+    {
+      question: {
+        id: receipt.homeQuestionId,
+        steps: [{ type: "confirm", prompt }],
+        artifacts: [{ ...plan.artifacts[0], ownerId: origin.workspaceId }],
+      },
+    },
+  ]);
+  const answer = (yes: boolean) =>
+    server.request("POST", `/api/attention/questions/${receipt.homeQuestionId}/answer`, {
+      answers: [{ type: "confirm", yes }],
+    });
+  await json(await answer(false));
+  await json(await answer(true), 409);
+  expect(await deliveredWith(server, origin.agentId, requestId)).toContain("NOT approved");
+});
+
+it("falls back once when the planner finishes without a decision or is unavailable", async () => {
+  const server = await recorded();
+  const { origin, target, cardId } = await delegatedPlan(server);
+  const send = (key: string) =>
+    post(server, origin, { cardId, plan }, key).then((r) => json<ProjectQuestionReceipt>(r, 201));
+  const { requestId } = await send("silent");
+  await deliveredWith(server, target.agentId, requestId);
+  const questions = async () =>
+    (await inbox(server)).items.filter((item) => item.kind === "question");
+  await until(async () => (await questions()).length === 1);
+  const respond = async (body: unknown) => {
+    const [item] = await questions();
+    expect(item?.question.steps[0]?.type).toBe("confirm");
+    await json(
+      await server.request("POST", `/api/attention/questions/${item?.question.id}/answer`, body),
+    );
+  };
+  await respond({ answer: "Yes" });
+  expect(await deliveredWith(server, origin.agentId, requestId)).toContain("NOT approved");
+  await busy(server, target.agentId);
+  const failed = await send("crash");
+  await queued(server, target.agentId, failed.requestId);
+  await server.request("POST", `/api/agents/${target.agentId}/prompt`, { message: "crash" });
+  await until(async () => (await questions()).length === 1);
+  await respond({ answers: [{ type: "confirm", yes: false }] });
+  expect(await deliveredWith(server, origin.agentId, failed.requestId)).toContain("NOT approved");
+  await stopped(server, target.agentId);
+  await json(await server.request("POST", `/api/agents/${target.agentId}/close`));
+  const fallback = await send("missing");
+  expect(await send("missing")).toEqual(fallback);
+  expect(await questions()).toHaveLength(1);
+  await respond({ answers: [{ type: "confirm", yes: true }] });
+  expect(await deliveredWith(server, origin.agentId, fallback.requestId)).toContain(
+    "The user on Home",
+  );
+});
+
 it("carries the linked card to a busy planner and cited advice back to the busy origin", async () => {
   const server = await recorded();
   const origin = await workspace(server, "keys");
@@ -488,6 +659,7 @@ it("files only the public choice and queues the human answer only for the origin
   );
   await deliveredWith(server, target.agentId, requestId);
   const answer = (body: unknown, key: string) => post(server, target, body, key, "project-answers");
+  await json(await answer({ requestId, kind: "confirm-plan" }, "approve"), 409);
   await json(await answer({ requestId, ...choice }, "guess"), 409);
   await json(await answer({ requestId, ...escalate, recommended: 2 }, "invalid"), 400);
   const { kind, reason, options } = escalate;

@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { constants, statSync } from "node:fs";
+import { constants, realpathSync, statSync } from "node:fs";
 import { mkdir, open, readdir, realpath, stat } from "node:fs/promises";
 import { dirname, extname, isAbsolute, join, resolve, sep } from "node:path";
 import { ProjectsKey } from "@pi-spore/mod-projects/server";
@@ -396,6 +396,19 @@ export function createArtifactsModule(options: ArtifactsModuleOptions = {}): Ser
           return await listFolder(owner);
         },
         read,
+        revision(owner, path) {
+          if (!evidencePath(path)) return;
+          const file = join(rootOf(owner), path);
+          try {
+            const root = realpathSync(host.home.artifacts);
+            if (realpathSync(file) !== join(root, `${owner.scope}s`, owner.id, path)) return;
+            const stat = statSync(file, { bigint: true });
+            if (stat.isFile())
+              return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
+          } catch {
+            return undefined;
+          }
+        },
         async listEvidence(workspaceId) {
           const { owner, real } = await evidenceRoot(workspaceId);
           const budget = { remaining: 10_000, omitted: 0 };

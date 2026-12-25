@@ -1,6 +1,6 @@
 # 0253. Consult the Project Agent first for routine gaps
 
-- Status: Accepted
+- Status: Accepted; amended by [0254](0254-delegated-plan-confirmation.md)
 - Date: 2026-12-25
 - Requirements: R3.5, R3.10, R7.5, R7.6, R16.3
 - Amends: [0008](0008-questions-up-the-chain.md), [0179](0179-stage-agents-ask-the-asking-chat.md),

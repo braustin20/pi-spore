@@ -137,6 +137,7 @@ export function registerRunTools(pi: ExtensionAPI, client: BridgeClient, env: Br
     // Pi then runs this message's tool calls one by one, so an artifacts_write before it is done first.
     executionMode: "sequential",
     promptGuidelines: [
+      "A spec-only Yes, advice or pending receipt never authorizes lanes. Stay within the named action and runs. Keep independent review, all gates and separate approvals.",
       "Write each lane's brief with artifacts_write first, then call start_lane with its path.",
     ],
     parameters: Type.Object({
