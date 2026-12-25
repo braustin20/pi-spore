@@ -3255,8 +3255,9 @@ Workspaces opens `#/project-agents/<project>`. The page finds the
 planner in `workspaces:list` or calls the planner resolver for that project. It passes the workspace, project name
 and desktop header to the same `setMain` chat pane, without Details. The desktop header links to Chat and
 Memory. On phones the chat uses just the app bar. Its conversation picker replaces the project switcher.
-The Chat actions menu links to `#/project-agents/<project>/memory?chat=<chat>` so the Chat link can return to the
-viewed conversation. Bare Memory links still return to the active chat.
+The Chat actions menu links to `#/project-agents/<project>/chats/<chat>/memory`. Keeping the chat in the path
+lets Chat return to the viewed conversation even after reloading with the Agents sheet open (`?pane=list`).
+Bare Memory links still return to the active chat.
 `#/project-agents/<project>/chats/<chat>` selects an open chat of that workspace. A missing or
 mismatched chat id shows that workspace's active chat. The pane is keyed by workspace id so a previous project's
 messages and pending loads cannot cross the switch. Legacy planner workspace and chat links replace the current
@@ -3390,12 +3391,13 @@ The queue and receipts store no excerpts. Receipts outlive card deletion and cha
 advances the receipt for a correction and retires it for a withdrawal. Forget while inactive or leaving active
 with a pending withdrawal retires it without a prompt. Workspace retention deletes remaining receipts.
 
-The module registers its editor with `WorkspaceViewKey.setMemory`. `#/project-agents/<project>/memory` skips
-planner resolution and never mounts Chat. The project switcher stays in Memory. The view is keyed by project;
-only the project ID enters browser visit history. Note selection and drafts live in the mounted view, not the URL
-or browser storage. The reader displays Markdown as text. Corrections keep the scope and original source. After
-a conflict, saving stays disabled until the user reviews the latest note and explicitly chooses to keep the draft
-against that version. Forget requires a fresh read and confirmation after a conflict.
+The module registers its editor with `WorkspaceViewKey.setMemory`. Both `#/project-agents/<project>/memory`
+and the chat-specific Memory route skip planner resolution and never mount Chat. The project switcher stays in
+Memory. The view is keyed by project; only the project ID enters browser visit history. Note selection and
+drafts live in the mounted view, not the URL or browser storage. The reader displays Markdown as text.
+Corrections keep the scope and original source. After a conflict, saving stays disabled until the user reviews
+the latest note and explicitly chooses to keep the draft against that version. Forget requires a fresh read and
+confirmation after a conflict.
 
 Under `/api/memory/projects/:projectId`:
 

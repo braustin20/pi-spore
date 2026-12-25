@@ -205,6 +205,33 @@ describe("the phone pane row", () => {
     expect(window.location.hash).toBe("#/workspaces/a/chats/c1?pane=list");
   });
 
+  it("keeps the earlier chat when closing a reloaded Agents sheet in Memory and reopening it", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query === PHONE_QUERY,
+      addEventListener() {},
+      removeEventListener() {},
+    }));
+    const chat = "#/project-agents/p1/chats/earlier";
+    window.location.hash = `${chat}/memory?pane=list`;
+    const Memory = listPage("/project-agents/:projectId/chats/:chatId/memory");
+    const element = await mountPage(Memory, { projectId: "p1", chatId: "earlier" }, []);
+    await act(async () => {
+      const closed = new Promise<void>((resolve) => {
+        window.addEventListener("hashchange", () => resolve(), { once: true });
+      });
+      document.querySelector<HTMLButtonElement>('button[aria-label="Close"]')?.click();
+      await closed;
+    });
+    expect(window.location.hash).toBe(`${chat}/memory`);
+    expect(
+      element.querySelector<HTMLAnchorElement>('nav[aria-label="Project Agent"] a')?.hash,
+    ).toBe(chat);
+    await act(async () =>
+      element.querySelector<HTMLButtonElement>('button[aria-label="Agents"]')?.click(),
+    );
+    expect(window.location.hash).toBe(`${chat}/memory?pane=list`);
+  });
+
   it("keeps the project filter in the phone picker without a second row of tabs", async () => {
     vi.stubGlobal("matchMedia", (query: string) => ({
       matches: query === PHONE_QUERY,

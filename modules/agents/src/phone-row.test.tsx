@@ -487,7 +487,7 @@ describe("Current work in the Project Agent chat", () => {
       (page) => page.path === "/project-agents/:projectId/chats/:chatId",
     )?.component;
     const Memory = pages.find(
-      (page) => page.path === "/project-agents/:projectId/memory",
+      (page) => page.path === "/project-agents/:projectId/chats/:chatId/memory",
     )?.component;
     if (!Chat || !Memory) throw new Error("Missing Project Agent pages");
     const params = { projectId: "p1", chatId: worker.id };
@@ -504,8 +504,8 @@ describe("Current work in the Project Agent chat", () => {
     });
     expect(byName("Memory")).toBeUndefined();
     await choose(await open(byName("Chat actions")), /^Memory/);
-    expect(window.location.hash).toBe("#/project-agents/p1/memory?chat=a1");
-    await show(<Memory params={{ projectId: "p1" }} />);
+    expect(window.location.hash).toBe("#/project-agents/p1/chats/a1/memory");
+    await show(<Memory params={params} />);
     expect(container?.textContent).toContain("Notes for Harbor");
     await act(async () => byName("Chat")?.click());
     expect(window.location.hash).toBe("#/project-agents/p1/chats/a1");

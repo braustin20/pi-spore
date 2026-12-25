@@ -33,8 +33,7 @@ import {
 
 const PlannerWorkspaceResponse = Type.Object({ workspace: Workspace });
 function memoryHref(projectId: string, chatId?: string) {
-  const path = `${projectAgentHref(projectId)}/memory`;
-  return chatId ? `${path}?chat=${encodeURIComponent(chatId)}` : path;
+  return `${projectAgentHref(projectId, chatId)}/memory`;
 }
 
 export function externalHref({
@@ -71,7 +70,7 @@ function AgentList({ projects, agents, error, selected, memory }: ListProps) {
           ? (event) => {
               event.preventDefault();
               // Replace the sheet's entry so Back returns to the previous view, not the sheet.
-              if (href === window.location.hash.split("?")[0]) closePane();
+              if (href === selected) closePane();
               else window.location.replace(href);
             }
           : undefined
@@ -298,9 +297,6 @@ export function ProjectAgents({
     </>
   );
   const chat = !target && !memory && planner !== undefined && Main !== undefined;
-  const returnChat = memory
-    ? (new URLSearchParams(window.location.hash.split("?")[1]).get("chat") ?? undefined)
-    : undefined;
   const header = (
     <>
       {identity}
@@ -310,12 +306,12 @@ export function ProjectAgents({
           className="flex shrink-0 gap-1 @max-[36rem]:order-last @max-[36rem]:basis-full max-md:px-2 max-md:order-last max-md:basis-full"
         >
           {[
+            { label: "Chat", href: projectAgentHref(project.id, params.chatId), active: !memory },
             {
-              label: "Chat",
-              href: projectAgentHref(project.id, returnChat ?? params.chatId),
-              active: !memory,
+              label: "Memory",
+              href: memoryHref(project.id, memory ? params.chatId : undefined),
+              active: memory,
             },
-            { label: "Memory", href: memoryHref(project.id, returnChat), active: memory },
           ].map(({ label, href, active }) => (
             <a
               key={label}
