@@ -263,7 +263,8 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     lists the project's active workspaces, without bodies), `kanban_read_card` `{ cardId }` (the card's line and its
     full notes), `kanban_add_card` and `kanban_update_card` (title, body, column, labels, due day, `blockedBy` card
     ids, `model`), and `kanban_start_card` `{ cardId, reason, workspaceId? | isolation?, line?, base? | run?,
-    base? }`. The start tool files a `card-start` approval on Home and ends the turn with `terminate: true`; the
+    base? }`. The primary Project Agent can include `description`, `companionIds` and `suggestion` (section 12).
+    The start tool files a `card-start` approval on Home and ends the turn with `terminate: true`; the
     decision comes back as a new user message. Without `workspaceId` the target is a new workspace with isolation
     `new` unless another is given; `run: true` asks for a new run. A run's coordinator gets the list, read, and add
     tools (ADR 0154); see section 9.
@@ -653,7 +654,7 @@ export interface ServerHost {
 | PipelineRun | One pipeline execution on a workspace | id, workspace, pipeline id + content hash, stages, brief, asking chat, worker agent, state, current stage, message, test manifest, approval |
 | Turn | One prompt to a stage agent and its report | id, run, stage, round, kind (task, fix, review), role, agent, report (verdict, findings, tests, Jev answer), error (the agent failed and Retry replaced it), model note (a reviewer default on a full plan was swapped) |
 | Question | A question going up the chain | id, from agent, to (coordinator or user), body, answer, state; a lane's question is a `runs_questions` row |
-| Approval | A decision gate on Home (ADR 0100) | id, kind (`card-start`, `lane-model`, `run-pr`, `unity-close-editor`, pipeline gates), asking agent, workspace, title, reason, subject, state (open, approved, declined), outcome |
+| Approval | A decision gate on Home (ADR 0100) | id, kind (`card-start`, `lane-model`, `run-pr`, `unity-close-editor`, pipeline gates), asking agent, workspace, title, reason, subject, state (open, approved, declined, superseded), outcome |
 | Card | A kanban card | id, project, column, position, title, body, labels, due, model, blocked by, workspace, archived at, created by and changed by (agent) |
 | EditorLease | Who holds the Unity editor of a project | project, worktree path, owner (user or agent), pid |
 | RoutingDecision | One router choice (a line in `usage/routing.jsonl`, not a table) | kind, route, model, reasons, Jev answers, token estimate, plan windows seen, explore, session, agent, workspace |
@@ -1376,7 +1377,7 @@ The `runs` module (not core, requires `projects`, `workspaces`, `agents`, `artif
 - **Coordinator.** A launch hook gives a `worker`-kind chat in a run workspace `PI_SPORE_RUN_ROLE=coordinator` and
   the allowlist `read,grep,find,ls,request_human_input,ask_project_agent,artifacts_list,artifacts_read,artifacts_write,
   kanban_list_cards,kanban_read_card,kanban_add_card,start_lane,revise_lane,cut_lane,recheck_gate,merge_lane,decline_lane,
-  answer_lane,open_run_pr,run_status,start_helper`: no write or shell tools, and no `subagent` (ADR 0194). Its token is not read-only, so it writes artifacts and calls the
+  answer_lane,review_task_pr,open_run_pr,run_status,start_helper`: no write or shell tools, and no `subagent` (ADR 0194). Its token is not read-only, so it writes artifacts and calls the
   run routes. The hook also gives `role: "coordinator"` (`LaunchContext.role`, ADR 0181), so the coordinator starts
   on `subagents.agentOverrides.coordinator`, else `orchestrator`, else Pi's default. The chat row's role stays
   `orchestrator`. Every agent in a lane workspace gets `PI_SPORE_RUN_ROLE=lane`.
@@ -1456,14 +1457,15 @@ The `runs` module (not core, requires `projects`, `workspaces`, `agents`, `artif
   lanes); on a red gate it writes the diff to `runs/<run>/lanes/<lane>-gates.diff`, aborts, puts the lane back to
   `passed`, and sends the diff path and the last 4 KiB of the log. The run line only holds merges whose gates passed.
   When every lane is `merged` or `declined`, the coordinator of a `running` run is told to call `open_run_pr`. In a
-  `finished` run, `finish` pushes the run line after the commit with the VCS `publish` push, never forced, so the
+  `finished` run with a delegated PR the merge stays local until review and user confirmation (section 11e).
+  Otherwise `finish` pushes the run line after the commit with the VCS `publish` push, never forced, so the
   open PR shows the merge (ADR 0165). The message says so and never names `open_run_pr`. A failed push leaves the
   lane `merged`, and the message gives the error and says the PR does not show the merge.
   For a PR conflict lane, the coordinator gets both reviewed comparisons. Recheck the PR, owner and lane before
   merging the reviewed commit by ID, not the movable lane branch. After green gates, require the original run
   tip, only that lane as `MERGE_HEAD`, its exact tree in the index and no other edits. Checkpoint this before
-  committing. Verify the integration commit's parents and tree and push that exact commit by ID, including
-  on restart.
+  committing. Verify the integration commit's parents and tree. When automatic updates are allowed, push that
+  exact commit by ID, including on restart.
   Each step keeps its name in memory, as the lane's `mergeStep`: `merging`, `gate <action>` (also `gate setup`),
   `committing`, `pushing`.
   The Runs panel chip reads `Merging: <step>`. `publish` also sets the coordinator's working label under source `runs`,
@@ -1499,8 +1501,9 @@ The `runs` module (not core, requires `projects`, `workspaces`, `agents`, `artif
   the opener the github-pr module sets with `RunsKey.setPrOpener`, the same path as the PR tab's publish, and the run
   becomes `finished`.
   Without that module the approve is 409 `pr_not_supported` and the approval stays open. The outcome or the
-  decline note goes to the coordinator, as for every approval. No agent runs `gh`; nothing merges the PR but a
-  human. Later merges into the finished run are pushed to that PR (see Merge).
+  decline note goes to the coordinator. No agent runs `gh`. Only a delegated task PR can have a conditional
+  server merge for a run (section 11e). Later merges into the finished run are pushed to that PR (see Merge), except for a delegated task
+  PR. There the coordinator gets a pending-update notice instead (section 11e).
 - **Questions** (R7.5, R7.6, ADR 0008). `ask_coordinator` from a lane agent inserts a `runs_questions` row and
   delivers it to the coordinator in one transaction (403 `not_in_lane` outside a lane). The coordinator answers
   with `answer_lane` from the spec, consulting the Project Agent first for routine gaps and asking the user
@@ -2156,8 +2159,9 @@ See [ADR 0008](decisions/0008-questions-up-the-chain.md). Requirements R3.5, R5.
   items (`kind: "approval"`); an agent with an open approval is not also shown as finished.
   - `GET /api/attention/approvals?state=` lists them, newest first; `GET /api/attention/approvals/:id` reads one.
   - `POST /api/attention/approvals/:id/approve` `{ subject? }` runs the kind's `approve` with the filed subject or a
-    changed one, then stores the decision and delivers the outcome to the asking agent in one transaction. A throw
-    leaves the approval open and answers with the error. A second approve while one runs is 409
+    changed one, then stores the decision and delivers the outcome to the asking agent in one transaction.
+    `approve` may return a `commit` callback with the outcome to save evidence from this attempt in that
+    transaction. A throw leaves the approval open and answers with the error. A second approve while one runs is 409
     `approval_deciding`; a decided one is 409 `approval_decided`; a kind no enabled module handles is 409
     `approval_kind_unknown`.
   - `POST /api/attention/approvals/:id/decline` `{ note? }` stores the decline and delivers it with the note.
@@ -2320,6 +2324,7 @@ Requirements R9.
   through `gh`, run with `execFile`, `GH_PROMPT_DISABLED=1`, and `--json` where gh has it. Output is checked with
   TypeBox; a value it does not know (a new check conclusion) is a 422 `gh_failed`, not a guess.
 - The only gh commands it runs: `gh pr view <number|branch|url> --json ...`,
+  `gh repo view`, `gh pr list` and `gh api graphql` for task PR verification,
   `gh pr create --base= --head= --title= --body= [--draft]` (the `=` form keeps a title starting
   with `-` a value), `gh run view --job <id> --log-failed`, `gh api --method=GET --paginate --slurp` for the PR's
   comments, reviews, and line comments, `gh api --method=GET --hostname=<host> repos/<owner>/<repo>/git/ref/heads/<base>`
@@ -2367,6 +2372,76 @@ Requirements R9.
   records approval, requester, branch and head at filing. The user may edit the title and body, not the workspace
   or base (422 `approval_workspace_changed`). Approval uses the Publish path. `decided` deletes the ask row.
   Nothing is pushed before approve; decline pushes nothing. Without this module the route answers 422 `not_supported`.
+- Task PR decisions (ADR 0263; grants and evidence in section 12). `open_pr` and `open_run_pr` still
+  file one ordinary approval. With a task grant, `github_pr_proposals` binds its ID, requester, branch pair,
+  repository, tips, exact text, grant and cumulative review digest. Only the proposal's own evidence recheck
+  can see past the pending approval. No new cumulative review can start while it waits.
+  - The original primary Project Agent gets a chat-bound delivery. `read_task_pr` and `decide_task_pr` use
+    `POST /api/bridge/task-pr/read` and `.../decide` with the parent credential, approval ID and version.
+    No HTTP receipt cache: recheck access each time. While pending, pages share one in-memory inspection
+    for the proposal version, which includes the evidence digest. Discard it when the proposal leaves pending
+    or retention deletes either chat or workspace. Decision and dispatch verify evidence again. The decision's
+    tool call ID travels in the body.
+    Read from offset zero through every page of the scope, plan attachments, lanes, proposal, reviews, tests,
+    proofs, gate results and cumulative diff. The server records the contiguous range served, not comprehension.
+    It never sends raw sessions, gate logs or chat history. Unreadable evidence goes manual rather than being cut.
+  - One explicit `open` or `open-and-merge` within the user's ceiling needs complete inspection and unchanged
+    evidence. `refer` gives a public reason. Missing evidence, revocation, changed chats, cancellation, delivery
+    failure, a turn without a decision or an interrupted inspection at restart leave the original manual route.
+    No retargeting or second question. Home and approval reads include optional `taskPr` status. The user can
+    `POST /api/github-pr/proposals/:id/takeover` with `{ version }` before editing. Manual approve or decline
+    also takes over before acting. The decision and manual paths compete for the same pending row.
+  - Before a send, changed tips can require fresh review. The user can `POST /api/github-pr/proposals/:id/withdraw`
+    with `{ version }` on a pending proposal or one released after failed verification. Check the same live grant,
+    clean checkout, destination and forward base ancestry. Only changed tips qualify. Retire the old approval as
+    `superseded`, not declined. No review starts automatically. A new proposal needs another cumulative certificate,
+    complete inspection and its own decision. A decline, takeover, referral or sent revision cannot use this route.
+  - `receiveTaskPr` records a claim in `github_pr_task_sends` and starts a durable `github-pr.task-send` job in
+    the decision transaction. One target (repository and branch) can have one claim. An in-process reservation
+    covers ordinary publication through adoption. The Git provider checks other pushes too, including `push_line`
+    and finished-run pushes. While a task approval is open use that approval, not the PR tab. A manual send
+    consumes delegation. Discovery skips a branch under publication before and after the GitHub lookup. It checks
+    the returned PR's repository and branch across workspaces. A pending task, claimed or opened target, or
+    retained lock for an unresolved send prevents unrelated adoption.
+  - Each send checks the exact proposal, live participants, grant, approval, run and cumulative evidence again.
+    Only the sending job's verification can expect its pushed tip, then the created number, instead of absence.
+    Record intent before each write. Push the full OID without force to the verified URL, requiring a new-branch
+    receipt. Create with the exact title, body, head, base and explicit GitHub repository. Verify the returned
+    number and canonical URL against the open same-repository non-draft PR, text, branches and both tips. Commit
+    adoption, watch, card move, approval completion, requester delivery and run finish together. Only the registered
+    task handler can complete that claimed version without a Home click. Home shows progress or recovery instructions.
+  - Restart can resume verification before push, after acknowledged push before create, or after a recorded create
+    receipt before adoption. A send intent without its receipt means an unknown outcome. Check the remote read-only,
+    never infer success or issue the call again. A pre-push blocker leaves the single manual approval. After dispatch,
+    an unverified result, partial push or interruption locks further sends and supersedes the approval. Inspect and
+    resolve on GitHub; the server does not undo a push, close a PR, or clear this lock automatically. Retention
+    drops the workspace records. For unresolved sends it keeps only hashes of the line and target to prevent reuse.
+  - Local changes or external writes can race the last read. An exact non-force push cannot substitute a different
+    commit or rewrite history, but could fast-forward a branch that appeared just before the push. A non-creation
+    receipt stops publication. GitHub creates by branch names, not expected OIDs. Either tip can move during create
+    or after verification. Revocation stops future sends, not one already dispatched. The job keeps delegated origin,
+    decision, version, operation times and number, never sets `merge_when_ready`, and permits no automatic updates.
+  - Adoption records the posted tip and arms only `open-and-merge`. `github_pr_task_events` records opening,
+    disarm, dispatch and outcome with actor, time and revision references. The existing watch never requests
+    automatic fixes for a delegated PR. It rechecks the grant, participants, approved proposal and exact
+    certificate. Only this check sees the original pre-publication comparison and the finished run as running;
+    the approval must now be approved and the live run finished. It verifies the owned clean tip, repository,
+    branch pair, original PR, text and both OIDs. A pinned GitHub GraphQL read checks close/reopen history,
+    unresolved threads, check count and merge state. Pending checks or required review wait. Any failure,
+    ambiguity, drift, revocation, cancellation or stopped watch permanently stops conditional merge.
+  - A ready poll sends one repository-pinned merge commit with `--match-head-commit` at the original head.
+    GitHub guards the head, not the base. The Merge button still works by explicit user confirmation after
+    disarm. Both paths and user updates share one durable dispatch claim. An interrupted or uncertain write
+    gets a read-only lookup, never another send. Check GitHub manually. Home and the owning chat get the result.
+  - Later changes, including finished-run merges, stay local. `push_line` and ordinary Push stay locked even
+    after revocation. With the first push intent Git stores line and destination hashes in `vcs_git_reviewed_lines`
+    to refuse those pushes if `github-pr` is disabled, even after deletion for an unresolved send.
+    The PR tab checks the pending diff and tips on a new revision or explicit refresh, not on every watch
+    poll. Refresh after a review finishes on the same commits. Only a fresh cumulative certificate covering
+    the posted tip too enables one user-confirmed fast-forward. Recheck the approved update, exact tips and
+    destination at dispatch. Push the pinned commit without force. As with opening, an external change can race
+    the last check; an unexpected push receipt locks further sends. Revocation does not prevent a separately
+    confirmed update. No update restores merge permission.
 - Resubmission (ADR 0244). `github_pr_declines` keeps the declined approval, requester, decision time, filed
   branch, head and base by workspace. A repeat decline replaces it; adopting a PR clears it. A bare decline
   starts no work. Only by direction, refile unchanged code with revised text without repeat review: same clean
@@ -2436,10 +2511,12 @@ Requirements R9.
 |---|---|
 | `GET /api/github-pr/workspaces/:id[?refresh=1]` | The status: publishable, form defaults, the PR, watch state and tries, the local head and uncommitted count. `refresh=1` asks GitHub first. |
 | `POST /api/github-pr/workspaces/:id/publish` `{ title, body, base, draft?, confirm: true }` | Pushes and opens the PR (201). An open PR is 409 `pr_exists`. |
-| `POST /api/github-pr/workspaces/:id/push` `{ confirm: true }` | Pushes new commits to the PR's branch. |
+| `POST /api/github-pr/workspaces/:id/push` `{ confirm: true }` | Pushes new commits to a nondelegated PR's branch. |
+| `POST /api/github-pr/workspaces/:id/update-preview` `{}` | User only. Returns the delegated PR's pending diff and exact reviewed target or blocker. |
+| `POST /api/github-pr/workspaces/:id/update` | User only. Confirm the preview's number, repository, line, base, base OID, posted head, local head and digest with `confirm: true`. |
 | `POST /api/github-pr/workspaces/:id/watch` `{ on }` | Turns the watch on (a new run of tries) or off. |
 | `POST /api/github-pr/workspaces/:id/merge` `{ confirm: true, headId }` | Merges the PR with a merge commit (ADR 0142). |
-| `DELETE /api/github-pr/workspaces/:id/merge-when-ready` | Turns off "merge when checks pass" (ADR 0164). No PR is 404 `no_pr`. |
+| `DELETE /api/github-pr/workspaces/:id/merge-when-ready` | Turns off "merge when checks pass" (ADR 0164) or stops conditional merge. No PR is 404 `no_pr`. |
 
 CLI: `pi-spore pr status <workspace> [--cached]`, `pi-spore pr open <workspace> [--title t] [--body b] [--base branch]
 [--draft]` (the form defaults fill what is not given), `pi-spore pr push <workspace>`, and `pi-spore pr watch
@@ -2946,9 +3023,61 @@ R11.
 - Agents (ADR 0100) reach cards through `CardsKey` from the bridge module: cards of their own project only, with
   `createdBy` and `changedBy` set to the agent and its workspace. A change or move by the user clears `changedBy`.
   A move by an agent is recorded with reason `agent`. `CardsKey.requestStart` checks the card and target, then files
-  a `card-start` approval (subject `{ cardId, target, model? }`); approving it starts the work as above, with the
+  a `card-start` approval (ordinary subject `{ cardId, target, model? }`); approving it starts the work as above, with the
   target and model the user chose (a changed subject is checked with the same schema), and tells the asking agent
   where it started.
+- **Task PR grants** ([ADR 0263](decisions/0263-task-pr-authority.md)). On `kanban_start_card` the primary
+  Project Agent supplies its parent credential even without a suggestion. The bridge files `taskPrStart` and
+  `scope` with the full `description` (otherwise the reason) and optional same-project `companionIds`. Listing
+  other cards requires a new run and an explicit combined description. Only the user can grant. Home keeps
+  **Ask first** selected regardless of `suggestion` (`ask`, `open`, `open-and-merge`). Changing target resets it.
+  Old requests, board starts and other chats cannot grant. Neither an existing workspace nor an existing
+  branch qualifies. The user may choose a new isolated workspace or new run on the start approval.
+  - User-only `POST /api/kanban/starts/:id/task-pr` takes the selected target. `github-pr` supplies
+    `TaskPrGrantsKey.setStartChecks` using Git publication inspection and GitHub repository verification.
+    Require one canonical destination and a local base branch at the remote commit. After creation verify the
+    new checkout, its branch, remote and absence of an existing remote branch or PR. Without verification,
+    only manual approval is available. Home shows all card titles and bodies, work, project, target, repository,
+    commit and consequences. The reply includes a server-authenticated version of that exact snapshot. Only
+    the user approval can add `prChoice: { version, level }` (`open` or `open-and-merge`). A stale version or
+    restart requires refresh and a new choice. An elevated mismatch fails visibly; never silently downgrade.
+  - Kanban checks the active requester, project and scope before creation and against the new checkout before
+    linking the card and queuing its brief. A run creates its own branch before checking it out as `existing`;
+    only a new run qualifies.
+  Attention commits the binding with the approval decision, never from a historical link or a notice.
+  `kanban_pr_grants` holds one immutable snapshot per approval and workspace. `kanban_pr_history` records the
+  binding and optional final revocation. `POST /api/kanban/workspaces/:id/task-pr/status` and `.../revoke`
+  return the record, history and any local blocker, or null status without a grant. Both require the user token.
+  The linked card, workspace or run details and PR tab show scope, history and permanent revocation before
+  and after publication. `kanban:task-pr` signals a refresh without carrying the record. Home shows
+  pending inspection, takeover, withdrawal for changed tips, dispatch or the original manual controls.
+  Status checks the live planner, workspace, run and exact linked card set and text, not the board columns.
+  Listing companions starts none. This is not a review, a live remote check or permission to send.
+  - The bridge records the first delegated card and chat at start. Only the original owner can attach
+    `taskRuns` to a plan confirmation for that grant. Only a plan with these named task runs can use
+    `request_human_input` with `homePlan` to file the versioned confirm directly on Home. `ask_project_agent` keeps the ordinary
+    eligibility and fallback rules. The server shows the fixed scope and named work, lanes and review pipelines
+    with the public summary and Yes action. Attention reads the typed decisions, not chat messages. A plan
+    without named runs cannot cover work. Keep amendments in new files; all approved versions must still match.
+  - Attach the workspace plan or actual run spec first. Name and attach the workspace brief for each work,
+    lane, review or update run. The executed brief must match its approved path and hash. For a lane also
+    name its card if any. The runs module records the matching approval at lane start and the integration commit at
+    merge. The pipeline records the work approval at start, even when it cannot certify the result. No retroactive
+    coverage. Missing, ambiguous, changed or partial evidence goes manual.
+  - `TaskPrReviewsKey.taskPrEvidence(workspaceId, expectedDigest?)` returns only the newest exact passing
+    certification. Supply the proposal digest again for revalidation. The GitHub module's server-only `taskPrRemote`
+    resolver uses `GitPublicationKey` to check a single remote, matching canonical GitHub fetch and push destinations,
+    full remote OIDs and forward ancestry from the previous base. It refuses URL rewrites and redirects. It verifies
+    the canonical GitHub repository and absence of the new branch and prior PR before publication. No bridge request
+    supplies these facts. For updates it verifies the tracked PR and posted tip. Only the user's confirmation
+    of the exact reviewed update authorizes a push (section 11e).
+  - An eligible normal pipeline can cover the full comparison. Otherwise `review_task_pr` needs an approved
+    named `review` or `update` and the active original orchestrator or coordinator. It starts at stage one on
+    a clean, owned final checkout. All lanes must be merged and covered, including those without cards. No worker,
+    fix, polish or cut. A later update also compares against the posted head. Coverage requires complete diffs,
+    unchanged artifacts, test manifests and regression proofs, session and model provenance, every configured
+    reviewer approving without findings, and all declared gates including check and test on this commit.
+    A different tip needs fresh review. A certificate grants no publication or merge permission.
 - **Delegated work notices** (R11.8). For a planner's approved start, Kanban sets `kanban_cards.delegated`
   with the link and brief for an ordinary workspace or a non-cancelled coordinator run in the same project.
   New and existing targets count. Linking a card to a lane preserves an approved start on the same run
@@ -3695,8 +3824,8 @@ See [ADR 0121](decisions/0121-retention.md). The workspaces module sweeps once a
 With `retention.days = N` (N > 0), it deletes data older than N days:
 
 - an archived workspace, counted from `archived_at`: its session folder, chats, deliveries, note receipts,
-  questions, approvals, review comments, PR records, action runs and logs, and Unity lease, then its row. A `removed` event on
-  `workspaces:list` drops it from the list.
+  questions, approvals, review comments, PR records, task PR grants and history, action runs and logs, and Unity
+  lease, then its row. A `removed` event on `workspaces:list` drops it from the list.
 - a closed chat, counted from `closed_at`: its session file, deliveries, questions, approvals, and row. The server
   forgets it too, so its id answers 404.
   A closed chat stays while an open fork of it has not started.

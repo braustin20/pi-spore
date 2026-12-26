@@ -365,6 +365,45 @@ it("requires an explicit approval and keeps a failed decision available for retr
   expect(choice("Approve").disabled).toBe(false);
 });
 
+it("waits for takeover of the displayed task proposal before enabling manual approval", async () => {
+  const inbox = inboxWith(question({}));
+  const request = inbox.items[0];
+  if (request?.kind !== "question") throw new Error("Missing question");
+  const version = "a".repeat(64);
+  const show = (state: "pending" | "manual"): Inbox => ({
+    ...inbox,
+    items: [
+      {
+        ...request,
+        kind: "approval",
+        approval: {
+          id: "pr",
+          kind: "workspace-pr",
+          agentId: "A1",
+          workspaceId: "W1",
+          title: "Publish map",
+          reason: "Review",
+          state: "open",
+          createdAt: 1,
+          subject: { workspaceId: "W1", title: "New map", body: "Changes", base: "main" },
+          taskPr: { approvalId: "pr", version, state, at: 1, plannerId: "planner" },
+        },
+      },
+    ],
+  });
+  const { click, choice, send, later } = await renderInbox(show("pending"));
+  await click(choice("Publish map"));
+  expect(() => choice("Approve")).toThrow();
+  await click(choice("Take over"));
+  expect(send).toHaveBeenCalledExactlyOnceWith("POST", "github-pr/proposals/pr/takeover", {
+    version,
+  });
+  expect(choice("Take over").disabled).toBe(true);
+  await later(show("manual"));
+  expect(choice("Approve").disabled).toBe(false);
+  expect(() => choice("Take over")).toThrow();
+});
+
 describe("the choices of a question on Home", () => {
   it("marks the recommended choice and no other", async () => {
     const { option } = await render(question({ choices: ["red", "blue"], recommended: 1 }));

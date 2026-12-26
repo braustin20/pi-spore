@@ -1,12 +1,20 @@
+import { createHash } from "node:crypto";
 import { realpath } from "node:fs/promises";
 import { relative, sep } from "node:path";
 import { ProjectsKey, type VcsProvider } from "@pi-spore/mod-projects/server";
-import { ApiError, type Exec, type ServerModule } from "@pi-spore/module-api";
-import { createGitChanges, createGitPublish } from "./changes.js";
+import {
+  ApiError,
+  type Exec,
+  GitPublicationKey,
+  type GitPushGuard,
+  type ServerModule,
+} from "@pi-spore/module-api";
+import { createGitChanges, createGitPublish, pushRemote } from "./changes.js";
 import { createGitConflictVerifier } from "./conflict.js";
 import { createGitEvidence } from "./evidence.js";
 import { git } from "./git.js";
 import { createGitIntegrate } from "./integrate.js";
+import { inspectGit, pushTarget } from "./publication.js";
 
 /** Copies pi-spore removes must sit inside its worktrees folder. This guards against deleting anything else. */
 function assertInside(parent: string, path: string): void {
@@ -92,7 +100,11 @@ async function startPoint(
   return { start: behind.code === 0 ? tip : base, warnings };
 }
 
-export function createGitProvider(exec: Exec, worktrees: string): VcsProvider {
+export function createGitProvider(
+  exec: Exec,
+  worktrees: string,
+  guard?: GitPushGuard,
+): VcsProvider {
   /** Why `git worktree remove` refuses without force: `status --porcelain` covers the index, the worktree, and
    * untracked files, which is the whole state the removal looks at. */
   const lostWorkMessage = async (path: string): Promise<string | undefined> => {
@@ -168,7 +180,7 @@ export function createGitProvider(exec: Exec, worktrees: string): VcsProvider {
     changes: createGitChanges(exec),
     evidence: createGitEvidence(exec),
     verifyConflict: createGitConflictVerifier(exec),
-    publish: createGitPublish(exec),
+    publish: createGitPublish(exec, guard),
     integrate: createGitIntegrate(exec),
   };
 }
@@ -178,6 +190,57 @@ export const vcsGitModule: ServerModule = {
   requires: ["projects"],
   core: true,
   setup(host) {
-    host.use(ProjectsKey).registerVcs(createGitProvider(host.exec, host.home.worktrees));
+    let guard: GitPushGuard | undefined;
+    host.store.migrate("vcs-git", [
+      "CREATE TABLE vcs_git_reviewed_lines (line_hash TEXT NOT NULL, target_hash TEXT PRIMARY KEY)",
+    ]);
+    const hash = (text: string) => createHash("sha256").update(text).digest("hex");
+    const target = (repository: string, line: string) =>
+      hash(`${repository.toLowerCase()}:${line}`);
+    host.provide(GitPublicationKey, {
+      holdUpdates(repository, line, held) {
+        if (held)
+          host.store.run(
+            "INSERT OR IGNORE INTO vcs_git_reviewed_lines VALUES (?,?)",
+            hash(line),
+            target(repository, line),
+          );
+        else
+          host.store.run(
+            "DELETE FROM vcs_git_reviewed_lines WHERE target_hash = ?",
+            target(repository, line),
+          );
+      },
+      inspect: inspectGit(host.exec),
+      pushTarget: async (path, line) =>
+        pushTarget(host.exec, path, await pushRemote(host.exec, path, line)),
+      guardPush(value) {
+        if (guard) throw new Error("Git push guard already registered");
+        guard = value;
+      },
+    });
+    host.use(ProjectsKey).registerVcs(
+      createGitProvider(host.exec, host.home.worktrees, async (path, line, destination) => {
+        if (guard) return guard(path, line, destination);
+        if (
+          host.store.get("SELECT 1 FROM vcs_git_reviewed_lines WHERE line_hash = ?", hash(line))
+        ) {
+          const { repository: name } = await destination();
+          if (
+            !name ||
+            host.store.get(
+              "SELECT 1 FROM vcs_git_reviewed_lines WHERE target_hash = ?",
+              target(name, line),
+            )
+          )
+            throw new ApiError(
+              409,
+              "reviewed_update_required",
+              "Enable github-pr and confirm a reviewed update in the PR tab",
+            );
+        }
+        return () => {};
+      }),
+    );
   },
 };

@@ -241,11 +241,110 @@ export const StartCardResponse = Type.Object({
 });
 export type StartCardResponse = Static<typeof StartCardResponse>;
 
+const nonblank = Type.String({ pattern: "\\S" });
+const strict = { additionalProperties: false };
+export const TaskPrScope = Type.Object(
+  {
+    description: Type.String({ pattern: "\\S", maxLength: 50_000 }),
+    companionIds: Type.Array(nonblank, { uniqueItems: true, maxItems: 50 }),
+  },
+  strict,
+);
+export type TaskPrScope = Static<typeof TaskPrScope>;
+
+/** Canonical GitHub names, never raw remote URLs or credentials. */
+export const TaskPrDestination = Type.Object(
+  {
+    repository: Type.String({ pattern: "^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$" }),
+    pushDestination: Type.String({ pattern: "^github\\.com/[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$" }),
+    base: nonblank,
+    initialOid: Type.String({ pattern: "^(?:[0-9a-f]{40}|[0-9a-f]{64})$" }),
+  },
+  strict,
+);
+export type TaskPrDestination = Static<typeof TaskPrDestination>;
+
+const TaskCard = Type.Object({ id: nonblank, title: nonblank, body: Body }, strict);
+export const TaskPrSnapshot = Type.Object(
+  {
+    approvalId: nonblank,
+    projectId: nonblank,
+    plannerId: nonblank,
+    plannerWorkspaceId: nonblank,
+    target: CardStartTarget,
+    destination: TaskPrDestination,
+    description: nonblank,
+    card: TaskCard,
+    companions: Type.Array(TaskCard),
+  },
+  strict,
+);
+export type TaskPrSnapshot = Static<typeof TaskPrSnapshot>;
+
+const level = Type.Union([Type.Literal("open"), Type.Literal("open-and-merge")]);
+const version = Type.String({ pattern: "^[0-9a-f]{64}$" });
+export const TaskPrPreview = Type.Object({ snapshot: TaskPrSnapshot, version }, strict);
+export type TaskPrPreview = Static<typeof TaskPrPreview>;
+
+export const TaskPrDecision = Type.Object(
+  {
+    snapshot: TaskPrSnapshot,
+    level,
+  },
+  strict,
+);
+export type TaskPrDecision = Static<typeof TaskPrDecision>;
+
+export const TaskPrGrant = Type.Object(
+  {
+    ...TaskPrDecision.properties,
+    workspaceId: nonblank,
+    line: nonblank,
+    runId: Type.Optional(nonblank),
+  },
+  strict,
+);
+export type TaskPrGrant = Static<typeof TaskPrGrant>;
+
+export const TaskPrStatus = Type.Object({
+  grant: TaskPrGrant,
+  blocked: Type.Optional(Type.String()),
+  history: Type.Array(
+    Type.Object({
+      event: Type.Union([Type.Literal("bound"), Type.Literal("revoked")]),
+      actor: Type.Literal("user"),
+      at: Type.Integer(),
+      reason: nonblank,
+    }),
+  ),
+});
+export type TaskPrStatus = Static<typeof TaskPrStatus>;
+
+export const TaskPrActivity = Type.Object({
+  at: Type.Integer(),
+  actor: Type.String(),
+  event: Type.String(),
+  reason: Type.String(),
+  reference: Type.Optional(Type.String()),
+});
+export type TaskPrActivity = Static<typeof TaskPrActivity>;
+export const TaskPrRecord = Type.Object({
+  status: Type.Union([TaskPrStatus, Type.Null()]),
+  activity: Type.Array(TaskPrActivity),
+  reserved: Type.Boolean(),
+});
+export type TaskPrRecord = Static<typeof TaskPrRecord>;
+
+const suggestion = Type.Optional(Type.Union([Type.Literal("ask"), level]));
 /** The subject of a `card-start` approval. */
 export const CardStartSubject = Type.Object(
   {
     cardId: Type.String({ minLength: 1 }),
     target: CardStartTarget,
+    scope: Type.Optional(TaskPrScope),
+    taskPrStart: Type.Optional(Type.Literal(true)),
+    suggestion,
+    prChoice: Type.Optional(Type.Object({ version, level }, strict)),
     /** The model of the new chat, when the user changed it on approval. */
     model: Type.Optional(ModelRef),
   },
@@ -287,7 +386,13 @@ export const BridgeUpdateCardRequest = Type.Object(
 export type BridgeUpdateCardRequest = Static<typeof BridgeUpdateCardRequest>;
 
 export const BridgeStartCardRequest = Type.Object(
-  { target: CardStartTarget, reason: Type.String({ minLength: 1, maxLength: 4_000 }) },
+  {
+    target: CardStartTarget,
+    reason: Type.String({ minLength: 1, maxLength: 4_000 }),
+    description: Type.Optional(TaskPrScope.properties.description),
+    companionIds: Type.Optional(TaskPrScope.properties.companionIds),
+    suggestion,
+  },
   { additionalProperties: false },
 );
 export type BridgeStartCardRequest = Static<typeof BridgeStartCardRequest>;

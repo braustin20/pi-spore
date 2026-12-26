@@ -1,3 +1,4 @@
+import type { TaskPrContext } from "@pi-spore/mod-pipelines/server";
 import { type BridgeCaller, defineInterface } from "@pi-spore/module-api";
 import type {
   AnswerLaneRequest,
@@ -23,7 +24,10 @@ import type {
  */
 export interface Runs {
   /** Creates a run, the same as POST /api/runs. The model is the coordinator chat's. */
-  create(request: CreateRunRequest, options?: { model?: string }): Promise<Run>;
+  create(
+    request: CreateRunRequest,
+    options?: { model?: string; requireSetup?: boolean },
+  ): Promise<Run>;
   /**
    * Adds a lane to the caller's run. 404 when the brief artifact does not exist; 400 when a `dependsOn` id is not a
    * lane of the run. A model above the worker role default's tier files a `lane-model` approval and the lane waits in
@@ -86,6 +90,8 @@ export interface Runs {
   laneOf(workspaceId: string): { runId: string; laneId: string } | undefined;
   /** The run whose workspace this is. */
   runOf(workspaceId: string): Run | undefined;
+  pendingPr(runId: string): string | null;
+  taskIntegration(runId: string): NonNullable<TaskPrContext["integration"]>;
   /** Runs after each change that `runs:list` publishes, so a reader of runs follows them without polling. */
   onChange(listener: () => void): void;
   /**
@@ -96,7 +102,10 @@ export interface Runs {
     open: (
       workspaceId: string,
       request: { title: string; body: string; base: string },
+      approval: Approval,
     ) => Promise<PullRequest>,
+    prepare?: (caller: BridgeCaller) => Promise<((approval: Approval) => void) | undefined>,
+    needsReviewedUpdate?: (workspaceId: string) => boolean,
   ): void;
   /**
    * Sets how a lane that names a card links it: the kanban module sets it, so runs does not depend on kanban.

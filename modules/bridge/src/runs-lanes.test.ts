@@ -2,7 +2,8 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { COORDINATOR_TOOLS } from "@pi-spore/mod-runs/server";
 import type { BridgeCaller, JobView } from "@pi-spore/module-api";
-import { TEST_TOKEN, type TestServer } from "@pi-spore/server-core/testing";
+import { SqliteStore } from "@pi-spore/server-core";
+import { createTestServer, TEST_TOKEN, type TestServer } from "@pi-spore/server-core/testing";
 import type { Lane, PipelineRun, Run } from "@pi-spore/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -47,6 +48,44 @@ afterEach(tearDown);
 const workspaceLabels = (server: TestServer): Record<string, string> =>
   (server.events.eventsOf("agents:working") as { workspaces?: Record<string, string> }[]).at(-1)
     ?.workspaces ?? {};
+
+it("preserves lane evidence and launch notices when upgrading either runs schema", async () => {
+  const migrate = vi.spyOn(SqliteStore.prototype, "migrate");
+  await start();
+  const migrations = migrate.mock.calls.find(([id]) => id === "runs")?.[1];
+  migrate.mockRestore();
+  if (!migrations) throw new Error("Missing runs migrations");
+
+  for (const task of [false, true]) {
+    const home = join(scratch, task ? "task" : "launch");
+    const seed = await createTestServer([], { home });
+    seed.store.migrate("runs", [
+      ...migrations.slice(0, 12),
+      task
+        ? `ALTER TABLE runs_lanes ADD COLUMN task_plan TEXT;
+           ALTER TABLE runs_lanes ADD COLUMN task_merge TEXT;`
+        : "ALTER TABLE runs_lanes ADD COLUMN launch_notice TEXT",
+    ]);
+    seed.store.run(`INSERT INTO runs_lanes
+      (id, run_id, name, wave, depends_on, brief, pipeline, state, created_at,
+       ${task ? "task_plan, task_merge" : "launch_notice"})
+      VALUES ('lane', 'run', 'Map', 1, '[]', 'brief', 'p', 'merged', 1,
+       ${task ? "'plan', 'commit'" : "'notice'"})`);
+    const applied = seed.store.migrationAppliedAt("runs", 13);
+    seed.close();
+
+    const { store } = await start({ home });
+    expect(store.migrationAppliedAt("runs", 13)).toBe(applied);
+    expect(store.migrationAppliedAt("runs", 14)).toBeDefined();
+    expect(
+      store.get("SELECT task_plan, task_merge, launch_notice FROM runs_lanes WHERE id = 'lane'"),
+    ).toEqual({
+      task_plan: task ? "plan" : null,
+      task_merge: task ? "commit" : null,
+      launch_notice: task ? null : "notice",
+    });
+  }
+});
 
 describe("creating a run", () => {
   it("makes run/<slug>-<short> at the base, a run workspace on it, and a coordinator chat", async () => {

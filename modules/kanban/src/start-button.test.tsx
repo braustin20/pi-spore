@@ -99,7 +99,8 @@ async function render(
       return { card: cards[0], history: [] };
     },
     send: sent,
-    subscribe: (_topic: string, onEvent: (event: unknown) => void) => {
+    subscribe: (topic: string, onEvent: (event: unknown) => void) => {
+      if (topic !== "kanban:board") return () => {};
       deliver = (next) => onEvent({ type: "board", cards: next });
       deliver(cards);
       return () => {};
@@ -108,6 +109,7 @@ async function render(
 
   const pages: WebPage[] = [];
   kanbanWeb.setup({
+    provide: () => {},
     api,
     addPage: (page: WebPage) => pages.push(page),
     use: (key: unknown) => {

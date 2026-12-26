@@ -76,6 +76,15 @@ const ConflictPr = Type.Object({
   headRefOid: ChangeComparison.properties.from,
 });
 
+const TaskPr = Type.Object({
+  ...GhPullRequest.properties,
+  url: Type.String({ pattern: "^https://[^/\\s]+/[^/\\s]+/[^/\\s]+/pull/[1-9]\\d*$" }),
+  isCrossRepository: Type.Literal(false),
+  headRefOid: ChangeComparison.properties.from,
+  baseRefOid: ChangeComparison.properties.from,
+  body: Type.String(),
+});
+
 const ConflictRef = Type.Object({
   url: Type.String(),
   ref: Type.String(),
@@ -271,6 +280,141 @@ export class Gh {
     }
   }
 
+  async verifyRepository(cwd: string, repository: string) {
+    const output = await this.ok(cwd, [
+      "repo",
+      "view",
+      `github.com/${repository}`,
+      "--json",
+      "nameWithOwner,url",
+    ]);
+    const repo = this.json(
+      Type.Object({ nameWithOwner: Type.String(), url: Type.String() }),
+      output,
+      "GitHub repository",
+    );
+    if (repo.nameWithOwner !== repository || repo.url !== `https://github.com/${repository}`)
+      throw new ApiError(409, "repository_changed", "GitHub repository changed");
+  }
+
+  async taskNumbers(cwd: string, repository: string, line: string) {
+    const output = await this.ok(cwd, [
+      "pr",
+      "list",
+      `--repo=github.com/${repository}`,
+      `--head=${line}`,
+      "--state=all",
+      "--limit=2",
+      "--json",
+      "number",
+    ]);
+    return this.json(
+      Type.Array(Type.Object({ number: Type.Integer({ minimum: 1 }) })),
+      output,
+      "GitHub branch PRs",
+    );
+  }
+
+  async taskView(cwd: string, repository: string, number: number) {
+    const fields = Object.keys(TaskPr.properties).join(",");
+    const output = await this.ok(cwd, [
+      "pr",
+      "view",
+      String(number),
+      `--repo=github.com/${repository}`,
+      "--json",
+      fields,
+    ]);
+    const pr = this.json(TaskPr, output, "GitHub task PR");
+    if (
+      pr.statusCheckRollup.some(
+        (c) =>
+          c.__typename === "CheckRun" &&
+          !["COMPLETED", "IN_PROGRESS", "PENDING", "QUEUED", "REQUESTED", "WAITING"].includes(
+            c.status,
+          ),
+      )
+    )
+      throw new ApiError(409, "unknown_check", "Unexpected task PR check status");
+    return { pr: toPullRequest(pr), body: pr.body, baseOid: pr.baseRefOid };
+  }
+
+  async reviewState(cwd: string, repository: string, pr: PullRequest, baseOid: string) {
+    const [owner, name] = repository.split("/");
+    const query = `query($owner:String!, $name:String!, $number:Int!) {
+      repository(owner:$owner,name:$name) { pullRequest(number:$number) {
+        url headRefOid baseRefOid mergeStateStatus autoMergeRequest { enabledAt }
+        timelineItems(first:1,itemTypes:[CLOSED_EVENT,REOPENED_EVENT]) { totalCount }
+        reviewThreads(first:100) { nodes { isResolved } pageInfo { hasNextPage } }
+        commits(last:1) { nodes { commit { oid statusCheckRollup { contexts(first:1) { totalCount } } } } }
+      } }
+    }`;
+    const output = await this.ok(cwd, [
+      "api",
+      "graphql",
+      "--hostname",
+      "github.com",
+      "-f",
+      `query=${query}`,
+      "-f",
+      `owner=${owner}`,
+      "-f",
+      `name=${name}`,
+      "-F",
+      `number=${pr.number}`,
+    ]);
+    const count = Type.Object({ totalCount: Type.Integer({ minimum: 0 }) });
+    const result = this.json(
+      Type.Object({
+        errors: Type.Optional(Type.Array(Type.Unknown(), { maxItems: 0 })),
+        data: Type.Object({
+          repository: Type.Object({
+            pullRequest: Type.Object({
+              url: Type.Literal(pr.url),
+              headRefOid: Type.Literal(pr.headId),
+              baseRefOid: Type.Literal(baseOid),
+              mergeStateStatus: Type.String(),
+              autoMergeRequest: Type.Null(),
+              timelineItems: count,
+              reviewThreads: Type.Object({
+                nodes: Type.Array(Type.Object({ isResolved: Type.Boolean() })),
+                pageInfo: Type.Object({ hasNextPage: Type.Literal(false) }),
+              }),
+              commits: Type.Object({
+                nodes: Type.Tuple([
+                  Type.Object({
+                    commit: Type.Object({
+                      oid: Type.Literal(pr.headId),
+                      statusCheckRollup: Type.Union([
+                        Type.Null(),
+                        Type.Object({ contexts: count }),
+                      ]),
+                    }),
+                  }),
+                ]),
+              }),
+            }),
+          }),
+        }),
+      }),
+      output,
+      "Task PR reviews",
+    ).data.repository.pullRequest;
+    if (result.timelineItems.totalCount) return "PR was closed or reopened";
+    if (result.reviewThreads.nodes.some((thread) => !thread.isResolved))
+      return "Unresolved review threads";
+    if (
+      (result.commits.nodes[0].commit.statusCheckRollup?.contexts.totalCount ?? 0) !==
+      pr.checks.length
+    )
+      return "Incomplete check results";
+    const pending = pr.checks.some((c) => c.state === "pending");
+    if (result.mergeStateStatus === "UNSTABLE" && pending) return;
+    if (result.mergeStateStatus === "BLOCKED" && (pr.review === "review_required" || pending))
+      return;
+    if (result.mergeStateStatus !== "CLEAN") return "GitHub has not confirmed clean mergeability";
+  }
+
   private async conflictJson<const S extends TSchema>(cwd: string, args: string[], schema: S) {
     const what = `gh ${args[0]} conflict evidence`;
     try {
@@ -322,11 +466,13 @@ export class Gh {
       title: string;
       body: string;
       draft: boolean;
+      repository?: string;
     },
   ) {
     const output = await this.ok(cwd, [
       "pr",
       "create",
+      ...(request.repository ? [`--repo=github.com/${request.repository}`] : []),
       `--base=${request.base}`,
       `--head=${request.line}`,
       `--title=${request.title}`,
@@ -341,8 +487,16 @@ export class Gh {
   }
 
   /** Merges with a merge commit if the PR head is still `headId`; the branch stays. */
-  async merge(cwd: string, number: number, headId: string): Promise<void> {
-    await this.ok(cwd, ["pr", "merge", String(number), "--merge", "--match-head-commit", headId]);
+  async merge(cwd: string, number: number, headId: string, repository?: string): Promise<void> {
+    await this.ok(cwd, [
+      "pr",
+      "merge",
+      String(number),
+      "--merge",
+      "--match-head-commit",
+      headId,
+      ...(repository ? [`--repo=github.com/${repository}`] : []),
+    ]);
   }
 
   /** The failed steps' log of a job, or the reason it could not be read. */

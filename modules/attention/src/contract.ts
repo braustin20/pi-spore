@@ -12,6 +12,7 @@ import type {
   ProjectQuestionReceipt,
   Question,
   RoutinePlan,
+  TaskPrProposalStatus,
   WorkspaceInquiry,
 } from "@pi-spore/shared";
 import type { Static, TSchema } from "typebox";
@@ -60,6 +61,20 @@ export interface PlanConfirmation {
   artifacts: RoutinePlan["artifacts"];
   revision: string;
   hashes: string[];
+  task?: {
+    approvalId: string;
+    runId?: string;
+    action: string;
+    summary: string;
+    runs: NonNullable<RoutinePlan["taskRuns"]>;
+  };
+}
+
+export interface TaskPlan extends PlanConfirmation {
+  task: NonNullable<PlanConfirmation["task"]>;
+  id: string;
+  agentId: string;
+  decision: { homeId: string } | { plannerId: string };
 }
 
 export interface ProjectQuestions {
@@ -68,7 +83,13 @@ export interface ProjectQuestions {
     eligible(caller: BridgeCaller, cardId?: string): boolean;
     hashes(caller: BridgeCaller, artifacts: RoutinePlan["artifacts"]): Promise<string[]>;
   }): void;
-  confirm(caller: BridgeCaller, plan: PlanConfirmation, call: ProjectCall): ProjectQuestionReceipt;
+  confirm(
+    caller: BridgeCaller,
+    plan: PlanConfirmation,
+    call: ProjectCall,
+    homeOnly?: boolean,
+  ): ProjectQuestionReceipt;
+  taskPlans(caller: BridgeCaller): TaskPlan[];
   failCancelled(isCancelled: (workspaceId: string) => boolean): void;
   setWorkerCheck(check: (caller: BridgeCaller, role: "planner" | "orchestrator") => void): void;
   inquire(
@@ -110,9 +131,12 @@ export interface ApprovalKind<S extends TSchema = TSchema> {
   /**
    * Carries out the approved request with the subject the user approved, which may differ from the filed one.
    * Returns what happened, for the asking agent. A throw leaves the approval open and answers the user with the
-   * error.
+   * error. Return a commit callback to store evidence from this attempt in the decision transaction.
    */
-  approve(subject: Static<S>, approval: Approval): Promise<string>;
+  approve(
+    subject: Static<S>,
+    approval: Approval,
+  ): Promise<string | { outcome: string; commit(): void }>;
   /**
    * Runs for an approve and for a decline, inside the transaction that stores the decision, with the decided
    * approval and its final subject. A throw rolls the decision back, so the approval stays open and the user gets
@@ -123,6 +147,15 @@ export interface ApprovalKind<S extends TSchema = TSchema> {
 
 /** Decision gates on Home. Only the user decides them, through the attention routes. */
 export interface Approvals {
+  setTaskPrHooks(hooks: {
+    status(approvalId: string): TaskPrProposalStatus | undefined;
+    beforeManual(approvalId: string): void;
+  }): (
+    approvalId: string,
+    version: string,
+    state: "approved" | "superseded",
+    outcome: string,
+  ) => void;
   register<S extends TSchema>(kind: ApprovalKind<S>): void;
   /** Open approvals and the last decision per workspace, for a returning gate owner. */
   current(kind: string): Approval[];

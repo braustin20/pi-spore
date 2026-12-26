@@ -81,6 +81,8 @@ export {
   AskProjectAgentRequest,
   AssignedReply,
   BridgeRunLog,
+  DecideTaskPr,
+  DecideTaskPrRequest,
   DeclineRequest,
   FileQuestionRequest,
   HomeNotice,
@@ -109,11 +111,15 @@ export {
   QuestionArtifact,
   QuestionOption,
   QuestionStep,
+  ReadTaskPr,
   ReplyToPeer,
   RoutinePlan,
   RunningItem,
   StartBridgeRunRequest,
   StepAnswer,
+  TakeOverTaskPr,
+  TaskPrPage,
+  TaskPrProposalStatus,
   WorkspaceInquiry,
 } from "./attention.js";
 export {
@@ -178,6 +184,15 @@ export {
   MoveCardRequest,
   StartCardRequest,
   StartCardResponse,
+  TaskPrActivity,
+  TaskPrDecision,
+  TaskPrDestination,
+  TaskPrGrant,
+  TaskPrPreview,
+  TaskPrRecord,
+  TaskPrScope,
+  TaskPrSnapshot,
+  TaskPrStatus,
   UpdateCardRequest,
 } from "./kanban.js";
 export {
@@ -298,6 +313,7 @@ export {
   SettingsView,
 } from "./projects.js";
 export {
+  ConfirmTaskUpdate,
   MergeRequest,
   OpenWorkspacePrRequest,
   PrCheck,
@@ -313,6 +329,7 @@ export {
   PullRequest,
   PushLineRequest,
   PushRequest,
+  TaskUpdate,
   WatchRequest,
   WorkspacePrSubject,
 } from "./pull-requests.js";

@@ -140,6 +140,9 @@ export const BridgeStartPipelineRequest = Type.Object(
     review: Type.Optional(
       Type.Object({ tests: Type.Array(TestProof) }, { additionalProperties: false }),
     ),
+    taskReview: Type.Optional(
+      Type.Object({ tests: Type.Array(TestProof) }, { additionalProperties: false }),
+    ),
   },
   { additionalProperties: false },
 );

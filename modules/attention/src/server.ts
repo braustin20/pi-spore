@@ -381,6 +381,15 @@ export const createAttentionModule = ({
   requires: ["projects", "workspaces", "agents"],
   core: true,
   setup(host) {
+    let taskPr: Parameters<Approvals["setTaskPrHooks"]>[0] | undefined;
+    const proposal = (row: ApprovalRow) =>
+      row.kind === "workspace-pr" || row.kind === "run-pr" ? taskPr : undefined;
+    const presented = (row: ApprovalRow) => {
+      const approval = toApproval(row);
+      const status = proposal(row)?.status(row.id);
+      if (status) approval.taskPr = status;
+      return approval;
+    };
     host.store.migrate("attention", MIGRATIONS);
     const vapid = ensureVapidKeys(join(host.home.root, "vapid.json"));
     const projects = host.use(ProjectsKey);
@@ -443,7 +452,7 @@ export const createAttentionModule = ({
       }
       for (const approval of host.store
         .all<ApprovalRow>("SELECT * FROM attention_approvals WHERE state = 'open'")
-        .map(toApproval)) {
+        .map(presented)) {
         const workspace = places.get(approval.workspaceId);
         if (!workspace) continue;
         const chat = chats.get(approval.agentId);
@@ -802,6 +811,22 @@ export const createAttentionModule = ({
       return kind;
     };
     const approvals: Approvals = {
+      setTaskPrHooks(hooks) {
+        if (taskPr) throw new Error("Task PR hooks already registered");
+        taskPr = hooks;
+        return (id, version, state, outcome) => {
+          const row = openApproval(id);
+          const task = proposal(row)?.status(id);
+          if (
+            !task ||
+            task.version !== version ||
+            (state === "approved" && task.state !== "claimed")
+          )
+            throw new ApiError(409, "task_pr_changed", "The task PR decision changed");
+          decide(row, state, row.subject, outcome, undefined, true);
+          changed();
+        };
+      },
       register: (kind) => {
         if (kinds.has(kind.kind))
           throw new Error(`Approval kind "${kind.kind}" is registered twice`);
@@ -879,10 +904,18 @@ export const createAttentionModule = ({
       return row;
     };
     /** Stores the decision and queues it for the asking agent in one transaction. */
-    const decide = (row: ApprovalRow, approved: boolean, subject: string, outcome: string) =>
+    const decide = (
+      row: ApprovalRow,
+      state: "approved" | "declined" | "superseded",
+      subject: string,
+      outcome: string,
+      commit?: () => void,
+      delegated = false,
+    ) =>
       host.store.transaction(() => {
         const now = host.now();
-        const state = approved ? "approved" : "declined";
+        const approved = state === "approved";
+        if (state === "declined") proposal(row)?.beforeManual(row.id);
         const { changes } = host.store.run(
           `UPDATE attention_approvals SET state = ?, subject = ?, outcome = ?, decided_at = ?
            WHERE id = ? AND state = 'open' AND subject = ?`,
@@ -901,26 +934,32 @@ export const createAttentionModule = ({
           outcome: outcome === "" ? null : outcome,
           decided_at: now,
         });
+        commit?.();
         kinds.get(row.kind)?.decided?.(decided.subject, decided, approved);
-        agents.deliver(row.agent_id, decisionMessage(decided, approved, outcome), "continuation");
+        if (!delegated)
+          agents.deliver(row.agent_id, decisionMessage(decided, approved, outcome), "continuation");
         return decided;
       });
 
     host.routes.get("/approvals", (c) => {
       const state = c.req.query("state");
-      if (state !== undefined && !["open", "approved", "declined"].includes(state))
-        throw new ApiError(400, "bad_query", '"state" must be open, approved, or declined');
+      if (state !== undefined && !["open", "approved", "declined", "superseded"].includes(state))
+        throw new ApiError(
+          400,
+          "bad_query",
+          '"state" must be open, approved, declined or superseded',
+        );
       const rows = state
         ? host.store.all<ApprovalRow>(
             "SELECT * FROM attention_approvals WHERE state = ? ORDER BY created_at DESC",
             state,
           )
         : host.store.all<ApprovalRow>("SELECT * FROM attention_approvals ORDER BY created_at DESC");
-      return c.json({ approvals: rows.map(toApproval) });
+      return c.json({ approvals: rows.map(presented) });
     });
 
     host.routes.get("/approvals/:id", (c) =>
-      c.json({ approval: toApproval(loadApproval(c.req.param("id"))) }),
+      c.json({ approval: presented(loadApproval(c.req.param("id"))) }),
     );
 
     host.routes.post("/approvals/:id/approve", async (c) => {
@@ -932,14 +971,17 @@ export const createAttentionModule = ({
         request.subject === undefined ? toApproval(row).subject : request.subject,
         `${row.kind} approval`,
       );
+      // Even a failed manual send must not restore a delegated decision.
+      proposal(row)?.beforeManual(row.id);
       deciding.add(row.id);
-      let outcome: string;
+      let result: Awaited<ReturnType<ApprovalKind["approve"]>>;
       try {
-        outcome = await kind.approve(subject, toApproval(row));
+        result = await kind.approve(subject, toApproval(row));
       } finally {
         deciding.delete(row.id);
       }
-      const approval = decide(row, true, JSON.stringify(subject), outcome);
+      const { outcome, commit } = typeof result === "string" ? { outcome: result } : result;
+      const approval = decide(row, "approved", JSON.stringify(subject), outcome, commit);
       changed();
       return c.json({ approval });
     });
@@ -947,7 +989,7 @@ export const createAttentionModule = ({
     host.routes.post("/approvals/:id/decline", async (c) => {
       const request = parseJsonBody(DeclineRequest, await c.req.text(), "decline request");
       const row = openApproval(c.req.param("id"));
-      const approval = decide(row, false, row.subject, request.note?.trim() ?? "");
+      const approval = decide(row, "declined", row.subject, request.note?.trim() ?? "");
       changed();
       return c.json({ approval });
     });

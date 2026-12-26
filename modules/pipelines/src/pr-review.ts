@@ -2,9 +2,11 @@ import { createHash } from "node:crypto";
 import type { PipelineRun, PipelineStage } from "@pi-spore/shared";
 import type { PrConflictTarget, PrDecline, PrRevision } from "./contract.js";
 import type { DiffRender } from "./diff.js";
+import type { TaskReview } from "./task-review.js";
 
 export interface PrReview extends Pick<PrDecline, "agentId" | "line" | "base"> {
   approvalId?: string;
+  task?: TaskReview;
   conflict?: PrConflictTarget;
   legacyRecovery?: true;
   ancestor?: string;

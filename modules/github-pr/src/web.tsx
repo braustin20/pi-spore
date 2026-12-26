@@ -3,6 +3,7 @@ import {
   type AttentionWeb,
   AttentionWebKey,
 } from "@pi-spore/mod-attention/web";
+import { TaskAuthorityKey, type TaskAuthorityView } from "@pi-spore/mod-kanban/web";
 import { WorkspaceViewKey } from "@pi-spore/mod-workspaces/web";
 import { useApi, type WebModule } from "@pi-spore/module-api";
 import {
@@ -12,6 +13,7 @@ import {
   type PrWatchState,
   type PullRequest,
   parse,
+  TaskUpdate,
   type Workspace,
   WorkspacePrSubject,
 } from "@pi-spore/shared";
@@ -115,7 +117,11 @@ function usePrStatus(workspace: Workspace, refreshOnOpen: boolean) {
   const act = async (method: "POST" | "DELETE", suffix: string, body: unknown) => {
     setError(undefined);
     try {
-      setStatus(parse(PrStatus, await api.send(method, `${path}/${suffix}`, body), "PR status"));
+      if (suffix === "revoke") {
+        await api.send("POST", `kanban/workspaces/${workspace.id}/task-pr/revoke`, {});
+        await load(false);
+      } else
+        setStatus(parse(PrStatus, await api.send(method, `${path}/${suffix}`, body), "PR status"));
       return true;
     } catch (caught) {
       setError(message(caught));
@@ -225,19 +231,101 @@ function PublishForm({
   );
 }
 
+function PendingUpdate({
+  status,
+  pr,
+  busy,
+  push,
+}: {
+  status: PrStatus;
+  pr: PullRequest;
+  busy: boolean;
+  push: (target: NonNullable<TaskUpdate["target"]>) => void;
+}) {
+  const api = useApi();
+  const [preview, setPreview] = useState<TaskUpdate>();
+  useEffect(() => {
+    let active = true;
+    setPreview(undefined);
+    api
+      .send("POST", `github-pr/workspaces/${status.workspaceId}/update-preview`, {})
+      .then((raw) => parse(TaskUpdate, raw, "task update"))
+      .then((value) => {
+        if (active) setPreview(value);
+      })
+      .catch((error) => {
+        if (active) setPreview({ diff: "", blocked: message(error) });
+      });
+    return () => {
+      active = false;
+    };
+  }, [api, status.workspaceId]);
+  const target = preview?.target;
+  return (
+    <section
+      aria-label="Pending update"
+      className="flex min-w-0 flex-col gap-2 text-sm [overflow-wrap:anywhere]"
+    >
+      <SectionLabel>Pending update</SectionLabel>
+      <p>
+        Fast-forward{" "}
+        <code>
+          {status.task?.repository}:{pr.line}
+        </code>{" "}
+        for #{pr.number} into <code>{pr.base}</code>.
+      </p>
+      <div className="text-xs text-muted">
+        Posted <code>{pr.headId}</code>
+        <br />
+        Local <code>{status.local.headId}</code>
+      </div>
+      {!preview ? (
+        <p>Checking review and tips…</p>
+      ) : preview.blocked ? (
+        <Notice tone="warn">{preview.blocked}</Notice>
+      ) : (
+        <p>Full PR and update reviewed. Gates passed.</p>
+      )}
+      {preview?.diff && (
+        <pre className="max-h-64 overflow-y-auto rounded-md border border-line bg-raised/40 p-2 text-xs whitespace-pre-wrap">
+          {preview.diff}
+        </pre>
+      )}
+      <p className="text-xs text-muted">One push only. Conditional merge stays off.</p>
+      <div>
+        <Button
+          size="sm"
+          variant="primary"
+          disabled={
+            busy ||
+            !target ||
+            target.headId !== status.local.headId ||
+            target.postedHead !== pr.headId
+          }
+          onClick={() => target && push(target)}
+        >
+          Push reviewed update…
+        </Button>
+      </div>
+    </section>
+  );
+}
+
 function PrView({
   status,
   pr,
+  refresh,
   act,
 }: {
   status: PrStatus;
   pr: PullRequest;
+  refresh: number;
   act: (method: "POST" | "DELETE", suffix: string, body: unknown) => Promise<boolean>;
 }) {
   const { confirm, dialog } = useConfirm();
   const [confirmPush, setConfirmPush] = useState(false);
   const [busy, setBusy] = useState(false);
-  const { watch } = status;
+  const { watch, task } = status;
   const watchShown = WATCH[watch.state];
   const unpushed = status.local.headId !== undefined && status.local.headId !== pr.headId;
   const run = async (work: () => Promise<boolean>) => {
@@ -255,6 +343,14 @@ function PrView({
     });
     if (!yes) return;
     await run(() => act("POST", "merge", { confirm: true, headId: pr.headId }));
+  };
+  const pushUpdate = async (target: NonNullable<TaskUpdate["target"]>) => {
+    const yes = await confirm({
+      title: "Push reviewed update?",
+      message: `Fast-forward ${target.repository}:${target.line} for PR #${target.number} into ${target.base}?\n\nFrom ${target.postedHead}\nTo ${target.headId}\n\nThis publishes only this revision. Conditional merge stays off.`,
+      confirmLabel: "Push update",
+    });
+    if (yes) await run(() => act("POST", "update", { ...target, confirm: true }));
   };
   const mergeButton = (
     <Button
@@ -276,7 +372,7 @@ function PrView({
             href={pr.url}
             target="_blank"
             rel="noreferrer"
-            className="min-w-0 flex-1 font-medium text-fg hover:text-accent-strong"
+            className="min-w-0 flex-1 font-medium text-fg [overflow-wrap:anywhere] hover:text-accent-strong"
           >
             <span className="text-muted">#{pr.number}</span> {pr.title}
             <ExternalLink aria-hidden="true" className="ml-1 inline size-3.5 text-muted" />
@@ -288,7 +384,7 @@ function PrView({
             {pr.line}
           </Chip>
           <ArrowRight aria-label="into" className="size-3.5 shrink-0 text-muted" />
-          <Chip mono title={pr.base}>
+          <Chip mono title={pr.base} className="min-w-0 shrink">
             {pr.base}
           </Chip>
         </div>
@@ -312,7 +408,72 @@ function PrView({
         )}
       </div>
 
-      {pr.state === "open" && unpushed && (
+      {task && (
+        <section
+          aria-label="Task PR"
+          className="flex flex-col gap-2 text-sm [overflow-wrap:anywhere]"
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <SectionLabel>Task PR</SectionLabel>
+            <Chip tone={task.armed ? "run" : "neutral"}>
+              {task.armed ? "Conditional merge on" : "Conditional merge off"}
+            </Chip>
+            {task.revoked && <Chip>Revoked</Chip>}
+          </div>
+          <p>{task.detail}</p>
+          {task.armed && (
+            <p className="text-xs text-muted">
+              Only this reviewed head can merge. GitHub locks the head, but the base can move after
+              the last check.
+            </p>
+          )}
+          {task.armed && status.mergeBlocked && <Notice>{status.mergeBlocked}</Notice>}
+          {pr.state === "open" && !task.revoked && (
+            <div className="flex flex-wrap gap-2">
+              {task.armed && (
+                <Button
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => void run(() => act("DELETE", "merge-when-ready", undefined))}
+                >
+                  Stop conditional merge
+                </Button>
+              )}
+              <Button
+                size="sm"
+                disabled={busy}
+                onClick={() => void run(() => act("POST", "revoke", {}))}
+              >
+                Revoke delegation
+              </Button>
+            </div>
+          )}
+          {pr.state === "open" && !task.revoked && (
+            <p className="text-xs text-muted">
+              Revocation is final. It cannot undo a call already sent.
+            </p>
+          )}
+        </section>
+      )}
+      {task && !task.locked && pr.state === "open" && unpushed && (
+        <PendingUpdate
+          key={JSON.stringify([
+            status.workspaceId,
+            task.repository,
+            pr.number,
+            pr.line,
+            pr.base,
+            pr.headId,
+            status.local.headId,
+            refresh,
+          ])}
+          status={status}
+          pr={pr}
+          busy={busy}
+          push={pushUpdate}
+        />
+      )}
+      {!task && pr.state === "open" && unpushed && (
         <Notice tone="warn">
           <p>The workspace has commits the PR does not have yet.</p>
           {confirmPush ? (
@@ -394,16 +555,22 @@ function PrView({
           <div className="flex items-center gap-2">
             <SectionLabel>Watch</SectionLabel>
             <Chip tone={watchShown.tone}>{watchShown.text}</Chip>
-            {watch.state !== "off" && (
+            {!task && watch.state !== "off" && (
               <span className="text-xs text-muted">
                 tries {watch.tries}/{watch.maxTries}
               </span>
             )}
           </div>
           <p className="text-xs text-muted">
-            pi-spore sends failed checks and review-bot comments to the worker, at most{" "}
-            {watch.maxTries} times in a row. It merges only when you chose "Open and merge when
-            checks pass".
+            {task ? (
+              "No automatic fixes or pushes. Stopping the watch ends conditional merge."
+            ) : (
+              <>
+                pi-spore sends failed checks and review-bot comments to the worker, at most{" "}
+                {watch.maxTries} times in a row. It merges only when you chose "Open and merge when
+                checks pass".
+              </>
+            )}
             {watch.polledAt ? ` Last look ${time(watch.polledAt)}.` : ""}
             {watch.nextPollAt && watch.state !== "off" ? ` Next ${time(watch.nextPollAt)}.` : ""}
           </p>
@@ -472,6 +639,10 @@ function PrView({
 /** The PR tab: publish the branch, then the PR's state, checks, and watch. */
 function PrTab({ workspace }: { workspace: Workspace }) {
   const { status, error, loading, load, act } = usePrStatus(workspace, true);
+  const [refresh, setRefresh] = useState(0);
+  const publish = status && !status.pr && status.publishable && (
+    <PublishForm key={workspace.id} status={status} workspace={workspace} act={act} />
+  );
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex shrink-0 items-center gap-2 border-b border-line px-3 py-2">
@@ -483,7 +654,7 @@ function PrTab({ workspace }: { workspace: Workspace }) {
             size="icon-sm"
             variant="ghost"
             aria-label="Refresh from GitHub"
-            onClick={() => void load(true)}
+            onClick={() => void load(true).then(() => setRefresh((n) => n + 1))}
           >
             <RefreshCw />
           </Button>
@@ -495,16 +666,21 @@ function PrTab({ workspace }: { workspace: Workspace }) {
             {error}
           </Notice>
         )}
-        {status &&
-          (status.pr ? (
-            <PrView status={status} pr={status.pr} act={act} />
-          ) : status.publishable ? (
-            <PublishForm key={workspace.id} status={status} workspace={workspace} act={act} />
-          ) : (
-            <EmptyState icon={GitPullRequest} title="No pull request">
-              {status.reason}
-            </EmptyState>
-          ))}
+        {status?.hasTaskGrant ? (
+          <div className="mx-3">
+            <TaskAuthority key={workspace.id} workspaceId={workspace.id} managed={!!status.task}>
+              {publish}
+            </TaskAuthority>
+          </div>
+        ) : (
+          publish
+        )}
+        {status?.pr && <PrView status={status} pr={status.pr} refresh={refresh} act={act} />}
+        {status && !status.pr && !status.publishable && (
+          <EmptyState icon={GitPullRequest} title="No pull request">
+            {status.reason}
+          </EmptyState>
+        )}
       </div>
     </div>
   );
@@ -544,6 +720,7 @@ function PrPanel({ workspace, onLoaded }: { workspace: Workspace; onLoaded: () =
   );
 }
 
+let TaskAuthority: TaskAuthorityView;
 let DeclineNote: AttentionWeb["DeclineNote"] | undefined;
 
 /** A `workspace-pr` approval on Home: the PR a chat wants to open. Approve may change the title and body, and opt in to merging. */
@@ -592,9 +769,10 @@ function WorkspacePrView({ approval, busy, approve, decline }: ApprovalViewProps
 
 export const githubPrWeb: WebModule = {
   id: "github-pr",
-  requires: ["workspaces", "attention"],
+  requires: ["workspaces", "attention", "kanban"],
   core: false,
   setup(host) {
+    TaskAuthority = host.use(TaskAuthorityKey);
     const attention = host.use(AttentionWebKey);
     DeclineNote = attention.DeclineNote;
     attention.addApprovalView("workspace-pr", WorkspacePrView);

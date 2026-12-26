@@ -46,6 +46,7 @@ function workspacePage(api: ApiClient) {
     addPage: (page: WebPage) => pages.push(page),
   } as unknown as WebHost);
   kanbanWeb.setup({
+    provide: () => {},
     api,
     addPage: (page: WebPage) => pages.push(page),
     use: () => ({

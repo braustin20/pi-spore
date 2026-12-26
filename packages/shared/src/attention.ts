@@ -117,10 +117,32 @@ export const AssignedReply = Type.Object(
 );
 export type AssignedReply = Static<typeof AssignedReply>;
 
+const namedRun = { name: requiredText(80), pipeline: requiredText(100), brief: requiredText(255) };
+const TaskRun = Type.Union([
+  Type.Object({ ...namedRun, kind: Type.Literal("work") }, strict),
+  Type.Object({ ...namedRun, kind: Type.Literal("review") }, strict),
+  Type.Object({ ...namedRun, kind: Type.Literal("update") }, strict),
+  Type.Object(
+    {
+      ...namedRun,
+      kind: Type.Literal("lane"),
+      cardId: Type.Optional(requestId),
+    },
+    strict,
+  ),
+]);
+
 export const RoutinePlan = Type.Object(
   {
     summary: requiredText(3400),
     action: requiredText(500),
+    taskRuns: Type.Optional(
+      Type.Array(TaskRun, {
+        minItems: 1,
+        maxItems: 64,
+        uniqueItems: true,
+      }),
+    ),
     artifacts: Type.Array(QuestionArtifact, { minItems: 1, maxItems: 6 }),
   },
   strict,
@@ -146,6 +168,10 @@ const AdviceRequest = Type.Object(
 export const AskProjectAgentRequest = Type.Union([
   AdviceRequest,
   Type.Object({ cardId: Type.Optional(requestId), plan: RoutinePlan }, strict),
+  Type.Object(
+    { cardId: requestId, plan: Type.Required(RoutinePlan, strict), homeOnly: Type.Literal(true) },
+    strict,
+  ),
 ]);
 export type AskProjectAgentRequest = Static<typeof AskProjectAgentRequest>;
 
@@ -280,10 +306,69 @@ export const ApprovalState = Type.Union([
   Type.Literal("open"),
   Type.Literal("approved"),
   Type.Literal("declined"),
+  Type.Literal("superseded"),
 ]);
 export type ApprovalState = Static<typeof ApprovalState>;
 
+const proposalVersion = Type.String({ pattern: "^[0-9a-f]{64}$" });
+const proposal = { approvalId: Type.String({ minLength: 1 }), version: proposalVersion };
+const prChoice = Type.Union([
+  Type.Literal("open"),
+  Type.Literal("open-and-merge"),
+  Type.Literal("refer"),
+]);
+export const ReadTaskPr = Type.Object(
+  { ...proposal, offset: Type.Integer({ minimum: 0 }) },
+  strict,
+);
+export type ReadTaskPr = Static<typeof ReadTaskPr>;
+export const TaskPrPage = Type.Object(
+  {
+    ...ReadTaskPr.properties,
+    text: Type.String(),
+    total: Type.Integer(),
+    nextOffset: Type.Optional(Type.Integer()),
+  },
+  strict,
+);
+export type TaskPrPage = Static<typeof TaskPrPage>;
+export const DecideTaskPr = Type.Object(
+  {
+    ...proposal,
+    decision: prChoice,
+    reason: requiredText(1000),
+  },
+  strict,
+);
+export type DecideTaskPr = Static<typeof DecideTaskPr>;
+export const DecideTaskPrRequest = Type.Object(
+  { ...DecideTaskPr.properties, callId: requiredText(512) },
+  strict,
+);
+export const TakeOverTaskPr = Type.Object({ version: proposalVersion }, strict);
+export const TaskPrProposalStatus = Type.Object(
+  {
+    ...proposal,
+    plannerId: Type.String(),
+    state: Type.Union([
+      Type.Literal("pending"),
+      Type.Literal("manual"),
+      Type.Literal("claimed"),
+      Type.Literal("opened"),
+      Type.Literal("blocked"),
+      Type.Literal("withdrawn"),
+    ]),
+    at: Type.Integer(),
+    decision: Type.Optional(prChoice),
+    withdrawable: Type.Optional(Type.Boolean()),
+    reason: Type.Optional(Type.String()),
+  },
+  strict,
+);
+export type TaskPrProposalStatus = Static<typeof TaskPrProposalStatus>;
+
 export const Approval = Type.Object({
+  taskPr: Type.Optional(TaskPrProposalStatus),
   id: Type.String(),
   /** Which gate, such as `card-start`. */
   kind: Type.String(),

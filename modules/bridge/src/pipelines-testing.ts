@@ -19,7 +19,7 @@ import {
 } from "@pi-spore/mod-agents/server";
 import { artifactsModule } from "@pi-spore/mod-artifacts/server";
 import { attentionModule } from "@pi-spore/mod-attention/server";
-import { createGithubPrModule } from "@pi-spore/mod-github-pr/server";
+import { createGithubPrModule, type GithubPrModuleOptions } from "@pi-spore/mod-github-pr/server";
 import { kanbanModule } from "@pi-spore/mod-kanban/server";
 import { memoryModule } from "@pi-spore/mod-memory/server";
 import { type Pipelines, PipelinesKey, pipelinesModule } from "@pi-spore/mod-pipelines/server";
@@ -28,7 +28,7 @@ import { runsModule } from "@pi-spore/mod-runs/server";
 import { vcsFolderModule } from "@pi-spore/mod-vcs-folder/server";
 import { vcsGitModule } from "@pi-spore/mod-vcs-git/server";
 import { workspacesModule } from "@pi-spore/mod-workspaces/server";
-import type { ServerModule } from "@pi-spore/module-api";
+import type { Exec, JobTimer, ServerModule } from "@pi-spore/module-api";
 import { createTestServer, type TestServer } from "@pi-spore/server-core/testing";
 import type { PipelineRun } from "@pi-spore/shared";
 import { bridgeModule } from "./server.js";
@@ -74,8 +74,13 @@ export async function start(
     home?: string;
     firstId?: number;
     startAt?: number;
+    timer?: JobTimer;
+    withoutPr?: boolean;
     env?: Record<string, string>;
     extraModules?: readonly ServerModule[];
+    exec?: Exec;
+    taskPrRemote?: GithubPrModuleOptions["taskPrRemote"];
+    receiveTaskPr?: GithubPrModuleOptions["receiveTaskPr"];
     roleDefaults?: AgentsModuleOptions["roleDefaults"];
   } = {},
 ) {
@@ -98,9 +103,15 @@ export async function start(
       attentionModule,
       kanbanModule,
       artifactsModule,
-      createGithubPrModule({
-        gh: { command: process.execPath, args: [FAKE_GH, join(scratch, "gh.json")] },
-      }),
+      ...(options.withoutPr
+        ? []
+        : [
+            createGithubPrModule({
+              gh: { command: process.execPath, args: [FAKE_GH, join(scratch, "gh.json")] },
+              ...(options.taskPrRemote && { taskPrRemote: options.taskPrRemote }),
+              ...(options.receiveTaskPr !== undefined && { receiveTaskPr: options.receiveTaskPr }),
+            }),
+          ]),
       pipelinesModule,
       runsModule,
       memoryModule,
@@ -109,6 +120,8 @@ export async function start(
     ],
     {
       listen: true,
+      ...(options.timer && { timer: options.timer }),
+      ...(options.exec && { exec: options.exec }),
       ...(options.home ? { home: options.home } : {}),
       ...(options.firstId ? { firstId: options.firstId } : {}),
       ...(options.startAt ? { startAt: options.startAt } : {}),

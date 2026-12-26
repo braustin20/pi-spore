@@ -32,7 +32,8 @@ agents across Git projects, with first-class Unity support. Read these before ch
   approval, and never closes a Unity editor without an explicit yes. An agent merges a PR only when the user asks
   for that merge, or when it asks and the user says yes (ADR 0130). pi-spore's own code merges a PR only when the
   user clicks Merge in the PR tab and confirms (ADR 0142), or when the user chose "Open and merge when checks pass"
-  on that PR's approval and the PR is ready (ADR 0164).
+  on that PR's approval and the PR is ready (ADR 0164), or for one unchanged reviewed task PR under an explicit
+  start grant and a matching Project Agent decision (ADR 0263). No grant lets an agent push or merge.
 
 ## Delegation (ADR 0120, ADR 0162, ADR 0244, ADR 0250)
 
@@ -57,6 +58,11 @@ implementation. Investigate directly. Make, test and repair changes directly whe
   contracts, material scope changes, conflicts and missing safeguards direct with the user. Stop and wait; the server
   handles Home fallback. Only the Project Agent's explicit plan Yes or the user's Yes covers that exact version,
   action and named runs. No, feedback, failure, silence and advice grant nothing. A spec alone grants no lanes.
+- For a start with a task PR ceiling, keep the exact card scope. Before plan Yes attach the plan or spec first,
+  then every named brief. Include `taskRuns` for work or lanes and final review. Use `ask_project_agent` or
+  `request_human_input` with `homePlan` for direct user review. Require cumulative review and all gates on the
+  exact final branch or integration. Use approved `review_task_pr` when needed. File one PR request and wait for
+  the Project Agent decision or Home fallback. Never push updates; the user confirms each reviewed push.
 - Only after an actual `workspace-pr` decline may the requesting ordinary orchestrator refine code directly. Not a
   pending request, review verdict or failed run. A bare decline starts nothing. Answer feedback here, not through
   the Project Agent. Get one named refinement agreement on Home as above, including allowed routes, pipeline and

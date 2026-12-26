@@ -1,6 +1,24 @@
-import type { PrDecline } from "@pi-spore/mod-pipelines/server";
+import type { ProjectCall } from "@pi-spore/mod-attention/server";
+import type { PrDecline, TaskPrEvidence } from "@pi-spore/mod-pipelines/server";
 import { type BridgeCaller, defineInterface } from "@pi-spore/module-api";
-import type { Approval, OpenWorkspacePrRequest, PrState } from "@pi-spore/shared";
+import type {
+  Approval,
+  DecideTaskPr,
+  OpenWorkspacePrRequest,
+  PrState,
+  ReadTaskPr,
+  TaskPrPage,
+  TaskPrProposalStatus,
+} from "@pi-spore/shared";
+
+export interface TaskPrTools {
+  read(caller: BridgeCaller, input: ReadTaskPr): Promise<TaskPrPage>;
+  decide(
+    caller: BridgeCaller,
+    input: DecideTaskPr,
+    call: ProjectCall,
+  ): Promise<TaskPrProposalStatus>;
+}
 
 export interface CachedPr {
   number: number;
@@ -17,6 +35,11 @@ export interface DeclinedPr extends PrDecline {
 
 /** What other modules set on the bridge. */
 export interface Bridge {
+  setTaskPrTools(tools: TaskPrTools): void;
+  currentProofs(proofs: TaskPrEvidence["proofs"]): boolean;
+  taskPrAttachments(
+    evidence: Pick<TaskPrEvidence, "plans" | "grant" | "proofs">,
+  ): Promise<Record<string, string>>;
   setCachedPrReader(read: CachedPrReader): void;
   setPrDeclineReader(read: (workspaceId: string) => DeclinedPr | undefined): void;
   /** Only the requesting ordinary chat, with no new approval pending. Not consent to edit. */

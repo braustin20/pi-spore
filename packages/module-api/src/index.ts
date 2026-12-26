@@ -1,5 +1,6 @@
 export { type AgentTokens, BRIDGE_CALLER, type BridgeCaller, bridgeCaller } from "./bridge.js";
 export { ApiError, ApiRequestError } from "./errors.js";
+export { type GitPublication, GitPublicationKey, type GitPushGuard } from "./git-publication.js";
 export { createInterfaceBroker } from "./interfaces.js";
 export {
   defineInterface,

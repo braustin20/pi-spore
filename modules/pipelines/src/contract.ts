@@ -1,3 +1,4 @@
+import type { TaskPlan } from "@pi-spore/mod-attention/server";
 import { type BridgeCaller, defineInterface } from "@pi-spore/module-api";
 import type {
   AnswerStageRequest,
@@ -5,8 +6,10 @@ import type {
   LatestPipeline,
   PipelineRun,
   PipelineTurn,
+  Run,
   StageQuestion,
   StageReport,
+  TaskPrGrant,
   TestProof,
   Workspace,
 } from "@pi-spore/shared";
@@ -31,6 +34,8 @@ export interface PrRevision {
 export interface StartRunRequest {
   pipeline: string;
   brief: string;
+  /** Workspace artifact the bridge read for this run. */
+  briefPath?: string;
   /** The slice's name, a label only. */
   name?: string;
   /** The slice fixes an observed bug: its regression tests need fail-first proofs. Default false. */
@@ -53,6 +58,51 @@ export interface StartRunRequest {
   cuts?: string[];
   /** Only the bridge's originating chat can review a declined proposal without a worker. */
   review?: { approvalId: string; tests: TestProof[] };
+  taskReview?: { tests: TestProof[] };
+}
+
+export interface TaskPrContext {
+  grant: TaskPrGrant;
+  integration?: {
+    run: Run;
+    lanes: { id: string; planId: string | null; mergeId: string | null }[];
+  };
+}
+
+/** A fresh verified destination, including proof of forward-only base movement from the requested ancestor. */
+export type TaskPrRemote = {
+  repository: string;
+  pushDestination: string;
+  line: string;
+  base: string;
+  baseOid: string;
+  baseAncestor: string;
+} & ({ kind: "open" } | { kind: "update"; number: number; postedHead: string });
+
+export interface TaskPrReader {
+  context(caller: BridgeCaller): TaskPrContext | undefined;
+  resolve(grant: TaskPrGrant, baseAncestor: string): Promise<TaskPrRemote>;
+}
+
+export interface TaskPrEvidence extends TaskPrContext {
+  remote: TaskPrRemote;
+  plans: TaskPlan[];
+  headId: string;
+  mergeBase: string;
+  comparison: string;
+  pipeline: PipelineRun;
+  gates: Record<string, { hash: string; repeatable: boolean }>;
+  sessions: { agentId: string; session: string; models: string[] }[];
+  manifests: {
+    runId: string;
+    workspaceId: string;
+    pipelineId: string;
+    name?: string;
+    planId?: string;
+    tests: TestProof[];
+  }[];
+  proofs: { workspaceId: string; path: string; revision: string; hash: string }[];
+  digest: string;
 }
 
 export interface PrConflictTarget extends ConflictRequest {
@@ -63,6 +113,13 @@ export interface PrConflictTarget extends ConflictRequest {
   workerLine: string;
   laneId?: string;
 }
+
+export interface TaskPrReviews {
+  setTaskPrReader(reader: TaskPrReader): void;
+  /** Newest exact certification only. Supply the proposal digest again before dispatch. Never permission to send. */
+  taskPrEvidence(workspaceId: string, expectedDigest?: string): Promise<TaskPrEvidence | undefined>;
+}
+export const TaskPrReviewsKey = defineInterface<TaskPrReviews>("pipelines", "task-pr-reviews");
 
 export interface Pipelines {
   /** Returns the tracked URL only if the current open PR still matches the request. */

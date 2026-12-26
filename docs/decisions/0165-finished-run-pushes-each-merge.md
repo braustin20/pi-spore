@@ -1,7 +1,8 @@
 # 0165. A merge into a finished run is pushed to its open PR
 
 - Status: Accepted; changes [0151](0151-run-cancel-handover-and-pr-approval.md) and
-  [0157](0157-finished-run-follows-the-active-chat.md) for finished runs
+  [0157](0157-finished-run-follows-the-active-chat.md) for finished runs; amended by
+  [0263](0263-task-pr-authority.md)
 - Date: 2026-11-09
 - Requirements: R7.3, R9.3
 

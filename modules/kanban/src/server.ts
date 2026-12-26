@@ -30,6 +30,7 @@ import {
 import { dueState, localDay } from "./board.js";
 import { cardContext, cardQuery } from "./context.js";
 import { type Cards, CardsKey, DelegationsKey } from "./contract.js";
+import { TASK_PR_TABLES, taskPrStarts } from "./task-pr.js";
 
 export * from "./contract.js";
 
@@ -87,6 +88,7 @@ const MIGRATIONS = [
    UPDATE kanban_note_receipts SET skipped_revision = observed_revision, observed_revision = NULL
      WHERE pending_since IS NULL;`,
   "ALTER TABLE kanban_cards ADD COLUMN delegated INTEGER NOT NULL DEFAULT 0",
+  TASK_PR_TABLES,
 ];
 
 /** The approval kind of `kanban_start_card`. */
@@ -192,6 +194,7 @@ export const kanbanModule: ServerModule = {
     const homeItems = host.use(HomeItemsKey);
     const runs = host.use(RunsKey);
     const memory = host.use(MemoryKey);
+    const taskPr = taskPrStarts(host, CARD_START);
     const starts: ((workspaceId: string, agentId: string, cardId: string) => void)[] = [];
     host.provide(DelegationsKey, {
       onStart: (listener) => starts.push(listener),
@@ -295,6 +298,7 @@ export const kanbanModule: ServerModule = {
     const publish = () => {
       const event: BoardEvent = { type: "board", cards: listCards({}) };
       host.events.publish(BOARD_TOPIC, event);
+      taskPr.changed();
       homeItems.changed();
     };
     // A card that is past due or due today waits for the user until it is done. Days are local, as on the board.
@@ -575,6 +579,7 @@ export const kanbanModule: ServerModule = {
         model?: string;
         origin: string;
         plannerRequest?: boolean;
+        verifyStart?: (workspace: Workspace) => Promise<void>;
       },
     ): Promise<StartCardResponse> => {
       const row = load(id);
@@ -621,7 +626,7 @@ export const kanbanModule: ServerModule = {
             name: row.title.slice(0, 120),
             ...(target.base ? { base: target.base } : {}),
           },
-          model === undefined ? {} : { model },
+          { ...(model === undefined ? {} : { model }), requireSetup: !!options.verifyStart },
         );
         workspace = workspaces.get(run.workspaceId);
       } else if (target.kind === "new") {
@@ -632,11 +637,14 @@ export const kanbanModule: ServerModule = {
           ...(target.line ? { line: target.line } : {}),
           ...(target.base ? { base: target.base } : {}),
         });
+        if (options.verifyStart && created.steps.some((step) => !step.ok))
+          throw new ApiError(409, "setup_failed", "Workspace setup failed; no task PR grant");
         workspace = created.workspace;
       } else workspace = existing as Workspace;
       const chatId =
         run?.coordinatorAgentId ??
         (await agents.activeWorker(workspace.id, model === undefined ? {} : { model })).id;
+      if (options.verifyStart) await options.verifyStart(workspace);
       host.store.transaction(() => {
         const coordinator = run ?? runs.runOf(workspace.id);
         const lane = runs.laneOf(workspace.id);
@@ -687,7 +695,20 @@ export const kanbanModule: ServerModule = {
         }
         const asking = workspaces.get(approval.workspaceId);
         const requester = agents.get(approval.agentId);
+        const grant = await taskPr.prepare(approval, subject);
+        const scope = subject.scope;
+        const context =
+          grant?.brief ??
+          (scope &&
+            [
+              scope.description,
+              ...(scope.companionIds.length && subject.target.kind === "run"
+                ? [`Listed companion cards (not started): ${scope.companionIds.join(", ")}`]
+                : []),
+              "No task PR authority. Use the ordinary approval.",
+            ].join("\n"));
         const result = await startCard(subject.cardId, subject.target, {
+          ...(grant ? { verifyStart: grant.verify } : {}),
           projectId: asking.projectId,
           plannerRequest:
             asking.planner &&
@@ -696,14 +717,14 @@ export const kanbanModule: ServerModule = {
             requester.role === "planner",
           confirmBlocked: true,
           ...(subject.model === undefined ? {} : { model: subject.model }),
-          origin: `The user approved starting it here, as an agent asked. The agent's reason: ${approval.reason}`,
+          origin: `The user approved starting it here, as an agent asked. The agent's reason: ${approval.reason}${context ? `\n\n${context}` : ""}`,
         });
-        if (result.run) {
-          return `Card "${result.card.title}" (${result.card.id}) started the new run "${result.workspace.name}" (run ${result.run.id}, workspace ${result.workspace.id}). Its brief went to the run's coordinator chat (${result.chatId}).`;
-        }
-        return `Card "${result.card.title}" (${result.card.id}) started in ${
-          result.created ? "the new" : "the existing"
-        } workspace "${result.workspace.name}" (${result.workspace.id}). Its brief went to that workspace's worker chat (${result.chatId}).`;
+        const outcome = result.run
+          ? `Card "${result.card.title}" (${result.card.id}) started the new run "${result.workspace.name}" (run ${result.run.id}, workspace ${result.workspace.id}). Its brief went to the run's coordinator chat (${result.chatId}).`
+          : `Card "${result.card.title}" (${result.card.id}) started in ${
+              result.created ? "the new" : "the existing"
+            } workspace "${result.workspace.name}" (${result.workspace.id}). Its brief went to that workspace's worker chat (${result.chatId}).`;
+        return grant ? { outcome, commit: () => grant.bind(result) } : outcome;
       },
     });
 
@@ -721,8 +742,17 @@ export const kanbanModule: ServerModule = {
       get: (id) => toCard(load(id)),
       create: (request, by) => createCard(request, by),
       update: (id, request, by) => updateCard(id, request, by),
-      requestStart: (caller, cardId, request) => {
+      requestStart: (caller, cardId, request, scope) => {
         const own = workspaces.get(caller.workspaceId);
+        if (scope) {
+          if (caller.readOnly)
+            throw new ApiError(
+              403,
+              "wrong_chat",
+              "Read-only callers cannot request task PR authority",
+            );
+          taskPr.planner(caller.workspaceId, caller.agentId);
+        }
         const row = load(cardId);
         // Another project's card looks like it does not exist.
         if (row.project_id !== own.projectId)
@@ -745,7 +775,15 @@ export const kanbanModule: ServerModule = {
           kind: CARD_START,
           title: `Start card "${card.title}" in ${describeTarget(request.target)}${blocked}`,
           reason: request.reason,
-          subject: { cardId: card.id, target: request.target },
+          subject: {
+            cardId: card.id,
+            target: request.target,
+            ...(scope && {
+              scope,
+              ...(taskPr.enabled() && { taskPrStart: true }),
+              ...(request.suggestion && { suggestion: request.suggestion }),
+            }),
+          },
         });
       },
     });
@@ -793,6 +831,7 @@ export const kanbanModule: ServerModule = {
     // no longer blocks, so its blocker links go.
     workspaces.beforeDeleteWorkspace(async (workspace) => {
       host.store.transaction(() => {
+        host.store.run("DELETE FROM kanban_pr_grants WHERE workspace_id = ?", workspace.id);
         host.store.run("DELETE FROM kanban_note_receipts WHERE workspace_id = ?", workspace.id);
         host.store.run(
           "UPDATE kanban_cards SET workspace_id = NULL, delegated = 0, archived_at = ? WHERE workspace_id = ?",

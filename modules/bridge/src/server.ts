@@ -2,8 +2,13 @@ import { createHash } from "node:crypto";
 import { ActionsKey } from "@pi-spore/mod-actions/server";
 import { AgentsKey } from "@pi-spore/mod-agents/server";
 import { type ArtifactOwner, ArtifactsKey } from "@pi-spore/mod-artifacts/server";
-import { ProjectPeersKey, ProjectQuestionsKey, QuestionsKey } from "@pi-spore/mod-attention/server";
-import { CardsKey, DelegationsKey } from "@pi-spore/mod-kanban/server";
+import {
+  type PlanConfirmation,
+  ProjectPeersKey,
+  ProjectQuestionsKey,
+  QuestionsKey,
+} from "@pi-spore/mod-attention/server";
+import { CardsKey, DelegationsKey, TaskPrGrantsKey } from "@pi-spore/mod-kanban/server";
 import { LatestPipelineKey, PipelinesKey } from "@pi-spore/mod-pipelines/server";
 import { ProjectsKey } from "@pi-spore/mod-projects/server";
 import { RunsKey } from "@pi-spore/mod-runs/server";
@@ -32,6 +37,7 @@ import {
   type Card,
   type CardColumn,
   CutLaneRequest,
+  DecideTaskPrRequest,
   DeclineLaneRequest,
   FileQuestionRequest,
   MergeLaneRequest,
@@ -42,6 +48,7 @@ import {
   PushLineRequest,
   parse,
   parseJsonBody,
+  ReadTaskPr,
   RecheckGateRequest,
   ReviseLaneRequest,
   type RoutinePlan,
@@ -49,11 +56,12 @@ import {
   StartBridgeRunRequest,
   StartLaneRequest,
   slugify,
+  type TaskPrScope,
   type Workspace,
   WorkspaceInquiry,
 } from "@pi-spore/shared";
 
-import { type Bridge, BridgeKey, type CachedPrReader } from "./contract.js";
+import { type Bridge, BridgeKey, type CachedPrReader, type TaskPrTools } from "./contract.js";
 import { registerDelegatedNotices } from "./delegated-notices.js";
 import { registerMemory } from "./memory.js";
 import { digest } from "./memory-consent.js";
@@ -142,6 +150,8 @@ export const bridgeModule: ServerModule = {
         card_id TEXT NOT NULL,
         PRIMARY KEY (run_id, card_id)
       )`,
+      `ALTER TABLE bridge_delegation_stops ADD COLUMN original_chat TEXT;
+       ALTER TABLE bridge_delegation_stops ADD COLUMN original_card TEXT;`,
     ]);
     registerMemory(host, readProjectStatus);
     const suppressReport = registerDelegatedNotices(host);
@@ -154,7 +164,46 @@ export const bridgeModule: ServerModule = {
       requireWorker(caller, "orchestrator");
       return decline;
     };
+    let taskPr: TaskPrTools | undefined;
     host.provide(BridgeKey, {
+      setTaskPrTools(tools) {
+        if (taskPr) throw new Error("Task PR tools already registered");
+        taskPr = tools;
+      },
+      currentProofs: (proofs) =>
+        proofs.every(
+          ({ workspaceId, path, revision }) =>
+            artifacts.revision({ scope: "workspace", id: workspaceId }, path) === revision,
+        ),
+      async taskPrAttachments({ plans, grant, proofs }) {
+        const text: Record<string, string> = {};
+        const append = (bytes: Buffer, hash: string | undefined) => {
+          if (
+            !hash ||
+            createHash("sha256").update(bytes).digest("hex") !== hash ||
+            bytes.includes(0)
+          )
+            throw new Error("Task PR attachment changed or unreadable");
+          text[hash] = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+        };
+        for (const plan of plans) {
+          for (const [i, file] of plan.artifacts.entries()) {
+            const { bytes } =
+              file.scope === "workspace"
+                ? await artifacts.readEvidence(grant.workspaceId, file.path)
+                : await artifacts.read(
+                    { scope: "project", id: grant.snapshot.projectId },
+                    file.path,
+                  );
+            append(bytes, plan.hashes[i]);
+          }
+        }
+        for (const proof of proofs) {
+          const { bytes } = await artifacts.readEvidence(proof.workspaceId, proof.path);
+          append(bytes, proof.hash);
+        }
+        return text;
+      },
       declinedPr,
       setCachedPrReader(read) {
         if (cachedPr) throw new Error("The bridge module already has a cached PR reader");
@@ -332,7 +381,25 @@ export const bridgeModule: ServerModule = {
       refuseReadOnly(caller, "start work");
       refuseCoordinator(caller);
       const request = parseJsonBody(BridgeStartCardRequest, await c.req.text(), "start request");
-      const approval = cards.requestStart(caller, c.req.param("id"), request);
+      const id = c.req.param("id");
+      const proof = c.req.header("x-spore-evidence");
+      const { description, companionIds, suggestion, target } = request;
+      let scope: TaskPrScope | undefined;
+      if (proof || description !== undefined || companionIds || suggestion) {
+        requirePlanner(caller, proof);
+        if (
+          companionIds?.length &&
+          (target.kind !== "run" || !description || companionIds.includes(id))
+        )
+          throw new ApiError(
+            400,
+            "bad_companions",
+            "List other cards only for a new run and describe the complete combined work",
+          );
+        for (const companion of companionIds ?? []) ownCard(caller, companion);
+        scope = { description: description ?? request.reason, companionIds: companionIds ?? [] };
+      }
+      const approval = cards.requestStart(caller, id, request, scope);
       return c.json({ approval }, 201);
     });
 
@@ -430,6 +497,11 @@ export const bridgeModule: ServerModule = {
       refusePlanner(caller, "start pipeline runs");
       const request = parseJsonBody(BridgeStartPipelineRequest, await c.req.text(), "pipeline run");
       const brief = await readBrief(caller, request.brief);
+      if (request.taskReview) {
+        requireAsker(caller, c.req.header("x-spore-evidence"));
+        if (request.review || !request.name)
+          throw new ApiError(400, "bad_request", "Name one approved task review");
+      }
       const decline = request.review && (await declinedPr(caller));
       if (request.review && !decline)
         throw new ApiError(
@@ -438,10 +510,12 @@ export const bridgeModule: ServerModule = {
           "Only the chat of a declined PR can request review",
         );
       const run = await pipelines.start(caller.workspaceId, {
+        ...(request.taskReview && { taskReview: request.taskReview }),
         ...(decline && request.review
           ? { review: { approvalId: decline.approvalId, tests: request.review.tests } }
           : {}),
         pipeline: request.pipeline ?? "default",
+        briefPath: request.brief,
         brief,
         askingAgentId: caller.agentId,
         ...(request.name === undefined ? {} : { name: request.name }),
@@ -646,6 +720,21 @@ export const bridgeModule: ServerModule = {
       if (caller.readOnly || !isParent(caller, proof))
         throw new ApiError(403, "wrong_chat", "This requires the active Project Agent itself");
     };
+    for (const action of ["read", "decide"]) {
+      host.routes.post(`/task-pr/${action}`, async (c) => {
+        const caller = bridgeCaller(c);
+        const body = await c.req.text();
+        requirePlanner(caller, c.req.header("x-spore-evidence"));
+        if (!taskPr) throw new ApiError(409, "task_pr_unavailable", "No task PR handler");
+        // A cached HTTP response would skip the parent credential and live proposal checks.
+        if (c.req.header("idempotency-key") !== undefined)
+          throw new ApiError(400, "unexpected_receipt", "Do not cache task PR responses");
+        if (action === "read")
+          return c.json(await taskPr.read(caller, parseJsonBody(ReadTaskPr, body, "task PR read")));
+        const { callId, ...input } = parseJsonBody(DecideTaskPrRequest, body, "task PR decision");
+        return c.json(await taskPr.decide(caller, input, projectCall(caller, callId, body)));
+      });
+    }
     host.routes.get("/project-peers", (c) => {
       const caller = bridgeCaller(c);
       requirePlanner(caller, c.req.header("x-spore-evidence"));
@@ -717,6 +806,7 @@ export const bridgeModule: ServerModule = {
       return cardId ?? linked[0]?.id;
     };
     const delegations = host.use(DelegationsKey);
+    const grants = host.use(TaskPrGrantsKey);
     const revision = (caller: BridgeCaller, files: RoutinePlan["artifacts"]) => {
       const stamps = files.map(({ scope, path }) =>
         artifacts.revision(artifactOwner(caller, scope), path),
@@ -769,7 +859,7 @@ export const bridgeModule: ServerModule = {
         return c.json(replay, 201);
       }
       if ("plan" in request) {
-        const { summary, action, artifacts: files } = request.plan;
+        const { summary, action, artifacts: files, taskRuns } = request.plan;
         if (files[0]?.scope !== "workspace")
           throw new ApiError(400, "plan_required", "Attach the workspace plan first");
         const stamp = revision(caller, files);
@@ -779,15 +869,76 @@ export const bridgeModule: ServerModule = {
             "artifact_unavailable",
             "Expected regular, unprotected plan artifacts",
           );
+        let scope = "";
+        let task: PlanConfirmation["task"];
+        if (taskRuns) {
+          const grant = grants.status(workspace.id)?.grant;
+          if (
+            !grant ||
+            grant.snapshot.card.id !== request.cardId ||
+            !host.store.get(
+              "SELECT 1 FROM bridge_delegation_stops WHERE workspace_id = ? AND original_chat = ? AND original_card = ?",
+              workspace.id,
+              caller.agentId,
+              request.cardId,
+            )
+          )
+            throw new ApiError(
+              409,
+              "task_missing",
+              "Expected the original task and its primary card",
+            );
+          const { approvalId, description, card, companions } = grant.snapshot;
+          const ids = [card, ...companions].map((item) => item.id);
+          for (const run of taskRuns) {
+            if (
+              files[0].path === run.brief ||
+              !files.some((file) => file.scope === "workspace" && file.path === run.brief) ||
+              (run.kind === "lane" &&
+                (!grant.runId || (run.cardId && !ids.includes(run.cardId)))) ||
+              (run.kind === "work" && grant.runId)
+            )
+              throw new ApiError(
+                400,
+                "bad_task_plan",
+                "Name only this task's work and attach every run brief",
+              );
+          }
+          task = {
+            approvalId,
+            ...(grant.runId && { runId: grant.runId }),
+            summary,
+            action,
+            runs: taskRuns,
+          };
+          scope = [
+            "",
+            `Task ${approvalId} (cards ${ids.join(", ")}): ${description}`,
+            `${grant.runId ? "Run spec" : "Plan"}: ${files[0].path}`,
+            ...taskRuns.map(
+              (run) =>
+                `- ${run.kind}: ${run.name} (${run.pipeline}), ${run.brief}${run.kind === "lane" ? `, card: ${run.cardId ?? "none"}` : ""}`,
+            ),
+            "Independent cumulative review and all gates. No PR permission.",
+          ].join("\n\n");
+        }
+        const prompt = `**Is this the shared understanding?**\n\n${summary}${scope}\n\n**Yes: ${action}**`;
+        if (prompt.length > 4000)
+          throw new ApiError(
+            400,
+            "plan_too_long",
+            "Shorten the plan confirmation to 4000 characters",
+          );
         const plan = {
           ...(request.cardId && { cardId: request.cardId }),
-          prompt: `**Is this the shared understanding?**\n\n${summary}\n\n**Yes: ${action}**`,
+          ...(task && { task }),
+          prompt,
           artifacts: files,
           revision: stamp,
           hashes: await hashes(caller, files),
         };
         requireAsker(caller, proof);
-        const receipt = projectQuestions.confirm(caller, plan, call);
+        const receipt = projectQuestions.confirm(caller, plan, call, "homeOnly" in request);
         suppressReport(caller.agentId);
         return c.json(receipt, 201);
       }

@@ -338,8 +338,7 @@ export function registerRunTools(pi: ExtensionAPI, client: BridgeClient, env: Br
     label: "Ask to open the run's PR",
     description:
       "Ask the user to open the one PR of this run, then end your turn. Call it only when every lane is merged or " +
-      "declined. Nothing is sent to GitHub until the user approves on pi-spore's Home page; they may edit the title " +
-      "and body or decline. It never merges the PR. The decision arrives as a new user message.",
+      "declined. One Home approval unless the user delegated this task PR and the Project Agent decides on the reviewed integration. Wait for the result.",
     promptSnippet: "Ask the user to open the run's PR once every lane is merged or declined",
     promptGuidelines: ["Call open_run_pr alone, as the last tool call of your turn, then stop."],
     parameters: Type.Object({

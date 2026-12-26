@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import type { ChangeOps, PublishOps, WorkspaceLocation } from "@pi-spore/mod-projects/server";
-import { ApiError, type Exec } from "@pi-spore/module-api";
+import { ApiError, type Exec, type GitPushGuard } from "@pi-spore/module-api";
 import { readFileInside } from "@pi-spore/module-api/node";
 import {
   ChangeComparison,
@@ -13,6 +13,7 @@ import {
   FileDiff,
   parse,
 } from "@pi-spore/shared";
+import { pushRef, pushTarget } from "./publication.js";
 
 /** Flags for every diff: no color, no user diff drivers, renames found. Output then has one fixed format. */
 export const DIFF_FLAGS = ["--no-color", "--no-ext-diff", "--no-textconv", "-M"] as const;
@@ -280,7 +281,11 @@ export function createGitChanges(exec: Exec): ChangeOps & {
       case "staged":
         return { old: await head(cwd) };
       case "line": {
-        const [base, ...otherBases] = await baseCommits(cwd, scope.base);
+        // A pinned comparison must not pick up a same-named tracking branch.
+        const [base, ...otherBases] =
+          uniqueFork && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(scope.base)
+            ? ([await baseCommit(cwd, scope.base)] as const)
+            : await baseCommits(cwd, scope.base);
         const tip = await head(cwd);
         if (!tip) return { old: base, new: base };
         // Given more than two commits, git returns the merge base of the first and a hypothetical merge of
@@ -503,47 +508,53 @@ export function createGitChanges(exec: Exec): ChangeOps & {
   };
 }
 
+export async function pushRemote(exec: Exec, cwd: string, line: string) {
+  const configured = await exec("git", ["config", "--get", `branch.${line}.remote`], {
+    cwd,
+    timeoutMs: 30_000,
+  });
+  let remote = configured.code === 0 ? configured.stdout.trim() : "";
+  if (!remote) {
+    const remotes = (await runner(exec)(cwd, ["remote"])).split("\n").filter(Boolean);
+    if (remotes.includes("origin")) remote = "origin";
+    else if (remotes.length === 1) remote = remotes[0] as string;
+    else if (remotes.length === 0) {
+      throw new ApiError(409, "no_remote", "The repository has no remote to push to");
+    } else {
+      throw new ApiError(
+        409,
+        "no_remote",
+        `The repository has several remotes and none is "origin": ${remotes.join(", ")}`,
+      );
+    }
+  }
+  return remote;
+}
+
 /** Pushes a branch to its remote without force: a rejected push is an error, never a rewrite. */
-export function createGitPublish(exec: Exec): PublishOps {
+export function createGitPublish(exec: Exec, guard?: GitPushGuard): PublishOps {
   const run = runner(exec);
   return {
     async push(location: WorkspaceLocation, line: string, pinnedHeadId?: string) {
       const cwd = location.path;
-      const configured = await exec("git", ["config", "--get", `branch.${line}.remote`], {
-        cwd,
-        timeoutMs: 30_000,
-      });
-      let remote = configured.code === 0 ? configured.stdout.trim() : "";
-      if (!remote) {
-        const remotes = (await run(cwd, ["remote"])).split("\n").filter(Boolean);
-        if (remotes.includes("origin")) remote = "origin";
-        else if (remotes.length === 1) remote = remotes[0] as string;
-        else if (remotes.length === 0) {
-          throw new ApiError(409, "no_remote", "The repository has no remote to push to");
-        } else {
-          throw new ApiError(
-            409,
-            "no_remote",
-            `The repository has several remotes and none is "origin": ${remotes.join(", ")}`,
-          );
-        }
-      }
+      const remote = await pushRemote(exec, cwd, line);
       const branch = `refs/heads/${line}`;
-      const result = await exec(
-        "git",
-        ["push", "--porcelain", "--set-upstream", remote, `${pinnedHeadId ?? branch}:${branch}`],
-        { cwd, timeoutMs: 300_000, env: { GIT_TERMINAL_PROMPT: "0" } },
-      );
-      if (result.code !== 0) {
-        const message = result.stderr.trim() || result.stdout.trim();
-        throw new ApiError(409, "push_failed", `git push to ${remote} failed: ${message}`);
+      const release = await guard?.(cwd, line, () => pushTarget(exec, cwd, remote));
+      try {
+        const result = await pushRef(exec, cwd, remote, line, pinnedHeadId ?? branch);
+        if (result.code !== 0) {
+          const message = result.stderr.trim() || result.stdout.trim();
+          throw new ApiError(409, "push_failed", `git push to ${remote} failed: ${message}`);
+        }
+        // Git cannot infer the local branch for --set-upstream from a commit refspec.
+        if (pinnedHeadId) {
+          await run(cwd, ["config", `branch.${line}.remote`, remote]);
+          await run(cwd, ["config", "--replace-all", `branch.${line}.merge`, branch]);
+        }
+        return { remote };
+      } finally {
+        release?.();
       }
-      // Git cannot infer the local branch for --set-upstream from a commit refspec.
-      if (pinnedHeadId) {
-        await run(cwd, ["config", `branch.${line}.remote`, remote]);
-        await run(cwd, ["config", "--replace-all", `branch.${line}.merge`, branch]);
-      }
-      return { remote };
     },
   };
 }

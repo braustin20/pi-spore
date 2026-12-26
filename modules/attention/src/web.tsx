@@ -12,6 +12,9 @@ import {
   itemKey,
   type Job,
   notification,
+  parse,
+  RunPrSubject,
+  WorkspacePrSubject,
 } from "@pi-spore/shared";
 import {
   AgentSpore,
@@ -194,24 +197,88 @@ function ApprovalCard({
 }) {
   const api = useApi();
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
   const send = (path: string, body: unknown) => {
     setBusy(true);
-    // On success the inbox drops the item; on failure the user can try again.
-    api
-      .send("POST", `attention/approvals/${approval.id}/${path}`, body)
-      .catch((caught: unknown) => {
-        onError(message(caught));
-        setBusy(false);
-      });
+    setError(undefined);
+    api.send("POST", path, body).catch((caught: unknown) => {
+      if (approval.taskPr || approval.kind === "card-start") setError(message(caught));
+      else onError(message(caught));
+      setBusy(false);
+    });
   };
   const View = approvalViews.get(approval.kind) ?? PlainApprovalView;
+  const task = approval.taskPr;
+  const manual = !task || task.state === "manual";
+  const path = `attention/approvals/${approval.id}`;
+  const proposal =
+    task &&
+    (approval.kind === "run-pr"
+      ? parse(RunPrSubject, approval.subject, "run PR")
+      : parse(WorkspacePrSubject, approval.subject, "workspace PR"));
   return (
-    <View
-      approval={approval}
-      busy={busy}
-      approve={(subject) => send("approve", subject === undefined ? {} : { subject })}
-      decline={(note) => send("decline", note === undefined ? {} : { note })}
-    />
+    <>
+      {task && proposal && (
+        <section className="flex flex-col gap-2 text-sm [overflow-wrap:anywhere]">
+          <Notice>
+            {task.state === "pending"
+              ? "Project Agent is inspecting this revision. Take over to decide yourself."
+              : manual
+                ? "Manual decision needed. The Project Agent cannot send this request."
+                : `Project Agent chose ${task.decision}. Publication in progress. Do not resend.`}
+          </Notice>
+          {task.reason && <p>{task.reason}</p>}
+          {!manual && (
+            <>
+              <strong>{proposal.title}</strong>
+              <p>
+                {"head" in proposal && <>{proposal.head} → </>}
+                {proposal.base}
+              </p>
+              <p className="whitespace-pre-wrap">{proposal.body}</p>
+            </>
+          )}
+          <a href={`#/workspaces/${approval.workspaceId}?pane=pr`}>Task history and revocation</a>
+          <div className="flex flex-wrap gap-2">
+            {task.state === "pending" && (
+              <Button
+                disabled={busy}
+                onClick={() =>
+                  send(`github-pr/proposals/${approval.id}/takeover`, { version: task.version })
+                }
+              >
+                Take over
+              </Button>
+            )}
+            {(task.state === "pending" || task.withdrawable) && (
+              <Button
+                disabled={busy}
+                onClick={() =>
+                  send(`github-pr/proposals/${approval.id}/withdraw`, { version: task.version })
+                }
+              >
+                Withdraw for changed tips
+              </Button>
+            )}
+          </div>
+          {(task.state === "pending" || task.withdrawable) && (
+            <p className="text-xs text-muted">
+              Before push, withdraw only for a changed head or advanced base. This is not a decline.
+              A new proposal needs fresh review and a new decision.
+            </p>
+          )}
+        </section>
+      )}
+      {manual && (
+        <View
+          approval={approval}
+          busy={busy}
+          approve={(subject) => send(`${path}/approve`, subject === undefined ? {} : { subject })}
+          decline={(note) => send(`${path}/decline`, note === undefined ? {} : { note })}
+        />
+      )}
+      {error && <Notice tone="fail">{error}</Notice>}
+    </>
   );
 }
 
@@ -336,7 +403,11 @@ function ItemCard({
               <QuestionCard question={item.question} onError={onError} />
             )}
             {item.kind === "approval" && (
-              <ApprovalCard approval={item.approval} onError={onError} />
+              <ApprovalCard
+                key={item.approval.taskPr?.state}
+                approval={item.approval}
+                onError={onError}
+              />
             )}
             {item.kind === "dialog" && (
               <DialogCard
@@ -390,7 +461,11 @@ function ChatAsks({ store, chatId }: { store: InboxStore; chatId: string }) {
             {item.kind === "question" ? (
               <QuestionCard question={item.question} onError={setError} />
             ) : (
-              <ApprovalCard approval={item.approval} onError={setError} />
+              <ApprovalCard
+                key={item.approval.taskPr?.state}
+                approval={item.approval}
+                onError={setError}
+              />
             )}
           </div>
         </Panel>

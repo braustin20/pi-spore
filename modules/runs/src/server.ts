@@ -2,7 +2,7 @@ import { basename } from "node:path";
 import { ActionsKey } from "@pi-spore/mod-actions/server";
 import { AgentsKey } from "@pi-spore/mod-agents/server";
 import { ArtifactsKey } from "@pi-spore/mod-artifacts/server";
-import { ApprovalsKey } from "@pi-spore/mod-attention/server";
+import { ApprovalsKey, ProjectQuestionsKey } from "@pi-spore/mod-attention/server";
 import { PipelinesKey } from "@pi-spore/mod-pipelines/server";
 import { ProjectsKey, type WorkspaceLocation } from "@pi-spore/mod-projects/server";
 import { WorkspacesKey } from "@pi-spore/mod-workspaces/server";
@@ -68,6 +68,7 @@ export const COORDINATOR_TOOLS: readonly string[] = [
   "revise_lane",
   "cut_lane",
   "recheck_gate",
+  "review_task_pr",
   "merge_lane",
   "decline_lane",
   "answer_lane",
@@ -76,7 +77,11 @@ export const COORDINATOR_TOOLS: readonly string[] = [
   "start_helper",
 ];
 
-const MIGRATIONS = [
+const LAUNCH_NOTICE = "ALTER TABLE runs_lanes ADD COLUMN launch_notice TEXT";
+const TASK_EVIDENCE = `ALTER TABLE runs_lanes ADD COLUMN task_plan TEXT;
+   ALTER TABLE runs_lanes ADD COLUMN task_merge TEXT;`;
+
+const migrations = (hasTaskPlan: boolean) => [
   `CREATE TABLE runs_runs (
     id TEXT PRIMARY KEY,
     project_id TEXT NOT NULL,
@@ -126,7 +131,8 @@ const MIGRATIONS = [
   "ALTER TABLE runs_lanes ADD COLUMN new_model TEXT",
   // The lane fixes an observed bug, so each run it starts needs fail-first proofs.
   "ALTER TABLE runs_lanes ADD COLUMN bug_fix INTEGER NOT NULL DEFAULT 0",
-  "ALTER TABLE runs_lanes ADD COLUMN launch_notice TEXT",
+  // Both changes shipped as version 13. Version 14 adds the other columns.
+  ...(hasTaskPlan ? [TASK_EVIDENCE, LAUNCH_NOTICE] : [LAUNCH_NOTICE, TASK_EVIDENCE]),
 ];
 
 // JSON columns are written by this module only: the database is inside the boundary.
@@ -161,6 +167,8 @@ interface LaneRow {
   card_id: string | null;
   new_model: string | null;
   bug_fix: number;
+  task_plan: string | null;
+  task_merge: string | null;
   created_at: number;
 }
 
@@ -363,7 +371,7 @@ const gateFailedMessage = (
 
 /** What the coordinator of a `running` run is told once every lane is merged or declined. */
 const OPEN_PR_MESSAGE =
-  "All lanes of the run are merged or declined. Call open_run_pr with a title and a body to ask the user to open the run's one PR. pi-spore never merges to the base line.";
+  "All lanes of the run are merged or declined. For a task PR grant, complete the approved cumulative review of the integration first. Call open_run_pr with a title and a body for the run's one PR. Never send it yourself.";
 
 /** The user's decline of a lane, as the coordinator hears it. */
 const userDeclineMessage = (lane: LaneRow, reason: string) =>
@@ -413,15 +421,21 @@ export const runsModule: ServerModule = {
   requires: ["projects", "workspaces", "agents", "artifacts", "attention", "actions", "pipelines"],
   core: false,
   setup(host) {
-    host.store.migrate("runs", MIGRATIONS);
+    const hasTaskPlan = host.store.get(
+      "SELECT 1 FROM pragma_table_info('runs_lanes') WHERE name = 'task_plan'",
+    );
+    host.store.migrate("runs", migrations(!!hasTaskPlan));
     const projects = host.use(ProjectsKey);
     const workspaces = host.use(WorkspacesKey);
     const agents = host.use(AgentsKey);
     const artifacts = host.use(ArtifactsKey);
     const approvals = host.use(ApprovalsKey);
     const pipelines = host.use(PipelinesKey);
+    const confirmations = host.use(ProjectQuestionsKey);
     const actions = host.use(ActionsKey);
     let openPr: Parameters<Runs["setPrOpener"]>[0] | undefined;
+    let preparePr: Parameters<Runs["setPrOpener"]>[1];
+    let needsReviewedUpdate: Parameters<Runs["setPrOpener"]>[2];
     let linkCard: Parameters<Runs["setCardLinker"]>[0] | undefined;
 
     const loadRun = (id: string) =>
@@ -504,7 +518,24 @@ export const runsModule: ServerModule = {
     };
     // Coordinators that carry a "merging" working label. In memory only, so boot sets it again.
     const labelled = new Set<string>();
-    agents.beforeDeleteChat((agentId) => labelled.delete(agentId));
+    agents.beforeDeleteChat((agentId) => {
+      labelled.delete(agentId);
+      const open = new Set(
+        approvals
+          .current(RUN_PR)
+          .filter((a) => a.state === "open" && a.agentId !== agentId)
+          .map((a) => a.id),
+      );
+      for (const { pr_approval_id } of host.store.all<RunRow>(
+        "SELECT * FROM runs_runs WHERE pr_approval_id IS NOT NULL",
+      )) {
+        if (pr_approval_id && !open.has(pr_approval_id))
+          host.store.run(
+            "UPDATE runs_runs SET pr_approval_id = NULL WHERE pr_approval_id = ?",
+            pr_approval_id,
+          );
+      }
+    });
     /**
      * Marks the coordinator of each run that merges a lane as working, so Home does not show it as done.
      * A run merges one lane at a time; the lane with a step is the active one. Every label that no longer has a merging lane is cleared, with the lane's step.
@@ -641,7 +672,7 @@ export const runsModule: ServerModule = {
 
     const createRun = async (
       request: CreateRunRequest,
-      { model }: { model?: string } = {},
+      { model, requireSetup }: Parameters<Runs["create"]>[1] = {},
     ): Promise<Run> => {
       const { project, integrate } = await integrateOf(request.projectId);
       const base = request.base ?? (await projects.vcsFor(project).lines?.list(project))?.current;
@@ -659,7 +690,7 @@ export const runsModule: ServerModule = {
       const id = host.newId();
       const line = `run/${slugify(request.name)}-${id.slice(-6).toLowerCase()}`;
       await integrate.createLine(project, line, base);
-      const { workspace } = await workspaces.create(
+      const { workspace, steps } = await workspaces.create(
         {
           projectId: project.id,
           name: request.name,
@@ -670,6 +701,8 @@ export const runsModule: ServerModule = {
         },
         { overrideSource: "run" },
       );
+      if (requireSetup && steps.some((step) => !step.ok))
+        throw new ApiError(409, "setup_failed", "Run workspace setup failed");
       const coordinator = await agents.activeWorker(
         workspace.id,
         model === undefined ? {} : { model },
@@ -806,6 +839,19 @@ export const runsModule: ServerModule = {
           (request.bugFix ?? linked?.labels.includes("bug") ?? false) ? 1 : 0,
           host.now(),
         );
+        const plan = confirmations
+          .taskPlans(caller)
+          .find((plan) =>
+            plan.task.runs.some(
+              (item) =>
+                item.kind === "lane" &&
+                item.name === request.name &&
+                item.brief === request.brief &&
+                item.pipeline === (request.pipeline ?? DEFAULT_PIPELINE) &&
+                item.cardId === request.cardId,
+            ),
+          );
+        if (plan) host.store.run("UPDATE runs_lanes SET task_plan = ? WHERE id = ?", plan.id, id);
         if (!approval) startLaneJob(id);
         return id;
       });
@@ -1087,6 +1133,7 @@ export const runsModule: ServerModule = {
     ): Promise<Approval> => {
       const run = runOfCaller(caller);
       refuseAsk(run);
+      const propose = await preparePr?.(caller);
       await refuseUncommitted(run);
       const approval = host.store.transaction(() => {
         // The workspace check awaits, so a second request can ask and the user can cancel meanwhile. Refuse on the
@@ -1098,7 +1145,7 @@ export const runsModule: ServerModule = {
           title: `Open the PR of run "${workspaces.get(now.workspace_id).name}"`,
           // The user reads each declined lane and its reason here, before the PR opens.
           reason: [
-            "Opening a PR sends the run's branch and this text to GitHub. pi-spore never merges it; a human does (ADR 0130).",
+            "Opening a PR sends the run's branch and this text to GitHub. Manual approval does not authorize a merge.",
             ...lanes
               .filter((lane) => lane.state === "declined")
               .map(
@@ -1115,6 +1162,7 @@ export const runsModule: ServerModule = {
           } satisfies RunPrSubject,
         });
         host.store.run("UPDATE runs_runs SET pr_approval_id = ? WHERE id = ?", filed.id, now.id);
+        propose?.(filed);
         return filed;
       });
       publish();
@@ -1148,18 +1196,22 @@ export const runsModule: ServerModule = {
             "No module opens pull requests: enable the github-pr module",
           );
         }
-        const pr = await openPr(run.workspace_id, {
-          title: subject.title,
-          body: subject.body,
-          base: run.base,
-        });
+        const pr = await openPr(
+          run.workspace_id,
+          {
+            title: subject.title,
+            body: subject.body,
+            base: run.base,
+          },
+          approval,
+        );
         return `Opened PR #${pr.number} (${pr.url}) from ${run.line} into ${run.base}. A human merges it; pi-spore never merges it and never turns on auto-merge.`;
       },
       decided: (subject, approval, approved) => {
         const run = loadRun(subject.runId);
         if (run?.pr_approval_id !== approval.id) return;
         host.store.run(
-          approved
+          approved && run.state !== "cancelled"
             ? "UPDATE runs_runs SET pr_approval_id = NULL, state = 'finished' WHERE id = ?"
             : "UPDATE runs_runs SET pr_approval_id = NULL WHERE id = ?",
           run.id,
@@ -1650,6 +1702,7 @@ export const runsModule: ServerModule = {
       setMergeStep(lane.id, "committing");
       const message = `Merge lane ${lane.name} (${lane.id})`;
       let pinnedHeadId: string | undefined;
+      let mergeId: string | undefined;
       if (resolution) {
         const provider = projects.vcsFor(project);
         let head = await provider.changes?.head(location);
@@ -1673,12 +1726,11 @@ export const runsModule: ServerModule = {
         if (!mergingLane(subject)) return { next: null };
         pinnedHeadId = head;
       } else if ((await integrate.diff(location, laneLine)) !== "") {
-        await integrate.commit(location, message);
+        mergeId = await integrate.commit(location, message);
       }
-      // The user approved this branch on GitHub with the run PR, so each green merge goes to it. A failed
-      // push leaves the lane merged and goes into the message.
+      const pendingUpdate = run.state === "finished" && needsReviewedUpdate?.(run.workspace_id);
       let pushError: string | undefined;
-      if (run.state === "finished") {
+      if (run.state === "finished" && !pendingUpdate) {
         setMergeStep(lane.id, "pushing");
         try {
           const publish = projects.vcsFor(project).publish;
@@ -1698,17 +1750,22 @@ export const runsModule: ServerModule = {
       const tail =
         run.state !== "finished"
           ? [OPEN_PR_MESSAGE]
-          : pushError === undefined
-            ? [`pi-spore pushed ${run.line}. The run's PR is open and now shows this merge.`]
-            : [
-                `pi-spore could not push ${run.line}: ${pushError}`,
-                "The run's PR does not show this merge. Tell the user.",
-              ];
+          : pendingUpdate
+            ? [
+                "The task PR has not been updated. Do not push. A fresh approved cumulative update review and user confirmation in the PR tab are required.",
+              ]
+            : pushError === undefined
+              ? [`pi-spore pushed ${run.line}. The run's PR is open and now shows this merge.`]
+              : [
+                  `pi-spore could not push ${run.line}: ${pushError}`,
+                  "The run's PR does not show this merge. Tell the user.",
+                ];
       return {
         next: null,
         commit: () => {
           host.store.run(
-            "UPDATE runs_lanes SET state = 'merged', message = NULL WHERE id = ?",
+            "UPDATE runs_lanes SET state = 'merged', message = NULL, task_merge = ? WHERE id = ?",
+            lane.task_plan ? (mergeId ?? pinnedHeadId ?? null) : null,
             lane.id,
           );
           wakeWaiting(run.id);
@@ -1892,9 +1949,22 @@ export const runsModule: ServerModule = {
       onChange: (listener) => {
         changeListeners.push(listener);
       },
-      setPrOpener: (open) => {
+      pendingPr: (runId) => requireRun(runId).pr_approval_id,
+      taskIntegration(runId) {
+        return {
+          run: viewOf(requireRun(runId)),
+          lanes: lanesOf(runId).map(({ id, task_plan, task_merge }) => ({
+            id,
+            planId: task_plan,
+            mergeId: task_merge,
+          })),
+        };
+      },
+      setPrOpener: (open, prepare, needsUpdate) => {
         if (openPr) throw new Error("The runs module already has a PR opener");
         openPr = open;
+        preparePr = prepare;
+        needsReviewedUpdate = needsUpdate;
       },
       setCardLinker: (link) => {
         if (linkCard) throw new Error("The runs module already has a card linker");

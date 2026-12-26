@@ -82,7 +82,40 @@ export const PrTry = Type.Object({
 });
 export type PrTry = Static<typeof PrTry>;
 
+const commit = Type.String({ pattern: "^[0-9a-f]{40,64}$" });
+export const ConfirmTaskUpdate = Type.Object(
+  {
+    number: Type.Integer({ minimum: 1 }),
+    repository: Type.String(),
+    line: Type.String(),
+    base: Type.String(),
+    baseOid: commit,
+    postedHead: commit,
+    headId: commit,
+    digest: Type.String({ pattern: "^[0-9a-f]{64}$" }),
+    confirm: Type.Literal(true),
+  },
+  { additionalProperties: false },
+);
+export type ConfirmTaskUpdate = Static<typeof ConfirmTaskUpdate>;
+export const TaskUpdate = Type.Object({
+  diff: Type.String(),
+  blocked: Type.Optional(Type.String()),
+  target: Type.Optional(Type.Omit(ConfirmTaskUpdate, ["confirm"])),
+});
+export type TaskUpdate = Static<typeof TaskUpdate>;
+
 export const PrStatus = Type.Object({
+  hasTaskGrant: Type.Optional(Type.Boolean()),
+  task: Type.Optional(
+    Type.Object({
+      repository: Type.String(),
+      armed: Type.Boolean(),
+      revoked: Type.Boolean(),
+      locked: Type.Boolean(),
+      detail: Type.String(),
+    }),
+  ),
   workspaceId: Type.String(),
   /** The workspace can be published: its provider can push and it has its own line. */
   publishable: Type.Boolean(),

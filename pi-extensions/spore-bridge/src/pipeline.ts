@@ -12,7 +12,12 @@ const PipelineRunAnswer = Type.Object({
   run: Type.Object({ id: Type.String(), pipelineId: Type.String(), state: Type.String() }),
 });
 
-export function registerPipelineTools(pi: ExtensionAPI, client: BridgeClient, env: BridgeEnv) {
+export function registerPipelineTools(
+  pi: ExtensionAPI,
+  client: BridgeClient,
+  env: BridgeEnv,
+  evidenceKey?: string,
+) {
   // A stage agent in a lane asks its coordinator with ask_coordinator instead.
   if (env.chatKind === "stage" && env.runRole !== "lane") {
     pi.registerTool({
@@ -89,6 +94,44 @@ export function registerPipelineTools(pi: ExtensionAPI, client: BridgeClient, en
         ],
         details: { runId: run.id },
         terminate: !env.runRole,
+      };
+    },
+  });
+  pi.registerTool({
+    name: "review_task_pr",
+    label: "Review task PR",
+    description:
+      "Only for a task PR grant and a named plan Yes. Run independent cumulative review and all gates on the clean final branch or integration. No worker, fixes or publication. Use review for opening or update for a later user-confirmed push.",
+    executionMode: "sequential",
+    parameters: Type.Object({
+      name: Type.String({
+        minLength: 1,
+        maxLength: 80,
+        description: "Exact approved review run name",
+      }),
+      pipeline: Type.String({ minLength: 1 }),
+      brief: Type.String({
+        minLength: 1,
+        description: "Workspace artifact for the complete PR brief",
+      }),
+      tests: Type.Array(TestProof, {
+        description:
+          "Additional tests and proofs in this workspace. Previous worker manifests are included automatically.",
+      }),
+      bugFix: Type.Optional(Type.Boolean()),
+    }),
+    async execute(toolCallId, { tests, ...request }, signal) {
+      if (!evidenceKey) throw new Error("Missing PI_SPORE_EVIDENCE_KEY; restart this chat");
+      const { run } = await client.call(PipelineRunAnswer, "pipelines", {
+        body: { ...request, taskReview: { tests } },
+        evidenceKey,
+        receipt: toolCallId,
+        ...(signal ? { signal } : {}),
+      });
+      return {
+        content: [{ type: "text", text: `Review ${run.id} started. Wait for its result.` }],
+        details: { runId: run.id },
+        terminate: true,
       };
     },
   });

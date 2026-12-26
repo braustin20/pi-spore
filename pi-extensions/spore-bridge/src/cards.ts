@@ -89,7 +89,13 @@ const BlockedBy = Type.Array(Type.String({ minLength: 1 }), {
   description: "Ids of cards that must be done first",
 });
 
-export function registerCardTools(pi: ExtensionAPI, client: BridgeClient, env: BridgeEnv): void {
+export function registerCardTools(
+  pi: ExtensionAPI,
+  client: BridgeClient,
+  env: BridgeEnv,
+  evidenceKey?: string,
+): void {
+  const planner = env.chatKind === "planner" && !env.helper;
   pi.registerTool({
     name: "kanban_list_cards",
     label: "List cards",
@@ -227,6 +233,30 @@ export function registerCardTools(pi: ExtensionAPI, client: BridgeClient, env: B
         maxLength: 4_000,
         description: "Why this card, and why this target; the user reads it on Home",
       }),
+      ...(planner && {
+        description: Type.Optional(
+          Type.String({
+            minLength: 1,
+            maxLength: 50000,
+            description:
+              "Complete fixed task scope. Required for combined runs; otherwise defaults to reason.",
+          }),
+        ),
+        companionIds: Type.Optional(
+          Type.Array(Type.String({ minLength: 1 }), {
+            maxItems: 50,
+            uniqueItems: true,
+            description:
+              "All other cards of this project for one new run PR. Listing does not start them.",
+          }),
+        ),
+        suggestion: Type.Optional(
+          StringEnum(["ask", "open", "open-and-merge"], {
+            description:
+              "Optional PR suggestion only. Ask first stays selected. Only the user can delegate.",
+          }),
+        ),
+      }),
       workspaceId: Type.Optional(
         Type.String({ minLength: 1, description: "An active workspace of this project" }),
       ),
@@ -273,7 +303,14 @@ export function registerCardTools(pi: ExtensionAPI, client: BridgeClient, env: B
         ApprovalAnswer,
         `cards/${encodeURIComponent(params.cardId)}/start`,
         {
-          body: { target, reason: params.reason },
+          body: {
+            target,
+            reason: params.reason,
+            description: params.description,
+            companionIds: params.companionIds,
+            suggestion: params.suggestion,
+          },
+          ...(planner && evidenceKey && { evidenceKey }),
           receipt: toolCallId,
           ...(signal ? { signal } : {}),
         },
@@ -296,8 +333,7 @@ export function registerCardTools(pi: ExtensionAPI, client: BridgeClient, env: B
     name: "open_pr",
     label: "Ask to open the workspace's PR",
     description:
-      "Ask the user to open the PR of this workspace, then end your turn. Nothing is pushed until the user " +
-      "approves on Home; they may edit the title and body, choose merge when ready or decline. " +
+      "File one workspace PR request, then end your turn. The user decides on Home unless their task grant and exact review allow a Project Agent decision. " +
       "The decision arrives as a new user message.",
     promptSnippet: "Ask the user to open this workspace's PR when the work is done",
     promptGuidelines: [
@@ -332,7 +368,7 @@ export function registerCardTools(pi: ExtensionAPI, client: BridgeClient, env: B
     name: "push_line",
     label: "Push the workspace's branch",
     description:
-      "Push this workspace's branch to its remote. It never force-pushes. Use it to push fixes for the workspace's PR.",
+      "Push fixes to this workspace's nondelegated PR. Never force. Delegated PRs require a reviewed user push in the PR tab.",
     promptSnippet: "Push this workspace's branch to its remote",
     parameters: Type.Object({}),
     async execute(toolCallId, _params, signal) {
