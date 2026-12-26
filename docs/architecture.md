@@ -1506,6 +1506,18 @@ The `runs` module (not core, requires `projects`, `workspaces`, `agents`, `artif
   error, and Retry, which calls the pipeline's retry route. A running run's card has Cancel, with
   a confirm that names what stops. Home shows a `run-pr` approval with the head and base and an editable title and
   body. The body shows as rendered Markdown, with Preview and Edit buttons.
+- **Work tab.** The runs module registers the default workspace view with `addTab`. It shares the Run tab's
+  feeds and timed activity. A coordinator shows lanes by wave and counts merged lanes. The pipeline beside
+  each lane and the progress inside a lane workspace come only from that lane's `pipelineRunId`. An ordinary
+  workspace shows the active or latest pipeline, with one step per parallel group. No execution means no
+  predicted stages. The Run and Pipeline tabs still offer the full context picker, logs and controls.
+  Work opens stage transcripts with `pane=inspect:<agent>` on the source path. On a phone this replaces the
+  Work sheet. The chat pane resolves the stage from `agents:list`, including lane agents, and uses the stage's
+  workspace for file links. Inspection does not start a source chat or mount a composer, action menu, dialogs or
+  contributed chat panels. It skips the explicit seen request on reply completion, but the normal `agent:<id>`
+  snapshot still marks the last reply seen on Home when opening or reconnecting. Return and Back restore the
+  source chat through the normal draft and reading state. Regular stage links retain the chat's permissions.
+  Lane questions link directly to the asking chat because it need not be a stage.
 - **Run tab.** This read-only workspace tab follows `runs:list` and `pipelines:<workspace>` for the open
   workspace and the selected coordinator's lane workspaces. It defaults to the workspace's coordinator run,
   otherwise the active or latest local pipeline. The selector also offers a lane's parent run and earlier
@@ -3365,8 +3377,8 @@ mismatched chat id shows that workspace's active chat. The pane is keyed by work
 messages and pending loads cannot cross the switch. Legacy planner workspace and chat links replace the current
 history entry with the corresponding Agents route.
 
-The desktop Project Agent chat shows **Current work** between the chat controls and transcript (ADR 0219).
-It starts collapsed with priority counts. On phones those counts live in Chat actions and open a sheet
+On desktop the Project Agent's **Current work** opens beside chat with priority counts and a collapse button
+([ADR 0260](decisions/0260-desktop-current-work.md)). On phones those counts live in Chat actions and open a sheet
 ([ADR 0251](decisions/0251-phone-current-work.md)). Both use the same scrollable list of decisions, cards,
 prerequisites, workspaces, pipelines and last-known PRs with links to their sources. The view reads project
 status (section 12) when the chat opens and on Refresh. Even with the menu closed, it batches changes from
@@ -3410,8 +3422,12 @@ fill it through the workspaces web interface `WorkspaceViewKey`:
   They mount only while Details is open. Each panel calls `onLoaded` once its first load ends, with data or with an
   error. The Details tab shows a spinner until all panels of that mount have. A call from an earlier mount changes
   nothing.
-- `addTab` adds a tab after Details (Terminals). A `wide` tab widens the column while it is open. Its component
-  mounts only while the tab is open.
+- `addTab` adds a tab in order, with Details at zero. The first tab opens by default: Work, or Details without
+  the runs module. Work and Changes stay in the tab bar. A registered PR tab joins them when the workspace's
+  project status lists its cached PR number. The column reads project status on open, on workspace change and
+  after leaving PR. If status is unavailable or omits the workspace, PR remains in the tools menu alongside
+  every other tab. Selecting PR always shows its tab, including for publishing.
+  A `wide` tab widens the column while it is open. Its component mounts only while the tab is open.
 - `setMain` sets the middle pane. The agents module sets the chat. The route `#/workspaces/<id>/chats/<chat>`
   passes `chatId`; without it the pane shows the active orchestrator chat. A linked tab can also use
   `?pane=<tab id>` on the workspace or chat route; desktop opens that tab without changing the middle chat, and
@@ -3451,8 +3467,9 @@ its own default (640 px, or half the window). A terminal fits once when a drag e
 
 On a phone the view shows one pane (`phonePane` in `modules/workspaces/src/panel-layout.ts`). The chat fills the
 screen under the app bar. Workspaces in a workspace conversation picker opens the same drawer (`?pane=list`).
-The workspaces module supplies `phoneTools` for Chat actions: Details followed by the registered tabs in order.
-`?pane=<tab id>` opens a full-screen sheet over the mounted chat. Switching tabs replaces the pane in the hash.
+The workspace tools button opens the first tab. `phoneTools` lists all tabs in Chat actions.
+`?pane=<tab id>` opens a full-screen sheet over the mounted chat. Its tools replace the chat controls in the
+same header slot. Switching tabs replaces the pane in the hash.
 Back returns to the same chat, including when a destination link names a chat in the route.
 No resize handles; the stored widths and open flags are not touched. The archive button shows on touch screens. Diffs are always unified on a phone.
 

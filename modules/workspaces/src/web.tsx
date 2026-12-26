@@ -7,6 +7,7 @@ import {
   type Project,
   ProjectLines,
   ProjectList,
+  ProjectStatus,
   parse,
   SettingsView,
   type StepReport,
@@ -23,12 +24,15 @@ import {
   EmptyState,
   Field,
   Input,
+  Menu,
   MenuItem,
   MenuLabel,
   Notice,
   openPane,
   Panel,
   PanelHeader,
+  PhoneHeader,
+  PhoneHeaderSlot,
   ResizeHandle,
   Select,
   SidebarWidth,
@@ -47,9 +51,9 @@ import {
   useWindowWidth,
 } from "@pi-spore/ui";
 import {
-  ArrowLeft,
   Bot,
   ChevronRight,
+  Ellipsis,
   Layers,
   PanelRightClose,
   PanelRightOpen,
@@ -489,12 +493,29 @@ function Details({
   );
 }
 
-/** "Details", then the module tabs in their order. */
-function orderedTabs(): { id: string; title: string }[] {
-  return [
-    { id: "details", title: "Details" },
-    ...[...tabs].sort((a, b) => a.order - b.order).map(({ id, title }) => ({ id, title })),
-  ];
+function orderedTabs() {
+  return [{ id: "details", title: "Details", order: 0 }, ...tabs].sort((a, b) => a.order - b.order);
+}
+
+function useKnownPr({ projectId, id }: Workspace, enabled: boolean) {
+  const api = useApi();
+  const [known, setKnown] = useState<string>();
+  useEffect(() => {
+    if (!enabled) return;
+    let current = true;
+    api
+      .get(`workspaces/projects/${encodeURIComponent(projectId)}/status`)
+      .then((body) => {
+        const { workspaces } = parse(ProjectStatus, body, "project status");
+        const entry = workspaces.find((item) => item.id === id);
+        if (current) setKnown(entry?.prNumber !== undefined ? id : undefined);
+      })
+      .catch((error: unknown) => console.error(`pi-spore: project status: ${message(error)}`));
+    return () => {
+      current = false;
+    };
+  }, [api, projectId, id, enabled]);
+  return known === id;
 }
 
 function RightColumn({
@@ -524,7 +545,11 @@ function RightColumn({
   target?: WorkspaceTarget | undefined;
   chatId?: string | undefined;
 }) {
-  const sortedTabs = [...tabs].sort((a, b) => a.order - b.order);
+  const choices = orderedTabs();
+  const work = choices[0]?.id === "work";
+  const knownPr = useKnownPr(workspace, work && tab !== "pr" && tabs.some(({ id }) => id === "pr"));
+  const header = useContext(PhoneHeaderSlot);
+  const inHeader = phone && header;
   const currentTab = useRef<HTMLButtonElement>(null);
   // biome-ignore lint/correctness/useExhaustiveDependencies: reveal the trigger only on open or tab change.
   useEffect(() => {
@@ -549,6 +574,70 @@ function RightColumn({
         ? current
         : { ...current, ids: new Set([...current.ids, panelId]) },
     );
+  const bar = (
+    <div
+      className={cn(
+        "flex h-[54px] shrink-0 items-center pr-2",
+        !inHeader && "border-b border-line",
+      )}
+    >
+      <TabsList
+        aria-label="Workspace tools"
+        className="h-full min-w-0 flex-1 gap-4 overflow-x-auto border-b-0 px-4 [scrollbar-width:none] max-md:px-1"
+      >
+        {choices.map(
+          ({ id, title }) =>
+            (!work || ["work", "changes", tab].includes(id) || (id === "pr" && knownPr)) && (
+              <TabsTrigger
+                key={id}
+                value={id}
+                className="mb-0 h-full text-[13px]"
+                ref={tab === id ? currentTab : undefined}
+              >
+                {title}
+                {id === "details" && loading && <Spinner className="ml-1.5" />}
+              </TabsTrigger>
+            ),
+        )}
+      </TabsList>
+      <Menu
+        align="end"
+        trigger={
+          <Button variant="ghost" size="icon-sm" aria-label="More workspace tools">
+            <Ellipsis />
+          </Button>
+        }
+      >
+        {choices.map(({ id, title }) => (
+          <MenuItem
+            key={id}
+            current={tab === id}
+            href={
+              id === tab && target
+                ? window.location.hash
+                : workspaceDestinationHref({ workspaceId: workspace.id, chatId, tab: id })
+            }
+            onSelect={() => {
+              if (id !== tab) onTab(id);
+            }}
+          >
+            {title}
+          </MenuItem>
+        ))}
+      </Menu>
+      {phone ? (
+        <Button variant="ghost" size="icon-sm" aria-label="Back" onClick={closePane}>
+          <X />
+        </Button>
+      ) : (
+        <Tooltip label="Hide details" side="bottom">
+          <Button variant="ghost" size="icon-sm" aria-label="Hide details" onClick={onCollapse}>
+            <PanelRightClose />
+          </Button>
+        </Tooltip>
+      )}
+    </div>
+  );
   return (
     <aside
       aria-label="Workspace details"
@@ -568,51 +657,7 @@ function RightColumn({
         />
       )}
       <Tabs value={tab} onValueChange={onTab} className="min-h-0 flex-1">
-        <div
-          className={cn(
-            "flex h-11 shrink-0 items-end border-b border-line pr-2",
-            phone && "items-center pl-1",
-          )}
-        >
-          {phone && (
-            <Button variant="ghost" size="icon-sm" aria-label="Back" onClick={closePane}>
-              <ArrowLeft />
-            </Button>
-          )}
-          <TabsList
-            className={cn(
-              "min-w-0 flex-1 overflow-x-auto border-b-0",
-              phone && "[scrollbar-width:none]",
-            )}
-          >
-            <TabsTrigger value="details" ref={tab === "details" ? currentTab : undefined}>
-              Details
-              {loading && <Spinner className="ml-1.5" />}
-            </TabsTrigger>
-            {sortedTabs.map((extra) => (
-              <TabsTrigger
-                key={extra.id}
-                value={extra.id}
-                ref={tab === extra.id ? currentTab : undefined}
-              >
-                {extra.title}
-              </TabsTrigger>
-            ))}
-          </TabsList>
-          {!phone && (
-            <Tooltip label="Hide details" side="bottom">
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label="Hide details"
-                onClick={onCollapse}
-                className="mb-2"
-              >
-                <PanelRightClose />
-              </Button>
-            </Tooltip>
-          )}
-        </div>
+        {inHeader ? <PhoneHeader title={bar} /> : bar}
         <TabsContent value="details" className="overflow-y-auto">
           {loading && (
             <div role="status" className="flex items-center gap-2 px-4 py-2 text-sm text-muted">
@@ -632,7 +677,7 @@ function RightColumn({
               />
             ))}
         </TabsContent>
-        {sortedTabs.map((extra) => (
+        {tabs.map((extra) => (
           <TabsContent key={extra.id} value={extra.id} className="flex flex-col">
             <extra.component
               key={workspace.id}
@@ -823,17 +868,14 @@ function WorkspacesView({
   const [notes, setNotes] = useState<Note[]>([]);
   const { confirm, dialog } = useConfirm();
   const list = useContext(SidebarWidth);
-  const [rightOpen, setRightOpen] = useStoredFlag(
-    "pi-spore.workspaces.details",
-    window.innerWidth >= 1100,
-  );
+  const [rightOpen, setRightOpen] = useStoredFlag("pi-spore.workspaces.details", true);
   const windowWidth = useWindowWidth();
   const defaults = defaultWidths(windowWidth);
   const [rightWidth, setRightWidth] = useStoredWidth(
     "pi-spore.workspaces.details-width",
     defaults.right,
   );
-  const [tab, setTab] = useState("details");
+  const header = useContext(PhoneHeaderSlot);
   const phone = usePhone();
   const hash = useLocationHash();
   const routeTarget = readWorkspaceTarget(hash);
@@ -851,27 +893,18 @@ function WorkspacesView({
   const details = workspace !== undefined && !workspace.planner;
   const paneTabs = details ? orderedTabs() : [];
   const requestedTab = paneTabs.find((candidate) => candidate.id === routeTarget.tab)?.id;
-  useEffect(() => {
-    if (!phone && details && routeTarget.tab !== undefined) {
-      setTab(requestedTab ?? "details");
-    }
-  }, [phone, details, routeTarget.tab, requestedTab]);
+  const tab = requestedTab ?? paneTabs[0]?.id ?? "details";
   useEffect(() => {
     if (!phone && details && routeTarget.tab !== undefined) setRightOpen(true);
   }, [phone, details, routeTarget.tab, setRightOpen]);
   const shown = phone
     ? phonePane({
-        pane: routeTarget.tab,
+        pane: routeTarget.tab === "work" ? tab : routeTarget.tab,
         tabIds: paneTabs.map((candidate) => candidate.id),
         hasWorkspace: workspace !== undefined,
       })
     : "main";
-  const target =
-    requestedTab &&
-    ((phone && typeof shown === "object" && shown.tab === requestedTab) ||
-      (!phone && tab === requestedTab))
-      ? routeTarget.target
-      : undefined;
+  const target = requestedTab ? routeTarget.target : undefined;
   const wide = tabs.find((candidate) => candidate.id === tab)?.wide === true;
   const layout = layoutPanels({
     window: windowWidth,
@@ -894,21 +927,12 @@ function WorkspacesView({
       {paneTabs.map(({ id, title }) => (
         <MenuItem
           key={id}
-          current={id === requestedTab}
-          href={
-            id === requestedTab
-              ? hash
-              : workspaceDestinationHref({
-                  workspaceId: workspace.id,
-                  chatId: params.chatId,
-                  tab: id,
-                })
-          }
-          onSelect={() => {
-            if (id === requestedTab) return;
-            if (shown === "main") openPane(id);
-            else switchPane(id);
-          }}
+          href={workspaceDestinationHref({
+            workspaceId: workspace.id,
+            chatId: params.chatId,
+            tab: id,
+          })}
+          onSelect={() => openPane(id)}
         >
           <span className="flex-1">{title}</span>
           <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted" />
@@ -999,8 +1023,8 @@ function WorkspacesView({
   }
 
   const selectTab = (next: string) => {
-    setTab(next);
     if (routeTarget.tab !== undefined || routeTarget.target !== undefined) switchPane(next);
+    else openPane(next);
   };
 
   return (
@@ -1022,7 +1046,9 @@ function WorkspacesView({
             </div>
           </div>
         )}
-        <div className="min-h-0 flex-1">{middle}</div>
+        <div className="min-h-0 flex-1">
+          <PhoneHeaderSlot value={toolOpen ? null : header}>{middle}</PhoneHeaderSlot>
+        </div>
       </div>
       {phone && workspace && details && typeof shown === "object" && (
         <RightColumn

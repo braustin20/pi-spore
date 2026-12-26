@@ -380,7 +380,7 @@ it("opens a registered workspace tool and returns to the selected side chat with
   await navigate(() => {
     window.location.hash = target;
   });
-  const tools = await open(byName("Chat actions"));
+  const tools = await open(byName("More workspace tools"));
   expect(byName("Pipeline", tools)?.getAttribute("href")).toBe(target);
   await choose(tools, "Pipeline");
   expect(document.querySelector('[role="menu"]')).toBeNull();
@@ -609,7 +609,9 @@ describe("Current work in the Project Agent chat", () => {
     });
     await openProject();
     expect(container?.textContent).toContain("Unavailable");
-    await act(async () => byName("Current work")?.click());
+    expect(container?.querySelector('aside[aria-label="Project work"]')?.textContent).toContain(
+      "Current work",
+    );
     await act(async () => byName("Refresh current work")?.click());
     expect(container?.textContent).toContain("1+ blocked · 1+ in review · Partial");
     expect(container?.textContent).toContain("Prerequisites unavailable: 1");

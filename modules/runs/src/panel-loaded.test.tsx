@@ -78,6 +78,7 @@ async function render() {
     },
   } as unknown as ApiClient;
   const Page = workspacePage(api);
+  window.location.hash = "#/workspaces/w1";
   localStorage.setItem("pi-spore.workspaces.details", "1");
   container = document.body.appendChild(document.createElement("div"));
   root = createRoot(container);
@@ -91,6 +92,16 @@ async function render() {
     );
   });
   const page = container;
+  const selected = () => page.querySelector("[role=tab][aria-selected=true]")?.textContent;
+  expect(selected()).toBe("Work");
+  await act(async () => {
+    const change = new Promise<void>((resolve) =>
+      window.addEventListener("hashchange", () => resolve(), { once: true }),
+    );
+    window.location.hash = "#/workspaces/w1?pane=details";
+    await change;
+  });
+  expect(selected()).toBe("Details");
   return {
     loading: () => (page.textContent ?? "").includes("Loading workspace"),
     send: (event: unknown) => act(async () => send(event)),
