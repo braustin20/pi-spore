@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { TestServer } from "@pi-spore/server-core/testing";
 import type {
@@ -30,6 +30,7 @@ import {
   projects,
   runs,
   scratch,
+  servers,
   setUp,
   start,
   startLane,
@@ -231,6 +232,21 @@ describe("the run PR", () => {
     reviewer: [approve],
     "adversarial-reviewer": [approve],
   };
+
+  function makeLegacy(server: TestServer, workspace: Workspace) {
+    const root = statSync(workspace.path, { bigint: true });
+    const marker = statSync(join(workspace.path, ".git"), { bigint: true });
+    const createdAt = Math.max(Number(root.birthtimeMs), Number(marker.birthtimeMs)) + 1;
+    server.store.run(
+      "UPDATE workspaces_workspaces SET checkout_identity = NULL, created_at = ? WHERE id = ?",
+      createdAt,
+      workspace.id,
+    );
+    server.store.run(
+      "UPDATE core_migrations SET applied_at = ? WHERE module = 'workspaces' AND version = 11",
+      createdAt + 1000,
+    );
+  }
 
   function diverge(folder: string, line: string) {
     const headOid = git(folder, "rev-parse", line);
@@ -474,6 +490,124 @@ describe("the run PR", () => {
       }
     }
     expect(git(origin, "rev-parse", workspace.line as string)).toBe(headOid);
+  });
+
+  it("recovers one legacy ordinary conflict only after exact Home approval", {
+    timeout: 15_000,
+  }, async () => {
+    const home = join(scratch, "legacy-home");
+    let server = await start({ home, script: { ...script, reviewer: [approve] } });
+    const { projectId, folder } = await project(server, "legacy-ordinary", GREEN);
+    const origin = join(scratch, "legacy-ordinary.git");
+    git(scratch, "init", "-q", "--bare", origin);
+    git(folder, "remote", "add", "origin", origin);
+    git(folder, "push", "-q", "origin", "main");
+    const { workspace } = await json<{ workspace: Workspace }>(
+      await server.request("POST", "/api/workspaces", {
+        projectId,
+        name: "legacy-ordinary",
+        isolation: "new",
+      }),
+      201,
+    );
+    const { path, id } = workspace;
+    writeFileSync(join(path, "a.txt"), "feature\n");
+    git(path, "commit", "-qam", "feature");
+    await json(
+      await server.request("POST", `/api/github-pr/workspaces/${id}/publish`, {
+        title: "feature",
+        body: "",
+        base: "main",
+        confirm: true,
+      }),
+      201,
+    );
+    const { brief, headOid, baseOid } = diverge(folder, workspace.line as string);
+    makeLegacy(server, workspace);
+    const started = await json<{ run: PipelineRun }>(
+      await server.request("POST", `/api/pipelines/workspaces/${id}/runs`, {
+        pipeline: "light",
+        brief,
+      }),
+      201,
+    );
+    const current = async () =>
+      (
+        await json<{ run: PipelineRun }>(
+          await server.request("GET", `/api/pipelines/runs/${started.run.id}`),
+        )
+      ).run;
+    expect(started.run.state).toBe("waiting_user");
+    expect(started.run.workerAgentId).toBeUndefined();
+    expect(server.services.jobs.list({ kind: "pipelines.stage", key: id })).toHaveLength(0);
+    const filed = (await openApprovals(server)).find(
+      (approval) => approval.kind === "pipeline-legacy-conflict",
+    );
+    if (!filed) throw new Error("Missing legacy conflict approval");
+    expect(filed.subject).toEqual({ runId: started.run.id });
+    expect(JSON.stringify(filed)).not.toContain(path);
+    const stored = server.store.get<{ binding: string }>(
+      "SELECT binding FROM pipelines_conflict_recovery WHERE run_id = ?",
+      started.run.id,
+    );
+    const binding = JSON.parse(stored?.binding ?? "null") as Record<string, unknown>;
+    expect(binding).toMatchObject({
+      runId: started.run.id,
+      approvalId: filed.id,
+      brief,
+      projectId,
+      workspaceId: id,
+      branch: workspace.line,
+      prNumber: 1,
+      headOid,
+      baseOid,
+    });
+    expect(binding.fingerprint).toEqual(expect.any(String));
+    expect(JSON.stringify(filed)).not.toContain(binding.fingerprint);
+    const edited = await decide(server, filed.id, "approve", { subject: { runId: "other" } });
+    expect(edited.status).toBe(422);
+    expect((await current()).state).toBe("waiting_user");
+    const entry = servers.pop();
+    if (!entry) throw new Error("Missing first server");
+    await entry.agents.manager().stopAll();
+    entry.server.close();
+    server = await start({ home, firstId: 1000, script: { ...script, reviewer: [approve] } });
+    expect((await current()).state).toBe("waiting_user");
+    expect(server.services.jobs.list({ kind: "pipelines.stage", key: id })).toHaveLength(0);
+    await json(
+      await decide(server, filed.id, "approve", { subject: { runId: started.run.id } }),
+      200,
+    );
+    await until(async () => !!(await current()).workerAgentId);
+    const [turn] = (await current()).turns;
+    if (!turn) throw new Error("Missing worker");
+    await deliveredWith(server, turn.agentId, "Server-verified PR conflict");
+    writeFileSync(join(path, "a.txt"), "feature + base edit\n");
+    git(path, "add", "a.txt");
+    const tree = git(path, "write-tree");
+    const merge = git(path, "commit-tree", tree, "-p", headOid, "-p", baseOid, "-m", "resolution");
+    git(path, "reset", "--hard", merge);
+    await json(
+      await asAgent(server, turn.agentId, id)("POST", "reports", {
+        turn: turn.id,
+        summary: "Resolved",
+      }),
+    );
+    await until(async () => (await current()).state !== "running");
+    expect((await current()).state).toBe("passed");
+    expect(git(path, "show", "-s", "--format=%P", "HEAD")).toBe(`${headOid} ${baseOid}`);
+    expect(git(path, "show", "HEAD:a.txt")).toBe("feature + base edit");
+    expect(git(origin, "rev-parse", "main")).toBe(baseOid);
+    expect(git(folder, "rev-parse", "main")).toBe(baseOid);
+    expect(git(origin, "rev-parse", workspace.line as string)).toBe(headOid);
+    expect(
+      server.store.get<{ checkout_identity: string | null }>(
+        "SELECT checkout_identity FROM workspaces_workspaces WHERE id = ?",
+        id,
+      )?.checkout_identity,
+    ).toBeNull();
+    expect((await current()).turns.filter((entry) => entry.kind === "task")).toHaveLength(1);
+    expect((await decide(server, filed.id, "approve", {})).status).toBe(409);
   });
 
   // The user approved this branch on GitHub when they approved the PR, so pi-spore pushes each green merge.

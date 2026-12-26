@@ -123,6 +123,18 @@ export interface CheckoutProtection {
  * A version control provider. Nothing outside a provider branches on `kind`. Optional capabilities are
  * detected by presence.
  */
+export interface LegacyConflictEvidence {
+  createdAt: number;
+  migrationAt: number;
+  fingerprint: string;
+}
+
+export interface ConflictVerificationOptions {
+  legacy?: LegacyConflictEvidence;
+  /** False for the read-only offer; an authorized later check may fetch only the pinned base object. */
+  allowFetch?: boolean;
+}
+
 export interface VcsProvider {
   kind: string;
   /** Higher runs first. The folder provider is the fallback at 0. */
@@ -170,6 +182,7 @@ export interface VcsProvider {
     result?:
       | { kind: "resolution"; headOid: string; baseOid: string; ancestor?: string }
       | { kind: "prepare" | "pending" | "integrated"; headOid: string; laneOid: string },
+    options?: ConflictVerificationOptions,
   ): Promise<void>;
   publish?: PublishOps;
   integrate?: IntegrateOps;

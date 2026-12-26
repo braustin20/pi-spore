@@ -57,9 +57,18 @@ export type RetentionListener = (cutoff: number) => Promise<void>;
  */
 export type DeleteListener = (workspace: Workspace) => Promise<void>;
 
+export interface ConflictOwnership {
+  identity: string | null;
+  createdAt: number;
+  identityMigrationAt: number | undefined;
+  runOwner: boolean;
+}
+
 export interface Workspaces {
   /** Throws ApiError 404 if there is no such workspace. */
   get(id: string): Workspace;
+  /** The store evidence used only to verify conflict ownership. */
+  conflictOwnership(id: string): ConflictOwnership;
   checkoutProtection(project: Project, id: string): Promise<CheckoutProtection>;
   list(filter?: { projectId?: string; state?: WorkspaceState }): Workspace[];
   /**

@@ -41,6 +41,14 @@ export class SqliteStore implements Store {
     });
   }
 
+  migrationAppliedAt(moduleId: string, version: number): number | undefined {
+    return this.get<{ applied_at: number }>(
+      "SELECT applied_at FROM core_migrations WHERE module = ? AND version = ?",
+      moduleId,
+      version,
+    )?.applied_at;
+  }
+
   run(sql: string, ...params: SqlValue[]): { changes: number } {
     return { changes: Number(this.db.prepare(sql).run(...params).changes) };
   }

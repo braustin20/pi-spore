@@ -19,6 +19,7 @@ export type SqlValue = null | number | bigint | string | Uint8Array;
 export interface Store {
   /** Applies each migration of this module once, in order. Migration n is `migrations[n - 1]`. */
   migrate(moduleId: string, migrations: readonly string[]): void;
+  migrationAppliedAt(moduleId: string, version: number): number | undefined;
   run(sql: string, ...params: SqlValue[]): { changes: number };
   get<T>(sql: string, ...params: SqlValue[]): T | undefined;
   all<T>(sql: string, ...params: SqlValue[]): T[];
