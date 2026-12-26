@@ -401,10 +401,9 @@ export class Gh {
       pr.checks.length
     )
       return "Incomplete check results";
-    if (
-      result.mergeStateStatus === "BLOCKED" &&
-      (pr.review === "review_required" || pr.checks.some((c) => c.state === "pending"))
-    )
+    const pending = pr.checks.some((c) => c.state === "pending");
+    if (result.mergeStateStatus === "UNSTABLE" && pending) return;
+    if (result.mergeStateStatus === "BLOCKED" && (pr.review === "review_required" || pending))
       return;
     if (result.mergeStateStatus !== "CLEAN") return "GitHub has not confirmed clean mergeability";
   }

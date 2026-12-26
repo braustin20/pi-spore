@@ -500,7 +500,11 @@ function fakePublication() {
               pullRequest: {
                 ...pr,
                 autoMergeRequest: null,
-                mergeStateStatus: gh.checks === "PENDING" || gh.requested ? "BLOCKED" : "CLEAN",
+                mergeStateStatus: gh.requested
+                  ? "BLOCKED"
+                  : gh.checks === "PENDING"
+                    ? "UNSTABLE"
+                    : "CLEAN",
                 timelineItems: { totalCount: gh.reopened ? 2 : 0 },
                 reviewThreads: {
                   nodes: [{ isResolved: !gh.unresolved }],
@@ -1008,6 +1012,7 @@ it.each([false, true])(
         task: { armed: true },
         pr: { checks: [{ state: "pending" }] },
       });
+      expect(gh.writes).toHaveLength(2);
       gh.checks = "SUCCESS";
       gh.requested = true;
       expect(await pollTask(server, origin)).toMatchObject({
