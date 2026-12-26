@@ -2,10 +2,12 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { COORDINATOR_TOOLS } from "@pi-spore/mod-runs/server";
 import type { BridgeCaller, JobView } from "@pi-spore/module-api";
-import { TEST_TOKEN, type TestServer } from "@pi-spore/server-core/testing";
+import { SqliteStore } from "@pi-spore/server-core";
+import { createTestServer, TEST_TOKEN, type TestServer } from "@pi-spore/server-core/testing";
 import type { Lane, PipelineRun, Run } from "@pi-spore/shared";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  agentApi,
   artifacts,
   createRun,
   deliveredWith,
@@ -20,11 +22,13 @@ import {
   laneWithWorker,
   laneWorker,
   launchOf,
+  newWorkerChat,
   openApprovals,
   passLane,
   project,
   runs,
   scratch,
+  servers,
   setUp,
   start,
   startLane,
@@ -44,6 +48,44 @@ afterEach(tearDown);
 const workspaceLabels = (server: TestServer): Record<string, string> =>
   (server.events.eventsOf("agents:working") as { workspaces?: Record<string, string> }[]).at(-1)
     ?.workspaces ?? {};
+
+it("preserves lane evidence and launch notices when upgrading either runs schema", async () => {
+  const migrate = vi.spyOn(SqliteStore.prototype, "migrate");
+  await start();
+  const migrations = migrate.mock.calls.find(([id]) => id === "runs")?.[1];
+  migrate.mockRestore();
+  if (!migrations) throw new Error("Missing runs migrations");
+
+  for (const task of [false, true]) {
+    const home = join(scratch, task ? "task" : "launch");
+    const seed = await createTestServer([], { home });
+    seed.store.migrate("runs", [
+      ...migrations.slice(0, 12),
+      task
+        ? `ALTER TABLE runs_lanes ADD COLUMN task_plan TEXT;
+           ALTER TABLE runs_lanes ADD COLUMN task_merge TEXT;`
+        : "ALTER TABLE runs_lanes ADD COLUMN launch_notice TEXT",
+    ]);
+    seed.store.run(`INSERT INTO runs_lanes
+      (id, run_id, name, wave, depends_on, brief, pipeline, state, created_at,
+       ${task ? "task_plan, task_merge" : "launch_notice"})
+      VALUES ('lane', 'run', 'Map', 1, '[]', 'brief', 'p', 'merged', 1,
+       ${task ? "'plan', 'commit'" : "'notice'"})`);
+    const applied = seed.store.migrationAppliedAt("runs", 13);
+    seed.close();
+
+    const { store } = await start({ home });
+    expect(store.migrationAppliedAt("runs", 13)).toBe(applied);
+    expect(store.migrationAppliedAt("runs", 14)).toBeDefined();
+    expect(
+      store.get("SELECT task_plan, task_merge, launch_notice FROM runs_lanes WHERE id = 'lane'"),
+    ).toEqual({
+      task_plan: task ? "plan" : null,
+      task_merge: task ? "commit" : null,
+      launch_notice: task ? null : "notice",
+    });
+  }
+});
 
 describe("creating a run", () => {
   it("makes run/<slug>-<short> at the base, a run workspace on it, and a coordinator chat", async () => {
@@ -380,6 +422,95 @@ describe("a lane", () => {
 
     await json(await server.request("POST", `/api/pipelines/runs/${pipelineRunId}/resume`));
     await until(async () => (await laneOf(server, run.id, lane.id)).state === "passed");
+  });
+
+  function rollBackNotice() {
+    const deliver = agentApi.deliver;
+    vi.spyOn(agentApi, "deliver").mockImplementationOnce((...args) => {
+      deliver(...args);
+      throw new Error("rollback");
+    });
+  }
+
+  it.each(["handover", "retry"])(
+    "recovers a rolled-back launch notice on %s without restarting",
+    async (trigger) => {
+      const server = await start();
+      const { projectId } = await project(server, "recovery");
+      const { run, coordinator } = await createRun(server, projectId, "recovery");
+      rollBackNotice();
+      const { id } = await startLane(run, coordinator, "feature", { pipeline: "later" });
+      const job = () => laneJob(server, id);
+      await until(() => job().state === "waiting");
+      const deliveries = (key: string) =>
+        server.services.jobs.list({ kind: "agents.delivery", key });
+      expect(deliveries(coordinator.agentId)).toHaveLength(0);
+      let target = coordinator.agentId;
+      if (trigger === "handover") {
+        target = await newWorkerChat(server, run.workspaceId);
+        expect(deliveries(target)).toHaveLength(2);
+        expect(job()).toMatchObject({ state: "waiting", attempts: 1 });
+      }
+      writeFileSync(
+        join(server.paths.root, "pipelines", "later.toml"),
+        IMPLEMENT.replace('id = "p"', 'id = "later"'),
+      );
+      await json(await server.request("POST", `/api/jobs/${job().id}/retry`));
+      expect(deliveries(target)).toHaveLength(trigger === "handover" ? 2 : 1);
+      expect(await deliveredWith(server, target, "Launch blocked")).toContain(id);
+      await until(async () => (await laneOf(server, run.id, id)).state === "running");
+    },
+  );
+
+  it("reconciles an unnotified blocked revision once across restarts without launching it", async () => {
+    const home = join(scratch, "home");
+    let server = await start({ home });
+    const restart = async (firstId: number) => {
+      const entry = servers.pop();
+      server.services.jobs.stop();
+      await entry?.agents.manager().stopAll();
+      server.close();
+      server = await start({ home, firstId });
+    };
+    const { projectId } = await project(server, "revision");
+    const { run, coordinator } = await createRun(server, projectId, "revision");
+    const lane = await startLane(run, coordinator, "feature");
+    await passLane(server, run.id, lane.id);
+    await untilDelivered(server, coordinator.agentId, "passed its pipeline");
+    const deliveries = () =>
+      server.services.jobs.list({ kind: "agents.delivery", key: coordinator.agentId });
+    const before = deliveries().length;
+    await runs.reviseLane(coordinator, { laneId: lane.id, brief: lane.brief });
+    vi.spyOn(artifacts, "read").mockRejectedValueOnce(new Error("private diagnostic"));
+    rollBackNotice();
+    const job = () => server.services.jobs.list({ kind: "runs.lane", key: lane.id }).at(-1);
+    await until(() => job()?.error === "private diagnostic");
+    expect(deliveries()).toHaveLength(before);
+    await restart(1000);
+    expect(job()).toMatchObject({ state: "waiting", step: "launch", attempts: 1 });
+    const blocked = await laneOf(server, run.id, lane.id);
+    expect(blocked.blocked).toContain("Retry");
+    expect(blocked.blocked).not.toContain("private diagnostic");
+    expect(runs.status(coordinator, run.id).lanes).toEqual([
+      {
+        id: lane.id,
+        name: lane.name,
+        state: "starting",
+        wave: 1,
+        workspace: lane.name,
+        blocked: blocked.blocked,
+      },
+    ]);
+    const notice = await deliveredWith(server, coordinator.agentId, "Launch blocked");
+    expect(notice).toContain(blocked.blocked);
+    expect(notice).not.toContain("private diagnostic");
+    await restart(2000);
+    server.services.jobs.wake("runs.lane", lane.id);
+    expect(job()).toMatchObject({ state: "waiting", attempts: 1 });
+    expect(deliveries()).toHaveLength(before + 1);
+    await json(await server.request("POST", `/api/runs/${run.id}/cancel`));
+    expect(job()?.state).toBe("cancelled");
+    expect((await laneOf(server, run.id, lane.id)).blocked).toBeUndefined();
   });
 
   it("tells the coordinator once when the lane's pipeline blocks on a missing gate action, and passes after the fix", async () => {

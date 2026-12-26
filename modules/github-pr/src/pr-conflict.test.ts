@@ -30,7 +30,15 @@ async function conflict() {
     editGh(({ prs }) => {
       prs[0] = { ...prs[0], ...fields };
     });
-  change({ baseRefOid: baseOid, isCrossRepository: false });
+  const ref = {
+    url: "https://api.github.com/repos/owner/repo/git/refs/heads/main",
+    ref: "refs/heads/main",
+    object: { type: "commit", sha: baseOid },
+  };
+  editGh((state) => {
+    state.prs[0] = { ...state.prs[0], baseRefOid: baseOid, isCrossRepository: false };
+    state.baseRef = ref;
+  });
   const request = { number: 1, base: "main", headOid, baseOid };
   const brief = `PR-conflict: ${JSON.stringify(request)}\nRepair this PR.`;
   return {
@@ -40,6 +48,7 @@ async function conflict() {
     origin,
     request,
     brief,
+    ref,
     change,
     verify: () => pipelines.verifyPrConflict(id, brief),
   };
@@ -350,8 +359,9 @@ it("stops a legacy attempt terminally when the remote moves after consent", asyn
 });
 
 it("obtains only the pinned base and rechecks a later local revision against the original PR", async () => {
-  const { id, path, brief, request, verify } = await conflict();
+  const { id, path, brief, request, change, verify } = await conflict();
   const main = git(path, "rev-parse", "main");
+  change({ baseRefOid: main.trim() });
   git(path, "config", "remote.origin.fetch", "+refs/heads/main:refs/heads/main");
   const target = await verify();
   assert(target);
@@ -401,4 +411,60 @@ it("requires a strict first line, fresh same-repository evidence and both matchi
   change({ headRefName: line });
   git(origin, "update-ref", "refs/heads/main", request.headOid);
   await expect(verify()).rejects.toMatchObject({ code: "conflict_checkout" });
+  git(origin, "update-ref", "refs/heads/main", request.baseOid);
+  for (const drift of [{ baseRefName: "other" }, { headRefOid: request.baseOid }]) {
+    change({ baseRefName: request.base, headRefOid: request.headOid });
+    editGh((state) => {
+      state.changeOnRef = drift;
+    });
+    await expect(verify()).rejects.toMatchObject({ code: "conflict_changed" });
+  }
+});
+
+it("rejects missing, ambiguous or misdirected GitHub base refs", async () => {
+  const { ref, verify } = await conflict();
+  for (const response of [
+    undefined,
+    [ref],
+    { ...ref, url: ref.url.replace("api.github.com", "other.example") },
+    { ...ref, url: ref.url.replace("owner/repo", "owner/other") },
+    { ...ref, url: `${ref.url}/other` },
+    { ...ref, ref: "refs/heads/other" },
+    { ...ref, object: { ...ref.object, type: "tag" } },
+    { ...ref, object: { ...ref.object, sha: "abc" } },
+  ]) {
+    editGh((state) => {
+      state.baseRef = response;
+    });
+    await expect(verify()).rejects.toMatchObject({ code: "gh_failed" });
+  }
+});
+
+it("requires independent GitHub and Git tips on recheck and refuses an old pin", async () => {
+  const { id, path, origin, brief, request, ref, change, verify } = await conflict();
+  const target = await verify();
+  assert(target);
+  const recheck = () =>
+    pipelines.verifyPrConflict(id, brief, { target, revision: request.headOid });
+  const old = git(path, "rev-parse", "main").trim();
+  editGh((state) => {
+    state.baseRef = { ...ref, object: { ...ref.object, sha: old } };
+  });
+  await expect(recheck()).rejects.toMatchObject({ code: "conflict_changed" });
+  editGh((state) => {
+    state.baseRef = ref;
+  });
+  git(origin, "update-ref", "refs/heads/main", old);
+  await expect(recheck()).rejects.toMatchObject({ code: "conflict_checkout" });
+  change({ baseRefOid: old });
+  const oldBrief = brief.replace(request.baseOid, old);
+  await expect(pipelines.verifyPrConflict(id, oldBrief)).rejects.toMatchObject({
+    code: "conflict_changed",
+  });
+  git(origin, "update-ref", "refs/heads/main", request.baseOid);
+  git(origin, "update-ref", `refs/heads/${target.line}`, old);
+  await expect(recheck()).rejects.toMatchObject({ code: "conflict_checkout" });
+  git(origin, "update-ref", `refs/heads/${target.line}`, request.headOid);
+  git(path, "config", "--add", "remote.origin.url", origin);
+  await expect(recheck()).rejects.toMatchObject({ code: "conflict_checkout" });
 });

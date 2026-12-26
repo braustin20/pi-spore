@@ -139,6 +139,9 @@ not built in v1.
   Workspaces opens a grouped list, including when filtered by project. Graph and List keep that filter and
   support direct links and Back. Switching pages in a tab keeps each chat’s draft, attachments and reading
   position.
+- R5.9 Work shows progress, team and activity beside desktop chat and as a full pane on phones. Coordinator
+  lanes and pipeline stages keep their own states. Inspecting a worker is read-only. Return restores the
+  conversation without activating another chat.
 
 ## R6. Review pipelines
 
@@ -219,7 +222,7 @@ not built in v1.
   changed work at filing and approval, including when a normal pipeline supplied them. A title or body change alone
   needs no repeat code review. Every resubmission needs fresh user approval. Push only the approved commit.
 - R9.7 Only at a new isolated workspace or run start requested by the primary Project Agent, the user may
-  delegate one PR for the displayed scope and destination (ADR 0261). Default to Ask first. Require exact plan
+  delegate one PR for the displayed scope and destination (ADR 0263). Default to Ask first. Require exact plan
   and lane approvals, complete independent review and passing gates, then one Project Agent decision to open
   or, within the user's ceiling, open and merge that revision when ready. Otherwise use one manual approval.
   Show history and permanent revocation. No automatic follow-up pushes. Confirm each reviewed update separately.

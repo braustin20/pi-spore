@@ -33,11 +33,11 @@ const render = (since: number, label = "Running bash: npm test") =>
 const count = () => container?.querySelector(".font-mono")?.textContent;
 
 describe("WorkingIndicator", () => {
-  it("shows the animated spore logo with the label", () => {
+  it("announces activity without announcing the timer", () => {
     render(NOW, "Thinking");
     const status = container?.querySelector("[role=status]");
-    expect(status?.textContent).toContain("Thinking");
-    expect(container?.querySelector("svg.spore-logo-working")).not.toBeNull();
+    expect(status?.textContent).toBe("Thinking");
+    expect(container?.textContent).toContain("0s");
   });
 
   it.each([

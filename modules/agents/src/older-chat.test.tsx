@@ -10,7 +10,7 @@ import { agentsWeb } from "./web.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const OLDER_TEXT = "This is an older orchestrator chat";
+const OLDER_TEXT = "Older chat · Read only";
 
 const workspace = (state: Workspace["state"]): Workspace => ({
   id: "w1",

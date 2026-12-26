@@ -1,290 +1,180 @@
 // @vitest-environment happy-dom
 import { type ApiClient, ApiContext, type WebHost } from "@pi-spore/module-api";
 import type { Agent, Workspace } from "@pi-spore/shared";
-import { TooltipProvider } from "@pi-spore/ui";
-import type { ComponentType } from "react";
-import { act } from "react";
+import { PhoneHeaderSlot, TooltipProvider } from "@pi-spore/ui";
+import { act, type ComponentType } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, describe, expect, it } from "vitest";
-import { ChatBar } from "./chats.js";
+import { afterEach, expect, it } from "vitest";
 import { agentsWeb } from "./web.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const chat = (id: string, status: Agent["status"]): Agent => ({
-  id,
+const workspace: Workspace = {
+  id: "w1",
+  projectId: "p1",
+  name: "Work",
+  slug: "work",
+  isolation: "new",
+  planner: false,
+  path: "/tmp/work",
+  state: "active",
+  createdAt: 0,
+  updatedAt: 0,
+};
+const main: Agent = {
+  id: "main",
   workspaceId: "w1",
   role: "orchestrator",
-  kind: "side",
-  active: false,
-  status,
+  kind: "worker",
+  active: true,
+  status: "idle",
   statusSince: 0,
-  title: id,
+  title: "First draft",
   createdAt: 0,
-});
-
-let container: HTMLElement | undefined;
-let reactRoot: ReturnType<typeof createRoot> | undefined;
+};
+const side: Agent = { ...main, id: "side", kind: "side", title: "Alternative" };
+const old: Agent = { ...main, id: "old", active: false, title: "Earlier" };
+let container: HTMLElement;
+let root: ReturnType<typeof createRoot>;
 afterEach(() => {
-  act(() => reactRoot?.unmount());
-  container?.remove();
+  act(() => root.unmount());
+  container.remove();
+  window.location.hash = "";
 });
 
-const tab = (id: string) =>
-  container?.querySelector(`a[href="#/workspaces/w1/chats/${id}"]`)?.textContent;
-
-async function renderBar(
-  canStart: boolean,
-  onNew: (kind: "worker" | "side", fork: boolean) => void,
+async function openPicker(
+  selected: Agent,
+  planner = false,
+  get = async (_path: string) => ({ agents: planner ? [main, old] : [main, side, old] }),
 ) {
-  const main = { ...chat("main", "idle"), kind: "worker" as const, active: true };
+  const listeners = new Map<string, (event: unknown) => void>();
+  let starts = 0;
+  const sent: unknown[] = [];
+  const api = {
+    get,
+    send: async (_method: string, path: string, body: unknown) => {
+      if (path === "agents") starts++;
+      if (path === "agents/chats") sent.push(body);
+      return { agent: { id: "created" } };
+    },
+    subscribe: (topic: string, listener: (event: unknown) => void) => {
+      listeners.set(topic, listener);
+      if (topic === `agent:${selected.id}`) listener({ type: "snapshot", agent: selected });
+      return () => listeners.delete(topic);
+    },
+  } as unknown as ApiClient;
+  let Pane!: ComponentType<{ workspace: Workspace; chatId: string }>;
+  const view = {
+    setMain: (pane: typeof Pane) => (Pane = pane),
+    setStatus: () => {},
+    addSection: () => {},
+  };
+  agentsWeb.setup({ provide: () => {}, use: () => view } as unknown as WebHost);
   container = document.body.appendChild(document.createElement("div"));
-  reactRoot = createRoot(container);
-  await act(async () =>
-    reactRoot?.render(
-      <TooltipProvider>
-        <ChatBar
-          href="#/workspaces/w1"
-          chats={[main]}
-          selected={main}
-          canStart={canStart}
-          planner={false}
-          onNew={onNew}
-          onRename={async () => {}}
-          onClose={() => {}}
-        />
-      </TooltipProvider>,
-    ),
-  );
-}
-
-const buttons = () => [...(container?.querySelectorAll<HTMLButtonElement>("button") ?? [])];
-const plus = () => buttons().find((b) => b.getAttribute("aria-label") === "New chat or side chat");
-
-/** Radix menus open on a primary-button pointerdown, not on click. */
-async function openMenu(trigger: HTMLElement | undefined) {
-  if (!trigger) throw new Error("no menu trigger");
-  await act(async () => {
-    trigger.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 }));
-  });
-  const menu = document.querySelector<HTMLElement>("[role=menu]");
-  if (!menu) throw new Error("the menu did not open");
-  return menu;
-}
-
-describe("ChatBar", () => {
-  it("marks the tab of a working chat as working", async () => {
-    const busy = chat("busy", "busy");
-    const idle = chat("idle", "idle");
-    container = document.body.appendChild(document.createElement("div"));
-    reactRoot = createRoot(container);
-    await act(async () =>
-      reactRoot?.render(
-        <TooltipProvider>
-          <ChatBar
-            href="#/workspaces/w1"
-            chats={[busy, idle]}
-            selected={idle}
-            canStart
-            planner={false}
-            onNew={() => {}}
-            onRename={async () => {}}
-            onClose={() => {}}
-          />
-        </TooltipProvider>,
-      ),
-    );
-    expect(tab("busy")).toContain("working");
-    expect(tab("idle")).not.toContain("working");
-  });
-
-  it("starts new chats from one + menu", async () => {
-    const calls: [string, boolean][] = [];
-    await renderBar(true, (kind, fork) => calls.push([kind, fork]));
-    expect(
-      buttons().filter((b) => b.getAttribute("aria-label") === "New chat or side chat"),
-    ).toHaveLength(1);
-    const texts = buttons().map((b) => b.textContent?.trim());
-    for (const text of ["New chat", "Side chat", "Side chat with context"]) {
-      expect(texts).not.toContain(text);
-    }
-    for (const name of [/^New chat/, /^Side chat(?! with)/, /^Side chat with context/]) {
-      const menu = await openMenu(plus());
-      const item = [...menu.querySelectorAll<HTMLElement>("[role=menuitem]")].find((el) =>
-        name.test(el.textContent ?? ""),
+  const slot = container.appendChild(document.createElement("header"));
+  root = createRoot(container.appendChild(document.createElement("main")));
+  const show = (place: Workspace, chat: Agent) =>
+    act(async () => {
+      selected = chat;
+      root.render(
+        <ApiContext value={api}>
+          <TooltipProvider>
+            <PhoneHeaderSlot value={slot}>
+              <Pane workspace={place} chatId={chat.id} />
+            </PhoneHeaderSlot>
+          </TooltipProvider>
+        </ApiContext>,
       );
-      if (!item) throw new Error(`no menu item ${String(name)}`);
-      await act(async () => item.click());
-    }
-    expect(calls).toEqual([
-      ["worker", false],
-      ["side", false],
-      ["side", true],
-    ]);
-  });
-
-  it("offers only New chat in a planner workspace, whichever chat is selected", async () => {
-    const calls: [string, boolean][] = [];
-    const planner: Agent = { ...chat("stage", "idle"), role: "worker", kind: "stage" };
-    container = document.body.appendChild(document.createElement("div"));
-    reactRoot = createRoot(container);
-    await act(async () =>
-      reactRoot?.render(
-        <TooltipProvider>
-          <ChatBar
-            href="#/project-agents/p1"
-            chats={[planner]}
-            selected={planner}
-            canStart
-            planner
-            onNew={(kind, fork) => calls.push([kind, fork])}
-            onRename={async () => {}}
-            onClose={() => {}}
-          />
-        </TooltipProvider>,
-      ),
+    });
+  await show({ ...workspace, planner }, selected);
+  const open = () =>
+    act(async () =>
+      container
+        .querySelector<HTMLButtonElement>('button[aria-label^="Switch conversation"]')
+        ?.click(),
     );
-    expect(plus()).toBeUndefined();
-    const trigger = buttons().find((b) => b.textContent?.trim() === "New chat");
-    await act(async () => trigger?.click());
-    expect(calls).toEqual([["worker", false]]);
-  });
+  await open();
+  const update = (event: unknown) => act(async () => listeners.get("agents:live")?.(event));
+  return { sent, open, update, show, listeners, starts: () => starts };
+}
 
-  it("disables the + menu when no chat can start", async () => {
-    await renderBar(false, () => {});
-    expect(plus()?.disabled).toBe(true);
-  });
+const rows = () => [...document.querySelectorAll<HTMLAnchorElement>('nav[aria-label="Chats"] a')];
+const button = (name: string) =>
+  [...document.querySelectorAll<HTMLButtonElement>("[role=dialog] button")].find(
+    (item) => item.textContent?.trim() === name,
+  );
+
+it("keeps the open picker in server order across live changes without activating history", async () => {
+  const { update } = await openPicker(old);
+  expect(container.querySelector("header a")?.getAttribute("href")).toBe("#/workspaces/w1");
+  expect(rows()[0]?.textContent).toContain("Active");
+  expect(rows()[2]?.textContent).toMatch(/Earlier.*Read-only.*Viewing/);
+  expect(container.querySelector("textarea")).toBeNull();
+  await update({ type: "agent", agent: { ...side, status: "busy" } });
+  expect(rows()[1]?.textContent).toContain("Working");
+  await update({ type: "agent", agent: side });
+  expect(rows()[1]?.textContent).not.toContain("Working");
+  await update({ type: "agent", agent: { ...main, id: "stage", role: "worker", kind: "stage" } });
+  await update({ type: "agent", agent: { ...side, id: "other", workspaceId: "w2" } });
+  expect(rows().map((row) => row.hash)).toEqual(
+    ["main", "side", "stage", "old"].map((id) => `#/workspaces/w1/chats/${id}`),
+  );
+  expect(rows()[2]?.textContent).toContain("Worker");
+  await update({ type: "removed", id: side.id });
+  expect(rows().map((row) => row.hash)).not.toContain("#/workspaces/w1/chats/side");
+  await act(async () => rows()[1]?.click());
+  expect(window.location.hash).toBe("#/workspaces/w1/chats/stage");
 });
 
-describe("the chat pane's tabs", () => {
-  const workspace: Workspace = {
-    id: "w1",
-    projectId: "p1",
-    name: "Work",
-    slug: "work",
-    isolation: "new",
-    planner: false,
-    path: "/tmp/work",
-    state: "active",
-    createdAt: 0,
-    updatedAt: 0,
-  };
-
-  function mainPane() {
-    let main: ComponentType<{ workspace: Workspace; chatId?: string }> | undefined;
-    const view = {
-      setMain: (pane: typeof main) => (main = pane),
-      setStatus: () => {},
-      addSection: () => {},
-    };
-    agentsWeb.setup({ provide: () => {}, use: () => view } as unknown as WebHost);
-    if (!main) throw new Error("the agents module did not set a main pane");
-    return main;
-  }
-
-  async function renderPane(agents: Agent[], get = async (_path: string) => ({ agents })) {
-    const listeners = new Map<string, (event: unknown) => void>();
-    let starts = 0;
-    const api = {
-      get,
-      send: async (_method: string, path: string) => {
-        if (path === "agents") starts++;
-        return {};
-      },
-      subscribe: (topic: string, onEvent: (event: unknown) => void) => {
-        listeners.set(topic, onEvent);
-        if (topic === "agent:worker") onEvent({ type: "snapshot", agent: agents[0] });
-        return () => listeners.delete(topic);
-      },
-    } as unknown as ApiClient;
-    const Pane = mainPane();
-    container = document.body.appendChild(document.createElement("div"));
-    reactRoot = createRoot(container);
-    const show = (place: Workspace, chatId: string) =>
-      act(async () =>
-        reactRoot?.render(
-          <ApiContext value={api}>
-            <TooltipProvider>
-              <Pane workspace={place} chatId={chatId} />
-            </TooltipProvider>
-          </ApiContext>,
-        ),
-      );
-    await show(workspace, "worker");
-    const list = (event: unknown) => act(async () => listeners.get("agents:live")?.(event));
-    return { list, show, starts: () => starts, listeners };
-  }
-
-  const order = () =>
-    [...(container?.querySelectorAll('nav[aria-label="Chats"] a') ?? [])].map((a) =>
-      a.getAttribute("href"),
-    );
-  const worker: Agent = { ...chat("worker", "idle"), kind: "worker", active: true };
-  const side = chat("side", "idle");
-
-  it("keeps reconnect and archived stage selection ahead of late focus reads", async () => {
-    const stage: Agent = { ...chat("stage", "stopped"), kind: "stage", role: "reviewer" };
-    const late = Promise.withResolvers<{ agents: Agent[] }>();
-    let reads = 0;
-    const pane = await renderPane([worker, side], async (path) => {
-      expect(path).toBe("agents?workspaceId=w1");
-      if (++reads === 2) return late.promise;
-      return { agents: reads === 1 ? [worker, side] : [worker, stage] };
+it("keeps reconnect and archived stage selection ahead of late focus reads", async () => {
+  const stage: Agent = { ...main, id: "stage", kind: "stage", role: "reviewer", status: "stopped" };
+  const late = Promise.withResolvers<{ agents: Agent[] }>();
+  const stale = Promise.withResolvers<{ agents: Agent[] }>();
+  const reads: string[] = [];
+  const pane = await openPicker(main, false, async (path) => {
+    reads.push(path);
+    if (reads.length === 2) return late.promise;
+    if (reads.length === 3) return stale.promise;
+    return { agents: reads.length === 1 ? [main, side] : [main, stage] };
+  });
+  const focus = () =>
+    act(async () => {
+      window.dispatchEvent(new Event("focus"));
     });
-    const focus = () =>
-      act(async () => {
-        window.dispatchEvent(new Event("focus"));
-      });
-    await focus();
-    await pane.list({ type: "snapshot", agents: [worker] });
-    await act(async () => late.resolve({ agents: [worker, side] }));
-    expect(order()).toEqual(["#/workspaces/w1/chats/worker"]);
-    await pane.show({ ...workspace, state: "archived" }, stage.id);
-    await focus();
-    await pane.list({ type: "snapshot", agents: [] });
-    expect(pane.starts()).toBe(2);
-    expect(pane.listeners.has("agent:stage")).toBe(true);
-    expect(tab(stage.id)).toBeDefined();
-  });
+  await focus();
+  await pane.update({ type: "snapshot", agents: [main] });
+  await act(async () => late.resolve({ agents: [main, side] }));
+  expect(rows().map((row) => row.hash)).toEqual(["#/workspaces/w1/chats/main"]);
+  await focus();
+  await pane.show({ ...workspace, state: "archived" }, stage);
+  await focus();
+  await act(async () => stale.resolve({ agents: [main] }));
+  expect(pane.starts()).toBe(3);
+  expect(reads).toEqual(Array(5).fill("agents?workspaceId=w1"));
+  expect([...pane.listeners.keys()]).toEqual(["agent:stage"]);
+  await pane.open();
+  expect(rows()[1]?.textContent).toContain("Viewing");
+  expect(button("New chat")?.disabled).toBe(true);
+});
 
-  it("follow live status changes and keep their order", async () => {
-    const { list } = await renderPane([worker, side]);
-    expect(tab("side")).not.toContain("working");
+it("starts fresh and side chats from the desktop picker, including a context fork", async () => {
+  const { sent, open } = await openPicker(main);
+  for (const name of ["New chat", "Side chat", "Side chat with context"]) {
+    await act(async () => button(name)?.click());
+    expect(document.querySelector("[role=dialog]")).toBeNull();
+    await open();
+  }
+  expect(sent).toEqual([
+    { workspaceId: "w1", kind: "worker" },
+    { workspaceId: "w1", kind: "side" },
+    { workspaceId: "w1", kind: "side", fork: true },
+  ]);
+});
 
-    await list({ type: "agent", agent: { ...side, status: "busy" } });
-    expect(tab("side")).toContain("working");
-    expect(order()).toEqual(["#/workspaces/w1/chats/worker", "#/workspaces/w1/chats/side"]);
-
-    await list({ type: "agent", agent: { ...side, status: "idle" } });
-    expect(tab("side")).not.toContain("working");
-  });
-
-  it("add a new chat of this workspace, in the server's order", async () => {
-    const { list } = await renderPane([worker, side]);
-    const stage: Agent = {
-      ...chat("stage", "starting"),
-      kind: "stage",
-      role: "worker",
-      createdAt: 5,
-    };
-    await list({ type: "agent", agent: stage });
-    expect(order()).toEqual([
-      "#/workspaces/w1/chats/worker",
-      "#/workspaces/w1/chats/side",
-      "#/workspaces/w1/chats/stage",
-    ]);
-  });
-
-  it("add no tab for a chat of another workspace", async () => {
-    const { list } = await renderPane([worker, side]);
-    await list({ type: "agent", agent: { ...chat("other", "idle"), workspaceId: "w2" } });
-    expect(container?.querySelector('a[href$="/chats/other"]')).toBeNull();
-    expect(order()).toEqual(["#/workspaces/w1/chats/worker", "#/workspaces/w1/chats/side"]);
-  });
-
-  it("drop a closed chat's tab on a removed event", async () => {
-    const { list } = await renderPane([worker, side]);
-    await list({ type: "removed", id: "side" });
-    expect(order()).toEqual(["#/workspaces/w1/chats/worker"]);
-  });
+it("only offers a fresh conversation in a project picker", async () => {
+  const { sent } = await openPicker(old, true);
+  expect(button("Side chat")).toBeUndefined();
+  expect(button("Side chat with context")).toBeUndefined();
+  await act(async () => button("New chat")?.click());
+  expect(sent).toEqual([{ workspaceId: "w1", kind: "worker" }]);
 });

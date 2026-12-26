@@ -151,7 +151,11 @@ const openTab = async (details: Element, name: string) => {
   );
   if (!trigger) throw new Error(`no ${name} tab`);
   await act(async () => {
+    const change = new Promise<void>((resolve) =>
+      window.addEventListener("hashchange", () => resolve(), { once: true }),
+    );
     trigger.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
+    await change;
   });
 };
 

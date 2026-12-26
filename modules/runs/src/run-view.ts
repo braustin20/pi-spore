@@ -40,6 +40,7 @@ export function pipelineStatus(run: PipelineRun, turns = run.turns) {
   if (run.state === "failed") return "Failed";
   if (run.state === "stopped") return "Cancelled";
   if (run.state === "waiting_user") return "Waiting for you";
+  if (run.recheck) return "Waiting for recheck";
   if (run.blocked) return "Blocked";
   if (run.paused) return "Paused";
   const open = turns.filter((turn) => !turn.report && !turn.error);
@@ -61,7 +62,7 @@ export function laneStatus(lane: Lane, run?: PipelineRun) {
   return {
     approval: "Waiting for you",
     waiting: "Queued",
-    starting: "Starting",
+    starting: lane.launchJobId ? "Launch blocked" : "Starting",
     passed: "Passed",
     failed: "Failed",
     declined: "Declined",
@@ -76,8 +77,8 @@ export function coordinatorStatus(run: Run) {
   return run.state === "cancelled" ? "Cancelled" : "Running";
 }
 
-function currentLane(run: Run, lane: Lane, pipelines: Pipelines) {
-  const pipeline = lanePipeline(lane, pipelines);
+export function currentLane(run: Run, lane: Lane, pipelines: Pipelines) {
+  const pipeline = lane.state === "starting" ? undefined : lanePipeline(lane, pipelines);
   const status = laneStatus(lane, pipeline);
   const asking =
     status === "Running" && run.questions.some((question) => question.laneId === lane.id);
@@ -157,6 +158,8 @@ export function overview(context: Context, pipelines: Pipelines) {
     const { pipeline, status, asking } = currentLane(run, lane, pipelines);
     if (asking) {
       notes.push(`${lane.name}: waiting for coordinator`);
+    } else if (status === "Launch blocked") {
+      notes.push(`${lane.name}: ${lane.blocked}`);
     } else if (status === "Blocked") {
       const open = pipeline?.turns.filter((turn) => !turn.report && !turn.error);
       notes.push(`${lane.name}: ${open?.length === 1 ? `${open[0]?.stage} ` : ""}blocked`);
@@ -171,7 +174,14 @@ export function overview(context: Context, pipelines: Pipelines) {
     }
     return status;
   });
-  const priority = ["Waiting for you", "Blocked", "Failed", "Paused", "Waiting for answer"];
+  const priority = [
+    "Waiting for you",
+    "Launch blocked",
+    "Blocked",
+    "Failed",
+    "Paused",
+    "Waiting for answer",
+  ];
   const status =
     run.state === "cancelled"
       ? "Cancelled"
@@ -185,7 +195,7 @@ export interface ActivityEntry {
   time: number;
   title: string;
   detail: string;
-  link?: { label: string; href: string };
+  link?: { label: string; href: string; agentId?: string };
 }
 
 function reportTitle(turn: PipelineTurn) {
@@ -221,7 +231,11 @@ export function activity(context: Context, pipelines: Pipelines, links: Destinat
         detail: `${lane ? `${lane.name} · ` : ""}${finding?.title ?? turn.report.summary}`,
         link: finding
           ? { label: "Finding", href: links.pipeline(run, { turnId: turn.id, finding: index + 1 }) }
-          : { label: "Transcript", href: transcript(run.workspaceId, turn.agentId) },
+          : {
+              label: "Transcript",
+              href: transcript(run.workspaceId, turn.agentId),
+              agentId: turn.agentId,
+            },
       });
     }
     if (run.endedAt !== undefined && !active(run))

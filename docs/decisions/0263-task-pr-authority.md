@@ -1,4 +1,4 @@
-# 0261. Let the user delegate one task PR at start
+# 0263. Let the user delegate one task PR at start
 
 - Status: Accepted. Enabled for new eligible ordinary workspaces and coordinator runs.
 - Date: 2026-12-26

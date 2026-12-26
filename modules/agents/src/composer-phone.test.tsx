@@ -144,7 +144,7 @@ function row() {
 }
 
 describe("the composer on a phone", () => {
-  it("puts the busy controls in the one button row and leaves out the model and thinking", async () => {
+  it("keeps model and effort beside the busy controls in one button row", async () => {
     await render({
       phone: true,
       agent: busy,
@@ -160,13 +160,8 @@ describe("the composer on a phone", () => {
     expect(steer).toBeDefined();
     expect(arrow).toBeDefined();
     for (const control of [abort, steer, arrow]) expect(row().contains(control as Node)).toBe(true);
-    // Abort and the send button show as icons only; their text stays for screen readers.
-    expect(abort?.querySelector("span")?.classList).toContain("max-md:sr-only");
-    expect(steer?.querySelector("span")?.classList).toContain("max-md:sr-only");
-    expect(arrow?.classList).toContain("max-md:min-w-11");
-    // The Steer / Follow up choice is the arrow's menu, not a select.
-    expect(labelled("When a message sent now goes in")).toBeNull();
-    expect(trigger()).toBeNull();
+    expect(row().contains(trigger())).toBe(true);
+    expect(arrow?.textContent).toContain("Steer");
   });
 
   it("keeps the picker and Send in the button row while idle", async () => {

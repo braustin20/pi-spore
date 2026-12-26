@@ -10,7 +10,7 @@ import type { Pipelines, PrConflictTarget } from "./contract.js";
 export const conflictPrompt = (target: PrConflictTarget) =>
   [
     `Server-verified PR conflict task: ${target.url}. Only this implementation turn may merge ${target.baseOid} into your own branch ${target.workerLine} at ${target.headOid}.`,
-    `Immediately before merging recheck the owned worktree, branch, clean status including untracked files, no pending operation, HEAD, and fresh open same-repository PR and remote tips (${target.line} and ${target.base}).`,
+    `Immediately before merging recheck the owned worktree, branch, clean status including untracked files, no pending operation, HEAD and fresh open same-repository PR. Verify the live GitHub base branch (not the PR base snapshot) and both Git remote tips (${target.line} and ${target.base}) against the pins.`,
     `Use git merge --no-ff --no-commit ${target.baseOid}. Preserve both histories and both edits' intent. Commit the resolution and only necessary linear fixes.`,
     "Stop and ask for drift, ambiguity, unrelated edits or product judgment. Never rewrite, push, merge to base, merge a PR or open a replacement.",
     "",

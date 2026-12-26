@@ -330,7 +330,12 @@ export function ProjectAgents({
       ) : (
         <AgentSpore projectId={project.id} className="size-7" />
       )}
-      <h1 className="m-0 flex min-w-0 flex-1 items-center gap-3 text-sm max-md:gap-2">
+      <h1
+        className={cn(
+          "m-0 flex min-w-0 items-center gap-3 text-sm max-md:gap-2",
+          (agent || memory) && "flex-1",
+        )}
+      >
         <span title={agent ? `${agent.label} / ${name}` : name} className="truncate font-semibold">
           {agent && (
             <>
@@ -340,10 +345,20 @@ export function ProjectAgents({
               /{" "}
             </>
           )}
-          {name}
+          {agent || memory ? (
+            name
+          ) : (
+            <a href={projectAgentHref(project.id)} className="text-fg no-underline">
+              {name}
+            </a>
+          )}
         </span>
         <span
-          className={cn("shrink-0 font-normal text-muted max-md:text-xs", agent && "ml-auto pr-3")}
+          className={cn(
+            "shrink-0 font-normal text-muted max-md:text-xs",
+            agent && "ml-auto pr-3",
+            !agent && !memory && "@max-[44rem]:sr-only",
+          )}
         >
           {agent ? "External" : "Project Agent"}
         </span>
@@ -357,13 +372,16 @@ export function ProjectAgents({
       {!target && (
         <nav
           aria-label="Project Agent"
-          className="flex shrink-0 gap-1 @max-[36rem]:order-last @max-[36rem]:basis-full max-md:px-2 max-md:order-last max-md:basis-full"
+          className={cn(
+            "flex shrink-0 gap-1 max-md:px-2 max-md:order-last max-md:basis-full",
+            !memory && "order-last",
+          )}
         >
           {[
             { label: "Chat", href: projectAgentHref(project.id, params.chatId), active: !memory },
             {
               label: "Memory",
-              href: memoryHref(project.id, memory ? params.chatId : undefined),
+              href: memoryHref(project.id, params.chatId),
               active: memory,
             },
           ].map(({ label, href, active }) => (
@@ -390,7 +408,7 @@ export function ProjectAgents({
           <Main
             workspace={planner}
             projectAgent={{
-              name: phone ? name : project.name,
+              name,
               header: phone ? null : header,
               memoryHref: (id) => memoryHref(project.id, id),
             }}
