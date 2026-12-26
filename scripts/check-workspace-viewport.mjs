@@ -56,6 +56,16 @@ const pr = {
 const api = {
   "changes/workspaces/w0/comments": { comments: [] },
   "github-pr/workspaces/w0": pr,
+  "workspaces/projects/p/status": {
+    projectId: "p",
+    decisions: [],
+    cards: [],
+    workspaces: [],
+    pullRequests: [],
+    docs: "missing",
+    omitted: { decisions: 0, cards: 0, workspaces: 0, pullRequests: 0 },
+    partial: false,
+  },
   "agents/a": { agent },
   health: {},
   projects: { projects: [project] },
@@ -135,7 +145,7 @@ async function fixture(browser) {
     throw error;
   });
   await page.clock.setFixedTime(10000);
-  await page.goto(`${origin}/#/workspaces/w0`);
+  await page.goto(`${origin}/#/workspaces/w0?pane=details`);
   await page.getByText("Earlier prompt 39", { exact: true }).waitFor();
   await page.getByLabel("Run check-15").waitFor();
   await page.getByText("Loading workspace").waitFor({ state: "hidden" });
@@ -151,7 +161,7 @@ const panes = {
 const boxes = {
   ...panes,
   shell: 'header[aria-label="pi-spore"]',
-  header: 'section[aria-label="Chat"] > header',
+  header: 'header[aria-label="pi-spore"] [aria-label="Chat navigation"]',
   composer: 'div:has(> textarea[aria-label="Message the agent"])',
 };
 

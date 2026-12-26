@@ -14,22 +14,24 @@ import {
   type Workspace,
 } from "@pi-spore/shared";
 import {
+  PhoneHeader as AppHeader,
   Button,
   Chip,
+  closePane,
   cn,
   EmptyState,
   MenuItem,
   MenuLabel,
   Notice,
   openPane,
-  PhoneHeader,
   Popover,
   Tooltip,
   useConfirm,
   useFollowBottom,
+  usePane,
   usePhone,
 } from "@pi-spore/ui";
-import { ArrowDown, Check, MessageSquare } from "lucide-react";
+import { ArrowDown, ArrowLeft, Check, Eye, MessageSquare, PanelRight } from "lucide-react";
 import {
   type ComponentType,
   useCallback,
@@ -43,14 +45,14 @@ import {
 import Type from "typebox";
 import { ChatPicker } from "./chat-picker.js";
 import { CHAT_WIDTHS, useChatWidth } from "./chat-width.js";
-import { ChatBar, type ChatBarProps, isWorking, rowChats, TitleForm } from "./chats.js";
+import { agentName, type ChatBarProps, group, isWorking, rowChats, TitleForm } from "./chats.js";
 import { AbortButton, type ChatDraft, Composer, createChatDraft, DialogCard } from "./composer.js";
 import { CurrentWork, PhoneProjectMenu } from "./current-work.js";
 import { Helpers } from "./helpers.js";
 import { MessageList, setFileLink } from "./messages.js";
 import { ModelServersSection } from "./model-servers-section.js";
 import { activity, emptyPage, reducePage } from "./page-state.js";
-import { ChatMenu, PhoneChatPicker } from "./phone-row.js";
+import { ChatMenu, ConversationPicker } from "./phone-row.js";
 import { RoleModelsSection } from "./role-models-section.js";
 import { parseWorkspaceWorking, reduceAgentList, workspaceStatuses } from "./status.js";
 import {
@@ -161,6 +163,7 @@ function ChatPane({
 }: WorkspaceMainProps & { drafts: Map<string, ChatDraft> }) {
   const api = useApi();
   const workspaceId = workspace.id;
+  const phone = usePhone();
   const href = workspace.planner
     ? projectAgentHref(workspace.projectId)
     : `#/workspaces/${workspaceId}`;
@@ -170,6 +173,9 @@ function ChatPane({
   const { confirm, dialog } = useConfirm();
 
   const archived = workspace.state === "archived";
+  const pane = usePane();
+  const inspect = !projectAgent && pane?.startsWith("inspect:") ? pane.slice(8) : undefined;
+  const [stage, setStage] = useState<Agent | null>();
 
   const load = useCallback(async () => {
     try {
@@ -182,22 +188,30 @@ function ChatPane({
     }
   }, [api, workspaceId, archived]);
 
+  const loaded = chats !== undefined;
   useEffect(() => {
+    if (inspect) return;
     mounted.current = true;
-    setChats(undefined);
-    void load();
+    if (!loaded) void load();
     window.addEventListener("focus", load);
     return () => {
       mounted.current = false;
       window.removeEventListener("focus", load);
     };
-  }, [load]);
+  }, [inspect, load, loaded]);
 
-  // The tabs follow agents:list: live statuses, and chats the server starts or closes while the page is open, such
-  // as a pipeline's stage agents. The first load still decides the list, so an event before it changes nothing.
+  // The first load decides the list. Later events can add stage agents or remove closed chats.
   useEffect(
     () =>
       api.subscribe("agents:list", (event) => {
+        // A coordinator can inspect a stage from a lane without opening that workspace.
+        if (inspect)
+          setStage(
+            (previous) =>
+              reduceAgentList(previous ? [previous] : [], event).find(
+                (agent) => agent.id === inspect && agent.kind === "stage",
+              ) ?? null,
+          );
         setChats(
           (current) =>
             current &&
@@ -206,11 +220,15 @@ function ChatPane({
             ),
         );
       }),
-    [api, workspaceId],
+    [api, workspaceId, inspect],
   );
 
   const current = chats?.find((chat) => chat.kind === "worker" && chat.active);
-  const selected = chats?.find((chat) => chat.id === chatId) ?? current;
+  const selected = inspect
+    ? stage?.id === inspect
+      ? stage
+      : undefined
+    : (chats?.find((chat) => chat.id === chatId) ?? current ?? (archived ? chats?.[0] : undefined));
   const plannerBusy = workspace.planner && current !== undefined && isWorking(current);
 
   const startChat = (kind: "worker" | "side", fork: boolean) => {
@@ -229,7 +247,7 @@ function ChatPane({
     const name = chat.title ?? "New chat";
     const yes = await confirm({
       title: "Close chat?",
-      message: `Close "${name}"? It leaves the chat bar for good.`,
+      message: `Close "${name}"? It leaves the conversation list for good.`,
       confirmLabel: "Close chat",
       tone: "danger",
     });
@@ -246,36 +264,46 @@ function ChatPane({
       .catch((caught: unknown) => setError(message(caught)));
   };
 
+  if (!selected && inspect)
+    return (
+      <EmptyState
+        icon={Eye}
+        title={stage === null ? "Stage chat unavailable" : "Loading stage chat…"}
+        action={<Button onClick={closePane}>Return</Button>}
+      />
+    );
   if (!selected) {
     return (
       <>
-        <PhoneHeader
-          actions={
-            projectAgent ? (
-              <ChatMenu>
-                <MenuItem href={projectAgent.memoryHref(chatId)}>Memory</MenuItem>
-              </ChatMenu>
-            ) : (
-              phoneTools && <ChatMenu trigger={phoneTools.trigger}>{phoneTools.items}</ChatMenu>
-            )
-          }
-          title={
-            projectAgent ? (
-              <a href="#/project-agents" className="block truncate py-3">
-                {projectAgent.name}
-              </a>
-            ) : (
-              <button
-                type="button"
-                aria-label="Workspaces"
-                className="block min-h-11 w-full truncate text-left"
-                onClick={() => openPane("list")}
-              >
-                {workspace.name}
-              </button>
-            )
-          }
-        />
+        {phone && (
+          <AppHeader
+            actions={
+              projectAgent ? (
+                <ChatMenu>
+                  <MenuItem href={projectAgent.memoryHref(chatId)}>Memory</MenuItem>
+                </ChatMenu>
+              ) : (
+                phoneTools && <ChatMenu trigger={phoneTools.trigger}>{phoneTools.items}</ChatMenu>
+              )
+            }
+            title={
+              projectAgent ? (
+                <a href="#/project-agents" className="block truncate py-3">
+                  {projectAgent.name}
+                </a>
+              ) : (
+                <button
+                  type="button"
+                  aria-label="Workspaces"
+                  className="block min-h-11 w-full truncate text-left"
+                  onClick={() => openPane("list")}
+                >
+                  {workspace.name}
+                </button>
+              )
+            }
+          />
+        )}
         {archived && chats && !error && (
           <div className="p-4">
             <Notice tone="warn">This workspace is archived and has no chats.</Notice>
@@ -295,10 +323,11 @@ function ChatPane({
     );
   }
   return (
-    <>
+    <div className="flex h-full min-h-0">
       {dialog}
       <ChatView
-        key={selected.id}
+        key={inspect ? `inspect:${selected.id}` : selected.id}
+        inspection={!!inspect}
         workspace={workspace}
         agentId={selected.id}
         drafts={drafts}
@@ -327,7 +356,14 @@ function ChatPane({
         onDismissOuterError={() => setError(undefined)}
         onChatChanged={() => void load()}
       />
-    </>
+      {!phone && projectAgent && (
+        <CurrentWork
+          projectId={workspace.projectId}
+          name={projectAgent.name}
+          memoryHref={projectAgent.memoryHref(selected.id)}
+        />
+      )}
+    </div>
   );
 }
 
@@ -339,6 +375,7 @@ let shownChat: string | undefined;
 
 /** One chat: its messages, dialogs, and composer. An older worker chat has a read-only strip in place of the composer. */
 function ChatView({
+  inspection,
   workspace,
   projectAgent,
   phoneDestinations,
@@ -350,13 +387,13 @@ function ChatView({
   onDismissOuterError,
   onChatChanged,
 }: {
+  inspection: boolean;
   workspace: Workspace;
   projectAgent: WorkspaceMainProps["projectAgent"];
   phoneDestinations: WorkspaceMainProps["phoneDestinations"];
   phoneTools: WorkspaceMainProps["phoneTools"];
   agentId: string;
   drafts: Map<string, ChatDraft>;
-  /** The chat bar. A phone merges it with the header into one row. */
   bar: ChatBarProps;
   /** An error from the chat list, such as a refused "New chat". */
   outerError: string | undefined;
@@ -369,10 +406,12 @@ function ChatView({
   const [state, dispatch] = useReducer(reducePage, undefined, emptyPage);
   const [renaming, setRenaming] = useState(false);
   const [error, setError] = useState<string | undefined>();
-  const [draft] = useState(() => drafts.get(agentId) ?? createChatDraft(agentId));
+  const [draft] = useState(() =>
+    inspection ? createChatDraft(agentId) : (drafts.get(agentId) ?? createChatDraft(agentId)),
+  );
   useLayoutEffect(() => {
-    drafts.set(agentId, draft);
-  }, [drafts, agentId, draft]);
+    if (!inspection) drafts.set(agentId, draft);
+  }, [drafts, agentId, draft, inspection]);
   const follow = useFollowBottom(phone, state, state.agent && draft.reading);
   const controls = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -393,8 +432,10 @@ function ChatView({
   }, [follow.hidden]);
   const { width, chooseWidth } = useChatWidth();
   // Measure against the chat pane, not the narrower viewport of a non-overlay scrollbar.
-  const column =
-    "mx-auto w-[calc(100cqw-2rem)] [overflow-wrap:anywhere] max-md:w-[calc(100cqw-1.5rem)]";
+  const column = cn(
+    "mx-auto w-[calc(100cqw-2rem)] [overflow-wrap:anywhere]",
+    width.limit && "md:@xl:w-[min(100cqw-2rem,max(43.5rem,100cqw-7.25rem))]",
+  );
   const columnStyle = { maxWidth: width.limit };
   const changed = useRef(onChatChanged);
   changed.current = onChatChanged;
@@ -411,6 +452,7 @@ function ChatView({
   useEffect(() => {
     return api.subscribe(`agent:${agentId}`, (event) => {
       dispatch(event);
+      if (inspection) return;
       if ((event as { type?: string }).type === "agent") changed.current();
       // A reply that ends while the user watches this chat does not wait for them on Home.
       const pi = (event as { type?: string; event?: { type?: string; aborted?: boolean } }).event;
@@ -424,7 +466,7 @@ function ChatView({
           .catch((caught: unknown) => console.error(`pi-spore: mark seen: ${message(caught)}`));
       }
     });
-  }, [api, agentId]);
+  }, [api, agentId, inspection]);
 
   const call = useCallback(
     (method: "POST", path: string, body?: unknown) =>
@@ -441,9 +483,8 @@ function ChatView({
 
   const { agent, chat, children, dialogs, contextUsage } = state;
   const busy = chat.busy || agent?.status === "busy";
-  // Runs only in an active workspace, and only as the active worker chat or a side chat.
   const older = agent?.kind === "worker" && !agent.active;
-  const active = workspace.state === "active" && agent?.active === true;
+  const active = !inspection && workspace.state === "active" && agent?.active === true;
 
   const canCompact = !busy && active;
   const canStop =
@@ -468,12 +509,7 @@ function ChatView({
   const form = renaming && (
     <TitleForm chat={bar.selected} onRename={bar.onRename} onDone={() => setRenaming(false)} />
   );
-  const status = agent && (
-    <span className="flex max-w-[30%] shrink-0 items-center gap-1 max-md:max-w-16">
-      {bar.planner && <span className="sr-only">Chat</span>}
-      <StateChip agent={agent} />
-    </span>
-  );
+  const status = agent && <StateChip agent={agent} />;
   const chatItems = (
     <>
       <MenuItem onSelect={compact} disabled={!canCompact}>
@@ -487,11 +523,9 @@ function ChatView({
       >
         Stop agent
       </MenuItem>
-      {phone && (
-        <MenuItem onSelect={() => bar.onClose(bar.selected)} disabled={isWorking(bar.selected)}>
-          Close this chat
-        </MenuItem>
-      )}
+      <MenuItem onSelect={() => bar.onClose(bar.selected)} disabled={isWorking(bar.selected)}>
+        Close this chat
+      </MenuItem>
       <MenuLabel>Chat width</MenuLabel>
       {CHAT_WIDTHS.map((choice) => (
         <MenuItem key={choice.id} onSelect={() => chooseWidth(choice)}>
@@ -510,7 +544,17 @@ function ChatView({
   const actions = (
     <>
       {meter}
-      {phone && projectAgent ? (
+      {!inspection && phoneTools && (
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label="Open workspace tools"
+          onClick={() => openPane("work")}
+        >
+          <PanelRight />
+        </Button>
+      )}
+      {inspection ? null : phone && projectAgent ? (
         <PhoneProjectMenu
           projectId={workspace.projectId}
           memoryHref={projectAgent.memoryHref(agentId)}
@@ -527,58 +571,62 @@ function ChatView({
     </>
   );
 
-  return (
-    <section aria-label="Chat" className="@container relative flex h-full min-h-0 flex-col">
-      {phone ? (
-        <PhoneHeader
-          title={
-            form || (
-              <PhoneChatPicker
-                bar={bar}
-                name={projectAgent?.name ?? workspace.name}
-                status={status}
-                destinations={phoneDestinations}
-              />
-            )
-          }
-          actions={!renaming && actions}
-        />
-      ) : (
+  const picker = inspection ? (
+    <span className="truncate font-semibold">{agentName(bar.selected)}</span>
+  ) : (
+    <ConversationPicker
+      bar={bar}
+      name={projectAgent?.name ?? workspace.name}
+      status={status}
+      branch={!projectAgent ? workspace.line : undefined}
+      destinations={phone && phoneDestinations}
+    />
+  );
+  const navigation = phone ? (
+    picker
+  ) : (
+    <nav
+      aria-label="Chat navigation"
+      className="flex h-[54px] items-center gap-2.5 text-[13px] @max-md:gap-1.5"
+    >
+      {projectAgent ? (
         <>
-          <header
-            className={cn(
-              "flex min-h-11 shrink-0 items-center gap-2 border-b border-line px-4",
-              bar.planner && "min-h-13 flex-wrap bg-panel",
-            )}
+          {projectAgent.header}
+          <span aria-hidden="true" className="text-muted/60">
+            /
+          </span>
+        </>
+      ) : (
+        phoneDestinations
+      )}
+      {!bar.planner && group(bar.selected) !== "worker" && (
+        <>
+          <a
+            href={bar.href}
+            title={workspace.name}
+            className="truncate text-muted no-underline hover:text-fg"
           >
-            {form || (
-              <>
-                {projectAgent ? (
-                  projectAgent.header
-                ) : (
-                  <h1 title={workspace.name} className="m-0 min-w-0 truncate text-sm font-semibold">
-                    {workspace.name}
-                  </h1>
-                )}
-                {status}
-                {!bar.planner && (
-                  <div className="@container min-w-0 flex-1">
-                    {workspace.line && (
-                      <Chip mono title={workspace.line} className="hidden @min-[9rem]:inline-block">
-                        {workspace.line}
-                      </Chip>
-                    )}
-                  </div>
-                )}
-                {actions}
-              </>
-            )}
-          </header>
-          <ChatBar {...bar} />
+            {workspace.name}
+          </a>
+          <span aria-hidden="true" className="text-muted/60">
+            /
+          </span>
         </>
       )}
-
-      {!phone && projectAgent && <CurrentWork projectId={workspace.projectId} />}
+      {picker}
+      <div className="ml-auto flex shrink-0 items-center gap-2">
+        {inspection || older || workspace.state !== "active" ? (
+          <Chip>Read only</Chip>
+        ) : agent && (agent.status === "failed" || agent.workingFor || agent.helpersRunning) ? (
+          <span className="max-w-[20cqw] truncate">{status}</span>
+        ) : null}
+        {actions}
+      </div>
+    </nav>
+  );
+  return (
+    <section aria-label="Chat" className="@container relative flex min-w-0 flex-1 flex-col">
+      <AppHeader actions={phone && !renaming && actions} title={form || navigation} />
 
       <div
         ref={follow.ref}
@@ -593,13 +641,10 @@ function ChatView({
           details.open = !details.open;
           follow.onDetailsToggle();
         }}
-        className={cn(
-          "relative min-h-0 overflow-y-auto scroll-pb-(--chat-clearance) [overflow-anchor:none] [scrollbar-gutter:stable_both-edges] [scrollbar-width:thin]",
-          projectAgent ? "flex-[1_1_25%]" : "flex-1",
-        )}
+        className="relative min-h-0 flex-1 overflow-y-auto scroll-pb-(--chat-clearance) [overflow-anchor:none] [scrollbar-gutter:stable_both-edges] [scrollbar-width:thin]"
       >
         <div
-          className={`${column} flex flex-col gap-3 pt-5 pb-[calc(1.25rem+var(--chat-clearance,0px))]`}
+          className={`${column} flex flex-col gap-3 pt-4 pb-[calc(1.25rem+var(--chat-clearance,0px))] md:pt-[18px]`}
           style={columnStyle}
         >
           {agent?.kind === "side" && (
@@ -660,8 +705,10 @@ function ChatView({
           )}
           <MessageList
             agentId={agentId}
-            workspaceId={workspace.id}
-            projectName={projectAgent?.name}
+            workspaceId={bar.selected.workspaceId}
+            speaker={bar.selected}
+            projectId={workspace.projectId}
+            disclosures={draft.disclosures}
             messages={chat.messages}
             running={chat.running}
             pending={chat.pending}
@@ -676,13 +723,16 @@ function ChatView({
               {notice.message}
             </Notice>
           ))}
-          {dialogs.map((dialog) => (
-            <DialogCard
-              key={dialog.id}
-              dialog={dialog}
-              onAnswer={(answer) => void call("POST", "dialog", { dialogId: dialog.id, ...answer })}
-            />
-          ))}
+          {!inspection &&
+            dialogs.map((dialog) => (
+              <DialogCard
+                key={dialog.id}
+                dialog={dialog}
+                onAnswer={(answer) =>
+                  void call("POST", "dialog", { dialogId: dialog.id, ...answer })
+                }
+              />
+            ))}
           {active &&
             !older &&
             [...chatPanels].map(([id, ChatPanel]) => <ChatPanel key={id} chatId={agentId} />)}
@@ -691,17 +741,18 @@ function ChatView({
 
       <div
         ref={controls}
-        className={`${column} pointer-events-none absolute inset-x-0 bottom-0 flex flex-col gap-2 pb-[max(1rem,env(safe-area-inset-bottom))]`}
+        className={`${column} pointer-events-none absolute inset-x-0 bottom-0 flex flex-col gap-2 pb-[max(1.375rem,env(safe-area-inset-bottom))] max-md:w-[calc(100cqw-1.25rem)] max-md:pb-[max(0.625rem,env(safe-area-inset-bottom))]`}
         style={columnStyle}
       >
         <div
           className={cn(
-            "relative flex h-11 items-center gap-2",
+            "relative flex items-center gap-2",
+            label ? "h-11" : "h-0",
             jump && "pr-13",
             hidden && "order-last",
           )}
         >
-          {agent && <WorkingIndicator label={label} since={agent.statusSince} />}
+          {agent && label && <WorkingIndicator label={label} since={agent.statusSince} />}
           {hidden && busy && <AbortButton onAbort={abort} />}
           {jump && (
             <Button
@@ -714,28 +765,37 @@ function ChatView({
             </Button>
           )}
         </div>
-        {older ? (
-          <div className="pointer-events-auto">
-            <Notice tone="warn">
-              <div className="flex items-center gap-2">
-                <Button
-                  size="sm"
-                  disabled={!bar.canStart}
-                  onClick={() => void call("POST", "activate").then(onChatChanged)}
-                >
-                  Make active
-                </Button>
-                <span className="flex-1">
-                  {bar.planner
-                    ? "This older chat is read-only. Make it active to continue it. The current chat stops first."
-                    : "This is an older orchestrator chat. It is read-only. Make it active to continue it; the current orchestrator chat stops first."}
-                </span>
-              </div>
-            </Notice>
+        {inspection ? (
+          <div className="pointer-events-auto flex min-h-11 items-center gap-2 rounded-xl bg-raised px-4 text-xs">
+            <Eye aria-hidden="true" className="size-4 shrink-0 text-muted" />
+            <span className="flex-1">
+              Viewing {agentName(bar.selected).toLowerCase()} chat · Read only
+            </span>
+            <Button size="sm" variant="ghost" className="text-accent-strong" onClick={closePane}>
+              Return <ArrowLeft />
+            </Button>
+          </div>
+        ) : older ? (
+          <div className="pointer-events-auto flex min-h-12 items-center gap-2 rounded-xl border border-line bg-panel/95 px-3 py-1 text-xs backdrop-blur-md">
+            <Eye aria-hidden="true" className="size-4 shrink-0 text-muted" />
+            <span className="flex-1">
+              Older chat · Read only
+              <span className="block text-muted">Making it active stops the current chat.</span>
+            </span>
+            <Button
+              size="sm"
+              variant="ghost"
+              className="text-accent-strong"
+              disabled={!bar.canStart}
+              onClick={() => void call("POST", "activate").then(onChatChanged)}
+            >
+              Make active
+            </Button>
           </div>
         ) : (
           <Composer
             hidden={hidden}
+            recipient={agentName(bar.selected)}
             draft={draft}
             busy={busy}
             disabled={!active}

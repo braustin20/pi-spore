@@ -1,4 +1,5 @@
 import {
+  type Agent,
   type ChatMessage,
   type ChatState,
   type ImageRef,
@@ -7,8 +8,8 @@ import {
   type KnowledgeNote,
   type RunningTool,
 } from "@pi-spore/shared";
-import { Chip, cn, Spinner } from "@pi-spore/ui";
-import { Bot, ChevronRight } from "lucide-react";
+import { AgentSpore, Chip, cn, Spinner } from "@pi-spore/ui";
+import { ChevronRight } from "lucide-react";
 import {
   type ComponentType,
   createContext,
@@ -28,11 +29,16 @@ import {
   activityRows,
   breakdown,
   type Call,
+  workDuration,
 } from "./activity-rows.js";
 import { bashSummary } from "./bash-summary.js";
 import { cardHandoff, type Evidence } from "./card-handoff.js";
+import { agentName } from "./chats.js";
 import { ChatImages, ImageRow, LinkedImage, RemoteImage } from "./images-web.js";
 import { isImagePath, keepFileUrls, linkTarget } from "./links.js";
+import { elapsed } from "./working-indicator.js";
+
+const time = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
 
 type Block = Record<string, unknown>;
 
@@ -197,8 +203,8 @@ function MarkdownText({ text }: { text: string }) {
 }
 
 // Save native disclosure state when React detaches the ref so items can change parents.
-function useDisclosures() {
-  const open = useRef(new Set<string>());
+function useDisclosures(saved?: Set<string>) {
+  const open = useRef(saved ?? new Set<string>());
   const focused = useRef<string | undefined>(undefined);
   useLayoutEffect(() => {
     focused.current = undefined;
@@ -330,12 +336,14 @@ const UserMessage = memo(function UserMessage({
   occurrence,
   remember,
   queued,
+  stagePrompt,
 }: {
   content: unknown;
   text: string;
   occurrence: number;
   remember: ReturnType<typeof useDisclosures>;
   queued: boolean;
+  stagePrompt: boolean;
 }) {
   const single = !Array.isArray(content) || content.length === 1;
   const notice = single && delegatedNotice(text);
@@ -357,7 +365,10 @@ const UserMessage = memo(function UserMessage({
     <div className="flex justify-end">
       <div
         className={cn(
-          "flex max-w-[85%] min-w-0 flex-col rounded-xl border border-line bg-raised px-3.5 py-2 text-[15px] leading-6 max-md:max-w-[92%]",
+          "flex min-w-0 flex-col border border-line",
+          stagePrompt
+            ? "w-full rounded-xl bg-panel/60 p-4 text-[13px] leading-5 max-md:text-sm max-md:leading-6"
+            : "max-w-[85%] rounded-2xl rounded-br-md bg-raised px-3.5 py-2.5 text-[15px] leading-6 max-md:max-w-[92%] max-md:px-3 max-md:py-2 max-md:text-sm max-md:leading-6",
           card ? "w-full text-fg [overflow-wrap:anywhere]" : "gap-2",
         )}
       >
@@ -423,6 +434,7 @@ function Activity({
   const queuedText = queued ? `${queued} queued` : "";
   const finishingText = finishing ? `${finishing} finishing` : "";
   const progress = [runningText, queuedText, finishingText].filter(Boolean).join(", ");
+  const duration = !progress && workDuration(calls);
   const labels = !progress && breakdown(calls).join(" · ");
   return (
     <>
@@ -430,13 +442,16 @@ function Activity({
         ref={remember(items.map((item) => `group:${item.key}`))}
         className="group/activity text-sm"
       >
-        <summary className="flex min-h-9 cursor-pointer list-none items-center gap-2 text-muted max-md:min-h-11 max-md:text-[13px] [&::-webkit-details-marker]:hidden">
+        <summary className="flex min-h-7 cursor-pointer list-none items-center gap-1.5 text-[13px] text-muted hover:text-fg max-md:min-h-11 max-md:text-xs [&::-webkit-details-marker]:hidden">
           <ChevronRight
             aria-hidden="true"
-            className="size-3.5 shrink-0 text-accent-strong transition-transform group-open/activity:rotate-90"
+            className="size-3.5 shrink-0 transition-transform group-open/activity:rotate-90"
           />
           <span className="flex flex-wrap items-center gap-x-2 gap-y-1 max-md:gap-x-1.5">
-            <span className="font-medium text-accent-strong">{calls.length} actions</span>
+            <span>
+              {duration && `Worked for ${elapsed(duration)} · `}
+              {calls.length} actions
+            </span>
             {launched > 0 && <span> · {launched} launched</span>}
             {runningText && (
               <span className="inline-flex items-center gap-2 text-run">
@@ -447,11 +462,13 @@ function Activity({
             )}
             {queuedText && <span> · {queuedText}</span>}
             {finishingText && <span> · {finishingText}</span>}
-            {labels && <span className="max-md:hidden"> · {labels}</span>}
+            {labels && !duration && <span className="max-md:hidden"> · {labels}</span>}
           </span>
         </summary>
         <div className={activityBody}>
-          {labels && <span className="text-[13px] text-muted md:hidden">{labels}</span>}
+          {labels && (
+            <span className={cn("text-[13px] text-muted", !duration && "md:hidden")}>{labels}</span>
+          )}
           {children}
         </div>
       </details>
@@ -520,13 +537,13 @@ function ToolCall({ call, ref }: { call: Call; ref: React.RefCallback<HTMLDetail
 
 function AssistantMessage({
   row: { message, parts },
-  projectName,
+  identity,
   remember,
   streaming,
   footer,
 }: {
   row: ActivityRow;
-  projectName: string | undefined;
+  identity: ReactNode;
   remember: ReturnType<typeof useDisclosures>;
   streaming: boolean;
   footer?: ReactNode;
@@ -534,14 +551,20 @@ function AssistantMessage({
   return (
     <div
       className={cn(
-        "flex flex-col gap-2 text-[15px] leading-6",
+        "flex min-w-0 flex-col gap-2 text-[15px] leading-6",
+        !identity && "-mt-2",
         streaming &&
           "relative isolate before:absolute before:inset-0 before:-z-10 before:-translate-x-1 before:border-l-2 before:border-accent [&_table]:bg-bg",
       )}
     >
-      {projectName && (
-        <div className="flex items-center gap-2 text-sm font-semibold text-accent-strong">
-          <Bot aria-hidden="true" className="size-4 shrink-0" /> {projectName}
+      {identity && (
+        <div className="flex items-center gap-2 text-[13px] font-semibold">
+          {identity}
+          {message.timestamp !== undefined && (
+            <span className="text-[11px] font-normal text-muted">
+              {time.format(message.timestamp)}
+            </span>
+          )}
         </div>
       )}
       {parts.map((part, index) => {
@@ -569,7 +592,9 @@ function AssistantMessage({
 export function MessageList({
   agentId,
   workspaceId,
-  projectName,
+  speaker,
+  projectId,
+  disclosures,
   messages,
   streaming,
   running,
@@ -581,7 +606,9 @@ export function MessageList({
   /** The chat, whose routes serve its images. */
   agentId: string;
   workspaceId: string;
-  projectName?: string | undefined;
+  speaker?: Agent;
+  projectId?: string;
+  disclosures?: Set<string>;
   messages: readonly ChatMessage[];
   streaming?: ChatMessage;
   running: readonly RunningTool[];
@@ -591,7 +618,19 @@ export function MessageList({
   /** What to show under a reply that ends a run. */
   footer?: (message: ChatMessage) => ReactNode;
 }) {
-  const remember = useDisclosures();
+  const remember = useDisclosures(disclosures);
+  const identity = speaker && projectId && (
+    <>
+      <AgentSpore
+        projectId={projectId}
+        {...(speaker.role === "planner"
+          ? { kind: "project" as const }
+          : { kind: "workspace" as const, id: workspaceId })}
+        className="-ml-1 size-7"
+      />
+      {agentName(speaker)}
+    </>
+  );
   const rows = activityRows(messages, streaming, running, busy, pending);
 
   // Pi queues only text. Number identical prompts in delivery order, so the next
@@ -607,7 +646,7 @@ export function MessageList({
       setQueueEnds(nextEnds);
     }
   });
-  const userMessage = (content: unknown, rowKey?: string) => {
+  const userMessage = (content: unknown, rowKey?: string, stagePrompt = false) => {
     const text = plainText(content);
     const occurrence = copies.get(text) ?? 0;
     copies.set(text, occurrence + 1);
@@ -619,6 +658,7 @@ export function MessageList({
         occurrence={occurrence}
         remember={remember}
         queued={rowKey === undefined}
+        stagePrompt={stagePrompt}
       />
     );
   };
@@ -638,20 +678,18 @@ export function MessageList({
   return (
     <ChatImages agentId={agentId}>
       <WorkspaceContext value={workspaceId}>
-        <div className="flex flex-col gap-5">
+        <div className="flex flex-col gap-5 tracking-[-0.01em]">
           {rows.map((row, index) => {
             const { message, key } = row;
             switch (message.role) {
               case "user":
-                return userMessage(message.content, key);
+                return userMessage(message.content, key, speaker?.kind === "stage" && index === 0);
               case "assistant":
                 return (
                   <AssistantMessage
                     key={key}
                     row={row}
-                    projectName={
-                      rows[index - 1]?.message.role === "assistant" ? undefined : projectName
-                    }
+                    identity={rows[index - 1]?.message.role !== "assistant" && identity}
                     remember={remember}
                     streaming={message === streaming}
                     footer={
@@ -668,7 +706,7 @@ export function MessageList({
                 );
               case "compaction":
                 return (
-                  <Fold key={key} label="Context compacted">
+                  <Fold key={key} ref={remember([key])} label="Context compacted">
                     <MarkdownText text={plainText(message.content)} />
                   </Fold>
                 );

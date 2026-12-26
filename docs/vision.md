@@ -139,6 +139,9 @@ not built in v1.
   Workspaces opens a grouped list, including when filtered by project. Graph and List keep that filter and
   support direct links and Back. Switching pages in a tab keeps each chat’s draft, attachments and reading
   position.
+- R5.9 Work shows progress, team and activity beside desktop chat and as a full pane on phones. Coordinator
+  lanes and pipeline stages keep their own states. Inspecting a worker is read-only. Return restores the
+  conversation without activating another chat.
 
 ## R6. Review pipelines
 

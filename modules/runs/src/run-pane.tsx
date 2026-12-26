@@ -13,8 +13,15 @@ import {
   overview,
 } from "./run-view.js";
 import type { RunGraphView } from "./web-contract.js";
+import { Work } from "./work.js";
 
-function Activity({ events }: { events: ActivityEntry[] }) {
+function Activity({
+  events,
+  inspect,
+}: {
+  events: ActivityEntry[];
+  inspect?: (id: string) => void;
+}) {
   const list = useRef<HTMLOListElement>(null);
   const anchor = useRef<{ row: Element; offset: number } | null>(null);
   const remember = () => {
@@ -49,6 +56,7 @@ function Activity({ events }: { events: ActivityEntry[] }) {
       >
         {events.map((event) => {
           const date = new Date(event.time);
+          const agentId = event.link?.agentId;
           return (
             <li key={event.key} className="flex">
               <time
@@ -66,7 +74,17 @@ function Activity({ events }: { events: ActivityEntry[] }) {
                 <span className="absolute top-[7px] -left-1 size-[7px] rounded-full bg-accent-strong" />
                 <div className="font-semibold">{event.title}</div>
                 <div className="line-clamp-3 text-muted">{event.detail}</div>
-                {event.link && <Jump {...event.link} />}
+                {inspect && agentId ? (
+                  <button
+                    type="button"
+                    className="text-accent-strong max-md:min-h-11"
+                    onClick={() => inspect(agentId)}
+                  >
+                    View transcript
+                  </button>
+                ) : (
+                  event.link && <Jump {...event.link} />
+                )}
               </div>
             </li>
           );
@@ -99,7 +117,9 @@ export function RunPane({
   workspace,
   chatId,
   renderGraph,
+  work = false,
 }: {
+  work?: boolean;
   renderGraph: RunGraphView | undefined;
   workspace: Workspace;
   chatId?: string | undefined;
@@ -115,7 +135,10 @@ export function RunPane({
     options.find(({ context }) => !("run" in context) && active(context)) ??
     options.find(({ context }) => !("run" in context)) ??
     options[0];
-  const context = current?.context;
+  const lane = work
+    ? related?.flatMap(({ run }) => run.lanes).find((item) => item.workspaceId === workspace.id)
+    : undefined;
+  const context = lane ? local?.find((item) => item.id === lane.pipelineRunId) : current?.context;
   const sources = new Set([workspace.id]);
   if (local && context && "run" in context) {
     for (const lane of context.run.lanes) {
@@ -123,11 +146,12 @@ export function RunPane({
     }
   }
   const links = destinations(workspace.id, chatId);
-  const summary = context && overview(context, pipelines);
+  const summary = !work && context && overview(context, pipelines);
   const [view, setView] = useState<{ tab: string; key?: string; lane?: string }>({
     tab: "Activity",
   });
   const graph =
+    !work &&
     current &&
     renderGraph?.(
       graphInput(current.context, pipelines, links, (lane) =>
@@ -145,6 +169,25 @@ export function RunPane({
         <div className="p-4">
           <Spinner />
         </div>
+      ) : work ? (
+        <Work
+          workspace={workspace}
+          context={context}
+          pipelines={pipelines}
+          links={links}
+          chatId={chatId}
+          lane={lane}
+          graph={!!renderGraph}
+          history={(inspect) =>
+            context && (
+              <Activity
+                key={current?.key}
+                events={activity(context, pipelines, links)}
+                inspect={inspect}
+              />
+            )
+          }
+        />
       ) : !current || !context || !summary ? (
         <p className="m-0 p-4 text-muted">No runs in this workspace.</p>
       ) : (

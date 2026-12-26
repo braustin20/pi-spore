@@ -1,7 +1,7 @@
 import { Button, Dialog, ListRow, Menu, SectionLabel, usePhone } from "@pi-spore/ui";
-import { ChevronDown, ChevronRight, Ellipsis, Plus, X } from "lucide-react";
+import { ChevronDown, ChevronRight, Ellipsis, X } from "lucide-react";
 import type { ReactNode, RefObject } from "react";
-import { type ChatBarProps, group, hint, isWorking, label, NEW_CHATS } from "./chats.js";
+import { agentName, type ChatBarProps, group, hint, isWorking, label, NEW_CHATS } from "./chats.js";
 
 type ActionsRef = RefObject<HTMLButtonElement | null>;
 
@@ -38,7 +38,7 @@ export function PhoneSheet({
 }) {
   return (
     <Dialog.Portal>
-      <Dialog.Overlay className="fixed inset-x-0 top-[var(--app-top,0px)] z-50 flex h-[var(--app-height,100dvh)] items-end bg-bg/75 pt-[env(safe-area-inset-top)]">
+      <Dialog.Overlay className="fixed inset-x-0 top-[var(--app-top,0px)] z-50 flex h-[var(--app-height,100dvh)] items-end bg-bg/75 pt-[env(safe-area-inset-top)] md:items-center md:justify-center">
         <Dialog.Content
           aria-describedby={undefined}
           onCloseAutoFocus={(event) => {
@@ -47,7 +47,7 @@ export function PhoneSheet({
               returnFocus.current.focus();
             }
           }}
-          className="flex max-h-[90%] w-full flex-col rounded-t-2xl border border-line bg-panel pt-3 pr-[max(0.75rem,env(safe-area-inset-right))] pb-[max(0.75rem,env(safe-area-inset-bottom))] pl-[max(0.75rem,env(safe-area-inset-left))]"
+          className="flex max-h-[90%] w-full flex-col rounded-t-2xl md:max-w-md md:rounded-2xl border border-line bg-panel pt-3 pr-[max(0.75rem,env(safe-area-inset-right))] pb-[max(0.75rem,env(safe-area-inset-bottom))] pl-[max(0.75rem,env(safe-area-inset-left))]"
         >
           <div className="flex shrink-0 items-center justify-between border-b border-line">
             <Dialog.Title className="m-0 px-3 py-3 text-base font-semibold">{title}</Dialog.Title>
@@ -73,39 +73,43 @@ const descriptions = {
   older: "Earlier · Read-only",
 };
 
-export function PhoneChatPicker({
+export function ConversationPicker({
   bar,
   name,
   status,
+  branch,
   destinations,
 }: {
   bar: ChatBarProps;
   name: string;
   status: ReactNode;
+  branch: string | undefined;
   destinations: ReactNode;
 }) {
   const { href, chats, selected, planner, canStart, onNew } = bar;
   const identity = `${name} · ${planner ? "Project Agent" : "Workspace"}`;
+  const primary = group(selected) === "worker";
+  const phone = usePhone();
+  const title = primary && (!planner || phone) ? name : label(selected);
   return (
     <Dialog.Root>
       <Dialog.Trigger asChild>
         <button
           type="button"
-          className="flex min-h-11 w-full cursor-pointer items-center gap-1 rounded-lg text-left hover:bg-raised focus-visible:-outline-offset-2"
+          title={`${identity} / ${label(selected)}`}
+          aria-label={`Switch conversation: ${identity} / ${label(selected)}`}
+          className="flex min-h-9 min-w-0 cursor-pointer items-center gap-1.5 rounded-lg text-left text-[13px] font-semibold hover:bg-raised focus-visible:-outline-offset-2 max-md:min-h-11 max-md:w-full max-md:text-sm"
         >
-          <span className="sr-only">Switch conversation: </span>
-          <span className="min-w-0 flex-1">
-            <span className="flex items-center gap-1 text-xs font-normal text-muted">
-              <span className="truncate">{identity}</span>
-              {status}
-            </span>
-            <span className="block truncate text-sm font-semibold">{label(selected)}</span>
-          </span>
-          <ChevronDown aria-hidden="true" className="size-4 shrink-0 text-muted" />
+          <bdi className="truncate">{title}</bdi>
+          <ChevronDown aria-hidden="true" className="size-3.5 shrink-0 text-muted" />
         </button>
       </Dialog.Trigger>
       <PhoneSheet title="Switch conversation">
-        <SectionLabel className="px-3 pb-1 pt-4">{identity}</SectionLabel>
+        <div className="flex items-center justify-between gap-2 px-3 pb-1 pt-4">
+          <SectionLabel>{identity}</SectionLabel>
+          <span className="max-w-[45%] shrink-0 truncate">{status}</span>
+        </div>
+        {branch && <p className="px-3 pb-2 font-mono text-xs text-muted">{branch}</p>}
         <nav aria-label="Chats">
           {chats.map((chat) => {
             const viewing = chat.id === selected.id;
@@ -121,7 +125,9 @@ export function PhoneChatPicker({
                     <bdi>{label(chat)}</bdi>
                     <span className="block text-xs text-muted">
                       {descriptions[group(chat)]}
+                      {chat.kind === "stage" && ` · ${agentName(chat)}`}
                       {isWorking(chat) && " · Working"}
+                      {chat.status === "failed" && <span className="text-fail"> · Failed</span>}
                     </span>
                   </span>
                   {viewing ? (
@@ -139,11 +145,12 @@ export function PhoneChatPicker({
             <Dialog.Close key={item.label} asChild>
               <Button
                 variant="ghost"
-                className="w-full justify-start px-3 text-fg"
+                className="w-full justify-start gap-2 px-3 text-fg md:h-10"
+                title={planner ? "Start an empty Project Agent chat" : item.hint}
                 disabled={!canStart}
                 onClick={() => onNew(item.kind, item.fork)}
               >
-                <Plus aria-hidden="true" /> {item.label}
+                <item.icon aria-hidden="true" /> {item.label}
               </Button>
             </Dialog.Close>
           ),

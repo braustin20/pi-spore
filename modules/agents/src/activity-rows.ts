@@ -30,6 +30,10 @@ const decisionTools = new Set([
   "request_human_input",
   "ask_user",
   "ask_orchestrator",
+  "ask_project_agent",
+  "ask_workspace_orchestrator",
+  "answer_project_question",
+  "reply_to_planner",
   "ask_coordinator",
   "answer_stage",
   "answer_lane",
@@ -80,6 +84,8 @@ function resultState(name: string, result: Block, finishing: boolean) {
 export interface Call {
   type: "call";
   key: string;
+  started: number | undefined;
+  ended: number | undefined;
   name: string;
   args: unknown;
   output: unknown;
@@ -105,6 +111,7 @@ export interface ActivityRow {
 function describeCall(
   key: string,
   block: Block,
+  started: number | undefined,
   result: ChatMessage | undefined,
   tool: RunningTool | undefined,
   pending: ChatState["pending"][number] | undefined,
@@ -128,6 +135,8 @@ function describeCall(
   return {
     type: "call",
     key,
+    started,
+    ended: result?.timestamp,
     name,
     args:
       block.arguments && Object.keys(block.arguments).length
@@ -221,6 +230,7 @@ export function activityRows(
         const call = describeCall(
           id ? `call:${id}` : `${key}:${position}`,
           block,
+          message.timestamp,
           results.get(id),
           live.get(id),
           batch.get(id),
@@ -262,6 +272,17 @@ export function activityRows(
   return rows.filter(
     ({ message, parts }) => message.role !== "assistant" || parts.length || endsReply(message),
   );
+}
+
+export function workDuration(calls: Call[]) {
+  let start = Infinity;
+  let end = -Infinity;
+  for (const { started, ended } of calls) {
+    if (started === undefined || ended === undefined || ended < started) return;
+    start = Math.min(start, started);
+    end = Math.max(end, ended);
+  }
+  if (end - start >= 1000) return end - start;
 }
 
 export function breakdown(calls: Call[]): string[] {

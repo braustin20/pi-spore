@@ -99,7 +99,7 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     orchestrator chat starts empty. Make active works the same way for an older chat. Both refuse with 409 `worker_busy`
     while the current orchestrator chat is busy, starting, or waiting for a slot. Chat changes of one workspace run one at
     a time.
-  - Close (ADR 0110): the "x" on a chat tab sets `closed = 1`, `active = 0`, and `closed_at`, and stops the process.
+  - Close (ADR 0110): confirming Close this chat sets `closed = 1`, `active = 0`, and `closed_at`, and stops the process.
     The row and session file stay until retention deletes them (section 14, ADR 0121). A closed chat is left out of the chat list, the
     `agents:list` snapshot, and Home; a `removed` event drops it from open pages. It cannot be activated again
     (409 `chat_closed`). A chat that is working refuses with 409 `chat_busy`. Closing the active orchestrator chat leaves
@@ -151,19 +151,15 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     session file carries it. Replies can repeat facts and explicit tools leave calls and results in history.
   - Title: the first user message, cut to 60 characters, set on the first prompt. Chats from before titles take it
     from their history when first read; side chats never take it from the copied history. The user can rename.
-  - Chat bar: the tab of a working chat (busy, starting, or waiting) shows a pulsing dot that screen readers read as
-    "working", and the selected tab scrolls into view when the selection changes. The chat pane keeps its tabs in step
-    with `agents:list` after its first load: live statuses, new chats of the workspace (such as a stage agent that a
-    pipeline or Retry starts), and closed chats. It sorts them with `orderChats`, the server's order. Project Agents
-    have a New chat button and an Active label independent of selection. In ordinary workspaces one "+" button
-    after the tabs ("New chat or side chat") opens a `Menu` with New chat, Side chat, and Side chat with context,
-    each with a one-line hint. It is
-    disabled while the workspace is not active. `NEW_CHATS` in `modules/agents/src/chats.tsx` lists these items
-    for this menu and the phone conversation sheet.
-  - Chat header: the workspace name and status come before the branch. Container queries on the chat pane show
-    the branch and the full context meter as space permits. Desktop and phone share the Chat actions menu:
-    Compact, Rename, Stop agent and Chat width. Stop agent ends the process but keeps the chat. Abort in the
-    composer interrupts the current turn.
+  - Chat navigation: desktop and phone share the app bar’s title slot. The workspace host supplies desktop links
+    to the project and, for a lane with a recorded run and parent workspace, the coordinator workspace. Side,
+    stage and older chats also link to the workspace. The title button opens `ConversationPicker`, a dialog on
+    desktop and a sheet on phones. It shows the branch, status and open conversations in `orderChats` order.
+    After the first load, `agents:list` keeps status, additions and removals live. Viewing follows the URL; Active
+    identifies the main chat independently. A link never activates an older chat. New chat and, outside Project
+    Agents, Side chat and Side chat with context are disabled in inactive workspaces. A busy Project Agent also
+    disables New chat and Make active. Chat actions offers Compact, Rename, Stop agent, Close this chat and Chat
+    width. Stop agent ends the process but keeps the chat. Abort in the composer interrupts the current turn.
   - The composer’s **This chat** picker changes model and effort (Pi’s thinking level) independently. It reads
     `GET /api/agents/:id/models` on open and again when the chat’s model changes. The chat stream confirms both
     values: Pi can change effort on a model switch. A failed list refresh leaves the confirmed selection in place.
@@ -182,12 +178,13 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     Phone travel controls hiding separately. Hiding makes the composer inert but keeps its space, draft and
     attachments. The jump button uses the actual gap at both widths, allowing for rounding.
     Unsent text lives in browser storage per chat. The agents web module keeps a draft store per chat id in
-    the tab. It holds unsent images, the pending send flag and paused reading position across page changes.
+    the tab. It holds unsent images, the pending send flag, open message disclosures, paused scroll offset and
+    phone composer visibility across page changes.
     A file read or send that finishes while away updates only that chat. Closing the chat drops its store;
     reloading the tab drops all in-memory state.
 - **Stage agents** (R6, [ADR 0140](decisions/0140-pipeline-stage-agents.md)). A pipeline runs each stage on its own
   agent: kind `stage`, with a role (`worker`, `reviewer`, or `adversarial-reviewer`), a title (`implement`,
-  `Review 1`, ...; `<slice name> - implement` when the run has a name), and a fixed model. They show as chat tabs
+  `Review 1`, ...; `<slice name> - implement` when the run has a name), and a fixed model. They appear in the picker
   after side chats. A busy, starting, or waiting stage agent sets the workspace's status line (section 13).
   - `AgentsKey.createStage(workspaceId, { role, title, model? })` inserts the row and starts nothing, so the
     pipelines module commits it with the `deliver` that starts it. `roleDefaults(role)` reads
@@ -227,7 +224,9 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
   and results, never output text, to identify these exceptions. A `run_status` summary flags a blocked, failed
   or approval-pending lane separately from the lookup's own result.
   While streaming, the page skips unnamed placeholders. It shows one routine call compactly, then one growing
-  summary with running, queued and finishing counts. Phones show the category breakdown inside the disclosure.
+  summary with running, queued and finishing counts. For settled groups with complete, ordered timestamp pairs,
+  the duration spans the first assistant message to the last matching result. Parallel times are not added.
+  Subsecond spans and incomplete timing show no duration. Phones show the breakdown inside the disclosure.
   The reducer tracks the current batch by id in live state and snapshots, not in history. Calls stay queued until
   execution starts. An ended execution shows as finishing until its result arrives, never as a success. Known
   failures stand alone immediately. The next turn or settlement clears the batch, leaving missing results visible.
@@ -605,14 +604,10 @@ export interface ServerHost {
   `display: none` and back, with a forced reflow between, so WebKit measures again; scroll positions are kept. The
   same heal runs a frame after a `visualViewport` resize with no focused field (ADR 0192). The heal skips a zoomed
   page (`scale > 1`). Both workspace and Project Agent chats use `PhoneHeader` for one title button, the
-  state chip, the context percentage with token details when known, and Chat actions including Close this chat.
-  The button opens a dialog without a history entry. It lists conversations in chat bar order, marking Viewing
-  separately from the active worker chat. Following a chat link does not activate it. New chat and, outside
-  Project Agents, Side chat with or without context follow the list. The workspaces module supplies the
-  destinations: the Agents directory and the workspace list, filtered by project from a Project Agent.
-  The composer is shorter on a phone and keeps one button row:
-  while the agent works, Abort takes the place of the model and effort button, and the send button is a split
-  button whose arrow menu picks Steer (the default) or Follow up.
+  context percentage with token details when known, and Chat actions. The button opens the conversation
+  picker without a history entry. The workspaces module supplies the phone destinations: the Agents directory
+  and the workspace list, filtered by project from a Project Agent. The composer keeps one button row with Add
+  images, model and effort, and Send. While busy it adds Abort and a menu for Steer (default) or Follow up.
   Hover-only controls also show with `touch:` (`@media (hover: none)`). `packages/web/public` holds the web app
   manifest, the icons, and the service worker `sw.js` (ADR 0196; push and notification taps only, no `fetch`
   handler, no cache). At 768 px and above nothing changes.
@@ -1511,6 +1506,18 @@ The `runs` module (not core, requires `projects`, `workspaces`, `agents`, `artif
   error, and Retry, which calls the pipeline's retry route. A running run's card has Cancel, with
   a confirm that names what stops. Home shows a `run-pr` approval with the head and base and an editable title and
   body. The body shows as rendered Markdown, with Preview and Edit buttons.
+- **Work tab.** The runs module registers the default workspace view with `addTab`. It shares the Run tab's
+  feeds and timed activity. A coordinator shows lanes by wave and counts merged lanes. The pipeline beside
+  each lane and the progress inside a lane workspace come only from that lane's `pipelineRunId`. An ordinary
+  workspace shows the active or latest pipeline, with one step per parallel group. No execution means no
+  predicted stages. The Run and Pipeline tabs still offer the full context picker, logs and controls.
+  Work opens stage transcripts with `pane=inspect:<agent>` on the source path. On a phone this replaces the
+  Work sheet. The chat pane resolves the stage from `agents:list`, including lane agents, and uses the stage's
+  workspace for file links. Inspection does not start a source chat or mount a composer, action menu, dialogs or
+  contributed chat panels. It skips the explicit seen request on reply completion, but the normal `agent:<id>`
+  snapshot still marks the last reply seen on Home when opening or reconnecting. Return and Back restore the
+  source chat through the normal draft and reading state. Regular stage links retain the chat's permissions.
+  Lane questions link directly to the asking chat because it need not be a stage.
 - **Run tab.** This read-only workspace tab follows `runs:list` and `pipelines:<workspace>` for the open
   workspace and the selected coordinator's lane workspaces. It defaults to the workspace's coordinator run,
   otherwise the active or latest local pipeline. The selector also offers a lane's parent run and earlier
@@ -3362,7 +3369,7 @@ Workspaces opens `#/project-agents/<project>`. The page finds the
 planner in `workspaces:list` or calls the planner resolver for that project. It passes the workspace, project name
 and desktop header to the same `setMain` chat pane, without Details. The desktop header links to Chat and
 Memory. On phones the chat uses just the app bar. Its conversation picker replaces the project switcher.
-The Chat actions menu links to `#/project-agents/<project>/chats/<chat>/memory`. Keeping the chat in the path
+Phone Chat actions and the desktop Memory link on an explicit chat route open `#/project-agents/<project>/chats/<chat>/memory`. Keeping the chat in the path
 lets Chat return to the viewed conversation even after reloading with the Agents sheet open (`?pane=list`).
 Bare Memory links still return to the active chat.
 `#/project-agents/<project>/chats/<chat>` selects an open chat of that workspace. A missing or
@@ -3370,8 +3377,8 @@ mismatched chat id shows that workspace's active chat. The pane is keyed by work
 messages and pending loads cannot cross the switch. Legacy planner workspace and chat links replace the current
 history entry with the corresponding Agents route.
 
-The desktop Project Agent chat shows **Current work** between the chat controls and transcript (ADR 0219).
-It starts collapsed with priority counts. On phones those counts live in Chat actions and open a sheet
+On desktop the Project Agent's **Current work** opens beside chat with priority counts and a collapse button
+([ADR 0260](decisions/0260-desktop-current-work.md)). On phones those counts live in Chat actions and open a sheet
 ([ADR 0251](decisions/0251-phone-current-work.md)). Both use the same scrollable list of decisions, cards,
 prerequisites, workspaces, pipelines and last-known PRs with links to their sources. The view reads project
 status (section 12) when the chat opens and on Refresh. Even with the menu closed, it batches changes from
@@ -3400,7 +3407,7 @@ directory row offers Archive on hover or focus, or under Actions on phones. It a
 A sidebar project's chevron folds its workspaces to a count without hiding its chat link. The browser stores
 the choice per project (`pi-spore.workspaces.collapsed.<projectId>`). A coordinator's lane disclosure is shared
 by the tree and directory for the session. Show chats expands a workspace to one link per open chat, to
-`#/workspaces/<id>/chats/<chat>`, in chat bar order, with older orchestrator chats left out. The link of the
+`#/workspaces/<id>/chats/<chat>`, in picker order, with older orchestrator chats left out. The link of the
 route's chat is marked current, and a working chat shows a dot. Rows start collapsed; the browser stores
 the choice per workspace (`pi-spore.workspaces.chats.<workspaceId>`). The Details tab's "Workspace" section shows
 the name, state, line, project, and folder, with Rename, Park or Resume, and Archive. For a workspace that is not
@@ -3415,8 +3422,12 @@ fill it through the workspaces web interface `WorkspaceViewKey`:
   They mount only while Details is open. Each panel calls `onLoaded` once its first load ends, with data or with an
   error. The Details tab shows a spinner until all panels of that mount have. A call from an earlier mount changes
   nothing.
-- `addTab` adds a tab after Details (Terminals). A `wide` tab widens the column while it is open. Its component
-  mounts only while the tab is open.
+- `addTab` adds a tab in order, with Details at zero. The first tab opens by default: Work, or Details without
+  the runs module. Work and Changes stay in the tab bar. A registered PR tab joins them when the workspace's
+  project status lists its cached PR number. The column reads project status on open, on workspace change and
+  after leaving PR. If status is unavailable or omits the workspace, PR remains in the tools menu alongside
+  every other tab. Selecting PR always shows its tab, including for publishing.
+  A `wide` tab widens the column while it is open. Its component mounts only while the tab is open.
 - `setMain` sets the middle pane. The agents module sets the chat. The route `#/workspaces/<id>/chats/<chat>`
   passes `chatId`; without it the pane shows the active orchestrator chat. A linked tab can also use
   `?pane=<tab id>` on the workspace or chat route; desktop opens that tab without changing the middle chat, and
@@ -3456,8 +3467,9 @@ its own default (640 px, or half the window). A terminal fits once when a drag e
 
 On a phone the view shows one pane (`phonePane` in `modules/workspaces/src/panel-layout.ts`). The chat fills the
 screen under the app bar. Workspaces in a workspace conversation picker opens the same drawer (`?pane=list`).
-The workspaces module supplies `phoneTools` for Chat actions: Details followed by the registered tabs in order.
-`?pane=<tab id>` opens a full-screen sheet over the mounted chat. Switching tabs replaces the pane in the hash.
+The workspace tools button opens the first tab. `phoneTools` lists all tabs in Chat actions.
+`?pane=<tab id>` opens a full-screen sheet over the mounted chat. Its tools replace the chat controls in the
+same header slot. Switching tabs replaces the pane in the hash.
 Back returns to the same chat, including when a destination link names a chat in the route.
 No resize handles; the stored widths and open flags are not touched. The archive button shows on touch screens. Diffs are always unified on a phone.
 
