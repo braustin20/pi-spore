@@ -195,7 +195,8 @@ Status colors are kept apart from the accent, so "selected" never reads as "ok" 
 - **Right panel:** Work opens first. Progress groups parallel stages. For a coordinator, Phases shows lanes
   by wave, with each lane's own pipeline inside. Expand a step or Activity history for details. Choosing a
   stage agent in Work shows a read-only transcript with Return instead of a composer. Team highlights the
-  selected agent. Changes and an existing PR sit beside Work. More workspace tools includes all tabs:
+  selected agent. Changes and any PR listed for this workspace in project status sit beside Work.
+  More workspace tools includes all tabs:
   Details (workspace info, rename, park, resume, archive, Actions and Unity), Changes, PR even before
   publishing, Pipeline, Run, Artifacts and Terminals. Without the runs module, Details opens first.
   The Changes tab is wide: a scope

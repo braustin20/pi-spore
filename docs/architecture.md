@@ -3424,7 +3424,9 @@ fill it through the workspaces web interface `WorkspaceViewKey`:
   nothing.
 - `addTab` adds a tab in order, with Details at zero. The first tab opens by default: Work, or Details without
   the runs module. Work and Changes stay in the tab bar. A registered PR tab joins them when the workspace's
-  `github-pr:<id>` snapshot includes a PR. The tools menu includes every tab, including PR for publishing.
+  project status lists its cached PR number. The column reads project status on open, on workspace change and
+  after leaving PR. If status is unavailable or omits the workspace, PR remains in the tools menu alongside
+  every other tab. Selecting PR always shows its tab, including for publishing.
   A `wide` tab widens the column while it is open. Its component mounts only while the tab is open.
 - `setMain` sets the middle pane. The agents module sets the chat. The route `#/workspaces/<id>/chats/<chat>`
   passes `chatId`; without it the pane shows the active orchestrator chat. A linked tab can also use

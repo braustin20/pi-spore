@@ -4,10 +4,10 @@ import {
   type CreateWorkspaceRequest,
   CreateWorkspaceResponse,
   type Isolation,
-  PrEvent,
   type Project,
   ProjectLines,
   ProjectList,
+  ProjectStatus,
   parse,
   SettingsView,
   type StepReport,
@@ -497,6 +497,27 @@ function orderedTabs() {
   return [{ id: "details", title: "Details", order: 0 }, ...tabs].sort((a, b) => a.order - b.order);
 }
 
+function useKnownPr({ projectId, id }: Workspace, enabled: boolean) {
+  const api = useApi();
+  const [known, setKnown] = useState<string>();
+  useEffect(() => {
+    if (!enabled) return;
+    let current = true;
+    api
+      .get(`workspaces/projects/${encodeURIComponent(projectId)}/status`)
+      .then((body) => {
+        const { workspaces } = parse(ProjectStatus, body, "project status");
+        const entry = workspaces.find((item) => item.id === id);
+        if (current) setKnown(entry?.prNumber !== undefined ? id : undefined);
+      })
+      .catch((error: unknown) => console.error(`pi-spore: project status: ${message(error)}`));
+    return () => {
+      current = false;
+    };
+  }, [api, projectId, id, enabled]);
+  return known === id;
+}
+
 function RightColumn({
   workspace,
   project,
@@ -526,15 +547,7 @@ function RightColumn({
 }) {
   const choices = orderedTabs();
   const work = choices[0]?.id === "work";
-  const api = useApi();
-  const [prWorkspace, setPrWorkspace] = useState<string>();
-  useEffect(() => {
-    if (!work || !tabs.some(({ id }) => id === "pr")) return;
-    return api.subscribe(`github-pr:${workspace.id}`, (raw) => {
-      const { status } = parse(PrEvent, raw, "PR event");
-      setPrWorkspace(status.pr ? status.workspaceId : undefined);
-    });
-  }, [api, work, workspace.id]);
+  const knownPr = useKnownPr(workspace, work && tab !== "pr" && tabs.some(({ id }) => id === "pr"));
   const header = useContext(PhoneHeaderSlot);
   const inHeader = phone && header;
   const currentTab = useRef<HTMLButtonElement>(null);
@@ -574,9 +587,7 @@ function RightColumn({
       >
         {choices.map(
           ({ id, title }) =>
-            (!work ||
-              ["work", "changes", tab].includes(id) ||
-              (id === "pr" && prWorkspace === workspace.id)) && (
+            (!work || ["work", "changes", tab].includes(id) || (id === "pr" && knownPr)) && (
               <TabsTrigger
                 key={id}
                 value={id}

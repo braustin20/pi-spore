@@ -56,6 +56,16 @@ const pr = {
 const api = {
   "changes/workspaces/w0/comments": { comments: [] },
   "github-pr/workspaces/w0": pr,
+  "workspaces/projects/p/status": {
+    projectId: "p",
+    decisions: [],
+    cards: [],
+    workspaces: [],
+    pullRequests: [],
+    docs: "missing",
+    omitted: { decisions: 0, cards: 0, workspaces: 0, pullRequests: 0 },
+    partial: false,
+  },
   "agents/a": { agent },
   health: {},
   projects: { projects: [project] },
