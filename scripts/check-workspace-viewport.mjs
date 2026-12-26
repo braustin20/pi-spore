@@ -151,7 +151,7 @@ const panes = {
 const boxes = {
   ...panes,
   shell: 'header[aria-label="pi-spore"]',
-  header: 'section[aria-label="Chat"] > header',
+  header: 'header[aria-label="pi-spore"] [aria-label="Chat navigation"]',
   composer: 'div:has(> textarea[aria-label="Message the agent"])',
 };
 

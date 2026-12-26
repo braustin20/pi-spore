@@ -440,12 +440,19 @@ describe("chat panels", () => {
   it("restores the reader's position through a chat switch and staged content", async () => {
     const resize = controlResize();
     const other = { ...agent, id: "a2" };
-    const { scroller, select, update } = await renderChat([], false, [agent, other]);
+    const history = [{ role: "assistant", content: [{ type: "thinking", thinking: "Tracing" }] }];
+    const { scroller, select, update, section } = await renderChat(history, true, [agent, other]);
+    await attachImage(section);
+    scroller.querySelector("summary")?.click();
     const initial = scrollGeometry(scroller, () => 1200);
     resize();
     initial.scroll(300);
     await select(other.id);
+    expect(container?.querySelector("details[open]")).toBeNull();
+    expect(container?.querySelector('img[alt="draft.png"]')).toBeNull();
     await select(agent.id);
+    expect(container?.querySelector("details[open]")?.textContent).toContain("Tracing");
+    expect(container?.querySelector('img[alt="draft.png"]')).not.toBeNull();
     const reopened = container?.querySelector("section .overflow-y-auto") as HTMLElement;
     expect(reopened).not.toBe(scroller);
     let height = 500;
@@ -460,8 +467,10 @@ describe("chat panels", () => {
     update([{ role: "user", content: "Loaded history" }]);
     resize();
     expect(geometry.top).toBe(300);
+    expect(container?.querySelector('[inert] img[alt="draft.png"]')).not.toBeNull();
 
     geometry.scroll(900);
+    expect(container?.querySelector('[inert] img[alt="draft.png"]')).toBeNull();
     height += 300;
     update([{ role: "assistant", content: "More history" }]);
     resize();

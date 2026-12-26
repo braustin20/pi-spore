@@ -197,11 +197,19 @@ describe("the chat row on a phone", () => {
     expect(byName("Stop agent")).toBeUndefined();
     expect(byName("Chat actions")).toBeDefined();
     expect(byName(/Switch conversation: Work · Workspace.*Main work/, header)).toBeDefined();
-    expect(header.textContent).toContain("idle");
     await act(async () => byName("context 42%", header)?.click());
     expect(document.querySelector("[role=dialog]")?.textContent).toMatch(
       /42.000 of 100.000 tokens/,
     );
+  });
+
+  it("shows the selected chat status and closes the picker without navigating", async () => {
+    await render({ phone: true });
+    const picker = await openPicker();
+    expect(picker.textContent).toContain("idle");
+    await choose(picker, "Close");
+    expect(document.querySelector("[role=dialog]")).toBeNull();
+    expect(window.location.hash).toBe("");
   });
 
   it("keeps chat actions separate from fresh and side chat choices", async () => {
@@ -648,16 +656,18 @@ describe("Current work in the Project Agent chat", () => {
 });
 
 describe("the chat header on a wide screen", () => {
-  it("keeps the tabs and puts chat management in the header menu", async () => {
+  it("keeps chat management beside the conversation picker", async () => {
     const sent = await render({ phone: false });
-    const header = container?.querySelector("section header") as HTMLElement;
+    const header = container?.querySelector('header [aria-label="Chat navigation"]') as HTMLElement;
     expect(header.textContent).toContain("Work");
-    expect(container?.querySelector("nav[aria-label=Chats]")).not.toBeNull();
+    expect(container?.querySelector("nav[aria-label=Chats]")).toBeNull();
+    expect(byName(/^Switch conversation:/, header)).toBeDefined();
     expect(byName("Stop agent")).toBeUndefined();
     expect(byName("Compact")).toBeUndefined();
     const menu = await open(byName("Chat actions", header));
     expect(byName("Compact", menu)).toBeDefined();
     expect(byName("Rename", menu)).toBeDefined();
+    expect(byName("Close this chat", menu)).toBeDefined();
     await choose(menu, "Stop agent");
     expect(sent.at(-1)?.path).toBe("agents/a1/stop");
   });
@@ -668,15 +678,8 @@ describe("the chat header on a wide screen", () => {
     await act(async () => byName("Abort")?.click());
     expect(sent.at(-1)?.path).toBe("agents/a1/abort");
     const menu = await open(byName("Chat actions"));
-    for (const action of ["Stop agent", "Compact"]) {
+    for (const action of ["Stop agent", "Compact", "Close this chat"]) {
       expect(byName(action, menu)?.getAttribute("aria-disabled")).toBe("true");
     }
-  });
-
-  it("makes the Chats row the containing block of its hidden tab labels", async () => {
-    await render({ phone: false });
-    // sr-only labels are position: absolute. Without a positioned row they escape its scroll clip and widen
-    // the page. happy-dom has no layout, so the test checks the class.
-    expect(document.querySelector("nav[aria-label=Chats]")?.classList).toContain("relative");
   });
 });

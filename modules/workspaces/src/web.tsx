@@ -74,7 +74,7 @@ import { reduceWorkspaceList } from "./list.js";
 import { navigation } from "./navigation.js";
 import { defaultWidths, layoutPanels, type PanelSize, phonePane } from "./panel-layout.js";
 import { useExternalVisit, useProjectAgentVisits } from "./project-agent-visits.js";
-import { externalHref, PhoneDestinations, ProjectAgents } from "./project-agents.js";
+import { externalHref, PhoneDestinations, ProjectAgents, projectName } from "./project-agents.js";
 import {
   type CreateWorkspaceFormProps,
   type ExternalAgents,
@@ -776,6 +776,39 @@ function WorkspaceDirectory({
   );
 }
 
+function ChatAncestors({
+  project,
+  workspace,
+  workspaces,
+}: {
+  project: string;
+  workspace: Workspace;
+  workspaces: readonly Workspace[];
+}) {
+  const run = useRuns()?.runs?.find(
+    (run) =>
+      run.projectId === workspace.projectId &&
+      run.lanes.some((lane) => lane.workspaceId === workspace.id),
+  );
+  const parent = run && workspaces.find((item) => item.id === run.workspaceId);
+  const link = (href: string, name: string) => (
+    <>
+      <a href={href} title={name} className="truncate text-muted no-underline hover:text-fg">
+        {name}
+      </a>
+      <span aria-hidden="true" className="text-muted/60">
+        /
+      </span>
+    </>
+  );
+  return (
+    <>
+      {link(projectAgentHref(workspace.projectId), project)}
+      {parent && link(`#/workspaces/${encodeURIComponent(parent.id)}`, parent.name)}
+    </>
+  );
+}
+
 function WorkspacesView({
   params,
   create = false,
@@ -894,7 +927,20 @@ function WorkspacesView({
     middle = Main ? (
       <Main
         workspace={workspace}
-        phoneDestinations={<PhoneDestinations />}
+        phoneDestinations={
+          phone ? (
+            <PhoneDestinations />
+          ) : (
+            project &&
+            workspaces && (
+              <ChatAncestors
+                project={projectName(project, projects)}
+                workspace={workspace}
+                workspaces={workspaces}
+              />
+            )
+          )
+        }
         {...(tools && { phoneTools: { items: tools, trigger } })}
         {...(params.chatId ? { chatId: params.chatId } : {})}
       />
