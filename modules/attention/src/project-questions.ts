@@ -17,6 +17,7 @@ import {
   type ProjectQuestions,
   ProjectQuestionsKey,
   type Questions,
+  type TaskPlan,
 } from "./contract.js";
 
 export const PROJECT_QUESTIONS = `CREATE TABLE attention_project_questions (
@@ -307,7 +308,36 @@ export function registerProjectQuestions(
     setPlanChecks(checks) {
       plans = checks;
     },
-    confirm(caller, plan, call) {
+    taskPlans(caller) {
+      const rows = store.all<Row & { resolution: string | null }>(
+        `SELECT * FROM attention_project_questions WHERE workspace_id = ? AND ${PLAN_ROW} ORDER BY rowid`,
+        caller.workspaceId,
+      );
+      const approved: TaskPlan[] = [];
+      for (const row of rows) {
+        const plan = planOf(row);
+        if (!plan.task && !approved.length) continue;
+        if (
+          !plan.task ||
+          row.agent_id !== caller.agentId ||
+          row.state !== "answered" ||
+          !row.resolution ||
+          !plans.current(caller, plan)
+        )
+          return [];
+        const answer = JSON.parse(row.resolution);
+        const decision =
+          answer.kind === "home-plan" && answer.yes === true && row.home_id
+            ? { homeId: row.home_id }
+            : answer.kind === "confirm-plan" && !row.home_id && plans.eligible(caller, plan.cardId)
+              ? { plannerId: row.planner_id }
+              : undefined;
+        if (!decision) return [];
+        approved.push({ ...plan, task: plan.task, id: row.id, agentId: row.agent_id, decision });
+      }
+      return approved;
+    },
+    confirm(caller, plan, call, homeOnly) {
       return store.transaction(() => {
         const replay = replayAsk(call);
         if (replay) return replay;
@@ -338,6 +368,7 @@ export function registerProjectQuestions(
         const planner = workspaces.list({ projectId, state: "active" }).find((w) => w.planner);
         const agent = planner && active(planner.id);
         const eligible =
+          !homeOnly &&
           agent?.role === "planner" &&
           agent.status !== "failed" &&
           !agents.isClosed(agent.id) &&

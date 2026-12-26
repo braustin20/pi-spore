@@ -117,10 +117,33 @@ export const AssignedReply = Type.Object(
 );
 export type AssignedReply = Static<typeof AssignedReply>;
 
+const namedRun = { name: requiredText(80), pipeline: requiredText(100) };
+const TaskRun = Type.Union([
+  Type.Object({ ...namedRun, kind: Type.Literal("work") }, strict),
+  Type.Object({ ...namedRun, kind: Type.Literal("review") }, strict),
+  Type.Object({ ...namedRun, kind: Type.Literal("update") }, strict),
+  Type.Object(
+    {
+      ...namedRun,
+      kind: Type.Literal("lane"),
+      brief: requiredText(255),
+      cardId: Type.Optional(requestId),
+    },
+    strict,
+  ),
+]);
+
 export const RoutinePlan = Type.Object(
   {
     summary: requiredText(3400),
     action: requiredText(500),
+    taskRuns: Type.Optional(
+      Type.Array(TaskRun, {
+        minItems: 1,
+        maxItems: 64,
+        uniqueItems: true,
+      }),
+    ),
     artifacts: Type.Array(QuestionArtifact, { minItems: 1, maxItems: 6 }),
   },
   strict,
@@ -145,7 +168,14 @@ const AdviceRequest = Type.Object(
 );
 export const AskProjectAgentRequest = Type.Union([
   AdviceRequest,
-  Type.Object({ cardId: Type.Optional(requestId), plan: RoutinePlan }, strict),
+  Type.Object(
+    {
+      cardId: Type.Optional(requestId),
+      plan: RoutinePlan,
+      homeOnly: Type.Optional(Type.Literal(true)),
+    },
+    strict,
+  ),
 ]);
 export type AskProjectAgentRequest = Static<typeof AskProjectAgentRequest>;
 

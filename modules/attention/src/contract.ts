@@ -60,6 +60,20 @@ export interface PlanConfirmation {
   artifacts: RoutinePlan["artifacts"];
   revision: string;
   hashes: string[];
+  task?: {
+    approvalId: string;
+    runId?: string;
+    action: string;
+    summary: string;
+    runs: NonNullable<RoutinePlan["taskRuns"]>;
+  };
+}
+
+export interface TaskPlan extends PlanConfirmation {
+  task: NonNullable<PlanConfirmation["task"]>;
+  id: string;
+  agentId: string;
+  decision: { homeId: string } | { plannerId: string };
 }
 
 export interface ProjectQuestions {
@@ -68,7 +82,13 @@ export interface ProjectQuestions {
     eligible(caller: BridgeCaller, cardId?: string): boolean;
     hashes(caller: BridgeCaller, artifacts: RoutinePlan["artifacts"]): Promise<string[]>;
   }): void;
-  confirm(caller: BridgeCaller, plan: PlanConfirmation, call: ProjectCall): ProjectQuestionReceipt;
+  confirm(
+    caller: BridgeCaller,
+    plan: PlanConfirmation,
+    call: ProjectCall,
+    homeOnly?: boolean,
+  ): ProjectQuestionReceipt;
+  taskPlans(caller: BridgeCaller): TaskPlan[];
   failCancelled(isCancelled: (workspaceId: string) => boolean): void;
   setWorkerCheck(check: (caller: BridgeCaller, role: "planner" | "orchestrator") => void): void;
   inquire(

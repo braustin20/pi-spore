@@ -1,7 +1,8 @@
 # 0261. Let the user delegate one task PR at start
 
-- Status: Accepted, staged. Only the dormant server binding, status and revocation exist. Real starts cannot
-  grant authority. Publication and merge still require the existing approvals.
+- Status: Accepted, staged. Server binding, status, revocation and cumulative review evidence are dormant.
+  Real starts cannot grant authority. No live destination verifier is wired for this evidence. Publication
+  and merge still require the existing approvals.
 - Date: 2026-12-26
 - Requirements: R9.1–R9.3, R9.5, R11.4, R11.8, R16.3
 - Amends, when enabled: [0142](0142-merge-button.md), [0163](0163-card-work-ends-with-a-pr-by-approval.md),

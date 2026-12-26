@@ -3,6 +3,7 @@
  * `-e`, with `PI_SPORE_URL` and an agent token in the environment. Outside pi-spore it adds nothing and says so.
  */
 import { type ExtensionAPI, getAgentDir } from "@earendil-works/pi-coding-agent";
+import { ProjectQuestionReceipt } from "@pi-spore/shared";
 import Type from "typebox";
 import { registerArtifactTools } from "./artifacts.js";
 import { registerCardTools } from "./cards.js";
@@ -21,7 +22,7 @@ import { registerKnowledge } from "./knowledge.js";
 import { registerMemoryTools } from "./memory.js";
 import { registerPipelineTools } from "./pipeline.js";
 import { registerProjectPeers } from "./project-peers.js";
-import { questionArtifact, registerProjectQuestionTools } from "./project-questions.js";
+import { planParams, questionArtifact, registerProjectQuestionTools } from "./project-questions.js";
 import { registerReportTool } from "./report.js";
 import { applyRules } from "./rules.js";
 import { registerRunTools } from "./runs.js";
@@ -197,6 +198,16 @@ export default function sporeBridge(pi: ExtensionAPI) {
         "Ask several related decisions in one request_human_input call with steps; put each option's details in its description and a code example or text diagram in its preview.",
       ],
       parameters: Type.Object({
+        homePlan: Type.Optional(
+          Type.Object(
+            { cardId: Type.String(), plan: planParams },
+            {
+              description:
+                "For direct user confirmation of a task PR plan, instead of question or steps. Include taskRuns, summary, exact Yes action and attachments. Goes only to Home.",
+              additionalProperties: false,
+            },
+          ),
+        ),
         question: Type.Optional(
           Type.String({
             minLength: 1,
@@ -233,6 +244,26 @@ export default function sporeBridge(pi: ExtensionAPI) {
         ),
       }),
       async execute(toolCallId, params, signal) {
+        if (params.homePlan) {
+          if (!evidenceKey || Object.keys(params).length !== 1)
+            throw new Error("Send homePlan alone from the owning chat");
+          const receipt = await client.call(ProjectQuestionReceipt, "project-questions", {
+            body: { ...params.homePlan, homeOnly: true },
+            evidenceKey,
+            receipt: toolCallId,
+            ...(signal ? { signal } : {}),
+          });
+          return {
+            content: text(
+              `Plan confirmation ${receipt.requestId}: ${receipt.state}. Wait for the Home decision.`,
+            ),
+            details: {
+              questionId:
+                receipt.state === "escalated" ? receipt.homeQuestionId : receipt.requestId,
+            },
+            terminate: true,
+          };
+        }
         const { question } = await client.call(QuestionAnswer, "questions", {
           body: {
             ...(params.question !== undefined ? { question: params.question } : {}),
@@ -269,7 +300,7 @@ export default function sporeBridge(pi: ExtensionAPI) {
   registerArtifactTools(pi, client);
   registerReportTool(pi, client, env);
   registerRunTools(pi, client, env);
-  registerPipelineTools(pi, client, env);
+  registerPipelineTools(pi, client, env, evidenceKey);
   // The run coordinator starts read-only helpers and gets the capability ceiling.
   registerHelperTool(pi, env);
 

@@ -1,3 +1,4 @@
+import type { TaskPrContext } from "@pi-spore/mod-pipelines/server";
 import { type BridgeCaller, defineInterface } from "@pi-spore/module-api";
 import type {
   AnswerLaneRequest,
@@ -89,6 +90,7 @@ export interface Runs {
   laneOf(workspaceId: string): { runId: string; laneId: string } | undefined;
   /** The run whose workspace this is. */
   runOf(workspaceId: string): Run | undefined;
+  taskIntegration(runId: string): NonNullable<TaskPrContext["integration"]>;
   /** Runs after each change that `runs:list` publishes, so a reader of runs follows them without polling. */
   onChange(listener: () => void): void;
   /**

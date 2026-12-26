@@ -2934,6 +2934,28 @@ R11.
   return the record, history and any local blocker, or null without a grant. Both require the user token.
   Status checks the live planner, workspace, run and exact linked card set and text, not the board columns.
   Listing companions starts none. This is not a review, a live remote check or permission to send.
+  - The bridge records the first delegated card and chat at start. Only the original owner can attach
+    `taskRuns` to a plan confirmation for that grant. `request_human_input` with `homePlan` files the same
+    versioned confirm directly on Home, never through the planner. `ask_project_agent` keeps the ordinary
+    eligibility and fallback rules. The server shows the fixed scope and named work, lanes and review pipelines
+    with the public summary and Yes action. Attention reads the typed decisions, not chat messages. A plan
+    without named runs cannot cover work. Keep amendments in new files; all approved versions must still match.
+  - Attach the workspace plan or actual run spec first. Attach every lane brief, naming its lane, pipeline and
+    optional card. The runs module records the matching approval at lane start and the integration commit at
+    merge. The pipeline records the work approval at start, even when it cannot certify the result. No retroactive
+    coverage. Missing, ambiguous, changed or partial evidence goes manual.
+  - `TaskPrReviewsKey.taskPrEvidence(workspaceId, expectedDigest?)` returns only the newest exact passing
+    certification. Supply the proposal digest again for revalidation. The GitHub module needs a server-only
+    `taskPrRemote` resolver; none is installed in production. It must verify the live repository, push destination,
+    branch pair, base OID and forward ancestry from the supplied previous base, and distinguish an unsent task
+    from a verified update of the same posted PR. No bridge request supplies these facts.
+  - An eligible normal pipeline can cover the full comparison. Otherwise `review_task_pr` needs an approved
+    named `review` or `update` and the active original orchestrator or coordinator. It starts at stage one on
+    a clean, owned final checkout. All lanes must be merged and covered, including those without cards. No worker,
+    fix, polish or cut. A later update also compares against the posted head. Coverage requires complete diffs,
+    unchanged artifacts, test manifests and regression proofs, session and model provenance, every configured
+    reviewer approving without findings, and all declared gates including check and test on this commit.
+    A different tip needs fresh review. A certificate grants no publication or merge permission.
 - **Delegated work notices** (R11.8). For a planner's approved start, Kanban sets `kanban_cards.delegated`
   with the link and brief for an ordinary workspace or a non-cancelled coordinator run in the same project.
   New and existing targets count. Linking a card to a lane preserves an approved start on the same run

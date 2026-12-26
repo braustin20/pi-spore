@@ -2,7 +2,7 @@ import { basename } from "node:path";
 import { ActionsKey } from "@pi-spore/mod-actions/server";
 import { AgentsKey } from "@pi-spore/mod-agents/server";
 import { ArtifactsKey } from "@pi-spore/mod-artifacts/server";
-import { ApprovalsKey } from "@pi-spore/mod-attention/server";
+import { ApprovalsKey, ProjectQuestionsKey } from "@pi-spore/mod-attention/server";
 import { PipelinesKey } from "@pi-spore/mod-pipelines/server";
 import { ProjectsKey, type WorkspaceLocation } from "@pi-spore/mod-projects/server";
 import { WorkspacesKey } from "@pi-spore/mod-workspaces/server";
@@ -67,6 +67,7 @@ export const COORDINATOR_TOOLS: readonly string[] = [
   "revise_lane",
   "cut_lane",
   "recheck_gate",
+  "review_task_pr",
   "merge_lane",
   "decline_lane",
   "answer_lane",
@@ -125,6 +126,8 @@ const MIGRATIONS = [
   "ALTER TABLE runs_lanes ADD COLUMN new_model TEXT",
   // The lane fixes an observed bug, so each run it starts needs fail-first proofs.
   "ALTER TABLE runs_lanes ADD COLUMN bug_fix INTEGER NOT NULL DEFAULT 0",
+  `ALTER TABLE runs_lanes ADD COLUMN task_plan TEXT;
+   ALTER TABLE runs_lanes ADD COLUMN task_merge TEXT;`,
 ];
 
 // JSON columns are written by this module only: the database is inside the boundary.
@@ -159,6 +162,8 @@ interface LaneRow {
   card_id: string | null;
   new_model: string | null;
   bug_fix: number;
+  task_plan: string | null;
+  task_merge: string | null;
   created_at: number;
 }
 
@@ -406,6 +411,7 @@ export const runsModule: ServerModule = {
     const artifacts = host.use(ArtifactsKey);
     const approvals = host.use(ApprovalsKey);
     const pipelines = host.use(PipelinesKey);
+    const confirmations = host.use(ProjectQuestionsKey);
     const actions = host.use(ActionsKey);
     let openPr: Parameters<Runs["setPrOpener"]>[0] | undefined;
     let linkCard: Parameters<Runs["setCardLinker"]>[0] | undefined;
@@ -748,6 +754,19 @@ export const runsModule: ServerModule = {
           (request.bugFix ?? linked?.labels.includes("bug") ?? false) ? 1 : 0,
           host.now(),
         );
+        const plan = confirmations
+          .taskPlans(caller)
+          .find((plan) =>
+            plan.task.runs.some(
+              (item) =>
+                item.kind === "lane" &&
+                item.name === request.name &&
+                item.brief === request.brief &&
+                item.pipeline === (request.pipeline ?? DEFAULT_PIPELINE) &&
+                item.cardId === request.cardId,
+            ),
+          );
+        if (plan) host.store.run("UPDATE runs_lanes SET task_plan = ? WHERE id = ?", plan.id, id);
         if (!approval) startLaneJob(id);
         return id;
       });
@@ -1588,6 +1607,7 @@ export const runsModule: ServerModule = {
       setMergeStep(lane.id, "committing");
       const message = `Merge lane ${lane.name} (${lane.id})`;
       let pinnedHeadId: string | undefined;
+      let mergeId: string | undefined;
       if (resolution) {
         const provider = projects.vcsFor(project);
         let head = await provider.changes?.head(location);
@@ -1611,7 +1631,7 @@ export const runsModule: ServerModule = {
         if (!mergingLane(subject)) return { next: null };
         pinnedHeadId = head;
       } else if ((await integrate.diff(location, laneLine)) !== "") {
-        await integrate.commit(location, message);
+        mergeId = await integrate.commit(location, message);
       }
       // The user approved this branch on GitHub with the run PR, so each green merge goes to it. A failed
       // push leaves the lane merged and goes into the message.
@@ -1646,7 +1666,8 @@ export const runsModule: ServerModule = {
         next: null,
         commit: () => {
           host.store.run(
-            "UPDATE runs_lanes SET state = 'merged', message = NULL WHERE id = ?",
+            "UPDATE runs_lanes SET state = 'merged', message = NULL, task_merge = ? WHERE id = ?",
+            lane.task_plan ? (mergeId ?? pinnedHeadId ?? null) : null,
             lane.id,
           );
           wakeWaiting(run.id);
@@ -1827,6 +1848,16 @@ export const runsModule: ServerModule = {
       },
       onChange: (listener) => {
         changeListeners.push(listener);
+      },
+      taskIntegration(runId) {
+        return {
+          run: viewOf(requireRun(runId)),
+          lanes: lanesOf(runId).map(({ id, task_plan, task_merge }) => ({
+            id,
+            planId: task_plan,
+            mergeId: task_merge,
+          })),
+        };
       },
       setPrOpener: (open) => {
         if (openPr) throw new Error("The runs module already has a PR opener");

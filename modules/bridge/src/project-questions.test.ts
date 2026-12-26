@@ -1,6 +1,11 @@
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { BridgeCaller } from "@pi-spore/module-api";
+import { AgentsKey } from "@pi-spore/mod-agents/server";
+import { CardsKey, TaskPrGrantsKey } from "@pi-spore/mod-kanban/server";
+import { TaskPrReviewsKey } from "@pi-spore/mod-pipelines/server";
+import { RunsKey } from "@pi-spore/mod-runs/server";
+import { WorkspacesKey } from "@pi-spore/mod-workspaces/server";
+import type { BridgeCaller, ServerHost } from "@pi-spore/module-api";
 import type { TestServer } from "@pi-spore/server-core/testing";
 import type {
   Approval,
@@ -9,13 +14,16 @@ import type {
   Inbox,
   PipelineRun,
   ProjectQuestionReceipt,
+  TaskPrDecision,
 } from "@pi-spore/shared";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
+  config,
   DONE,
   getRun,
   IMPLEMENT,
   LIMIT,
+  REGRESSION,
   said,
   scratch,
   scriptEnv,
@@ -23,12 +31,24 @@ import {
   setUp,
   start,
   startRun,
+  TIERS,
   tearDown,
+  untilEnded,
   untilState,
   userPipeline,
   workspace,
+  writeTiers,
 } from "./pipelines-testing.js";
-import { createRun, deliveredWith, newWorkerChat, stopped } from "./runs-testing.js";
+import {
+  createRun,
+  deliveredWith,
+  git,
+  laneOf,
+  laneWorker,
+  newWorkerChat,
+  passLane,
+  stopped,
+} from "./runs-testing.js";
 import { asAgent, chat, json, until } from "./testing.js";
 
 beforeEach(setUp);
@@ -386,6 +406,266 @@ const writePlan = (server: TestServer, origin: BridgeCaller, content = plan.summ
     path: "cache.md",
     content,
   }).then((r) => json(r));
+
+async function taskReviewFixture(mode: "ordinary" | "integration" | "light" = "ordinary") {
+  const integrated = mode === "integration";
+  let host!: ServerHost;
+  let postedHead: string | undefined;
+  let baseOid: string;
+  const approval = { summary: "Inspected", verdict: "approve" };
+  const server = await start({
+    env: {
+      ...scriptEnv({
+        worker: integrated ? ["hang", "hang"] : [mode === "light" ? REGRESSION : DONE],
+        reviewer: [approval, approval, approval],
+        "adversarial-reviewer": [approval, approval, approval],
+      }),
+      FAKE_PI_RECORD: launches(),
+    },
+    extraModules: [
+      {
+        id: "task-probe",
+        core: false,
+        requires: ["agents", "kanban", "pipelines", "workspaces", "runs"],
+        setup(value) {
+          host = value;
+        },
+      },
+    ],
+    roleDefaults: async (role) =>
+      role.endsWith("reviewer") ? { provider: "fake", modelId: "strong" } : {},
+    taskPrRemote: async ({ line, snapshot }, baseAncestor) => ({
+      ...snapshot.destination,
+      line,
+      baseAncestor,
+      baseOid,
+      ...(postedHead
+        ? { kind: "update" as const, postedHead, number: 7 }
+        : { kind: "open" as const }),
+    }),
+  });
+  writeTiers(server.paths.root, { ...TIERS, "fake/fake-1": "medium" });
+  const { projectId, folder } = await workspace(server, "task", {
+    git: true,
+    config: config({ check: "pass", test: "pass" }),
+  });
+  baseOid = git(folder, "rev-parse", "main");
+  const adviser = await planner(server, projectId, 201);
+  const { card } = await json<{ card: Card }>(
+    await server.request("POST", "/api/kanban/cards", { projectId, title: "Cache" }),
+    201,
+  );
+  const grants = host.use(TaskPrGrantsKey);
+  const cards = host.use(CardsKey);
+  let decision: TaskPrDecision;
+  grants.setStartChecks({
+    decision: () => decision,
+    resolve: async () => ({
+      repository: "example/game",
+      pushDestination: "github.com/example/game",
+      base: "main",
+      initialOid: baseOid,
+    }),
+  });
+  const target = integrated
+    ? ({ kind: "run", base: "main" } as const)
+    : ({ kind: "new", isolation: "new", base: "main" } as const);
+  const ask = cards.requestStart(
+    adviser,
+    card.id,
+    { target, reason: "Next" },
+    { description: "Add caching", companionIds: [] },
+  );
+  decision = { snapshot: await grants.snapshot(ask, target), level: "open" };
+  await json(await server.request("POST", `/api/attention/approvals/${ask.id}/approve`, {}));
+  const workspaceId = cards.get(card.id).workspaceId as string;
+  const { path } = host.use(WorkspacesKey).get(workspaceId);
+  const origin = { workspaceId, agentId: (await host.use(AgentsKey).activeWorker(workspaceId)).id };
+  await deliveredWith(server, origin.agentId, card.id);
+  await until(() => servers[0]?.agents.manager().view(origin.agentId).status === "idle");
+  await writePlan(server, origin);
+  const call = asAgent(server, origin.agentId, workspaceId);
+  await json(
+    await call("POST", "artifacts", {
+      scope: "workspace",
+      path: "brief.md",
+      content: "Review cache",
+    }),
+  );
+  const run = host.use(RunsKey).runOf(workspaceId);
+  const work = { name: "Cache", pipeline: mode === "light" ? "light" : "default" };
+  const final = { name: "Final", pipeline: "default" };
+  const taskRuns = [
+    run ? { ...work, kind: "lane", brief: "brief.md" } : { ...work, kind: "work" },
+    { ...final, kind: "review" },
+  ];
+  const input = {
+    cardId: card.id,
+    plan: {
+      ...plan,
+      taskRuns,
+      artifacts: [...plan.artifacts, { scope: "workspace", path: "brief.md" }],
+    },
+  };
+  if (run) {
+    const receipt = await json<{ homeQuestionId: string }>(
+      await post(server, origin, { ...input, homeOnly: true }, "home"),
+      201,
+    );
+    await json(
+      await server.request("POST", `/api/attention/questions/${receipt.homeQuestionId}/answer`, {
+        answers: [{ type: "confirm", yes: true }],
+      }),
+    );
+  } else {
+    await until(() => servers[0]?.agents.manager().view(adviser.agentId).status === "idle");
+    await busy(server, adviser.agentId);
+    const { requestId } = await json<ProjectQuestionReceipt>(
+      await post(server, origin, input, "plan"),
+      201,
+    );
+    await queued(server, adviser.agentId, requestId);
+    await json(
+      await post(server, adviser, { requestId, kind: "confirm-plan" }, "yes", "project-answers"),
+    );
+  }
+  const launch = async (review: boolean, status = 201) => {
+    const body = {
+      brief: "brief.md",
+      ...(review ? { ...final, taskReview: { tests: [] } } : { ...work, bugFix: mode === "light" }),
+    };
+    const result = await json<{ run: PipelineRun }>(
+      await post(server, origin, body, host.newId(), "pipelines"),
+      status,
+    );
+    if (status === 201) {
+      const finished = await untilEnded(server, result.run.id);
+      expect(finished, finished.message).toMatchObject({ state: "passed" });
+      return finished;
+    }
+  };
+  const edit = (dir: string, text: string) => {
+    writeFileSync(join(dir, "a.txt"), text);
+    git(dir, "commit", "-qam", text);
+    return git(dir, "rev-parse", "HEAD");
+  };
+  return {
+    server,
+    origin,
+    run,
+    work,
+    host,
+    path,
+    launch,
+    edit,
+    evidence: (digest?: string) => host.use(TaskPrReviewsKey).taskPrEvidence(workspaceId, digest),
+    postHead: async (oid: string) => {
+      postedHead = oid;
+      await launch(true, 409);
+      const amendment = {
+        ...input,
+        homeOnly: true,
+        plan: { ...plan, action: "Review an update", taskRuns: [{ ...final, kind: "update" }] },
+      };
+      const receipt = await json<{ homeQuestionId: string }>(
+        await post(server, origin, amendment, "amend"),
+        201,
+      );
+      await json(
+        await server.request("POST", `/api/attention/questions/${receipt.homeQuestionId}/answer`, {
+          answers: [{ type: "confirm", yes: true }],
+        }),
+      );
+    },
+    advance: () => {
+      baseOid = edit(folder, "upstream");
+    },
+  };
+}
+
+it("reuses only the exact delegated cumulative review and compares updates to the posted tip", {
+  timeout: 20000,
+}, async () => {
+  const { origin, path, server, launch, edit, evidence, postHead, advance } =
+    await taskReviewFixture();
+  const first = edit(path, "cache");
+  const normal = await launch(false);
+  const result = await evidence();
+  expect(result).toMatchObject({
+    headId: first,
+    pipeline: { id: normal?.id },
+    plans: [{ decision: { plannerId: expect.any(String) } }],
+  });
+  expect(result?.sessions).toHaveLength(4);
+  advance();
+  expect(await evidence()).toBeUndefined();
+  expect((await launch(true))?.workerAgentId).toBeUndefined();
+  expect(await evidence(result?.digest)).toBeUndefined();
+  expect(await evidence()).toMatchObject({ headId: first });
+  await postHead(first);
+  const second = edit(path, "cache more");
+  expect(await evidence()).toBeUndefined();
+  await launch(true);
+  const update = await evidence();
+  expect(update).toMatchObject({ headId: second, remote: { kind: "update", postedHead: first } });
+  expect(update?.plans).toHaveLength(2);
+  expect(update?.comparison).toContain("-cache");
+  await writePlan(server, origin, "different plan");
+  expect(await evidence()).toBeUndefined();
+  await launch(true, 409);
+});
+
+it("refuses a passed subset of review stages and invalidates a fresh review on proof drift", {
+  timeout: 20000,
+}, async () => {
+  const { server, origin, path, launch, edit, evidence } = await taskReviewFixture("light");
+  const write = (content: string) =>
+    asAgent(server, origin.agentId, origin.workspaceId)("POST", "artifacts", {
+      scope: "workspace",
+      path: "proofs/adds.md",
+      content,
+    }).then((r) => json(r));
+  edit(path, "cache");
+  await write("fails before, passes after");
+  await launch(false);
+  expect(await evidence()).toBeUndefined();
+  await launch(true);
+  const result = await evidence();
+  expect(result?.proofs).toMatchObject([{ path: "proofs/adds.md" }]);
+  await write("replaced");
+  expect(await evidence()).toBeUndefined();
+});
+
+it("requires direct Home lane coverage and fresh review of the integrated commit", {
+  timeout: 20000,
+}, async () => {
+  const { host, server, origin, run, work, path, launch, edit, evidence } =
+    await taskReviewFixture("integration");
+  if (!run) throw new Error("Expected run");
+  const runs = host.use(RunsKey);
+  const integrate = async (name: string) => {
+    const lane = await runs.startLane(origin, { ...work, name, brief: "brief.md", wave: 1 });
+    await launch(true, 409);
+    await until(async () => (await laneOf(server, run.id, lane.id)).state === "running");
+    const started = await laneOf(server, run.id, lane.id);
+    const worker = await laneWorker(server, started);
+    await until(() => said(server, worker.agentId).some((m) => m.startsWith("assistant:")));
+    edit(host.use(WorkspacesKey).get(started.workspaceId as string).path, name);
+    await passLane(server, run.id, lane.id);
+    await runs.mergeLane(origin, { laneId: lane.id });
+    await until(async () => (await laneOf(server, run.id, lane.id)).state === "merged");
+  };
+  await integrate(work.name);
+  expect(await evidence()).toBeUndefined();
+  expect((await launch(true))?.workerAgentId).toBeUndefined();
+  expect(await evidence()).toMatchObject({
+    headId: git(path, "rev-parse", "HEAD"),
+    plans: [{ decision: { homeId: expect.any(String) } }],
+  });
+  await integrate("Unnamed");
+  expect(await evidence()).toBeUndefined();
+  await launch(true, 409);
+});
 
 async function delegatedPlan(server: TestServer, run = false) {
   const workspaceChat = await workspace(server, "cache", { git: run });

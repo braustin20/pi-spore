@@ -50,20 +50,45 @@ export const questionArtifact = Type.Object(
   strict,
 );
 
+export const planParams = Type.Object(
+  {
+    ...RoutinePlan.properties,
+    artifacts: Type.Array(questionArtifact, { minItems: 1, maxItems: 6 }),
+    taskRuns: Type.Optional(
+      Type.Array(
+        Type.Object(
+          {
+            kind: StringEnum(["work", "lane", "review", "update"] as const, {
+              description:
+                "Implementation slice, lane, final cumulative review or later user update review",
+            }),
+            name: requiredText(80, "Exact approved run name"),
+            pipeline: requiredText(100, "Exact pipeline id"),
+            brief: Type.Optional(requiredText(255, "Lane only: attached workspace brief path")),
+            cardId: Type.Optional(requiredText(100, "Only for a lane with a card")),
+          },
+          strict,
+        ),
+        {
+          minItems: 1,
+          maxItems: 64,
+          description:
+            "Only for a task PR grant. Name work or lanes and fallback review (update for later user pushes). Attach the actual run spec first and each named lane brief. Use new paths for amendments.",
+        },
+      ),
+    ),
+  },
+  strict,
+);
+
 const AskParams = Type.Object(
   {
     plan: Type.Optional(
-      Type.Object(
-        {
-          ...RoutinePlan.properties,
-          artifacts: Type.Array(questionArtifact, { minItems: 1, maxItems: 6 }),
-        },
-        {
-          ...strict,
-          description:
-            "Final delegated plan only. Public Markdown summary between the shared-understanding heading and bold Yes line, exact Yes action without that wrapper, workspace plan first then related artifacts. Supply cardId, omit question, scope and disposition.",
-        },
-      ),
+      Type.Object(planParams.properties, {
+        ...strict,
+        description:
+          "Final delegated plan only. Public Markdown summary between the shared-understanding heading and bold Yes line, exact Yes action without that wrapper, workspace plan first then related artifacts. Supply cardId, omit question, scope and disposition.",
+      }),
     ),
     question: Type.Optional(
       requiredText(

@@ -19,7 +19,7 @@ import {
 } from "@pi-spore/mod-agents/server";
 import { artifactsModule } from "@pi-spore/mod-artifacts/server";
 import { attentionModule } from "@pi-spore/mod-attention/server";
-import { createGithubPrModule } from "@pi-spore/mod-github-pr/server";
+import { createGithubPrModule, type GithubPrModuleOptions } from "@pi-spore/mod-github-pr/server";
 import { kanbanModule } from "@pi-spore/mod-kanban/server";
 import { memoryModule } from "@pi-spore/mod-memory/server";
 import { type Pipelines, PipelinesKey, pipelinesModule } from "@pi-spore/mod-pipelines/server";
@@ -76,6 +76,7 @@ export async function start(
     startAt?: number;
     env?: Record<string, string>;
     extraModules?: readonly ServerModule[];
+    taskPrRemote?: GithubPrModuleOptions["taskPrRemote"];
     roleDefaults?: AgentsModuleOptions["roleDefaults"];
   } = {},
 ) {
@@ -100,6 +101,7 @@ export async function start(
       artifactsModule,
       createGithubPrModule({
         gh: { command: process.execPath, args: [FAKE_GH, join(scratch, "gh.json")] },
+        ...(options.taskPrRemote && { taskPrRemote: options.taskPrRemote }),
       }),
       pipelinesModule,
       runsModule,

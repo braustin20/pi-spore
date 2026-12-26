@@ -108,10 +108,14 @@ export function registerDelegatedNotices(host: ServerHost) {
     if (run?.state === "running" || run?.state === "waiting_user")
       store.run("INSERT INTO bridge_run_exclusions VALUES (?, ?)", run.id, cardId);
     store.run(
-      "INSERT OR REPLACE INTO bridge_delegation_stops VALUES (?, ?, ?)",
+      `INSERT INTO bridge_delegation_stops (workspace_id, blocked_run, failed_agent, original_chat, original_card)
+       VALUES (?, ?, ?, ?, ?) ON CONFLICT(workspace_id) DO UPDATE SET
+       blocked_run = excluded.blocked_run, failed_agent = excluded.failed_agent`,
       workspaceId,
       blockedRun(run),
       failed(agents.get(currentAgentId)) ? currentAgentId : null,
+      agentId,
+      cardId,
     );
   });
   workspaces.beforeDeleteWorkspace(async ({ id }) => {

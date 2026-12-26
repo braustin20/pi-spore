@@ -280,7 +280,11 @@ export function createGitChanges(exec: Exec): ChangeOps & {
       case "staged":
         return { old: await head(cwd) };
       case "line": {
-        const [base, ...otherBases] = await baseCommits(cwd, scope.base);
+        // A pinned comparison must not pick up a same-named tracking branch.
+        const [base, ...otherBases] =
+          uniqueFork && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(scope.base)
+            ? ([await baseCommit(cwd, scope.base)] as const)
+            : await baseCommits(cwd, scope.base);
         const tip = await head(cwd);
         if (!tip) return { old: base, new: base };
         // Given more than two commits, git returns the merge base of the first and a hypothetical merge of

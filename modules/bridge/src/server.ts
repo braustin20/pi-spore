@@ -2,8 +2,13 @@ import { createHash } from "node:crypto";
 import { ActionsKey } from "@pi-spore/mod-actions/server";
 import { AgentsKey } from "@pi-spore/mod-agents/server";
 import { type ArtifactOwner, ArtifactsKey } from "@pi-spore/mod-artifacts/server";
-import { ProjectPeersKey, ProjectQuestionsKey, QuestionsKey } from "@pi-spore/mod-attention/server";
-import { CardsKey, DelegationsKey } from "@pi-spore/mod-kanban/server";
+import {
+  type PlanConfirmation,
+  ProjectPeersKey,
+  ProjectQuestionsKey,
+  QuestionsKey,
+} from "@pi-spore/mod-attention/server";
+import { CardsKey, DelegationsKey, TaskPrGrantsKey } from "@pi-spore/mod-kanban/server";
 import { LatestPipelineKey, PipelinesKey } from "@pi-spore/mod-pipelines/server";
 import { ProjectsKey } from "@pi-spore/mod-projects/server";
 import { RunsKey } from "@pi-spore/mod-runs/server";
@@ -142,6 +147,8 @@ export const bridgeModule: ServerModule = {
         card_id TEXT NOT NULL,
         PRIMARY KEY (run_id, card_id)
       )`,
+      `ALTER TABLE bridge_delegation_stops ADD COLUMN original_chat TEXT;
+       ALTER TABLE bridge_delegation_stops ADD COLUMN original_card TEXT;`,
     ]);
     registerMemory(host, readProjectStatus);
     const suppressReport = registerDelegatedNotices(host);
@@ -430,6 +437,11 @@ export const bridgeModule: ServerModule = {
       refusePlanner(caller, "start pipeline runs");
       const request = parseJsonBody(BridgeStartPipelineRequest, await c.req.text(), "pipeline run");
       const brief = await readBrief(caller, request.brief);
+      if (request.taskReview) {
+        requireAsker(caller, c.req.header("x-spore-evidence"));
+        if (request.review || !request.name)
+          throw new ApiError(400, "bad_request", "Name one approved task review");
+      }
       const decline = request.review && (await declinedPr(caller));
       if (request.review && !decline)
         throw new ApiError(
@@ -438,6 +450,7 @@ export const bridgeModule: ServerModule = {
           "Only the chat of a declined PR can request review",
         );
       const run = await pipelines.start(caller.workspaceId, {
+        ...(request.taskReview && { taskReview: request.taskReview }),
         ...(decline && request.review
           ? { review: { approvalId: decline.approvalId, tests: request.review.tests } }
           : {}),
@@ -717,6 +730,7 @@ export const bridgeModule: ServerModule = {
       return cardId ?? linked[0]?.id;
     };
     const delegations = host.use(DelegationsKey);
+    const grants = host.use(TaskPrGrantsKey);
     const revision = (caller: BridgeCaller, files: RoutinePlan["artifacts"]) => {
       const stamps = files.map(({ scope, path }) =>
         artifacts.revision(artifactOwner(caller, scope), path),
@@ -769,7 +783,7 @@ export const bridgeModule: ServerModule = {
         return c.json(replay, 201);
       }
       if ("plan" in request) {
-        const { summary, action, artifacts: files } = request.plan;
+        const { summary, action, artifacts: files, taskRuns } = request.plan;
         if (files[0]?.scope !== "workspace")
           throw new ApiError(400, "plan_required", "Attach the workspace plan first");
         const stamp = revision(caller, files);
@@ -779,15 +793,77 @@ export const bridgeModule: ServerModule = {
             "artifact_unavailable",
             "Expected regular, unprotected plan artifacts",
           );
+        let scope = "";
+        let task: PlanConfirmation["task"];
+        if (taskRuns) {
+          const grant = grants.status(workspace.id)?.grant;
+          if (
+            !grant ||
+            grant.snapshot.card.id !== request.cardId ||
+            !host.store.get(
+              "SELECT 1 FROM bridge_delegation_stops WHERE workspace_id = ? AND original_chat = ? AND original_card = ?",
+              workspace.id,
+              caller.agentId,
+              request.cardId,
+            )
+          )
+            throw new ApiError(
+              409,
+              "task_missing",
+              "Expected the original task and its primary card",
+            );
+          const { approvalId, description, card, companions } = grant.snapshot;
+          const ids = [card, ...companions].map((item) => item.id);
+          for (const run of taskRuns) {
+            if (
+              run.kind === "lane"
+                ? !grant.runId ||
+                  (run.cardId && !ids.includes(run.cardId)) ||
+                  files[0].path === run.brief ||
+                  !files.some((file) => file.scope === "workspace" && file.path === run.brief)
+                : run.kind === "work" && grant.runId
+            )
+              throw new ApiError(
+                400,
+                "bad_task_plan",
+                "Name only this task's work and attach every lane brief",
+              );
+          }
+          task = {
+            approvalId,
+            ...(grant.runId && { runId: grant.runId }),
+            summary,
+            action,
+            runs: taskRuns,
+          };
+          scope = [
+            "",
+            `Task ${approvalId} (cards ${ids.join(", ")}): ${description}`,
+            `${grant.runId ? "Run spec" : "Plan"}: ${files[0].path}`,
+            ...taskRuns.map(
+              (run) =>
+                `- ${run.kind}: ${run.name} (${run.pipeline})${run.kind === "lane" ? `, ${run.brief}, card: ${run.cardId ?? "none"}` : ""}`,
+            ),
+            "Independent cumulative review and all gates. No PR permission.",
+          ].join("\n\n");
+        }
+        const prompt = `**Is this the shared understanding?**\n\n${summary}${scope}\n\n**Yes: ${action}**`;
+        if (prompt.length > 4000)
+          throw new ApiError(
+            400,
+            "plan_too_long",
+            "Shorten the plan confirmation to 4000 characters",
+          );
         const plan = {
           ...(request.cardId && { cardId: request.cardId }),
-          prompt: `**Is this the shared understanding?**\n\n${summary}\n\n**Yes: ${action}**`,
+          ...(task && { task }),
+          prompt,
           artifacts: files,
           revision: stamp,
           hashes: await hashes(caller, files),
         };
         requireAsker(caller, proof);
-        const receipt = projectQuestions.confirm(caller, plan, call);
+        const receipt = projectQuestions.confirm(caller, plan, call, request.homeOnly);
         suppressReport(caller.agentId);
         return c.json(receipt, 201);
       }
