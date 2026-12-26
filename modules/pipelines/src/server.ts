@@ -865,7 +865,10 @@ export const pipelinesModule: ServerModule = {
       );
     const invalidRecovery = () =>
       new ApiError(409, "conflict_recovery_invalid", "The legacy conflict binding is invalid");
-    const recoveryBinding = (run: RunRow): LegacyConflictBinding | undefined => {
+    const recoveryBinding = (
+      run: RunRow,
+      allowEnded = false,
+    ): LegacyConflictBinding | undefined => {
       const review = prOf(run);
       const row = recoveryRow(run.id);
       if (!review?.legacyRecovery && !row) return undefined;
@@ -873,7 +876,7 @@ export const pipelinesModule: ServerModule = {
         !review?.legacyRecovery ||
         !row ||
         row.workspace_id !== run.workspace_id ||
-        row.ended_at !== null ||
+        (row.ended_at !== null && !allowEnded) ||
         row.failure !== null ||
         (run.state === "running" && row.decided_at === null) ||
         (run.state === "waiting_user" && row.decided_at !== null)
@@ -3912,19 +3915,29 @@ export const pipelinesModule: ServerModule = {
       // A new brief without a run reference must not turn rejected work into an ordinary change.
       const latest = newestRun(workspace.id);
       if (!conflict && latest && latest.state !== "passed") {
-        if (prOf(latest)?.legacyRecovery)
-          throw new ApiError(
-            409,
-            "conflict_bound",
-            "A legacy conflict attempt cannot fall through to an unverified run",
+        const latestReview = prOf(latest);
+        if (latestReview?.legacyRecovery) {
+          const binding = recoveryBinding(latest, true);
+          const target = latestReview.conflict;
+          if (!binding || !target)
+            throw new ApiError(409, "conflict_bound", "The legacy fallback is not bound");
+          await verifyPrConflictWithEvidence(
+            { projects, workspaces, laneLookup, readConflict },
+            latest.workspace_id,
+            latest.brief,
+            { target, revision: target.headOid },
+            { binding, allowFetch: false },
           );
-        const target = prOf(latest)?.conflict;
-        if (target) {
-          const project = await projects.get(workspace.projectId);
-          const verify = projects.vcsFor(project).verifyConflict;
-          if (!verify) throw conflictContinuation();
-          await verify(project, workspace, target.headOid);
           requireNewest(latest);
+        } else {
+          const target = latestReview?.conflict;
+          if (target) {
+            const project = await projects.get(workspace.projectId);
+            const verify = projects.vcsFor(project).verifyConflict;
+            if (!verify) throw conflictContinuation();
+            await verify(project, workspace, target.headOid);
+            requireNewest(latest);
+          }
         }
       }
       if (legacyEvidence) {
@@ -3970,6 +3983,7 @@ export const pipelinesModule: ServerModule = {
         : undefined;
       const runId = host.store.transaction(() => {
         requireNoActiveRun(workspace.id);
+        if (!conflict && latest && prOf(latest)?.legacyRecovery) requireNewest(latest);
         if (legacyOffer) {
           const current = workspaces.get(workspace.id);
           const ownership = workspaces.conflictOwnership(workspace.id);

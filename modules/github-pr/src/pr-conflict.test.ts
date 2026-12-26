@@ -133,9 +133,11 @@ it("declines a legacy attempt once without dispatch or adoption", async () => {
     (await server.request("POST", `/api/attention/approvals/${secondApproval.id}/decline`, {}))
       .status,
   ).toBe(200);
+  git(origin, "update-ref", "refs/heads/main", request.headOid);
   await expect(
     pipelines.start(id, { pipeline: "light", brief: "ordinary work", askingAgentId }),
-  ).rejects.toMatchObject({ code: "conflict_bound" });
+  ).rejects.toMatchObject({ code: "conflict_checkout" });
+  git(origin, "update-ref", "refs/heads/main", request.baseOid);
   expect(() => git(path, "cat-file", "-t", request.baseOid)).toThrow();
   expect(
     server.store.get<{ checkout_identity: string | null }>(

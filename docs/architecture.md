@@ -980,7 +980,8 @@ fail_first = "artifact"
     exact PR and remote tips, and clean HEAD without fetching or moving refs. One opaque Home approval
     enables one run; a private pipelines-owned binding pins the brief, identities, fingerprint, branch,
     PR, pins and approval. It is never backfilled or exposed, and decline, drift, stop or replay ends the
-    attempt. A later run needs a new binding and Home confirmation. Public verification and lane, integration-owner, run-owner and ineligible starts never use
+    attempt. A later repair run needs a new binding and Home confirmation. An unmarked run after an ended
+    attempt is accepted only after the same binding, ownership, PR and original-head recheck; drift refuses it. Public verification and lane, integration-owner, run-owner and ineligible starts never use
     the exception. The binding is rechecked before dispatch, review, gates and final acceptance.
   - The nearest first-parent merge must have exactly the original head then the pinned base as parents. Linear
     fixes must descend from the checked result. Pin the clean head and gate definitions even for nonrepeatable
