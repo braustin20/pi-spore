@@ -75,6 +75,7 @@ describe("pipeline files", () => {
       ["light", "built-in"],
       ["other", "user"],
       ["p", "project"],
+      ["pr-conflict", "built-in"],
       ["revise", "built-in"],
     ]);
     expect(entries.find((entry) => entry.id === "p")).toMatchObject({ path: projectPath });

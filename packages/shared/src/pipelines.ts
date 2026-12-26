@@ -131,6 +131,11 @@ export const TestProof = Type.Object(
 );
 export type TestProof = Static<typeof TestProof>;
 
+export const isPrConflictBrief = (brief: string) => /^PR-conflict\b/.test(brief);
+
+export const defaultPipelineForBrief = (brief: string) =>
+  isPrConflictBrief(brief) ? "pr-conflict" : "default";
+
 export const BridgeStartPipelineRequest = Type.Object(
   {
     brief: Type.String({ minLength: 1 }),

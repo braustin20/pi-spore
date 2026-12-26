@@ -874,7 +874,7 @@ fail_first = "artifact"   # a bug-fix run's regression tests need their proof ar
 ```
 
 A built-in `light` is used the same way when no file has id `light`. It is `default` without the `adversarial`
-stage. The orchestrator picks `light` or `default` for each slice and names it in the plan the user approves
+stage. The orchestrator names the pipeline for each slice in the plan the user approves
 (ADR 0162):
 
 ```toml
@@ -949,8 +949,8 @@ fail_first = "artifact"
   A per-stage thinking level is not built (R6.1); it comes from the role default.
 - **Parallel groups** (ADR 0178). A reviewer or gate stage with `with_previous = true` joins the group of the stage
   before it; `stageGroups` in `@pi-spore/shared` lists the groups. The key on the worker stage or the stage right
-  after it is 422 `bad_pipeline`. `default` groups `review`, `adversarial`, and `gates`; `light` and `revise` group
-  `review` and `gates`. How a group runs is under "Parallel review rounds" and "Gates".
+  after it is 422 `bad_pipeline`. `default` groups `review`, `adversarial`, and `gates`.
+  `light`, `pr-conflict` and `revise` group `review` and `gates`. How a group runs is under "Parallel review rounds" and "Gates".
 - `GET /api/pipelines/workspaces/:id` lists the pipelines a workspace can start; a bad file shows its error and
   never falls back to the built-in one.
 - **Runs** (`pipelines_runs`, `pipelines_turns`). `POST /api/pipelines/workspaces/:id/runs` `{ pipeline, brief, name?, bugFix? }`
@@ -962,8 +962,9 @@ fail_first = "artifact"
   view shows `bugFix: true` only then (ADR 0206).
 - **From the orchestrator** (ADR 0162). The bridge route `POST /api/bridge/pipelines` `{ brief, pipeline?, name?, bugFix? }` reads
   `brief` as an artifact path of the caller's workspace (404 `brief_not_found`) and calls `PipelinesKey.start` with
-  `pipeline` (default `default`) and the caller as the asking chat. Side chats are refused (403 `read_only_chat`),
-  and planner workspaces are refused (403 `planner_workspace` at the bridge and 409 `planner_workspace` in `start`).
+  `pipeline` (`pr-conflict` for conflict briefs, otherwise `default`) and the caller as the asking chat.
+  Side chats are refused (403 `read_only_chat`), as are planner workspaces (403 `planner_workspace` at the
+  bridge and 409 `planner_workspace` in `start`).
   The tool call id is its Idempotency-Key, so a replayed call starts no second run.
 - **End message** (ADR 0162). When a run that is not a lane ends (`passed`, `failed`, or `stopped`), its asking chat
   gets one message in the transaction that ends it: the run, its workspace, the state, the failure or stop text, and
@@ -973,7 +974,12 @@ fail_first = "artifact"
   runs module tells its coordinator (section 9).
 - **PR conflict repair** ([ADR 0258](decisions/0258-pinned-pr-conflict-repair.md)). A first brief line of
   `PR-conflict: {"number":42,"base":"main","baseOid":"…","headOid":"…"}` with full commit IDs requests a
-  verified merge. Only fresh implementation with independent review, check and test qualifies. Pipelines stores
+  verified merge. The orchestrator and coordinator choose `pr-conflict` for new repairs. If they omit the
+  pipeline, the bridge and lane creation select it for marked briefs and `default` otherwise. Explicit choices
+  still apply. The built-in `pr-conflict` uses a fresh routed worker, one independent reviewer and
+  a parallel gate stage that runs check then test. Four review rounds allow up to three corrections, with
+  no early stop or adversarial stage. It does not inherit overrides of `default` or `light`.
+  Only fresh implementation with independent review, check and test qualifies. Pipelines stores
   the checked PR and workspace identities in `pipelines_runs.pr_review` instead of a decline. It rechecks before
   task and fix dispatch, including replacements. Only the confirmed task may merge the base by ID, after the
   worker's own immediate recheck of the checkout, PR, live GitHub base branch and both Git remote tips.
@@ -1400,7 +1406,8 @@ The `runs` module (not core, requires `projects`, `workspaces`, `agents`, `artif
   regression tests. Kanban's checks and the move are in section 12. `revise_lane` keeps the
   card; a cancelled, failed, or declined lane leaves it where it is.
 - **Lanes.** `start_lane` takes a brief that is an artifact of the run workspace (404 `brief_not_found`), a wave
-  (1 or more), lane ids it depends on (400 `bad_depends_on`), a pipeline (default `default`), and a model.
+  (1 or more), lane ids it depends on (400 `bad_depends_on`), a pipeline (`pr-conflict` for conflict briefs,
+  otherwise `default`), and a model.
   - Model (R4.8, ADR 0014): no model, or one whose tier (ADR 0023) is not above the worker role default's, makes
     the lane `waiting`. A higher tier files a `lane-model` approval for the coordinator and the lane is `approval`.
     Approve makes it `waiting`; decline makes it `declined`. A missing role default or tier is an error that names it.

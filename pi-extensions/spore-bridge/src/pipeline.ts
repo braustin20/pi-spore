@@ -155,7 +155,11 @@ export function registerPipelineTools(
     parameters: Type.Object({
       brief: Type.String({ minLength: 1, description: "Artifact path of the brief" }),
       pipeline: Type.Optional(
-        Type.String({ minLength: 1, description: "Pipeline id; default: default" }),
+        Type.String({
+          minLength: 1,
+          description:
+            "Pipeline id; defaults to pr-conflict for PR conflict briefs, otherwise default",
+        }),
       ),
       name: Type.Optional(
         Type.String({

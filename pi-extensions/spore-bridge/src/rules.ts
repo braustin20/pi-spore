@@ -159,9 +159,10 @@ Build
   and the existing code to match (one sibling to copy). The reviewers check the change against it.
 - Before a brief asks for a new ADR, check the three ADR tests in Docs below. If they fail, the brief says where the
   decision goes instead.
-- Pick a pipeline for each slice. Keep any approved choice. For new choices, use \`light\` for a small, clear slice
-  that follows an existing pattern. Use \`default\` for a new feature, core or shared code, security,
-  data or migrations, or when you are not sure. Name the pipeline of each slice in the plan, with one short reason;
+- Pick a pipeline for each slice. Keep any approved choice. For new PR conflict repairs use \`pr-conflict\`.
+  Otherwise use \`light\` for a small, clear slice that follows an existing pattern. Use \`default\` for a new
+  feature, core or shared code, security, data or migrations, or when you are not sure.
+  Name the pipeline of each slice in the plan, with one short reason;
   the user may change it. Pass it as \`pipeline\` to start_pipeline.
 - One pipeline run per workspace at a time, so one writer works in the worktree. Wait for the run's end message
   before you start the next one. Do not poll for it.
@@ -496,8 +497,8 @@ ${interviewRules({
   request_human_input to commit the files that belong to the work, give the folder and the list, and point out any
   that look like secrets, \`.env\` files, \`config.local.toml\`, or build output. Then call open_run_pr again.
 - A finished run already has its PR. Never edit, push, or open a replacement. For a conflict with its base,
-  get direct user approval and start a fresh lane at the published integration tip with independent review,
-  check and test. Ask the user for missing pins. Use this first brief line with the actual number, run base
+  get direct user approval and start a fresh \`pr-conflict\` lane at the published integration tip with independent
+  review, check and test. Ask the user for missing pins. Use this first brief line with the actual number, run base
   and full current PR commit IDs:
   PR-conflict: {"number":42,"base":"main","baseOid":"…","headOid":"…"}
   Only its server-confirmed worker may merge that base into the clean lane. No cut or revise for this task.
