@@ -173,16 +173,18 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     Wide (1500 px) by default. Planner and workspace chats share the choice in `localStorage` under
     `pi-spore.chat-width`, independent of panel sizes. The floating controls are a sibling of the scroll box.
     A `ResizeObserver` reserves their height, including bottom safe area, at the end of the list.
-    `useFollowBottom` starts each chat visit at the newest output, including late snapshots and resizes.
+    `useFollowBottom` follows the newest output through late snapshots and resizes. If the reader paused
+    following, it restores the scroll offset on the first measured chat snapshot after a page switch.
     Scrolling up pauses following. Scrolling down within 80 px of the end, jumping or submitting resumes it.
     Output, resize and scroll handlers share a position sample so they count a local move only once.
     While reading above the bottom, the list keeps its scroll range with a minimum height relative to the
     viewport. Removing an attachment or closing the keyboard cannot push the reader to the bottom.
     Phone travel controls hiding separately. Hiding makes the composer inert but keeps its space, draft and
     attachments. The jump button uses the actual gap at both widths, allowing for rounding.
-    Unsent text lives in browser storage per chat. On phones `ChatPane` keeps unsent images and the pending
-    send flag in memory by chat id. Switching away and back cannot resend an image while its prompt is in flight.
-    Leaving the workspace or Project Agent chat view discards these in-memory drafts.
+    Unsent text lives in browser storage per chat. The agents web module keeps a draft store per chat id in
+    the tab. It holds unsent images, the pending send flag and paused reading position across page changes.
+    A file read or send that finishes while away updates only that chat. Closing the chat drops its store;
+    reloading the tab drops all in-memory state.
 - **Stage agents** (R6, [ADR 0140](decisions/0140-pipeline-stage-agents.md)). A pipeline runs each stage on its own
   agent: kind `stage`, with a role (`worker`, `reviewer`, or `adversarial-reviewer`), a title (`implement`,
   `Review 1`, ...; `<slice name> - implement` when the run has a name), and a fixed model. They show as chat tabs
@@ -518,7 +520,7 @@ packages/
   server-core/  Hono app, request guards, store, lock, token, module setup, test server
   server/       the runnable server: startup and the plain-list module registry
   ui/           shared web components, stylesheet, and themes (Tailwind + Radix, ADR 0029)
-  web/          React app shell (top bar, rail, theme menu) and web module registry
+  web/          React app shell (top bar, sidebar, theme menu) and web module registry
   cli/          pi-spore CLI over the HTTP APIs, scoped loopback messaging, and server commands (ADR 0184)
 modules/<id>/   one npm package per module, @pi-spore/mod-<id>
   src/server.ts server entry: exports the ServerModule and any interface keys and types
@@ -555,7 +557,7 @@ export interface WebModule extends ModuleManifest {
 
 export interface WebHost {
   api: ApiClient;                         // HTTP, live events, and module socket URLs
-  addPage(page: WebPage): void;           // a hash route; `rail` adds an icon to the left rail (`rail.useVisible`
+  addPage(page: WebPage): void;           // a hash route; `rail` adds a sidebar entry (`rail.useVisible`
                                           // hides it, such as for a feature that is off)
   provide / use                           // as on the server
 }
@@ -576,16 +578,18 @@ export interface ServerHost {
 ```
 
 - One plain-list registry in `packages/server/src/modules.ts` and one in `packages/web/src/modules.ts`.
-- The desktop shell has a top bar (theme menu, server status dot), a left rail, and the page area. A page with
-  `rail: { order, icon }` gets a rail icon, lit on its path and every path below it. Full pages wrap their content
-  in `Page` from `@pi-spore/ui`; the workspace view fills the area itself.
-- Phones (ADR 0159): below 768 px (`max-md:`; `usePhone()` in `packages/ui/src/phone.ts` for JS) the rail links
-  move into a modal drawer with the theme menu and server status. Opening it adds no history entry. Its links
-  keep their registration hooks live while closed. The registered page title fills the app bar beside Menu.
+- The desktop shell keeps one resizable sidebar beside the top bar and page. `rail: { order, icon }` registers
+  a named destination. The workspaces module contributes the project tree, folded external agents and search
+  destinations with its Agents page through a private shell slot. The shell keeps destination hooks mounted
+  even when the phone drawer is closed. More holds Runs and Resume Agents. Ctrl/Cmd+K opens destination search.
+  Full pages use `Page` from `@pi-spore/ui`; the workspace view fills the area itself.
+- Phones (ADR 0159): below 768 px (`max-md:`; `usePhone()` in `packages/ui/src/phone.ts` for JS) the sidebar
+  becomes a modal drawer with the theme menu and server status. Menu opens it without adding a history entry.
+  The registered page title fills the app bar beside Menu.
   A page can render one `PhoneHeader` from `@pi-spore/ui` to put its own `title`, optional `subtitle` and
   `actions` there through `PhoneHeaderSlot`. It renders nothing on desktop. The same `/health` poll drives
   the status and a phone retry strip below the bar when the server is unreachable.
-  Controls are at least 44 px tall, and fields use 16 px text, so iOS does not zoom on focus.
+  Fields use 16 px text, so iOS does not zoom on focus.
   The 16 px rule in `packages/ui/src/styles.css` is unlayered, so it beats the `text-sm` and `text-[15px]`
   utilities; a zoom that starts on focus stays after a return to the app. A page that shows one pane
   at a time keeps the open pane in the hash, `#/<path>?pane=<name>`; the router ignores the query. `openPane`,
@@ -594,7 +598,7 @@ export interface ServerHost {
   document never scrolls: `html` and `body` hide overflow, and `lockDocumentScroll` cancels a one-finger drag that
   no inner scroller can use (ADR 0185). `followVisualViewport` sets `data-keyboard-open` on `<html>` while the
   keyboard is open. While it is set and a text field has focus, a CSS `:has()` rule in `packages/ui/src/styles.css`
-  hides the workspace list button outside chat (`data-hide-while-typing`), not the app bar. It comes back when
+  hides controls marked `data-hide-while-typing`, not the app bar. They come back when
   the keyboard closes or the field loses focus. When the page is hidden, the focused text field is blurred;
   on resume the viewport is read now and again on the next frame (ADR 0190). If the viewport is then more than
   4 px shorter than the largest height seen with no focused field, iOS has kept a stale height: `#root` is set to
@@ -1502,7 +1506,7 @@ The `runs` module (not core, requires `projects`, `workspaces`, `agents`, `artif
   optional coordinator model; kanban starts runs from cards with it (section 12). Topic `runs:list` sends
   `{ type: "runs", runs }` on subscribe and after every change. `RunsKey.onChange(listener)` runs after each of
   those publishes; a throw is logged and the other listeners still run.
-- Web: a Runs page (`#/runs`, rail icon) with a start form and every run's state and lanes by wave, and a run panel
+- Web: a Runs page (`#/runs`, under More) with a start form and every run's state and lanes by wave, and a run panel
   on a run workspace (the same card) or a lane workspace (a link to its run). A blocked lane shows `Blocked`, the
   error, and Retry, which calls the pipeline's retry route. A running run's card has Cancel, with
   a confirm that names what stops. Home shows a `run-pr` approval with the head and base and an editable title and
@@ -1856,7 +1860,7 @@ See [ADR 0022](decisions/0022-usage-tracking.md).
   milliseconds to the first token. A local model with no such call is left out, so the router keeps its old rule for
   it. The write is a temp file and a rename, like the plan files. This module only writes the file and the router only
   reads it. A failed write logs a warning and the job goes on.
-- The Usage page (`#/usage`, rail icon) shows the plan windows with bars, reset times, age, and a stale chip; the
+- The Usage page (`#/usage`, sidebar) shows the plan windows with bars, reset times, age, and a stale chip; the
   warnings at the top; the token table, grouped by workspace or by role and filtered by role; the routing decisions
   with their rung, plan, model, thinking level, and reasons (both tables show 10 rows a page, with Previous and
   Next when there are more; the browser pages the rows it already has, and the "by role" view sums all rows
@@ -2009,7 +2013,9 @@ See [ADR 0008](decisions/0008-questions-up-the-chain.md). Requirements R3.5, R5.
   from `statusSince` on the agent view, when the chat reached its status; a second `agent_start` in one run (a retry or
   a compaction) does not restart the count. The agents module fires `onChange(id, "activity")` only when a tool
   starts or a message ends, never per streamed token, and that change does not republish `agents:list`.
-- The Home page (`#/`, attention web module) shows the items as cards: a question one step at a time (`QuestionCard`
+- The empty hash and `#/` open Home (attention web module). No resume preference overrides a route.
+  **Needs you** counts the inbox items other than `finished`, plus interrupted jobs. Opening a summary
+  reveals the request without submitting anything. The cards show a question one step at a time (`QuestionCard`
   in `question-card.tsx`): "Step 2 of 4", Back, Next, and Send answer on the last step, which sends every answer in
   one request. Nothing is sent before that. Answers are kept while the user moves, and in `sessionStorage`
   (`pi-spore:question:<id>`) across a reload. Option rows show the label, the description, and the chip; the
@@ -2019,23 +2025,20 @@ See [ADR 0008](decisions/0008-questions-up-the-chain.md). Requirements R3.5, R5.
   draws them through `AttentionWeb.setArtifactLink`; without it the card shows the paths as text (ADR 0200). Prompts, descriptions, and
   previews render with `Markdown` from `@pi-spore/ui` (react-markdown with remark-gfm; no raw HTML; links open in
   a new tab; images show as links, ADR 0061); the same dialog card as the chat (from the agents web interface `AgentsWebKey`); a failure with its error;
-  a finished agent with Open chat and Dismiss. The inbox also has `interrupted`: jobs a restart cut off (section
+  a finished agent under **Recently completed** with a chat link and Dismiss. The inbox also has `interrupted`: jobs a restart cut off (section
   6), read through `host.jobs` and shown as "Interrupted work" with Retry and Cancel. Home timestamp displays omit
   invalid or non-positive timestamps so epoch 0 never renders as `1969`.
-- Home's **Project Agents** panel uses `WorkspaceViewKey.useProjectAgentData` for all projects in browser visit
-  order, then unvisited projects in directory order. A project name links to its active chat; **All agents →**
-  opens `#/project-agents`. Home matches `running` rows to live workspaces by id and groups them by project id.
-  A planner row supplies the agent status, not a workspace count. Without one the agent shows as idle, even if
-  never opened. The count expands in place to show the other running rows, newest first within the project.
-  A row shows a stage chat that works, then a stage chat that waits for a worker slot,
+- `WorkspaceViewKey.useNavigation` supplies Home's first three Project Agents in browser visit order, then
+  directory order. The links open their active chats. **All** opens `#/project-agents` or `#/workspaces`.
+  Home matches `running` rows to active workspaces and lanes by id. It includes live work, agent waits and
+  running coordinators even without a running chat. Planner status stays on the project, outside that count.
+  Expanding a running row shows the chat and its activity. The server picks a stage chat that works, then a stage chat that waits for a worker slot,
   then the workspace's active worker chat, and the newest of the rest; "+N more" counts the workspace's other chats
   that work, and a worker chat that only waits for its stage (status `pipeline`) is not one of them. A workspace with
   a working label (section 2) and no running item gets one: status `pipeline`, the label as its detail, on its
-  active worker chat, else its newest chat. A workspace with no chat at all gets no row; its run's coordinator row
-  still shows the run. Under the chat
-  name, a row shows its chat's `activity` as a muted line, cut to the row's width, with the full text as its title;
-  on a phone that line takes the whole row. The Home rail icon, phone Menu button and Home drawer link show
-  the count of items and interrupted jobs through `RailItem.useBadge`.
+  active worker chat, else its newest chat. A workspace without a chat has no `running` item.
+  The Home sidebar link, phone Menu button and Home drawer link show the same **Needs you** count
+  through `RailItem.useBadge`. Unread completions have a separate count under **Recently completed**.
 - The chat page shows its own open questions and approvals at the end of the chat. The agents web interface has `AgentsWebKey.addChatPanel(id, component)`: the chat page renders each added component,
   given the chat's id, at the end of an active chat's scrolling list, after the messages and dialogs. The user can
   scroll up to read the chat before answering. The chat follows a panel that grows (`useFollowBottom` watches the
@@ -2090,7 +2093,8 @@ See [ADR 0008](decisions/0008-questions-up-the-chain.md). Requirements R3.5, R5.
     subscription. Other notices do not push. The server uses
     `web-push` (TTL one day, urgency high), unless a desktop page has focus. The payload is `PushPayload`: the
     `notification(item)` title and body, each cut to 200 characters, the item's link, its key as the tag, and the
-    Home count as the badge. `createAttentionModule({ sendPush })` lets tests pass a fake sender.
+    full inbox count (including unread completions and interrupted jobs) as the app icon badge.
+    `createAttentionModule({ sendPush })` lets tests pass a fake sender.
   - A desktop page (the toast rule) reports focus with `POST /api/attention/push/focus { page, focused }` at load,
     on focus, every 30 seconds while focused, and on blur. The server keeps each report in memory for 60 seconds.
   - A 404 or 410 from the push service deletes that subscription. A failed push is logged by subscription id and
@@ -2506,11 +2510,12 @@ See [ADR 0176](decisions/0176-live-agent-graph.md). Requirements R3.3, R6, R7, R
   `failed` or `rejected`) or `done`, so the canvas can pop it in the right color; one more event drops it. `GET` and
   the snapshot show running helpers only. Foreground helpers are the parent's `subagent` tool call and are not
   nodes.
-- Web: the module fills the workspaces landing page (`#/workspaces`, and `#/workspaces/in/<project>` with only that
-  project's trees) through `WorkspaceView.setLanding`, with the label "Agent graph" and the `SporeLogo` icon (the graph's own heading)
+- Web: the module fills the directory's Graph view (`#/workspaces?view=graph` and
+  `#/workspaces/in/<project>?view=graph` with only that project's trees) through `WorkspaceView.setLanding`,
+  with the label "Agent graph" and the `SporeLogo` icon
   for the list header's link. `canvas.tsx` draws the graph with `@xyflow/react`; it
   subscribes to `agent-graph:trees` and redraws from each event, so an archived workspace's tree leaves at once.
-  The canvas, layout, and graph styles load with the landing view; a failed chunk leaves the rest of the page
+  The canvas, layout, and graph styles load with Graph; a failed chunk leaves the rest of the page
   mounted and offers a page reload.
   - Layout: `layoutGraph` in `layout.ts`, a fixed tree layout with no library. Desktop: trees side by side, oldest
     first; in a tree, the root on top and its groups side by side; steps top-down. Phone: trees and groups stack,
@@ -2544,12 +2549,12 @@ See [ADR 0176](decisions/0176-live-agent-graph.md). Requirements R3.3, R6, R7, R
     (about 400 ms; a failed one flashes `--fail` first), then leaves state on `animationend`. Reduced motion: a
     fade.
   - No trees: "No agents work now." and a link to the New workspace page.
-- In the Run tab, the web module uses `RunViewKey` from `runs`, not the landing page topic or saved positions.
+- In the Run tab, the web module uses `RunViewKey` from `runs`, not the directory graph's topic or saved positions.
   The compact graph loads on demand and reuses the pods and thread paths. For a coordinator it combines
   `dependsOn` with lower-wave barriers, excluding declined lanes. It removes transitive shortcuts before
   checking for a fork or join. Ownership alone never qualifies. Lanes without a current execution open their
   section in Agents. For a pipeline, only a multi-member `stageGroups` group qualifies. The graph uses the
-  same steps and rounds as the landing page, including fixes, polish and gates alongside reviews. Only the
+  same steps and rounds as the directory graph, including fixes, polish and gates alongside reviews. Only the
   latest gate round can target gate details; other rounds open the containing execution.
 
 ## 11h. Local Hermes history and providers
@@ -2962,7 +2967,7 @@ API under `/api/kanban`:
 | `POST /cards/:id/start` `{ …, model? }` | Starts work from the card in a new or an existing workspace, or a new run (above). |
 
 - Topic `kanban:board` sends every card on subscribe and after every change.
-- The Board page (`#/board`, `#/board/<card id>`, rail icon) shows the columns with a project and a label filter.
+- The Board page (`#/board`, `#/board/<card id>`, sidebar) shows the columns with a project and a label filter.
   Cards move by drag and drop, or with the move buttons on each card (keyboard). Selecting a card opens it on the
   right: edit, move, delete, blockers, history, and "Start a workspace" with the workspaces module's create form
   (`WorkspaceViewKey.CreateForm`). The workspace view has a Card panel for the workspace's card.
@@ -3136,7 +3141,7 @@ The resolver is `createSettings` in `packages/server-core`; modules reach it as 
   Messaging adds its page through `SettingsPageKey.addExternalAgentsPage`. Hermes contributes an archive
   link there without a Settings panel or a dependency on messaging. The project list
   loads when opened and links to each project's page (`#/settings/projects/:id`). Both pages link back to their
-  parents and keep Settings active in the rail and phone drawer. Old `#/projects` and `#/projects/:id` bookmarks
+  parents and keep Settings active in the sidebar and phone drawer. Old `#/projects` and `#/projects/:id` bookmarks
   replace the current hash without adding a history entry. Agents keeps its own navigation entry.
 - The Settings page gives each global row Edit and Reset; the project page does the same for
   `worktree.copy` and `worktree.branch_prefix`, the `settings` of its config route. Edit opens a control in the row that fits the schema
@@ -3373,29 +3378,30 @@ status (section 12) when the chat opens and on Refresh. Even with the menu close
 `kanban:board`, `workspaces:list`, `attention:inbox` and the returned workspaces' `pipelines:<id>` and
 `github-pr:<id>` topics into fresh reads. Event payloads never supply the rows.
 
-The Agents rail and phone drawer entries resume the last successful view in this browser. A successful external
+More → Resume Agents opens the last successful view in this browser. A successful external
 thread read records its exact route separately from project recency. A project visit clears that override and
 moves the project id to the front. Project resume opens the active chat; an explicit older-chat route keeps its
 history. The directory, ordinary workspaces, failed loads and background refreshes do not record visits. Resume
 checks the current projects and, for an external route, the exact current grant. Invalid or unavailable storage
 or a missing destination leads to `#/project-agents`, not an older visit. `WorkspaceViewKey.useProjectAgentData`
-exposes only visit-ordered projects and live workspaces for Home's shortcuts and counts, without fetching or
-activating chats.
+supplies visit-ordered projects and live workspaces to navigation without fetching or activating chats.
+The Agents directory counts active non-planner workspaces per project and folds external conversations.
 
-The workspace view has three panes: the workspace list (grouped by project, sorted by name, then active, parked,
-and archived behind a toggle, newest activity first), the selected workspace's middle pane, and a right column with workspace details and module
-panels. Routes: `#/workspaces` and `#/workspaces/in/<project>` (filtered to a project) show the landing page, and
+The workspace view sits beside the shared sidebar. A selected workspace shows chat and a right column with
+details and module panels. `#/workspaces` and `#/workspaces/in/<project>` (filtered to a project) show a
+directory grouped by project name, then active, parked and optionally archived, newest activity first.
+Graph adds `?view=graph` to either directory route. List removes it ([ADR 0259](decisions/0259-list-first-workspaces.md)).
 `#/workspaces/new` and `#/workspaces/new/in/<project>` show the create form. `#/workspaces/<id>` shows one workspace.
-One component serves them all, so the list keeps its state. The router takes the first page that matches, so the new
+One component serves them all. The router takes the first page that matches, so the new
 workspace pages are added before `#/workspaces/<id>`: `new` is never a workspace id. The list
 follows the topic `workspaces:list`: a snapshot of every workspace on subscribe and after a reconnect, then one
 `workspace` event for each create, rename, park, resume, and archive, wherever it came from. An active or parked
-row shows an archive button on hover or keyboard focus. It asks first, as the Details archive does. With more than
-one project in the list, each project heading folds its group to the name and a count of its shown workspaces. The
-browser stores the choice per project (`pi-spore.workspaces.collapsed.<projectId>`). A row whose workspace has
-open chats shows a chevron toggle at the left of its name. It expands the row to a link per chat, to
+directory row offers Archive on hover or focus, or under Actions on phones. It asks first, as Details does.
+A sidebar project's chevron folds its workspaces to a count without hiding its chat link. The browser stores
+the choice per project (`pi-spore.workspaces.collapsed.<projectId>`). A coordinator's lane disclosure is shared
+by the tree and directory for the session. Show chats expands a workspace to one link per open chat, to
 `#/workspaces/<id>/chats/<chat>`, in chat bar order, with older orchestrator chats left out. The link of the
-route's chat is marked current, and a working chat shows a pulsing dot. Rows start collapsed; the browser stores
+route's chat is marked current, and a working chat shows a dot. Rows start collapsed; the browser stores
 the choice per workspace (`pi-spore.workspaces.chats.<workspaceId>`). The Details tab's "Workspace" section shows
 the name, state, line, project, and folder, with Rename, Park or Resume, and Archive. For a workspace that is not
 archived, it also has the select "Archive when the PR merges": "Use the setting (on)" or "(off)", read from
@@ -3415,10 +3421,8 @@ fill it through the workspaces web interface `WorkspaceViewKey`:
   passes `chatId`; without it the pane shows the active orchestrator chat. A linked tab can also use
   `?pane=<tab id>` on the workspace or chat route; desktop opens that tab without changing the middle chat, and
   ordinary workspace and chat links omit the query so an old destination is cleared.
-- `setLanding` sets the landing page: what `#/workspaces` and `#/workspaces/in/<project>` show with no workspace
-  open (ADR 0176). It also takes the label and icon of the list header's link to that page, before the New workspace
-  button. The link keeps the list's project and is lit while the landing page shows. Without a landing those routes
-  show the create form, and the header has no such link.
+- `setLanding` registers the optional Graph view and the label and icon for its link. Without it the directory
+  and New workspace are still available.
 - `setStatus` sets a React hook that returns one status line per workspace, with the row's open chats in `chats`
   (label, hint, icon, and whether it works). The agents module subscribes to
   `agents:list`, which sends a snapshot on subscription and updates as chats are created or change. Reconnection
@@ -3433,16 +3437,25 @@ fill it through the workspaces web interface `WorkspaceViewKey`:
   Last, where the line would say "Idle", "Agent stopped", or "No agent yet", the workspace's own working label from
   `agents:working` (section 2) shows instead: "Working (<label>)", tone `run`. So a run lane at its `gates` stage
   says "Working (Pipeline: gates)", like its coordinator.
+- `WorkspaceViewKey.useNavigation` joins `useProjectAgentData` in browser visit order with the status hook and
+  the runs module's `setRuns` hook (`runs:list` and lane labels). It reads whole-list feeds, not individual chats.
+  A registered project's planner supplies its status. Active workspaces follow, newest first. Only a run's explicit
+  workspace ids nest a lane under its active coordinator. Without a live lane workspace the link opens the
+  coordinator's Run tab. With no runs module, active workspaces stay flat. Status `wait` distinguishes user input
+  from an agent slot, a model queue or a lane waiting for its coordinator. It does not count Home items.
+  A live user wait in an active workspace takes precedence over its lane label, even after the lane passes,
+  is cancelled or is declined. The lane's own state stays available separately.
 - `CreateForm` is the "Start a workspace" form. Another module can fill in the name, lock the project, and send
   the request to its own route. The board uses it to start a workspace from a card.
 
-Both side panels resize by dragging their inner edge or with the arrow keys (16 px, 64 px with Shift). The list runs
-from 200 to 480 px and the right column from 280 px to 70% of the window. The chat keeps at least 360 px. A double-click
+The sidebar and right column resize by dragging their inner edge or with the arrow keys (16 px, 64 px with Shift).
+The sidebar runs from 200 to 480 px, the right column from 280 px to 70% of the window. The chat keeps 360 px
+when both minimum widths fit. A double-click
 on the edge resets the width. Each width is stored in the browser. A wide tab shows the larger of the stored width and
 its own default (640 px, or half the window). A terminal fits once when a drag ends.
 
 On a phone the view shows one pane (`phonePane` in `modules/workspaces/src/panel-layout.ts`). The chat fills the
-screen under the app bar. Workspaces in the conversation picker opens the list drawer (`?pane=list`).
+screen under the app bar. Workspaces in a workspace conversation picker opens the same drawer (`?pane=list`).
 The workspaces module supplies `phoneTools` for Chat actions: Details followed by the registered tabs in order.
 `?pane=<tab id>` opens a full-screen sheet over the mounted chat. Switching tabs replaces the pane in the hash.
 Back returns to the same chat, including when a destination link names a chat in the route.

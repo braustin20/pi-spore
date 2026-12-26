@@ -93,8 +93,6 @@ async function render(path: string, params: Record<string, string> = {}) {
       </ApiContext>,
     );
   });
-  if (!container.querySelector('aside[aria-label="Workspaces"]'))
-    throw new Error(`${path} did not render the workspace list`);
   return container;
 }
 
@@ -104,14 +102,18 @@ const chosenProject = (scope: Element) =>
   (scope.querySelector("form select") as HTMLSelectElement | null)?.value;
 
 describe("the landing page", () => {
-  it("shows what the other module set, with the route's project", async () => {
+  it("lists projects before loading the graph and keeps the route's filter", async () => {
     const all = await render("/workspaces");
-    expect(all.textContent).toContain("Landing: all projects");
+    expect(all.textContent).not.toContain("Landing:");
     expect(createForm(all)).toBeNull();
-
+    expect(all.querySelectorAll('section a[href^="#/project-agents/"]')).toHaveLength(2);
     const one = await render("/workspaces/in/p1", { projectId: "p1" });
-    expect(one.textContent).toContain("Landing: p1");
-    expect(createForm(one)).toBeNull();
+    expect(one.textContent).not.toContain("Landing:");
+    expect(one.querySelector("section a")?.getAttribute("href")).toBe("#/project-agents/p1");
+    expect(one.textContent).not.toContain("Notes");
+    expect(one.querySelector('a[aria-label="Show all projects"]')?.getAttribute("href")).toBe(
+      "#/workspaces",
+    );
   });
 
   it("lets only one module set it", () => {
@@ -162,35 +164,46 @@ describe("the New workspace button", () => {
 const graphLink = (scope: Element) => scope.querySelector('a[aria-label="Agent graph"]');
 
 describe("the landing button of the list header", () => {
-  it("opens the landing page, with the module's label, and is lit while it is open", async () => {
-    const landing = await render("/workspaces");
-    expect(graphLink(landing)?.getAttribute("href")).toBe("#/workspaces");
-    expect(graphLink(landing)?.getAttribute("aria-current")).toBe("page");
-
-    const other = await render("/workspaces/new");
-    expect(graphLink(other)?.getAttribute("href")).toBe("#/workspaces");
-    expect(graphLink(other)?.hasAttribute("aria-current")).toBe(false);
+  it("offers the module's graph explicitly and restores it from a direct link", async () => {
+    const directory = await render("/workspaces");
+    expect(graphLink(directory)?.getAttribute("href")).toBe("#/workspaces?view=graph");
+    const direct = await render("/workspaces?view=graph");
+    expect(direct.textContent).toContain("Landing: all projects");
+    expect(direct.querySelector('a[aria-label="Workspace list"]')?.getAttribute("href")).toBe(
+      "#/workspaces",
+    );
   });
 
   it("keeps the list's project", async () => {
     const one = await render("/workspaces/in/p1", { projectId: "p1" });
-    expect(graphLink(one)?.getAttribute("href")).toBe("#/workspaces/in/p1");
+    expect(graphLink(one)?.getAttribute("href")).toBe("#/workspaces/in/p1?view=graph");
   });
 
-  it("closes the list on a phone", async () => {
+  it("switches to the filtered graph and restores the list on phone Back", async () => {
     vi.stubGlobal("matchMedia", (query: string) => ({
       matches: query === PHONE_QUERY,
       addEventListener() {},
       removeEventListener() {},
     }));
-    const phone = await render("/workspaces/new?pane=list");
+    const phone = await render("/workspaces/in/p1", { projectId: "p1" });
     const link = graphLink(phone);
     if (!(link instanceof HTMLAnchorElement))
       throw new Error("no Agent graph link on the phone list");
-    await act(async () => link.click());
-    // happy-dom fires hashchange after a timer, as a browser does.
-    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
-    expect(window.location.hash).toBe("#/workspaces");
-    expect(phone.querySelector('aside[aria-label="Workspaces"]')).toBeNull();
+    const navigate = (action: () => void) =>
+      act(async () => {
+        const changed = new Promise<void>((resolve) =>
+          window.addEventListener("hashchange", () => resolve(), { once: true }),
+        );
+        action();
+        await changed;
+      });
+    await navigate(() => link.click());
+    expect(phone.textContent).toContain("Landing: p1");
+    expect(phone.querySelector('a[aria-label="Workspace list"]')?.getAttribute("href")).toBe(
+      "#/workspaces/in/p1",
+    );
+    await navigate(() => window.history.back());
+    expect(window.location.hash).toBe("#/workspaces/in/p1");
+    expect(phone.querySelector("section a")?.getAttribute("href")).toBe("#/project-agents/p1");
   });
 });

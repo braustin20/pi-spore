@@ -131,22 +131,23 @@ function setup(workspaces: Workspace[], projects = [project]) {
 it("lists every project without opening a chat and resolves only the chosen Project Agent", async () => {
   const { show, send } = setup([], [project, { ...project, id: "p2", name: "Tools" }]);
   await show("/project-agents");
-  const links = [...container.querySelectorAll("a")];
-  expect(links.map((link) => link.textContent)).toEqual(["Game", "Tools"]);
+  const links = [...container.querySelectorAll("nav a")];
+  expect(links.map((link) => link.textContent)).toEqual(["Game0 workspaces", "Tools0 workspaces"]);
   expect(send).not.toHaveBeenCalled();
   expect(main).not.toHaveBeenCalled();
   expect(localStorage.getItem(visitsKey)).toBeNull();
   const href = links[0]?.getAttribute("href");
   expect(href).toBe("#/project-agents/p1");
   await show("/workspaces");
-  expect(container.querySelector('[role="group"] a')?.getAttribute("href")).toBe(href);
+  expect(container.querySelector('section[aria-label="Game"] a')?.getAttribute("href")).toBe(href);
   expect(send).not.toHaveBeenCalled();
   expect(localStorage.getItem(visitsKey)).toBeNull();
   await show("/project-agents/:projectId", { projectId: "p1" });
   expect(send).toHaveBeenCalledExactlyOnceWith("POST", "workspaces/planner", { projectId: "p1" });
   expect(localStorage.getItem(visitsKey)).toBe(JSON.stringify(["p1"]));
   expect(main).toHaveBeenCalledWith("plan", undefined);
-  expect(container.querySelector('a[aria-current="page"]')?.textContent).toBe("Game");
+  expect(container.querySelector("h1")?.textContent).toContain("Game");
+  expect(container.querySelector('a[aria-current="page"]')?.textContent).toBe("Chat");
   expect(container.textContent).not.toContain("Details");
 });
 
@@ -155,7 +156,21 @@ it("switches projects in Memory without resolving a planner until Chat opens", a
   const memory = "/project-agents/:projectId/memory";
   await show(memory, { projectId: "p2" });
   expect(container.textContent).toContain("Notes for Tools");
-  expect(container.querySelector('a[href="#/project-agents/p1/memory"]')?.textContent).toBe("Game");
+  await act(async () => {
+    const opened = new Promise<void>((resolve) =>
+      window.addEventListener("hashchange", () => resolve(), { once: true }),
+    );
+    container.querySelector<HTMLButtonElement>('button[aria-label="Agents"]')?.click();
+    await opened;
+  });
+  expect(document.querySelector('a[href="#/project-agents/p1/memory"]')?.textContent).toBe("Game");
+  await act(async () => {
+    const closed = new Promise<void>((resolve) =>
+      window.addEventListener("hashchange", () => resolve(), { once: true }),
+    );
+    document.querySelector<HTMLButtonElement>('button[aria-label="Close"]')?.click();
+    await closed;
+  });
   await show(memory, { projectId: "p1" });
   expect(container.textContent).toContain("Notes for Game");
   expect(container.textContent).not.toContain("Notes for Tools");
@@ -218,7 +233,7 @@ it("keeps the directory for a removed newest visit and ignores ordinary workspac
   expect(probe?.getAttribute("data-projects")).toBe("p2,p1");
 
   await show("/project-agents");
-  expect([...container.querySelectorAll("a")].map((link) => link.textContent)).toEqual([
+  expect([...container.querySelectorAll("nav a bdi")].map((label) => label.textContent)).toEqual([
     "Game",
     "Tools",
   ]);

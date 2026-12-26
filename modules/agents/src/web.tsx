@@ -44,13 +44,7 @@ import Type from "typebox";
 import { ChatPicker } from "./chat-picker.js";
 import { CHAT_WIDTHS, useChatWidth } from "./chat-width.js";
 import { ChatBar, type ChatBarProps, isWorking, rowChats, TitleForm } from "./chats.js";
-import {
-  AbortButton,
-  type AttachmentDraft,
-  Composer,
-  DialogCard,
-  useAttachmentDraft,
-} from "./composer.js";
+import { AbortButton, type ChatDraft, Composer, createChatDraft, DialogCard } from "./composer.js";
 import { CurrentWork, PhoneProjectMenu } from "./current-work.js";
 import { Helpers } from "./helpers.js";
 import { MessageList, setFileLink } from "./messages.js";
@@ -158,12 +152,13 @@ function StateChip({ agent }: { agent: Agent }) {
  * the route it shows the active worker chat, which the first visit creates.
  */
 function ChatPane({
+  drafts,
   workspace,
   chatId,
   projectAgent,
   phoneDestinations,
   phoneTools,
-}: WorkspaceMainProps) {
+}: WorkspaceMainProps & { drafts: Map<string, ChatDraft> }) {
   const api = useApi();
   const workspaceId = workspace.id;
   const href = workspace.planner
@@ -216,7 +211,6 @@ function ChatPane({
 
   const current = chats?.find((chat) => chat.kind === "worker" && chat.active);
   const selected = chats?.find((chat) => chat.id === chatId) ?? current;
-  const attachmentDraft = useAttachmentDraft(selected?.id);
   const plannerBusy = workspace.planner && current !== undefined && isWorking(current);
 
   const startChat = (kind: "worker" | "side", fork: boolean) => {
@@ -243,6 +237,7 @@ function ChatPane({
     api
       .send("POST", `agents/${chat.id}/close`)
       .then(() => {
+        drafts.delete(chat.id);
         // The page's next load starts a fresh worker chat if the active one was closed.
         if (!mounted.current) return;
         if (chat.id === selected?.id) window.location.hash = href;
@@ -306,7 +301,7 @@ function ChatPane({
         key={selected.id}
         workspace={workspace}
         agentId={selected.id}
-        attachmentDraft={attachmentDraft}
+        drafts={drafts}
         phoneDestinations={phoneDestinations}
         phoneTools={phoneTools}
         projectAgent={projectAgent}
@@ -349,7 +344,7 @@ function ChatView({
   phoneDestinations,
   phoneTools,
   agentId,
-  attachmentDraft,
+  drafts,
   bar,
   outerError,
   onDismissOuterError,
@@ -360,7 +355,7 @@ function ChatView({
   phoneDestinations: WorkspaceMainProps["phoneDestinations"];
   phoneTools: WorkspaceMainProps["phoneTools"];
   agentId: string;
-  attachmentDraft: AttachmentDraft;
+  drafts: Map<string, ChatDraft>;
   /** The chat bar. A phone merges it with the header into one row. */
   bar: ChatBarProps;
   /** An error from the chat list, such as a refused "New chat". */
@@ -374,7 +369,11 @@ function ChatView({
   const [state, dispatch] = useReducer(reducePage, undefined, emptyPage);
   const [renaming, setRenaming] = useState(false);
   const [error, setError] = useState<string | undefined>();
-  const follow = useFollowBottom(phone, state);
+  const [draft] = useState(() => drafts.get(agentId) ?? createChatDraft(agentId));
+  useLayoutEffect(() => {
+    drafts.set(agentId, draft);
+  }, [drafts, agentId, draft]);
+  const follow = useFollowBottom(phone, state, state.agent && draft.reading);
   const controls = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const box = follow.ref.current;
@@ -737,8 +736,7 @@ function ChatView({
         ) : (
           <Composer
             hidden={hidden}
-            chatId={agentId}
-            {...(phone ? { attachmentDraft } : {})}
+            draft={draft}
             busy={busy}
             disabled={!active}
             loadCommands={loadCommands}
@@ -793,10 +791,11 @@ function useAgentStatus(workspaces: readonly Workspace[]) {
   const waits = useUserWaits();
   return useMemo(() => {
     const statuses = workspaceStatuses(workspaces, agents, waits, working);
+    const byWorkspace = Map.groupBy(agents, (agent) => agent.workspaceId);
     return new Map(
       [...statuses].map(([id, status]) => [
         id,
-        { ...status, chats: rowChats(agents.filter((agent) => agent.workspaceId === id)) },
+        { ...status, chats: rowChats(byWorkspace.get(id) ?? []) },
       ]),
     );
   }, [agents, workspaces, waits, working]);
@@ -826,7 +825,8 @@ export const agentsWeb: WebModule = {
     };
     host.provide(AgentsWebKey, web);
     const view = host.use(WorkspaceViewKey);
-    view.setMain((props) => <ChatPane key={props.workspace.id} {...props} />);
+    const drafts = new Map<string, ChatDraft>();
+    view.setMain((props) => <ChatPane key={props.workspace.id} drafts={drafts} {...props} />);
     view.setStatus(useAgentStatus);
     const settings = host.use(SettingsPageKey);
     settings.addSection({ id: "model-servers", order: 5, component: ModelServersSection });

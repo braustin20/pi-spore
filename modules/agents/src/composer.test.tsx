@@ -4,7 +4,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FAKE_PNG } from "../test-fixtures/png.mjs";
-import { Composer } from "./composer.js";
+import { Composer, createChatDraft } from "./composer.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -32,7 +32,7 @@ async function render(busy: boolean) {
     root.render(
       <TooltipProvider>
         <Composer
-          chatId="c1"
+          draft={createChatDraft("c1")}
           busy={busy}
           disabled={false}
           loadCommands={async () => []}

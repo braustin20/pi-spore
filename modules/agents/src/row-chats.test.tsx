@@ -7,6 +7,7 @@ import { TooltipProvider } from "@pi-spore/ui";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it } from "vitest";
+import type { ShellPage } from "../../../packages/module-api/src/shell.js";
 import { agentsWeb } from "./web.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -47,7 +48,7 @@ const AGENTS = [
 
 /** Wires the real workspaces page to the real agents module, as the app does. */
 function listPage() {
-  const pages: WebPage[] = [];
+  const pages: ShellPage[] = [];
   let view: unknown;
   workspacesWeb.setup({
     provide: (_key: unknown, value: unknown) => {
@@ -59,12 +60,12 @@ function listPage() {
     provide: () => {},
     use: () => ({ ...(view as object), addSection: () => {} }),
   } as unknown as WebHost);
-  const page = pages.find((each) => each.path === "/workspaces/:workspaceId/chats/:chatId");
-  if (!page) throw new Error("the workspaces module did not add its chat page");
-  return page.component;
+  const sidebar = pages.find((each) => each.sidebar)?.sidebar;
+  if (!sidebar) throw new Error("the workspaces module did not add its sidebar");
+  return sidebar;
 }
 
-const Page = listPage();
+const Sidebar = listPage();
 
 let container: HTMLElement | undefined;
 let root: ReturnType<typeof createRoot> | undefined;
@@ -72,6 +73,7 @@ afterEach(() => {
   act(() => root?.unmount());
   container?.remove();
   localStorage.clear();
+  window.location.hash = "";
 });
 
 async function render(params: Record<string, string>) {
@@ -79,7 +81,19 @@ async function render(params: Record<string, string>) {
     get: async (path: string) =>
       path.startsWith("agents")
         ? { agents: AGENTS.filter((agent) => agent.workspaceId === "w1") }
-        : { projects: [] },
+        : {
+            projects: [
+              {
+                id: "p1",
+                name: "Tools",
+                slug: "tools",
+                vcs: "git",
+                path: "/tools",
+                traits: [],
+                createdAt: 0,
+              },
+            ],
+          },
     send: async () => ({ agent: AGENTS[1] }),
     subscribe: (topic: string, onEvent: (event: unknown) => void) => {
       if (topic === "workspaces:list") {
@@ -89,18 +103,20 @@ async function render(params: Record<string, string>) {
       return () => {};
     },
   } as unknown as ApiClient;
+  if (params.workspaceId)
+    window.location.hash = `#/workspaces/${params.workspaceId}/chats/${params.chatId}`;
   container = document.body.appendChild(document.createElement("div"));
   root = createRoot(container);
   await act(async () => {
     root?.render(
       <ApiContext value={api}>
         <TooltipProvider>
-          <Page params={params} />
+          <Sidebar>{({ projects }) => projects}</Sidebar>
         </TooltipProvider>
       </ApiContext>,
     );
   });
-  const list = container.querySelector('aside[aria-label="Workspaces"]');
+  const list = container.querySelector('section[aria-label="Tools"]');
   if (!list) throw new Error("the list did not render");
   return list;
 }

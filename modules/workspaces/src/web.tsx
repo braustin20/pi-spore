@@ -13,7 +13,6 @@ import {
   type Workspace,
 } from "@pi-spore/shared";
 import {
-  Menu as ActionMenu,
   Button,
   Checkbox,
   Chip,
@@ -24,7 +23,6 @@ import {
   EmptyState,
   Field,
   Input,
-  ListRow,
   MenuItem,
   MenuLabel,
   Notice,
@@ -32,10 +30,9 @@ import {
   Panel,
   PanelHeader,
   ResizeHandle,
-  SectionLabel,
   Select,
+  SidebarWidth,
   Spinner,
-  StatusLine,
   splitHash,
   switchPane,
   Tabs,
@@ -52,13 +49,8 @@ import {
 import {
   ArrowLeft,
   Bot,
-  ChevronDown,
   ChevronRight,
-  Ellipsis,
   Layers,
-  Menu,
-  PanelLeftClose,
-  PanelLeftOpen,
   PanelRightClose,
   PanelRightOpen,
   Plus,
@@ -68,14 +60,18 @@ import {
   type ComponentType,
   type ReactNode,
   type SubmitEvent,
+  useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
 } from "react";
 import Type from "typebox";
+import type { ShellPage, SidebarContent } from "../../../packages/module-api/src/shell.js";
 import { useAgentRead } from "./agent-read.js";
-import { ago, groupByProject, type ProjectGroup, reduceWorkspaceList } from "./list.js";
+import { reduceWorkspaceList } from "./list.js";
+import { navigation } from "./navigation.js";
 import { defaultWidths, layoutPanels, type PanelSize, phonePane } from "./panel-layout.js";
 import { useExternalVisit, useProjectAgentVisits } from "./project-agent-visits.js";
 import { externalHref, PhoneDestinations, ProjectAgents } from "./project-agents.js";
@@ -83,7 +79,7 @@ import {
   type CreateWorkspaceFormProps,
   type ExternalAgents,
   type LandingButton,
-  type ProjectAgentData,
+  type NavigationRuns,
   projectAgentHref,
   readWorkspaceTarget,
   type UseWorkspaceStatus,
@@ -95,6 +91,7 @@ import {
   WorkspaceViewKey,
   workspaceDestinationHref,
 } from "./web-contract.js";
+import { NavigationSidebar, WorkspaceGroups } from "./workspace-tree.js";
 
 export * from "./agent-read.js";
 export * from "./web-contract.js";
@@ -121,6 +118,8 @@ let landing:
 const NO_STATUS: ReadonlyMap<string, WorkspaceStatus> = new Map();
 const noStatus: UseWorkspaceStatus = () => NO_STATUS;
 let useStatus = noStatus;
+const noRuns = () => undefined;
+let useRuns: () => NavigationRuns | undefined = noRuns;
 
 const MODE_LABELS: Record<Isolation, string> = {
   new: "New worktree on a new branch",
@@ -326,343 +325,6 @@ async function archiveWorkspace(
     if (!force) return undefined;
     return (await send(true)).steps.map(stepNote);
   }
-}
-
-function WorkspaceRow({
-  workspace,
-  status,
-  selected,
-  chatId,
-  now,
-  onArchive,
-}: {
-  workspace: Workspace;
-  status: WorkspaceStatus | undefined;
-  selected: boolean;
-  chatId: string | undefined;
-  now: number;
-  onArchive: () => void;
-}) {
-  const [open, setOpen] = useStoredFlag(`pi-spore.workspaces.chats.${workspace.id}`, false);
-  const chats = status?.chats ?? [];
-  // The buttons sit beside the row link, not in it: a button must not nest in an anchor.
-  return (
-    <div className="group relative">
-      {/* The left padding is on every row, so names line up whether or not a row has a chats toggle. */}
-      <ListRow
-        href={`#/workspaces/${workspace.id}`}
-        selected={selected}
-        className="pl-8 max-md:pl-12"
-      >
-        <div className="flex items-baseline gap-2">
-          <span className="min-w-0 flex-1 truncate text-sm font-medium">{workspace.name}</span>
-          <span className="shrink-0 font-mono text-[11px] text-muted group-focus-within:invisible group-hover:invisible touch:invisible">
-            {ago(workspace.updatedAt, now)}
-          </span>
-        </div>
-        {workspace.line && (
-          <div className="truncate font-mono text-xs text-muted">{workspace.line}</div>
-        )}
-        {status && (
-          <StatusLine tone={status.tone} className="mt-0.5 max-w-full">
-            {status.text}
-          </StatusLine>
-        )}
-      </ListRow>
-      {workspace.state !== "archived" && (
-        <Tooltip label="Archive">
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label={`Archive ${workspace.name}`}
-            className="absolute top-1.5 right-1.5 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 focus-visible:opacity-100 touch:opacity-100"
-            onClick={onArchive}
-          >
-            <X />
-          </Button>
-        </Tooltip>
-      )}
-      {chats.length > 0 && (
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-expanded={open}
-          aria-label={`${open ? "Hide" : "Show"} chats of ${workspace.name}`}
-          className="absolute top-1 left-0.5 max-md:top-0 max-md:left-0"
-          onClick={() => setOpen(!open)}
-        >
-          {open ? (
-            <ChevronDown aria-hidden="true" className="size-3.5" />
-          ) : (
-            <ChevronRight aria-hidden="true" className="size-3.5" />
-          )}
-        </Button>
-      )}
-      {open && chats.length > 0 && (
-        <ul className="m-0 flex list-none flex-col gap-0.5 py-0.5 pr-1 pl-8 max-md:pl-12">
-          {chats.map((chat) => {
-            const Icon = chat.icon;
-            const current = chat.id === chatId;
-            return (
-              <li key={chat.id} className="min-w-0">
-                <a
-                  href={`#/workspaces/${workspace.id}/chats/${chat.id}`}
-                  aria-current={current ? "page" : undefined}
-                  title={`${chat.label}. ${chat.hint}`}
-                  className={cn(
-                    "flex min-w-0 items-center gap-1.5 rounded-md px-2 py-1 text-xs no-underline hover:bg-raised/60 max-md:min-h-11",
-                    current ? "bg-raised text-fg" : "text-muted",
-                  )}
-                >
-                  <Icon aria-hidden="true" className="size-3.5 shrink-0" />
-                  <span className="truncate">{chat.label}</span>
-                  {chat.working && (
-                    <>
-                      <span
-                        aria-hidden="true"
-                        className="size-1.5 shrink-0 rounded-full bg-run animate-pulse"
-                      />
-                      <span className="sr-only">working</span>
-                    </>
-                  )}
-                </a>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-    </div>
-  );
-}
-
-function WorkspaceListColumn({
-  workspaces,
-  projects,
-  selectedId,
-  chatId,
-  projectId,
-  landingOpen,
-  error,
-  size,
-  phone,
-  onResize,
-  onResetWidth,
-  onCollapse,
-  onArchive,
-}: {
-  workspaces: readonly Workspace[] | undefined;
-  projects: readonly Project[];
-  selectedId: string | undefined;
-  chatId: string | undefined;
-  projectId: string | undefined;
-  landingOpen: boolean;
-  error: string | undefined;
-  size: PanelSize;
-  phone: boolean;
-  onResize: (width: number) => void;
-  onResetWidth: () => void;
-  onCollapse: () => void;
-  onArchive: (workspace: Workspace) => void;
-}) {
-  const [showArchived, setShowArchived] = useStoredFlag("pi-spore.workspaces.archived", false);
-  const statuses = useStatus(workspaces ?? []);
-  const projectName = (id: string) => projects.find((candidate) => candidate.id === id)?.name ?? id;
-  const groups = groupByProject(workspaces ?? [], projects, { showArchived, projectId });
-  const now = Date.now();
-  return (
-    <aside
-      aria-label="Workspaces"
-      style={{ width: phone ? "min(20rem, 85vw)" : size.width }}
-      className={cn(
-        "relative flex shrink-0 flex-col border-r border-line bg-panel",
-        phone && "absolute inset-y-0 left-0 z-30 shadow-lg",
-      )}
-    >
-      {!phone && (
-        <ResizeHandle
-          label="Resize the workspace list"
-          {...size}
-          grow={1}
-          onChange={onResize}
-          onReset={onResetWidth}
-        />
-      )}
-      <div className="flex h-11 shrink-0 items-center gap-1 border-b border-line pr-2 pl-4">
-        <SectionLabel className="flex-1">Workspaces</SectionLabel>
-        {landing && (
-          // No closePane on a phone: it calls history.back(), which would undo this link's hash. The new hash has
-          // no ?pane=list, so the list closes by itself. The lit classes go through Button: its cn lets them beat the
-          // ghost defaults, while Slot only joins the child's classes.
-          <Tooltip label={landing.label} side="bottom">
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label={landing.label}
-              className={cn(
-                landingOpen &&
-                  "relative bg-raised text-accent-strong hover:text-accent-strong before:absolute before:inset-x-2 before:bottom-0 before:h-0.5 before:rounded-full before:bg-accent",
-              )}
-              asChild
-            >
-              <a
-                href={projectId ? `#/workspaces/in/${projectId}` : "#/workspaces"}
-                aria-current={landingOpen ? "page" : undefined}
-              >
-                <landing.icon />
-              </a>
-            </Button>
-          </Tooltip>
-        )}
-        <Tooltip label="New workspace" side="bottom">
-          <Button variant="ghost" size="icon-sm" aria-label="New workspace" asChild>
-            <a href={projectId ? `#/workspaces/new/in/${projectId}` : "#/workspaces/new"}>
-              <Plus />
-            </a>
-          </Button>
-        </Tooltip>
-        {phone ? (
-          <Button variant="ghost" size="icon-sm" aria-label="Close the list" onClick={closePane}>
-            <X />
-          </Button>
-        ) : (
-          <Tooltip label="Hide the list" side="bottom">
-            <Button variant="ghost" size="icon-sm" aria-label="Hide the list" onClick={onCollapse}>
-              <PanelLeftClose />
-            </Button>
-          </Tooltip>
-        )}
-      </div>
-      {projectId && (
-        <div className="flex items-center gap-1.5 px-4 pt-3">
-          <Chip tone="accent" className="inline-flex items-center gap-1">
-            {projectName(projectId)}
-            <a
-              href="#/workspaces"
-              aria-label="Show all projects"
-              className="inline-flex text-accent-strong"
-            >
-              <X className="size-3" />
-            </a>
-          </Chip>
-        </div>
-      )}
-      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-2 py-3">
-        {error && <Notice tone="fail">{error}</Notice>}
-        {workspaces === undefined && !error && (
-          <p className="px-2 text-sm text-muted">Loading...</p>
-        )}
-        {workspaces !== undefined && groups.length === 0 && (
-          <p className="px-2 text-sm text-muted">No workspaces.</p>
-        )}
-        {groups.map((group, index) => (
-          <ProjectGroupView
-            key={group.projectId}
-            group={group}
-            first={index === 0}
-            selectedId={selectedId}
-            chatId={chatId}
-            statuses={statuses}
-            now={now}
-            onArchive={onArchive}
-          />
-        ))}
-      </div>
-      <div className="shrink-0 border-t border-line px-4 py-2">
-        <Checkbox
-          label="Show archived"
-          checked={showArchived}
-          onChange={(event) => setShowArchived(event.target.checked)}
-        />
-      </div>
-    </aside>
-  );
-}
-
-/**
- * One project's block in the list: its heading, its Project Agent, and its workspaces by state. With several projects
- * showing, the heading folds the block to just its name and a count; the choice is stored per project.
- */
-function ProjectGroupView({
-  group,
-  first,
-  selectedId,
-  chatId,
-  statuses,
-  now,
-  onArchive,
-}: {
-  group: ProjectGroup;
-  first: boolean;
-  selectedId: string | undefined;
-  chatId: string | undefined;
-  statuses: ReadonlyMap<string, WorkspaceStatus>;
-  now: number;
-  onArchive: (workspace: Workspace) => void;
-}) {
-  const [collapsed, setCollapsed] = useStoredFlag(
-    `pi-spore.workspaces.collapsed.${group.projectId}`,
-    false,
-  );
-  // One group, or the list filtered to one project: no heading, so nothing to fold.
-  const open = !(group.divider && collapsed);
-  const count = group.parts.reduce((total, part) => total + part.workspaces.length, 0);
-  return (
-    // biome-ignore lint/a11y/useSemanticElements: a fieldset brings a border and min-width that fight the list layout
-    <div role="group" aria-label={group.name} className="flex flex-col gap-4">
-      {group.divider && (
-        <SectionLabel
-          role="heading"
-          aria-level={2}
-          className={cn("px-3", !first && "border-t border-line pt-3")}
-        >
-          <button
-            type="button"
-            aria-expanded={open}
-            aria-label={collapsed ? `Expand ${group.name}` : `Collapse ${group.name}`}
-            onClick={() => setCollapsed(!collapsed)}
-            className="flex cursor-pointer items-center gap-1.5 uppercase hover:text-fg"
-          >
-            {collapsed ? (
-              <ChevronRight aria-hidden="true" className="size-3.5" />
-            ) : (
-              <ChevronDown aria-hidden="true" className="size-3.5" />
-            )}
-            {group.name}
-            {collapsed && <span className="font-mono">{count}</span>}
-          </button>
-        </SectionLabel>
-      )}
-      {open && group.plan && (
-        <ListRow
-          href={projectAgentHref(group.projectId)}
-          className="flex items-center gap-2 text-sm font-medium"
-        >
-          <Bot aria-hidden="true" className="size-4 shrink-0 text-muted" />
-          Project Agent
-        </ListRow>
-      )}
-      {open &&
-        group.parts.map((part) => (
-          <section key={part.state} aria-label={part.label} className="flex flex-col gap-0.5">
-            <SectionLabel className="px-3 pb-1">
-              {part.label}
-              <span className="font-mono">{part.workspaces.length}</span>
-            </SectionLabel>
-            {part.workspaces.map((workspace) => (
-              <WorkspaceRow
-                key={workspace.id}
-                workspace={workspace}
-                status={statuses.get(workspace.id)}
-                selected={workspace.id === selectedId}
-                chatId={chatId}
-                now={now}
-                onArchive={() => onArchive(workspace)}
-              />
-            ))}
-          </section>
-        ))}
-    </div>
-  );
 }
 
 /** What the workspace is, and rename, park, resume, and archive. */
@@ -985,35 +647,135 @@ function RightColumn({
   );
 }
 
-/** A thin strip in place of a hidden column, with the button that shows it again. */
-function CollapsedColumn({
-  label,
-  side,
-  onExpand,
+function WorkspaceDirectory({
+  projects,
+  workspaces,
+  projectId,
+  archive,
+  graph,
 }: {
-  label: string;
-  side: "left" | "right";
-  onExpand: () => void;
+  projects: Project[];
+  workspaces: Workspace[];
+  projectId: string | undefined;
+  archive: (workspace: Workspace) => void;
+  graph: boolean;
 }) {
-  const Icon = side === "left" ? PanelLeftOpen : PanelRightOpen;
+  const [archived, setArchived] = useStoredFlag("pi-spore.workspaces.archived", false);
+  const statuses = useStatus(workspaces);
+  const runs = useRuns();
+  const groups = navigation(projects, workspaces, statuses, runs);
+  const filter = projectId ? `/in/${encodeURIComponent(projectId)}` : "";
+  const href = `#/workspaces${filter}`;
+  const title = projectId
+    ? (projects.find((project) => project.id === projectId)?.name ?? projectId)
+    : "All workspaces";
+  const Landing = graph && landing?.component;
   return (
     <div
-      className={`flex w-10 shrink-0 flex-col items-center border-line bg-panel py-2 ${side === "left" ? "border-r" : "border-l"}`}
+      className={cn(
+        "h-full",
+        Landing
+          ? "flex flex-col"
+          : "overflow-y-auto px-4 max-[22rem]:px-3 pb-[max(1rem,env(safe-area-inset-bottom))]",
+      )}
     >
-      <Tooltip label={label} side={side === "left" ? "right" : "left"}>
-        <Button variant="ghost" size="icon-sm" aria-label={label} onClick={onExpand}>
-          <Icon />
-        </Button>
-      </Tooltip>
+      <div
+        className={cn(
+          "mx-auto w-full max-w-[795px]",
+          Landing ? "px-4 pt-2" : "pt-10 max-md:pt-4 max-[22rem]:pt-3",
+        )}
+      >
+        <div className={cn("flex items-center gap-2", !Landing && "mb-6 max-md:mb-4")}>
+          <h1
+            title={title}
+            className="min-w-0 flex-1 truncate text-[22px] font-semibold tracking-tight max-md:text-base"
+          >
+            {title}
+          </h1>
+          {projectId && (
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="Show all projects"
+              title="Show all projects"
+              asChild
+            >
+              <a href={Landing ? "#/workspaces?view=graph" : "#/workspaces"}>
+                <X />
+              </a>
+            </Button>
+          )}
+          <Button
+            variant="ghost"
+            size="icon"
+            className="max-md:min-h-9 max-md:min-w-9"
+            aria-label="New workspace"
+            title="New workspace"
+            asChild
+          >
+            <a href={`#/workspaces/new${filter}`}>
+              <Plus />
+            </a>
+          </Button>
+          {landing && (
+            <Button asChild className="h-[34px] bg-panel px-3 text-xs max-md:min-h-9">
+              <a
+                href={Landing ? href : `${href}?view=graph`}
+                aria-label={Landing ? "Workspace list" : landing.label}
+              >
+                {Landing ? (
+                  <>
+                    <Layers />
+                    List
+                  </>
+                ) : (
+                  <>
+                    <landing.icon />
+                    Graph
+                  </>
+                )}
+              </a>
+            </Button>
+          )}
+        </div>
+        {!Landing && (
+          <>
+            {projects.length === 0 && (
+              <Button asChild variant="primary">
+                <a href="#/settings/projects">Add a project</a>
+              </Button>
+            )}
+            <WorkspaceGroups
+              groups={groups}
+              projects={projects}
+              workspaces={workspaces}
+              statuses={statuses}
+              projectId={projectId}
+              archived={archived}
+              archive={archive}
+            />
+            {(archived ||
+              workspaces.some(
+                (w) => w.state === "archived" && (!projectId || w.projectId === projectId),
+              )) && (
+              <Checkbox
+                label="Show archived"
+                checked={archived}
+                onChange={(event) => setArchived(event.target.checked)}
+              />
+            )}
+          </>
+        )}
+      </div>
+      {Landing && (
+        <div className="min-h-0 flex-1">
+          <Landing projectId={projectId} />
+        </div>
+      )}
     </div>
   );
 }
 
-/**
- * The three panes: workspace list, the selected workspace's chat (or the create form), and its details with the
- * module panels. One component for every workspaces route, so the list keeps its state while you move between
- * workspaces. `create` marks the new workspace pages, which always show the create form.
- */
 function WorkspacesView({
   params,
   create = false,
@@ -1027,14 +789,13 @@ function WorkspacesView({
   const { projects = [], workspaces, error } = useWorkspaceLists();
   const [notes, setNotes] = useState<Note[]>([]);
   const { confirm, dialog } = useConfirm();
-  const [listOpen, setListOpen] = useStoredFlag("pi-spore.workspaces.list", true);
+  const list = useContext(SidebarWidth);
   const [rightOpen, setRightOpen] = useStoredFlag(
     "pi-spore.workspaces.details",
     window.innerWidth >= 1100,
   );
   const windowWidth = useWindowWidth();
   const defaults = defaultWidths(windowWidth);
-  const [listWidth, setListWidth] = useStoredWidth("pi-spore.workspaces.list-width", defaults.list);
   const [rightWidth, setRightWidth] = useStoredWidth(
     "pi-spore.workspaces.details-width",
     defaults.right,
@@ -1081,7 +842,7 @@ function WorkspacesView({
   const wide = tabs.find((candidate) => candidate.id === tab)?.wide === true;
   const layout = layoutPanels({
     window: windowWidth,
-    list: listOpen ? listWidth : "closed",
+    list,
     right: !details ? "absent" : rightOpen ? rightWidth : "closed",
     wide,
   });
@@ -1123,7 +884,6 @@ function WorkspacesView({
     </>
   );
   let middle: ReactNode;
-  let landingOpen = false;
   if (selectedId && workspaces && !workspace) {
     middle = (
       <EmptyState icon={Layers} title="No such workspace">
@@ -1145,6 +905,23 @@ function WorkspacesView({
     );
   } else if (selectedId) {
     middle = null;
+  } else if (!create) {
+    middle = !workspaces ? (
+      <p className="p-4 text-muted">Loading workspaces…</p>
+    ) : (
+      <WorkspaceDirectory
+        projects={projects}
+        workspaces={workspaces}
+        projectId={projectId}
+        graph={new URLSearchParams(hash.split("?")[1]).get("view") === "graph"}
+        archive={(target) =>
+          void archiveWorkspace(api, confirm, target).then(
+            (result) => result && setNotes(result),
+            (caught: unknown) => setNotes([{ text: message(caught), error: true }]),
+          )
+        }
+      />
+    );
   } else if (projects.length === 0) {
     middle = (
       <EmptyState
@@ -1159,8 +936,7 @@ function WorkspacesView({
         A workspace is a copy of a project for one piece of work. Add a project first.
       </EmptyState>
     );
-  } else if (create || landing === undefined) {
-    // The module that sets the landing is optional, so the landing routes keep the create form without it.
+  } else {
     middle = (
       <div className="flex h-full items-start justify-center overflow-y-auto px-6 py-10">
         <CreateForm
@@ -1174,10 +950,6 @@ function WorkspacesView({
         />
       </div>
     );
-  } else {
-    const Landing = landing.component;
-    middle = <Landing projectId={projectId} />;
-    landingOpen = true;
   }
 
   const selectTab = (next: string) => {
@@ -1185,66 +957,11 @@ function WorkspacesView({
     if (routeTarget.tab !== undefined || routeTarget.target !== undefined) switchPane(next);
   };
 
-  const listColumn = (
-    <WorkspaceListColumn
-      workspaces={workspaces}
-      projects={projects}
-      selectedId={selectedId}
-      chatId={params.chatId}
-      projectId={projectId}
-      landingOpen={landingOpen}
-      error={error}
-      size={layout.list}
-      phone={phone}
-      onResize={setListWidth}
-      onResetWidth={() => setListWidth(defaults.list)}
-      onCollapse={() => setListOpen(false)}
-      onArchive={(target) =>
-        void archiveWorkspace(api, confirm, target).then(
-          (result) => result && setNotes(result),
-          (caught: unknown) => setNotes([{ text: message(caught), error: true }]),
-        )
-      }
-    />
-  );
-
   return (
     <div className={cn("flex h-full min-h-0", phone && "relative")}>
       {dialog}
-      {!phone &&
-        (listOpen ? (
-          listColumn
-        ) : (
-          <CollapsedColumn label="Show the list" side="left" onExpand={() => setListOpen(true)} />
-        ))}
-      <div className="flex min-w-0 flex-1 flex-col" inert={shown !== "main"}>
-        {phone && (!workspace || !Main) && (
-          <div
-            data-hide-while-typing
-            className="flex h-11 shrink-0 items-center justify-between border-b border-line"
-          >
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label="Workspaces"
-              onClick={() => openPane("list")}
-            >
-              <Menu />
-            </Button>
-            {tools && (
-              <ActionMenu
-                align="end"
-                trigger={
-                  <Button ref={trigger} variant="ghost" size="icon-sm" aria-label="Workspace tools">
-                    <Ellipsis />
-                  </Button>
-                }
-              >
-                {tools}
-              </ActionMenu>
-            )}
-          </div>
-        )}
+      <div className="flex min-w-0 flex-1 flex-col" inert={toolOpen}>
+        {error && <Notice tone="fail">{error}</Notice>}
         {notes.length > 0 && (
           <div className="flex shrink-0 flex-col gap-1.5 border-b border-line px-4 py-3">
             {notes.map((note) => (
@@ -1261,17 +978,6 @@ function WorkspacesView({
         )}
         <div className="min-h-0 flex-1">{middle}</div>
       </div>
-      {phone && shown === "list" && (
-        <>
-          <button
-            type="button"
-            aria-label="Close the list"
-            className="absolute inset-0 z-20 bg-bg/60"
-            onClick={closePane}
-          />
-          {listColumn}
-        </>
-      )}
       {phone && workspace && details && typeof shown === "object" && (
         <RightColumn
           workspace={workspace}
@@ -1307,7 +1013,18 @@ function WorkspacesView({
             onCollapse={() => setRightOpen(false)}
           />
         ) : (
-          <CollapsedColumn label="Show details" side="right" onExpand={() => setRightOpen(true)} />
+          <div className="flex w-10 shrink-0 flex-col items-center border-l bg-panel py-2">
+            <Tooltip label="Show details" side="left">
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label="Show details"
+                onClick={() => setRightOpen(true)}
+              >
+                <PanelRightOpen />
+              </Button>
+            </Tooltip>
+          </div>
         ))}
     </div>
   );
@@ -1317,9 +1034,9 @@ async function loadProjects(api: ApiClient) {
   return parse(ProjectList, await api.get("projects"), "project list").projects;
 }
 
-function useWorkspaceLists(externalView = false) {
+function useWorkspaceLists(externalView = false, refreshKey?: string) {
   const api = useApi();
-  const { data: projects, error } = useAgentRead(loadProjects, externalView);
+  const { data: projects, error } = useAgentRead(loadProjects, externalView, refreshKey);
   const [workspaces, setWorkspaces] = useState<Workspace[]>();
   useEffect(() => {
     if (externalView) return;
@@ -1346,10 +1063,31 @@ function orderVisitedProjects(
   return [...ordered, ...byId.values()];
 }
 
-function useProjectAgentData(): ProjectAgentData {
-  const { projects, workspaces, error } = useWorkspaceLists();
+function useProjectAgentData(refreshKey?: string) {
+  const { projects, workspaces, error } = useWorkspaceLists(false, refreshKey);
   const visits = useProjectAgentVisits();
-  return { projects: error ? undefined : orderVisitedProjects(projects, visits), workspaces };
+  const ordered = useMemo(() => orderVisitedProjects(projects, visits), [projects, visits]);
+  return { projects: ordered, workspaces, error };
+}
+
+function useNavigation() {
+  const { projects, workspaces, error } = useProjectAgentData(useLocationHash());
+  const statuses = useStatus(workspaces ?? []);
+  const source = useRuns();
+  const groups = useMemo(() => {
+    if (!projects || !workspaces || (source && !source.runs)) return undefined;
+    return navigation(projects, workspaces, statuses, source);
+  }, [projects, workspaces, statuses, source]);
+  return { groups, error };
+}
+
+function WorkspaceSidebar({ children }: { children: (content: SidebarContent) => ReactNode }) {
+  const { groups, error } = useNavigation();
+  return (
+    <NavigationSidebar groups={groups} projectError={error} external={external}>
+      {children}
+    </NavigationSidebar>
+  );
 }
 
 function useProjectAgentResumeHref(): string {
@@ -1399,8 +1137,7 @@ function ProjectAgentsPage({
 const NEW_PAGE_PATH = "/workspaces/new";
 
 /**
- * One page component for every workspaces route, so the list and the notes of the last create keep their state as
- * the route changes. The new workspace pages show the create form, wherever the landing page is.
+ * One page component keeps creation notes across the redirect to the new workspace.
  */
 function WorkspacesPage({ params }: { params: Readonly<Record<string, string>> }) {
   const { path } = splitHash(window.location.hash);
@@ -1448,15 +1185,22 @@ export const workspacesWeb: WebModule = {
         if (useStatus !== noStatus) throw new Error("The workspace status source is set twice");
         useStatus = hook;
       },
+      setRuns: (hook) => {
+        if (useRuns !== noRuns) throw new Error("The workspace runs source is set twice");
+        useRuns = hook;
+      },
+      useNavigation: () => useNavigation().groups,
       CreateForm,
       useProjectAgentData,
     });
-    host.addPage({
+    const agents: ShellPage = {
       path: "/project-agents",
-      title: "Agents",
+      title: "Project Agents",
       rail: { order: 15, icon: Bot, useHref: useProjectAgentResumeHref },
+      sidebar: WorkspaceSidebar,
       component: ProjectAgentsPage,
-    });
+    };
+    host.addPage(agents);
     host.addPage({
       path: "/project-agents/external/:assistantId/:projectId/:grantId",
       title: "Agents",
@@ -1485,7 +1229,7 @@ export const workspacesWeb: WebModule = {
     host.addPage({
       path: "/workspaces",
       title: "Workspaces",
-      rail: { order: 10, icon: Layers },
+      rail: { order: 3, icon: Layers },
       component: WorkspacesPage,
     });
     host.addPage({

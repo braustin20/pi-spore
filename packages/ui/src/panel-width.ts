@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useState } from "react";
+import { createContext, useCallback, useEffect, useState } from "react";
+
+export const SidebarWidth = createContext<number | "closed">("closed");
 
 const STEP = 16;
 const BIG_STEP = 64;

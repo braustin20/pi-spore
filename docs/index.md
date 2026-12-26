@@ -34,8 +34,8 @@ section, update this map in the same change.
 - [10. Model routing](architecture.md#10-model-routing): the `spore/auto` router, ladders, the local queue, and
   calibration.
 - [11a. Usage module](architecture.md#11a-usage-module): plan usage windows for Claude and Codex.
-- [11b. Home and questions (attention module)](architecture.md#11b-home-and-questions-attention-module): Home,
-  questions, workspace inquiries, local Project Agent threads, approvals, and notifications.
+- [11b. Home and questions (attention module)](architecture.md#11b-home-and-questions-attention-module): Home
+  counts, active work, recent completions, questions, workspace inquiries, Project Agent threads, approvals and notifications.
 - [11c. Terminals](architecture.md#11c-terminals): PTY terminals in workspace folders.
 - [11d. Changes](architecture.md#11d-changes): the Changes tab and how it reads a workspace's changes.
 - [11e. Pull requests](architecture.md#11e-pull-requests): the `github-pr` module, the PR tab, the PR watch, and
@@ -189,7 +189,7 @@ section, update this map in the same change.
 - [0175](decisions/0175-planner-model-and-early-picks.md): The planner falls back to the orchestrator model, and a
   pick before the first message is kept. Accepted.
 - [0176](decisions/0176-live-agent-graph.md): The workspaces landing page is a live graph of all agents. Accepted;
-  extended by 0188.
+  extended by 0188 and amended by 0259 for the landing view.
 - [0177](decisions/0177-unity-worktree-library-drops-bee.md): A Unity worktree gets a copied Library without
   `Library/Bee`. Accepted.
 - [0178](decisions/0178-parallel-reviews-and-early-gates.md): Read-only stages of a pipeline run together in a
@@ -358,6 +358,8 @@ section, update this map in the same change.
   Accepted; supersedes 0152 and parts of 0023 and 0140; amends 0009, 0141, 0158, 0162, 0178 and 0256.
 - [0258](decisions/0258-pinned-pr-conflict-repair.md): Only a verified implementation task may merge the pinned
   PR base. Accepted.
+- [0259](decisions/0259-list-first-workspaces.md): Workspace routes open grouped lists, with explicit links
+  to the live graph. Accepted; amends 0176.
 
 ## Hermes operator docs
 

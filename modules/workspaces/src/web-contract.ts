@@ -2,7 +2,9 @@ import { type ApiClient, defineInterface } from "@pi-spore/module-api";
 import type {
   CreateWorkspaceRequest,
   CreateWorkspaceResponse,
+  Lane,
   Project,
+  Run,
   Workspace,
 } from "@pi-spore/shared";
 import type { Tone } from "@pi-spore/ui";
@@ -122,6 +124,7 @@ export interface WorkspaceChat {
 export interface WorkspaceStatus {
   text: string;
   tone: Tone;
+  wait?: "user" | "agent";
   /** The open chats in chat bar order, without older orchestrator chats. */
   chats?: readonly WorkspaceChat[];
 }
@@ -198,6 +201,33 @@ export interface ProjectAgentData {
 
 export type UseProjectAgentData = () => ProjectAgentData;
 
+export interface NavigationLane {
+  lane: Lane;
+  workspace: Workspace | undefined;
+  status: WorkspaceStatus;
+  href: string;
+}
+
+export interface NavigationWorkspace {
+  workspace: Workspace;
+  status: WorkspaceStatus | undefined;
+  run: Run | undefined;
+  lanes: readonly NavigationLane[];
+  href: string;
+}
+
+export interface NavigationProject {
+  project: Project;
+  status: WorkspaceStatus | undefined;
+  workspaces: readonly NavigationWorkspace[];
+  href: string;
+}
+
+export interface NavigationRuns {
+  runs: readonly Run[] | undefined;
+  states: Readonly<Record<Lane["state"], WorkspaceStatus>>;
+}
+
 export interface WorkspaceView {
   /** Adds a section to the right column. */
   addPanel(panel: WorkspacePanel): void;
@@ -210,9 +240,7 @@ export interface WorkspaceView {
   setMemory(component: ComponentType<{ project: Project }>): void;
   setExternalAgents(view: ExternalAgents): void;
   /**
-   * Sets the landing page: `/workspaces` and `/workspaces/in/<project>` with no workspace open. `button` is the
-   * list header's link to it, so the workspaces module needs no name or icon for it. Only one module may
-   * set it.
+   * Sets the optional graph view for the workspace directory and its filtered route.
    */
   setLanding(
     component: ComponentType<{ projectId?: string | undefined }>,
@@ -220,6 +248,9 @@ export interface WorkspaceView {
   ): void;
   /** Sets where the list gets its status lines and row chats. Only one module may set it. */
   setStatus(useStatus: UseWorkspaceStatus): void;
+  setRuns(useRuns: () => NavigationRuns): void;
+  /** Visit-ordered projects and active work. Undefined until the registries load. */
+  useNavigation(): readonly NavigationProject[] | undefined;
   /** The form the workspace view shows to start a workspace. */
   CreateForm: ComponentType<CreateWorkspaceFormProps>;
   /** Read-only Project Agent data for other pages, such as Home. */

@@ -319,7 +319,7 @@ describe("a linked file on a question on Home", () => {
     attentionWeb.setup({
       api,
       use: () => ({
-        useProjectAgentData: () => ({ projects: [], workspaces: [] }),
+        useNavigation: () => [],
         DialogCard,
         addChatPanel: () => {},
         setUserWaits: () => {},
@@ -402,6 +402,7 @@ describe("a linked file on a question on Home", () => {
       </TooltipProvider>,
       api,
     );
+    await act(async () => button(root, "First?")?.click());
     await type(answerBox(root), "red");
     await act(async () => button(root, "Next")?.click());
     await type(answerBox(root), "blue");

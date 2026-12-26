@@ -127,6 +127,11 @@ describe("chat panels", () => {
     return { section, scroller, emit, update, select, send: api.send };
   }
 
+  function reservedHeight(scroller: HTMLElement) {
+    const content = scroller.firstElementChild as HTMLElement;
+    return scroller.clientHeight + Number(content.style.minHeight.match(/(\d+)px/)?.[1] ?? 0);
+  }
+
   function scrollGeometry(scroller: HTMLElement, height: () => number) {
     let clientHeight = 400;
     let top = 0;
@@ -432,7 +437,7 @@ describe("chat panels", () => {
     expect(geometry.top).toBe(1100);
   });
 
-  it("reopens at the newest staged content unless the reader intervenes", async () => {
+  it("restores the reader's position through a chat switch and staged content", async () => {
     const resize = controlResize();
     const other = { ...agent, id: "a2" };
     const { scroller, select, update } = await renderChat([], false, [agent, other]);
@@ -443,16 +448,18 @@ describe("chat panels", () => {
     await select(agent.id);
     const reopened = container?.querySelector("section .overflow-y-auto") as HTMLElement;
     expect(reopened).not.toBe(scroller);
-    let height = 1100;
-    const geometry = scrollGeometry(reopened, () => height);
-    geometry.move(480);
+    let height = 500;
+    const geometry = scrollGeometry(reopened, () => Math.max(height, reservedHeight(reopened)));
+    resize();
+    // Layout clamps to the available range before the next scroll event.
+    geometry.move(geometry.top);
     act(() => {
       reopened.dispatchEvent(new Event("scroll"));
     });
     height = 1600;
     update([{ role: "user", content: "Loaded history" }]);
     resize();
-    expect(geometry.top).toBe(1200);
+    expect(geometry.top).toBe(300);
 
     geometry.scroll(900);
     height += 300;
@@ -608,15 +615,16 @@ describe("chat panels", () => {
     if (!delay) expect(section.querySelector('img[alt="draft.png"]')).not.toBeNull();
   }
 
-  it("discards a desktop image that finishes loading after switching chats", async () => {
+  it("returns a late desktop image to the originating chat only", async () => {
     const side = { ...agent, id: "other", kind: "side" } as const;
     const { section, select } = await renderChat([], false, [agent, side]);
     const read = Promise.withResolvers<void>();
     await attachImage(section, read.promise);
     await select(side.id);
     await act(async () => read.resolve());
-    await select(agent.id);
     expect(container?.querySelector('img[alt="draft.png"]')).toBeNull();
+    await select(agent.id);
+    expect(container?.querySelector('img[alt="draft.png"]')).not.toBeNull();
   });
 
   it("keeps a pending phone image send locked only in its chat across switches", async () => {
@@ -646,7 +654,7 @@ describe("chat panels", () => {
     expect(submit()?.disabled).toBe(false);
   });
 
-  it("keeps phone drafts and images with their chat until leaving the workspace", async () => {
+  it("keeps phone drafts and images with their chat across workspace switches", async () => {
     const side = { ...agent, id: "other", kind: "side" } as const;
     writeDraft(localStorage, agent.id, "Draft");
     const { section, select, send } = await renderChat([], true, [agent, side]);
@@ -676,10 +684,11 @@ describe("chat panels", () => {
     await select(agent.id);
     expect(draft()).toBe("Draft");
     expect(image()).not.toBeNull();
-    await select(agent.id, { ...workspace, id: "w2" });
+    await select(side.id, { ...workspace, id: "w2" });
+    expect(image()).toBeNull();
     await select(agent.id);
     expect(draft()).toBe("Draft");
-    expect(image()).toBeNull();
+    expect(image()).not.toBeNull();
   });
 
   it("keeps a small phone reading gap when removing an image and closing the keyboard", async () => {
@@ -695,14 +704,12 @@ describe("chat panels", () => {
     );
     const { section, scroller } = await renderChat([], true);
     const footer = section.lastElementChild as HTMLElement;
-    const content = scroller.firstElementChild as HTMLElement;
     const remove = () =>
       footer.querySelector<HTMLButtonElement>('[aria-label="Remove image draft.png"]');
     Object.defineProperty(footer, "offsetHeight", { get: () => (remove() ? 200 : 148) });
     const geometry = scrollGeometry(scroller, () => {
       const clearance = Number.parseFloat(scroller.style.getPropertyValue("--chat-clearance"));
-      const range = Number(content.style.minHeight.match(/(\d+)px/)?.[1] ?? 0);
-      return Math.max(1200 + clearance, scroller.clientHeight + range);
+      return Math.max(1200 + clearance, reservedHeight(scroller));
     });
     const reflow = () =>
       act(() => {

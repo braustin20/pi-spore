@@ -1,5 +1,6 @@
 export { Dialog, Popover } from "radix-ui";
 export { cn } from "./cn.js";
+export { AgentSpore } from "./components/agent-spore.js";
 export { Button, type ButtonProps } from "./components/button.js";
 export { Chip, type Tone } from "./components/chip.js";
 export { CollapsibleSection } from "./components/collapsible-section.js";
@@ -23,7 +24,7 @@ export { isPanelResizing, onPanelResizeEnd, ResizeHandle } from "./components/re
 export { SectionLabel } from "./components/section-label.js";
 export { Spinner } from "./components/spinner.js";
 export { SporeLogo, sporeLogoSvg } from "./components/spore-logo.js";
-export { StatusLine } from "./components/status-line.js";
+export { StatusIcon, StatusLine, statusText } from "./components/status-line.js";
 export { Table, TableCell, TableHead } from "./components/table.js";
 export { Tabs, TabsContent, TabsList, TabsTrigger } from "./components/tabs.js";
 export { ThemeMenu } from "./components/theme-menu.js";
@@ -33,6 +34,7 @@ export { useFollowBottom } from "./follow-bottom.js";
 export {
   clampWidth,
   readWidth,
+  SidebarWidth,
   stepWidth,
   useStoredWidth,
   useWindowWidth,
