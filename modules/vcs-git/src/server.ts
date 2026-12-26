@@ -9,12 +9,12 @@ import {
   type GitPushGuard,
   type ServerModule,
 } from "@pi-spore/module-api";
-import { createGitChanges, createGitPublish } from "./changes.js";
+import { createGitChanges, createGitPublish, pushRemote } from "./changes.js";
 import { createGitConflictVerifier } from "./conflict.js";
 import { createGitEvidence } from "./evidence.js";
 import { git } from "./git.js";
 import { createGitIntegrate } from "./integrate.js";
-import { inspectGit } from "./publication.js";
+import { inspectGit, pushTarget } from "./publication.js";
 
 /** Copies pi-spore removes must sit inside its worktrees folder. This guards against deleting anything else. */
 function assertInside(parent: string, path: string): void {
@@ -212,18 +212,20 @@ export const vcsGitModule: ServerModule = {
           );
       },
       inspect: inspectGit(host.exec),
+      pushTarget: async (path, line) =>
+        pushTarget(host.exec, path, await pushRemote(host.exec, path, line)),
       guardPush(value) {
         if (guard) throw new Error("Git push guard already registered");
         guard = value;
       },
     });
     host.use(ProjectsKey).registerVcs(
-      createGitProvider(host.exec, host.home.worktrees, async (path, line, repository) => {
-        if (guard) return guard(path, line, repository);
+      createGitProvider(host.exec, host.home.worktrees, async (path, line, destination) => {
+        if (guard) return guard(path, line, destination);
         if (
           host.store.get("SELECT 1 FROM vcs_git_reviewed_lines WHERE line_hash = ?", hash(line))
         ) {
-          const name = await repository();
+          const { repository: name } = await destination();
           if (
             !name ||
             host.store.get(

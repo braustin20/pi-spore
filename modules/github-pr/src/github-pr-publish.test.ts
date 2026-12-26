@@ -97,7 +97,7 @@ describe("publish", () => {
     expectOnlyAllowedCalls();
   });
 
-  it("keeps discovery in another checkout from adopting a manual PR between create and adoption", async () => {
+  async function withPendingPublication(check: (other: Workspace) => Promise<void>) {
     const { workspace, origin } = await setUp(false);
     const path = join(scratch, "other");
     git(scratch, "clone", "-q", "-b", "main", origin, path);
@@ -120,7 +120,7 @@ describe("publish", () => {
     editGh((state) => {
       state.holdView = fifo;
     });
-    const opening = publish(workspace);
+    const opening = pullRequests.open(workspace.id, { title: "First", body: "", base: "main" });
     await until(() => {
       try {
         return !readGh().holdView;
@@ -129,16 +129,41 @@ describe("publish", () => {
       }
     });
     try {
+      await check(other);
+    } finally {
+      writeFileSync(fifo, "go");
+      expect((await opening).number).toBe(1);
+    }
+    return other;
+  }
+
+  it("keeps discovery in another checkout from adopting a manual PR between create and adoption", async () => {
+    const other = await withPendingPublication(async (other) => {
       const result = await json<PrStatus>(
         await server.request("GET", `/api/github-pr/workspaces/${other.id}?refresh=1`),
       );
       expect(result.pr).toBeUndefined();
-    } finally {
-      writeFileSync(fifo, "go");
-    }
-    expect((await opening).pr?.number).toBe(1);
+    });
     expect((await status(other.id)).pr).toBeUndefined();
     expect(readGh().prs).toHaveLength(1);
+  });
+
+  it("serializes manual pushes only for the same repository and branch", async () => {
+    await withPendingPublication(async (other) => {
+      const push = () =>
+        server.request("POST", `/api/github-pr/workspaces/${other.id}/push`, { confirm: true });
+      expect(await json(await push(), 409)).toMatchObject({ error: { code: "publication_busy" } });
+      const independent = join(scratch, "independent.git");
+      git(scratch, "init", "-q", "--bare", independent);
+      git(other.path, "remote", "set-url", "origin", independent);
+      await json(await push());
+      expect(
+        await pullRequests.open(other.id, { title: "Second", body: "", base: "main" }),
+      ).toMatchObject({ number: 2, line: other.line });
+      expect(git(independent, "rev-parse", other.line as string)).toBe(
+        git(other.path, "rev-parse", "HEAD"),
+      );
+    });
   });
 
   it("opens a PR for another module through the interface", async () => {

@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { resolve } from "node:path";
 import { ApiError, type Exec, type GitPublication } from "@pi-spore/module-api";
 import { ChangeComparison, parse } from "@pi-spore/shared";
 
@@ -19,12 +21,18 @@ function repository(url: string) {
   return name && !name.includes("..") && !name.endsWith("/.") ? name : undefined;
 }
 
-export async function pushRepository(exec: Exec, cwd: string, remote: string) {
+export async function pushTarget(exec: Exec, cwd: string, remote: string) {
   const result = await exec("git", ["remote", "get-url", "--push", "--all", "--", remote], {
     cwd,
     timeoutMs: 10000,
   });
-  return result.code === 0 ? repository(result.stdout) : undefined;
+  if (result.code !== 0 || !result.stdout) throw refused();
+  const name = repository(result.stdout);
+  if (name) return { key: name, repository: name };
+  // Non-GitHub URLs can contain credentials. Only an opaque comparison key leaves the provider.
+  const url = result.stdout.trimEnd();
+  const destination = url.includes(":") ? url : resolve(cwd, url);
+  return { key: createHash("sha256").update(destination).digest("hex") };
 }
 
 export function pushRef(

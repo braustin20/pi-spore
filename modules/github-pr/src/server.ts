@@ -825,10 +825,17 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
       const adoptByBranch = async (workspace: Workspace, line: string): Promise<void> => {
         const unavailable = () =>
           load(workspace.id) || task.occupied(workspace.id) || task.pending(workspace.id);
-        if (unavailable()) return;
+        if (unavailable() || (await task.writingTo(workspace.path, line))) return;
         const found = await gh.view(workspace.path, line);
         // A second look or publication may have claimed the branch while gh answered.
-        if (!found || found.line !== line || unavailable() || task.blocksDiscovery(found)) return;
+        if (
+          !found ||
+          found.line !== line ||
+          (await task.writingTo(workspace.path, line)) ||
+          unavailable() ||
+          task.blocksDiscovery(found)
+        )
+          return;
         adopt(workspace, found);
         await publishStatus(workspace.id);
       };

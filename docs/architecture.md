@@ -3018,7 +3018,8 @@ R11.
     resolver uses `GitPublicationKey` to check a single remote, matching canonical GitHub fetch and push destinations,
     full remote OIDs and forward ancestry from the previous base. It refuses URL rewrites and redirects. It verifies
     the canonical GitHub repository and absence of the new branch and prior PR before publication. No bridge request
-    supplies these facts. The live resolver does not yet authorize updates.
+    supplies these facts. For updates it verifies the tracked PR and posted tip. Only the user's confirmation
+    of the exact reviewed update authorizes a push (section 11e).
   - An eligible normal pipeline can cover the full comparison. Otherwise `review_task_pr` needs an approved
     named `review` or `update` and the active original orchestrator or coordinator. It starts at stage one on
     a clean, owned final checkout. All lanes must be merged and covered, including those without cards. No worker,

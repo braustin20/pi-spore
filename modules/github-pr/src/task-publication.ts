@@ -79,6 +79,7 @@ export function taskPublication(
   const protectedLine = (line: string) =>
     store.get("SELECT 1 FROM github_pr_task_sends WHERE line = ? AND phase != 'manual'", line) ||
     store.get("SELECT 1 FROM github_pr_unresolved WHERE line_hash = ?", hash(line));
+  const writers = new Map<string, { path: string; line: string; opaque: boolean }>();
   const reservedTarget = (repository: string, line: string) =>
     store.get(
       "SELECT 1 FROM github_pr_task_sends WHERE repository = ? COLLATE NOCASE AND line = ? AND phase != 'manual'",
@@ -86,12 +87,22 @@ export function taskPublication(
       line,
     ) ||
     store.get("SELECT 1 FROM github_pr_unresolved WHERE target_hash = ?", target(repository, line));
+  async function writingTo(path: string, line: string) {
+    if (![...writers.values()].some((w) => w.line === line)) return false;
+    const destination = await git.pushTarget(path, line);
+    return writers.has(target(destination.key, line));
+  }
   function blocksDiscovery(pr: PullRequest) {
-    if (!protectedLine(pr.line)) return false;
+    if (!protectedLine(pr.line) && ![...writers.values()].some((w) => w.line === pr.line))
+      return false;
     const repository = /^https:\/\/github\.com\/([\w-]+\/[\w.-]+)\/pull\/[1-9]\d*$/i.exec(
       pr.url,
     )?.[1];
-    return !repository || !!reservedTarget(repository, pr.line);
+    return (
+      !repository ||
+      writers.has(target(repository, pr.line)) ||
+      !!reservedTarget(repository, pr.line)
+    );
   }
   const spent = (id: string) =>
     !!store.get(
@@ -115,9 +126,10 @@ export function taskPublication(
     path: string;
     line: string;
     approvalId: string | undefined;
+    key: string;
   }>();
-  const writers = new Set<string>();
-  const occupied = (id: string) => reserved(id) || writers.has(workspaces.get(id).line ?? "");
+  const occupied = (id: string) =>
+    reserved(id) || [...writers.values()].some((w) => w.path === workspaces.get(id).path);
 
   // Keep the reservation through create and adoption, not just the provider's push.
   async function exclusive<T>(
@@ -127,43 +139,43 @@ export function taskPublication(
   ) {
     const { id, line, path } = workspace;
     if (!line || occupied(id) || pending(id, approvalId)) throw busy();
-    writers.add(line);
+    const destination = await git.pushTarget(path, line);
+    const key = target(destination.key, line);
+    if (writers.has(key) || occupied(id) || pending(id, approvalId)) throw busy();
+    writers.set(key, { path, line, opaque: !destination.repository });
     try {
-      return await manual.run({ path, line, approvalId }, open);
+      return await manual.run({ path, line, approvalId, key }, open);
     } finally {
-      writers.delete(line);
+      writers.delete(key);
     }
   }
-  git.guardPush(async (path, line, repository) => {
+  git.guardPush(async (path, line, resolveTarget) => {
     const owner = manual.getStore();
     const inside = owner?.path === path && owner.line === line;
-    if (!inside && writers.has(line)) throw busy();
-    if (!inside) writers.add(line);
-    const release = () => {
-      if (!inside) writers.delete(line);
+    const destination = await resolveTarget();
+    const key = target(destination.key, line);
+    const workspace = workspaces.list().find((w) => w.path === path && w.line === line);
+    if (inside ? owner.key !== key : writers.has(key)) throw busy();
+    if (
+      workspace &&
+      (reserved(workspace.id) || pending(workspace.id, inside ? owner.approvalId : undefined))
+    )
+      throw busy();
+    if (
+      protectedLine(line) &&
+      (!destination.repository || reservedTarget(destination.repository, line))
+    )
+      throw busy();
+    if (workspace && grants.status(workspace.id))
+      store.run(
+        "INSERT OR IGNORE INTO github_pr_manual_sends VALUES (?, ?)",
+        workspace.id,
+        host.now(),
+      );
+    if (!inside) writers.set(key, { path, line, opaque: !destination.repository });
+    return () => {
+      if (!inside) writers.delete(key);
     };
-    try {
-      const workspace = workspaces.list().find((w) => w.path === path && w.line === line);
-      if (
-        workspace &&
-        (reserved(workspace.id) || pending(workspace.id, inside ? owner.approvalId : undefined))
-      )
-        throw busy();
-      if (protectedLine(line)) {
-        const name = await repository();
-        if (!name || reservedTarget(name, line)) throw busy();
-      }
-      if (workspace && grants.status(workspace.id))
-        store.run(
-          "INSERT OR IGNORE INTO github_pr_manual_sends VALUES (?, ?)",
-          workspace.id,
-          host.now(),
-        );
-      return release;
-    } catch (error) {
-      release();
-      throw error;
-    }
   });
 
   async function inspect(path: string, base: string, line?: string, ancestor?: string) {
@@ -211,7 +223,13 @@ export function taskPublication(
 
   const receive = (claim: TaskPrClaim) => {
     const { approvalId, workspaceId, repository, line, version, decision } = claim;
-    if (occupied(workspaceId) || spent(workspaceId) || reservedTarget(repository, line))
+    if (
+      occupied(workspaceId) ||
+      spent(workspaceId) ||
+      writers.has(target(repository, line)) ||
+      reservedTarget(repository, line) ||
+      [...writers.values()].some((w) => w.opaque && w.line === line)
+    )
       return false;
     const result = store.run(
       `INSERT INTO github_pr_task_sends
@@ -510,6 +528,7 @@ export function taskPublication(
     exclusive,
     occupied,
     pending,
+    writingTo,
     blocksDiscovery,
   };
 }

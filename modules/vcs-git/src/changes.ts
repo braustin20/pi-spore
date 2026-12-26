@@ -13,7 +13,7 @@ import {
   FileDiff,
   parse,
 } from "@pi-spore/shared";
-import { pushRef, pushRepository } from "./publication.js";
+import { pushRef, pushTarget } from "./publication.js";
 
 /** Flags for every diff: no color, no user diff drivers, renames found. Output then has one fixed format. */
 export const DIFF_FLAGS = ["--no-color", "--no-ext-diff", "--no-textconv", "-M"] as const;
@@ -508,33 +508,38 @@ export function createGitChanges(exec: Exec): ChangeOps & {
   };
 }
 
+export async function pushRemote(exec: Exec, cwd: string, line: string) {
+  const configured = await exec("git", ["config", "--get", `branch.${line}.remote`], {
+    cwd,
+    timeoutMs: 30_000,
+  });
+  let remote = configured.code === 0 ? configured.stdout.trim() : "";
+  if (!remote) {
+    const remotes = (await runner(exec)(cwd, ["remote"])).split("\n").filter(Boolean);
+    if (remotes.includes("origin")) remote = "origin";
+    else if (remotes.length === 1) remote = remotes[0] as string;
+    else if (remotes.length === 0) {
+      throw new ApiError(409, "no_remote", "The repository has no remote to push to");
+    } else {
+      throw new ApiError(
+        409,
+        "no_remote",
+        `The repository has several remotes and none is "origin": ${remotes.join(", ")}`,
+      );
+    }
+  }
+  return remote;
+}
+
 /** Pushes a branch to its remote without force: a rejected push is an error, never a rewrite. */
 export function createGitPublish(exec: Exec, guard?: GitPushGuard): PublishOps {
   const run = runner(exec);
   return {
     async push(location: WorkspaceLocation, line: string, pinnedHeadId?: string) {
       const cwd = location.path;
-      const configured = await exec("git", ["config", "--get", `branch.${line}.remote`], {
-        cwd,
-        timeoutMs: 30_000,
-      });
-      let remote = configured.code === 0 ? configured.stdout.trim() : "";
-      if (!remote) {
-        const remotes = (await run(cwd, ["remote"])).split("\n").filter(Boolean);
-        if (remotes.includes("origin")) remote = "origin";
-        else if (remotes.length === 1) remote = remotes[0] as string;
-        else if (remotes.length === 0) {
-          throw new ApiError(409, "no_remote", "The repository has no remote to push to");
-        } else {
-          throw new ApiError(
-            409,
-            "no_remote",
-            `The repository has several remotes and none is "origin": ${remotes.join(", ")}`,
-          );
-        }
-      }
+      const remote = await pushRemote(exec, cwd, line);
       const branch = `refs/heads/${line}`;
-      const release = await guard?.(cwd, line, () => pushRepository(exec, cwd, remote));
+      const release = await guard?.(cwd, line, () => pushTarget(exec, cwd, remote));
       try {
         const result = await pushRef(exec, cwd, remote, line, pinnedHeadId ?? branch);
         if (result.code !== 0) {
