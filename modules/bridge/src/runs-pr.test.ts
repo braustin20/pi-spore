@@ -9,7 +9,7 @@ import type {
   Workspace,
 } from "@pi-spore/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { getRun as getPipeline, LIMIT } from "./pipelines-testing.js";
+import { getRun as getPipeline, LIMIT, userPipeline, withReview } from "./pipelines-testing.js";
 import {
   actions,
   artifacts,
@@ -17,6 +17,7 @@ import {
   counterLines,
   createRun,
   deliveredWith,
+  gateConfig,
   getRun,
   ghState,
   git,
@@ -517,8 +518,18 @@ describe("the run PR", () => {
     expect(git(origin, "rev-parse", workspace.line as string)).toBe(headOid);
   });
 
-  async function legacyConflict(server: TestServer) {
+  async function legacyConflict(
+    server: TestServer,
+    options: { pipeline?: string; repeatable?: boolean } = {},
+  ) {
     const { projectId, folder } = await project(server, "legacy-ordinary", GREEN);
+    if (options.repeatable) {
+      writeFileSync(
+        join(folder, ".pi-spore", "config.toml"),
+        `${gateConfig({ check: "pass", test: "fail-twice" })}repeatable_test = true\n`,
+      );
+      git(folder, "commit", "-qam", "repeatable test");
+    }
     const origin = join(scratch, "legacy-ordinary.git");
     git(scratch, "init", "-q", "--bare", origin);
     git(folder, "remote", "add", "origin", origin);
@@ -547,7 +558,7 @@ describe("the run PR", () => {
     makeLegacy(server, workspace);
     const started = await json<{ run: PipelineRun }>(
       await server.request("POST", `/api/pipelines/workspaces/${id}/runs`, {
-        pipeline: "light",
+        pipeline: options.pipeline ?? "light",
         brief,
       }),
       201,
@@ -562,7 +573,7 @@ describe("the run PR", () => {
     return { projectId, folder, origin, workspace, brief, headOid, baseOid, started, filed };
   }
 
-  it("stops without answering a legacy worker when the remote moves during its question", async () => {
+  async function legacyQuestion() {
     const server = await start({ script: { worker: [{ ask: "Keep both edits?" }, "hang"] } });
     const { origin, workspace, headOid, started, filed } = await legacyConflict(server);
     await json(await decide(server, filed.id, "approve", {}));
@@ -570,17 +581,103 @@ describe("the run PR", () => {
     await until(async () => !!(await current()).turns[0]?.question);
     const turn = (await current()).turns[0];
     if (!turn?.question) throw new Error("Missing worker question");
-    git(origin, "update-ref", "refs/heads/main", headOid);
-    const answer = asAgent(server, turn.question.askedAgentId, workspace.id);
-    const response = await answer("POST", "stage-answers", {
-      questionId: turn.question.id,
-      answer: "Keep both edits",
-    });
-    expect(response.status).toBe(409);
+    const post = asAgent(server, turn.question.askedAgentId, workspace.id);
+    const questionId = turn.question.id;
+    const answer = (answer: string) => post("POST", "stage-answers", { questionId, answer });
+    const drift = () => git(origin, "update-ref", "refs/heads/main", headOid);
+    return { server, workspace, current, turn, answer, drift };
+  }
+
+  it("stops without answering a legacy worker when the remote moves during its question", async () => {
+    const { server, current, turn, answer, drift } = await legacyQuestion();
+    drift();
+    expect((await answer("Keep both edits")).status).toBe(409);
     expect((await current()).state).toBe("stopped");
     expect(
       (await chat(server, turn.agentId)).some((line) => line.includes("Answer: Keep both edits")),
     ).toBe(false);
+  });
+
+  it("stops on drift detected by a racing legacy answer even after the other answer wins", async () => {
+    const { workspace, current, answer, drift } = await legacyQuestion();
+    const vcs = projects.vcsFor(await projects.get(workspace.projectId));
+    const verify = vcs.verifyConflict;
+    if (!verify) throw new Error("Missing conflict verifier");
+    let winner: Response | undefined;
+    vi.spyOn(vcs, "verifyConflict").mockImplementationOnce(async (...args) => {
+      winner = await answer("Keep both edits");
+      drift();
+      await verify(...args);
+    });
+    const loser = await answer("Retry");
+    expect(winner?.status).toBe(200);
+    expect(loser.status).toBe(409);
+    expect((await current()).state).toBe("stopped");
+  });
+
+  async function reportResolution(
+    server: TestServer,
+    flow: Awaited<ReturnType<typeof legacyConflict>>,
+  ) {
+    const {
+      workspace: { path, id },
+      headOid,
+      baseOid,
+      started,
+    } = flow;
+    const current = () => getPipeline(server, started.run.id);
+    await until(async () => !!(await current()).workerAgentId);
+    const [turn] = (await current()).turns;
+    if (!turn) throw new Error("Missing worker");
+    await deliveredWith(server, turn.agentId, "Server-verified PR conflict");
+    writeFileSync(join(path, "a.txt"), "feature + base edit\n");
+    git(path, "add", "a.txt");
+    const tree = git(path, "write-tree");
+    const merge = git(path, "commit-tree", tree, "-p", headOid, "-p", baseOid, "-m", "resolution");
+    git(path, "reset", "--hard", merge);
+    await json(
+      await asAgent(server, turn.agentId, id)("POST", "reports", {
+        turn: turn.id,
+        summary: "Resolved",
+      }),
+    );
+    return current;
+  }
+
+  it("fails a legacy conflict at the review limit without offering an unreviewed fix", async () => {
+    const server = await start({ script: { ...script, reviewer: [revise] } });
+    userPipeline(
+      server.paths.root,
+      "p",
+      `${withReview("rounds = 1")}\n[[stage]]\nname = "gates"\ngates = ["check", "test"]\nwith_previous = true`,
+    );
+    const flow = await legacyConflict(server, { pipeline: "p" });
+    await json(await decide(server, flow.filed.id, "approve", {}));
+    const current = await reportResolution(server, flow);
+    await until(async () => (await current()).state !== "running");
+    const ended = await current();
+    expect(ended.state).toBe("failed");
+    expect(ended.turns.map((turn) => turn.kind)).toEqual(["task", "review"]);
+    expect(await openApprovals(server)).toEqual([]);
+  });
+
+  it("ends the legacy attempt when the remote moves before a gate recheck", async () => {
+    const server = await start({ script });
+    const flow = await legacyConflict(server, { repeatable: true });
+    await json(await decide(server, flow.filed.id, "approve", {}));
+    const current = await reportResolution(server, flow);
+    await until(async () => !!(await current()).recheck);
+    const { id, recheck } = await current();
+    const retry = () =>
+      server.request("POST", `/api/pipelines/runs/${id}/recheck`, {
+        failureId: recheck?.failureId,
+      });
+    git(flow.origin, "update-ref", "refs/heads/main", flow.headOid);
+    expect((await retry()).status).toBe(409);
+    expect((await current()).state).toBe("stopped");
+    git(flow.origin, "update-ref", "refs/heads/main", flow.baseOid);
+    expect((await retry()).status).toBe(409);
+    expect(counterLines()).toEqual(["check", "test", "test"]);
   });
 
   it("recovers one legacy ordinary conflict only after exact Home approval", {
@@ -588,8 +685,8 @@ describe("the run PR", () => {
   }, async () => {
     const home = join(scratch, "legacy-home");
     let server = await start({ home, script });
-    const { projectId, folder, origin, workspace, brief, headOid, baseOid, started, filed } =
-      await legacyConflict(server);
+    const flow = await legacyConflict(server);
+    const { projectId, folder, origin, workspace, brief, headOid, baseOid, started, filed } = flow;
     const { id, path } = workspace;
     const current = () => getPipeline(server, started.run.id);
     expect(filed.subject).toEqual({ runId: started.run.id });
@@ -639,21 +736,8 @@ describe("the run PR", () => {
     await json(await server.request("POST", `/api/pipelines/runs/${started.run.id}/retry`));
     await until(async () => (await current()).turns[0]?.attempts === 2);
     expect(await openApprovals(server)).toEqual([]);
-    const [turn] = (await current()).turns;
-    if (!turn) throw new Error("Missing worker");
-    await deliveredWith(server, turn.agentId, "Server-verified PR conflict");
-    await deliveredWith(server, turn.agentId, "Your last turn failed");
-    writeFileSync(join(path, "a.txt"), "feature + base edit\n");
-    git(path, "add", "a.txt");
-    const tree = git(path, "write-tree");
-    const merge = git(path, "commit-tree", tree, "-p", headOid, "-p", baseOid, "-m", "resolution");
-    git(path, "reset", "--hard", merge);
-    await json(
-      await asAgent(server, turn.agentId, id)("POST", "reports", {
-        turn: turn.id,
-        summary: "Resolved",
-      }),
-    );
+    await deliveredWith(server, (await current()).workerAgentId as string, "Your last turn failed");
+    await reportResolution(server, flow);
     await until(async () => (await current()).state !== "running");
     expect((await current()).state).toBe("passed");
     expect(git(path, "show", "-s", "--format=%P", "HEAD")).toBe(`${headOid} ${baseOid}`);
