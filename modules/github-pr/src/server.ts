@@ -1273,6 +1273,7 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
         host.store.run("DELETE FROM github_pr_sent WHERE workspace_id = ?", workspace.id);
         host.store.run("DELETE FROM github_pr_tries WHERE workspace_id = ?", workspace.id);
         host.store.run("DELETE FROM github_pr_asks WHERE workspace_id = ?", workspace.id);
+        host.store.run("DELETE FROM github_pr_proposals WHERE workspace_id = ?", workspace.id);
         host.store.run("DELETE FROM github_pr_declines WHERE workspace_id = ?", workspace.id);
       });
 

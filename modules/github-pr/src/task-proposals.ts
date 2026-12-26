@@ -270,13 +270,35 @@ export function registerTaskProposals(
         )
     );
   }
-  function reconcile(ended?: string, stopped = false) {
-    for (const row of store.all<Row>("SELECT * FROM github_pr_proposals WHERE state = 'pending'")) {
-      const delivery = row.delivery_id && agents.deliveryState(row.delivery_id);
-      if (!delivery || delivery === "failed" || delivery === "missing" || !live(row))
-        finish(row, unavailable);
-      else if (row.planner_id === ended && (stopped || delivery === "done"))
-        finish(row, "Project Agent finished without deciding.");
+  let reconciling = false;
+  function reconcile(event?: "restart" | { ended: string; stopped: boolean }) {
+    // Cancelling a failed delivery synchronously announces a delivery change.
+    if (reconciling) return;
+    reconciling = true;
+    try {
+      const pending = store.all<{ approval_id: string }>(
+        "SELECT approval_id FROM github_pr_proposals WHERE state = 'pending'",
+      );
+      for (const { approval_id } of pending) {
+        const row = load(approval_id);
+        if (row?.state !== "pending") continue;
+        if (event === "restart") {
+          if (
+            !agents.inWorkspace(row.workspace_id).some((agent) => agent.id === row.requester_id)
+          ) {
+            if (row.delivery_id) agents.cancelDelivery(row.delivery_id);
+            store.run("DELETE FROM github_pr_proposals WHERE approval_id = ?", approval_id);
+          } else finish(row, "Task PR inspection interrupted by restart.");
+          continue;
+        }
+        const delivery = row.delivery_id && agents.deliveryState(row.delivery_id);
+        if (!delivery || delivery === "failed" || delivery === "missing" || !live(row))
+          finish(row, unavailable);
+        else if (row.planner_id === event?.ended && (event.stopped || delivery === "done"))
+          finish(row, "Project Agent finished without deciding.");
+      }
+    } finally {
+      reconciling = false;
     }
   }
   grants.onRevoke(() => reconcile());
@@ -289,11 +311,10 @@ export function registerTaskProposals(
       change === "user-stop" ||
       change === "delivery-ended" ||
       (change === "status" && agents.get(id).status === "idle");
-    reconcile(ended ? id : undefined, change === "user-stop");
+    reconcile(ended ? { ended: id, stopped: change === "user-stop" } : undefined);
   });
   // A restarted server cannot prove which pages the interrupted turn received.
-  for (const row of store.all<Row>("SELECT * FROM github_pr_proposals WHERE state = 'pending'"))
-    finish(row, "Task PR inspection interrupted by restart.");
+  reconcile("restart");
   agents.beforeDeleteChat((id) =>
     store.run("DELETE FROM github_pr_proposals WHERE requester_id = ?", id),
   );

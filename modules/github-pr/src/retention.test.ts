@@ -88,7 +88,7 @@ async function ok<T>(response: Response, status = 200): Promise<T> {
   return body;
 }
 
-async function makeWorkspace(server: TestServer, name: string): Promise<string> {
+async function makeWorkspace(server: TestServer, name: string) {
   const folder = join(scratch, name);
   mkdirSync(folder);
   const { project } = await ok<{ project: { id: string } }>(
@@ -103,13 +103,13 @@ async function makeWorkspace(server: TestServer, name: string): Promise<string> 
     }),
     201,
   );
-  return workspace.id;
+  return { workspaceId: workspace.id, projectId: project.id };
 }
 
 const archive = async (server: TestServer, id: string) =>
   ok(await server.request("POST", `/api/workspaces/${id}/archive`, {}));
 
-const TABLES = ["github_pr_prs", "github_pr_sent", "github_pr_tries"];
+const TABLES = ["github_pr_prs", "github_pr_sent", "github_pr_tries", "github_pr_proposals"];
 
 const rows = (server: TestServer, workspaceId: string): number[] =>
   TABLES.map(
@@ -125,7 +125,13 @@ const liveWatchJobs = (server: TestServer): number =>
 /** An archived workspace with a watched PR, a sent item, and a try, then a restart `days` later. */
 async function archivedThenRestarted(days: number) {
   const first = await start(START);
-  const workspaceId = await makeWorkspace(first, "pr");
+  const { workspaceId } = await makeWorkspace(first, "pr");
+  first.store.run(
+    `INSERT INTO github_pr_proposals (approval_id, workspace_id, requester_id, planner_id, version, state, at)
+     VALUES ('approval', ?, 'requester', 'planner', 'version', 'manual', ?)`,
+    workspaceId,
+    START,
+  );
   first.store.run(
     `INSERT INTO github_pr_prs (workspace_id, number, url, view, watch_state, tries, interval_ms, created_at)
      VALUES (?, 1, 'https://example.invalid/pr/1', '{}', 'watching', 0, 60000, ?)`,
@@ -146,11 +152,60 @@ async function archivedThenRestarted(days: number) {
   return { server: await start(START + days * DAY + SLACK, 1000), workspaceId };
 }
 
+it("recovers both task proposals when cancelling failed planner deliveries during restart", async () => {
+  const first = await start(START);
+  const worker = async (workspaceId: string) => {
+    const { agent } = await ok<{ agent: { id: string } }>(
+      await first.request("POST", "/api/agents", { workspaceId }),
+      201,
+    );
+    return agent.id;
+  };
+  const tasks = [];
+  for (const name of ["first", "second"]) {
+    const { workspaceId, projectId } = await makeWorkspace(first, name);
+    const { workspace } = await ok<{ workspace: { id: string } }>(
+      await first.request("POST", "/api/workspaces/planner", { projectId }),
+    );
+    tasks.push({
+      workspaceId,
+      requester: await worker(workspaceId),
+      planner: await worker(workspace.id),
+    });
+  }
+  first.services.jobs.stop();
+  for (const { workspaceId, requester, planner } of tasks) {
+    first.store.run(
+      `INSERT INTO agents_deliveries (id, agent_id, message, state, error, created_at)
+       VALUES (?, ?, 'Inspect proposal', 'pending', 'Failed delivery', ?)`,
+      planner,
+      planner,
+      START,
+    );
+    first.store.run(
+      `INSERT INTO github_pr_proposals (approval_id, workspace_id, requester_id, planner_id, version, delivery_id, state, at)
+       VALUES (?, ?, ?, ?, 'version', ?, 'pending', ?)`,
+      workspaceId,
+      workspaceId,
+      requester,
+      planner,
+      planner,
+      START,
+    );
+  }
+  await stop();
+  const restarted = await start(START + DAY, 1000);
+  expect(restarted.store.all("SELECT state FROM github_pr_proposals")).toEqual([
+    { state: "manual" },
+    { state: "manual" },
+  ]);
+});
+
 describe("github-pr retention", () => {
   it("deletes the PR records of an archived workspace past the limit", async () => {
     const { server, workspaceId } = await archivedThenRestarted(31);
 
-    expect(rows(server, workspaceId)).toEqual([0, 0, 0]);
+    expect(rows(server, workspaceId)).toEqual([0, 0, 0, 0]);
     expect(liveWatchJobs(server)).toBe(0);
   });
 });
