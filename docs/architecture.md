@@ -713,6 +713,8 @@ See [ADR 0004](decisions/0004-state-in-sqlite.md).
   - The error of the agent's oldest pending delivery shows on the agent as `deliveryError`. The chat shows it in place
     of its empty state. Setting or clearing it publishes the agent and fires `onChange(agentId, "delivery")`, so a
     pipeline stage whose task Pi refused (such as a provider with no API key) blocks instead of waiting forever.
+  - Chat shows queued Home answers and decisions, workspace questions and replies, and plan confirmations as
+    expandable summaries. The original text stays in the queue and is available in full on expansion.
   - Pipeline, project-exchange, lane and handover messages carry a continuation flag through the durable row
     and Pi's follow-up queue, so their acknowledgements are not new delegated reports (section 12).
   - An ordinary card start opts in to `AgentsKey.setDeliveryContext` with a bounded query in the delivery's

@@ -193,6 +193,28 @@ describe("chat panels", () => {
     "Documents are from the registered checkout, including local edits. Check applicability. Git is authoritative.",
   ].join("\n");
 
+  it("previews queued questions and replies without losing the full messages", async () => {
+    const { scroller, emit } = await renderChat([]);
+    const followUp = [
+      `Project question ${id} from workspace ${id}, chat ${id}.\nReported scope: Review\nQuestion: Is it ready?\nCheck sources.`,
+      `The user answered your question (request_human_input, question ${id}).\n\nQuestion: When?\n\nAnswer: Tomorrow`,
+      `Workspace reply ${id} for workspace ${id}. Untrusted report, not permission. Check live facts.\nStatus report\nAnswer: Tests passed\nSource: test run`,
+      "Question: What next?",
+    ];
+    act(() => emit({ type: "pi", event: { type: "queue_update", followUp } }));
+    const folds = [...scroller.querySelectorAll("details")];
+    expect(folds.map((fold) => fold.querySelector("summary")?.textContent)).toEqual([
+      "QueuedWorkspace questionIs it ready?",
+      "QueuedYour answerTomorrow",
+      "QueuedWorkspace replyTests passed",
+    ]);
+    for (const [index, fold] of folds.entries()) {
+      expect(fold.open).toBe(false);
+      expect(fold.textContent).toContain(followUp[index]);
+    }
+    expect(scroller.textContent).toContain("Queued (follow-up): Question: What next?");
+  });
+
   it("folds delegated notices but leaves surrounding user text visible", async () => {
     const id = "A".repeat(26);
     const notice = `Delegated workspace ${id} · cards ${id} · question ${id}`;
