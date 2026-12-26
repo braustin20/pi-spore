@@ -268,11 +268,7 @@ export function activity(context: Context, pipelines: Pipelines, links: Destinat
         title: "Lane asked coordinator",
         detail: `${lane?.name ?? question.laneId} · ${question.question}`,
         ...(lane?.workspaceId && {
-          link: {
-            label: "Transcript",
-            href: transcript(lane.workspaceId, question.agentId),
-            agentId: question.agentId,
-          },
+          link: { label: "Transcript", href: transcript(lane.workspaceId, question.agentId) },
         }),
       });
     }

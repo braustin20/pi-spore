@@ -31,8 +31,8 @@ export interface WorkspacePanel {
 }
 
 /**
- * A tab another web module adds to the right column's tab bar, after Details, such as Terminals. Its component is
- * mounted only while the tab is open, and again for each workspace.
+ * Right column tabs sort by order, with Details at zero. The first tab is the default.
+ * The component mounts only while the tab is open, and again for each workspace.
  */
 export interface WorkspaceTab {
   id: string;

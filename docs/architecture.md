@@ -1512,10 +1512,12 @@ The `runs` module (not core, requires `projects`, `workspaces`, `agents`, `artif
   workspace shows the active or latest pipeline, with one step per parallel group. No execution means no
   predicted stages. The Run and Pipeline tabs still offer the full context picker, logs and controls.
   Work opens stage transcripts with `pane=inspect:<agent>` on the source path. On a phone this replaces the
-  Work sheet. The chat pane resolves the stage from `agents:list`, including lane agents, and uses its own
-  workspace for file links. It mounts no composer, action menu, dialogs or contributed chat panels and sends
-  no seen receipt. Return and Back restore the source chat through the normal draft and reading state. A
-  regular stage chat link still uses that chat's permissions.
+  Work sheet. The chat pane resolves the stage from `agents:list`, including lane agents, and uses the stage's
+  workspace for file links. Inspection does not start a source chat or mount a composer, action menu, dialogs or
+  contributed chat panels. It skips the explicit seen request on reply completion, but the normal `agent:<id>`
+  snapshot still marks the last reply seen on Home when opening or reconnecting. Return and Back restore the
+  source chat through the normal draft and reading state. Regular stage links retain the chat's permissions.
+  Lane questions link directly to the asking chat because it need not be a stage.
 - **Run tab.** This read-only workspace tab follows `runs:list` and `pipelines:<workspace>` for the open
   workspace and the selected coordinator's lane workspaces. It defaults to the workspace's coordinator run,
   otherwise the active or latest local pipeline. The selector also offers a lane's parent run and earlier

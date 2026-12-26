@@ -65,6 +65,7 @@ let root: Root | undefined;
 afterEach(() => {
   act(() => root?.unmount());
   container?.remove();
+  window.location.hash = "";
   localStorage.clear();
   vi.unstubAllGlobals();
 });
@@ -476,6 +477,23 @@ describe("chat panels", () => {
     update([{ role: "assistant", content: "More history" }]);
     resize();
     expect(geometry.top).toBe(900);
+  });
+
+  it("opens a lane stage directly without starting a missing source worker on mount or focus", async () => {
+    window.location.hash = "#/workspaces/w1/chats/a1?pane=inspect%3Astage";
+    const stage: Agent = {
+      ...agent,
+      workspaceId: "lane",
+      id: "stage",
+      kind: "stage",
+      role: "worker",
+    };
+    const { section, send } = await renderChat([], false, [stage]);
+    expect(section.textContent).toContain("Viewing worker chat · Read only");
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect(send).not.toHaveBeenCalled();
   });
 
   it("inspects a busy stage read-only and restores the draft, image and reading mode on Return and Back", async () => {

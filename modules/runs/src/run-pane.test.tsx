@@ -44,6 +44,20 @@ const parent: Run = {
   lanes: [csv, lane("Download", "button", "failed")],
   questions: [],
 };
+const asked: Run = {
+  ...parent,
+  questions: [
+    {
+      id: "q",
+      laneId: csv.id,
+      agentId: "lane-worker",
+      runId: parent.id,
+      state: "open",
+      createdAt: minute(6),
+      question: "Headers?",
+    },
+  ],
+};
 const task: PipelineTurn = {
   id: "write",
   agentId: "worker",
@@ -242,7 +256,15 @@ it("separates lane failure from stage progress and inspects the linked worker in
   const source = "#/workspaces/export/chats/middle";
   window.location.hash = source;
   const { send, open, links } = await mount("export", "work");
-  await send("runs:list", parent);
+  const openHistory = async () => {
+    const history = [...page.querySelectorAll("details")].at(-1) as HTMLDetailsElement;
+    await act(async () => {
+      history.open = true;
+      history.dispatchEvent(new Event("toggle"));
+    });
+    return history;
+  };
+  await send("runs:list", asked);
   await send("pipelines:export", { ...single, workspaceId: "export" });
   await send("pipelines:csv", writer);
   await send("pipelines:button", { ...single, workspaceId: "button" }, download);
@@ -250,6 +272,10 @@ it("separates lane failure from stage progress and inspects the linked worker in
   expect(page.textContent).toContain("Pipeline · Blocked");
   expect(page.querySelector("details:nth-of-type(2) summary")?.textContent).toContain("Failed");
   expect(links()).toContain("#/workspaces/button?pane=pipeline&run=button1");
+  const history = await openHistory();
+  expect(
+    history.querySelector('a[href="#/workspaces/csv/chats/lane-worker"]')?.textContent,
+  ).toContain("Transcript");
   const worker = [...page.querySelectorAll("button")].find((button) =>
     button.textContent?.includes("CSV writer"),
   );
@@ -270,12 +296,7 @@ it("separates lane failure from stage progress and inspects the linked worker in
   await send("runs:list", parent);
   await send("pipelines:labels", single);
   expect(page.textContent).toContain("All complete");
-  const history = [...page.querySelectorAll("details")].at(-1) as HTMLDetailsElement;
-  await act(async () => {
-    history.open = true;
-    history.dispatchEvent(new Event("toggle"));
-  });
-  expect(history.textContent).toContain("Added column labels");
+  expect((await openHistory()).textContent).toContain("Added column labels");
 });
 
 it("orders parallel lane handoffs and targets the blocking finding, stalled turn and latest failed gate", async () => {
@@ -328,20 +349,6 @@ it("keeps observed attempts and the reader's row through replay, then isolates c
     ({ top: Array.from(list.children).indexOf(row) * 50 - list.scrollTop, bottom: 50 }) as DOMRect;
   list.scrollTop = 260;
   list.dispatchEvent(new Event("scroll"));
-  const asked: Run = {
-    ...parent,
-    questions: [
-      {
-        id: "q",
-        laneId: csv.id,
-        agentId: "worker",
-        runId: parent.id,
-        state: "open",
-        createdAt: minute(6),
-        question: "Headers?",
-      },
-    ],
-  };
   await send("runs:list", asked);
   expect(list.scrollTop).toBe(310);
   await send("runs:list", asked);

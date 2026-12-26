@@ -188,16 +188,17 @@ function ChatPane({
     }
   }, [api, workspaceId, archived]);
 
+  const loaded = chats !== undefined;
   useEffect(() => {
+    if (inspect) return;
     mounted.current = true;
-    setChats(undefined);
-    void load();
+    if (!loaded) void load();
     window.addEventListener("focus", load);
     return () => {
       mounted.current = false;
       window.removeEventListener("focus", load);
     };
-  }, [load]);
+  }, [inspect, load, loaded]);
 
   // The first load decides the list. Later events can add stage agents or remove closed chats.
   useEffect(
