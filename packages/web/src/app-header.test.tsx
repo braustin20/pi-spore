@@ -240,9 +240,13 @@ describe("the sidebar", () => {
       createdAt: 0,
       updatedAt: 0,
     };
+    let offline = false;
     const app = await renderApp(
       workspacePages(),
-      async () => ({ projects: [project] }),
+      async () => {
+        if (offline) throw new Error("Offline");
+        return { projects: [project] };
+      },
       (_, push) => {
         push({ type: "snapshot", workspaces: [workspace] });
         return () => {};
@@ -270,6 +274,13 @@ describe("the sidebar", () => {
       "#/workspaces/w",
     );
     expect(app.querySelectorAll('aside[aria-label="Workspaces"]')).toHaveLength(1);
+    offline = true;
+    await follow("#/");
+    expect(tree?.querySelector('[role="alert"]')?.textContent).toContain("Offline");
+    expect(tree?.querySelector('a[href="#/workspaces/w"]')?.textContent).toContain("Trails");
+    offline = false;
+    await follow("#/workspaces/w");
+    expect(tree?.querySelector('[role="alert"]')).toBeNull();
   });
 
   it("searches folded destinations from the keyboard and leaves the drawer on selection", async () => {

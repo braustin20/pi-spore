@@ -80,7 +80,6 @@ import {
   type ExternalAgents,
   type LandingButton,
   type NavigationRuns,
-  type ProjectAgentData,
   projectAgentHref,
   readWorkspaceTarget,
   type UseWorkspaceStatus,
@@ -1064,27 +1063,28 @@ function orderVisitedProjects(
   return [...ordered, ...byId.values()];
 }
 
-function useProjectAgentData(refreshKey?: string): ProjectAgentData {
+function useProjectAgentData(refreshKey?: string) {
   const { projects, workspaces, error } = useWorkspaceLists(false, refreshKey);
   const visits = useProjectAgentVisits();
   const ordered = useMemo(() => orderVisitedProjects(projects, visits), [projects, visits]);
-  return { projects: error ? undefined : ordered, workspaces };
+  return { projects: ordered, workspaces, error };
 }
 
 function useNavigation() {
-  const { projects, workspaces } = useProjectAgentData(useLocationHash());
+  const { projects, workspaces, error } = useProjectAgentData(useLocationHash());
   const statuses = useStatus(workspaces ?? []);
   const source = useRuns();
-  return useMemo(() => {
+  const groups = useMemo(() => {
     if (!projects || !workspaces || (source && !source.runs)) return undefined;
     return navigation(projects, workspaces, statuses, source);
   }, [projects, workspaces, statuses, source]);
+  return { groups, error };
 }
 
 function WorkspaceSidebar({ children }: { children: (content: SidebarContent) => ReactNode }) {
-  const groups = useNavigation();
+  const { groups, error } = useNavigation();
   return (
-    <NavigationSidebar groups={groups} external={external}>
+    <NavigationSidebar groups={groups} projectError={error} external={external}>
       {children}
     </NavigationSidebar>
   );
@@ -1189,7 +1189,7 @@ export const workspacesWeb: WebModule = {
         if (useRuns !== noRuns) throw new Error("The workspace runs source is set twice");
         useRuns = hook;
       },
-      useNavigation,
+      useNavigation: () => useNavigation().groups,
       CreateForm,
       useProjectAgentData,
     });

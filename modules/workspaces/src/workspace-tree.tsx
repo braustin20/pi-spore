@@ -263,9 +263,11 @@ function WorkRow({ row, current, archive, compact = false }: RowProps & { row: R
 
 function ProjectTree({
   groups,
+  error,
   current,
 }: {
   groups: readonly NavigationProject[] | undefined;
+  error: string | undefined;
   current: string;
 }) {
   const projects = groups?.map(({ project }) => project) ?? [];
@@ -292,7 +294,12 @@ function ProjectTree({
           </a>
         </Button>
       </div>
-      {!groups && <p className="px-2 text-muted">Loading projects…</p>}
+      {error && (
+        <Notice tone="fail">
+          {groups ? "Could not refresh projects" : "Could not load projects"}: {error}
+        </Notice>
+      )}
+      {!groups && !error && <p className="px-2 text-muted">Loading projects…</p>}
       {groups?.map((group) => (
         <ProjectBranch
           key={group.project.id}
@@ -369,10 +376,12 @@ function ProjectBranch({
 
 export function NavigationSidebar({
   groups,
+  projectError,
   external,
   children,
 }: {
   groups: readonly NavigationProject[] | undefined;
+  projectError: string | undefined;
   external: ExternalAgents | undefined;
   children: (content: SidebarContent) => ReactNode;
 }) {
@@ -424,7 +433,7 @@ export function NavigationSidebar({
       {children({
         title,
         destinations,
-        projects: <ProjectTree groups={groups} current={current} />,
+        projects: <ProjectTree groups={groups} error={projectError} current={current} />,
         external: external && (
           <div className="mb-1 border-y py-1 text-[13px] text-muted">
             <button
