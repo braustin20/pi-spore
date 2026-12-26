@@ -39,6 +39,7 @@ import {
   CutLaneRequest,
   DecideTaskPrRequest,
   DeclineLaneRequest,
+  defaultPipelineForBrief,
   FileQuestionRequest,
   MergeLaneRequest,
   OpenRunPrRequest,
@@ -514,7 +515,7 @@ export const bridgeModule: ServerModule = {
         ...(decline && request.review
           ? { review: { approvalId: decline.approvalId, tests: request.review.tests } }
           : {}),
-        pipeline: request.pipeline ?? "default",
+        pipeline: request.pipeline ?? defaultPipelineForBrief(brief),
         briefPath: request.brief,
         brief,
         askingAgentId: caller.agentId,

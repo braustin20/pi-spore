@@ -158,7 +158,11 @@ export function registerRunTools(pi: ExtensionAPI, client: BridgeClient, env: Br
         }),
       ),
       pipeline: Type.Optional(
-        Type.String({ minLength: 1, description: "Pipeline id; default: default" }),
+        Type.String({
+          minLength: 1,
+          description:
+            "Pipeline id; defaults to pr-conflict for PR conflict briefs, otherwise default",
+        }),
       ),
       model: Type.Optional(
         Type.String({

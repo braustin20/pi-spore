@@ -278,9 +278,11 @@ describe("the run PR", () => {
     const { brief, baseOid, headOid } = diverge(folder, run.line, staleSnapshot);
     const owner = { scope: "workspace" as const, id: run.workspaceId };
     await artifacts.write(owner, "repair.md", brief);
-    const { id } = await startLane(run, caller, "repair", {
+    const { id } = await runs.startLane(caller, {
+      name: "repair",
+      wave: 1,
       brief: "repair.md",
-      pipeline: "default",
+      ...(reject && { pipeline: "default" }),
     });
     const lane = () => laneOf(server, run.id, id);
     await until(async () => !!laneJob(server, id).error || (await lane()).state === "running");
@@ -313,6 +315,7 @@ describe("the run PR", () => {
     const { run, folder, origin, caller, owner, lane, revision, headOid, baseOid, server } =
       await repairLane({ staleSnapshot: true });
     expect(lane.state).toBe("passed");
+    expect(lane.pipeline).toBe("pr-conflict");
     const review = await artifacts.read(
       { scope: "workspace", id: lane.workspaceId as string },
       `pipelines/${lane.pipelineRunId}/review-1.diff`,
@@ -512,8 +515,19 @@ describe("the run PR", () => {
     const startTask = (pipeline: string, text = brief) =>
       server.request("POST", `/api/pipelines/workspaces/${id}/runs`, { pipeline, brief: text });
     expect((await startTask("p")).status).toBe(422);
+    const call = asAgent(server, await newWorkerChat(server, id), id);
+    await artifacts.write({ scope: "workspace", id }, "repair.md", brief);
     for (const reversed of [true, false]) {
-      const { run } = await json<{ run: PipelineRun }>(await startTask("light"), 201);
+      const { run } = await json<{ run: PipelineRun }>(
+        await call("POST", "pipelines", { brief: "repair.md" }),
+        201,
+      );
+      expect(run.pipelineId).toBe("pr-conflict");
+      expect(run.stages).toMatchObject([
+        { role: "worker", tier: "route" },
+        { role: "reviewer", rounds: 4 },
+        { gates: ["check", "test"], with_previous: true },
+      ]);
       const status = async () =>
         (
           await json<{ run: PipelineRun }>(

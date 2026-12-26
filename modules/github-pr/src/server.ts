@@ -487,7 +487,7 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
         }
         if (conflicts) {
           parts.push(
-            `PR #${pr.number} has conflicts with ${pr.base}. Get approval for a fresh PR-conflict task with the current tips, independent review, check and test. For a finished run use a new lane. Do not merge locally yourself.`,
+            `PR #${pr.number} has conflicts with ${pr.base}. Get approval for a fresh PR-conflict task on the pr-conflict pipeline with the current tips, independent review, check and test. For a finished run use a new lane. Do not merge locally yourself.`,
           );
         }
         parts.push(

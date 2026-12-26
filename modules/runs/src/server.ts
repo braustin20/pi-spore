@@ -23,6 +23,8 @@ import {
   type CutLaneRequest,
   cutAnswerLines,
   DeclineLaneBody,
+  defaultPipelineForBrief,
+  isPrConflictBrief,
   type Lane,
   type LaneState,
   type LaneStatus,
@@ -223,7 +225,6 @@ type LaneModelSubject = Static<typeof LaneModelSubject>;
 const RUN_PR = "run-pr";
 
 const DEFAULT_GATES = ["check", "test"];
-const DEFAULT_PIPELINE = "default";
 
 /**
  * A merge that changes one of these needs the project's `setup` action before the run's gates. The run's worktree
@@ -779,7 +780,8 @@ export const runsModule: ServerModule = {
 
     const startLane = async (caller: BridgeCaller, request: StartLaneRequest): Promise<Lane> => {
       const run = runOfCaller(caller);
-      await readBrief(run, request.brief);
+      const brief = await readBrief(run, request.brief);
+      const pipeline = request.pipeline ?? defaultPipelineForBrief(brief);
       const dependsOn = request.dependsOn ?? [];
       const known = new Set(lanesOf(run.id).map((lane) => lane.id));
       const stranger = dependsOn.find((laneId) => !known.has(laneId));
@@ -830,7 +832,7 @@ export const runsModule: ServerModule = {
           request.wave,
           JSON.stringify(dependsOn),
           request.brief,
-          request.pipeline ?? DEFAULT_PIPELINE,
+          pipeline,
           request.model ?? null,
           approval ? "approval" : "waiting",
           approval?.id ?? null,
@@ -847,7 +849,7 @@ export const runsModule: ServerModule = {
                 item.kind === "lane" &&
                 item.name === request.name &&
                 item.brief === request.brief &&
-                item.pipeline === (request.pipeline ?? DEFAULT_PIPELINE) &&
+                item.pipeline === pipeline &&
                 item.cardId === request.cardId,
             ),
           );
@@ -876,7 +878,7 @@ export const runsModule: ServerModule = {
       if (!REVISABLE.includes(lane.state)) throw notRevisable(lane);
       if (
         (lane.pipeline_run_id && pipelines.conflictOf(lane.pipeline_run_id)) ||
-        /^PR-conflict\b/.test(await readBrief(run, request.brief))
+        isPrConflictBrief(await readBrief(run, request.brief))
       )
         throw new ApiError(409, "conflict_bound", freshConflict);
       if (request.model) await pipelines.requireModel(request.model, caller.agentId);

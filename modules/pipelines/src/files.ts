@@ -100,9 +100,30 @@ gates = ["check", "test"]
 fail_first = "artifact"
 `;
 
+const PR_CONFLICT = `id = "pr-conflict"
+
+[[stage]]
+name = "implement"
+role = "worker"
+tier = "route"
+
+[[stage]]
+name = "review"
+role = "reviewer"
+rounds = 4
+fix_passes = 1
+
+[[stage]]
+name = "gates"
+with_previous = true
+gates = ["check", "test"]
+fail_first = "artifact"
+`;
+
 const BUILT_INS = [
   { id: "default", text: BUILT_IN_DEFAULT },
   { id: "light", text: BUILT_IN_LIGHT },
+  { id: "pr-conflict", text: PR_CONFLICT },
   { id: "revise", text: BUILT_IN_REVISE },
 ];
 

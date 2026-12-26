@@ -2,7 +2,12 @@ import { isDeepStrictEqual } from "node:util";
 import type { LegacyConflictEvidence, Projects } from "@pi-spore/mod-projects/server";
 import type { Workspaces } from "@pi-spore/mod-workspaces/server";
 import { ApiError } from "@pi-spore/module-api";
-import { ChangeComparison, parseJsonBody, type Workspace } from "@pi-spore/shared";
+import {
+  ChangeComparison,
+  isPrConflictBrief,
+  parseJsonBody,
+  type Workspace,
+} from "@pi-spore/shared";
 import Type, { type Static } from "typebox";
 import { type LegacyConflictBinding, legacyConflictTarget } from "./conflict-recovery.js";
 import type { Pipelines, PrConflictTarget } from "./contract.js";
@@ -58,8 +63,7 @@ export function refuseInactiveConflict(
   workspaceId: string,
   brief: string,
 ): void {
-  const first = brief.split("\n", 1)[0] ?? "";
-  if (!/^PR-conflict\b/.test(first)) return;
+  if (!isPrConflictBrief(brief)) return;
   const role = laneLookup?.(workspaceId) ? "lane" : "ordinary";
   throw ownershipRefusal(role, "it is inactive", "conflict_inactive");
 }
@@ -85,8 +89,8 @@ async function verifyPrConflictWithEvidenceInner(
   previous?: PreviousConflict,
   recovery?: ConflictRecoveryVerification,
 ): Promise<VerifiedPrConflict | undefined> {
+  if (!previous && !isPrConflictBrief(brief)) return undefined;
   const first = brief.split("\n", 1)[0] ?? "";
-  if (!previous && !/^PR-conflict\b/.test(first)) return undefined;
   const prefix = "PR-conflict: ";
   if (!first.startsWith(prefix))
     throw new ApiError(400, "bad_conflict", "Expected PR-conflict: followed by a JSON object");
