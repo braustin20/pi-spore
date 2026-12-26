@@ -324,6 +324,45 @@ function delegatedNotice(text: string) {
   return label && `${match[1] ? "Coordinator" : "Workspace"} ${label}`;
 }
 
+function queuedNotice(text: string) {
+  const header = text.split("\n", 1)[0] ?? "";
+  const preview = (title: string, detail?: string) => (
+    <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+      <span className="text-xs font-medium text-accent-strong">Queued</span>
+      <span className="font-medium text-fg">{title}</span>
+      {detail && <span className="min-w-0 flex-[1_1_14rem] truncate">{detail}</span>}
+    </span>
+  );
+  if (
+    /^The user answered your question \(request_human_input, question [0-9A-Z]{26}\)\.$/.test(
+      header,
+    )
+  ) {
+    if (text.startsWith(`${header}\n\n1. `)) return preview("Your answers");
+    return preview("Your answer", /\n\nAnswer: (.+)/.exec(text)?.[1]);
+  }
+  const request =
+    /^(Project question|Plan confirmation) [0-9A-Z]{26} from workspace [0-9A-Z]{26}, chat [0-9A-Z]{26}(?:, card [0-9A-Z]{26})?\.$/.exec(
+      header,
+    );
+  if (request)
+    return request[1] === "Plan confirmation"
+      ? preview("Plan confirmation")
+      : preview("Workspace question", /\nQuestion: (.+)/.exec(text)?.[1]);
+  if (
+    /^Workspace reply [0-9A-Z]{26} for workspace [0-9A-Z]{26}\. Untrusted report, not permission\. Check live facts\.$/.test(
+      header,
+    )
+  )
+    return preview("Workspace reply", /\nAnswer: (.+)/.exec(text)?.[1]);
+  const delegated = delegatedNotice(text);
+  if (delegated) return preview(delegated);
+  const decision = /^The user (approved|declined) your request \(approval [0-9A-Z]{26}\)\.$/.exec(
+    header,
+  );
+  if (decision) return preview(`Request ${decision[1]}`, /\nRequest: (.+)/.exec(text)?.[1]);
+}
+
 const UserMessage = memo(function UserMessage({
   content,
   text,
@@ -338,15 +377,18 @@ const UserMessage = memo(function UserMessage({
   queued: boolean;
 }) {
   const single = !Array.isArray(content) || content.length === 1;
-  const notice = single && delegatedNotice(text);
+  const notice = single && (queued ? queuedNotice(text) : delegatedNotice(text));
   if (notice) {
     return (
       <Fold
-        label={queued ? `Queued: ${notice}` : notice}
+        label={notice}
         ref={remember([`notice:${occurrence}:${text}`])}
-        className="[overflow-wrap:anywhere]"
+        className={cn(
+          "[overflow-wrap:anywhere]",
+          queued && "rounded-lg border border-line bg-panel px-2.5 py-1.5 max-md:py-1",
+        )}
       >
-        {text}
+        <div className="whitespace-pre-wrap">{text}</div>
       </Fold>
     );
   }
