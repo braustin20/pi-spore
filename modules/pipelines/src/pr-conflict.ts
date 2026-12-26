@@ -43,7 +43,6 @@ export interface ConflictRecoveryVerification {
 
 export interface VerifiedPrConflict {
   target: PrConflictTarget;
-  fingerprint?: string;
   legacy?: LegacyConflictEvidence;
 }
 
@@ -274,7 +273,7 @@ async function verifyPrConflictWithEvidenceInner(
   );
   if (lane) await verifyOne(worker, revision, undefined, resolution);
   checkOwnership();
-  return { target, ...(legacy && { fingerprint: legacy.fingerprint, legacy }) };
+  return { target, ...(legacy && { legacy }) };
 }
 
 export async function verifyPrConflictWithEvidence(

@@ -9,6 +9,7 @@ import type {
   Workspace,
 } from "@pi-spore/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { getRun as getPipeline, LIMIT } from "./pipelines-testing.js";
 import {
   actions,
   artifacts,
@@ -343,6 +344,30 @@ describe("the run PR", () => {
     expect(prCreates()).toHaveLength(1);
   });
 
+  it("refuses missing ownership for both the integration owner and its finished-run lane", async () => {
+    const { server, run, folder, caller } = await finishedRun("missing-ownership");
+    const { brief } = diverge(folder, run.line);
+    await artifacts.write({ scope: "workspace", id: run.workspaceId }, "repair.md", brief);
+    makeLegacy(server, await workspaceOf(server, run.workspaceId));
+    const { id } = await startLane(run, caller, "repair", {
+      brief: "repair.md",
+      pipeline: "default",
+    });
+    const job = () => laneJob(server, id);
+    await until(() => !!job().error);
+    expect(job().error).toContain(
+      "integration owner worktree: its legacy ownership record is missing",
+    );
+    const lane = await laneOf(server, run.id, id);
+    const workspace = await workspaceOf(server, lane.workspaceId as string);
+    makeLegacy(server, workspace);
+    server.services.jobs.retry(job().id);
+    await until(() => !!job().error && job().state === "waiting");
+    expect(job().error).toContain("lane worktree: its legacy ownership record is missing");
+    expect(await openApprovals(server)).toEqual([]);
+    expect(server.services.jobs.list({ kind: "pipelines.stage", key: workspace.id })).toEqual([]);
+  });
+
   it("does not integrate a resolution rejected by review", { timeout: 15_000 }, async () => {
     const { run, origin, lane, caller, headOid } = await repairLane(true);
     expect(lane.state).toBe("failed");
@@ -492,11 +517,7 @@ describe("the run PR", () => {
     expect(git(origin, "rev-parse", workspace.line as string)).toBe(headOid);
   });
 
-  it("recovers one legacy ordinary conflict only after exact Home approval", {
-    timeout: 15_000,
-  }, async () => {
-    const home = join(scratch, "legacy-home");
-    let server = await start({ home, script: { ...script, reviewer: [approve] } });
+  async function legacyConflict(server: TestServer) {
     const { projectId, folder } = await project(server, "legacy-ordinary", GREEN);
     const origin = join(scratch, "legacy-ordinary.git");
     git(scratch, "init", "-q", "--bare", origin);
@@ -531,12 +552,6 @@ describe("the run PR", () => {
       }),
       201,
     );
-    const current = async () =>
-      (
-        await json<{ run: PipelineRun }>(
-          await server.request("GET", `/api/pipelines/runs/${started.run.id}`),
-        )
-      ).run;
     expect(started.run.state).toBe("waiting_user");
     expect(started.run.workerAgentId).toBeUndefined();
     expect(server.services.jobs.list({ kind: "pipelines.stage", key: id })).toHaveLength(0);
@@ -544,6 +559,39 @@ describe("the run PR", () => {
       (approval) => approval.kind === "pipeline-legacy-conflict",
     );
     if (!filed) throw new Error("Missing legacy conflict approval");
+    return { projectId, folder, origin, workspace, brief, headOid, baseOid, started, filed };
+  }
+
+  it("stops without answering a legacy worker when the remote moves during its question", async () => {
+    const server = await start({ script: { worker: [{ ask: "Keep both edits?" }, "hang"] } });
+    const { origin, workspace, headOid, started, filed } = await legacyConflict(server);
+    await json(await decide(server, filed.id, "approve", {}));
+    const current = () => getPipeline(server, started.run.id);
+    await until(async () => !!(await current()).turns[0]?.question);
+    const turn = (await current()).turns[0];
+    if (!turn?.question) throw new Error("Missing worker question");
+    git(origin, "update-ref", "refs/heads/main", headOid);
+    const answer = asAgent(server, turn.question.askedAgentId, workspace.id);
+    const response = await answer("POST", "stage-answers", {
+      questionId: turn.question.id,
+      answer: "Keep both edits",
+    });
+    expect(response.status).toBe(409);
+    expect((await current()).state).toBe("stopped");
+    expect(
+      (await chat(server, turn.agentId)).some((line) => line.includes("Answer: Keep both edits")),
+    ).toBe(false);
+  });
+
+  it("recovers one legacy ordinary conflict only after exact Home approval", {
+    timeout: 15_000,
+  }, async () => {
+    const home = join(scratch, "legacy-home");
+    let server = await start({ home, script });
+    const { projectId, folder, origin, workspace, brief, headOid, baseOid, started, filed } =
+      await legacyConflict(server);
+    const { id, path } = workspace;
+    const current = () => getPipeline(server, started.run.id);
     expect(filed.subject).toEqual({ runId: started.run.id });
     expect(JSON.stringify(filed)).not.toContain(path);
     const stored = server.store.get<{ binding: string }>(
@@ -571,17 +619,30 @@ describe("the run PR", () => {
     if (!entry) throw new Error("Missing first server");
     await entry.agents.manager().stopAll();
     entry.server.close();
-    server = await start({ home, firstId: 1000, script: { ...script, reviewer: [approve] } });
+    server = await start({
+      home,
+      firstId: 1000,
+      script: { ...script, worker: [{ error: LIMIT }, "hang"] },
+    });
     expect((await current()).state).toBe("waiting_user");
     expect(server.services.jobs.list({ kind: "pipelines.stage", key: id })).toHaveLength(0);
     await json(
       await decide(server, filed.id, "approve", { subject: { runId: started.run.id } }),
       200,
     );
-    await until(async () => !!(await current()).workerAgentId);
+    await until(async () => {
+      const run = await current();
+      return !!run.blocked || run.state !== "running";
+    });
+    expect((await current()).state).toBe("running");
+    expect((await current()).blocked).toContain(LIMIT);
+    await json(await server.request("POST", `/api/pipelines/runs/${started.run.id}/retry`));
+    await until(async () => (await current()).turns[0]?.attempts === 2);
+    expect(await openApprovals(server)).toEqual([]);
     const [turn] = (await current()).turns;
     if (!turn) throw new Error("Missing worker");
     await deliveredWith(server, turn.agentId, "Server-verified PR conflict");
+    await deliveredWith(server, turn.agentId, "Your last turn failed");
     writeFileSync(join(path, "a.txt"), "feature + base edit\n");
     git(path, "add", "a.txt");
     const tree = git(path, "write-tree");

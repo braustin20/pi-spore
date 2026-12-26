@@ -981,8 +981,10 @@ fail_first = "artifact"
     enables one run; a private pipelines-owned binding pins the brief, identities, fingerprint, branch,
     PR, pins and approval. It is never backfilled or exposed, and decline, drift, stop or replay ends the
     attempt. A later repair run needs a new binding and Home confirmation. An unmarked run after an ended
-    attempt is accepted only after the same binding, ownership, PR and original-head recheck; drift refuses it. Public verification and lane, integration-owner, run-owner and ineligible starts never use
-    the exception. The binding is rechecked before dispatch, review, gates and final acceptance.
+    attempt is accepted only after the same binding, ownership, PR and original-head recheck; drift refuses it.
+    Public verification and lane, integration-owner, run-owner and ineligible starts never use the exception.
+    Ordinary stage errors still allow Retry within the approved run. Pipelines rechecks the binding and target
+    before dispatch, continuations (including stage answers), review, gates and final acceptance.
   - The nearest first-parent merge must have exactly the original head then the pinned base as parents. Linear
     fixes must descend from the checked result. Pin the clean head and gate definitions even for nonrepeatable
     tests. Review the result against both pinned commits, with one digest covering both omission inventories.

@@ -1471,6 +1471,10 @@ export const pipelinesModule: ServerModule = {
       return used?.state.pressure ? { model, notes: used.state.notes } : undefined;
     };
 
+    const isConflictError = (error: unknown) =>
+      error instanceof ApiError &&
+      (error.code.startsWith("conflict_") || error.code === "checkout_unavailable");
+
     const verifyRunConflict = async (
       run: RunRow,
       previous: Parameters<Pipelines["verifyPrConflict"]>[2],
@@ -1479,22 +1483,18 @@ export const pipelinesModule: ServerModule = {
       if (!review?.conflict) return undefined;
       const binding = recoveryBinding(run);
       try {
-        return (
-          await verifyPrConflictWithEvidence(
-            { projects, workspaces, laneLookup, readConflict },
-            run.workspace_id,
-            run.brief,
-            previous,
-            binding ? { binding, allowFetch: true } : undefined,
-          )
-        )?.target;
+        const verified = await verifyPrConflictWithEvidence(
+          { projects, workspaces, laneLookup, readConflict },
+          run.workspace_id,
+          run.brief,
+          previous,
+          binding ? { binding, allowFetch: true } : undefined,
+        );
+        if (binding && !isDeepStrictEqual(binding, recoveryBinding(requireRun(run.id))))
+          throw invalidRecovery();
+        return verified?.target;
       } catch (error) {
-        if (!review.legacyRecovery) throw error;
-        if (
-          error instanceof ApiError &&
-          (error.code.startsWith("conflict_") || error.code === "checkout_unavailable")
-        )
-          throw error;
+        if (!review.legacyRecovery || isConflictError(error)) throw error;
         throw new ApiError(
           409,
           "conflict_recovery_failed",
@@ -1505,14 +1505,20 @@ export const pipelinesModule: ServerModule = {
 
     const verifyDispatch = async (run: RunRow) => {
       const review = prOf(run);
-      if (!review?.conflict) return;
+      if (!review?.conflict) {
+        if (review?.legacyRecovery || recoveryRow(run.id)) throw invalidRecovery();
+        return;
+      }
       const target = review.conflict;
       if (run.stage_index === 0) {
         await verifyRunConflict(run, { target, revision: target.headOid });
         return;
       }
       const revision = review.headId ?? review.ancestor;
-      if (!revision) throw new Error("Missing verified revision for the conflict fix");
+      if (!revision) {
+        if (review.legacyRecovery) throw invalidRecovery();
+        throw new Error("Missing verified revision for the conflict fix");
+      }
       await verifyResolution(run, review, revision);
     };
 
@@ -1835,6 +1841,7 @@ export const pipelinesModule: ServerModule = {
     const requireClean = async (run: RunRow, pinned: boolean) => {
       const files = await uncommittedFiles(run.workspace_id);
       if (!files.length) return;
+      if (prOf(run)?.legacyRecovery) throw invalidRecovery();
       const count = files.length === 1 ? "1 file" : `${files.length} files`;
       const remedy = pinned
         ? "Restore the clean revision, then Retry."
@@ -1866,6 +1873,8 @@ export const pipelinesModule: ServerModule = {
 
     const prepareSnapshot = async (run: RunRow, review?: PrReview) => {
       const snapshot = await gateSnapshot(run, !!review?.conflict);
+      if (review?.legacyRecovery && snapshot && snapshot.head !== review.headId)
+        throw invalidRecovery();
       if (review?.conflict && (!snapshot || snapshot.head !== review.headId))
         throw new Error("Expected check and test on the verified resolution commit");
       return () => {
@@ -1898,6 +1907,9 @@ export const pipelinesModule: ServerModule = {
         gateSnapshot(run, true),
         requireClean(run, true),
       ]);
+      const review = prOf(run);
+      if (review?.legacyRecovery && snapshot && snapshot.head !== review.headId)
+        throw invalidRecovery();
       if (
         !pipeline ||
         "error" in pipeline ||
@@ -1913,12 +1925,7 @@ export const pipelinesModule: ServerModule = {
 
     const checkGate = async (run: RunRow) => {
       await verifySnapshot(run);
-      const review = prOf(run);
-      if (review?.legacyRecovery && review.conflict) {
-        const revision = review.headId ?? review.ancestor;
-        if (!revision) throw new Error("Missing verified revision for the conflict gate");
-        await verifyResolution(run, review, revision);
-      }
+      if (prOf(run)?.legacyRecovery) await verifyDispatch(run);
       if (requireRun(run.id).state !== "running") throw new Error("Pipeline is no longer running");
     };
 
@@ -2430,12 +2437,7 @@ export const pipelinesModule: ServerModule = {
         if (problem) throw new ApiError(409, "missing_proof", problem);
       }
       await verifySnapshot(run);
-      const review = prOf(run);
-      if (review?.legacyRecovery && review.conflict) {
-        const revision = review.headId ?? review.ancestor;
-        if (!revision) throw new Error("Missing verified revision for the conflict recheck");
-        await verifyResolution(run, review, revision);
-      }
+      if (prOf(run)?.legacyRecovery) await verifyDispatch(run);
       return () => {
         const current = requireRun(run.id);
         requireNewest(current);
@@ -2772,7 +2774,7 @@ export const pipelinesModule: ServerModule = {
       // what this step would give them now.
       const continued = open.filter((turn) => turn.retry_error !== null);
       if (
-        open.some((turn) => turn.role === "worker") &&
+        (prOf(run)?.legacyRecovery || open.some((turn) => turn.role === "worker")) &&
         (continued.length || wasPaused || checkpoint.boot !== bootId)
       )
         await verifyDispatch(run);
@@ -3210,6 +3212,7 @@ export const pipelinesModule: ServerModule = {
         try {
           return await step(context);
         } catch (error) {
+          if (!isConflictError(error)) throw error;
           const run = loadRun(context.subject.runId);
           if (!run || (!prOf(run)?.legacyRecovery && !recoveryRow(run.id))) throw error;
           return {
@@ -3476,19 +3479,37 @@ export const pipelinesModule: ServerModule = {
       return asked;
     };
 
-    const answerStage = (caller: BridgeCaller, request: AnswerStageRequest): StageQuestion => {
-      const question = loadQuestion(request.questionId);
+    const requireOpenQuestion = (caller: BridgeCaller, questionId: string) => {
+      const question = loadQuestion(questionId);
       if (!question)
-        throw new ApiError(404, "question_not_found", `No stage question ${request.questionId}`);
+        throw new ApiError(404, "question_not_found", `No stage question ${questionId}`);
       if (question.asked_agent_id !== caller.agentId)
         throw new ApiError(403, "not_asked", `Question ${question.id} was asked of another chat`);
       if (question.state !== "open")
         throw new ApiError(409, "question_answered", `Question ${question.id} has an answer`);
       const run = requireRun(question.run_id);
-      const turn = turnById(question.turn_id) as TurnRow;
-      if (run.state !== "running" || turn.report !== null || turn.error !== null)
+      const turn = turnById(question.turn_id);
+      if (run.state !== "running" || turn?.report !== null || turn.error !== null)
         throw new ApiError(409, "turn_closed", `The turn of question ${question.id} is closed`);
+      return { question, run };
+    };
+
+    const answerStage = async (
+      caller: BridgeCaller,
+      request: AnswerStageRequest,
+    ): Promise<StageQuestion> => {
+      const { run } = requireOpenQuestion(caller, request.questionId);
+      if (prOf(run)?.legacyRecovery || recoveryRow(run.id)) {
+        try {
+          await verifyDispatch(run);
+        } catch (error) {
+          requireOpenQuestion(caller, request.questionId);
+          stop(run.id, "The legacy conflict target could not be verified; the run stopped.");
+          throw error;
+        }
+      }
       const answered = host.store.transaction(() => {
+        const { question } = requireOpenQuestion(caller, request.questionId);
         host.store.run(
           "UPDATE pipelines_questions SET answer = ?, state = 'answered', answered_at = ? WHERE id = ?",
           request.answer,
