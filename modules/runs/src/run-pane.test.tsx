@@ -182,7 +182,7 @@ afterEach(() => {
   page.remove();
 });
 
-async function mount(id: string) {
+async function mount(id: string, tabId = "run") {
   const tabs: WorkspaceTab[] = [];
   runsWeb.setup({
     provide: () => {},
@@ -194,7 +194,7 @@ async function mount(id: string) {
       addTab: (tab: WorkspaceTab) => tabs.push(tab),
     }),
   } as unknown as WebHost);
-  const Tab = tabs.find((tab) => tab.id === "run")?.component;
+  const Tab = tabs.find((tab) => tab.id === tabId)?.component;
   if (!Tab) throw new Error("Run tab not registered");
   const listeners = new Map<string, (event: unknown) => void>();
   const api = {
@@ -211,7 +211,9 @@ async function mount(id: string) {
         <ApiContext value={api}>
           <Tab
             key={workspaceId}
-            workspace={{ id: workspaceId, name: "Export orders" } as Workspace}
+            workspace={
+              { id: workspaceId, projectId: "project", name: "Export orders" } as Workspace
+            }
             chatId="middle"
           />
         </ApiContext>,
@@ -235,6 +237,46 @@ async function mount(id: string) {
   const links = () => [...page.querySelectorAll("a")].map((link) => link.getAttribute("href"));
   return { open, send, listeners, select, agents, links };
 }
+
+it("separates lane failure from stage progress and inspects the linked worker in place", async () => {
+  const source = "#/workspaces/export/chats/middle";
+  window.location.hash = source;
+  const { send, open, links } = await mount("export", "work");
+  await send("runs:list", parent);
+  await send("pipelines:export", { ...single, workspaceId: "export" });
+  await send("pipelines:csv", writer);
+  await send("pipelines:button", { ...single, workspaceId: "button" }, download);
+  expect(page.textContent).toContain("0 of 2 merged");
+  expect(page.textContent).toContain("Pipeline · Blocked");
+  expect(page.querySelector("details:nth-of-type(2) summary")?.textContent).toContain("Failed");
+  expect(links()).toContain("#/workspaces/button?pane=pipeline&run=button1");
+  const worker = [...page.querySelectorAll("button")].find((button) =>
+    button.textContent?.includes("CSV writer"),
+  );
+  await act(async () => worker?.click());
+  expect(window.location.hash).toBe(`${source}?pane=inspect%3Aworker`);
+  await act(async () => {
+    window.location.hash = "#/workspaces/button/chats/middle";
+  });
+  await open("button");
+  await send("runs:list", parent);
+  await send("pipelines:button", { ...single, workspaceId: "button" }, download);
+  expect(page.textContent).toContain("Step 2 of 2");
+  expect(page.textContent).not.toContain("CSV writer");
+  expect(links()).toContain(
+    "#/workspaces/button/chats/middle?pane=pipeline&run=button1&gate=verify&round=2",
+  );
+  await open("labels");
+  await send("runs:list", parent);
+  await send("pipelines:labels", single);
+  expect(page.textContent).toContain("All complete");
+  const history = [...page.querySelectorAll("details")].at(-1) as HTMLDetailsElement;
+  await act(async () => {
+    history.open = true;
+    history.dispatchEvent(new Event("toggle"));
+  });
+  expect(history.textContent).toContain("Added column labels");
+});
 
 it("orders parallel lane handoffs and targets the blocking finding, stalled turn and latest failed gate", async () => {
   const { send, links, agents, listeners } = await mount("export");

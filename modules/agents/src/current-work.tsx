@@ -1,8 +1,8 @@
 import { useApi } from "@pi-spore/module-api";
 import { COLUMN_TITLES, ProjectStatus, parse } from "@pi-spore/shared";
-import { Button, cn, Dialog, MenuItem, MenuLabel, Tooltip } from "@pi-spore/ui";
-import { ChevronRight, RefreshCw } from "lucide-react";
-import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { AgentSpore, Button, cn, Dialog, MenuItem, MenuLabel, Tooltip } from "@pi-spore/ui";
+import { BookOpen, ChevronRight, PanelRightClose, PanelRightOpen, RefreshCw } from "lucide-react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { ChatMenu, PhoneSheet } from "./phone-row.js";
 
 function useProjectStatus(projectId: string) {
@@ -107,7 +107,7 @@ function summary({
 
 function Row({ label, children, warn }: { label: string; children: ReactNode; warn?: boolean }) {
   return (
-    <div className="grid gap-x-3 @min-[22rem]:grid-cols-[6rem_minmax(0,1fr)]">
+    <div className="grid gap-x-3 @min-[24rem]:grid-cols-[6rem_minmax(0,1fr)]">
       <span className={cn("font-medium", warn ? "text-warn" : "text-muted")}>{label}</span>
       <div>{children}</div>
     </div>
@@ -349,54 +349,85 @@ export function PhoneProjectMenu({
   );
 }
 
-export function CurrentWork({ projectId }: { projectId: string }) {
+export function CurrentWork({
+  projectId,
+  name,
+  memoryHref,
+}: {
+  projectId: string;
+  name: string;
+  memoryHref: string;
+}) {
   const { status, counts, refreshing, refresh } = useProjectStatus(projectId);
-  const ordinary = status && status !== "unavailable" && <WorkRows status={status} />;
-  const [expanded, setExpanded] = useState(false);
-  const id = useId();
+  const [expanded, setExpanded] = useState(true);
   return (
-    <>
-      <div className="flex shrink-0 flex-wrap items-center gap-x-3 border-b border-line bg-panel px-3 py-1 max-md:py-0">
+    <aside
+      aria-label="Project work"
+      className={cn(
+        "@container flex shrink-0 flex-col border-l border-line bg-panel text-[13px] [overflow-wrap:anywhere]",
+        expanded ? "w-[min(352px,44%)]" : "w-10",
+      )}
+    >
+      <div className="flex h-[54px] shrink-0 items-center justify-between border-b border-line px-1">
+        {expanded && (
+          <span className="ml-4 flex h-full items-center border-b-2 border-accent font-medium">
+            Work
+          </span>
+        )}
         <Button
-          size="sm"
+          size="icon-sm"
           variant="ghost"
-          className="px-1 text-sm text-fg"
           aria-expanded={expanded}
-          aria-controls={id}
+          aria-label={expanded ? "Hide work" : "Show work"}
           onClick={() => setExpanded(!expanded)}
         >
-          <ChevronRight aria-hidden="true" className={cn(expanded && "rotate-90")} />
-          Current work
+          {expanded ? <PanelRightClose /> : <PanelRightOpen />}
         </Button>
-        <span
-          aria-live="polite"
-          className={cn(
-            "min-w-0 flex-1 text-xs text-muted @max-lg:order-last @max-lg:basis-full @max-lg:px-1 @max-lg:pb-2",
-            status === "unavailable" && "text-warn",
-          )}
-        >
-          {counts}
-        </span>
-        <Tooltip label="Refresh current work" side="bottom">
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            className="ml-auto"
-            aria-label="Refresh current work"
-            aria-busy={refreshing}
-            onClick={refresh}
+      </div>
+      {expanded && (
+        <div className="overflow-y-auto p-5 [scrollbar-width:thin] @max-xs:p-3">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="m-0 text-[17px] font-semibold">Current work</h2>
+            <Tooltip label="Refresh current work" side="bottom">
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                className="ml-auto"
+                aria-label="Refresh current work"
+                aria-busy={refreshing}
+                onClick={refresh}
+              >
+                <RefreshCw aria-hidden="true" className={cn(refreshing && "animate-spin")} />
+              </Button>
+            </Tooltip>
+          </div>
+          <div
+            aria-live="polite"
+            className={cn("mt-1 text-muted", status === "unavailable" && "text-warn")}
           >
-            <RefreshCw aria-hidden="true" className={cn(refreshing && "animate-spin")} />
-          </Button>
-        </Tooltip>
-      </div>
-      <div
-        id={id}
-        hidden={!expanded}
-        className="max-h-[min(36%,25rem)] overflow-y-auto overscroll-contain border-b border-line bg-panel text-sm empty:border-0 [overflow-wrap:anywhere] [scrollbar-width:thin]"
-      >
-        {expanded && ordinary && <div className="flex flex-col gap-2 px-4 py-3">{ordinary}</div>}
-      </div>
-    </>
+            {name} · {counts}
+          </div>
+          {status && status !== "unavailable" && (
+            <div className="mt-5 flex flex-col gap-4">
+              <WorkRows status={status} />
+            </div>
+          )}
+          <div className="my-5 flex items-center gap-3 border-y border-line py-5">
+            <AgentSpore projectId={projectId} className="size-9 shrink-0" />
+            <div>
+              {name}
+              <div className="text-xs text-muted">Project Agent</div>
+            </div>
+          </div>
+          <a
+            className="flex items-center gap-2 text-fg no-underline hover:text-accent-strong"
+            href={memoryHref}
+          >
+            <BookOpen className="size-4 text-muted" /> Memory
+            <ChevronRight className="ml-auto size-3 text-muted" />
+          </a>
+        </div>
+      )}
+    </aside>
   );
 }

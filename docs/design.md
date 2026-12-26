@@ -117,7 +117,8 @@ Status colors are kept apart from the accent, so "selected" never reads as "ok" 
 - **Project Agent:** open from Agents or Workspaces. The header names the project and Project Agent. Status belongs
   to the chat. The conversation picker labels Viewing and Active separately and offers New chat but no side chats.
   An older conversation shows Make active instead of the composer.
-  **Current work** shows live priority counts. On desktop it expands inline. On phones it sits first in Chat
+  **Current work** shows live priority counts. On desktop it opens in the collapsible Work column beside chat.
+  On phones it sits first in Chat
   actions (⋯) and opens a scrollable sheet. Both show decisions, cards, prerequisites, workspaces, pipelines,
   last-known PRs and Refresh.
 - **Memory:** beside Chat on desktop and below Current work in phone chat actions. Chat opens first.
@@ -151,8 +152,8 @@ Status colors are kept apart from the accent, so "selected" never reads as "ok" 
   or the selected conversation otherwise. Tap it or the chevron to open the same picker as a bottom sheet.
   Projects & agents and Workspaces follow the chats. The context percentage opens token details when known.
   Chat actions includes Close this chat. Project Agent chats have no tabs or work strip below the bar.
-  Workspace Chat actions starts with Workspace tools: Details, then the registered tabs in order.
-  A tool opens over the chat. Switch tabs inside the sheet or tap Back to return to the same draft.
+  The workspace tools button opens Work. Chat actions also lists the workspace tools in order.
+  A tool opens over the chat, with its tabs in the same app bar. Switch tabs or tap Back to return to the same draft.
   Desktop and phone keep unsent images in tab memory across page and chat switches.
 - **Composer:** the rounded, translucent box floats over the conversation. A quiet row above it shows
   the current activity and elapsed time. Away from the bottom a round down arrow at the right jumps to the
@@ -191,8 +192,13 @@ Status colors are kept apart from the accent, so "selected" never reads as "ok" 
   Images the agent links by path show the same way with the path under them. A remote image is a small box with
   its host and a Load button (ADR 0061).
   With no workspace selected, the middle shows the "Start a workspace" form.
-- **Right panel:** a "Details" tab (workspace info, rename, park, resume, archive, then the module panels Actions
-  and Unity as collapsible sections), a "Changes" tab, a "PR" tab, a "Pipeline" tab, a "Run" tab and a "Terminals" tab. The Changes tab is wide: a scope
+- **Right panel:** Work opens first. Progress groups parallel stages. For a coordinator, Phases shows lanes
+  by wave, with each lane's own pipeline inside. Expand a step or Activity history for details. Choosing a
+  stage agent in Work shows a read-only transcript with Return instead of a composer. Team highlights the
+  selected agent. Changes and an existing PR sit beside Work. More workspace tools includes all tabs:
+  Details (workspace info, rename, park, resume, archive, Actions and Unity), Changes, PR even before
+  publishing, Pipeline, Run, Artifacts and Terminals. Without the runs module, Details opens first.
+  The Changes tab is wide: a scope
   select, the file list with status chips and `DiffCount`, and the diff with line numbers, `--diff-add` and
   `--diff-del` tinted rows, and code colored with role tokens. A comment button sits on each line's left edge. The Terminals tab widens the column to 40rem (at most
   half the window) and shows a tab per terminal with a status dot and a close button, a new button, a font button

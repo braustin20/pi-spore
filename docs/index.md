@@ -277,8 +277,9 @@ section, update this map in the same change.
 - [0218](decisions/0218-project-agent.md): One Project Agent per project, with separate planner chats.
   Accepted; changes the entry and identity in 0174; amended by 0219, 0220, 0249 and 0250.
 - [0219](decisions/0219-project-status.md): Planners read live project status on demand through a read-only tool.
-  Accepted; amends 0174 and 0218; amended by 0223, 0250 and 0251.
-  - [0251](decisions/0251-phone-current-work.md): Put Current work in phone chat actions. Accepted; amends 0219.
+  Accepted; amends 0174 and 0218; amended by 0223, 0250, 0251 and 0260.
+  - [0251](decisions/0251-phone-current-work.md): Put Current work in phone chat actions. Accepted; amends 0219;
+    amended by 0260 for desktop.
 - [0220](decisions/0220-portable-project-memory.md): Private Project Agent notes and explicit global preferences
   in portable Markdown. Accepted; amends 0218; amended by 0221, 0223, 0225 and 0229.
 - [0221](decisions/0221-project-agent-memory-writes.md): Scoped Project Agent memory writes with source attribution
@@ -360,6 +361,8 @@ section, update this map in the same change.
   PR base. Accepted.
 - [0259](decisions/0259-list-first-workspaces.md): Workspace routes open grouped lists, with explicit links
   to the live graph. Accepted; amends 0176.
+- [0260](decisions/0260-desktop-current-work.md): Put Current work beside the desktop Project Agent chat.
+  Accepted; amends 0219 and 0251.
 
 ## Hermes operator docs
 

@@ -40,6 +40,7 @@ export function pipelineStatus(run: PipelineRun, turns = run.turns) {
   if (run.state === "failed") return "Failed";
   if (run.state === "stopped") return "Cancelled";
   if (run.state === "waiting_user") return "Waiting for you";
+  if (run.recheck) return "Waiting for recheck";
   if (run.blocked) return "Blocked";
   if (run.paused) return "Paused";
   const open = turns.filter((turn) => !turn.report && !turn.error);
@@ -185,7 +186,7 @@ export interface ActivityEntry {
   time: number;
   title: string;
   detail: string;
-  link?: { label: string; href: string };
+  link?: { label: string; href: string; agentId?: string };
 }
 
 function reportTitle(turn: PipelineTurn) {
@@ -221,7 +222,11 @@ export function activity(context: Context, pipelines: Pipelines, links: Destinat
         detail: `${lane ? `${lane.name} · ` : ""}${finding?.title ?? turn.report.summary}`,
         link: finding
           ? { label: "Finding", href: links.pipeline(run, { turnId: turn.id, finding: index + 1 }) }
-          : { label: "Transcript", href: transcript(run.workspaceId, turn.agentId) },
+          : {
+              label: "Transcript",
+              href: transcript(run.workspaceId, turn.agentId),
+              agentId: turn.agentId,
+            },
       });
     }
     if (run.endedAt !== undefined && !active(run))
@@ -263,7 +268,11 @@ export function activity(context: Context, pipelines: Pipelines, links: Destinat
         title: "Lane asked coordinator",
         detail: `${lane?.name ?? question.laneId} · ${question.question}`,
         ...(lane?.workspaceId && {
-          link: { label: "Transcript", href: transcript(lane.workspaceId, question.agentId) },
+          link: {
+            label: "Transcript",
+            href: transcript(lane.workspaceId, question.agentId),
+            agentId: question.agentId,
+          },
         }),
       });
     }

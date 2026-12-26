@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { type ApiClient, ApiContext, type WebHost } from "@pi-spore/module-api";
 import { type Agent, type ChatMessage, emptyChat, type Workspace } from "@pi-spore/shared";
-import { PHONE_QUERY, PhoneHeaderSlot, TooltipProvider } from "@pi-spore/ui";
+import { openPane, PHONE_QUERY, PhoneHeaderSlot, TooltipProvider } from "@pi-spore/ui";
 import type { ComponentType } from "react";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -80,6 +80,7 @@ describe("chat panels", () => {
       getBlob: async () => new Blob(),
       send: vi.fn(async () => ({})),
       subscribe: (topic: string, onEvent: (event: unknown) => void) => {
+        if (topic === "agents:list") onEvent({ type: "snapshot", agents });
         const selected = agents.find((chat) => topic === `agent:${chat.id}`);
         if (selected) {
           emit = onEvent;
@@ -475,6 +476,54 @@ describe("chat panels", () => {
     update([{ role: "assistant", content: "More history" }]);
     resize();
     expect(geometry.top).toBe(900);
+  });
+
+  it("inspects a busy stage read-only and restores the draft, image and reading mode on Return and Back", async () => {
+    const resize = controlResize();
+    const stage: Agent = { ...agent, kind: "stage", role: "worker", id: "stage", status: "busy" };
+    window.location.hash = "#/workspaces/w1/chats/a1";
+    writeDraft(localStorage, agent.id, "Unsent");
+    const { scroller, section, select, send, update } = await renderChat([], false, [agent, stage]);
+    await attachImage(section);
+    const initial = scrollGeometry(scroller, () => 1200);
+    resize();
+    initial.scroll(310);
+    const navigate = (action: () => void) =>
+      act(async () => {
+        const changed = new Promise<void>((resolve) =>
+          window.addEventListener("hashchange", () => resolve(), { once: true }),
+        );
+        action();
+        await changed;
+      });
+    for (const back of [false, true]) {
+      await navigate(() => openPane("inspect:stage"));
+      expect(container?.textContent).toContain("Viewing worker chat · Read only");
+      expect(
+        container?.querySelector(
+          'textarea, [data-testid=panel], [title="Abort the current turn"], [aria-label="Chat actions"], [aria-label^="Switch conversation"]',
+        ),
+      ).toBeNull();
+      const exit = [...document.querySelectorAll("button")].find((button) =>
+        button.textContent?.includes("Return"),
+      );
+      await navigate(() => (back ? window.history.back() : exit?.click()));
+      expect(window.location.hash).toBe("#/workspaces/w1/chats/a1");
+      expect(container?.querySelector("textarea")?.value).toBe("Unsent");
+      expect(container?.querySelector('img[alt="draft.png"]')).not.toBeNull();
+      const restored = container?.querySelector("section .overflow-y-auto") as HTMLElement;
+      let height = 1200;
+      const geometry = scrollGeometry(restored, () => height);
+      resize();
+      height += 100;
+      update([]);
+      expect(geometry.top).toBe(back ? 900 : 310);
+      geometry.scroll(900);
+    }
+    expect(send).toHaveBeenCalledTimes(1);
+    await select(stage.id);
+    expect(container?.querySelector("textarea")).not.toBeNull();
+    expect(container?.querySelector('[title="Abort the current turn"]')).not.toBeNull();
   });
 
   it("keeps a phone reader's small move through live updates and resumes at the bottom", async () => {

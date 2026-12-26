@@ -479,6 +479,12 @@ export const runsWeb: WebModule = {
       },
     });
     view.addTab({
+      id: "work",
+      title: "Work",
+      order: -1,
+      component: (props) => <RunPane {...props} work renderGraph={graph} />,
+    });
+    view.addTab({
       id: "run",
       title: "Run",
       order: 7,

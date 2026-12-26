@@ -135,7 +135,7 @@ async function fixture(browser) {
     throw error;
   });
   await page.clock.setFixedTime(10000);
-  await page.goto(`${origin}/#/workspaces/w0`);
+  await page.goto(`${origin}/#/workspaces/w0?pane=details`);
   await page.getByText("Earlier prompt 39", { exact: true }).waitFor();
   await page.getByLabel("Run check-15").waitFor();
   await page.getByText("Loading workspace").waitFor({ state: "hidden" });

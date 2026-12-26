@@ -17,6 +17,7 @@ import {
   PhoneHeader as AppHeader,
   Button,
   Chip,
+  closePane,
   cn,
   EmptyState,
   MenuItem,
@@ -27,9 +28,10 @@ import {
   Tooltip,
   useConfirm,
   useFollowBottom,
+  usePane,
   usePhone,
 } from "@pi-spore/ui";
-import { ArrowDown, Check, Eye, MessageSquare } from "lucide-react";
+import { ArrowDown, ArrowLeft, Check, Eye, MessageSquare, PanelRight } from "lucide-react";
 import {
   type ComponentType,
   useCallback,
@@ -171,6 +173,9 @@ function ChatPane({
   const { confirm, dialog } = useConfirm();
 
   const archived = workspace.state === "archived";
+  const pane = usePane();
+  const inspect = !projectAgent && pane?.startsWith("inspect:") ? pane.slice(8) : undefined;
+  const [stage, setStage] = useState<Agent | null>();
 
   const load = useCallback(async () => {
     try {
@@ -198,6 +203,14 @@ function ChatPane({
   useEffect(
     () =>
       api.subscribe("agents:list", (event) => {
+        // A coordinator can inspect a stage from a lane without opening that workspace.
+        if (inspect)
+          setStage(
+            (previous) =>
+              reduceAgentList(previous ? [previous] : [], event).find(
+                (agent) => agent.id === inspect && agent.kind === "stage",
+              ) ?? null,
+          );
         setChats(
           (current) =>
             current &&
@@ -206,12 +219,15 @@ function ChatPane({
             ),
         );
       }),
-    [api, workspaceId],
+    [api, workspaceId, inspect],
   );
 
   const current = chats?.find((chat) => chat.kind === "worker" && chat.active);
-  const selected =
-    chats?.find((chat) => chat.id === chatId) ?? current ?? (archived ? chats?.[0] : undefined);
+  const selected = inspect
+    ? stage?.id === inspect
+      ? stage
+      : undefined
+    : (chats?.find((chat) => chat.id === chatId) ?? current ?? (archived ? chats?.[0] : undefined));
   const plannerBusy = workspace.planner && current !== undefined && isWorking(current);
 
   const startChat = (kind: "worker" | "side", fork: boolean) => {
@@ -247,6 +263,14 @@ function ChatPane({
       .catch((caught: unknown) => setError(message(caught)));
   };
 
+  if (!selected && inspect)
+    return (
+      <EmptyState
+        icon={Eye}
+        title={stage === null ? "Stage chat unavailable" : "Loading stage chat…"}
+        action={<Button onClick={closePane}>Return</Button>}
+      />
+    );
   if (!selected) {
     return (
       <>
@@ -298,10 +322,11 @@ function ChatPane({
     );
   }
   return (
-    <>
+    <div className="flex h-full min-h-0">
       {dialog}
       <ChatView
-        key={selected.id}
+        key={inspect ? `inspect:${selected.id}` : selected.id}
+        inspection={!!inspect}
         workspace={workspace}
         agentId={selected.id}
         drafts={drafts}
@@ -330,7 +355,14 @@ function ChatPane({
         onDismissOuterError={() => setError(undefined)}
         onChatChanged={() => void load()}
       />
-    </>
+      {!phone && projectAgent && (
+        <CurrentWork
+          projectId={workspace.projectId}
+          name={projectAgent.name}
+          memoryHref={projectAgent.memoryHref(selected.id)}
+        />
+      )}
+    </div>
   );
 }
 
@@ -342,6 +374,7 @@ let shownChat: string | undefined;
 
 /** One chat: its messages, dialogs, and composer. An older worker chat has a read-only strip in place of the composer. */
 function ChatView({
+  inspection,
   workspace,
   projectAgent,
   phoneDestinations,
@@ -353,6 +386,7 @@ function ChatView({
   onDismissOuterError,
   onChatChanged,
 }: {
+  inspection: boolean;
   workspace: Workspace;
   projectAgent: WorkspaceMainProps["projectAgent"];
   phoneDestinations: WorkspaceMainProps["phoneDestinations"];
@@ -371,10 +405,12 @@ function ChatView({
   const [state, dispatch] = useReducer(reducePage, undefined, emptyPage);
   const [renaming, setRenaming] = useState(false);
   const [error, setError] = useState<string | undefined>();
-  const [draft] = useState(() => drafts.get(agentId) ?? createChatDraft(agentId));
+  const [draft] = useState(() =>
+    inspection ? createChatDraft(agentId) : (drafts.get(agentId) ?? createChatDraft(agentId)),
+  );
   useLayoutEffect(() => {
-    drafts.set(agentId, draft);
-  }, [drafts, agentId, draft]);
+    if (!inspection) drafts.set(agentId, draft);
+  }, [drafts, agentId, draft, inspection]);
   const follow = useFollowBottom(phone, state, state.agent && draft.reading);
   const controls = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -415,6 +451,7 @@ function ChatView({
   useEffect(() => {
     return api.subscribe(`agent:${agentId}`, (event) => {
       dispatch(event);
+      if (inspection) return;
       if ((event as { type?: string }).type === "agent") changed.current();
       // A reply that ends while the user watches this chat does not wait for them on Home.
       const pi = (event as { type?: string; event?: { type?: string; aborted?: boolean } }).event;
@@ -428,7 +465,7 @@ function ChatView({
           .catch((caught: unknown) => console.error(`pi-spore: mark seen: ${message(caught)}`));
       }
     });
-  }, [api, agentId]);
+  }, [api, agentId, inspection]);
 
   const call = useCallback(
     (method: "POST", path: string, body?: unknown) =>
@@ -446,7 +483,7 @@ function ChatView({
   const { agent, chat, children, dialogs, contextUsage } = state;
   const busy = chat.busy || agent?.status === "busy";
   const older = agent?.kind === "worker" && !agent.active;
-  const active = workspace.state === "active" && agent?.active === true;
+  const active = !inspection && workspace.state === "active" && agent?.active === true;
 
   const canCompact = !busy && active;
   const canStop =
@@ -506,7 +543,17 @@ function ChatView({
   const actions = (
     <>
       {meter}
-      {phone && projectAgent ? (
+      {!inspection && phoneTools && (
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label="Open workspace tools"
+          onClick={() => openPane("work")}
+        >
+          <PanelRight />
+        </Button>
+      )}
+      {inspection ? null : phone && projectAgent ? (
         <PhoneProjectMenu
           projectId={workspace.projectId}
           memoryHref={projectAgent.memoryHref(agentId)}
@@ -523,7 +570,9 @@ function ChatView({
     </>
   );
 
-  const picker = (
+  const picker = inspection ? (
+    <span className="truncate font-semibold">{agentName(bar.selected)}</span>
+  ) : (
     <ConversationPicker
       bar={bar}
       name={projectAgent?.name ?? workspace.name}
@@ -565,7 +614,7 @@ function ChatView({
       )}
       {picker}
       <div className="ml-auto flex shrink-0 items-center gap-2">
-        {older || workspace.state !== "active" ? (
+        {inspection || older || workspace.state !== "active" ? (
           <Chip>Read only</Chip>
         ) : agent && (agent.status === "failed" || agent.workingFor || agent.helpersRunning) ? (
           <span className="max-w-[20cqw] truncate">{status}</span>
@@ -575,10 +624,8 @@ function ChatView({
     </nav>
   );
   return (
-    <section aria-label="Chat" className="@container relative flex h-full min-h-0 flex-col">
+    <section aria-label="Chat" className="@container relative flex min-w-0 flex-1 flex-col">
       <AppHeader actions={phone && !renaming && actions} title={form || navigation} />
-
-      {!phone && projectAgent && <CurrentWork projectId={workspace.projectId} />}
 
       <div
         ref={follow.ref}
@@ -593,10 +640,7 @@ function ChatView({
           details.open = !details.open;
           follow.onDetailsToggle();
         }}
-        className={cn(
-          "relative min-h-0 overflow-y-auto scroll-pb-(--chat-clearance) [overflow-anchor:none] [scrollbar-gutter:stable_both-edges] [scrollbar-width:thin]",
-          projectAgent ? "flex-[1_1_25%]" : "flex-1",
-        )}
+        className="relative min-h-0 flex-1 overflow-y-auto scroll-pb-(--chat-clearance) [overflow-anchor:none] [scrollbar-gutter:stable_both-edges] [scrollbar-width:thin]"
       >
         <div
           className={`${column} flex flex-col gap-3 pt-4 pb-[calc(1.25rem+var(--chat-clearance,0px))] md:pt-[18px]`}
@@ -660,7 +704,7 @@ function ChatView({
           )}
           <MessageList
             agentId={agentId}
-            workspaceId={workspace.id}
+            workspaceId={bar.selected.workspaceId}
             speaker={bar.selected}
             projectId={workspace.projectId}
             disclosures={draft.disclosures}
@@ -678,13 +722,16 @@ function ChatView({
               {notice.message}
             </Notice>
           ))}
-          {dialogs.map((dialog) => (
-            <DialogCard
-              key={dialog.id}
-              dialog={dialog}
-              onAnswer={(answer) => void call("POST", "dialog", { dialogId: dialog.id, ...answer })}
-            />
-          ))}
+          {!inspection &&
+            dialogs.map((dialog) => (
+              <DialogCard
+                key={dialog.id}
+                dialog={dialog}
+                onAnswer={(answer) =>
+                  void call("POST", "dialog", { dialogId: dialog.id, ...answer })
+                }
+              />
+            ))}
           {active &&
             !older &&
             [...chatPanels].map(([id, ChatPanel]) => <ChatPanel key={id} chatId={agentId} />)}
@@ -717,7 +764,17 @@ function ChatView({
             </Button>
           )}
         </div>
-        {older ? (
+        {inspection ? (
+          <div className="pointer-events-auto flex min-h-11 items-center gap-2 rounded-xl bg-raised px-4 text-xs">
+            <Eye aria-hidden="true" className="size-4 shrink-0 text-muted" />
+            <span className="flex-1">
+              Viewing {agentName(bar.selected).toLowerCase()} chat · Read only
+            </span>
+            <Button size="sm" variant="ghost" className="text-accent-strong" onClick={closePane}>
+              Return <ArrowLeft />
+            </Button>
+          </div>
+        ) : older ? (
           <div className="pointer-events-auto flex min-h-12 items-center gap-2 rounded-xl border border-line bg-panel/95 px-3 py-1 text-xs backdrop-blur-md">
             <Eye aria-hidden="true" className="size-4 shrink-0 text-muted" />
             <span className="flex-1">
