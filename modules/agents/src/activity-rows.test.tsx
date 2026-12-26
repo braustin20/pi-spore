@@ -94,6 +94,26 @@ it("folds mixed calls around independent Thinking and leaves a failed read visib
   );
 });
 
+it("times settled work across parallel results and never spans a project question", async () => {
+  await show([
+    { ...batch(call("a"), call("b")), timestamp: 1000 },
+    { ...result("b"), timestamp: 139000 },
+    { ...result("a"), timestamp: 22000 },
+    batch(call("ask", "ask_project_agent")),
+    result("ask"),
+    batch(call("c"), call("d")),
+    result("c"),
+    result("d"),
+  ]);
+  expect(summaries().map((node) => node.textContent)).toEqual([
+    "Worked for 2m 18s · 2 actions",
+    "ask_project_agentaskdone",
+    "2 actions · 2 reads",
+  ]);
+  summaries()[0]?.click();
+  expect(container.querySelector("details[open]")?.textContent).toContain("output b");
+});
+
 it("keeps edge Thinking standalone and splits groups at prose, reply endings and orphan output", async () => {
   const work = Array.from({ length: 20 }, (_, i) => call(`file-${i}`, i < 12 ? "read" : "grep"));
   await show([

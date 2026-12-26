@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { type ApiClient, ApiContext, type WebHost } from "@pi-spore/module-api";
 import { type Agent, emptyChat, type Workspace } from "@pi-spore/shared";
-import { TooltipProvider } from "@pi-spore/ui";
+import { PhoneHeaderSlot, TooltipProvider } from "@pi-spore/ui";
 import type { ComponentType } from "react";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -137,22 +137,35 @@ describe("the chat on screen", () => {
       },
     } as unknown as ApiClient;
     container = document.body.appendChild(document.createElement("div"));
-    root = createRoot(container);
+    const slot = container.appendChild(document.createElement("header"));
+    root = createRoot(container.appendChild(document.createElement("main")));
     const show = (selected: Workspace) =>
       act(async () =>
         root?.render(
           <ApiContext value={api}>
             <TooltipProvider>
-              <Pane workspace={selected} chatId="old" />
+              <PhoneHeaderSlot value={slot}>
+                <Pane workspace={selected} chatId="old" />
+              </PhoneHeaderSlot>
             </TooltipProvider>
           </ApiContext>,
         ),
       );
     await show(first);
-    expect(container.querySelector('a[aria-current="page"]')?.textContent).toContain("Earlier");
+    const picker = () =>
+      act(async () =>
+        container
+          ?.querySelector<HTMLButtonElement>('button[aria-label^="Switch conversation"]')
+          ?.click(),
+      );
+    await picker();
+    const viewing = () =>
+      document.querySelector<HTMLAnchorElement>('nav[aria-label=Chats] a[aria-current="page"]');
+    expect(viewing()?.textContent).toContain("Earlier");
     expect(
-      container.querySelector('a[href="#/project-agents/p1/chats/current"]')?.textContent,
+      document.querySelector('a[href="#/project-agents/p1/chats/current"]')?.textContent,
     ).toContain("Active");
+    await act(async () => viewing()?.click());
     expect(container.textContent).toContain("Message for old");
     expect(container.querySelector("textarea")).toBeNull();
     const activate = [...container.querySelectorAll("button")].find(
@@ -160,7 +173,8 @@ describe("the chat on screen", () => {
     );
     await act(async () => activate?.click());
     expect(container.querySelector("textarea")?.disabled).toBe(false);
-    expect(container.querySelector('a[aria-current="page"]')?.textContent).toContain("Active");
+    await picker();
+    expect(viewing()?.textContent).toContain("Active");
     await show(second);
     expect(web.shownChat()).toBeUndefined();
     expect(container.textContent).not.toContain("Message for old");

@@ -1,6 +1,6 @@
 import { type AgentDialog, IMAGE_TYPES, type PromptImage } from "@pi-spore/shared";
-import { Button, cn, Menu, MenuItem, Notice, Textarea, usePhone } from "@pi-spore/ui";
-import { ArrowUp, Check, ChevronDown, ImagePlus, Square, X } from "lucide-react";
+import { Button, cn, Menu, MenuItem, Notice, Textarea } from "@pi-spore/ui";
+import { ArrowUp, Check, ChevronDown, Plus, Square, X } from "lucide-react";
 import {
   type ClipboardEvent,
   type DragEvent,
@@ -33,7 +33,8 @@ export function createChatDraft(chatId: string) {
   let draft: Draft = { text: loadDraft(chatId), items: [], sending: false };
   const listeners = new Set<() => void>();
   return {
-    reading: { top: undefined as number | undefined },
+    reading: { top: undefined as number | undefined, hidden: false },
+    disclosures: new Set<string>(),
     get: () => draft,
     subscribe(listener: () => void) {
       listeners.add(listener);
@@ -91,10 +92,11 @@ export function AbortButton({ onAbort }: { onAbort: () => void }) {
     <Button
       onClick={onAbort}
       title="Abort the current turn"
-      className="pointer-events-auto ml-auto max-md:min-w-11 max-md:px-0 @max-lg:w-8 @max-lg:px-0"
+      size="icon"
+      className="pointer-events-auto ml-auto rounded-full"
     >
       <Square />
-      <span className="max-md:sr-only @max-lg:sr-only">Abort</span>
+      <span className="sr-only">Abort</span>
     </Button>
   );
 }
@@ -102,12 +104,10 @@ export function AbortButton({ onAbort }: { onAbort: () => void }) {
 /**
  * The message box. Enter sends, Shift+Enter adds a line. Images come in by paste, drag and drop, or the image button
  * (PNG, JPEG, WebP, GIF); the server checks their size. While the agent works, a message goes in as a steer
- * (after the current turn) or a follow-up (after the run): the send button is then a split button whose arrow menu
- * picks the one, and its main part says which is chosen. Typing `/` lists slash commands. `controls` (model and
- * thinking) sit in the row under the text. A phone keeps one button row, so while the agent works Abort takes the
- * place of `controls` there.
+ * (after the current turn) or a follow-up (after the run). Typing `/` lists slash commands.
  */
 export function Composer({
+  recipient = "agent",
   draft,
   busy,
   hidden = false,
@@ -118,6 +118,7 @@ export function Composer({
   onSend,
   onAbort,
 }: {
+  recipient?: string;
   draft: ChatDraft;
   busy: boolean;
   hidden?: boolean;
@@ -133,7 +134,6 @@ export function Composer({
   ) => Promise<void>;
   onAbort: () => void;
 }) {
-  const phone = usePhone();
   const { text, items: attachments, sending } = useSyncExternalStore(draft.subscribe, draft.get);
   const { update } = draft;
   const setText = (text: string) => update((draft) => ({ ...draft, text }));
@@ -197,7 +197,7 @@ export function Composer({
     addFiles([...event.dataTransfer.files]);
   };
   const [whileBusy, setWhileBusy] = useState<"steer" | "followUp">("steer");
-  const sendLabel = whileBusy === "steer" ? "Steer" : "Follow up";
+  const sendLabel = !busy ? "Send" : whileBusy === "steer" ? "Steer" : "Follow up";
   const [commands, setCommands] = useState<SlashCommand[] | undefined>();
 
   const showCommands = text.startsWith("/") && !text.includes(" ") && !text.includes("\n");
@@ -248,7 +248,7 @@ export function Composer({
   return (
     <div inert={hidden} className={cn("relative", hidden ? "invisible" : "pointer-events-auto")}>
       {matches.length > 0 && (
-        <ul className="absolute inset-x-0 bottom-full z-10 m-0 mb-1.5 list-none overflow-hidden rounded-xl border border-line bg-panel p-1">
+        <ul className="absolute inset-x-0 bottom-full z-10 m-0 mb-1.5 max-h-[min(24rem,calc(var(--app-height,100dvh)-12rem))] list-none overflow-y-auto overscroll-contain rounded-xl border border-line bg-panel p-1">
           {matches.map((command) => (
             <li key={command.name}>
               <button
@@ -264,7 +264,7 @@ export function Composer({
         </ul>
       )}
       {(refused || (imageInput === false && attachments.length > 0)) && (
-        <div className="mb-1.5 flex flex-col gap-1.5">
+        <div className="mb-1.5 flex max-h-[calc(var(--app-height,100dvh)*0.2)] flex-col gap-1.5 overflow-y-auto">
           {refused && <Notice tone="fail">{refused}</Notice>}
           {imageInput === false && attachments.length > 0 && (
             <Notice tone="warn">
@@ -280,13 +280,13 @@ export function Composer({
         onDragLeave={() => setDragging(false)}
         onDrop={onDrop}
         className={cn(
-          "rounded-2xl border border-line bg-panel/90 shadow-lg backdrop-blur-md has-[textarea:focus-visible]:outline-2 has-[textarea:focus-visible]:outline-accent-strong",
+          "rounded-2xl border border-muted/25 bg-raised/70 shadow-lg backdrop-blur-md has-[textarea:focus-visible]:outline-2 has-[textarea:focus-visible]:outline-accent-strong",
           dragging && "border-accent",
         )}
       >
         {attachments.length > 0 && (
           <ul
-            className="m-0 flex list-none flex-wrap gap-2 px-3.5 pt-3 max-md:pt-2"
+            className="m-0 flex list-none gap-3 overflow-x-auto px-3.5 pt-3 pb-1 *:shrink-0"
             aria-label="Images to send"
           >
             {attachments.map((attachment) => (
@@ -318,13 +318,12 @@ export function Composer({
           onKeyDown={onKeyDown}
           onPaste={onPaste}
           aria-label="Message the agent"
-          placeholder={busy ? "Steer or queue a follow-up…" : "Message the agent"}
-          // Fewer rows on a phone leave more of the chat above the on-screen keyboard.
-          rows={phone ? 2 : 3}
+          placeholder={`Message ${recipient.toLowerCase()}…`}
+          rows={1}
           disabled={disabled}
-          className="block w-full resize-none border-0 bg-transparent px-3.5 pt-3 text-[15px] focus-visible:outline-none max-md:pt-2"
+          className="block min-h-13 max-h-[min(12rem,calc(var(--app-height,100dvh)*0.25))] w-full resize-none border-0 bg-transparent px-4 pt-3 text-sm leading-6 [field-sizing:content] focus-visible:outline-none max-md:min-h-12 max-md:text-base"
         />
-        <div className="flex items-center gap-2 px-2.5 pb-2.5 md:flex-wrap @max-sm:gap-1 md:@max-xs:px-0.5">
+        <div className="flex items-center gap-1 px-3 pb-2.5 max-md:px-2 max-md:pb-1.5 @max-sm:gap-0 @max-sm:px-1">
           <input
             ref={picker}
             type="file"
@@ -344,65 +343,51 @@ export function Composer({
             disabled={disabled}
             onClick={() => picker.current?.click()}
           >
-            <ImagePlus />
+            <Plus />
           </Button>
-          {(!busy || !phone) && controls && (
-            <div className="min-w-0 flex-1 md:min-w-36">{controls}</div>
-          )}
+          {controls && <div className="min-w-0 flex-1">{controls}</div>}
           {busy && !hidden && <AbortButton onAbort={onAbort} />}
-          {busy ? (
-            // Two buttons that read as one: the main part sends, the arrow picks when it goes in.
-            <div className="flex shrink-0 md:@max-xs:ml-auto">
-              <Button
-                variant="primary"
-                title={sendLabel}
-                className="rounded-r-none max-md:px-4 md:@max-lg:px-1.5"
-                onClick={send}
-                disabled={disabled || sending || empty}
-              >
-                <ArrowUp />
-                <span className="max-md:sr-only @max-lg:sr-only">{sendLabel}</span>
-              </Button>
-              <Menu
-                align="end"
-                trigger={
-                  <Button
-                    variant="primary"
-                    aria-label="Choose when the message goes in"
-                    // Never disabled: the choice can be made before there is any text.
-                    className="rounded-l-none border-l border-l-on-accent/40 max-md:min-w-11 md:@max-lg:px-1.5"
-                  >
-                    <ChevronDown />
-                  </Button>
-                }
-              >
-                {MODES.map((mode) => (
-                  <MenuItem key={mode.value} onSelect={() => setWhileBusy(mode.value)}>
-                    {whileBusy === mode.value ? (
-                      // The chosen one gets the check; the other keeps its space, so the text lines up.
-                      <Check aria-hidden="true" className="size-3.5 shrink-0" />
-                    ) : (
-                      <span className="size-3.5 shrink-0" />
-                    )}
-                    <span className="flex flex-col">
-                      {mode.label}
-                      <span className="text-xs text-muted">{mode.hint}</span>
-                    </span>
-                  </MenuItem>
-                ))}
-              </Menu>
-            </div>
-          ) : (
-            <Button
-              variant="primary"
-              className="ml-auto shrink-0 max-md:min-w-11 max-md:px-0"
-              onClick={send}
-              disabled={disabled || sending || empty}
+          {busy && (
+            <Menu
+              align="end"
+              trigger={
+                <Button
+                  variant="ghost"
+                  aria-label="Choose when the message goes in"
+                  title="Choose when the message goes in"
+                  className="gap-1 px-2 text-xs font-normal @max-sm:px-1 [&_svg]:size-3"
+                >
+                  {sendLabel} <ChevronDown />
+                </Button>
+              }
             >
-              <ArrowUp />
-              <span className="max-md:sr-only">Send</span>
-            </Button>
+              {MODES.map((mode) => (
+                <MenuItem key={mode.value} onSelect={() => setWhileBusy(mode.value)}>
+                  {whileBusy === mode.value ? (
+                    // The chosen one gets the check; the other keeps its space, so the text lines up.
+                    <Check aria-hidden="true" className="size-3.5 shrink-0" />
+                  ) : (
+                    <span className="size-3.5 shrink-0" />
+                  )}
+                  <span className="flex flex-col">
+                    {mode.label}
+                    <span className="text-xs text-muted">{mode.hint}</span>
+                  </span>
+                </MenuItem>
+              ))}
+            </Menu>
           )}
+          <Button
+            size="icon"
+            variant="primary"
+            title={sendLabel}
+            className="ml-auto rounded-full bg-accent-strong text-bg disabled:opacity-80 max-md:bg-clip-padding max-md:border-4 [&_svg]:size-5"
+            onClick={send}
+            disabled={disabled || sending || empty}
+          >
+            <ArrowUp />
+            <span className="sr-only">{sendLabel}</span>
+          </Button>
         </div>
       </div>
     </div>
