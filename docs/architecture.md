@@ -173,16 +173,18 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     Wide (1500 px) by default. Planner and workspace chats share the choice in `localStorage` under
     `pi-spore.chat-width`, independent of panel sizes. The floating controls are a sibling of the scroll box.
     A `ResizeObserver` reserves their height, including bottom safe area, at the end of the list.
-    `useFollowBottom` starts each chat visit at the newest output, including late snapshots and resizes.
+    `useFollowBottom` follows the newest output through late snapshots and resizes. If the reader paused
+    following, it restores the scroll offset on the first measured chat snapshot after a page switch.
     Scrolling up pauses following. Scrolling down within 80 px of the end, jumping or submitting resumes it.
     Output, resize and scroll handlers share a position sample so they count a local move only once.
     While reading above the bottom, the list keeps its scroll range with a minimum height relative to the
     viewport. Removing an attachment or closing the keyboard cannot push the reader to the bottom.
     Phone travel controls hiding separately. Hiding makes the composer inert but keeps its space, draft and
     attachments. The jump button uses the actual gap at both widths, allowing for rounding.
-    Unsent text lives in browser storage per chat. On phones `ChatPane` keeps unsent images and the pending
-    send flag in memory by chat id. Switching away and back cannot resend an image while its prompt is in flight.
-    Leaving the workspace or Project Agent chat view discards these in-memory drafts.
+    Unsent text lives in browser storage per chat. The agents web module keeps a draft store per chat id in
+    the tab. It holds unsent images, the pending send flag and paused reading position across page changes.
+    A file read or send that finishes while away updates only that chat. Closing the chat drops its store;
+    reloading the tab drops all in-memory state.
 - **Stage agents** (R6, [ADR 0140](decisions/0140-pipeline-stage-agents.md)). A pipeline runs each stage on its own
   agent: kind `stage`, with a role (`worker`, `reviewer`, or `adversarial-reviewer`), a title (`implement`,
   `Review 1`, ...; `<slice name> - implement` when the run has a name), and a fixed model. They show as chat tabs
@@ -2010,7 +2012,9 @@ See [ADR 0008](decisions/0008-questions-up-the-chain.md). Requirements R3.5, R5.
   from `statusSince` on the agent view, when the chat reached its status; a second `agent_start` in one run (a retry or
   a compaction) does not restart the count. The agents module fires `onChange(id, "activity")` only when a tool
   starts or a message ends, never per streamed token, and that change does not republish `agents:list`.
-- The Home page (`#/`, attention web module) shows the items as cards: a question one step at a time (`QuestionCard`
+- The empty hash and `#/` open Home (attention web module). No resume preference overrides a route.
+  **Needs you** counts the inbox items other than `finished`, plus interrupted jobs. Opening a summary
+  reveals the request without submitting anything. The cards show a question one step at a time (`QuestionCard`
   in `question-card.tsx`): "Step 2 of 4", Back, Next, and Send answer on the last step, which sends every answer in
   one request. Nothing is sent before that. Answers are kept while the user moves, and in `sessionStorage`
   (`pi-spore:question:<id>`) across a reload. Option rows show the label, the description, and the chip; the
@@ -2020,23 +2024,20 @@ See [ADR 0008](decisions/0008-questions-up-the-chain.md). Requirements R3.5, R5.
   draws them through `AttentionWeb.setArtifactLink`; without it the card shows the paths as text (ADR 0200). Prompts, descriptions, and
   previews render with `Markdown` from `@pi-spore/ui` (react-markdown with remark-gfm; no raw HTML; links open in
   a new tab; images show as links, ADR 0061); the same dialog card as the chat (from the agents web interface `AgentsWebKey`); a failure with its error;
-  a finished agent with Open chat and Dismiss. The inbox also has `interrupted`: jobs a restart cut off (section
+  a finished agent under **Recently completed** with a chat link and Dismiss. The inbox also has `interrupted`: jobs a restart cut off (section
   6), read through `host.jobs` and shown as "Interrupted work" with Retry and Cancel. Home timestamp displays omit
   invalid or non-positive timestamps so epoch 0 never renders as `1969`.
-- Home's **Project Agents** panel uses `WorkspaceViewKey.useProjectAgentData` for all projects in browser visit
-  order, then unvisited projects in directory order. A project name links to its active chat; **All agents →**
-  opens `#/project-agents`. Home matches `running` rows to live workspaces by id and groups them by project id.
-  A planner row supplies the agent status, not a workspace count. Without one the agent shows as idle, even if
-  never opened. The count expands in place to show the other running rows, newest first within the project.
-  A row shows a stage chat that works, then a stage chat that waits for a worker slot,
+- `WorkspaceViewKey.useNavigation` supplies Home's first three Project Agents in browser visit order, then
+  directory order. The links open their active chats. **All** opens `#/project-agents` or `#/workspaces`.
+  Home matches `running` rows to active workspaces and lanes by id. It includes live work, agent waits and
+  running coordinators even without a running chat. Planner status stays on the project, outside that count.
+  Expanding a running row shows the chat and its activity. The server picks a stage chat that works, then a stage chat that waits for a worker slot,
   then the workspace's active worker chat, and the newest of the rest; "+N more" counts the workspace's other chats
   that work, and a worker chat that only waits for its stage (status `pipeline`) is not one of them. A workspace with
   a working label (section 2) and no running item gets one: status `pipeline`, the label as its detail, on its
-  active worker chat, else its newest chat. A workspace with no chat at all gets no row; its run's coordinator row
-  still shows the run. Under the chat
-  name, a row shows its chat's `activity` as a muted line, cut to the row's width, with the full text as its title;
-  on a phone that line takes the whole row. The Home sidebar link, phone Menu button and Home drawer link show
-  the count of items and interrupted jobs through `RailItem.useBadge`.
+  active worker chat, else its newest chat. A workspace without a chat has no `running` item.
+  The Home sidebar link, phone Menu button and Home drawer link show the full inbox count through
+  `RailItem.useBadge`: all items including unread completions, plus interrupted jobs.
 - The chat page shows its own open questions and approvals at the end of the chat. The agents web interface has `AgentsWebKey.addChatPanel(id, component)`: the chat page renders each added component,
   given the chat's id, at the end of an active chat's scrolling list, after the messages and dialogs. The user can
   scroll up to read the chat before answering. The chat follows a panel that grows (`useFollowBottom` watches the
@@ -3381,8 +3382,8 @@ moves the project id to the front. Project resume opens the active chat; an expl
 history. The directory, ordinary workspaces, failed loads and background refreshes do not record visits. Resume
 checks the current projects and, for an external route, the exact current grant. Invalid or unavailable storage
 or a missing destination leads to `#/project-agents`, not an older visit. `WorkspaceViewKey.useProjectAgentData`
-exposes only visit-ordered projects and live workspaces for Home's shortcuts and counts, without fetching or
-activating chats.
+supplies visit-ordered projects and live workspaces to navigation without fetching or activating chats.
+The Agents directory counts active non-planner workspaces per project and folds external conversations.
 
 The workspace view sits beside the shared sidebar. A selected workspace shows chat and a right column with
 details and module panels. `#/workspaces` and `#/workspaces/in/<project>` (filtered to a project) show a

@@ -10,12 +10,11 @@ import {
   Notice,
   openPane,
   Page,
-  PageHeader,
   SectionLabel,
   usePane,
   usePhone,
 } from "@pi-spore/ui";
-import { Bot, ChevronDown, ChevronRight, X } from "lucide-react";
+import { Bot, ChevronDown, ChevronRight, Globe, Layers, MessageCircle, X } from "lucide-react";
 import { type ComponentType, useCallback, useEffect, useState } from "react";
 import Type from "typebox";
 import { agentUnavailable, useAgentRead } from "./agent-read.js";
@@ -48,6 +47,7 @@ type ListProps = {
   projects: readonly Project[];
   agents: ExternalAgent[] | undefined;
   error: string | undefined;
+  workspaces?: readonly Workspace[] | undefined;
   selected?: string;
   memory?: boolean;
 };
@@ -58,57 +58,94 @@ export function projectName(project: Project, projects: readonly Project[]) {
     : project.name;
 }
 
-function AgentList({ projects, agents, error, selected, memory }: ListProps) {
-  const row = (href: string, project: Project, agent?: ExternalAgent) => (
-    <ListRow
-      key={href}
-      href={href}
-      selected={href === selected}
-      onClick={
-        selected
-          ? (event) => {
-              event.preventDefault();
-              // Replace the sheet's entry so Back returns to the previous view, not the sheet.
-              if (href === selected) closePane();
-              else window.location.replace(href);
-            }
-          : undefined
-      }
-      className={cn(
-        "flex items-center gap-3 text-sm",
-        selected ? "min-h-12" : "min-h-14 bg-raised/60 px-4",
-        href === selected && "bg-accent/20 text-accent-strong",
-      )}
-    >
-      {agent ? (
-        <Bot aria-hidden="true" className="size-4 shrink-0" />
-      ) : (
-        <AgentSpore projectId={project.id} />
-      )}
-      <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-        <bdi>{agent?.label ?? projectName(project, projects)}</bdi>
-        {agent && (
-          <span className="block text-xs text-muted">{projectName(project, projects)}</span>
+function AgentList({ projects, agents, error, selected, memory, workspaces }: ListProps) {
+  const active =
+    workspaces &&
+    Map.groupBy(
+      workspaces.filter((w) => !w.planner && w.state === "active"),
+      (w) => w.projectId,
+    );
+  const row = (href: string, project: Project, agent?: ExternalAgent) => {
+    const count = active?.get(project.id)?.length ?? 0;
+    return (
+      <ListRow
+        key={href}
+        href={href}
+        selected={href === selected}
+        onClick={
+          selected
+            ? (event) => {
+                event.preventDefault();
+                // Replace the sheet's entry so Back returns to the previous view, not the sheet.
+                if (href === selected) closePane();
+                else window.location.replace(href);
+              }
+            : undefined
+        }
+        className={cn(
+          "flex items-center gap-3 text-sm",
+          selected
+            ? "min-h-12"
+            : "min-h-[77px] rounded-none border-b px-0 max-[22rem]:min-h-[71px]",
+          href === selected && "bg-accent/20 text-accent-strong",
         )}
-      </span>
-      <ChevronRight aria-hidden="true" className="size-3.5 shrink-0" />
-    </ListRow>
-  );
+      >
+        {agent ? (
+          <Bot aria-hidden="true" className="size-4 shrink-0" />
+        ) : (
+          <AgentSpore projectId={project.id} className={selected ? "size-10" : "size-12"} />
+        )}
+        <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+          <bdi className={cn(!selected && "text-[15px] font-semibold")}>
+            {agent?.label ?? projectName(project, projects)}
+          </bdi>
+          {agent ? (
+            <span className="block text-xs text-muted">{projectName(project, projects)}</span>
+          ) : (
+            active && (
+              <span className="mt-1 block text-[12.5px] text-muted">
+                {count} {count === 1 ? "workspace" : "workspaces"}
+              </span>
+            )
+          )}
+        </span>
+        {selected ? (
+          <ChevronRight aria-hidden="true" className="size-3.5 shrink-0" />
+        ) : (
+          <MessageCircle className="size-4 shrink-0 text-muted" />
+        )}
+      </ListRow>
+    );
+  };
+  const external = agents?.map((agent) => {
+    const project = projects.find((p) => p.id === agent.projectId);
+    return project && row(externalHref(agent), project, agent);
+  });
   return (
-    <nav aria-label="Agents" className={cn("flex flex-col", !selected && "gap-1.5")}>
-      <SectionLabel className="px-3 py-2">Projects</SectionLabel>
+    <nav aria-label="Agents" className="flex flex-col">
+      {selected && <SectionLabel className="px-3 py-2">Projects</SectionLabel>}
       {projects.map((project) =>
         row((memory ? memoryHref : projectAgentHref)(project.id), project),
       )}
       {!projects.length && <a href="#/settings/projects">Add a project</a>}
       {agents?.length || error ? (
         <>
-          <SectionLabel className="px-3 pb-2 pt-5">External</SectionLabel>
           {error && <Notice tone="fail">{error}</Notice>}
-          {agents?.map((agent) => {
-            const project = projects.find((p) => p.id === agent.projectId);
-            return project && row(externalHref(agent), project, agent);
-          })}
+          {selected ? (
+            <>
+              <SectionLabel className="px-3 pb-2 pt-5">External</SectionLabel>
+              {external}
+            </>
+          ) : (
+            <details className="group mt-5 border-t pt-3">
+              <summary className="flex min-h-12 cursor-pointer items-center gap-2 text-[13px]">
+                <Globe className="size-3.5 text-muted" />
+                External agents
+                <ChevronRight className="ml-auto size-3.5 text-muted group-open:rotate-90" />
+              </summary>
+              {external}
+            </details>
+          )}
         </>
       ) : null}
     </nav>
@@ -264,15 +301,22 @@ export function ProjectAgents({
   };
   if (!project || unavailable || (target && !agent))
     return (
-      <Page className="max-w-[45rem] py-8 max-md:py-8">
-        <PageHeader title="Agents" />
+      <Page className="max-w-[860px] gap-6 py-10 max-md:gap-4 max-md:px-[17px] max-[22rem]:px-[13px] max-[22rem]:py-3">
+        <div className="flex items-center justify-between gap-2">
+          <h1 className="text-[22px] font-semibold tracking-tight max-md:text-base">All agents</h1>
+          <Button asChild className="h-[34px] bg-panel px-3 text-xs max-md:min-h-9">
+            <a href="#/workspaces">
+              <Layers /> Workspaces
+            </a>
+          </Button>
+        </div>
         {unavailable && (
           <Notice tone="warn">
             {target ? "This external conversation is no longer available." : "No such project."}
           </Notice>
         )}
         {target && !unavailable && !directory.error && <p>Loading...</p>}
-        <AgentList {...list} />
+        <AgentList {...list} workspaces={workspaces} />
       </Page>
     );
   const selected = target ?? (memory ? memoryHref : projectAgentHref)(project.id);

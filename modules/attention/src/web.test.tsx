@@ -77,29 +77,33 @@ afterEach(async () => {
 });
 
 async function render(shown: Question) {
-  return renderInbox(inboxWith(shown));
+  const home = await renderInbox(inboxWith(shown));
+  await home.click(home.choice(shown.question));
+  return home;
 }
 
 function Badge({ useBadge }: { useBadge: () => number }) {
   return <output>{useBadge()}</output>;
 }
 
-const directory = {
-  projects: [
-    { id: "P2", name: "Orchard" },
-    { id: "P1", name: "Atlas" },
-    { id: "P3", name: "Northwind" },
-  ],
-  workspaces: [
-    { id: "W1", projectId: "P1", planner: false },
-    { id: "W2", projectId: "P1", planner: true },
-  ],
-};
+const directory = ["Orchard", "Atlas", "Northwind", "Garden"].map((name, index) => ({
+  project: { id: `P${index}`, name },
+  href: `#/project-agents/P${index}`,
+  status: index === 1 ? { text: "Working", tone: "run" } : undefined,
+  workspaces:
+    index === 1
+      ? [
+          {
+            workspace: { id: "W1", name: "Map labels" },
+            href: "#/workspaces/W1",
+            status: { text: "Waiting for a free agent slot", tone: "warn", wait: "agent" },
+            lanes: [],
+          },
+        ]
+      : [],
+}));
 
-async function renderInbox(
-  shownInbox: Inbox,
-  data: typeof directory = { projects: [], workspaces: [] },
-) {
+async function renderInbox(shownInbox: Inbox, data: typeof directory = []) {
   let page: WebPage | undefined;
   const send = vi.fn(async (_method: string, _path: string, _body?: unknown) => undefined);
   // A focused desktop page reports itself so the server sends no push. These tests ask
@@ -128,7 +132,7 @@ async function renderInbox(
     api,
     use: (key: unknown) => {
       if (key === AgentsWebKey) return agents;
-      if (key === WorkspaceViewKey) return { useProjectAgentData: () => data };
+      if (key === WorkspaceViewKey) return { useNavigation: () => data };
       throw new Error("unexpected module key");
     },
     provide: () => {},
@@ -225,37 +229,49 @@ describe("Project Agents on Home", () => {
     chat: { ...work.chat, id: "C2" },
   };
 
-  it("links idle and unvisited projects in visit order and removes finished work without changing the badge", async () => {
-    const idle = inboxWith(question({}));
-    const { container, click, choice, later } = await renderInbox(idle, directory);
-    const panel = container.querySelector("[aria-label='Project Agents']") as HTMLElement;
+  it("keeps recent agents in visit order and agent waits out of user decisions as work finishes", async () => {
+    const busy = inboxWith(question({}));
+    const { container, click, choice, later, send } = await renderInbox(
+      { ...busy, running: [work, planner] },
+      directory,
+    );
     const links = () =>
-      [...panel.querySelectorAll("a")].map((link) => [link.textContent, link.hash]);
+      [...container.querySelectorAll<HTMLAnchorElement>("[aria-label='Project Agents'] a")].map(
+        (link) => link.hash,
+      );
     const ordered = [
-      ["All agents →", "#/project-agents"],
-      ["Orchard", "#/project-agents/P2"],
-      ["Atlas", "#/project-agents/P1"],
-      ["Northwind", "#/project-agents/P3"],
+      "#/project-agents",
+      "#/project-agents/P0",
+      "#/project-agents/P1",
+      "#/project-agents/P2",
     ];
     expect(links()).toEqual(ordered);
-    expect(panel.textContent?.match(/Agent idle/g)).toHaveLength(3);
-    expect(panel.querySelector("button")).toBeNull();
-    await later({ ...idle, running: [work] });
-    expect(links()).toEqual(ordered);
+    expect(container.querySelector("h1")?.textContent).toContain("Needs you 1");
     expect(container.querySelector("output")?.textContent).toBe("1");
-    await click(choice("1 running workspace"));
-    expect(panel.querySelector("[title]")).toBeNull();
-    await later(idle);
+    expect(container.querySelector("textarea")).toBeNull();
+    await click(choice("Which colour?"));
+    expect(send).not.toHaveBeenCalled();
+    expect(container.querySelector("textarea")).not.toBeNull();
+    await later({ ...busy, items: [{ ...planner, kind: "finished", at: 1 }], running: [work] });
     expect(links()).toEqual(ordered);
-    expect(panel.textContent?.match(/No running work/g)).toHaveLength(3);
-    expect(panel.querySelector("button")).toBeNull();
+    expect(container.querySelector("h1")?.textContent).toContain("caught up");
     expect(container.querySelector("output")?.textContent).toBe("1");
+    expect(container.querySelector("[aria-label='Workspaces']")?.textContent).toContain(
+      "Waiting for a free agent slot",
+    );
+    expect(
+      container.querySelector("[aria-label='Recently completed'] a")?.getAttribute("href"),
+    ).toBe("#/workspaces/W2/chats/C2");
+    await click(choice("Dismiss"));
+    expect(send).toHaveBeenCalledWith("POST", "agents/A2/seen", undefined);
+    await later({ ...busy, items: [], running: [work] });
+    expect(container.querySelector("output")?.textContent).toBe("0");
   });
 
   it("shows a busy agent separately and expands one workspace with extra chats and activity in place", async () => {
     window.location.hash = "#/";
     const activity = "Ran bash: npm test";
-    const { click, choice } = await renderInbox(
+    const { container, click } = await renderInbox(
       {
         items: [],
         interrupted: [],
@@ -263,25 +279,87 @@ describe("Project Agents on Home", () => {
       },
       directory,
     );
-    const button = choice("1 running workspace");
-    const row = button.closest("li") as HTMLElement;
-    expect(button.getAttribute("aria-label")).toBe("1 running workspace for Atlas");
-    expect(button.getAttribute("aria-expanded")).toBe("false");
-    expect(row.textContent).toContain("Agent working");
-    expect(row.textContent).not.toContain("Map labels");
-    await click(button);
+    expect(container.querySelector("[aria-label='Project Agents']")?.textContent).toContain(
+      "Working",
+    );
+    const row = container.querySelector("[aria-label='Workspaces']") as HTMLElement;
+    expect(row.querySelectorAll("li")).toHaveLength(1);
+    await click(row.querySelector("button") as HTMLElement);
     expect(window.location.hash).toBe("#/");
-    expect(button.getAttribute("aria-expanded")).toBe("true");
     expect(row.textContent).not.toContain("Plan");
-    expect(row.querySelector("a[href='#/workspaces/W1']")?.textContent).toBe("Map labels");
+    expect(row.querySelector("a[href='#/workspaces/W1']")?.textContent).toContain("Map labels");
     expect(row.querySelector("a[href='#/workspaces/W1/chats/C1']")?.textContent).toBe(
       "Label spacing",
     );
     expect(row.textContent).toContain("+2 more");
-    expect(row.querySelector(`[title='${activity}']`)?.textContent).toBe(activity);
-    await click(button);
-    expect(row.textContent).not.toContain("Map labels");
+    expect(row.textContent).toContain(activity);
   });
+
+  it("keeps both directories reachable before the first project and counts interrupted jobs", async () => {
+    const { container, later, choice, click, send } = await renderInbox({
+      items: [],
+      interrupted: [],
+      running: [],
+    });
+    expect(container.querySelector("a[href='#/settings/projects']")).not.toBeNull();
+    expect(container.querySelector("a[href='#/project-agents']")).not.toBeNull();
+    expect(container.querySelector("a[href='#/workspaces']")).not.toBeNull();
+    await later({
+      ...inboxWith(question({})),
+      interrupted: [
+        {
+          id: "j",
+          state: "interrupted",
+          kind: "gate",
+          key: null,
+          subject: {},
+          step: "check",
+          attempts: 1,
+          error: "interrupted",
+          runAt: null,
+          createdAt: 1,
+          updatedAt: 1,
+        },
+      ],
+    });
+    expect(container.querySelector("h1")?.textContent).toContain("Needs you 2");
+    expect(container.querySelector("output")?.textContent).toBe("2");
+    await click(choice("Retry"));
+    expect(send).toHaveBeenCalledWith("POST", "jobs/j/retry", undefined);
+  });
+});
+
+it("requires an explicit approval and keeps a failed decision available for retry", async () => {
+  const inbox = inboxWith(question({}));
+  const request = inbox.items[0];
+  if (request?.kind !== "question") throw new Error("Missing question");
+  const { choice, click, send, container } = await renderInbox({
+    ...inbox,
+    items: [
+      {
+        ...request,
+        kind: "approval",
+        approval: {
+          id: "gate",
+          kind: "sample",
+          agentId: "A1",
+          workspaceId: "W1",
+          title: "Start build",
+          reason: "Run checks",
+          subject: {},
+          state: "open",
+          createdAt: 1,
+        },
+      },
+    ],
+  });
+  await click(choice("Start build"));
+  expect(send).not.toHaveBeenCalled();
+  send.mockRejectedValueOnce(new Error("Offline"));
+  await click(choice("Approve"));
+  expect(send).toHaveBeenCalledExactlyOnceWith("POST", "attention/approvals/gate/approve", {});
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain("Offline");
+  expect(choice("Approve").disabled).toBe(false);
 });
 
 describe("the choices of a question on Home", () => {

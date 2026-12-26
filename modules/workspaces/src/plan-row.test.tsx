@@ -131,8 +131,8 @@ function setup(workspaces: Workspace[], projects = [project]) {
 it("lists every project without opening a chat and resolves only the chosen Project Agent", async () => {
   const { show, send } = setup([], [project, { ...project, id: "p2", name: "Tools" }]);
   await show("/project-agents");
-  const links = [...container.querySelectorAll("a")];
-  expect(links.map((link) => link.textContent)).toEqual(["Game", "Tools"]);
+  const links = [...container.querySelectorAll("nav a")];
+  expect(links.map((link) => link.textContent)).toEqual(["Game0 workspaces", "Tools0 workspaces"]);
   expect(send).not.toHaveBeenCalled();
   expect(main).not.toHaveBeenCalled();
   expect(localStorage.getItem(visitsKey)).toBeNull();
@@ -233,7 +233,7 @@ it("keeps the directory for a removed newest visit and ignores ordinary workspac
   expect(probe?.getAttribute("data-projects")).toBe("p2,p1");
 
   await show("/project-agents");
-  expect([...container.querySelectorAll("a")].map((link) => link.textContent)).toEqual([
+  expect([...container.querySelectorAll("nav a bdi")].map((label) => label.textContent)).toEqual([
     "Game",
     "Tools",
   ]);
