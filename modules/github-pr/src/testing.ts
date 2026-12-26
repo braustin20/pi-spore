@@ -206,6 +206,8 @@ export async function until(check: () => boolean | Promise<boolean>, ms = 5_000)
 interface FakeGh {
   prs: Record<string, unknown>[];
   calls: string[][];
+  baseRef?: unknown;
+  changeOnRef?: Record<string, unknown>;
   comments?: Record<string, unknown[]>;
   logs?: Record<string, string>;
   createError?: string;
@@ -369,7 +371,12 @@ export function expectOnlyAllowedCalls() {
         call[3] === "--merge" &&
         call[4] === "--match-head-commit") ||
       (call[0] === "run" && call[1] === "view") ||
-      (call[0] === "api" && call.includes("--method=GET"));
+      (call[0] === "api" &&
+        call[1] === "--method=GET" &&
+        ((call.length === 5 && call[2] === "--paginate" && call[3] === "--slurp") ||
+          (call.length === 4 &&
+            call[2] === "--hostname=github.com" &&
+            call[3] === "repos/owner/repo/git/ref/heads/main")));
     expect(allowed, `gh ${call.join(" ")}`).toBe(true);
     for (const forbidden of [
       "close",

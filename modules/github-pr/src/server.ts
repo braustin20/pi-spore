@@ -1017,29 +1017,39 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
             "conflict_changed",
             "Expected the tracked open PR at the approved base and head",
           );
-        const row = load(owner.id);
-        if (!row || row.number !== request.number) throw changed();
-        const fresh = await gh.conflictPr(owner.path, row.number);
-        const current = load(owner.id);
-        if (!current || current.number !== row.number || current.url !== row.url) throw changed();
-        const tracked = viewOf(current);
-        if (
-          tracked.state !== "open" ||
-          tracked.number !== request.number ||
-          tracked.url !== row.url ||
-          !row.url.endsWith(`/pull/${request.number}`) ||
-          tracked.line !== owner.line ||
-          tracked.base !== request.base ||
-          tracked.headId !== request.headOid ||
-          fresh.number !== request.number ||
-          fresh.url !== row.url ||
-          fresh.headRefName !== owner.line ||
-          fresh.baseRefName !== request.base ||
-          fresh.baseRefOid !== request.baseOid ||
-          fresh.headRefOid !== request.headOid
-        )
-          throw changed();
-        return row.url;
+        const trackedUrl = () => {
+          const row = load(owner.id);
+          if (!row || row.number !== request.number) throw changed();
+          const tracked = viewOf(row);
+          if (
+            tracked.state !== "open" ||
+            tracked.number !== request.number ||
+            tracked.url !== row.url ||
+            tracked.line !== owner.line ||
+            tracked.base !== request.base ||
+            tracked.headId !== request.headOid
+          )
+            throw changed();
+          return row.url;
+        };
+        const url = trackedUrl();
+        const checkPr = async () => {
+          const fresh = await gh.conflictPr(owner.path, request.number);
+          if (
+            fresh.number !== request.number ||
+            fresh.url !== url ||
+            fresh.headRefName !== owner.line ||
+            fresh.baseRefName !== request.base ||
+            fresh.headRefOid !== request.headOid
+          )
+            throw changed();
+          return fresh;
+        };
+        const pr = await checkPr();
+        if ((await gh.conflictBase(owner.path, pr)) !== request.baseOid) throw changed();
+        await checkPr();
+        if (trackedUrl() !== url) throw changed();
+        return url;
       });
 
       /** Files a `workspace-pr` approval for the caller's workspace. Nothing is pushed or created until approve. */

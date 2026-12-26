@@ -250,15 +250,20 @@ describe("the run PR", () => {
     );
   }
 
-  function diverge(folder: string, line: string) {
+  function diverge(folder: string, line: string, staleSnapshot = false) {
     const headOid = git(folder, "rev-parse", line);
     writeFileSync(join(folder, "a.txt"), "base edit\n");
     git(folder, "commit", "-qam", "base edit");
     git(folder, "push", "-q", "origin", "main");
     const baseOid = git(folder, "rev-parse", "main");
     const state = JSON.parse(readFileSync(ghState(), "utf8"));
+    state.baseRef = {
+      url: "https://api.github.com/repos/owner/repo/git/refs/heads/main",
+      ref: "refs/heads/main",
+      object: { type: "commit", sha: baseOid },
+    };
     Object.assign(state.prs[0], {
-      baseRefOid: baseOid,
+      baseRefOid: staleSnapshot ? git(folder, "rev-parse", "main^") : baseOid,
       isCrossRepository: false,
       mergeable: "CONFLICTING",
     });
@@ -267,10 +272,10 @@ describe("the run PR", () => {
     return { brief, baseOid, headOid };
   }
 
-  async function repairLane(reject = false) {
+  async function repairLane({ reject = false, staleSnapshot = false } = {}) {
     const flow = await finishedRun("repair", reject ? { ...script, reviewer: [revise] } : script);
     const { server, run, folder, caller } = flow;
-    const { brief, baseOid, headOid } = diverge(folder, run.line);
+    const { brief, baseOid, headOid } = diverge(folder, run.line, staleSnapshot);
     const owner = { scope: "workspace" as const, id: run.workspaceId };
     await artifacts.write(owner, "repair.md", brief);
     const { id } = await startLane(run, caller, "repair", {
@@ -278,7 +283,8 @@ describe("the run PR", () => {
       pipeline: "default",
     });
     const lane = () => laneOf(server, run.id, id);
-    await until(async () => (await lane()).state === "running");
+    await until(async () => !!laneJob(server, id).error || (await lane()).state === "running");
+    expect(laneJob(server, id).error).toBeFalsy();
     const started = await lane();
     const worker = await laneWorker(server, started);
     const { path, id: workspaceId } = await workspaceOf(server, started.workspaceId as string);
@@ -305,7 +311,7 @@ describe("the run PR", () => {
     timeout: 15_000,
   }, async () => {
     const { run, folder, origin, caller, owner, lane, revision, headOid, baseOid, server } =
-      await repairLane();
+      await repairLane({ staleSnapshot: true });
     expect(lane.state).toBe("passed");
     const review = await artifacts.read(
       { scope: "workspace", id: lane.workspaceId as string },
@@ -427,7 +433,7 @@ describe("the run PR", () => {
   });
 
   it("does not integrate a resolution rejected by review", { timeout: 15_000 }, async () => {
-    const { run, origin, lane, caller, headOid } = await repairLane(true);
+    const { run, origin, lane, caller, headOid } = await repairLane({ reject: true });
     expect(lane.state).toBe("failed");
     await expect(runs.mergeLane(caller, { laneId: lane.id })).rejects.toMatchObject({
       code: "lane_not_mergeable",

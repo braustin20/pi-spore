@@ -68,13 +68,18 @@ const GhPullRequest = Type.Object({
 
 const ConflictPr = Type.Object({
   number: Type.Integer(),
-  url: Type.String({ pattern: "^https://[^/\\s]+/[^/\\s]+/[^/\\s]+/pull/[1-9]\\d*$" }),
+  url: Type.String(),
   state: Type.Literal("OPEN"),
   isCrossRepository: Type.Literal(false),
   baseRefName: Type.String(),
   headRefName: Type.String(),
-  baseRefOid: ChangeComparison.properties.from,
   headRefOid: ChangeComparison.properties.from,
+});
+
+const ConflictRef = Type.Object({
+  url: Type.String(),
+  ref: Type.String(),
+  object: Type.Object({ type: Type.Literal("commit"), sha: ChangeComparison.properties.from }),
 });
 
 const GhUser = Type.Union([
@@ -266,10 +271,46 @@ export class Gh {
     }
   }
 
+  private async conflictJson<const S extends TSchema>(cwd: string, args: string[], schema: S) {
+    const what = `gh ${args[0]} conflict evidence`;
+    try {
+      return this.json(schema, await this.ok(cwd, args), what);
+    } catch {
+      throw new ApiError(422, "gh_failed", `Cannot verify ${what}`);
+    }
+  }
+
   async conflictPr(cwd: string, number: number) {
     const fields = Object.keys(ConflictPr.properties).join(",");
-    const output = await this.ok(cwd, ["pr", "view", String(number), "--json", fields]);
-    return this.json(ConflictPr, output, "gh pr view of an open same-repository PR");
+    return this.conflictJson(cwd, ["pr", "view", String(number), "--json", fields], ConflictPr);
+  }
+
+  async conflictBase(cwd: string, pr: Static<typeof ConflictPr>) {
+    const [, host, owner, repo, number] =
+      /^https:\/\/([a-z0-9.-]+)\/([\w-]+)\/([\w.-]+)\/pull\/(\d+)$/.exec(pr.url) ?? [];
+    const parts = pr.baseRefName.split("/");
+    if (
+      !host ||
+      host.split(".").some((label) => !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(label)) ||
+      repo === "." ||
+      repo === ".." ||
+      number !== String(pr.number) ||
+      !pr.baseRefName.isWellFormed() ||
+      parts.some((part) => !part || part.startsWith(".") || part.includes("\\"))
+    )
+      throw new ApiError(422, "gh_failed", "Cannot identify the PR repository and base");
+
+    const root = `repos/${owner}/${repo}/git`;
+    const branch = `heads/${parts.map(encodeURIComponent).join("/")}`;
+    const ref = await this.conflictJson(
+      cwd,
+      ["api", "--method=GET", `--hostname=${host}`, `${root}/ref/${branch}`],
+      ConflictRef,
+    );
+    const api = host === "github.com" ? "https://api.github.com" : `https://${host}/api/v3`;
+    if (ref.url !== `${api}/${root}/refs/${branch}` || ref.ref !== `refs/heads/${pr.baseRefName}`)
+      throw new ApiError(422, "gh_failed", "GitHub returned a different repository or ref");
+    return ref.object.sha;
   }
 
   /** `--flag=value` keeps a title or body that starts with `-` a value. */

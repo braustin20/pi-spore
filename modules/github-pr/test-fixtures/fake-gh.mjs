@@ -91,6 +91,17 @@ if (group === "pr" && command === "view") {
   if (log === undefined) fail(`no log for job ${job}`);
   save();
   process.stdout.write(log);
+} else if (
+  group === "api" &&
+  command === "--method=GET" &&
+  args.length === 4 &&
+  args[2] === "--hostname=github.com" &&
+  args[3] === "repos/owner/repo/git/ref/heads/main"
+) {
+  if (!state.baseRef) fail("ref not found");
+  if (state.changeOnRef) Object.assign(state.prs[0], state.changeOnRef);
+  save();
+  process.stdout.write(JSON.stringify(state.baseRef));
 } else if (group === "api" && args.includes("--method=GET") && args.includes("--slurp")) {
   const path = args.at(-1);
   const kind = /issues\/\d+\/comments$/.test(path)
