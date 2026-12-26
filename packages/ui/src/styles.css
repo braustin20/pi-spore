@@ -137,6 +137,30 @@
   }
 }
 
+@layer components {
+  .work-branch {
+    position: relative;
+  }
+  .work-branch::before,
+  .work-branch:not(:last-child)::after {
+    content: "";
+    position: absolute;
+    left: -11px;
+    width: 11px;
+    border-left: 1px solid var(--line);
+  }
+  .work-branch::before {
+    top: 0;
+    height: 26px;
+    border-bottom: 1px solid var(--line);
+    border-bottom-left-radius: 6px;
+  }
+  .work-branch::after {
+    top: 20px;
+    bottom: 0;
+  }
+}
+
 /* Rendered Markdown from agents. Markup comes from react-markdown, so it is styled by element. */
 @layer components {
   .md {

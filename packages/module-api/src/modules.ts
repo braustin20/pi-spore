@@ -1,5 +1,5 @@
 import type { Hono } from "hono";
-import type { ComponentType } from "react";
+import type { ComponentType, ReactNode } from "react";
 import type { AgentTokens } from "./bridge.js";
 import type { ModuleInterfaces, ModuleManifest } from "./manifest.js";
 import type { Settings } from "./settings.js";
@@ -228,7 +228,15 @@ export interface ApiClient {
   socketUrl(path: string): string;
 }
 
-/** A page's entry in the shell's left rail. */
+/** Internal slots supplied by the workspaces module to the web shell. */
+export interface SidebarContent {
+  projects: ReactNode;
+  external: ReactNode;
+  destinations: { label: string; href: string }[];
+  title?: ReactNode;
+}
+
+/** A page's entry in the shell's sidebar. */
 export interface RailItem {
   /** Lower comes first. Home is 0. */
   order: number;
@@ -249,6 +257,7 @@ export interface RailItem {
    * registered page path. The rail calls it on every render, always, so it may use other hooks.
    */
   useHref?: () => string | undefined;
+  sidebar?: ComponentType<{ children: (content: SidebarContent) => ReactNode }>;
 }
 
 export interface WebPage {
@@ -256,11 +265,10 @@ export interface WebPage {
   path: string;
   title: string;
   /**
-   * Shown as an icon in the left rail. The icon is lit on this path and every path below it. Pages without it are
-   * reached by links only.
+   * Registers a navigation entry in the sidebar and phone drawer. Other pages are reached by links only.
    */
   rail?: RailItem;
-  /** Fills the area right of the rail. Full pages wrap their content in `Page` from `@pi-spore/ui`. */
+  /** Fills the page area. Full pages wrap their content in `Page` from `@pi-spore/ui`. */
   component: ComponentType<{ params: Readonly<Record<string, string>> }>;
 }
 

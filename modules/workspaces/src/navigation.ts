@@ -44,10 +44,11 @@ export function navigation(
         child && !child.planner && child.projectId === run.projectId ? child : undefined;
       if (workspace) nested.add(workspace.id);
       const status = workspace && statuses.get(workspace.id);
+      const label = laneStatus(lane, source.states[lane.state], status, asking.has(lane.id));
       return {
         lane,
         workspace,
-        status: laneStatus(lane, source.states[lane.state], status, asking.has(lane.id)),
+        status: status?.chats ? { ...label, chats: status.chats } : label,
         href: workspace
           ? workspaceHref(workspace.id)
           : workspaceDestinationHref({ workspaceId: parent.id, tab: "run" }),

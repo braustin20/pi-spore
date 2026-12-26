@@ -40,7 +40,9 @@ function workspacesPage() {
   } as unknown as WebHost);
   const page = pages.find((each) => each.path === "/workspaces");
   if (!page) throw new Error("the workspaces module did not add its page");
-  return page.component;
+  const Sidebar = pages.find((entry) => entry.rail?.sidebar)?.rail?.sidebar;
+  if (!Sidebar) throw new Error("No workspace sidebar");
+  return { Page: page.component, Sidebar };
 }
 
 let container: HTMLElement | undefined;
@@ -57,9 +59,9 @@ afterEach(() => {
 async function render(
   projects: Project[],
   workspaces: Workspace[],
-  params: Record<string, string> = {},
+  params?: Record<string, string>,
 ) {
-  const Page = workspacesPage();
+  const { Page, Sidebar } = workspacesPage();
   const api = {
     get: async () => ({ projects }),
     send: async () => ({}),
@@ -74,23 +76,20 @@ async function render(
     root?.render(
       <ApiContext value={api}>
         <TooltipProvider>
-          <Page params={params} />
+          {params ? <Page params={params} /> : <Sidebar>{({ projects }) => projects}</Sidebar>}
         </TooltipProvider>
       </ApiContext>,
     );
   });
-  const list = container.querySelector('aside[aria-label="Workspaces"]');
-  if (!list) throw new Error("the list did not render");
-  return list;
+  return container;
 }
 
 const group = (list: Element, name: string) => {
-  const found = list.querySelector(`[role=group][aria-label="${name}"]`);
+  const found = list.querySelector(`section[aria-label="${name}"]`);
   if (!found) throw new Error(`no group ${name}`);
   return found;
 };
-const plans = (scope: Element) =>
-  [...scope.querySelectorAll("a")].filter((a) => a.textContent === "Project Agent");
+const plans = (scope: Element) => [...scope.querySelectorAll('a[href^="#/project-agents/"]')];
 
 const two = [project("p1", "Game"), project("p2", "Tools")];
 const work = [workspace("w1", "p1"), workspace("w2", "p1"), workspace("w3", "p2")];
@@ -130,8 +129,8 @@ describe("a project group in the list", () => {
     const game = group(list, "Game");
     expect(game.textContent).not.toContain("Work w1");
     expect(game.textContent).not.toContain("Active");
-    expect(plans(game)).toEqual([]);
-    expect(game.querySelector('[role="heading"]')?.textContent).toContain("2");
+    expect(plans(game)[0]?.getAttribute("href")).toBe("#/project-agents/p1");
+    expect(game.querySelector("button")?.textContent).toContain("2");
     const expand = game.querySelector('button[aria-label="Expand Game"]');
     expect(expand?.getAttribute("aria-expanded")).toBe("false");
     const tools = group(list, "Tools");
@@ -145,8 +144,8 @@ describe("a project group in the list", () => {
     expect(group(list, "Tools").textContent).toContain("Work w3");
   });
 
-  it("has no toggle when only one project shows", async () => {
-    const one = await render([project("p1", "Game")], [workspace("w1", "p1")]);
+  it("keeps the directory open even when its project is folded in the sidebar", async () => {
+    const one = await render([project("p1", "Game")], [workspace("w1", "p1")], {});
     expect(one.querySelector("button[aria-expanded]")).toBeNull();
     expect(one.textContent).toContain("Work w1");
     unmount();

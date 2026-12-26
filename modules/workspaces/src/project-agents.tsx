@@ -11,12 +11,11 @@ import {
   openPane,
   Page,
   PageHeader,
-  paneHref,
   SectionLabel,
   usePane,
   usePhone,
 } from "@pi-spore/ui";
-import { Bot, ChevronRight, Menu, X } from "lucide-react";
+import { Bot, ChevronDown, ChevronRight, X } from "lucide-react";
 import { type ComponentType, useCallback, useEffect, useState } from "react";
 import Type from "typebox";
 import { agentUnavailable, useAgentRead } from "./agent-read.js";
@@ -53,21 +52,20 @@ type ListProps = {
   memory?: boolean;
 };
 
-function projectName(project: Project, projects: readonly Project[]) {
+export function projectName(project: Project, projects: readonly Project[]) {
   return projects.some((other) => other.id !== project.id && other.name === project.name)
     ? `${project.name} · ${project.slug}`
     : project.name;
 }
 
 function AgentList({ projects, agents, error, selected, memory }: ListProps) {
-  const phone = usePhone();
   const row = (href: string, project: Project, agent?: ExternalAgent) => (
     <ListRow
       key={href}
       href={href}
       selected={href === selected}
       onClick={
-        phone && selected
+        selected
           ? (event) => {
               event.preventDefault();
               // Replace the sheet's entry so Back returns to the previous view, not the sheet.
@@ -131,10 +129,7 @@ export function PhoneDestinations({ projectId }: { projectId?: string }) {
       </Dialog.Close>
       <Dialog.Close asChild>
         {projectId ? (
-          <a
-            className={row}
-            href={paneHref(`/workspaces/in/${encodeURIComponent(projectId)}`, "list")}
-          >
+          <a className={row} href={`#/workspaces/in/${encodeURIComponent(projectId)}`}>
             Workspaces {arrow}
           </a>
         ) : (
@@ -155,8 +150,8 @@ function AgentSwitcher(props: ListProps) {
       onOpenChange={(open) => (open ? openPane("list") : closePane())}
     >
       <Dialog.Trigger asChild>
-        <Button variant="ghost" size="icon-sm" aria-label="Agents">
-          <Menu />
+        <Button variant="ghost" size="icon-sm" aria-label="Agents" title="Switch memory project">
+          <ChevronDown />
         </Button>
       </Dialog.Trigger>
       <Dialog.Portal>
@@ -205,14 +200,17 @@ export function ProjectAgents({
   const api = useApi();
   const phone = usePhone();
   const { assistantId, projectId, grantId } = params;
+  const [denied, setDenied] = useState(false);
   const target =
     assistantId && projectId && grantId
       ? externalHref({ assistantId, projectId, grantId })
       : undefined;
-  const directory = useAgentRead(external?.list, true);
+  const directory = useAgentRead(
+    !projectId || target || memory || denied ? external?.list : undefined,
+    true,
+  );
   const agent = directory.data?.find((item) => externalHref(item) === target);
   const project = projects?.find((item) => item.id === projectId);
-  const [denied, setDenied] = useState(false);
   const unavailable =
     denied ||
     (projectId && projects && !project) ||
@@ -281,8 +279,8 @@ export function ProjectAgents({
   const name = projectName(project, projects);
   const identity = (
     <>
-      {phone ? (
-        <AgentSwitcher {...list} selected={selected} memory={memory} />
+      {memory ? (
+        <AgentSwitcher {...list} selected={selected} memory />
       ) : agent ? (
         <Bot aria-hidden="true" className="size-4 shrink-0" />
       ) : (
@@ -292,7 +290,10 @@ export function ProjectAgents({
         <span title={agent ? `${agent.label} / ${name}` : name} className="truncate font-semibold">
           {agent && (
             <>
-              <bdi>{agent.label}</bdi> /{" "}
+              <a href={selected} aria-current="page" className="text-fg no-underline">
+                <bdi>{agent.label}</bdi>
+              </a>{" "}
+              /{" "}
             </>
           )}
           {name}
@@ -340,12 +341,6 @@ export function ProjectAgents({
   );
   return (
     <div className="flex h-full min-h-0">
-      {!phone && (
-        <aside className="w-72 shrink-0 overflow-y-auto border-r border-line bg-panel px-3 py-4">
-          <h2 className="m-0 px-3 pb-3 pt-2 text-lg font-semibold">Agents</h2>
-          <AgentList {...list} selected={selected} memory={memory} />
-        </aside>
-      )}
       <div className="@container flex min-w-0 flex-1 flex-col">
         {chat ? (
           <Main
@@ -366,7 +361,7 @@ export function ProjectAgents({
               </header>
             )}
             {error && <Notice tone="fail">{error}</Notice>}
-            {phone && target && directory.error && <Notice tone="fail">{directory.error}</Notice>}
+            {target && directory.error && <Notice tone="fail">{directory.error}</Notice>}
             {agent && external ? (
               <external.Thread
                 agent={agent}

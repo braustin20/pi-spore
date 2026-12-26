@@ -29,7 +29,7 @@ afterEach(() => {
 });
 
 describe("the list header without a landing page", () => {
-  it("has no landing button, since the landing is only the create form", async () => {
+  it("keeps the directory and create link without a graph module", async () => {
     window.location.hash = "#/workspaces";
     const Page = listPage();
     const api = {
@@ -51,10 +51,9 @@ describe("the list header without a landing page", () => {
         </ApiContext>,
       );
     });
-    const header = container.querySelector('aside[aria-label="Workspaces"]');
-    if (!header) throw new Error("the workspace list did not render");
-    expect(header.querySelector('a[aria-label="New workspace"]')).not.toBeNull();
-    expect(header.querySelectorAll("a[aria-current]")).toHaveLength(0);
-    expect(header.querySelector('a[href="#/workspaces"]')).toBeNull();
+    expect(container.querySelector('form, a[aria-label="Agent graph"]')).toBeNull();
+    expect(container.querySelector('a[aria-label="New workspace"]')).not.toBeNull();
+    expect(container.querySelectorAll("a[aria-current]")).toHaveLength(0);
+    expect(container.querySelector('a[href="#/workspaces"]')).toBeNull();
   });
 });

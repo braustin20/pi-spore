@@ -76,40 +76,17 @@ Status colors are kept apart from the accent, so "selected" never reads as "ok" 
 
 ## Layout
 
-The workspace view has three panes and a rail. The plan (Board, Usage, review states, and the right panel tabs come
-later):
-
-```text
-┌────┬──────────────────┬──────────────────────────────┬─────────────────────┐
-│rail│ workspaces       │ chat with the worker         │ right panel (tabs): │
-│    │ grouped by state │ messages, tool calls,        │ changes, pipeline,  │
-│Home│ ▸ Needs you      │ proposals                    │ PR, artifacts,      │
-│Board│▸ Running        │                              │ terminal            │
-│Bot │ ▸ In review      │                              │                     │
-│Use │ ▸ Parked         │ composer: model, thinking,   │ file list with      │
-│    │                  │ steer / queue                │ +/- counts          │
-└────┴──────────────────┴──────────────────────────────┴─────────────────────┘
-```
-
-- **Rail:** icons for Home, Board (kanban), Agents, Usage, Settings. Badges for counts that need you.
-- **Workspace list:** grouped by project, then by state, newest first. Each row has name, time, one live status line
-  ("Thinking...", "review 1/2", "waiting for Strata", "gates failed"), and chips (`PR #42`, `lane 2/5`, routed
-  model).
-- **Chat:** messages with rendered Markdown, collapsed tool calls, and proposals shown as numbered option blocks.
-  The composer shows the model and effort in one compact button.
-- **Right panel:** tabs. The changes tab lists files with `Added`/`Modified` and `+`/`-` counts, plus a header card
-  for the PR (state badge, branch → base, checks).
-- **Top bar:** a centered command bar ("Search or run a command", `Ctrl K`), the theme menu, and the server status
-  dot.
-
-What exists now:
-
-- **Rail:** Home, Board, Runs, Workspaces, Agents, Usage and Settings. A module adds an entry with
-  `rail: { order, icon }` on its page.
+- **Sidebar:** one resizable, collapsible column for every page. The logo links home. Home shows the inbox
+  count, followed by Workspaces, Board and Search. The Project Agents heading opens the directory; + opens
+  project registration. Project names open chats. Separate chevrons fold active workspaces and nested run
+  lanes. Connector lines show the hierarchy. Selection uses a tinted row, separate from the live status.
+  External agents start folded. Usage and Settings sit above More, which holds Runs and Resume Agents.
+- **Top bar:** the current destination, search, theme and server status. Ctrl/Cmd+K opens search. Type to
+  filter, use arrows and Enter to follow a link, or Escape to return.
 - **Phone navigation:** a 56 px bar below the safe inset stays visible while typing. Menu shows the Home
   count when positive. The page title fills the remaining space unless the page supplies its own title,
   second line and actions. Each line truncates separately. A server outage adds a retry strip below the bar.
-  Menu opens a left drawer over the dimmed page. The drawer lists the rail destinations by name, marks the
+  Menu opens a left drawer over the dimmed page. The drawer lists the sidebar destinations by name, marks the
   current one and shows the theme and server status. It scrolls on short screens.
 - **Settings:** full-width Projects and External agents links with icons and trailing chevrons sit above Global
   settings. Settings stays lit on their pages. Model servers comes directly before Role models.
@@ -129,10 +106,9 @@ What exists now:
   an indented list with workspace and chat links, extra chat count, activity, status and time. On phones the
   44 px button says “2 workspaces” with the full accessible label. “No running work” is plain text.
 - **Agents:** the centered directory and the switcher group Projects and External. Each external row shows
-  the assistant above the project. The list sits beside the conversation, without workspace rows or Details.
-  Phone chats link to the directory through Projects & agents. Memory and external threads keep the Agents
-  switcher in a bottom sheet. The bot stays lit. The rail
-  and phone drawer resume the last successful view or open the directory if it is no longer available.
+  the assistant above the project. Conversations have no second sidebar or Details. Phone chats link to the
+  directory through Projects & agents. Memory has a switcher for changing projects without opening a chat.
+  Resume Agents opens the last successful view or the directory if it is no longer available.
   An external header names both assistant and project. Plain messages distinguish the assistant, the project's
   agent and you. Reply opens a composer for that message with the destination and original text.
 - **Project Agent:** open from Agents or Workspaces. The header names the project and Project Agent. Status belongs
@@ -148,10 +124,10 @@ What exists now:
   New starts in this project. Global saves and Forget name the impact on all projects. The reader shows plain
   Markdown, status, original source, evidence, conditions, dates and revision. Broken files have their own rows
   with a location, problem and Retry after manual repair.
-- **Workspace list:** one group per project, sorted by name, with a divider heading when there are two or more.
-  Inside a project: Active, then Parked; Archived behind "Show archived". Newest activity first. Each row: name,
-  age, branch, and a status line from the agent ("Working", "Idle", "Agent failed", "Parked").
-  Filtered to one project on `#/workspaces/in/<project>`. The list can be hidden to a thin strip.
+- **Workspaces:** list first. Each project card links to its agent, followed by active and parked workspaces,
+  then archived ones when requested. Projects sort by name; workspaces by newest activity within each state.
+  Rows pair a name with live status. Graph opens the live canvas; List returns. Both keep the project filter
+  on `#/workspaces/in/<project>`.
 - **Middle:** the chat. The header shows the workspace name, status, branch when the pane is wide enough, context
   meter, and a Chat actions menu (Compact, Rename, Stop agent, Chat width). The scrollable tabs below link to the active
   orchestrator chat, side chats, pipeline stages and older chats. The selected tab uses the accent. Each tab has
@@ -271,7 +247,7 @@ The PR header card lives in the `github-pr` module.
 ## Accessibility
 
 - Every focusable element shows a 2 px `--accent-strong` outline on keyboard focus.
-- Icon-only buttons and rail links have an `aria-label` and a tooltip.
+- Icon-only buttons have an `aria-label` and a tooltip.
 - `prefers-reduced-motion` stops animations and transitions.
 
 ### Loading indicator

@@ -66,7 +66,7 @@ async function render(workspaces: Workspace[]) {
       </ApiContext>,
     );
   });
-  const list = container.querySelector('aside[aria-label="Workspaces"]');
+  const list = container.querySelector('section[aria-label="p1"]');
   if (!list) throw new Error("the list did not render");
   return { list, send };
 }

@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
-import { type ApiClient, ApiContext, type WebPage } from "@pi-spore/module-api";
+import { workspacesWeb } from "@pi-spore/mod-workspaces/web";
+import { type ApiClient, ApiContext, type WebHost, type WebPage } from "@pi-spore/module-api";
 import { PHONE_QUERY, PhoneHeader, THEMES } from "@pi-spore/ui";
 import { act, useSyncExternalStore } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -14,6 +15,7 @@ afterEach(() => {
   act(() => root?.unmount());
   container?.remove();
   window.location.hash = "";
+  localStorage.clear();
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -29,8 +31,9 @@ function phone() {
 async function renderApp(
   pages: readonly WebPage[] = [],
   get: () => Promise<unknown> = () => new Promise(() => {}),
+  subscribe?: ApiClient["subscribe"],
 ): Promise<HTMLElement> {
-  const api = { get } as unknown as ApiClient;
+  const api = { get, subscribe } as unknown as ApiClient;
   const div = document.body.appendChild(document.createElement("div"));
   container = div;
   root = createRoot(div);
@@ -61,7 +64,7 @@ function NoIcon() {
   return null;
 }
 
-describe("the rail", () => {
+describe("the sidebar", () => {
   const page = (path: string, visible?: boolean): WebPage => ({
     path,
     title: path,
@@ -97,7 +100,7 @@ describe("the rail", () => {
         },
       },
     ]);
-    const links = [...app.querySelectorAll('nav[aria-label="Main"] a')];
+    const links = [...app.querySelectorAll('nav[aria-label="Main"] a[aria-label]')];
     expect(links).toHaveLength(1);
     expect(links[0]?.getAttribute("href")).toBe("#/project-agents/p1");
     expect(links[0]?.getAttribute("aria-current")).toBe("page");
@@ -135,7 +138,7 @@ describe("the rail", () => {
     expect(trigger?.getAttribute("aria-label")).toContain("123");
     expect(trigger?.textContent).toBe("99+");
     await act(async () => trigger?.click());
-    const links = [...document.querySelectorAll('[role="dialog"] nav a')];
+    const links = [...document.querySelectorAll('[role="dialog"] nav a[aria-label]')];
     expect(links.map((link) => link.getAttribute("href"))).toEqual(["#/", "#/next"]);
     expect(links[0]?.getAttribute("aria-label")).toBe("Home (123)");
     act(() => update(0));
@@ -181,6 +184,88 @@ describe("the rail", () => {
     await act(async () => active?.click());
     expect(document.querySelector('[role="dialog"]')).toBeNull();
     expect(window.location.hash).toBe("#/agents/current");
+  });
+
+  it("keeps the project tree across switches and selects the workspace without opening its project chat", async () => {
+    const pages = [page("/")];
+    workspacesWeb.setup({
+      provide: () => {},
+      addPage: (page: WebPage) => pages.push(page),
+    } as unknown as WebHost);
+    const project = {
+      id: "p",
+      name: "Maps",
+      slug: "maps",
+      path: "/maps",
+      vcs: "git",
+      traits: [],
+      createdAt: 0,
+    };
+    const workspace = {
+      id: "w",
+      name: "Trails",
+      slug: "trails",
+      path: "/trails",
+      projectId: "p",
+      planner: false,
+      isolation: "new",
+      state: "active",
+      createdAt: 0,
+      updatedAt: 0,
+    };
+    const app = await renderApp(
+      pages,
+      async () => ({ projects: [project] }),
+      (_, push) => {
+        push({ type: "snapshot", workspaces: [workspace] });
+        return () => {};
+      },
+    );
+    const tree = app.querySelector('aside[aria-label="Workspaces"]');
+    const toggle = tree?.querySelector<HTMLButtonElement>('button[aria-label="Collapse Maps"]');
+    const follow = (href: string) =>
+      act(async () => {
+        const changed = new Promise<void>((resolve) =>
+          window.addEventListener("hashchange", () => resolve(), { once: true }),
+        );
+        app.querySelector<HTMLAnchorElement>(`nav a[href="${href}"]`)?.click();
+        await changed;
+      });
+    await act(async () => toggle?.click());
+    expect(tree?.querySelector('a[href="#/project-agents/p"]')).not.toBeNull();
+    await follow("#/workspaces");
+    expect(toggle?.getAttribute("aria-expanded")).toBe("false");
+    expect(tree?.textContent).not.toContain("Trails");
+    expect(app.querySelector("main")?.textContent).toContain("Trails");
+    await act(async () => toggle?.click());
+    await follow("#/workspaces/w");
+    expect(tree?.querySelector('a[aria-current="page"]')?.getAttribute("href")).toBe(
+      "#/workspaces/w",
+    );
+    expect(app.querySelectorAll('aside[aria-label="Workspaces"]')).toHaveLength(1);
+  });
+
+  it("searches folded destinations from the keyboard and leaves the drawer on selection", async () => {
+    phone();
+    const app = await renderApp([page("/"), { ...page("/runs"), title: "Runs" }]);
+    const key = (target: EventTarget, key: string, ctrlKey = false) =>
+      act(async () => {
+        target.dispatchEvent(new KeyboardEvent("keydown", { key, ctrlKey, bubbles: true }));
+      });
+    await act(async () => app.querySelector<HTMLButtonElement>("header button")?.click());
+    expect(document.querySelector('a[href="#/runs"]')?.closest("[hidden]")).toBeTruthy();
+    await key(window, "k", true);
+    const input = document.querySelector('input[type="search"]');
+    if (!(input instanceof HTMLInputElement)) throw new Error("Search did not open");
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, "run");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await key(input, "ArrowDown");
+    expect(document.activeElement?.getAttribute("href")).toBe("#/runs");
+    await key(input, "Enter");
+    expect(window.location.hash).toBe("#/runs");
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
   });
 
   it("shows a phone outage until the same health poll recovers", async () => {
