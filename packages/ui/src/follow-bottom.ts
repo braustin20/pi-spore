@@ -13,7 +13,7 @@ type Position = { bottom: number; top: number };
 export function useFollowBottom(
   phone = false,
   output?: unknown,
-  reading?: { top: number | undefined },
+  reading?: { top: number | undefined; hidden: boolean },
 ) {
   const restored = useRef(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -40,6 +40,8 @@ export function useFollowBottom(
       if (action === "jump") stick.current = true;
       const viewport = box.clientHeight;
       if (!viewport) return;
+      // More than one scroll or resize can arrive before React paints the new visibility.
+      let hide = reading?.hidden ?? hidden;
       if (reading && !restored.current) {
         restored.current = true;
         if (reading.top !== undefined) {
@@ -53,7 +55,7 @@ export function useFollowBottom(
       const previous = last.current;
       // A render or resize can see a gesture before scroll does. Exclude layout clamps and bounce.
       const delta = gesture.current ? top - Math.min(previous?.top ?? bottom, bottom) : 0;
-      if (action === "details") stick.current = bottom - top <= 1 && !hidden;
+      if (action === "details") stick.current = bottom - top <= 1 && !hide;
       if (delta) {
         // Output may already have grown past the end the reader scrolled toward.
         const end = Math.min(previous?.bottom ?? bottom, bottom);
@@ -64,11 +66,11 @@ export function useFollowBottom(
 
       if (stick.current || !phone) {
         travel.current = 0;
-        setHidden(false);
+        hide = false;
       } else if (delta) {
-        travel.current = Math.max(0, travel.current + (hidden ? delta : -delta));
-        if (travel.current >= (hidden ? 24 : viewport / 2)) {
-          setHidden(!hidden);
+        travel.current = Math.max(0, travel.current + (hide ? delta : -delta));
+        if (travel.current >= (hide ? 24 : viewport / 2)) {
+          hide = !hide;
           travel.current = 0;
         }
       }
@@ -81,7 +83,11 @@ export function useFollowBottom(
         box.scrollTop = bottom;
         top = box.scrollTop;
       }
-      if (reading) reading.top = stick.current ? undefined : top;
+      setHidden(hide);
+      if (reading) {
+        reading.top = stick.current ? undefined : top;
+        reading.hidden = hide;
+      }
       last.current = { bottom, top };
       const away = bottom - top > 1;
       // A paused reader can be at the temporary bottom while history is still loading.

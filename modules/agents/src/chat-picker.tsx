@@ -125,10 +125,11 @@ export function ChatPicker({
       disabled={!active}
       title={label}
       aria-label={`Model and effort: ${label}`}
-      className="h-9 max-w-full bg-transparent px-2.5 font-normal md:max-w-[min(100%,444px)]"
+      variant="ghost"
+      className="max-w-full gap-1 px-2 text-xs font-normal md:max-w-[min(100%,444px)] @max-sm:px-1 [&_svg]:size-3"
     >
       <span className="truncate">{name}</span>
-      {level && <span className="shrink-0">· {effortName(level)}</span>}
+      {level && <span className="shrink-0 @max-[23rem]:hidden">· {effortName(level)}</span>}
       <ChevronDown aria-hidden="true" />
     </Button>
   );

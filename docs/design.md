@@ -115,13 +115,13 @@ Status colors are kept apart from the accent, so "selected" never reads as "ok" 
   An external header names both assistant and project. Plain messages distinguish the assistant, the project's
   agent and you. Reply opens a composer for that message with the destination and original text.
 - **Project Agent:** open from Agents or Workspaces. The header names the project and Project Agent. Status belongs
-  to the chat. The tabs (phone: chat picker) mark the current selection and label the active conversation separately.
-  New chat sits beside the tabs or inside the phone picker. An older conversation shows Make active instead of the composer.
+  to the chat. The conversation picker labels Viewing and Active separately and offers New chat but no side chats.
+  An older conversation shows Make active instead of the composer.
   **Current work** shows live priority counts. On desktop it expands inline. On phones it sits first in Chat
   actions (⋯) and opens a scrollable sheet. Both show decisions, cards, prerequisites, workspaces, pipelines,
   last-known PRs and Refresh.
 - **Memory:** beside Chat on desktop and below Current work in phone chat actions. Chat opens first.
-  From Memory, Chat returns to the selected phone conversation. The privacy notice explains what outside Git means and who may
+  From Memory, Chat returns to the selected conversation. The privacy notice explains what outside Git means and who may
   receive answers based on the notes. On wide screens the list sits beside the reader or editor. In narrow panes
   Notes returns to the list and Cancel leaves the editor. The list separates this project from global preferences.
   New starts in this project. Global saves and Forget name the impact on all projects. The reader shows plain
@@ -131,29 +131,30 @@ Status colors are kept apart from the accent, so "selected" never reads as "ok" 
   then archived ones when requested. Projects sort by name; workspaces by newest activity within each state.
   Rows pair a name with live status. Graph opens the live canvas; List returns. Both keep the project filter
   on `#/workspaces/in/<project>`.
-- **Middle:** the chat. The header shows the workspace name, status, branch when the pane is wide enough, context
-  meter, and a Chat actions menu (Compact, Rename, Stop agent, Chat width). The scrollable tabs below link to the active
-  orchestrator chat, side chats, pipeline stages and older chats. The selected tab uses the accent. Each tab has
-  a close button. The + menu starts a new chat or a side chat with or without context. A side chat says it is
-  read-only at the top. Older chats have a Make active button instead of a composer.
+- **Chat navigation:** the desktop app bar links to the project, a lane’s coordinator workspace when known,
+  and the workspace for a side, stage or older chat. The last name opens a scrollable picker. It shows status,
+  branch and full conversation titles. Viewing marks the selection; Active marks the current main chat. Choosing
+  a link does not activate history. New chat and the two side chat options follow the list. The context meter
+  and Chat actions (Compact, Rename, Stop agent, Close this chat, Chat width) sit to the right. Side chats explain
+  their tool limits. Older chats have a read-only strip and Make active instead of a composer.
 - **Conversation:** the transcript and composer share one centered column. Chat actions → Chat width offers
   Full width (pane minus gutters), Wide (1500 px, the default), Comfortable (1100 px) and Compact (800 px).
   Each shrinks to fit the pane. A check marks the current choice. Messages use 15 px text, 24 px line height
-  and 20 px between turns. User bubbles sit at the right edge. Images fit the column. Wide code and tables
+  and 20 px between turns. Replies start with a spore, agent role and recorded time when available.
+  User bubbles sit at the right edge (14 px on phones). A stage’s opening prompt spans the column. Images fit the column. Wide code and tables
   scroll within the message.
   A board handoff shows its original title beside Open card and up to two lines from an explicit Goal section.
   Original brief opens the full Markdown. Project context, when supplied, shows private evidence as it was
   at handoff, including coverage and limits. Each source shows its status and origin and opens to just its
   excerpt as plain text. All start closed. A queued handoff keeps its follow-up label.
-- **Phone chats:** one button in the app bar shows the project or workspace and live chat status above the
-  selected title. Both lines truncate independently. Tap the title or chevron for a scrollable sheet with full
-  names, separate Viewing and Active labels, New chat, and the two side chat options in ordinary workspaces.
+- **Phone chats:** a single truncated title in the app bar names the project or workspace for the main chat,
+  or the selected conversation otherwise. Tap it or the chevron to open the same picker as a bottom sheet.
   Projects & agents and Workspaces follow the chats. The context percentage opens token details when known.
   Chat actions includes Close this chat. Project Agent chats have no tabs or work strip below the bar.
   Workspace Chat actions starts with Workspace tools: Details, then the registered tabs in order.
   A tool opens over the chat. Switch tabs inside the sheet or tap Back to return to the same draft.
   Desktop and phone keep unsent images in tab memory across page and chat switches.
-- **Composer:** the rounded, translucent box floats over the conversation. A compact pill above it shows
+- **Composer:** the rounded, translucent box floats over the conversation. A quiet row above it shows
   the current activity and elapsed time. Away from the bottom a round down arrow at the right jumps to the
   latest message and resumes following, even when idle. Opening a chat follows the newest output as it
   loads unless returning to a paused reading position. Scrolling up pauses following immediately. Scrolling back down within 80 px of the
@@ -162,13 +163,13 @@ Status colors are kept apart from the accent, so "selected" never reads as "ok" 
   available. Scrolling down brings the draft and images back without opening the keyboard or forcing a jump.
   On desktop the box stays visible. Abort interrupts the current turn. Stop agent ends the process and keeps
   the chat. While busy,
-  the split send button offers Steer and Follow up. On a phone the Abort square replaces the model and effort
-  button while the agent works. Images come in by paste, drop, or the image button and show
-  as 64 px thumbnails with a round remove button above the text; a drop lights the box border in the accent. A
+  a menu beside Send offers Steer and Follow up. The Abort square and model button stay in the same row.
+  Images come in by paste, drop, or the plus button and show in a scrolling row
+  as 64 px thumbnails (44 px on phones) with a round remove button above the text; a drop lights the box border in the accent. A
   warning shows above the box when the chat's model takes no images. Extension dialogs show as cards; select dialogs
   as numbered option rows.
 - **Model and effort:** the button shows the confirmed selection, for example `Astra · High`. Only the name
-  truncates. It opens **This chat** in a popover above the composer or a bottom sheet on a phone. The model row
+  truncates. The narrowest panes omit effort from the label. It opens **This chat** in a popover above the composer or a bottom sheet on a phone. The model row
   opens **All models** in place, with search, suggestions, folded providers and a Back button. Names and ids wrap.
   Model lists here, in Settings and on the board show each trusted server’s count, freshness and Refresh action
   below search. Checking disables Refresh. A failure shows the reason and Retry. Last-known rows are dimmed,
@@ -176,10 +177,10 @@ Status colors are kept apart from the accent, so "selected" never reads as "ok" 
   it and explains that the selection hasn’t changed.
   Effort has a dotted slider with labeled stops. Tap, drag or use the arrow keys. The fill and thumb animate
   unless reduced motion is on. An unknown or unsupported value gets an explanation, not a guessed stop.
-- **Chat activity:** two or more routine calls fold into one unboxed row with an accent chevron and action count.
+- **Chat activity:** two or more routine calls fold into one unboxed row with a chevron and action count.
   Both widths keep the launch count visible ("3 actions · 1 launched"), even beside the blue spinner and running
-  count or the muted queued count. When work settles, desktop adds a muted breakdown ("1 other · 1 edit · 1 run").
-  Phones show it only inside the open row. Open the row to see calls and any Thinking between them along an
+  count or the muted queued count. Settled work shows a duration when recorded times support it, with a breakdown
+  inside. Without a duration, desktop shows the breakdown in the summary. Open the row to see calls and any Thinking between them along an
   indented line. Thinking opens separately and never counts as an action. Each routine call, even alone, is a
   borderless row with an accent chevron, tool name, short hint and state chip. It opens directly to arguments
   and output. Problems, questions, approvals and calls with images stay in separate panels. A warning chip
@@ -238,7 +239,7 @@ In `@pi-spore/ui` (`packages/ui/src/components`):
 | `Field`, `Input`, `Textarea`, `Select`, `Checkbox` | form controls, 8 px radius; `Select` is native |
 | `Table`, `TableHead`, `TableCell` | dense tables |
 | `Page`, `PageHeader` | a full page inside the shell |
-| `PhoneHeader` | page title, optional subtitle and trailing actions in the phone app bar |
+| `PhoneHeader` | page title, optional subtitle and trailing actions in the app bar, including desktop chat navigation |
 | `ImageViewer` | a full-size image over a dimmed page (Radix Dialog); Escape or the close button closes it |
 | `AgentSpore` | a static, decorative project identity beside the name in Agents, Home and Workspaces. The project id picks a color and a silhouette: radial Bloom, flowing Drift or orbital Veil. Workspaces and lanes share the color but take different shapes. A ring marks a coordinator. Status stays separate. |
 | `SporeLogo` | the pi-spore logo in the text color; `working` turns it and pops its spores; `sporeLogoSvg(color)` gives it as a standalone SVG |
@@ -255,7 +256,5 @@ The PR header card lives in the `github-pr` module.
 
 ### Loading indicator
 
-The chat's "agent is working" line shows `SporeLogo working` at `size-4`. The mark turns once, then the core squashes
-and each spore pops at its tip, every 2 s. The CSS is the `spore-logo-*` rules in `packages/ui/src/styles.css`. With
-`prefers-reduced-motion: reduce`, `useReducedMotion` drops the `spore-logo-working` class, so the logo stands still.
-Tool call rows keep `Spinner`.
+The chat’s activity line shows a green dot, the live status and a right-aligned timer. Only the status is
+announced. Running tool calls use `Spinner`.

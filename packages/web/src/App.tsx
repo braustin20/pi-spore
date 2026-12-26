@@ -405,6 +405,20 @@ function Shell({ pages, sidebar }: { pages: readonly ShellPage[]; sidebar?: Side
     </nav>
   );
   const title = sidebar?.title ?? found?.title ?? "No page here";
+  const tools = (
+    <>
+      <Button
+        variant="ghost"
+        size="icon"
+        aria-label="Search destinations"
+        title="Search destinations"
+        onClick={() => setSearch(true)}
+      >
+        <Search />
+      </Button>
+      <ThemeMenu />
+    </>
+  );
   return (
     <div className="flex h-full">
       {!phone && (
@@ -427,7 +441,7 @@ function Shell({ pages, sidebar }: { pages: readonly ShellPage[]; sidebar?: Side
           aria-label="pi-spore"
           className="shrink-0 border-b pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]"
         >
-          <div className="flex h-14 items-center gap-1 px-1 md:h-[54px] md:gap-2 md:px-5">
+          <div className="flex h-[55px] items-center gap-1 px-1 md:h-[54px] md:gap-2 md:px-5">
             {phone ? (
               <Dialog.Root
                 open={drawer || linked}
@@ -478,7 +492,7 @@ function Shell({ pages, sidebar }: { pages: readonly ShellPage[]; sidebar?: Side
                 </Button>
               )
             )}
-            <div ref={setSlot} className="min-w-0 flex-1">
+            <div ref={setSlot} className="@container min-w-0 flex-1">
               <div className="hidden items-center gap-2 only:flex">
                 {phone && path === "/" && found ? (
                   <span className="flex min-w-0 flex-1 items-center gap-2 text-[17px] font-semibold tracking-tight">
@@ -488,18 +502,10 @@ function Shell({ pages, sidebar }: { pages: readonly ShellPage[]; sidebar?: Side
                 ) : (
                   <span className="min-w-0 flex-1 truncate font-semibold">{title}</span>
                 )}
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  aria-label="Search destinations"
-                  title="Search destinations"
-                  onClick={() => setSearch(true)}
-                >
-                  <Search />
-                </Button>
-                <ThemeMenu />
+                {phone && tools}
               </div>
             </div>
+            {!phone && tools}
             {!phone && <ServerStatus ok={ok} />}
           </div>
           {phone && ok === false && (
@@ -514,7 +520,7 @@ function Shell({ pages, sidebar }: { pages: readonly ShellPage[]; sidebar?: Side
         </header>
         <main className="min-h-0 flex-1">
           <SidebarWidth value={expanded && !phone ? size : "closed"}>
-            <PhoneHeaderSlot value={phone ? slot : null}>
+            <PhoneHeaderSlot value={slot}>
               {found?.content ?? (
                 <Page>
                   <EmptyState icon={MapPinOff} title="No page here">
