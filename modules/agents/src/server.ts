@@ -109,6 +109,7 @@ const MIGRATIONS = [
   // A thinking level picked before the first message, kept for the next new session.
   "ALTER TABLE agents_agents ADD COLUMN thinking TEXT",
   "ALTER TABLE agents_agents ADD COLUMN model_endpoint TEXT",
+  "CREATE INDEX agents_deliveries_pending ON agents_deliveries(agent_id, created_at, id) WHERE state = 'pending'",
 ];
 
 interface Row {
