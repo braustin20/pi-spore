@@ -708,6 +708,8 @@ See [ADR 0004](decisions/0004-state-in-sqlite.md).
     error). It is woken when the agent becomes idle, when its workspace is resumed, when its chat is made active,
     and when a new message for the agent comes. A parked or archived workspace keeps its existing rows.
     An answer submitted on Home after archive stays in the question history without queuing a new delivery.
+  - A partial index orders pending deliveries by agent, creation time and ID. Home and the agent list can look up
+    delivery errors without scanning completed deliveries for every chat.
   - The error of the agent's oldest pending delivery shows on the agent as `deliveryError`. The chat shows it in place
     of its empty state. Setting or clearing it publishes the agent and fires `onChange(agentId, "delivery")`, so a
     pipeline stage whose task Pi refused (such as a provider with no API key) blocks instead of waiting forever.
