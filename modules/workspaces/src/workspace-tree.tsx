@@ -1,4 +1,3 @@
-import type { SidebarContent } from "@pi-spore/module-api";
 import type { Workspace } from "@pi-spore/shared";
 import {
   AgentSpore,
@@ -28,6 +27,7 @@ import {
   Plus,
 } from "lucide-react";
 import { createContext, type ReactNode, useContext, useState } from "react";
+import type { SidebarContent } from "../../../packages/module-api/src/shell.js";
 import { useAgentRead } from "./agent-read.js";
 import { ago, groupByProject } from "./list.js";
 import { externalHref, projectName } from "./project-agents.js";

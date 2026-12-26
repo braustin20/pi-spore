@@ -577,8 +577,9 @@ export interface ServerHost {
 - One plain-list registry in `packages/server/src/modules.ts` and one in `packages/web/src/modules.ts`.
 - The desktop shell keeps one resizable sidebar beside the top bar and page. `rail: { order, icon }` registers
   a named destination. The workspaces module contributes the project tree, folded external agents and search
-  destinations through the internal `rail.sidebar` slot. More holds Runs and Resume Agents. Ctrl/Cmd+K opens
-  destination search. Full pages use `Page` from `@pi-spore/ui`; the workspace view fills the area itself.
+  destinations with its Agents page through a private shell slot. The shell keeps destination hooks mounted
+  even when the phone drawer is closed. More holds Runs and Resume Agents. Ctrl/Cmd+K opens destination search.
+  Full pages use `Page` from `@pi-spore/ui`; the workspace view fills the area itself.
 - Phones (ADR 0159): below 768 px (`max-md:`; `usePhone()` in `packages/ui/src/phone.ts` for JS) the sidebar
   becomes a modal drawer with the theme menu and server status. Menu opens it without adding a history entry.
   The registered page title fills the app bar beside Menu.

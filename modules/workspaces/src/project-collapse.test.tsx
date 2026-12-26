@@ -5,6 +5,7 @@ import { AgentSpore, TooltipProvider } from "@pi-spore/ui";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it } from "vitest";
+import type { ShellPage } from "../../../packages/module-api/src/shell.js";
 import { workspacesWeb } from "./web.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -33,14 +34,14 @@ const workspace = (id: string, projectId: string): Workspace => ({
 });
 
 function workspacesPage() {
-  const pages: WebPage[] = [];
+  const pages: ShellPage[] = [];
   workspacesWeb.setup({
     provide: () => {},
     addPage: (page: WebPage) => pages.push(page),
   } as unknown as WebHost);
   const page = pages.find((each) => each.path === "/workspaces");
   if (!page) throw new Error("the workspaces module did not add its page");
-  const Sidebar = pages.find((entry) => entry.rail?.sidebar)?.rail?.sidebar;
+  const Sidebar = pages.find((entry) => entry.sidebar)?.sidebar;
   if (!Sidebar) throw new Error("No workspace sidebar");
   return { Page: page.component, Sidebar };
 }

@@ -186,21 +186,48 @@ describe("the sidebar", () => {
     expect(window.location.hash).toBe("#/agents/current");
   });
 
-  it("keeps the project tree across switches and selects the workspace without opening its project chat", async () => {
+  const project = {
+    id: "p",
+    name: "Maps",
+    slug: "maps",
+    path: "/maps",
+    vcs: "git",
+    traits: [],
+    createdAt: 0,
+  };
+  function workspacePages() {
     const pages = [page("/")];
     workspacesWeb.setup({
       provide: () => {},
       addPage: (page: WebPage) => pages.push(page),
     } as unknown as WebHost);
-    const project = {
-      id: "p",
-      name: "Maps",
-      slug: "maps",
-      path: "/maps",
-      vcs: "git",
-      traits: [],
-      createdAt: 0,
-    };
+    return pages;
+  }
+
+  it("prepares Resume Agents before opening the phone drawer and shares it with search", async () => {
+    phone();
+    localStorage.setItem("pi-spore.project-agents.visits", JSON.stringify([project.id]));
+    let stalled = false;
+    const app = await renderApp(
+      workspacePages(),
+      async () => (stalled ? new Promise(() => {}) : { projects: [project] }),
+      () => () => {},
+    );
+    stalled = true;
+    await act(async () => app.querySelector<HTMLButtonElement>("header button")?.click());
+    const resume = () =>
+      document.querySelector('a[aria-label="Resume Agents"]')?.getAttribute("href");
+    expect(resume()).toBe("#/project-agents/p");
+    await act(async () => {
+      document.querySelector<HTMLButtonElement>('[aria-label="Close menu"]')?.click();
+    });
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true }));
+    });
+    expect(resume()).toBe("#/project-agents/p");
+  });
+
+  it("keeps the project tree across switches and selects the workspace without opening its project chat", async () => {
     const workspace = {
       id: "w",
       name: "Trails",
@@ -214,7 +241,7 @@ describe("the sidebar", () => {
       updatedAt: 0,
     };
     const app = await renderApp(
-      pages,
+      workspacePages(),
       async () => ({ projects: [project] }),
       (_, push) => {
         push({ type: "snapshot", workspaces: [workspace] });

@@ -32,7 +32,6 @@ export type {
   RailItem,
   ServerHost,
   ServerModule,
-  SidebarContent,
   SocketOpener,
   SocketRoutes,
   SqlValue,

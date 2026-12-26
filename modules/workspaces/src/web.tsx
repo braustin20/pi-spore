@@ -1,10 +1,4 @@
-import {
-  type ApiClient,
-  ApiRequestError,
-  type SidebarContent,
-  useApi,
-  type WebModule,
-} from "@pi-spore/module-api";
+import { type ApiClient, ApiRequestError, useApi, type WebModule } from "@pi-spore/module-api";
 import {
   ArchiveWorkspaceResponse,
   type CreateWorkspaceRequest,
@@ -74,6 +68,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import Type from "typebox";
+import type { ShellPage, SidebarContent } from "../../../packages/module-api/src/shell.js";
 import { useAgentRead } from "./agent-read.js";
 import { reduceWorkspaceList } from "./list.js";
 import { navigation } from "./navigation.js";
@@ -1198,12 +1193,14 @@ export const workspacesWeb: WebModule = {
       CreateForm,
       useProjectAgentData,
     });
-    host.addPage({
+    const agents: ShellPage = {
       path: "/project-agents",
       title: "Agents",
-      rail: { order: 15, icon: Bot, useHref: useProjectAgentResumeHref, sidebar: WorkspaceSidebar },
+      rail: { order: 15, icon: Bot, useHref: useProjectAgentResumeHref },
+      sidebar: WorkspaceSidebar,
       component: ProjectAgentsPage,
-    });
+    };
+    host.addPage(agents);
     host.addPage({
       path: "/project-agents/external/:assistantId/:projectId/:grantId",
       title: "Agents",

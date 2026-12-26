@@ -7,6 +7,7 @@ import { TooltipProvider } from "@pi-spore/ui";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it } from "vitest";
+import type { ShellPage } from "../../../packages/module-api/src/shell.js";
 import { agentsWeb } from "./web.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -47,7 +48,7 @@ const AGENTS = [
 
 /** Wires the real workspaces page to the real agents module, as the app does. */
 function listPage() {
-  const pages: WebPage[] = [];
+  const pages: ShellPage[] = [];
   let view: unknown;
   workspacesWeb.setup({
     provide: (_key: unknown, value: unknown) => {
@@ -59,7 +60,7 @@ function listPage() {
     provide: () => {},
     use: () => ({ ...(view as object), addSection: () => {} }),
   } as unknown as WebHost);
-  const sidebar = pages.find((each) => each.rail?.sidebar)?.rail?.sidebar;
+  const sidebar = pages.find((each) => each.sidebar)?.sidebar;
   if (!sidebar) throw new Error("the workspaces module did not add its sidebar");
   return sidebar;
 }

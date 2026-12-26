@@ -1,5 +1,5 @@
 import type { Hono } from "hono";
-import type { ComponentType, ReactNode } from "react";
+import type { ComponentType } from "react";
 import type { AgentTokens } from "./bridge.js";
 import type { ModuleInterfaces, ModuleManifest } from "./manifest.js";
 import type { Settings } from "./settings.js";
@@ -228,14 +228,6 @@ export interface ApiClient {
   socketUrl(path: string): string;
 }
 
-/** Internal slots supplied by the workspaces module to the web shell. */
-export interface SidebarContent {
-  projects: ReactNode;
-  external: ReactNode;
-  destinations: { label: string; href: string }[];
-  title?: ReactNode;
-}
-
 /** A page's entry in the shell's sidebar. */
 export interface RailItem {
   /** Lower comes first. Home is 0. */
@@ -257,7 +249,6 @@ export interface RailItem {
    * registered page path. The rail calls it on every render, always, so it may use other hooks.
    */
   useHref?: () => string | undefined;
-  sidebar?: ComponentType<{ children: (content: SidebarContent) => ReactNode }>;
 }
 
 export interface WebPage {

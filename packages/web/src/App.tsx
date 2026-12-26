@@ -1,4 +1,4 @@
-import { type SidebarContent, useApi, type WebPage } from "@pi-spore/module-api";
+import { useApi } from "@pi-spore/module-api";
 import {
   Button,
   clampWidth,
@@ -21,7 +21,18 @@ import {
   useWindowWidth,
 } from "@pi-spore/ui";
 import { Ellipsis, MapPinOff, Menu, PanelLeft, Search, WifiOff, X } from "lucide-react";
-import { type KeyboardEvent, type MouseEvent, useEffect, useMemo, useRef, useState } from "react";
+import {
+  createContext,
+  type KeyboardEvent,
+  type MouseEvent,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import type { ShellPage, SidebarContent } from "../../module-api/src/shell.js";
 import { findPage, railActive, useHashPath } from "./router.js";
 import { lockDocumentScroll } from "./scroll-lock.js";
 import { followVisualViewport } from "./viewport-inset.js";
@@ -71,7 +82,22 @@ function ServerStatus({ ok }: { ok: boolean | undefined }) {
 
 const noBadge = () => 0;
 const alwaysVisible = () => true;
-const noHref = () => undefined;
+const RailHrefs = createContext<Record<string, string | undefined>>({});
+
+// Keep async destinations ready even when neither the drawer nor search is mounted.
+function RailHref({
+  path,
+  useHref,
+  children,
+}: {
+  path: string;
+  useHref: () => string | undefined;
+  children: ReactNode;
+}) {
+  const hrefs = useContext(RailHrefs);
+  const href = useHref();
+  return <RailHrefs value={{ ...hrefs, [path]: href }}>{children}</RailHrefs>;
+}
 
 function useKeyboardInset(phone: boolean) {
   useEffect(() => (phone ? lockDocumentScroll(document) : undefined), [phone]);
@@ -99,20 +125,20 @@ function Badge({ count, inline = false }: { count: number; inline?: boolean }) {
 const navRow =
   "flex min-h-9 w-full items-center gap-3 rounded-lg px-3 text-[13px] text-fg no-underline hover:bg-raised max-md:min-h-10 [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted";
 
-function RailLink({ page, path, query }: { page: WebPage; path: string; query?: string }) {
+function RailLink({ page, path, query }: { page: ShellPage; path: string; query?: string }) {
   const Icon = page.rail?.icon;
   // Page registrations are fixed at startup, so these hooks never change for a link.
   const count = (page.rail?.useBadge ?? noBadge)();
   const visible = (page.rail?.useVisible ?? alwaysVisible)();
-  const href = (page.rail?.useHref ?? noHref)();
-  const title = page.rail?.sidebar ? "Resume Agents" : page.title;
+  const href = useContext(RailHrefs)[page.path];
+  const title = page.sidebar ? "Resume Agents" : page.title;
   if (!visible || (query && !title.toLowerCase().includes(query))) return null;
   const active =
     page.path === "/workspaces"
       ? path === page.path ||
         path.startsWith("/workspaces/in/") ||
         path.startsWith("/workspaces/new")
-      : railActive(page.path, path) && !page.rail?.sidebar;
+      : railActive(page.path, path) && !page.sidebar;
   return (
     <a
       href={href ?? `#${page.path}`}
@@ -132,7 +158,7 @@ function SearchResults({
   path,
   sidebar,
 }: {
-  items: WebPage[];
+  items: ShellPage[];
   path: string;
   sidebar: SidebarContent | undefined;
 }) {
@@ -209,21 +235,31 @@ function SearchResults({
   );
 }
 
-export function App({ pages }: { pages: readonly WebPage[] }) {
-  const Sidebar = pages.find((page) => page.rail?.sidebar)?.rail?.sidebar;
+export function App({ pages }: { pages: readonly ShellPage[] }) {
+  const Sidebar = pages.find((page) => page.sidebar)?.sidebar;
+  let shell = Sidebar ? (
+    <Sidebar>{(sidebar) => <Shell pages={pages} sidebar={sidebar} />}</Sidebar>
+  ) : (
+    <Shell pages={pages} />
+  );
+  for (const { path, rail } of pages) {
+    if (rail?.useHref) {
+      shell = (
+        <RailHref key={path} path={path} useHref={rail.useHref}>
+          {shell}
+        </RailHref>
+      );
+    }
+  }
   return (
     <TooltipProvider delayDuration={300}>
-      {Sidebar ? (
-        <Sidebar>{(sidebar) => <Shell pages={pages} sidebar={sidebar} />}</Sidebar>
-      ) : (
-        <Shell pages={pages} />
-      )}
+      {shell}
       <Toaster />
     </TooltipProvider>
   );
 }
 
-function Shell({ pages, sidebar }: { pages: readonly WebPage[]; sidebar?: SidebarContent }) {
+function Shell({ pages, sidebar }: { pages: readonly ShellPage[]; sidebar?: SidebarContent }) {
   const path = useHashPath();
   const pane = usePane();
   const found = useMemo(() => {
@@ -293,9 +329,9 @@ function Shell({ pages, sidebar }: { pages: readonly WebPage[]; sidebar?: Sideba
     setSearch(false);
   };
   const footer = items.filter((page) => ["/usage", "/settings"].includes(page.path));
-  const extra = items.filter((page) => page.path === "/runs" || page.rail?.sidebar);
+  const extra = items.filter((page) => page.path === "/runs" || page.sidebar);
   const primary = items.filter((page) => !footer.includes(page) && !extra.includes(page));
-  const links = (pages: WebPage[]) =>
+  const links = (pages: ShellPage[]) =>
     pages.map((page) => <RailLink key={page.path} page={page} path={path} />);
   const toggleSidebar = () => {
     if (phone) close();
