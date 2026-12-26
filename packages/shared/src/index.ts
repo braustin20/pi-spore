@@ -310,6 +310,7 @@ export {
   SettingsView,
 } from "./projects.js";
 export {
+  ConfirmTaskUpdate,
   MergeRequest,
   OpenWorkspacePrRequest,
   PrCheck,
@@ -325,6 +326,7 @@ export {
   PullRequest,
   PushLineRequest,
   PushRequest,
+  TaskUpdate,
   WatchRequest,
   WorkspacePrSubject,
 } from "./pull-requests.js";

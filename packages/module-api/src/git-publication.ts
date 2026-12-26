@@ -8,6 +8,8 @@ export type GitPushGuard = (
 
 export interface GitPublication {
   guardPush(guard: GitPushGuard): void;
+  /** Keep automatic pushes blocked even if the PR module is disabled at restart. */
+  holdUpdates(repository: string, line: string, held: boolean): void;
   inspect(
     cwd: string,
     base: string,
@@ -18,6 +20,7 @@ export interface GitPublication {
     baseOid: string;
     postedHead?: string;
     pushNew(head: string): Promise<void>;
+    fastForward(head: string): Promise<{ diff: string; push(): Promise<void> }>;
   }>;
 }
 

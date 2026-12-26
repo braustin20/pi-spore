@@ -415,6 +415,7 @@ export const runsModule: ServerModule = {
     const actions = host.use(ActionsKey);
     let openPr: Parameters<Runs["setPrOpener"]>[0] | undefined;
     let preparePr: Parameters<Runs["setPrOpener"]>[1];
+    let needsReviewedUpdate: Parameters<Runs["setPrOpener"]>[2];
     let linkCard: Parameters<Runs["setCardLinker"]>[0] | undefined;
 
     const loadRun = (id: string) =>
@@ -1657,10 +1658,9 @@ export const runsModule: ServerModule = {
       } else if ((await integrate.diff(location, laneLine)) !== "") {
         mergeId = await integrate.commit(location, message);
       }
-      // The user approved this branch on GitHub with the run PR, so each green merge goes to it. A failed
-      // push leaves the lane merged and goes into the message.
+      const pendingUpdate = run.state === "finished" && needsReviewedUpdate?.(run.workspace_id);
       let pushError: string | undefined;
-      if (run.state === "finished") {
+      if (run.state === "finished" && !pendingUpdate) {
         setMergeStep(lane.id, "pushing");
         try {
           const publish = projects.vcsFor(project).publish;
@@ -1680,12 +1680,16 @@ export const runsModule: ServerModule = {
       const tail =
         run.state !== "finished"
           ? [OPEN_PR_MESSAGE]
-          : pushError === undefined
-            ? [`pi-spore pushed ${run.line}. The run's PR is open and now shows this merge.`]
-            : [
-                `pi-spore could not push ${run.line}: ${pushError}`,
-                "The run's PR does not show this merge. Tell the user.",
-              ];
+          : pendingUpdate
+            ? [
+                "The task PR has not been updated. Do not push. A fresh approved cumulative update review and user confirmation in the PR tab are required.",
+              ]
+            : pushError === undefined
+              ? [`pi-spore pushed ${run.line}. The run's PR is open and now shows this merge.`]
+              : [
+                  `pi-spore could not push ${run.line}: ${pushError}`,
+                  "The run's PR does not show this merge. Tell the user.",
+                ];
       return {
         next: null,
         commit: () => {
@@ -1884,10 +1888,11 @@ export const runsModule: ServerModule = {
           })),
         };
       },
-      setPrOpener: (open, prepare) => {
+      setPrOpener: (open, prepare, needsUpdate) => {
         if (openPr) throw new Error("The runs module already has a PR opener");
         openPr = open;
         preparePr = prepare;
+        needsReviewedUpdate = needsUpdate;
       },
       setCardLinker: (link) => {
         if (linkCard) throw new Error("The runs module already has a card linker");

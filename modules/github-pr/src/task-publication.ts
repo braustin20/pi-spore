@@ -8,6 +8,7 @@ import { ApiError, GitPublicationKey, type ServerHost } from "@pi-spore/module-a
 import type { HomeNotice, PullRequest, Workspace } from "@pi-spore/shared";
 import type { TaskPrClaim } from "./contract.js";
 import type { Gh } from "./gh.js";
+import { openedTask, taskFollowup } from "./task-followup.js";
 import { registerTaskProposals } from "./task-proposals.js";
 
 export const TASK_SENDS = `ALTER TABLE github_pr_proposals ADD COLUMN withdrawable INTEGER NOT NULL DEFAULT 0;
@@ -63,6 +64,7 @@ export function taskPublication(
     remote?: TaskPrReader["resolve"];
     receive?: ((claim: TaskPrClaim) => true) | false;
     adopt(workspace: Workspace, pr: PullRequest): void;
+    mergeBlocked(workspace: Workspace, pr: PullRequest): string | undefined;
     publish(id: string): Promise<void>;
   },
 ) {
@@ -164,7 +166,7 @@ export function taskPublication(
     }
   });
 
-  async function inspect(path: string, base: string, line: string, ancestor: string) {
+  async function inspect(path: string, base: string, line?: string, ancestor?: string) {
     const result = await git.inspect(path, base, line, ancestor);
     await gh.verifyRepository(path, result.repository);
     return result;
@@ -230,8 +232,12 @@ export function taskPublication(
   };
   const proposals = registerTaskProposals(host, {
     ...options,
-    remote: (grant, ancestor) =>
-      (checking.getStore() ? resolve : (options.remote ?? resolve))(grant, ancestor),
+    opened: (id) => openedTask(host, id)?.approval_id,
+    remote: (grant, ancestor) => {
+      if (checking.getStore()) return resolve(grant, ancestor);
+      if (openedTask(host, grant.workspaceId)) return followup.resolve(grant, ancestor);
+      return (options.remote ?? resolve)(grant, ancestor);
+    },
     receive: options.receive === false ? undefined : (options.receive ?? receive),
     busy: occupied,
     spent,
@@ -242,6 +248,14 @@ export function taskPublication(
         id,
       );
     },
+  });
+
+  const followup = taskFollowup(host, gh, {
+    ...options,
+    proposals,
+    inspect,
+    verifyMerge: (claim, number) =>
+      checking.run({ claim, number, pushed: true }, () => proposals.verifyClaim(claim)),
   });
 
   function current(claim: TaskPrClaim, phase: Phase) {
@@ -397,8 +411,10 @@ export function taskPublication(
           created,
           claim,
           "opened",
-          `Task PR #${number} opened: ${pr.url}. No automatic updates or merge.`,
+          `Task PR #${number} opened: ${pr.url}. ${claim.decision === "open-and-merge" ? "Conditional merge pending for the reviewed tip only." : "Open only."} No automatic updates.`,
         );
+        git.holdUpdates(claim.repository, claim.line, true);
+        followup.adopted(claim, pr);
       });
     } catch {
       const latest = load(id);
@@ -468,7 +484,7 @@ export function taskPublication(
     store.transaction(() => {
       // Remember only the duplicate-send guard, not the deleted task, workspace or destination.
       const uncertain = store.get<Send>(
-        "SELECT * FROM github_pr_task_sends WHERE workspace_id = ? AND phase NOT IN ('opened','manual','queued')",
+        "SELECT * FROM github_pr_task_sends WHERE workspace_id = ? AND (phase NOT IN ('opened','manual','queued') OR operation IS NOT NULL)",
         id,
       );
       if (uncertain)
@@ -477,9 +493,23 @@ export function taskPublication(
           hash(uncertain.line),
           target(uncertain.repository, uncertain.line),
         );
+      const opened = openedTask(host, id);
+      if (opened && !uncertain) git.holdUpdates(opened.repository, opened.line, false);
+      store.run(
+        "DELETE FROM github_pr_task_events WHERE approval_id IN (SELECT approval_id FROM github_pr_task_sends WHERE workspace_id = ?)",
+        id,
+      );
       store.run("DELETE FROM github_pr_manual_sends WHERE workspace_id = ?", id);
       store.run("DELETE FROM github_pr_task_sends WHERE workspace_id = ?", id);
     });
   });
-  return { prepare: proposals.prepare, exclusive, occupied, pending, blocksDiscovery };
+  return {
+    ...followup,
+    delegated: (id: string) => !!openedTask(host, id),
+    prepare: proposals.prepare,
+    exclusive,
+    occupied,
+    pending,
+    blocksDiscovery,
+  };
 }

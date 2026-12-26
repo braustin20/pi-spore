@@ -33,19 +33,19 @@ export function pushRef(
   remote: string,
   line: string,
   source: string,
-  create = false,
+  pinned = false,
 ) {
   return exec(
     "git",
     [
-      ...(create ? flags : []),
+      ...(pinned ? flags : []),
       "push",
       "--porcelain",
-      ...(create ? ["--no-follow-tags", "--recurse-submodules=no", "--"] : ["--set-upstream"]),
+      ...(pinned ? ["--no-follow-tags", "--recurse-submodules=no", "--"] : ["--set-upstream"]),
       remote,
       `${source}:refs/heads/${line}`,
     ],
-    { cwd, timeoutMs: 300_000, env: create ? { ...env, LC_ALL: "C" } : env },
+    { cwd, timeoutMs: 300_000, env: pinned ? { ...env, LC_ALL: "C" } : env },
   );
 }
 
@@ -121,6 +121,41 @@ export function inspectGit(exec: Exec): GitPublication["inspect"] {
         repository: name,
         baseOid,
         ...(postedHead && { postedHead }),
+        async fastForward(head) {
+          if (!line || !postedHead || postedHead === oid(head)) throw refused();
+          await git("merge-base", "--is-ancestor", postedHead, head);
+          const diff = await git(
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-color",
+            postedHead,
+            head,
+            "--",
+          );
+          if (!diff) throw refused();
+          return {
+            diff,
+            async push() {
+              const result = await pushRef(exec, cwd, target, line, head, true);
+              const prefix = ` \t${head}:${headRef}\t`;
+              const range = result.stdout
+                .split("\n")
+                .find((s) => s.startsWith(prefix))
+                ?.slice(prefix.length);
+              const match = range && /^([0-9a-f]+)\.\.([0-9a-f]+)$/.exec(range);
+              if (
+                result.code !== 0 ||
+                !match ||
+                !match[1] ||
+                !match[2] ||
+                !postedHead.startsWith(match[1]) ||
+                !head.startsWith(match[2])
+              )
+                throw refused();
+            },
+          };
+        },
         async pushNew(head) {
           if (!line || postedHead) throw refused();
           const result = await pushRef(exec, cwd, target, line, oid(head), true);

@@ -16,9 +16,11 @@ import type {
   Inbox,
   PipelineRun,
   ProjectQuestionReceipt,
+  PrStatus,
   TaskPrDecision,
   TaskPrPage,
   TaskPrProposalStatus,
+  TaskUpdate,
 } from "@pi-spore/shared";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
@@ -411,7 +413,16 @@ const writePlan = (server: TestServer, origin: BridgeCaller, content = plan.summ
     content,
   }).then((r) => json(r));
 
+const polls = new Set<() => Promise<void>>();
+const timer = (run: () => Promise<void>, ms: number) => {
+  if (ms < 300_000 - 1000) polls.add(run);
+  return () => {
+    polls.delete(run);
+  };
+};
+
 function fakePublication() {
+  polls.clear();
   const remote = join(scratch, "bare");
   const repository = "example/game";
   const url = `https://github.com/${repository}`;
@@ -421,6 +432,13 @@ function fakePublication() {
     remote,
     writes,
     mismatch: false,
+    conditional: false,
+    changed: {} as Record<string, unknown>,
+    reopened: false,
+    unresolved: false,
+    checks: "SUCCESS",
+    requested: false,
+    merge: async () => {},
     discoveries: 0,
     views: 0,
     beforePush: () => {},
@@ -458,6 +476,7 @@ function fakePublication() {
           return { ...result, stdout: `${url}\n` };
         if (args.includes("push")) {
           writes.push(`push ${args.at(-1)}`);
+          if (pr) pr.headRefOid = git(remote, "rev-parse", String(pr.headRefName));
           await gh.afterPush();
         }
         return result;
@@ -474,6 +493,34 @@ function fakePublication() {
         }
         return { code: 1, stdout: "", stderr: "no pull requests found" };
       }
+      if (args[3] === "graphql" && pr) {
+        return ok({
+          data: {
+            repository: {
+              pullRequest: {
+                ...pr,
+                autoMergeRequest: null,
+                mergeStateStatus: gh.checks === "PENDING" || gh.requested ? "BLOCKED" : "CLEAN",
+                timelineItems: { totalCount: gh.reopened ? 2 : 0 },
+                reviewThreads: {
+                  nodes: [{ isResolved: !gh.unresolved }],
+                  pageInfo: { hasNextPage: false },
+                },
+                commits: {
+                  nodes: [
+                    {
+                      commit: {
+                        oid: pr.headRefOid,
+                        statusCheckRollup: { contexts: { totalCount: 1 } },
+                      },
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        });
+      }
       if (flag("repo") !== `github.com/${repository}`)
         throw new Error("Expected pinned repository");
       if (args[3] === "list") return ok(pr ? [pr] : []);
@@ -489,7 +536,24 @@ function fakePublication() {
       }
       if (args[3] === "view") {
         gh.views++;
-        return ok(gh.mismatch ? { ...pr, baseRefOid: "a".repeat(40) } : pr);
+        return ok(
+          gh.mismatch
+            ? { ...pr, baseRefOid: "a".repeat(40) }
+            : {
+                ...pr,
+                ...gh.changed,
+                reviewDecision: gh.requested ? "REVIEW_REQUIRED" : "",
+                statusCheckRollup: [
+                  { __typename: "StatusContext", context: "CI", state: gh.checks },
+                ],
+              },
+        );
+      }
+      if (args[3] === "merge" && pr) {
+        writes.push(args.slice(2).join(" "));
+        await gh.merge();
+        pr.state = "MERGED";
+        return ok(null);
       }
       throw new Error("Unexpected gh call");
     }) as Exec,
@@ -511,7 +575,7 @@ async function taskReviewFixture(
   const server = await start({
     home,
     ...(typeof receiver !== "boolean"
-      ? { exec: receiver.exec }
+      ? { exec: receiver.exec, timer }
       : receiver
         ? {
             receiveTaskPr: (claim: TaskPrClaim) => {
@@ -523,8 +587,8 @@ async function taskReviewFixture(
     env: {
       ...scriptEnv({
         worker: integrated ? ["hang", "hang"] : [mode === "light" ? REGRESSION : DONE],
-        reviewer: [approval, approval, approval],
-        "adversarial-reviewer": [approval, approval, approval],
+        reviewer: Array(4).fill(approval),
+        "adversarial-reviewer": Array(4).fill(approval),
       }),
       FAKE_PI_RECORD: launches(),
     },
@@ -591,7 +655,10 @@ async function taskReviewFixture(
   );
   decision = {
     snapshot: await grants.snapshot(ask, target),
-    level: integrated ? "open-and-merge" : "open",
+    level:
+      integrated || (typeof receiver !== "boolean" && receiver.conditional)
+        ? "open-and-merge"
+        : "open",
   };
   await json(await server.request("POST", `/api/attention/approvals/${ask.id}/approve`, {}));
   const workspaceId = cards.get(card.id).workspaceId as string;
@@ -729,7 +796,10 @@ async function taskReviewFixture(
         plan: {
           ...input.plan,
           action: "Review an update",
-          taskRuns: [{ ...final, kind: "update", brief: "brief.md" }],
+          taskRuns: [
+            ...(run ? [{ ...work, name: "Later", kind: "lane", brief: "brief.md" }] : []),
+            { ...final, kind: "update", brief: "brief.md" },
+          ],
         },
       };
       const receipt = await json<{ homeQuestionId: string }>(
@@ -928,11 +998,219 @@ it.each([false, true])(
     expect(await json(await server.request("GET", api))).toMatchObject({
       pr: { number: 7, headId: head, line },
       mergeWhenReady: false,
+      task: { armed: integrated },
     });
     if (run) expect(host.use(RunsKey).runOf(origin.workspaceId)?.state).toBe("finished");
     expect(gh.writes).toEqual([`push ${head}:refs/heads/${line}`, "create Cache keys --exact"]);
+    if (integrated) {
+      gh.checks = "PENDING";
+      expect(await pollTask(server, origin)).toMatchObject({
+        task: { armed: true },
+        pr: { checks: [{ state: "pending" }] },
+      });
+      gh.checks = "SUCCESS";
+      gh.requested = true;
+      expect(await pollTask(server, origin)).toMatchObject({
+        task: { armed: true },
+        pr: { review: "review_required" },
+      });
+      gh.requested = false;
+      const entered = Promise.withResolvers<void>();
+      const finish = Promise.withResolvers<void>();
+      gh.merge = async () => {
+        entered.resolve();
+        await finish.promise;
+      };
+      const polling = pollTask(server, origin);
+      await Promise.race([
+        entered.promise,
+        polling.then((s) => {
+          throw new Error(JSON.stringify(s.task));
+        }),
+      ]);
+      try {
+        await json(
+          await server.request("POST", `${api}/merge`, { confirm: true, headId: head }),
+          409,
+        );
+      } finally {
+        finish.resolve();
+      }
+      expect(await polling).toMatchObject({ task: { armed: false }, pr: { state: "merged" } });
+      expect(gh.writes.slice(2)).toEqual([
+        `pr merge 7 --merge --match-head-commit ${head} --repo=github.com/example/game`,
+      ]);
+    } else {
+      await pollTask(server, origin);
+      expect(gh.writes).toHaveLength(2);
+    }
   },
 );
+
+async function pollTask(server: TestServer, { workspaceId }: BridgeCaller) {
+  await until(() => polls.size === 1);
+  const [poll] = polls;
+  if (!poll) throw new Error("Missing PR watch");
+  polls.delete(poll);
+  await poll();
+  return json<PrStatus>(await server.request("GET", `/api/github-pr/workspaces/${workspaceId}`));
+}
+
+async function openedFixture(integrated = false) {
+  const gh = fakePublication();
+  gh.conditional = true;
+  const fixture = integrated
+    ? await integratedTask(gh)
+    : { ...(await ordinaryProposal(gh)), integrate: undefined };
+  const { server, origin, propose } = fixture;
+  const { ref, inspect, decide } = await propose();
+  await inspect();
+  await json(await decide("open-and-merge"));
+  await publication(server, ref.approvalId, "opened");
+  const api = `/api/github-pr/workspaces/${origin.workspaceId}`;
+  return {
+    ...fixture,
+    gh,
+    api,
+    ref,
+    revoke: () =>
+      server
+        .request("POST", `/api/kanban/workspaces/${origin.workspaceId}/task-pr/revoke`, {})
+        .then((r) => json(r)),
+  };
+}
+
+it.each([
+  "failure",
+  "reopened",
+  "threads",
+  "base",
+  "head",
+  "identity",
+  "revocation",
+  "stopped watch",
+])("permanently disarms conditional merge after %s", { timeout: 30000 }, async (reason) => {
+  const { gh, server, origin, api, advance, revoke, path } = await openedFixture();
+  if (reason === "failure") gh.checks = "FAILURE";
+  if (reason === "reopened") gh.reopened = true;
+  if (reason === "threads") gh.unresolved = true;
+  if (reason === "base") advance();
+  if (reason === "head") gh.changed = { headRefOid: "f".repeat(40) };
+  if (reason === "identity") gh.changed = { url: "https://github.com/example/other/pull/7" };
+  if (reason === "revocation") await revoke();
+  if (reason === "stopped watch") {
+    await json(await server.request("POST", `${api}/watch`, { on: false }));
+    await json(await server.request("POST", `${api}/watch`, { on: true }));
+  }
+  expect(await pollTask(server, origin)).toMatchObject({ task: { armed: false }, tries: [] });
+  gh.checks = "SUCCESS";
+  gh.changed = {};
+  gh.reopened = gh.unresolved = false;
+  await pollTask(server, origin);
+  expect(gh.writes).toHaveLength(2);
+  if (reason === "revocation") {
+    await json(
+      await server.request("POST", `${api}/merge`, {
+        headId: git(path, "rev-parse", "HEAD"),
+        confirm: true,
+      }),
+    );
+    expect(gh.writes).toHaveLength(3);
+  }
+});
+
+it("keeps a finished run local and cancels the pending merge", { timeout: 30000 }, async () => {
+  const fixture = await openedFixture(true);
+  const { server, run, gh, origin } = fixture;
+  if (!fixture.integrate || !run) throw new Error("Expected run");
+  const postedHead = git(fixture.path, "rev-parse", "HEAD");
+  await fixture.postHead(postedHead);
+  await fixture.integrate("Later");
+  await fixture.launch(true);
+  const { target } = await json<TaskUpdate>(
+    await server.request("POST", `${fixture.api}/update-preview`, {}),
+  );
+  expect(target).toMatchObject({ postedHead, headId: git(fixture.path, "rev-parse", "HEAD") });
+  await json(await server.request("POST", `/api/runs/${run.id}/cancel`, {}));
+  await json(
+    await server.request("POST", `${fixture.api}/update`, { ...target, confirm: true }),
+    409,
+  );
+  expect(await pollTask(server, origin)).toMatchObject({ task: { armed: false } });
+  expect(gh.writes).toHaveLength(2);
+});
+
+it("requires a fresh posted-tip review and one exact user confirmation even after revocation", {
+  timeout: 30000,
+}, async () => {
+  const { gh, api, server, path, edit, postHead, launch, revoke, origin } = await openedFixture();
+  const first = git(path, "rev-parse", "HEAD");
+  const second = edit(path, "cache more");
+  await revoke();
+  const preview = async () =>
+    json<TaskUpdate>(await server.request("POST", `${api}/update-preview`, {}));
+  expect(await preview()).toMatchObject({
+    diff: expect.stringContaining("+cache more"),
+    blocked: expect.any(String),
+  });
+  await json(
+    await asAgent(server, origin.agentId, origin.workspaceId)("POST", "workspace/push", {}),
+    409,
+  );
+  await postHead(first);
+  await launch(true);
+  const { target } = await preview();
+  expect(target).toMatchObject({ postedHead: first, headId: second });
+  const update = (headId: string) =>
+    server.request("POST", `${api}/update`, { ...target, headId, confirm: true });
+  await json(await update(first), 409);
+  const sent = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  gh.afterPush = async () => {
+    sent.resolve();
+    await release.promise;
+  };
+  const publishing = update(second);
+  await sent.promise;
+  try {
+    await json(await update(second), 409);
+    await json(
+      await server.request("POST", `${api}/merge`, { headId: second, confirm: true }),
+      409,
+    );
+  } finally {
+    release.resolve();
+  }
+  expect(await json(await publishing)).toMatchObject({
+    pr: { headId: second },
+    task: { armed: false, revoked: true },
+  });
+  await json(await update(second), 409);
+  await pollTask(server, origin);
+  expect(gh.writes.slice(2)).toEqual([`push ${second}:refs/heads/${target?.line}`]);
+});
+
+it("locks an ambiguous merge across restart without retrying", { timeout: 30000 }, async () => {
+  const { server, gh, api, origin, home, path } = await openedFixture();
+  const headId = git(path, "rev-parse", "HEAD");
+  gh.merge = async () => {
+    throw new Error("interrupted");
+  };
+  expect(await pollTask(server, origin)).toMatchObject({ task: { armed: false, locked: true } });
+  await servers.pop()?.agents.manager().stopAll();
+  server.close();
+  const offline = await recorded({ home, firstId: 1000, exec: gh.exec, withoutPr: true });
+  await json(
+    await asAgent(offline, origin.agentId, origin.workspaceId)("POST", "workspace/push", {}),
+    409,
+  );
+  await servers.pop()?.agents.manager().stopAll();
+  offline.close();
+  const restarted = await recorded({ home, firstId: 2000, exec: gh.exec, timer });
+  await json(await restarted.request("POST", `${api}/merge`, { headId, confirm: true }), 409);
+  await pollTask(restarted, origin);
+  expect(gh.writes).toHaveLength(3);
+});
 
 it("retires an unsent stale approval for fresh review and a new decision, never a decline", {
   timeout: 30000,

@@ -105,6 +105,7 @@ export interface Runs {
       approval: Approval,
     ) => Promise<PullRequest>,
     prepare?: (caller: BridgeCaller) => Promise<((approval: Approval) => void) | undefined>,
+    needsReviewedUpdate?: (workspaceId: string) => boolean,
   ): void;
   /**
    * Sets how a lane that names a card links it: the kanban module sets it, so runs does not depend on kanban.

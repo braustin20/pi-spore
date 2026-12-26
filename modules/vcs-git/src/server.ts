@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { realpath } from "node:fs/promises";
 import { relative, sep } from "node:path";
 import { ProjectsKey, type VcsProvider } from "@pi-spore/mod-projects/server";
@@ -190,19 +191,54 @@ export const vcsGitModule: ServerModule = {
   core: true,
   setup(host) {
     let guard: GitPushGuard | undefined;
+    host.store.migrate("vcs-git", [
+      "CREATE TABLE vcs_git_reviewed_lines (line_hash TEXT NOT NULL, target_hash TEXT PRIMARY KEY)",
+    ]);
+    const hash = (text: string) => createHash("sha256").update(text).digest("hex");
+    const target = (repository: string, line: string) =>
+      hash(`${repository.toLowerCase()}:${line}`);
     host.provide(GitPublicationKey, {
+      holdUpdates(repository, line, held) {
+        if (held)
+          host.store.run(
+            "INSERT OR IGNORE INTO vcs_git_reviewed_lines VALUES (?,?)",
+            hash(line),
+            target(repository, line),
+          );
+        else
+          host.store.run(
+            "DELETE FROM vcs_git_reviewed_lines WHERE target_hash = ?",
+            target(repository, line),
+          );
+      },
       inspect: inspectGit(host.exec),
       guardPush(value) {
         if (guard) throw new Error("Git push guard already registered");
         guard = value;
       },
     });
-    host
-      .use(ProjectsKey)
-      .registerVcs(
-        createGitProvider(host.exec, host.home.worktrees, async (...args) =>
-          guard ? guard(...args) : () => {},
-        ),
-      );
+    host.use(ProjectsKey).registerVcs(
+      createGitProvider(host.exec, host.home.worktrees, async (path, line, repository) => {
+        if (guard) return guard(path, line, repository);
+        if (
+          host.store.get("SELECT 1 FROM vcs_git_reviewed_lines WHERE line_hash = ?", hash(line))
+        ) {
+          const name = await repository();
+          if (
+            !name ||
+            host.store.get(
+              "SELECT 1 FROM vcs_git_reviewed_lines WHERE target_hash = ?",
+              target(name, line),
+            )
+          )
+            throw new ApiError(
+              409,
+              "reviewed_update_required",
+              "Enable github-pr and confirm a reviewed update in the PR tab",
+            );
+        }
+        return () => {};
+      }),
+    );
   },
 };

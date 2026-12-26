@@ -36,6 +36,7 @@ export interface DeclinedPr extends PrDecline {
 /** What other modules set on the bridge. */
 export interface Bridge {
   setTaskPrTools(tools: TaskPrTools): void;
+  currentProofs(proofs: TaskPrEvidence["proofs"]): boolean;
   taskPrAttachments(
     evidence: Pick<TaskPrEvidence, "plans" | "grant" | "proofs">,
   ): Promise<Record<string, string>>;

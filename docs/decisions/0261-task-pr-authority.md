@@ -1,8 +1,8 @@
 # 0261. Let the user delegate one task PR at start
 
 - Status: Accepted, staged. Server binding, revocation, cumulative review evidence, exact Project Agent decisions,
-  destination verification and pinned publication with recovery are wired but dormant. Real starts cannot grant
-  authority. Conditional merge and reviewed updates are not enabled. Live PRs still use the existing approvals.
+  destination verification, pinned publication with recovery, conditional merge and reviewed updates are wired
+  but dormant. Real starts cannot grant authority. Live PRs still use the existing approvals.
 - Date: 2026-12-26
 - Requirements: R9.1–R9.3, R9.5, R11.4, R11.8, R16.3
 - Amends, when enabled: [0142](0142-merge-button.md), [0163](0163-card-work-ends-with-a-pr-by-approval.md),

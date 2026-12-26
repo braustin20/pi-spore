@@ -169,6 +169,11 @@ export const bridgeModule: ServerModule = {
         if (taskPr) throw new Error("Task PR tools already registered");
         taskPr = tools;
       },
+      currentProofs: (proofs) =>
+        proofs.every(
+          ({ workspaceId, path, revision }) =>
+            artifacts.revision({ scope: "workspace", id: workspaceId }, path) === revision,
+        ),
       async taskPrAttachments({ plans, grant, proofs }) {
         const text: Record<string, string> = {};
         const append = (bytes: Buffer, hash: string | undefined) => {

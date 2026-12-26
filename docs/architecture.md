@@ -1500,7 +1500,8 @@ The `runs` module (not core, requires `projects`, `workspaces`, `agents`, `artif
   becomes `finished`.
   Without that module the approve is 409 `pr_not_supported` and the approval stays open. The outcome or the
   decline note goes to the coordinator, as for every approval. No agent runs `gh`; nothing merges the PR but a
-  human. Later merges into the finished run are pushed to that PR (see Merge).
+  human. Later merges into the finished run are pushed to that PR (see Merge), except for a delegated task
+  PR. There the coordinator gets a pending-update notice instead (section 11e).
 - **Questions** (R7.5, R7.6, ADR 0008). `ask_coordinator` from a lane agent inserts a `runs_questions` row and
   delivers it to the coordinator in one transaction (403 `not_in_lane` outside a lane). The coordinator answers
   with `answer_lane` from the spec, consulting the Project Agent first for routine gaps and asking the user
@@ -2387,7 +2388,25 @@ Requirements R9.
     receipt stops publication. GitHub creates by branch names, not expected OIDs. Either tip can move during create
     or after verification. Revocation stops future sends, not one already dispatched. The job keeps delegated origin,
     decision, version, operation times and number, never sets `merge_when_ready`, and permits no automatic updates.
-    Start controls, recovery UI, conditional merge and reviewed updates are not enabled.
+  - Adoption records the posted tip and arms only `open-and-merge`. `github_pr_task_events` records opening,
+    disarm, dispatch and outcome with actor, time and revision references. The existing watch never requests
+    automatic fixes for a delegated PR. It rechecks the grant, participants, approved proposal and exact
+    certificate. Only this check sees the original pre-publication comparison and the finished run as running;
+    the approval must now be approved and the live run finished. It verifies the owned clean tip, repository,
+    branch pair, original PR, text and both OIDs. A pinned GitHub GraphQL read checks close/reopen history,
+    unresolved threads, check count and merge state. Pending checks or required review wait. Any failure,
+    ambiguity, drift, revocation, cancellation or stopped watch permanently stops conditional merge.
+  - A ready poll sends one repository-pinned merge commit with `--match-head-commit` at the original head.
+    GitHub guards the head, not the base. The Merge button still works by explicit user confirmation after
+    disarm. Both paths and user updates share one durable dispatch claim. An interrupted or uncertain write
+    gets a read-only lookup, never another send. Check GitHub manually. Home and the owning chat get the result.
+  - Later changes, including finished-run merges, stay local. `push_line` and ordinary Push stay locked even
+    after revocation. Git keeps line and destination hashes in `vcs_git_reviewed_lines` to refuse those
+    pushes if `github-pr` is disabled. The PR tab shows the pending diff and tips. Only a fresh cumulative certificate covering
+    the posted tip too enables one user-confirmed fast-forward. Recheck the approved update, exact tips and
+    destination at dispatch. Push the pinned commit without force. As with opening, an external change can race
+    the last check; an unexpected push receipt locks further sends. Revocation does not prevent a separately
+    confirmed update. No update restores merge permission. Real start controls remain disabled.
 - Resubmission (ADR 0244). `github_pr_declines` keeps the declined approval, requester, decision time, filed
   branch, head and base by workspace. A repeat decline replaces it; adopting a PR clears it. A bare decline
   starts no work. Only by direction, refile unchanged code with revised text without repeat review: same clean
@@ -2457,10 +2476,12 @@ Requirements R9.
 |---|---|
 | `GET /api/github-pr/workspaces/:id[?refresh=1]` | The status: publishable, form defaults, the PR, watch state and tries, the local head and uncommitted count. `refresh=1` asks GitHub first. |
 | `POST /api/github-pr/workspaces/:id/publish` `{ title, body, base, draft?, confirm: true }` | Pushes and opens the PR (201). An open PR is 409 `pr_exists`. |
-| `POST /api/github-pr/workspaces/:id/push` `{ confirm: true }` | Pushes new commits to the PR's branch. |
+| `POST /api/github-pr/workspaces/:id/push` `{ confirm: true }` | Pushes new commits to a nondelegated PR's branch. |
+| `POST /api/github-pr/workspaces/:id/update-preview` `{}` | User only. Returns the delegated PR's pending diff and exact reviewed target or blocker. |
+| `POST /api/github-pr/workspaces/:id/update` | User only. Confirm the preview's number, repository, line, base, base OID, posted head, local head and digest with `confirm: true`. |
 | `POST /api/github-pr/workspaces/:id/watch` `{ on }` | Turns the watch on (a new run of tries) or off. |
 | `POST /api/github-pr/workspaces/:id/merge` `{ confirm: true, headId }` | Merges the PR with a merge commit (ADR 0142). |
-| `DELETE /api/github-pr/workspaces/:id/merge-when-ready` | Turns off "merge when checks pass" (ADR 0164). No PR is 404 `no_pr`. |
+| `DELETE /api/github-pr/workspaces/:id/merge-when-ready` | Turns off "merge when checks pass" (ADR 0164) or stops conditional merge. No PR is 404 `no_pr`. |
 
 CLI: `pi-spore pr status <workspace> [--cached]`, `pi-spore pr open <workspace> [--title t] [--body b] [--base branch]
 [--draft]` (the form defaults fill what is not given), `pi-spore pr push <workspace>`, and `pi-spore pr watch

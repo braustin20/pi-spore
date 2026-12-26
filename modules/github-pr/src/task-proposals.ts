@@ -2,10 +2,16 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { AgentsKey } from "@pi-spore/mod-agents/server";
-import { ApprovalsKey, HomeItemsKey, type ProjectCall } from "@pi-spore/mod-attention/server";
-import { BridgeKey } from "@pi-spore/mod-bridge/server";
-import { TaskPrGrantsKey } from "@pi-spore/mod-kanban/server";
 import {
+  ApprovalsKey,
+  HomeItemsKey,
+  type ProjectCall,
+  ProjectQuestionsKey,
+} from "@pi-spore/mod-attention/server";
+import { BridgeKey } from "@pi-spore/mod-bridge/server";
+import { CardsKey, TaskPrGrantsKey } from "@pi-spore/mod-kanban/server";
+import {
+  LatestPipelineKey,
   type TaskPrEvidence,
   type TaskPrReader,
   TaskPrReviewsKey,
@@ -145,7 +151,10 @@ export function registerTaskProposals(
       | { approval_id: string; agent_id: string; line: string | null; head_id: string | null }
       | undefined;
     declined(id: string): unknown;
-    tracked(id: string): unknown;
+    tracked(
+      id: string,
+    ): { number: number; url: string; watch_state: string; view: string } | undefined;
+    opened(id: string): string | undefined;
     remote: TaskPrReader["resolve"];
     spent(workspaceId: string): boolean;
     busy(workspaceId: string): boolean;
@@ -168,8 +177,31 @@ export function registerTaskProposals(
   const checking = new AsyncLocalStorage<string>();
   const context = ({ workspaceId, agentId }: BridgeCaller, approvalId?: string) => {
     const binding = grants.status(workspaceId);
-    if (!binding || binding.blocked || options.declined(workspaceId)) return;
+    if (!binding || options.declined(workspaceId)) return;
     const { grant } = binding;
+    const opened = options.opened(workspaceId);
+    const original = opened && opened === approvalId;
+    if (binding.blocked) {
+      // Revocation ends delegation, not the user's ability to review and confirm a later update.
+      if (!opened || original || !binding.history.some((h) => h.event === "revoked")) return;
+      const workspace = workspaces.get(workspaceId);
+      const linked = host.use(CardsKey).forWorkspace(workspaceId);
+      const expected = [grant.snapshot.card, ...grant.snapshot.companions];
+      if (
+        workspace.state !== "active" ||
+        workspaces.archiving().has(workspaceId) ||
+        workspace.projectId !== grant.snapshot.projectId ||
+        workspace.line !== grant.line ||
+        workspace.base !== grant.snapshot.destination.base ||
+        linked.length !== expected.length ||
+        expected.some(
+          ({ id, title, body }) =>
+            !linked.some((c) => c.id === id && c.title === title && c.body === body),
+        )
+      )
+        return;
+    }
+    const pending = opened ? undefined : approvalId;
     const agent = agents.get(agentId);
     const ask = options.pending(workspaceId);
     if (
@@ -179,7 +211,7 @@ export function registerTaskProposals(
       !agent.active ||
       agents.isClosed(agentId) ||
       agent.status === "failed" ||
-      ask?.approval_id !== (grant.runId ? undefined : approvalId) ||
+      ask?.approval_id !== (grant.runId ? undefined : pending) ||
       (ask && (ask.agent_id !== agentId || ask.line !== grant.line))
     )
       return;
@@ -191,12 +223,15 @@ export function registerTaskProposals(
         (a) => a.workspaceId === workspaceId && (a.state === "open" || a.state === "declined"),
       );
     if (
-      (runs.pendingPr(grant.runId) ?? undefined) !== approvalId ||
+      (runs.pendingPr(grant.runId) ?? undefined) !== pending ||
+      (opened && integration.run.state !== "finished") ||
       integration.run.coordinatorAgentId !== agentId ||
-      requests.length !== (approvalId ? 1 : 0) ||
-      requests.some((a) => a.id !== approvalId || a.agentId !== agentId || a.state !== "open")
+      requests.length !== (pending ? 1 : 0) ||
+      requests.some((a) => a.id !== pending || a.agentId !== agentId || a.state !== "open")
     )
       return;
+    // Adoption changes only the run state. Compare all other fields against the original review.
+    if (original) integration.run.state = "running";
     return { grant, integration };
   };
   reviews.setTaskPrReader({
@@ -269,14 +304,17 @@ export function registerTaskProposals(
     return c.json(finish(row, "User took over."));
   });
 
-  function live(row: Row) {
+  type Mode = "claimed" | "merge" | "update";
+  function live(row: Row, mode: Mode = "claimed") {
     const { workspace_id: workspaceId, requester_id: agentId, approval_id: id } = row;
-    const current = context({ workspaceId, agentId }, id);
+    const current = context({ workspaceId, agentId }, mode === "update" ? undefined : id);
+    const opened = mode !== "claimed";
     if (
       !current ||
-      options.tracked(workspaceId) ||
-      agents.get(row.planner_id).deliveryError ||
-      workspaces.archiving().has(current.grant.snapshot.plannerWorkspaceId)
+      (opened ? options.opened(workspaceId) !== id : options.tracked(workspaceId)) ||
+      (mode !== "update" &&
+        (agents.get(row.planner_id).deliveryError ||
+          workspaces.archiving().has(current.grant.snapshot.plannerWorkspaceId)))
     )
       return;
     const approval = approvals
@@ -286,9 +324,9 @@ export function registerTaskProposals(
           a.id === id &&
           a.agentId === agentId &&
           a.workspaceId === workspaceId &&
-          a.state === "open",
+          a.state === (opened ? "approved" : "open"),
       );
-    if (approval) return { grant: current.grant, approval };
+    if (approval) return { ...current, approval };
   }
   let reconciling = false;
   function reconcile(event?: "restart" | { ended: string; stopped: boolean }) {
@@ -550,30 +588,42 @@ export function registerTaskProposals(
     };
   };
 
-  function validate(claim: TaskPrClaim) {
+  function validate(claim: TaskPrClaim, mode: Mode = "claimed", evidence?: TaskPrEvidence) {
     const { workspaceId, runId, title, body, base, line, version, decision } = claim;
     const row = load(claim.approvalId);
-    if (row?.state !== "claimed" || !row.proposal) throw stale();
-    const current = live(row);
+    const opened = mode !== "claimed";
+    if (row?.state !== (opened ? "opened" : "claimed") || !row.proposal) throw stale();
+    const caller = { workspaceId, agentId: claim.requesterId };
+    const ctx = live(row, mode);
+    if (!ctx) throw stale();
+    if (
+      evidence &&
+      (!isDeepStrictEqual(ctx.integration, evidence.integration) ||
+        !isDeepStrictEqual(ctx.grant, evidence.grant) ||
+        !isDeepStrictEqual(host.use(ProjectQuestionsKey).taskPlans(caller), evidence.plans) ||
+        !bridge.currentProofs(evidence.proofs) ||
+        host.use(LatestPipelineKey)(workspaceId)?.id !== evidence.pipeline.id ||
+        evidence.pipeline.askingAgentId !== claim.requesterId)
+    )
+      throw stale();
     const subject = runId
       ? { runId, title, body, base, head: line }
       : { workspaceId, title, body, base };
     if (
-      !current ||
       row.version !== version ||
       row.decision !== decision ||
       row.requester_id !== claim.requesterId ||
       row.planner_id !== claim.plannerId ||
       row.workspace_id !== workspaceId ||
-      current.grant.snapshot.approvalId !== claim.grantId ||
-      current.grant.snapshot.plannerId !== claim.plannerId ||
-      current.grant.line !== line ||
-      current.grant.runId !== runId ||
-      (decision === "open-and-merge" && current.grant.level !== decision) ||
+      ctx.grant.snapshot.approvalId !== claim.grantId ||
+      ctx.grant.snapshot.plannerId !== claim.plannerId ||
+      ctx.grant.line !== line ||
+      ctx.grant.runId !== runId ||
+      (decision === "open-and-merge" && ctx.grant.level !== decision) ||
       createHash("sha256").update(row.proposal).digest("hex") !== version ||
       !isDeepStrictEqual({ ...JSON.parse(row.proposal), version, decision }, claim) ||
-      !isDeepStrictEqual(current.approval.subject, subject) ||
-      (!runId && options.pending(workspaceId)?.head_id !== claim.headId)
+      !isDeepStrictEqual(ctx.approval.subject, subject) ||
+      (!opened && !runId && options.pending(workspaceId)?.head_id !== claim.headId)
     )
       throw stale();
   }
@@ -642,9 +692,9 @@ export function registerTaskProposals(
   return {
     prepare,
     validate,
-    claim(id: string): TaskPrClaim | undefined {
+    claim(id: string, state: "claimed" | "opened" = "claimed"): TaskPrClaim | undefined {
       const row = load(id);
-      if (row?.state !== "claimed" || !row.proposal || !row.decision || row.decision === "refer")
+      if (row?.state !== state || !row.proposal || !row.decision || row.decision === "refer")
         return;
       return { ...JSON.parse(row.proposal), version: row.version, decision: row.decision };
     },
@@ -664,6 +714,7 @@ export function registerTaskProposals(
         evidence.pipeline.askingAgentId !== claim.requesterId
       )
         throw stale();
+      return evidence;
     },
     settle(claim: TaskPrClaim, state: "opened" | "manual" | "blocked", message: string) {
       const row = load(claim.approvalId);
