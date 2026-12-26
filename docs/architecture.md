@@ -3398,7 +3398,7 @@ A sidebar project's chevron folds its workspaces to a count without hiding its c
 the choice per project (`pi-spore.workspaces.collapsed.<projectId>`). A coordinator's lane disclosure is shared
 by the tree and directory for the session. Show chats expands a workspace to one link per open chat, to
 `#/workspaces/<id>/chats/<chat>`, in chat bar order, with older orchestrator chats left out. The link of the
-route's chat is marked current, and a working chat shows a pulsing dot. Rows start collapsed; the browser stores
+route's chat is marked current, and a working chat shows a dot. Rows start collapsed; the browser stores
 the choice per workspace (`pi-spore.workspaces.chats.<workspaceId>`). The Details tab's "Workspace" section shows
 the name, state, line, project, and folder, with Rename, Park or Resume, and Archive. For a workspace that is not
 archived, it also has the select "Archive when the PR merges": "Use the setting (on)" or "(off)", read from
