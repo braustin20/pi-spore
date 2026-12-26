@@ -623,20 +623,21 @@ export class AgentManager {
     // (`@earendil-works/pi-coding-agent/dist/core/agent-session.js` ~746), so a picture-only steer stays queued
     // forever. A placeholder text works around it; drop this once Pi removes empty queue entries too. Only a queued
     // message gets it, so a picture-only first message keeps its empty text and the chat stays untitled.
+    const queue = live.chat.busy || live.chat.compactingSince !== undefined;
     const piMessage =
-      live.chat.busy && images.length > 0 && message.trim() === ""
+      queue && images.length > 0 && message.trim() === ""
         ? `(${images.length > 1 ? "images" : "image"})`
         : message;
     const fields = {
       message: context ? `${piMessage}\n\n${context.text}` : piMessage,
       ...(images.length > 0 ? { images } : {}),
-      ...(live.chat.busy ? { streamingBehavior: whileBusy } : {}),
+      ...(queue ? { streamingBehavior: whileBusy } : {}),
     };
     const token = Symbol("prompt");
     const pending: PendingPrompt = {
       continuation,
       followUp: whileBusy === "followUp",
-      queued: live.chat.busy,
+      queued: queue,
       message: fields.message,
       queueLabel:
         images.length > 0 ? `${fields.message} [${images.length} images]` : fields.message,
@@ -1406,8 +1407,13 @@ export class AgentManager {
   private onEvent(live: Live, raw: Record<string, unknown>): void {
     // Image data stays on the server; pages fetch it by ref.
     const event = this.images.strip(live.record.id, raw);
+    if (event.type === "compaction_start") {
+      event.since = this.options.now();
+      this.clearIdle(live);
+    }
     live.chat = applyPiEvent(live.chat, event);
     this.publish(live, { type: "pi", event });
+    if (event.type === "compaction_end") this.armIdle(live);
     if (event.type === "queue_update") {
       // Pi publishes the follow-up queue before accepting a queued prompt and again as it consumes it.
       const origins = live.followUpContinuations;
@@ -1693,7 +1699,12 @@ export class AgentManager {
     this.setRouterStatus(live, undefined);
     if (live.token) this.options.tokens.revoke(live.token);
     delete live.token;
-    const interrupted = live.chat.busy || live.chat.streaming || live.chat.running.length;
+    const interrupted =
+      live.chat.busy ||
+      live.chat.streaming ||
+      live.chat.running.length ||
+      live.chat.compactingSince !== undefined;
+    delete live.chat.compactingSince;
     live.chat = applyPiEvent(live.chat, { type: "agent_settled", aborted: true });
     for (const dialogId of [...live.dialogs.keys()]) this.closeDialog(live, dialogId);
     if (live.stopping) this.setStatus(live, "stopped");
@@ -1736,7 +1747,7 @@ export class AgentManager {
   }
 
   private isIdle(live: Live): boolean {
-    if (live.preparingContext) return false;
+    if (live.preparingContext || live.chat.compactingSince !== undefined) return false;
     const queued = live.chat.queue.steering.length + live.chat.queue.followUp.length;
     if (!live.process?.alive || live.chat.busy || queued > 0 || live.dialogs.size > 0) return false;
     // A running helper delivers its result to this process.

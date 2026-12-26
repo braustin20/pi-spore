@@ -804,6 +804,14 @@ const handle = async (command) => {
       }
       if (process.env.FAKE_PI_REFUSE_FILE && existsSync(process.env.FAKE_PI_REFUSE_FILE))
         return fail(id, type, readFileSync(process.env.FAKE_PI_REFUSE_FILE, "utf8"));
+      if (command.message === "compact-before-turn") {
+        write({ type: "compaction_start", reason: "threshold" });
+        return respond(id, type, { disposition: "handled" });
+      }
+      if (command.message === "during-compaction") {
+        if (command.streamingBehavior !== "followUp") return fail(id, type, "Expected followUp");
+        write({ type: "compaction_end", aborted: false });
+      }
       if (command.message === "crash") {
         process.stderr.write("boom: the fake agent crashed\n");
         process.exit(3);

@@ -52,6 +52,7 @@ export interface ChatState {
     ended?: { isError: boolean; details: unknown; images: ImageRef[] };
   }[];
   queue: { steering: string[]; followUp: string[] };
+  compactingSince?: number;
   /** True between `agent_start` and `agent_settled`. */
   busy: boolean;
 }
@@ -231,6 +232,12 @@ export function applyPiEvent(state: ChatState, raw: unknown): ChatState {
   if (typeof raw !== "object" || raw === null) return state;
   const event = raw as Event;
   switch (event.type) {
+    case "compaction_start":
+      return typeof event.since === "number" ? { ...state, compactingSince: event.since } : state;
+    case "compaction_end": {
+      const { compactingSince: _since, ...rest } = state;
+      return rest;
+    }
     case "turn_start":
     case "turn_end":
     case "agent_start":
