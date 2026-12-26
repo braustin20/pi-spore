@@ -240,6 +240,8 @@ export function registerTaskProposals(
     context: (caller) => context(caller, checking.getStore()),
   });
 
+  // Version covers both the approval and its evidence digest. Share even concurrent page requests.
+  const packets = new Map<string, Promise<string>>();
   function finish(
     row: Row,
     reason: string,
@@ -261,6 +263,7 @@ export function registerTaskProposals(
         row.version,
       );
       if (!result) throw stale();
+      packets.delete(row.version);
       if (row.delivery_id) agents.cancelDelivery(row.delivery_id);
       if (claim && !options.receive?.(claim)) {
         result.state = "manual";
@@ -389,9 +392,13 @@ export function registerTaskProposals(
   });
   // A restarted server cannot prove which pages the interrupted turn received.
   reconcile("restart");
-  agents.beforeDeleteChat((id) =>
-    store.run("DELETE FROM github_pr_proposals WHERE requester_id = ?", id),
-  );
+  agents.beforeDeleteChat((id) => {
+    const deleted = store.all<{ version: string }>(
+      "DELETE FROM github_pr_proposals WHERE requester_id = ? RETURNING version",
+      id,
+    );
+    for (const row of deleted) packets.delete(row.version);
+  });
 
   function pending(caller: BridgeCaller, input: Pick<ReadTaskPr, "approvalId" | "version">) {
     const row = load(input.approvalId);
@@ -423,21 +430,33 @@ export function registerTaskProposals(
     }
     return { proposal, evidence, ceiling: evidence.grant.level };
   }
+  async function packet(row: Row) {
+    const { proposal, evidence } = await verify(row);
+    const attachments = await bridge.taskPrAttachments(evidence).catch(() => undefined);
+    const text = attachments && inspection(proposal, evidence, attachments);
+    if (
+      !text ||
+      privateText(text) ||
+      text.includes(workspaces.get(row.workspace_id).path) ||
+      text.includes(host.home.root)
+    ) {
+      finish(row, unavailable);
+      throw stale();
+    }
+    return text;
+  }
   bridge.setTaskPrTools({
     async read(caller, input) {
       const original = pending(caller, input);
-      const { proposal, evidence } = await verify(original);
-      const attachments = await bridge.taskPrAttachments(evidence).catch(() => undefined);
-      const text = attachments && inspection(proposal, evidence, attachments);
-      if (
-        !text ||
-        privateText(text) ||
-        text.includes(workspaces.get(original.workspace_id).path) ||
-        text.includes(host.home.root)
-      ) {
-        finish(original, unavailable);
-        throw stale();
+      let reading = packets.get(original.version);
+      if (!reading) {
+        reading = packet(original).catch((error) => {
+          packets.delete(original.version);
+          throw error;
+        });
+        packets.set(original.version, reading);
       }
+      const text = await reading;
       return store.transaction(() => {
         const row = pending(caller, input);
         const { offset } = input;
@@ -680,6 +699,7 @@ export function registerTaskProposals(
         throw stale();
       if (row.delivery_id) agents.cancelDelivery(row.delivery_id);
       grants.changed();
+      packets.delete(version);
       complete(id, version, "superseded", "User withdrew for fresh review of changed tips.");
       store.run(
         "UPDATE github_pr_proposals SET state = 'withdrawn', withdrawable = 0 WHERE approval_id = ?",

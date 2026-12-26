@@ -2350,7 +2350,9 @@ Requirements R9.
   can see past the pending approval. No new cumulative review can start while it waits.
   - The original primary Project Agent gets a chat-bound delivery. `read_task_pr` and `decide_task_pr` use
     `POST /api/bridge/task-pr/read` and `.../decide` with the parent credential, approval ID and version.
-    No HTTP receipt cache: recheck access each time. The decision's tool call ID travels in the body.
+    No HTTP receipt cache: recheck access each time. While pending, pages share one in-memory inspection
+    for the proposal version, which includes the evidence digest. Decision and dispatch verify evidence again.
+    The decision's tool call ID travels in the body.
     Read from offset zero through every page of the scope, plan attachments, lanes, proposal, reviews, tests,
     proofs, gate results and cumulative diff. The server records the contiguous range served, not comprehension.
     It never sends raw sessions, gate logs or chat history. Unreadable evidence goes manual rather than being cut.
@@ -2403,8 +2405,9 @@ Requirements R9.
     disarm. Both paths and user updates share one durable dispatch claim. An interrupted or uncertain write
     gets a read-only lookup, never another send. Check GitHub manually. Home and the owning chat get the result.
   - Later changes, including finished-run merges, stay local. `push_line` and ordinary Push stay locked even
-    after revocation. Git keeps line and destination hashes in `vcs_git_reviewed_lines` to refuse those
-    pushes if `github-pr` is disabled. The PR tab shows the pending diff and tips. Only a fresh cumulative certificate covering
+    after revocation. With the first push intent Git stores line and destination hashes in `vcs_git_reviewed_lines`
+    to refuse those pushes if `github-pr` is disabled, even after deletion for an unresolved send.
+    The PR tab shows the pending diff and tips. Only a fresh cumulative certificate covering
     the posted tip too enables one user-confirmed fast-forward. Recheck the approved update, exact tips and
     destination at dispatch. Push the pinned commit without force. As with opening, an external change can race
     the last check; an unexpected push receipt locks further sends. Revocation does not prevent a separately

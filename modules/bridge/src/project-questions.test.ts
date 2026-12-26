@@ -1305,6 +1305,29 @@ it("requires a fresh posted-tip review and one exact user confirmation even afte
   expect(gh.writes.slice(2)).toEqual([`push ${second}:refs/heads/${target?.line}`]);
 });
 
+it("blocks another push after an uncertain first push even if the PR module is disabled", {
+  timeout: 30000,
+}, async () => {
+  const gh = fakePublication();
+  const { server, origin, home, path, propose, edit } = await ordinaryProposal(gh);
+  const { ref, inspect, decide } = await propose();
+  await inspect();
+  gh.afterPush = async () => {
+    throw new Error("interrupted");
+  };
+  await json(await decide());
+  await publication(server, ref.approvalId, "blocked");
+  await servers.pop()?.agents.manager().stopAll();
+  server.close();
+  edit(path, "unreviewed change");
+  const offline = await recorded({ home, firstId: 1000, exec: gh.exec, withoutPr: true });
+  await json(
+    await asAgent(offline, origin.agentId, origin.workspaceId)("POST", "workspace/push", {}),
+    409,
+  );
+  expect(gh.writes).toHaveLength(1);
+});
+
 it("locks an ambiguous merge across restart without retrying", { timeout: 30000 }, async () => {
   const { server, gh, api, origin, home, path } = await openedFixture();
   const headId = git(path, "rev-parse", "HEAD");
@@ -1510,7 +1533,7 @@ it.each([false, true])(
   "binds complete task PR reads and one decision to the exact approval (run: %s)",
   { timeout: 30000 },
   async (integrated) => {
-    const { server, origin, adviser, propose, claims, evidence, launch, path } = integrated
+    const { server, origin, adviser, propose, claims, evidence, launch, path, host } = integrated
       ? await integratedTask()
       : await ordinaryProposal();
     const certified = await evidence();
@@ -1532,8 +1555,10 @@ it.each([false, true])(
       ),
       409,
     );
+    const verify = vi.spyOn(host.use(TaskPrReviewsKey), "taskPrEvidence");
     await json(await read(8192), 400);
     const text = await inspect();
+    expect(verify).toHaveBeenCalledTimes(1);
     for (const part of [
       body,
       "Add caching",
@@ -1548,6 +1573,7 @@ it.each([false, true])(
     expect(text).not.toContain(path);
     const choice = integrated ? "open-and-merge" : "open";
     const receipt = await json<TaskPrProposalStatus>(await decide(choice));
+    expect(verify).toHaveBeenCalledTimes(2);
     expect(receipt).toMatchObject({ ...ref, state: "claimed", decision: choice });
     expect(await json(await decide(choice))).toEqual(receipt);
     await json(await decide(choice, "late"), 409);

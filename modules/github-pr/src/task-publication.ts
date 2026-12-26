@@ -469,7 +469,10 @@ export function taskPublication(
       if (send.phase === "queued") {
         const remote = await recheck(claim, "queued");
         current(claim, "queued");
-        move(id, "queued", "pushing");
+        store.transaction(() => {
+          move(id, "queued", "pushing");
+          git.holdUpdates(claim.repository, claim.line, true);
+        });
         await remote.pushNew(claim.headId);
         move(id, "pushing", "pushed");
       }
@@ -510,7 +513,6 @@ export function taskPublication(
           "opened",
           `Task PR #${number} opened: ${pr.url}. ${claim.decision === "open-and-merge" ? "Conditional merge pending for the reviewed tip only." : "Open only."} No automatic updates.`,
         );
-        git.holdUpdates(claim.repository, claim.line, true);
         followup.adopted(claim, pr);
       });
     } catch {
