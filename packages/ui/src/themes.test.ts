@@ -108,11 +108,12 @@ describe("readTheme", () => {
   });
 
   it("returns the stored theme", () => {
+    expect(readTheme(storage("spore-night"))).toBe("spore-night");
     expect(readTheme(storage("ayu-dark"))).toBe("ayu-dark");
   });
 
   it("returns the default when nothing or an unknown theme is stored", () => {
-    expect(readTheme(storage(null))).toBe(DEFAULT_THEME);
+    expect(readTheme(storage(null))).toBe("ink");
     expect(readTheme(storage("gone"))).toBe(DEFAULT_THEME);
   });
 });
