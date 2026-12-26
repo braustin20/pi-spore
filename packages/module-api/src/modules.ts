@@ -228,7 +228,7 @@ export interface ApiClient {
   socketUrl(path: string): string;
 }
 
-/** A page's entry in the shell's left rail. */
+/** A page's entry in the shell's sidebar. */
 export interface RailItem {
   /** Lower comes first. Home is 0. */
   order: number;
@@ -256,11 +256,10 @@ export interface WebPage {
   path: string;
   title: string;
   /**
-   * Shown as an icon in the left rail. The icon is lit on this path and every path below it. Pages without it are
-   * reached by links only.
+   * Registers a navigation entry in the sidebar and phone drawer. Other pages are reached by links only.
    */
   rail?: RailItem;
-  /** Fills the area right of the rail. Full pages wrap their content in `Page` from `@pi-spore/ui`. */
+  /** Fills the page area. Full pages wrap their content in `Page` from `@pi-spore/ui`. */
   component: ComponentType<{ params: Readonly<Record<string, string>> }>;
 }
 

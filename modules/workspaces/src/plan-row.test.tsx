@@ -139,14 +139,15 @@ it("lists every project without opening a chat and resolves only the chosen Proj
   const href = links[0]?.getAttribute("href");
   expect(href).toBe("#/project-agents/p1");
   await show("/workspaces");
-  expect(container.querySelector('[role="group"] a')?.getAttribute("href")).toBe(href);
+  expect(container.querySelector('section[aria-label="Game"] a')?.getAttribute("href")).toBe(href);
   expect(send).not.toHaveBeenCalled();
   expect(localStorage.getItem(visitsKey)).toBeNull();
   await show("/project-agents/:projectId", { projectId: "p1" });
   expect(send).toHaveBeenCalledExactlyOnceWith("POST", "workspaces/planner", { projectId: "p1" });
   expect(localStorage.getItem(visitsKey)).toBe(JSON.stringify(["p1"]));
   expect(main).toHaveBeenCalledWith("plan", undefined);
-  expect(container.querySelector('a[aria-current="page"]')?.textContent).toBe("Game");
+  expect(container.querySelector("h1")?.textContent).toContain("Game");
+  expect(container.querySelector('a[aria-current="page"]')?.textContent).toBe("Chat");
   expect(container.textContent).not.toContain("Details");
 });
 
@@ -155,7 +156,21 @@ it("switches projects in Memory without resolving a planner until Chat opens", a
   const memory = "/project-agents/:projectId/memory";
   await show(memory, { projectId: "p2" });
   expect(container.textContent).toContain("Notes for Tools");
-  expect(container.querySelector('a[href="#/project-agents/p1/memory"]')?.textContent).toBe("Game");
+  await act(async () => {
+    const opened = new Promise<void>((resolve) =>
+      window.addEventListener("hashchange", () => resolve(), { once: true }),
+    );
+    container.querySelector<HTMLButtonElement>('button[aria-label="Agents"]')?.click();
+    await opened;
+  });
+  expect(document.querySelector('a[href="#/project-agents/p1/memory"]')?.textContent).toBe("Game");
+  await act(async () => {
+    const closed = new Promise<void>((resolve) =>
+      window.addEventListener("hashchange", () => resolve(), { once: true }),
+    );
+    document.querySelector<HTMLButtonElement>('button[aria-label="Close"]')?.click();
+    await closed;
+  });
   await show(memory, { projectId: "p1" });
   expect(container.textContent).toContain("Notes for Game");
   expect(container.textContent).not.toContain("Notes for Tools");

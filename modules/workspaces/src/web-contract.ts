@@ -240,9 +240,7 @@ export interface WorkspaceView {
   setMemory(component: ComponentType<{ project: Project }>): void;
   setExternalAgents(view: ExternalAgents): void;
   /**
-   * Sets the landing page: `/workspaces` and `/workspaces/in/<project>` with no workspace open. `button` is the
-   * list header's link to it, so the workspaces module needs no name or icon for it. Only one module may
-   * set it.
+   * Sets the optional graph view for the workspace directory and its filtered route.
    */
   setLanding(
     component: ComponentType<{ projectId?: string | undefined }>,

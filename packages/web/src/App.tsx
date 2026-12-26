@@ -1,22 +1,38 @@
-import { useApi, type WebPage } from "@pi-spore/module-api";
+import { useApi } from "@pi-spore/module-api";
 import {
   Button,
+  clampWidth,
+  closePane,
   cn,
   Dialog,
   EmptyState,
   Page,
   PhoneHeaderSlot,
-  SectionLabel,
+  ResizeHandle,
+  SidebarWidth,
   SporeLogo,
   ThemeMenu,
   Toaster,
-  Tooltip,
   TooltipProvider,
+  usePane,
   usePhone,
+  useStoredFlag,
+  useStoredWidth,
+  useWindowWidth,
 } from "@pi-spore/ui";
-import { ChevronRight, MapPinOff, Menu, WifiOff, X } from "lucide-react";
-import { useEffect, useState } from "react";
-import { createPortal } from "react-dom";
+import { Ellipsis, MapPinOff, Menu, PanelLeft, Search, WifiOff, X } from "lucide-react";
+import {
+  createContext,
+  type KeyboardEvent,
+  type MouseEvent,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import type { ShellPage, SidebarContent } from "../../module-api/src/shell.js";
 import { findPage, railActive, useHashPath } from "./router.js";
 import { lockDocumentScroll } from "./scroll-lock.js";
 import { followVisualViewport } from "./viewport-inset.js";
@@ -50,7 +66,7 @@ function ServerStatus({ ok }: { ok: boolean | undefined }) {
     <span
       role="status"
       title={label}
-      className="flex items-center gap-1.5 px-2 text-xs text-muted max-md:gap-3 max-md:px-4 max-md:text-sm"
+      className="flex items-center gap-3 px-2 text-sm text-muted max-md:p-4"
     >
       <span
         aria-hidden="true"
@@ -66,7 +82,22 @@ function ServerStatus({ ok }: { ok: boolean | undefined }) {
 
 const noBadge = () => 0;
 const alwaysVisible = () => true;
-const noHref = () => undefined;
+const RailHrefs = createContext<Record<string, string | undefined>>({});
+
+// Keep async destinations ready even when neither the drawer nor search is mounted.
+function RailHref({
+  path,
+  useHref,
+  children,
+}: {
+  path: string;
+  useHref: () => string | undefined;
+  children: ReactNode;
+}) {
+  const hrefs = useContext(RailHrefs);
+  const href = useHref();
+  return <RailHrefs value={{ ...hrefs, [path]: href }}>{children}</RailHrefs>;
+}
 
 function useKeyboardInset(phone: boolean) {
   useEffect(() => (phone ? lockDocumentScroll(document) : undefined), [phone]);
@@ -80,10 +111,10 @@ function Badge({ count, inline = false }: { count: number; inline?: boolean }) {
     <span
       aria-hidden="true"
       className={cn(
-        "rounded-full bg-accent px-1 text-center font-mono font-semibold text-on-accent",
+        "rounded-md bg-accent/30 px-1 text-center text-[11px] text-fg",
         inline
-          ? "min-w-5 text-xs leading-5"
-          : "absolute -top-0.5 -right-0.5 min-w-4 text-[10px] leading-4",
+          ? "ml-auto min-w-5 leading-5"
+          : "absolute top-0 right-0 min-w-4 bg-accent text-on-accent leading-4",
       )}
     >
       {count > 99 ? "99+" : count}
@@ -91,218 +122,409 @@ function Badge({ count, inline = false }: { count: number; inline?: boolean }) {
   );
 }
 
-function RailLink({
-  page,
-  path,
-  drawer,
-}: {
-  page: WebPage;
-  path: string;
-  drawer?: HTMLElement | null;
-}) {
+const navRow =
+  "flex min-h-9 w-full items-center gap-3 rounded-lg px-3 text-[13px] text-fg no-underline hover:bg-raised max-md:min-h-10 [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted";
+
+function RailLink({ page, path, query }: { page: ShellPage; path: string; query?: string }) {
   const Icon = page.rail?.icon;
-  // The page list never changes after load, so each link always calls the same hooks.
+  // Page registrations are fixed at startup, so these hooks never change for a link.
   const count = (page.rail?.useBadge ?? noBadge)();
   const visible = (page.rail?.useVisible ?? alwaysVisible)();
-  const href = (page.rail?.useHref ?? noHref)();
-  if (drawer === null) return null;
-  const active = railActive(page.path, path);
-  const label = count > 0 ? `${page.title} (${count})` : page.title;
-  const link = (
+  const href = useContext(RailHrefs)[page.path];
+  const title = page.sidebar ? "Resume Agents" : page.title;
+  if (!visible || (query && !title.toLowerCase().includes(query))) return null;
+  const active =
+    page.path === "/workspaces"
+      ? path === page.path ||
+        path.startsWith("/workspaces/in/") ||
+        path.startsWith("/workspaces/new")
+      : railActive(page.path, path) && !page.sidebar;
+  return (
     <a
       href={href ?? `#${page.path}`}
-      aria-label={label}
+      aria-label={count > 0 ? `${title} (${count})` : title}
       aria-current={active ? "page" : undefined}
-      className={cn(
-        "relative flex items-center rounded-lg hover:bg-raised",
-        drawer
-          ? "min-h-12 gap-3 px-3 font-medium text-fg no-underline"
-          : "size-10 justify-center text-muted hover:text-fg",
-        active && "bg-raised text-accent-strong hover:text-accent-strong",
-        active &&
-          !drawer &&
-          "before:absolute before:inset-y-2 before:-left-2 before:w-0.5 before:rounded-full before:bg-accent",
-      )}
+      className={cn(navRow, active && "bg-accent-strong/12 [&_svg]:text-accent-strong")}
     >
-      {Icon && <Icon className={cn("size-5 shrink-0", drawer && !active && "text-muted")} />}
-      {drawer && <span className="min-w-0 flex-1 truncate">{page.title}</span>}
-      <Badge count={count} inline={!!drawer} />
-      {drawer &&
-        (active ? (
-          <span className="text-xs font-semibold">Viewing</span>
-        ) : (
-          <ChevronRight className="size-4 shrink-0 text-muted" />
-        ))}
+      {Icon && <Icon />}
+      {title}
+      <Badge count={count} inline />
     </a>
   );
-  if (!drawer) return visible ? <Tooltip label={label}>{link}</Tooltip> : null;
-  return createPortal(
-    <div className="border-b border-line last:border-0 empty:hidden">
-      {visible && <Dialog.Close asChild>{link}</Dialog.Close>}
-    </div>,
-    drawer,
-  );
 }
 
-function railItems(pages: readonly WebPage[]): WebPage[] {
-  return pages
-    .filter((page) => page.rail)
-    .sort((a, b) => (a.rail?.order ?? 0) - (b.rail?.order ?? 0));
-}
-
-function PhoneMenu({
+function SearchResults({
   items,
   path,
-  ok,
+  sidebar,
 }: {
-  items: readonly WebPage[];
+  items: ShellPage[];
   path: string;
-  ok: boolean | undefined;
+  sidebar: SidebarContent | undefined;
 }) {
-  const [open, setOpen] = useState(false);
-  const [drawer, setDrawer] = useState<HTMLElement | null>(null);
-  const count = (items.find((page) => page.path === "/")?.rail?.useBadge ?? noBadge)();
-  useEffect(() => {
-    const close = () => setOpen(false);
-    window.addEventListener("hashchange", close);
-    return () => window.removeEventListener("hashchange", close);
-  }, []);
+  const [text, setText] = useState("");
+  const returnTo = useRef<HTMLElement | null>(null);
+  const query = text.trim().toLowerCase();
+  const navigate = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.nativeEvent.isComposing) return;
+    const links = [...event.currentTarget.querySelectorAll("a")];
+    if (event.key === "Enter" && event.target instanceof HTMLInputElement) links[0]?.click();
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    event.preventDefault();
+    const index = event.target instanceof HTMLAnchorElement ? links.indexOf(event.target) : -1;
+    if (index === 0 && event.key === "ArrowUp") event.currentTarget.querySelector("input")?.focus();
+    else
+      links
+        .at(
+          index < 0 && event.key === "ArrowUp" ? -1 : index + (event.key === "ArrowDown" ? 1 : -1),
+        )
+        ?.focus();
+  };
   return (
-    <Dialog.Root open={open} onOpenChange={setOpen}>
-      <Dialog.Trigger asChild>
-        <Button
-          variant="ghost"
-          size="icon"
-          className="relative text-fg [&_svg]:size-6"
-          aria-label={count > 0 ? `Menu, Home (${count})` : "Menu"}
-        >
-          <Menu />
-          <Badge count={count} />
-        </Button>
-      </Dialog.Trigger>
-      {/* Keep async resume destinations ready before the drawer opens. */}
-      {items.map((page) => (
-        <RailLink key={page.path} page={page} path={path} drawer={drawer} />
-      ))}
-      <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 bg-bg/75" />
-        <Dialog.Content
-          aria-describedby={undefined}
-          className="fixed top-[var(--app-top,0px)] left-0 z-50 h-[var(--app-height,100dvh)] w-[84%] overflow-y-auto rounded-r-2xl border-r border-line bg-panel pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]"
-          onPointerDownOutside={(event) => {
-            // Radix sees the portaled links as outside its React tree.
-            if (event.target instanceof Node && drawer?.contains(event.target))
-              event.preventDefault();
-          }}
-        >
-          <div className="flex h-14 items-center justify-between border-b border-line pr-2 pl-5">
-            <Dialog.Title className="flex items-center gap-2 text-base font-semibold">
-              <SporeLogo className="size-6 text-accent" />
-              pi-spore<span className="sr-only"> menu</span>
-            </Dialog.Title>
-            <Dialog.Close asChild>
-              <Button
-                variant="ghost"
-                size="icon"
-                aria-label="Close menu"
-                className="[&_svg]:size-5"
+    <Dialog.Portal>
+      <Dialog.Overlay className="fixed inset-0 z-50 bg-bg/75" />
+      <Dialog.Content
+        aria-describedby={undefined}
+        onKeyDown={navigate}
+        onOpenAutoFocus={() => {
+          returnTo.current =
+            document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        }}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          returnTo.current?.focus({ preventScroll: true });
+        }}
+        className="fixed inset-x-3 top-[calc(var(--app-top,0px)+env(safe-area-inset-top)+1rem)] z-50 mx-auto flex max-h-[calc(var(--app-height,100dvh)-env(safe-area-inset-top)-env(safe-area-inset-bottom)-2rem)] max-w-lg flex-col rounded-xl border bg-panel p-3 md:top-[12vh] md:max-h-[70vh]"
+      >
+        <Dialog.Title className="sr-only">Search destinations</Dialog.Title>
+        <div className="flex items-center gap-2 border-b pb-2">
+          <Search className="size-4 text-muted" />
+          <input
+            type="search"
+            aria-label="Search destinations"
+            placeholder="Search destinations"
+            value={text}
+            onChange={(event) => setText(event.target.value)}
+            className="min-w-0 flex-1 rounded p-2"
+          />
+          <Dialog.Close asChild>
+            <Button variant="ghost" size="icon" aria-label="Close search">
+              <X />
+            </Button>
+          </Dialog.Close>
+        </div>
+        <div className="overflow-y-auto p-1">
+          {items.map((page) => (
+            <RailLink key={page.path} page={page} path={path} query={query} />
+          ))}
+          {sidebar?.destinations
+            .filter(({ label }) => label.toLowerCase().includes(query))
+            .map(({ label, href }) => (
+              <a
+                key={`${href}:${label}`}
+                href={href}
+                className={cn(navRow, "[overflow-wrap:anywhere]")}
               >
-                <X />
-              </Button>
-            </Dialog.Close>
-          </div>
-          <nav ref={setDrawer} aria-label="Main" className="p-2" />
-          <div className="border-y border-line px-2 py-3">
-            <SectionLabel className="mb-1 px-3">Appearance</SectionLabel>
-            <ThemeMenu drawer />
-          </div>
-          <div className="p-4">
-            <ServerStatus ok={ok} />
-          </div>
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+                {label}
+              </a>
+            ))}
+          <p className="hidden p-3 text-muted only:block">No destinations found.</p>
+        </div>
+      </Dialog.Content>
+    </Dialog.Portal>
   );
 }
 
-export function App({ pages }: { pages: readonly WebPage[] }) {
-  const path = useHashPath();
-  const found = findPage(pages, path);
-  const items = railItems(pages);
-  const phone = usePhone();
-  const [slot, setSlot] = useState<HTMLDivElement | null>(null);
-  const ok = useServerHealth();
-  useKeyboardInset(phone);
+export function App({ pages }: { pages: readonly ShellPage[] }) {
+  const Sidebar = pages.find((page) => page.sidebar)?.sidebar;
+  let shell = Sidebar ? (
+    <Sidebar>{(sidebar) => <Shell pages={pages} sidebar={sidebar} />}</Sidebar>
+  ) : (
+    <Shell pages={pages} />
+  );
+  for (const { path, rail } of pages) {
+    if (rail?.useHref) {
+      shell = (
+        <RailHref key={path} path={path} useHref={rail.useHref}>
+          {shell}
+        </RailHref>
+      );
+    }
+  }
   return (
     <TooltipProvider delayDuration={300}>
-      <div className="flex h-full flex-col">
-        {phone ? (
-          <div className="shrink-0 bg-panel pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]">
-            {/* biome-ignore lint/a11y/useAriaPropsSupportedByRole: top-level app shell header has implicit banner role */}
-            <header
-              aria-label="pi-spore"
-              className="flex h-14 items-center gap-2 border-b border-line px-2"
+      {shell}
+      <Toaster />
+    </TooltipProvider>
+  );
+}
+
+function Shell({ pages, sidebar }: { pages: readonly ShellPage[]; sidebar?: SidebarContent }) {
+  const path = useHashPath();
+  const pane = usePane();
+  const found = useMemo(() => {
+    const match = findPage(pages, path);
+    return (
+      match && { title: match.page.title, content: <match.page.component params={match.params} /> }
+    );
+  }, [pages, path]);
+  const items = pages
+    .filter((page) => page.rail)
+    .sort((a, b) => (a.rail?.order ?? 0) - (b.rail?.order ?? 0));
+  const phone = usePhone();
+  const [slot, setSlot] = useState<HTMLDivElement | null>(null);
+  const [drawer, setDrawer] = useState(false);
+  const [more, setMore] = useState(false);
+  const [search, setSearch] = useState(false);
+  const [expanded, setExpanded] = useStoredFlag("pi-spore.workspaces.list", true);
+  const [width, setWidth] = useStoredWidth("pi-spore.workspaces.list-width", 274);
+  const max = Math.max(200, Math.min(480, useWindowWidth() - 640));
+  const size = clampWidth(width, 200, max);
+  const scroll = useRef(0);
+  const toggle = useRef<HTMLButtonElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const ok = useServerHealth();
+  const count = (items.find((page) => page.path === "/")?.rail?.useBadge ?? noBadge)();
+  useKeyboardInset(phone);
+  const linked =
+    phone &&
+    pane === "list" &&
+    (path.startsWith("/workspaces") || path.startsWith("/project-agents/external/"));
+  const close = () => {
+    if (linked) closePane();
+    setDrawer(false);
+  };
+  useEffect(() => {
+    const change = () => {
+      setDrawer(false);
+      setSearch(false);
+    };
+    const key = (event: globalThis.KeyboardEvent) => {
+      if (
+        (event.ctrlKey || event.metaKey) &&
+        event.key.toLowerCase() === "k" &&
+        !event.defaultPrevented
+      ) {
+        event.preventDefault();
+        setSearch(true);
+      }
+    };
+    window.addEventListener("hashchange", change);
+    window.addEventListener("keydown", key);
+    return () => {
+      window.removeEventListener("hashchange", change);
+      window.removeEventListener("keydown", key);
+    };
+  }, []);
+  const follow = (event: MouseEvent) => {
+    if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey)
+      return;
+    const link = event.target instanceof Element && event.target.closest("a");
+    if (!link) return;
+    if (linked) {
+      event.preventDefault();
+      window.location.replace(link.href);
+    }
+    setDrawer(false);
+    setSearch(false);
+  };
+  const footer = items.filter((page) => ["/usage", "/settings"].includes(page.path));
+  const extra = items.filter((page) => page.path === "/runs" || page.sidebar);
+  const primary = items.filter((page) => !footer.includes(page) && !extra.includes(page));
+  const links = (pages: ShellPage[]) =>
+    pages.map((page) => <RailLink key={page.path} page={page} path={path} />);
+  const toggleSidebar = () => {
+    if (phone) close();
+    else {
+      setExpanded(!expanded);
+      requestAnimationFrame(() => (expanded ? trigger : toggle).current?.focus());
+    }
+  };
+  const navigation = (
+    <nav
+      aria-label="Main"
+      onClickCapture={follow}
+      className="flex h-full flex-col bg-panel max-md:h-auto max-md:min-h-full md:max-h-[100dvh] md:overflow-y-auto"
+    >
+      <header className="flex h-16 shrink-0 items-center justify-between pr-3 pl-5">
+        <a
+          href="#/"
+          className="flex items-center gap-2 text-[17px] font-semibold tracking-tight text-fg no-underline"
+        >
+          <SporeLogo className="size-6 text-accent" />
+          pi-spore
+        </a>
+        <Button
+          ref={toggle}
+          variant="ghost"
+          size="icon"
+          aria-label={phone ? "Close menu" : "Collapse sidebar"}
+          title={phone ? "Close menu" : "Collapse sidebar"}
+          onClick={toggleSidebar}
+        >
+          <PanelLeft />
+        </Button>
+      </header>
+      <div className="shrink-0 border-b px-3 pb-3 max-md:pb-1">
+        {links(primary)}
+        <button type="button" className={navRow} onClick={() => setSearch(true)}>
+          <Search />
+          Search
+          <kbd className="ml-auto rounded border px-1 text-[10px] text-muted max-md:hidden">
+            Ctrl K
+          </kbd>
+        </button>
+      </div>
+      <aside aria-label="Workspaces" className="flex flex-col md:min-h-28 md:flex-1">
+        <div className="overflow-y-auto md:flex-1">{sidebar?.projects}</div>
+      </aside>
+      <div className="shrink-0 px-3 pb-3">
+        {sidebar?.external}
+        {links(footer)}
+        {extra.length > 0 && (
+          <>
+            <button
+              type="button"
+              aria-expanded={more}
+              className={cn(navRow, path === "/runs" && !more && "bg-accent-strong/12")}
+              onClick={() => setMore(!more)}
             >
-              <PhoneMenu items={items} path={path} ok={ok} />
-              <div ref={setSlot} className="min-w-0 flex-1">
-                <div className="hidden truncate text-base font-semibold only:block">
-                  {found?.page.title ?? "No page here"}
-                </div>
-              </div>
-            </header>
-            {ok === false && (
-              <div
-                role="status"
-                className="flex min-h-8 items-center justify-center gap-2 border-b border-fail bg-raised px-2 text-sm font-medium text-fail"
-              >
-                <WifiOff className="size-4 shrink-0" />
-                Server not reachable. Retrying…
-              </div>
-            )}
-          </div>
-        ) : (
-          // biome-ignore lint/a11y/useAriaPropsSupportedByRole: top-level app shell header has implicit banner role
-          <header
-            aria-label="pi-spore"
-            className="flex h-11 shrink-0 items-center gap-3 border-b border-line bg-panel pr-2 pl-4"
-          >
-            <a href="#/" className="flex items-center gap-2 font-semibold text-fg no-underline">
-              <SporeLogo className="size-5 text-accent" />
-              pi-spore
-            </a>
-            <div className="flex-1" />
-            <ThemeMenu />
-            <ServerStatus ok={ok} />
-          </header>
+              <Ellipsis />
+              More
+            </button>
+            <div hidden={!more}>{links(extra)}</div>
+          </>
         )}
-        <div className="flex min-h-0 flex-1">
-          {!phone && (
-            <nav
-              aria-label="Main"
-              className="flex w-14 shrink-0 flex-col items-center gap-1 border-r border-line bg-panel py-2"
+        {phone && (
+          <>
+            <ThemeMenu drawer />
+            <ServerStatus ok={ok} />
+          </>
+        )}
+      </div>
+    </nav>
+  );
+  const title = sidebar?.title ?? found?.title ?? "No page here";
+  return (
+    <div className="flex h-full">
+      {!phone && (
+        <div hidden={!expanded} style={{ width: size }} className="relative shrink-0 border-r">
+          {navigation}
+          <ResizeHandle
+            label="Resize sidebar"
+            width={size}
+            min={200}
+            max={max}
+            grow={1}
+            onChange={setWidth}
+            onReset={() => setWidth(274)}
+          />
+        </div>
+      )}
+      <div className="flex min-w-0 flex-1 flex-col">
+        {/* biome-ignore lint/a11y/useAriaPropsSupportedByRole: top-level app shell header has implicit banner role */}
+        <header
+          aria-label="pi-spore"
+          className="shrink-0 border-b pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]"
+        >
+          <div className="flex h-14 items-center gap-1 px-1 md:h-[54px] md:gap-2 md:px-5">
+            {phone ? (
+              <Dialog.Root
+                open={drawer || linked}
+                onOpenChange={(open) => (open ? setDrawer(true) : close())}
+              >
+                <Dialog.Trigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="relative text-fg"
+                    aria-label={count > 0 ? `Menu, Home (${count})` : "Menu"}
+                  >
+                    <Menu />
+                    <Badge count={count} />
+                  </Button>
+                </Dialog.Trigger>
+                <Dialog.Portal>
+                  <Dialog.Overlay className="fixed inset-0 z-50 bg-bg/70" />
+                  <Dialog.Content
+                    aria-describedby={undefined}
+                    className="fixed top-[var(--app-top,0px)] left-0 z-50 h-[var(--app-height,100dvh)] w-[min(90vw,334px)] overflow-y-auto border-r bg-panel pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]"
+                    onOpenAutoFocus={(event) => {
+                      event.preventDefault();
+                      toggle.current?.focus({ preventScroll: true });
+                      if (event.target instanceof HTMLElement)
+                        event.target.scrollTop = scroll.current;
+                    }}
+                    onScroll={(event) => {
+                      scroll.current = event.currentTarget.scrollTop;
+                    }}
+                  >
+                    <Dialog.Title className="sr-only">pi-spore menu</Dialog.Title>
+                    {navigation}
+                  </Dialog.Content>
+                </Dialog.Portal>
+              </Dialog.Root>
+            ) : (
+              !expanded && (
+                <Button
+                  ref={trigger}
+                  variant="ghost"
+                  size="icon"
+                  aria-label="Expand sidebar"
+                  title="Expand sidebar"
+                  onClick={toggleSidebar}
+                >
+                  <PanelLeft />
+                </Button>
+              )
+            )}
+            <div ref={setSlot} className="min-w-0 flex-1">
+              <div className="hidden items-center gap-2 only:flex">
+                <span className="min-w-0 flex-1 truncate font-semibold">{title}</span>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label="Search destinations"
+                  title="Search destinations"
+                  onClick={() => setSearch(true)}
+                >
+                  <Search />
+                </Button>
+                <ThemeMenu />
+              </div>
+            </div>
+            {!phone && <ServerStatus ok={ok} />}
+          </div>
+          {phone && ok === false && (
+            <div
+              role="status"
+              className="flex min-h-8 items-center justify-center gap-2 border-t border-fail bg-raised px-2 text-sm font-medium text-fail"
             >
-              {items.map((page) => (
-                <RailLink key={page.path} page={page} path={path} />
-              ))}
-            </nav>
+              <WifiOff className="size-4 shrink-0" />
+              Server not reachable. Retrying…
+            </div>
           )}
-          <main className="min-w-0 flex-1">
-            <PhoneHeaderSlot value={slot}>
-              {found ? (
-                <found.page.component params={found.params} />
-              ) : (
+        </header>
+        <main className="min-h-0 flex-1">
+          <SidebarWidth value={expanded && !phone ? size : "closed"}>
+            <PhoneHeaderSlot value={phone ? slot : null}>
+              {found?.content ?? (
                 <Page>
                   <EmptyState icon={MapPinOff} title="No page here">
                     Nothing lives at <code>{path}</code>. Pick a page in the{" "}
-                    {phone ? "menu" : "rail"}.
+                    {phone ? "menu" : "sidebar"}.
                   </EmptyState>
                 </Page>
               )}
             </PhoneHeaderSlot>
-          </main>
-        </div>
+          </SidebarWidth>
+        </main>
       </div>
-      <Toaster />
-    </TooltipProvider>
+      <Dialog.Root open={search} onOpenChange={setSearch}>
+        <div onClickCapture={follow}>
+          {search && <SearchResults items={items} path={path} sidebar={sidebar} />}
+        </div>
+      </Dialog.Root>
+    </div>
   );
 }

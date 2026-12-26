@@ -34,6 +34,7 @@ export { useFollowBottom } from "./follow-bottom.js";
 export {
   clampWidth,
   readWidth,
+  SidebarWidth,
   stepWidth,
   useStoredWidth,
   useWindowWidth,

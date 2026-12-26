@@ -129,11 +129,15 @@ not built in v1.
 - R5.5 Slash commands for prompt templates.
 - R5.6 Extension dialogs (select, confirm, input) from Pi extensions appear in the chat and on Home.
 - R5.7 Agents lists projects and current external conversations without selecting one or starting a chat.
-  The rail and phone drawer resume the last successful view in this browser: the project's active chat or the
+  Resume Agents in the sidebar and phone drawer opens the last successful view in this browser: the project's active chat or the
   exact assistant, project and grant. Missing destinations return to the directory. External visits never reorder
   Home's project shortcuts or change its counts. The directory and the shortcut under Workspaces open the same
   project chat view. It distinguishes the active chat from the one being viewed. An explicit older-chat link
   shows read-only history without making it active.
+- R5.8 One resizable, collapsible sidebar, or the same destinations in a phone drawer, connects projects,
+  workspaces and lanes. Project names open chat. Separate buttons fold branches. Keyboard search includes Runs.
+  Workspaces opens a grouped list, including when filtered by project. Graph and List keep that filter and
+  support direct links and Back.
 
 ## R6. Review pipelines
 

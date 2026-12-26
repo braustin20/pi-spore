@@ -252,7 +252,7 @@ describe("phone panes", () => {
     expect(element.querySelector('button[aria-label="Agents"]')).toBeNull();
     expect([...element.querySelectorAll("a")].map((a) => a.hash)).toEqual([
       "#/project-agents",
-      "#/workspaces/in/p1?pane=list",
+      "#/workspaces/in/p1",
     ]);
   });
 });

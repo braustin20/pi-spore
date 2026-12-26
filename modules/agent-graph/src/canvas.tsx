@@ -468,7 +468,7 @@ const LEGEND_STATES = [
 ] as const;
 
 /**
- * The workspaces landing page: every agent tree, live. The topic's first event is the snapshot; each
+ * The workspace directory's Graph view. The topic's first event is the snapshot; each
  * event is the whole graph again.
  */
 export function AgentGraph({
