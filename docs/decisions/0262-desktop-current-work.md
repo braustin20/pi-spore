@@ -1,4 +1,4 @@
-# 0260. Put desktop Current work beside the Project Agent chat
+# 0262. Put desktop Current work beside the Project Agent chat
 
 - Status: Accepted; amends [0219](0219-project-status.md) and [0251](0251-phone-current-work.md) for desktop placement only
 - Date: 2026-12-25

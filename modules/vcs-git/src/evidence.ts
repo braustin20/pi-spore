@@ -21,7 +21,7 @@ const stale = () => new ApiError(409, "checkout_changed", "Checkout evidence cha
 const regular = (mode: string | undefined) => mode === "100644" || mode === "100755";
 const revision = (value: unknown) => parse(ChangeComparison.properties.from, value, "Git revision");
 
-function identity(path: string) {
+export function identity(path: string) {
   const id = (name: string) => {
     const stat = lstatSync(name, { bigint: true, throwIfNoEntry: false });
     return stat && [stat.dev, stat.ino, stat.birthtimeNs].join(":");

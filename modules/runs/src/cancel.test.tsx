@@ -132,4 +132,30 @@ describe("a blocked lane", () => {
     await click("Retry");
     expect(sent).toEqual([{ method: "POST", path: "pipelines/runs/R1/retry" }]);
   });
+
+  it("retries a blocked launch on a finished run instead of the earlier pipeline", async () => {
+    const { root, sent, click } = await render({
+      ...run("finished"),
+      lanes: [
+        {
+          id: "L1",
+          runId: "U1",
+          name: "feature",
+          wave: 1,
+          dependsOn: [],
+          brief: "brief",
+          pipeline: "gated",
+          state: "starting",
+          pipelineRunId: "previous",
+          createdAt: 0,
+          blocked: "Check approvals before Retry.",
+          launchJobId: "J1",
+        },
+      ],
+    });
+    await click("Retry");
+    expect(sent).toEqual([{ method: "POST", path: "jobs/J1/retry" }]);
+    expect(root.textContent).toContain("Launch blocked");
+    expect(root.textContent).toContain("Check approvals before Retry.");
+  });
 });

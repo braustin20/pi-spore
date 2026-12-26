@@ -5,14 +5,7 @@ import {
   WorkspaceViewKey,
 } from "@pi-spore/mod-workspaces/web";
 import { useApi, type WebModule } from "@pi-spore/module-api";
-import {
-  type Agent,
-  AgentList,
-  CommandList,
-  orderChats,
-  parse,
-  type Workspace,
-} from "@pi-spore/shared";
+import { Agent, AgentList, CommandList, orderChats, parse, type Workspace } from "@pi-spore/shared";
 import {
   PhoneHeader as AppHeader,
   Button,
@@ -167,7 +160,8 @@ function ChatPane({
   const href = workspace.planner
     ? projectAgentHref(workspace.projectId)
     : `#/workspaces/${workspaceId}`;
-  const mounted = useRef(false);
+  const currentLoad = useRef<(() => Promise<void>) | undefined>(undefined);
+  const pending = useRef<unknown[] | undefined>(undefined);
   const [chats, setChats] = useState<Agent[] | undefined>();
   const [error, setError] = useState<string | undefined>();
   const { confirm, dialog } = useConfirm();
@@ -177,51 +171,73 @@ function ChatPane({
   const inspect = !projectAgent && pane?.startsWith("inspect:") ? pane.slice(8) : undefined;
   const [stage, setStage] = useState<Agent | null>();
 
-  const load = useCallback(async () => {
-    try {
-      // An archived workspace starts no chat (409 workspace_archived); it shows the chats it still has.
-      if (!archived) await api.send("POST", "agents", { workspaceId });
-      const body = await api.get(`agents?workspaceId=${encodeURIComponent(workspaceId)}`);
-      setChats(parse(AgentList, body, "chat list").agents);
-    } catch (caught) {
-      setError(message(caught));
-    }
-  }, [api, workspaceId, archived]);
+  useEffect(() => {
+    setStage(undefined);
+    if (!inspect) return;
+    // The stage may belong to an archived lane outside the source workspace and live list.
+    let cancelled = false;
+    api
+      .get(`agents/${encodeURIComponent(inspect)}`)
+      .then((body) => {
+        const { agent } = parse(Type.Object({ agent: Agent }), body, "stage chat");
+        if (!cancelled)
+          setStage(agent.id === inspect && agent.kind === "stage" && agent.active ? agent : null);
+      })
+      .catch(() => {
+        if (!cancelled) setStage(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [api, inspect]);
 
-  const loaded = chats !== undefined;
+  const update = useCallback(
+    (current: Agent[], event: unknown) =>
+      orderChats(
+        reduceAgentList(current, event).filter((agent) => agent.workspaceId === workspaceId),
+      ),
+    [workspaceId],
+  );
+
+  const load = useCallback(async (): Promise<void> => {
+    if (currentLoad.current !== load) return;
+    // Replay events that overtake this read, including a reconnect's replacement snapshot.
+    const events: unknown[] = [];
+    pending.current = events;
+    try {
+      if (!archived) await api.send("POST", "agents", { workspaceId });
+      if (pending.current !== events) return;
+      const body = await api.get(`agents?workspaceId=${encodeURIComponent(workspaceId)}`);
+      if (pending.current !== events) return;
+      const { agents } = parse(AgentList, body, "chat list");
+      setChats(events.reduce<Agent[]>(update, agents));
+    } catch (caught) {
+      if (pending.current === events) setError(message(caught));
+    } finally {
+      if (pending.current === events) pending.current = undefined;
+    }
+  }, [api, workspaceId, archived, update]);
+
+  const needsLoad = archived || chats === undefined;
   useEffect(() => {
     if (inspect) return;
-    mounted.current = true;
-    if (!loaded) void load();
+    currentLoad.current = load;
+    if (needsLoad) void load();
     window.addEventListener("focus", load);
     return () => {
-      mounted.current = false;
+      currentLoad.current = undefined;
+      pending.current = undefined;
       window.removeEventListener("focus", load);
     };
-  }, [inspect, load, loaded]);
+  }, [inspect, load, needsLoad]);
 
-  // The first load decides the list. Later events can add stage agents or remove closed chats.
-  useEffect(
-    () =>
-      api.subscribe("agents:list", (event) => {
-        // A coordinator can inspect a stage from a lane without opening that workspace.
-        if (inspect)
-          setStage(
-            (previous) =>
-              reduceAgentList(previous ? [previous] : [], event).find(
-                (agent) => agent.id === inspect && agent.kind === "stage",
-              ) ?? null,
-          );
-        setChats(
-          (current) =>
-            current &&
-            orderChats(
-              reduceAgentList(current, event).filter((agent) => agent.workspaceId === workspaceId),
-            ),
-        );
-      }),
-    [api, workspaceId, inspect],
-  );
+  useEffect(() => {
+    if (archived || inspect) return;
+    return api.subscribe("agents:live", (event) => {
+      pending.current?.push(event);
+      setChats((current) => current && update(current, event));
+    });
+  }, [api, archived, inspect, update]);
 
   const current = chats?.find((chat) => chat.kind === "worker" && chat.active);
   const selected = inspect
@@ -236,7 +252,7 @@ function ChatPane({
       .send("POST", "agents/chats", { workspaceId, kind, ...(fork ? { fork } : {}) })
       .then((body) => {
         const { agent } = parse(AgentBody, body, "chat");
-        if (!mounted.current) return;
+        if (currentLoad.current !== load) return;
         window.location.hash = `${href}/chats/${agent.id}`;
         return load();
       })
@@ -251,27 +267,20 @@ function ChatPane({
       confirmLabel: "Close chat",
       tone: "danger",
     });
-    if (!yes) return;
+    if (!yes || currentLoad.current !== load) return;
     api
       .send("POST", `agents/${chat.id}/close`)
       .then(() => {
         drafts.delete(chat.id);
         // The page's next load starts a fresh worker chat if the active one was closed.
-        if (!mounted.current) return;
+        if (currentLoad.current !== load) return;
         if (chat.id === selected?.id) window.location.hash = href;
         return load();
       })
       .catch((caught: unknown) => setError(message(caught)));
   };
 
-  if (!selected && inspect)
-    return (
-      <EmptyState
-        icon={Eye}
-        title={stage === null ? "Stage chat unavailable" : "Loading stage chat…"}
-        action={<Button onClick={closePane}>Return</Button>}
-      />
-    );
+  if (!selected && inspect) return <MissingStage loading={stage === undefined} />;
   if (!selected) {
     return (
       <>
@@ -364,6 +373,16 @@ function ChatPane({
         />
       )}
     </div>
+  );
+}
+
+function MissingStage({ loading = false }: { loading?: boolean }) {
+  return (
+    <EmptyState
+      icon={Eye}
+      title={loading ? "Loading stage chat…" : "Stage chat unavailable"}
+      action={<Button onClick={closePane}>Return</Button>}
+    />
   );
 }
 
@@ -482,6 +501,7 @@ function ChatView({
   }, [api, agentId]);
 
   const { agent, chat, children, dialogs, contextUsage } = state;
+  if (inspection && agent && !agent.active) return <MissingStage />;
   const busy = chat.busy || agent?.status === "busy";
   const older = agent?.kind === "worker" && !agent.active;
   const active = !inspection && workspace.state === "active" && agent?.active === true;
@@ -834,7 +854,7 @@ function useAgentStatus(workspaces: readonly Workspace[]) {
   const [working, setWorking] = useState<ReadonlyMap<string, string>>(NO_WORKING);
   useEffect(
     () =>
-      api.subscribe("agents:list", (event) => {
+      api.subscribe("agents:live", (event) => {
         setAgents((current) => reduceAgentList(current, event));
       }),
     [api],

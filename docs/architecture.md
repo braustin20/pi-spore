@@ -155,8 +155,10 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     to the project and, for a lane with a recorded run and parent workspace, the coordinator workspace. Side,
     stage and older chats also link to the workspace. The title button opens `ConversationPicker`, a dialog on
     desktop and a sheet on phones. It shows the branch, status and open conversations in `orderChats` order.
-    After the first load, `agents:list` keeps status, additions and removals live. Viewing follows the URL; Active
-    identifies the main chat independently. A link never activates an older chat. New chat and, outside Project
+    `agents:live` keeps status, additions and removals live. Events that arrive during a workspace read,
+    including reconnect snapshots, replay over the result. Archived workspaces read only their own chats,
+    without starting a worker or subscribing to the list. Viewing follows the URL; Active identifies the
+    main chat independently. A link never activates an older chat. New chat and, outside Project
     Agents, Side chat and Side chat with context are disabled in inactive workspaces. A busy Project Agent also
     disables New chat and Make active. Chat actions offers Compact, Rename, Stop agent, Close this chat and Chat
     width. Stop agent ends the process but keeps the chat. Abort in the composer interrupts the current turn.
@@ -683,7 +685,10 @@ See [ADR 0004](decisions/0004-state-in-sqlite.md).
     ones, so deliveries keep their order. `jobs.wake(kind, key)` makes waiting jobs due again; a wake during a
     running step applies when it settles. A step that throws makes its job `waiting` with the error; waiting jobs
     run again on a wake, a retry, and a server start. `jobs.retry(id)` does the same for one job; a module can retry
-    only jobs of its own kinds.
+    only jobs of its own kinds. With `parkOnFailure`, an unscheduled wait with an error stays parked across
+    wakes and restarts. Resume emits the waiting job for reconciliation. Retry runs the policy's optional
+    `beforeRetry` hook first. A throw leaves the job parked. Otherwise Retry clears the error but retains
+    the attempt count until the step succeeds. Normal waits and cut-off work follow the usual rules.
   - After every module's setup, the runner resumes running and waiting jobs on the step they were on, so a
     committed step never runs again. A delayed step keeps its due time. Jobs of a kind no enabled module defines
     are left as they are.
@@ -702,9 +707,13 @@ See [ADR 0004](decisions/0004-state-in-sqlite.md).
     error). It is woken when the agent becomes idle, when its workspace is resumed, when its chat is made active,
     and when a new message for the agent comes. A parked or archived workspace keeps its existing rows.
     An answer submitted on Home after archive stays in the question history without queuing a new delivery.
+  - A partial index orders pending deliveries by agent, creation time and ID. Home and the agent list can look up
+    delivery errors without scanning completed deliveries for every chat.
   - The error of the agent's oldest pending delivery shows on the agent as `deliveryError`. The chat shows it in place
     of its empty state. Setting or clearing it publishes the agent and fires `onChange(agentId, "delivery")`, so a
     pipeline stage whose task Pi refused (such as a provider with no API key) blocks instead of waiting forever.
+  - Chat shows queued Home answers and decisions, workspace questions and replies, and plan confirmations as
+    expandable summaries. The original text stays in the queue and is available in full on expansion.
   - Pipeline, project-exchange, lane and handover messages carry a continuation flag through the durable row
     and Pi's follow-up queue, so their acknowledgements are not new delegated reports (section 12).
   - An ordinary card start opts in to `AgentsKey.setDeliveryContext` with a bounded query in the delivery's
@@ -730,7 +739,7 @@ See [ADR 0004](decisions/0004-state-in-sqlite.md).
   (R16.3, ADR 0032).
 - **Retired supervision state** ([ADR 0250](decisions/0250-full-project-agents-and-supervision-removal.md)).
   Upgrading from an older database leaves historical supervision tables untouched on disk and preserves positional
-  `MIGRATIONS` array lengths (`attention` = 13, `github-pr` = 18, `pipelines` = 34) with `SELECT 1` no-ops for
+  `MIGRATIONS` array lengths (`attention` = 13, `github-pr` = 18, `pipelines` = 35) with `SELECT 1` no-ops for
   removed supervision migrations. On startup before `jobs.resume()`, `retireSupervisionState` runs one idempotent
   transaction that cancels non-ended `supervision*.*` jobs, removes stale `assigned` deliveries (excluding active
   ordinary inquiries) and cancels their `agents.delivery` jobs, clears `delivery_id` on historical
@@ -966,8 +975,21 @@ fail_first = "artifact"
   verified merge. Only fresh implementation with independent review, check and test qualifies. Pipelines stores
   the checked PR and workspace identities in `pipelines_runs.pr_review` instead of a decline. It rechecks before
   task and fix dispatch, including replacements. Only the confirmed task may merge the base by ID, after the
-  worker's own immediate recheck. A cut, revise, review-only run or brief alone cannot grant this permission.
-  After a failed or stopped repair, an unmarked run requires a clean checkout at the original head.
+  worker's own immediate recheck of the checkout, PR, live GitHub base branch and both Git remote tips.
+  A cut, revise, review-only run or brief alone cannot grant this permission.
+  After a failed or stopped pinned repair, an unmarked run requires a clean checkout at the original
+  head. A legacy recovery attempt never falls through to an unverified run.
+  - [ADR 0260](decisions/0260-verified-legacy-conflict-recovery.md) permits one narrow exception for an
+    original ordinary checkout whose SQL ownership record is NULL from before the workspaces v11
+    migration. A private start first proves the strict cutoff, filesystem and Git ownership evidence,
+    exact PR and remote tips, and clean HEAD without fetching or moving refs. One opaque Home approval
+    enables one run; a private pipelines-owned binding pins the brief, identities, fingerprint, branch,
+    PR, pins and approval. It is never backfilled or exposed, and decline, drift, stop or replay ends the
+    attempt. A later repair run needs a new binding and Home confirmation. An unmarked run after an ended
+    attempt is accepted only after the same binding, ownership, PR and original-head recheck; drift refuses it.
+    Public verification and lane, integration-owner, run-owner and ineligible starts never use the exception.
+    Ordinary stage errors still allow Retry within the approved run. Pipelines rechecks the binding and target
+    before dispatch, continuations (including stage answers), review, gates and final acceptance.
   - The nearest first-parent merge must have exactly the original head then the pinned base as parents. Linear
     fixes must descend from the checked result. Pin the clean head and gate definitions even for nonrepeatable
     tests. Review the result against both pinned commits, with one digest covering both omission inventories.
@@ -1488,6 +1510,13 @@ The `runs` module (not core, requires `projects`, `workspaces`, `agents`, `artif
 - **Blocked lanes.** A lane's pipeline run that blocks tells the coordinator once per new error (section 8). The lane
   view carries `pipelineRunId` and the pipeline's `blocked` text; it is not a lane state. `PipelinesKey.onChange`
   republishes `runs:list` when a lane's pipeline changes, so the block shows and clears live.
+  If `launch` fails before the pipeline starts, the lane stays `starting` with safe `blocked` guidance in
+  the view and `run_status`. Only the view adds `launchJobId`. A revision's prior pipeline is not current.
+  Launch opts into `parkOnFailure` (section 6). Runs records the job ID and attempt in `runs_lanes.launch_notice`
+  and enqueues one continuation to the current coordinator in the same transaction. Restart, coordinator
+  handover and explicit Retry catch up any missing notice, including for older waits. Retry cannot clear
+  a failure while its notice still cannot be queued. This applies to running and finished runs, not cancelled runs
+  ([ADR 0261](decisions/0261-park-failed-lane-launches.md)).
 - **Status** (`run_status`). `RunsKey.status` (bridge `GET /api/bridge/run-status/:id`) returns the run's state and
   each lane: id, name, wave, state, workspace name, the pipeline's current stage and round, `blocked`, the last
   message, and the diff path once it has one. Only an agent in the run workspace or in one of its lanes' may call
@@ -1503,7 +1532,8 @@ The `runs` module (not core, requires `projects`, `workspaces`, `agents`, `artif
   those publishes; a throw is logged and the other listeners still run.
 - Web: a Runs page (`#/runs`, under More) with a start form and every run's state and lanes by wave, and a run panel
   on a run workspace (the same card) or a lane workspace (a link to its run). A blocked lane shows `Blocked`, the
-  error, and Retry, which calls the pipeline's retry route. A running run's card has Cancel, with
+  error, and Retry, which calls the pipeline's retry route. A blocked launch instead shows `Launch blocked`
+  and Retry posts to `/api/jobs/:launchJobId/retry`. A running run's card has Cancel, with
   a confirm that names what stops. Home shows a `run-pr` approval with the head and base and an editable title and
   body. The body shows as rendered Markdown, with Preview and Edit buttons.
 - **Work tab.** The runs module registers the default workspace view with `addTab`. It shares the Run tab's
@@ -1512,15 +1542,15 @@ The `runs` module (not core, requires `projects`, `workspaces`, `agents`, `artif
   workspace shows the active or latest pipeline, with one step per parallel group. No execution means no
   predicted stages. The Run and Pipeline tabs still offer the full context picker, logs and controls.
   Work opens stage transcripts with `pane=inspect:<agent>` on the source path. On a phone this replaces the
-  Work sheet. The chat pane resolves the stage from `agents:list`, including lane agents, and uses the stage's
-  workspace for file links. Inspection does not start a source chat or mount a composer, action menu, dialogs or
-  contributed chat panels. It skips the explicit seen request on reply completion, but the normal `agent:<id>`
-  snapshot still marks the last reply seen on Home when opening or reconnecting. Return and Back restore the
-  source chat through the normal draft and reading state. Regular stage links retain the chat's permissions.
-  Lane questions link directly to the asking chat because it need not be a stage.
+  Work sheet. The chat pane reads the stage directly from `GET /api/agents/:id`, even for an archived lane,
+  and uses the stage's workspace for file links. Inspection does not start a source chat or mount a composer,
+  action menu, dialogs or contributed chat panels. It skips the explicit seen request on reply completion,
+  but the normal `agent:<id>` snapshot still marks the last reply seen on Home when opening or reconnecting.
+  Return and Back restore the source chat through the normal draft and reading state. Regular stage links
+  retain the chat's permissions. Lane questions link directly to the asking chat because it need not be a stage.
 - **Run tab.** This read-only workspace tab follows `runs:list` and `pipelines:<workspace>` for the open
   workspace and the selected coordinator's lane workspaces. It defaults to the workspace's coordinator run,
-  otherwise the active or latest local pipeline. The selector also offers a lane's parent run and earlier
+  a starting lane's parent run, or the active or latest local pipeline. The selector also offers the parent and earlier
   local executions. An explicit choice lasts while the tab stays mounted in this workspace.
   - Activity orders run, lane, lane question and execution creation, turn reports (including verdicts and
     fixes), and execution ends by their recorded times, breaking ties by event kind and source id. The tab
@@ -2006,8 +2036,11 @@ See [ADR 0008](decisions/0008-questions-up-the-chain.md). Requirements R3.5, R5.
     (`status: "helpers"`). When the helper ends, an idle agent that waits for the user is `finished` again. The list
     has at most one item per workspace: `chat` is the chat that row stands for, and
     `others` counts the chats behind it (below).
-- The agents module tracks what Home needs (`AgentsKey.attention()`): when each agent entered its status, when each
-  dialog opened, and `waiting_since` on `agents_agents`. `waiting_since` is set when a run settles without an abort,
+- Home calls `AgentsKey.attention({ asking })` for open chats of active and parked workspaces, plus chats with
+  outstanding requests, failures or dialogs even after archive. Workspace state changes refresh Home. Without the
+  argument, `attention()` still includes all open chats. The agents module tracks when each agent entered its
+  status, when each dialog opened, and `waiting_since` on `agents_agents`. `waiting_since` is set when a run
+  settles without an abort,
   and cleared when the user sends a message, opens the chat, the chat page sees the run end while it is visible, or
   the user dismisses it (`POST /api/agents/:id/seen`). A queued delivery clears it too, in the transaction that
   stores the row (`Agents.deliver`): an answer to a question or a pipeline end message is work for
@@ -2289,8 +2322,9 @@ Requirements R9.
 - The only gh commands it runs: `gh pr view <number|branch|url> --json ...`,
   `gh pr create --base= --head= --title= --body= [--draft]` (the `=` form keeps a title starting
   with `-` a value), `gh run view --job <id> --log-failed`, `gh api --method=GET --paginate --slurp` for the PR's
-  comments, reviews, and line comments, and `gh pr merge <number> --merge --match-head-commit <sha>` from the Merge
-  route or the merge-when-ready watch. It never closes, enables
+  comments, reviews, and line comments, `gh api --method=GET --hostname=<host> repos/<owner>/<repo>/git/ref/heads/<base>`
+  for the live conflict base, and `gh pr merge <number> --merge --match-head-commit <sha>` from the Merge route
+  or the merge-when-ready watch. It never closes, enables
   auto-merge, deletes a branch, merges with `--admin`, or force-pushes (R9.3). The tests fail on any other gh
   command.
 - Merge (ADR 0142), `confirm: true` and the head the user saw: reads the PR fresh and refuses with 409
@@ -2309,12 +2343,18 @@ Requirements R9.
   module opens a run's PR when the user approves a `run-pr` approval (section 9) and does not depend on this module
   (kanban requires runs, and this module requires kanban).
 - `PipelinesKey.verifyPrConflict` verifies an explicit PR conflict target for implementation, review and lane
-  integration (sections 8 and 9). `github-pr` registers a reader that compares the tracked open PR with fresh `gh pr view`
-  evidence: same repository, URL, number, branches and approved commits. The worker needs its original isolated
+  integration (sections 8 and 9). `github-pr` checks the tracked open PR and fresh `gh pr view` before and after
+  reading the live base ref. Both reads must identify the same open, same-repository PR by HTTPS URL, number,
+  branches and approved head. The PR's base SHA is a snapshot, not evidence of the current base. The exact ref
+  from the verified host and repository must name the approved base commit. Its API URL must match the ref and
+  repository on `api.github.com` for GitHub.com or under `/api/v3` on the Enterprise host.
+  The worker needs its original isolated
   worktree on its own new branch. For a fresh lane the runs lookup must identify a finished run. Its workspace
   owns the PR and its integration tip must match the PR head. The lane starts at that tip, not at the PR base.
-  Git checks both remote tips and obtains a missing base commit by ID with an empty fetch refmap, without moving
-  branches. It refuses a shared branch, wrong revision, dirty index, changed or untracked files or pending operation.
+  Git independently requires one selected remote with one fetch URL and exactly the two pinned branch tips
+  from `ls-remote --refs`. When fetching is allowed it obtains a missing base commit by ID with an empty refmap,
+  without moving branches. It refuses a shared branch, wrong revision, dirty index, changed or untracked files
+  or pending operation.
   A later check takes the original target and expected worker revision; the PR and integration tips stay pinned
   until integration. Only the expected pending lane merge is allowed in the run worktree during that step.
 - Workspace PR by approval (ADR 0163). The module sets the bridge's requester with `BridgeKey.setPrRequester`, so
@@ -2476,14 +2516,15 @@ See [ADR 0176](decisions/0176-live-agent-graph.md). Requirements R3.3, R6, R7, R
 - The `agent-graph` module (requires `projects`, `workspaces`, `agents`, `pipelines`, `runs`) builds one live picture
   of every agent that works now, as trees. Its one table, `agent_graph_positions`, holds where the user dragged each
   node (ADR 0176, card 4). It reads the other modules only through
-  `WorkspacesKey`, `AgentsKey` (`get`, `inWorkspace`, `isClosed`, `attention`, `liveState`), `PipelinesKey` (`get`,
+  `WorkspacesKey`, `AgentsKey` (`get`, `inWorkspace`, `isClosed`, `liveState`), `PipelinesKey` (`get`,
   `runsOf`), and `RunsKey` (`runOf`, `laneOf`). The build is `buildGraph` in `modules/agent-graph/src/graph.ts`.
 - Trees, for workspaces in state `active` only, not the planner workspace, oldest workspace first:
   - A run workspace gives a `run` tree: root the coordinator chat, one group per lane whose workspace is active and
     that has a pipeline run. A lane workspace gives no tree of its own.
   - Any other workspace with an active worker chat that is not closed gives a `workspace` tree: root that chat, one
     group per pipeline run that is `running` or `waiting_user`, plus the newest run when it ended.
-  - Side chats and planner chats are not in the graph.
+  - Side chats and planner chats are not in the graph. Nodes use the chat's `statusSince`, or its creation time
+    for a closed stage chat.
 - A group (`GraphGroup`) has the pipeline run id, workspace, lane id for a lane, a name (slice name, lane name, or
   pipeline id), the run state, the current stage and round, `live` (state `running`), `merging` while the run
   merges that lane (the lane's `mergeStep`, such as `gate test`, else `merging`; ADR 0150), and its steps in pipeline
@@ -3378,7 +3419,7 @@ messages and pending loads cannot cross the switch. Legacy planner workspace and
 history entry with the corresponding Agents route.
 
 On desktop the Project Agent's **Current work** opens beside chat with priority counts and a collapse button
-([ADR 0260](decisions/0260-desktop-current-work.md)). On phones those counts live in Chat actions and open a sheet
+([ADR 0262](decisions/0262-desktop-current-work.md)). On phones those counts live in Chat actions and open a sheet
 ([ADR 0251](decisions/0251-phone-current-work.md)). Both use the same scrollable list of decisions, cards,
 prerequisites, workspaces, pipelines and last-known PRs with links to their sources. The view reads project
 status (section 12) when the chat opens and on Refresh. Even with the menu closed, it batches changes from
@@ -3436,9 +3477,11 @@ fill it through the workspaces web interface `WorkspaceViewKey`:
   and New workspace are still available.
 - `setStatus` sets a React hook that returns one status line per workspace, with the row's open chats in `chats`
   (label, hint, icon, and whether it works). The agents module subscribes to
-  `agents:list`, which sends a snapshot on subscription and updates as chats are created or change. Reconnection
-  supplies a fresh snapshot. A busy, starting, or waiting stage agent of the workspace wins first: "Working:
-  <title>" (tone `run`), or "Waiting for a free agent slot" (tone `warn`), since the worker chat of a pipeline or a
+  `agents:live`, the internal list of open chats in active and parked workspaces. The agents module builds membership
+  at startup and adds new chats on creation. Close and committed archive send `removed` events. Reconnection
+  replaces the list with a fresh snapshot. `agents:list` and unscoped REST still include archived history.
+  A busy, starting, or waiting stage agent of the workspace wins first: "Working: <title>" (tone `run`), or
+  "Waiting for a free agent slot" (tone `warn`), since the worker chat of a pipeline or a
   run lane sits stopped while stages work. A stage that works beats one that waits. An idle, stopped, or failed
   stage agent never shows. Otherwise the status line follows the active orchestrator chat. When that chat is idle or
   stopped and waits for the user, or has a dialog open while busy (`waitShows`, section 11b), the line says "Waiting

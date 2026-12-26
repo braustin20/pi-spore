@@ -277,9 +277,9 @@ section, update this map in the same change.
 - [0218](decisions/0218-project-agent.md): One Project Agent per project, with separate planner chats.
   Accepted; changes the entry and identity in 0174; amended by 0219, 0220, 0249 and 0250.
 - [0219](decisions/0219-project-status.md): Planners read live project status on demand through a read-only tool.
-  Accepted; amends 0174 and 0218; amended by 0223, 0250, 0251 and 0260.
+  Accepted; amends 0174 and 0218; amended by 0223, 0250, 0251 and 0262.
   - [0251](decisions/0251-phone-current-work.md): Put Current work in phone chat actions. Accepted; amends 0219;
-    amended by 0260 for desktop.
+    amended by 0262 for desktop.
 - [0220](decisions/0220-portable-project-memory.md): Private Project Agent notes and explicit global preferences
   in portable Markdown. Accepted; amends 0218; amended by 0221, 0223, 0225 and 0229.
 - [0221](decisions/0221-project-agent-memory-writes.md): Scoped Project Agent memory writes with source attribution
@@ -358,10 +358,13 @@ section, update this map in the same change.
 - [0257](decisions/0257-tier-independent-review.md): Independent review does not depend on model tier.
   Accepted; supersedes 0152 and parts of 0023 and 0140; amends 0009, 0141, 0158, 0162, 0178 and 0256.
 - [0258](decisions/0258-pinned-pr-conflict-repair.md): Only a verified implementation task may merge the pinned
-  PR base. Accepted.
+  PR base. Accepted; amended by 0260.
 - [0259](decisions/0259-list-first-workspaces.md): Workspace routes open grouped lists, with explicit links
   to the live graph. Accepted; amends 0176.
-- [0260](decisions/0260-desktop-current-work.md): Put Current work beside the desktop Project Agent chat.
+- [0260](decisions/0260-verified-legacy-conflict-recovery.md): One verified legacy ordinary checkout may repair
+  one exact PR conflict after Home approval. Accepted; amends 0258.
+- [0261](decisions/0261-park-failed-lane-launches.md): Failed lane launches wait for explicit Retry. Accepted.
+- [0262](decisions/0262-desktop-current-work.md): Put Current work beside the desktop Project Agent chat.
   Accepted; amends 0219 and 0251.
 
 ## Hermes operator docs

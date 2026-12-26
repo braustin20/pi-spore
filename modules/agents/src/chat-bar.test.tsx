@@ -42,20 +42,25 @@ afterEach(() => {
   window.location.hash = "";
 });
 
-async function openPicker(selected: Agent, planner = false) {
-  const agents = planner ? [main, old] : [main, side, old];
-  let emit!: (event: unknown) => void;
+async function openPicker(
+  selected: Agent,
+  planner = false,
+  get = async (_path: string) => ({ agents: planner ? [main, old] : [main, side, old] }),
+) {
+  const listeners = new Map<string, (event: unknown) => void>();
+  let starts = 0;
   const sent: unknown[] = [];
   const api = {
-    get: async () => ({ agents }),
+    get,
     send: async (_method: string, path: string, body: unknown) => {
+      if (path === "agents") starts++;
       if (path === "agents/chats") sent.push(body);
       return { agent: { id: "created" } };
     },
     subscribe: (topic: string, listener: (event: unknown) => void) => {
-      if (topic === "agents:list") emit = listener;
+      listeners.set(topic, listener);
       if (topic === `agent:${selected.id}`) listener({ type: "snapshot", agent: selected });
-      return () => {};
+      return () => listeners.delete(topic);
     },
   } as unknown as ApiClient;
   let Pane!: ComponentType<{ workspace: Workspace; chatId: string }>;
@@ -68,17 +73,20 @@ async function openPicker(selected: Agent, planner = false) {
   container = document.body.appendChild(document.createElement("div"));
   const slot = container.appendChild(document.createElement("header"));
   root = createRoot(container.appendChild(document.createElement("main")));
-  await act(async () =>
-    root.render(
-      <ApiContext value={api}>
-        <TooltipProvider>
-          <PhoneHeaderSlot value={slot}>
-            <Pane workspace={{ ...workspace, planner }} chatId={selected.id} />
-          </PhoneHeaderSlot>
-        </TooltipProvider>
-      </ApiContext>,
-    ),
-  );
+  const show = (place: Workspace, chat: Agent) =>
+    act(async () => {
+      selected = chat;
+      root.render(
+        <ApiContext value={api}>
+          <TooltipProvider>
+            <PhoneHeaderSlot value={slot}>
+              <Pane workspace={place} chatId={chat.id} />
+            </PhoneHeaderSlot>
+          </TooltipProvider>
+        </ApiContext>,
+      );
+    });
+  await show({ ...workspace, planner }, selected);
   const open = () =>
     act(async () =>
       container
@@ -86,7 +94,8 @@ async function openPicker(selected: Agent, planner = false) {
         ?.click(),
     );
   await open();
-  return { sent, open, update: (event: unknown) => act(async () => emit(event)) };
+  const update = (event: unknown) => act(async () => listeners.get("agents:live")?.(event));
+  return { sent, open, update, show, listeners, starts: () => starts };
 }
 
 const rows = () => [...document.querySelectorAll<HTMLAnchorElement>('nav[aria-label="Chats"] a')];
@@ -115,6 +124,37 @@ it("keeps the open picker in server order across live changes without activating
   expect(rows().map((row) => row.hash)).not.toContain("#/workspaces/w1/chats/side");
   await act(async () => rows()[1]?.click());
   expect(window.location.hash).toBe("#/workspaces/w1/chats/stage");
+});
+
+it("keeps reconnect and archived stage selection ahead of late focus reads", async () => {
+  const stage: Agent = { ...main, id: "stage", kind: "stage", role: "reviewer", status: "stopped" };
+  const late = Promise.withResolvers<{ agents: Agent[] }>();
+  const stale = Promise.withResolvers<{ agents: Agent[] }>();
+  const reads: string[] = [];
+  const pane = await openPicker(main, false, async (path) => {
+    reads.push(path);
+    if (reads.length === 2) return late.promise;
+    if (reads.length === 3) return stale.promise;
+    return { agents: reads.length === 1 ? [main, side] : [main, stage] };
+  });
+  const focus = () =>
+    act(async () => {
+      window.dispatchEvent(new Event("focus"));
+    });
+  await focus();
+  await pane.update({ type: "snapshot", agents: [main] });
+  await act(async () => late.resolve({ agents: [main, side] }));
+  expect(rows().map((row) => row.hash)).toEqual(["#/workspaces/w1/chats/main"]);
+  await focus();
+  await pane.show({ ...workspace, state: "archived" }, stage);
+  await focus();
+  await act(async () => stale.resolve({ agents: [main] }));
+  expect(pane.starts()).toBe(3);
+  expect(reads).toEqual(Array(5).fill("agents?workspaceId=w1"));
+  expect([...pane.listeners.keys()]).toEqual(["agent:stage"]);
+  await pane.open();
+  expect(rows()[1]?.textContent).toContain("Viewing");
+  expect(button("New chat")?.disabled).toBe(true);
 });
 
 it("starts fresh and side chats from the desktop picker, including a context fork", async () => {

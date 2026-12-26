@@ -19,6 +19,7 @@ export type SqlValue = null | number | bigint | string | Uint8Array;
 export interface Store {
   /** Applies each migration of this module once, in order. Migration n is `migrations[n - 1]`. */
   migrate(moduleId: string, migrations: readonly string[]): void;
+  migrationAppliedAt(moduleId: string, version: number): number | undefined;
   run(sql: string, ...params: SqlValue[]): { changes: number };
   get<T>(sql: string, ...params: SqlValue[]): T | undefined;
   all<T>(sql: string, ...params: SqlValue[]): T[];
@@ -142,6 +143,11 @@ export interface JobStep<S, C> {
   name: string;
   /** A step that waits on an agent turn cannot be re-run after a restart: the job becomes `interrupted` instead. */
   agentTurn?: boolean;
+  /** Only explicit retry resumes an unscheduled wait with an error, even after restart. */
+  parkOnFailure?: {
+    /** Reconcile the failed attempt before clearing it. A throw leaves the job parked. */
+    beforeRetry?(job: JobView): void;
+  };
   run(context: JobContext<S, C>): Promise<StepOutcome<C>>;
 }
 
@@ -160,7 +166,7 @@ export interface JobRunner {
    * if that transaction commits. Of the jobs with one `key`, only the oldest not ended runs, so they keep their order.
    */
   start(kind: string, subject: unknown, options?: { key?: string; after?: number }): string;
-  /** Makes the `waiting` jobs of this kind and key due now. Jobs in other states are not changed. */
+  /** Makes waiting jobs of this kind and key due now, except parked failures. */
   wake(kind: string, key: string): void;
   /** Ends a job that has not ended. A step already running finishes, but writes nothing. */
   cancel(id: string): void;

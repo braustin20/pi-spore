@@ -145,7 +145,7 @@ export interface Pipelines {
    * 403 `not_asked` when the caller is not the chat that was asked; 409 `question_answered`; 409 `turn_closed` when the
    * question's turn is no longer the run's open turn.
    */
-  answerStage(caller: BridgeCaller, request: AnswerStageRequest): StageQuestion;
+  answerStage(caller: BridgeCaller, request: AnswerStageRequest): Promise<StageQuestion>;
   /**
    * Marks the chat of each running run as working again. The runs module calls it after a run's coordinator changed,
    * because a lane's run belongs to its coordinator and nothing in the pipelines module changed.

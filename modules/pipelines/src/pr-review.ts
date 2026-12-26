@@ -6,6 +6,7 @@ import type { DiffRender } from "./diff.js";
 export interface PrReview extends Pick<PrDecline, "agentId" | "line" | "base"> {
   approvalId?: string;
   conflict?: PrConflictTarget;
+  legacyRecovery?: true;
   ancestor?: string;
   only: boolean;
   headId?: string;

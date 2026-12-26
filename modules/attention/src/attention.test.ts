@@ -19,7 +19,7 @@ import type {
   RunningItem,
 } from "@pi-spore/shared";
 import Type from "typebox";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   type Approvals,
   ApprovalsKey,
@@ -800,6 +800,29 @@ describe("approvals", () => {
     expect(await inbox()).toMatchObject({
       items: [{ kind: "approval", agentId, approval: { id: approval.id, state: "open" } }],
     });
+  });
+
+  it("reads only archived chats with outstanding Home items", async () => {
+    const worker = await makeAgent("archive");
+    const { workspaceId } = worker;
+    const stage = (title: string) =>
+      agentsApi.createStage(workspaceId, { role: "reviewer", title });
+    const asking = stage("Question");
+    const quiet = stage("Quiet");
+    const failed = stage("Failed");
+    await prompt(failed.id, "crash");
+    await until(async () => agentsApi.get(failed.id).status === "failed");
+    file(worker.agentId, workspaceId);
+    questions.file({ agentId: asking.id, workspaceId }, { question: "Ready?" });
+    await json(await server.request("POST", `/api/workspaces/${workspaceId}/archive`, {}));
+
+    const reads = vi.spyOn(server.store, "get");
+    const { items } = await inbox();
+    expect(items.map((item) => item.kind).sort()).toEqual(["approval", "failed", "question"]);
+    expect(items).toMatchObject(items.map(() => ({ workspace: { state: "archived" } })));
+    expect(
+      reads.mock.calls.filter(([sql, id]) => sql.includes("agents_deliveries") && id === quiet.id),
+    ).toEqual([]);
   });
 
   it("keeps the approval open when carrying it out fails, and refuses a second approve meanwhile", async () => {
