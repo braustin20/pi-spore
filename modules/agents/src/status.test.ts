@@ -53,6 +53,7 @@ describe("workspaceStatus", () => {
     expect(workspaceStatus(workspace("active"), waiting)).toEqual({
       text: "Waiting for local/qwen",
       tone: "warn",
+      wait: "agent",
     });
   });
 
@@ -76,6 +77,7 @@ describe("workspaceStatuses", () => {
     expect(lines([chat("a1", "idle")], [["a1", "question"]])).toEqual({
       text: "Waiting for your answer",
       tone: "warn",
+      wait: "user",
     });
     expect(lines([chat("a1", "idle")], []).text).toBe("Idle");
     expect(lines([chat("a1", "stopped")], [["a1", "approval"]]).text).toBe(
@@ -131,6 +133,7 @@ describe("workspaceStatuses", () => {
     expect(lines([stage("s1", "waiting", "review round 1")], [])).toEqual({
       text: "Waiting for a free agent slot",
       tone: "warn",
+      wait: "agent",
     });
     expect(
       lines([stage("s0", "waiting"), stage("s1", "busy", "Implement")], [["a1", "question"]]).text,

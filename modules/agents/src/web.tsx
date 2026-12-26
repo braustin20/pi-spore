@@ -793,10 +793,11 @@ function useAgentStatus(workspaces: readonly Workspace[]) {
   const waits = useUserWaits();
   return useMemo(() => {
     const statuses = workspaceStatuses(workspaces, agents, waits, working);
+    const byWorkspace = Map.groupBy(agents, (agent) => agent.workspaceId);
     return new Map(
       [...statuses].map(([id, status]) => [
         id,
-        { ...status, chats: rowChats(agents.filter((agent) => agent.workspaceId === id)) },
+        { ...status, chats: rowChats(byWorkspace.get(id) ?? []) },
       ]),
     );
   }, [agents, workspaces, waits, working]);

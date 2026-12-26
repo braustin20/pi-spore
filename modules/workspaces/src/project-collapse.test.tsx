@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { type ApiClient, ApiContext, type WebHost, type WebPage } from "@pi-spore/module-api";
 import type { Project, Workspace } from "@pi-spore/shared";
-import { TooltipProvider } from "@pi-spore/ui";
+import { AgentSpore, TooltipProvider } from "@pi-spore/ui";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it } from "vitest";
@@ -94,6 +94,31 @@ const plans = (scope: Element) =>
 
 const two = [project("p1", "Game"), project("p2", "Tools")];
 const work = [workspace("w1", "p1"), workspace("w2", "p1"), workspace("w3", "p2")];
+
+it("keeps a project's spore across reordering and activity, with distinct work and lane variants", () => {
+  container = document.body.appendChild(document.createElement("div"));
+  root = createRoot(container);
+  const show = (projects: Project[], status: string) => {
+    act(() =>
+      root?.render(
+        projects.map(({ id }) => (
+          <div key={`${id}-${status}`} id={id}>
+            <AgentSpore projectId={id} />
+            <AgentSpore projectId={id} kind="workspace" id="w" />
+            <AgentSpore projectId={id} kind="coordinator" id="w" />
+            <AgentSpore projectId={id} kind="lane" id="w" />
+            {status}
+          </div>
+        )),
+      ),
+    );
+    return [...document.querySelectorAll<HTMLImageElement>("#p1 img")].map((img) => img.src);
+  };
+  const marks = show(two, "Idle");
+  expect(new Set(marks).size).toBe(4);
+  expect(document.querySelector<HTMLImageElement>("#p2 img")?.src).not.toBe(marks[0]);
+  expect(show(two.toReversed(), "Working")).toEqual(marks);
+});
 
 describe("a project group in the list", () => {
   it("collapses to its name and count, and stays collapsed after a reload", async () => {

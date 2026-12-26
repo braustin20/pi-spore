@@ -121,6 +121,7 @@ async function mount(run?: Run, ...pipelines: PipelineRun[]) {
     ...broker.forModule(runsWeb),
     addPage: () => {},
     use: () => ({
+      setRuns: () => {},
       addPanel: () => {},
       addApprovalView: () => {},
       addTab: (tab: WorkspaceTab) => tabs.push(tab),
