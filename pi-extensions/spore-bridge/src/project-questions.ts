@@ -64,7 +64,7 @@ export const planParams = Type.Object(
             }),
             name: requiredText(80, "Exact approved run name"),
             pipeline: requiredText(100, "Exact pipeline id"),
-            brief: Type.Optional(requiredText(255, "Lane only: attached workspace brief path")),
+            brief: requiredText(255, "Attached workspace brief path for this run"),
             cardId: Type.Optional(requiredText(100, "Only for a lane with a card")),
           },
           strict,
@@ -73,7 +73,7 @@ export const planParams = Type.Object(
           minItems: 1,
           maxItems: 64,
           description:
-            "Only for a task PR grant. Name work or lanes and fallback review (update for later user pushes). Attach the actual run spec first and each named lane brief. Use new paths for amendments.",
+            "Only for a task PR grant. Name work or lanes and fallback review (update for later user pushes). Attach the plan or actual run spec first, then every named brief. Use new paths for amendments.",
         },
       ),
     ),

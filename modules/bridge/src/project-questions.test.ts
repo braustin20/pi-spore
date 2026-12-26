@@ -496,8 +496,8 @@ async function taskReviewFixture(mode: "ordinary" | "integration" | "light" = "o
   const work = { name: "Cache", pipeline: mode === "light" ? "light" : "default" };
   const final = { name: "Final", pipeline: "default" };
   const taskRuns = [
-    run ? { ...work, kind: "lane", brief: "brief.md" } : { ...work, kind: "work" },
-    { ...final, kind: "review" },
+    { ...work, kind: run ? "lane" : "work", brief: "brief.md" },
+    { ...final, kind: "review", brief: "brief.md" },
   ];
   const input = {
     cardId: card.id,
@@ -529,9 +529,9 @@ async function taskReviewFixture(mode: "ordinary" | "integration" | "light" = "o
       await post(server, adviser, { requestId, kind: "confirm-plan" }, "yes", "project-answers"),
     );
   }
-  const launch = async (review: boolean, status = 201) => {
+  const launch = async (review: boolean, status = 201, brief = "brief.md") => {
     const body = {
-      brief: "brief.md",
+      brief,
       ...(review ? { ...final, taskReview: { tests: [] } } : { ...work, bugFix: mode === "light" }),
     };
     const result = await json<{ run: PipelineRun }>(
@@ -565,7 +565,11 @@ async function taskReviewFixture(mode: "ordinary" | "integration" | "light" = "o
       const amendment = {
         ...input,
         homeOnly: true,
-        plan: { ...plan, action: "Review an update", taskRuns: [{ ...final, kind: "update" }] },
+        plan: {
+          ...input.plan,
+          action: "Review an update",
+          taskRuns: [{ ...final, kind: "update", brief: "brief.md" }],
+        },
       };
       const receipt = await json<{ homeQuestionId: string }>(
         await post(server, origin, amendment, "amend"),
@@ -597,6 +601,7 @@ it("reuses only the exact delegated cumulative review and compares updates to th
     plans: [{ decision: { plannerId: expect.any(String) } }],
   });
   expect(result?.sessions).toHaveLength(4);
+  await launch(true, 409, "cache.md");
   advance();
   expect(await evidence()).toBeUndefined();
   expect((await launch(true))?.workerAgentId).toBeUndefined();
@@ -611,6 +616,16 @@ it("reuses only the exact delegated cumulative review and compares updates to th
   expect(update?.plans).toHaveLength(2);
   expect(update?.comparison).toContain("-cache");
   await writePlan(server, origin, "different plan");
+  expect(await evidence()).toBeUndefined();
+  await launch(true, 409);
+});
+
+it("does not certify a substituted work brief under an approved run name", {
+  timeout: 20000,
+}, async () => {
+  const { path, edit, launch, evidence } = await taskReviewFixture();
+  edit(path, "cache");
+  await launch(false, 201, "cache.md");
   expect(await evidence()).toBeUndefined();
   await launch(true, 409);
 });
@@ -689,6 +704,7 @@ it.each([false, true])(
     await busy(server, target.agentId);
     const action = run ? "write the spec" : plan.action;
     const input = { cardId, plan: { ...plan, action } };
+    await json(await post(server, origin, { ...input, homeOnly: true }, "skip-planner"), 400);
     const { requestId } = await json<ProjectQuestionReceipt>(
       await post(server, origin, input, "ask"),
       201,

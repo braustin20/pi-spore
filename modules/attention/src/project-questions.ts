@@ -338,6 +338,12 @@ export function registerProjectQuestions(
       return approved;
     },
     confirm(caller, plan, call, homeOnly) {
+      if (homeOnly && !plan.task)
+        throw new ApiError(
+          400,
+          "task_required",
+          "Direct Home plan confirmation requires named task runs",
+        );
       return store.transaction(() => {
         const replay = replayAsk(call);
         if (replay) return replay;

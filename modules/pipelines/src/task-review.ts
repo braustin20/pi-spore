@@ -25,6 +25,30 @@ export const unavailable = () =>
     "Missing or changed task approval, ownership, revision or review evidence",
   );
 
+function matchesBrief(plan: TaskPlan, path: string, brief: string) {
+  const index = plan.artifacts.findIndex(
+    (file) => file.scope === "workspace" && file.path === path,
+  );
+  return index >= 0 && plan.hashes[index] === hash(brief);
+}
+
+export function taskPlanId(
+  plans: TaskPlan[],
+  kind: "work" | "review" | "update",
+  request: StartRunRequest,
+) {
+  return plans.find((plan) =>
+    plan.task.runs.some(
+      (run) =>
+        run.kind === kind &&
+        run.name === request.name &&
+        run.pipeline === request.pipeline &&
+        run.brief === request.briefPath &&
+        matchesBrief(plan, run.brief, request.brief),
+    ),
+  )?.id;
+}
+
 interface PriorWork {
   run: PipelineRun;
   planId: string | undefined;
@@ -171,16 +195,13 @@ export function taskReviews(host: ServerHost, history: (id: string) => PriorWork
           )
         )
           throw unavailable();
-        const index = plan.artifacts.findIndex(
-          (file) => file.scope === "workspace" && file.path === lane.brief,
-        );
         const runs = history(lane.workspaceId);
         const latest = runs.at(-1)?.run;
         if (
           latest?.id !== lane.pipelineRunId ||
           latest.state !== "passed" ||
           !runs[0] ||
-          hash(runs[0].run.brief) !== plan.hashes[index] ||
+          !matchesBrief(plan, lane.brief, runs[0].run.brief) ||
           runs[0].run.pipelineId !== lane.pipeline
         )
           throw unavailable();
@@ -200,7 +221,11 @@ export function taskReviews(host: ServerHost, history: (id: string) => PriorWork
         const plan = plans.find((item) => item.id === planId);
         if (
           !plan?.task.runs.some(
-            (r) => r.kind === "work" && r.name === run.name && r.pipeline === run.pipelineId,
+            (r) =>
+              r.kind === "work" &&
+              r.name === run.name &&
+              r.pipeline === run.pipelineId &&
+              matchesBrief(plan, r.brief, run.brief),
           )
         )
           throw unavailable();
@@ -284,12 +309,7 @@ export function taskReviews(host: ServerHost, history: (id: string) => PriorWork
         integration.run.state !== (remote.kind === "open" ? "running" : "finished")) ||
       (prior?.task?.remote.kind === "update" &&
         (remote.kind !== "update" || remote.number !== prior.task.remote.number)) ||
-      !plans.some(({ task }) =>
-        task.runs.some(
-          (run) =>
-            run.kind === kind && run.name === request.name && run.pipeline === request.pipeline,
-        ),
-      )
+      !taskPlanId(plans, kind, request)
     )
       throw unavailable();
     const workspace = workspaces.get(workspaceId);

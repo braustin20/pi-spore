@@ -84,7 +84,7 @@ import {
   supportsReview,
 } from "./pr-review.js";
 
-import { taskReviews, unavailable } from "./task-review.js";
+import { taskPlanId, taskReviews, unavailable } from "./task-review.js";
 
 export * from "./contract.js";
 
@@ -4195,16 +4195,7 @@ export const pipelinesModule: ServerModule = {
           throw new ApiError(409, "review_not_allowed", "No current PR decline for this chat");
         const planId =
           source === "agent" && request.name && !only && !laneLookup?.(workspaceId)
-            ? confirmations
-                .taskPlans(caller)
-                .find((item) =>
-                  item.task.runs.some(
-                    (r) =>
-                      r.kind === "work" &&
-                      r.name === request.name &&
-                      r.pipeline === request.pipeline,
-                  ),
-                )?.id
+            ? taskPlanId(confirmations.taskPlans(caller), "work", request)
             : undefined;
         const stageIndex = only ? 1 : 0;
         host.store.run(

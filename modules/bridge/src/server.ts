@@ -455,6 +455,7 @@ export const bridgeModule: ServerModule = {
           ? { review: { approvalId: decline.approvalId, tests: request.review.tests } }
           : {}),
         pipeline: request.pipeline ?? "default",
+        briefPath: request.brief,
         brief,
         askingAgentId: caller.agentId,
         ...(request.name === undefined ? {} : { name: request.name }),
@@ -816,17 +817,16 @@ export const bridgeModule: ServerModule = {
           const ids = [card, ...companions].map((item) => item.id);
           for (const run of taskRuns) {
             if (
-              run.kind === "lane"
-                ? !grant.runId ||
-                  (run.cardId && !ids.includes(run.cardId)) ||
-                  files[0].path === run.brief ||
-                  !files.some((file) => file.scope === "workspace" && file.path === run.brief)
-                : run.kind === "work" && grant.runId
+              files[0].path === run.brief ||
+              !files.some((file) => file.scope === "workspace" && file.path === run.brief) ||
+              (run.kind === "lane" &&
+                (!grant.runId || (run.cardId && !ids.includes(run.cardId)))) ||
+              (run.kind === "work" && grant.runId)
             )
               throw new ApiError(
                 400,
                 "bad_task_plan",
-                "Name only this task's work and attach every lane brief",
+                "Name only this task's work and attach every run brief",
               );
           }
           task = {
@@ -842,7 +842,7 @@ export const bridgeModule: ServerModule = {
             `${grant.runId ? "Run spec" : "Plan"}: ${files[0].path}`,
             ...taskRuns.map(
               (run) =>
-                `- ${run.kind}: ${run.name} (${run.pipeline})${run.kind === "lane" ? `, ${run.brief}, card: ${run.cardId ?? "none"}` : ""}`,
+                `- ${run.kind}: ${run.name} (${run.pipeline}), ${run.brief}${run.kind === "lane" ? `, card: ${run.cardId ?? "none"}` : ""}`,
             ),
             "Independent cumulative review and all gates. No PR permission.",
           ].join("\n\n");
@@ -863,7 +863,7 @@ export const bridgeModule: ServerModule = {
           hashes: await hashes(caller, files),
         };
         requireAsker(caller, proof);
-        const receipt = projectQuestions.confirm(caller, plan, call, request.homeOnly);
+        const receipt = projectQuestions.confirm(caller, plan, call, "homeOnly" in request);
         suppressReport(caller.agentId);
         return c.json(receipt, 201);
       }

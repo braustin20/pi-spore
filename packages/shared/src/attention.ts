@@ -117,7 +117,7 @@ export const AssignedReply = Type.Object(
 );
 export type AssignedReply = Static<typeof AssignedReply>;
 
-const namedRun = { name: requiredText(80), pipeline: requiredText(100) };
+const namedRun = { name: requiredText(80), pipeline: requiredText(100), brief: requiredText(255) };
 const TaskRun = Type.Union([
   Type.Object({ ...namedRun, kind: Type.Literal("work") }, strict),
   Type.Object({ ...namedRun, kind: Type.Literal("review") }, strict),
@@ -126,7 +126,6 @@ const TaskRun = Type.Union([
     {
       ...namedRun,
       kind: Type.Literal("lane"),
-      brief: requiredText(255),
       cardId: Type.Optional(requestId),
     },
     strict,
@@ -168,12 +167,9 @@ const AdviceRequest = Type.Object(
 );
 export const AskProjectAgentRequest = Type.Union([
   AdviceRequest,
+  Type.Object({ cardId: Type.Optional(requestId), plan: RoutinePlan }, strict),
   Type.Object(
-    {
-      cardId: Type.Optional(requestId),
-      plan: RoutinePlan,
-      homeOnly: Type.Optional(Type.Literal(true)),
-    },
+    { cardId: requestId, plan: Type.Required(RoutinePlan, strict), homeOnly: Type.Literal(true) },
     strict,
   ),
 ]);

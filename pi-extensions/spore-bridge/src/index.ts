@@ -200,7 +200,10 @@ export default function sporeBridge(pi: ExtensionAPI) {
       parameters: Type.Object({
         homePlan: Type.Optional(
           Type.Object(
-            { cardId: Type.String(), plan: planParams },
+            {
+              cardId: Type.String({ minLength: 1 }),
+              plan: Type.Required(planParams, { additionalProperties: false }),
+            },
             {
               description:
                 "For direct user confirmation of a task PR plan, instead of question or steps. Include taskRuns, summary, exact Yes action and attachments. Goes only to Home.",

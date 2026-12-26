@@ -34,6 +34,8 @@ export interface PrRevision {
 export interface StartRunRequest {
   pipeline: string;
   brief: string;
+  /** Workspace artifact the bridge read for this run. */
+  briefPath?: string;
   /** The slice's name, a label only. */
   name?: string;
   /** The slice fixes an observed bug: its regression tests need fail-first proofs. Default false. */

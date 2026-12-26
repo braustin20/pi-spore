@@ -2935,13 +2935,14 @@ R11.
   Status checks the live planner, workspace, run and exact linked card set and text, not the board columns.
   Listing companions starts none. This is not a review, a live remote check or permission to send.
   - The bridge records the first delegated card and chat at start. Only the original owner can attach
-    `taskRuns` to a plan confirmation for that grant. `request_human_input` with `homePlan` files the same
-    versioned confirm directly on Home, never through the planner. `ask_project_agent` keeps the ordinary
+    `taskRuns` to a plan confirmation for that grant. Only a plan with these named task runs can use
+    `request_human_input` with `homePlan` to file the versioned confirm directly on Home. `ask_project_agent` keeps the ordinary
     eligibility and fallback rules. The server shows the fixed scope and named work, lanes and review pipelines
     with the public summary and Yes action. Attention reads the typed decisions, not chat messages. A plan
     without named runs cannot cover work. Keep amendments in new files; all approved versions must still match.
-  - Attach the workspace plan or actual run spec first. Attach every lane brief, naming its lane, pipeline and
-    optional card. The runs module records the matching approval at lane start and the integration commit at
+  - Attach the workspace plan or actual run spec first. Name and attach the workspace brief for each work,
+    lane, review or update run. The executed brief must match its approved path and hash. For a lane also
+    name its card if any. The runs module records the matching approval at lane start and the integration commit at
     merge. The pipeline records the work approval at start, even when it cannot certify the result. No retroactive
     coverage. Missing, ambiguous, changed or partial evidence goes manual.
   - `TaskPrReviewsKey.taskPrEvidence(workspaceId, expectedDigest?)` returns only the newest exact passing
