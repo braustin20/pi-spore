@@ -1,5 +1,5 @@
+import type { WorkspaceStatus } from "@pi-spore/mod-workspaces/web";
 import { Agent, parse, type Workspace } from "@pi-spore/shared";
-import type { Tone } from "@pi-spore/ui";
 import Type from "typebox";
 import type { UserWait } from "./web-contract.js";
 
@@ -31,15 +31,12 @@ export function parseWorkspaceWorking(raw: unknown): ReadonlyMap<string, string>
   return new Map(Object.entries(event.workspaces));
 }
 
-export interface StatusText {
-  text: string;
-  tone: Tone;
-}
+export type StatusText = Pick<WorkspaceStatus, "text" | "tone" | "wait">;
 
 const BY_STATUS: Record<Agent["status"], StatusText> = {
   busy: { text: "Working", tone: "run" },
   starting: { text: "Starting the agent", tone: "run" },
-  waiting: { text: "Waiting for a free agent slot", tone: "warn" },
+  waiting: { text: "Waiting for a free agent slot", tone: "warn", wait: "agent" },
   idle: { text: "Idle", tone: "neutral" },
   stopped: { text: "Agent stopped", tone: "neutral" },
   failed: { text: "Agent failed", tone: "fail" },
@@ -74,7 +71,7 @@ export function workspaceStatus(
       ? { text: `Working (${workspaceLabel})`, tone: "run" }
       : { text: "No agent yet", tone: "neutral" };
   if (waitShows(agent.status, wait)) {
-    return { text: "Waiting for your answer", tone: "warn" };
+    return { text: "Waiting for your answer", tone: "warn", wait: "user" };
   }
   if (agent.status === "idle" && agent.helpersRunning) {
     return { text: "Working (helper running)", tone: "run" };
@@ -84,7 +81,7 @@ export function workspaceStatus(
     return { text: `Working (${workingFor})`, tone: "run" };
   }
   if (agent.status === "busy" && agent.routerStatus) {
-    return { text: agent.routerStatus, tone: "warn" };
+    return { text: agent.routerStatus, tone: "warn", wait: "agent" };
   }
   return BY_STATUS[agent.status];
 }

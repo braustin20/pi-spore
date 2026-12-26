@@ -3432,6 +3432,12 @@ fill it through the workspaces web interface `WorkspaceViewKey`:
   Last, where the line would say "Idle", "Agent stopped", or "No agent yet", the workspace's own working label from
   `agents:working` (section 2) shows instead: "Working (<label>)", tone `run`. So a run lane at its `gates` stage
   says "Working (Pipeline: gates)", like its coordinator.
+- `WorkspaceViewKey.useNavigation` joins `useProjectAgentData` in browser visit order with the status hook and
+  the runs module's `setRuns` hook (`runs:list` and lane labels). It reads whole-list feeds, not individual chats.
+  A registered project's planner supplies its status. Active workspaces follow, newest first. Only a run's explicit
+  workspace ids nest a lane under its active coordinator. Without a live lane workspace the link opens the
+  coordinator's Run tab. With no runs module, active workspaces stay flat. Status `wait` distinguishes user input
+  from an agent slot, a model queue or a lane waiting for its coordinator. It does not count Home items.
 - `CreateForm` is the "Start a workspace" form. Another module can fill in the name, lock the project, and send
   the request to its own route. The board uses it to start a workspace from a card.
 

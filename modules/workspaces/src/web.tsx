@@ -14,6 +14,7 @@ import {
 } from "@pi-spore/shared";
 import {
   Menu as ActionMenu,
+  AgentSpore,
   Button,
   Checkbox,
   Chip,
@@ -69,6 +70,7 @@ import {
   type ReactNode,
   type SubmitEvent,
   useEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -76,6 +78,7 @@ import {
 import Type from "typebox";
 import { useAgentRead } from "./agent-read.js";
 import { ago, groupByProject, type ProjectGroup, reduceWorkspaceList } from "./list.js";
+import { navigation } from "./navigation.js";
 import { defaultWidths, layoutPanels, type PanelSize, phonePane } from "./panel-layout.js";
 import { useExternalVisit, useProjectAgentVisits } from "./project-agent-visits.js";
 import { externalHref, PhoneDestinations, ProjectAgents } from "./project-agents.js";
@@ -83,6 +86,7 @@ import {
   type CreateWorkspaceFormProps,
   type ExternalAgents,
   type LandingButton,
+  type NavigationRuns,
   type ProjectAgentData,
   projectAgentHref,
   readWorkspaceTarget,
@@ -121,6 +125,8 @@ let landing:
 const NO_STATUS: ReadonlyMap<string, WorkspaceStatus> = new Map();
 const noStatus: UseWorkspaceStatus = () => NO_STATUS;
 let useStatus = noStatus;
+const noRuns = () => undefined;
+let useRuns: () => NavigationRuns | undefined = noRuns;
 
 const MODE_LABELS: Record<Isolation, string> = {
   new: "New worktree on a new branch",
@@ -637,7 +643,7 @@ function ProjectGroupView({
           href={projectAgentHref(group.projectId)}
           className="flex items-center gap-2 text-sm font-medium"
         >
-          <Bot aria-hidden="true" className="size-4 shrink-0 text-muted" />
+          <AgentSpore projectId={group.projectId} className="size-7" />
           Project Agent
         </ListRow>
       )}
@@ -1349,7 +1355,18 @@ function orderVisitedProjects(
 function useProjectAgentData(): ProjectAgentData {
   const { projects, workspaces, error } = useWorkspaceLists();
   const visits = useProjectAgentVisits();
-  return { projects: error ? undefined : orderVisitedProjects(projects, visits), workspaces };
+  const ordered = useMemo(() => orderVisitedProjects(projects, visits), [projects, visits]);
+  return { projects: error ? undefined : ordered, workspaces };
+}
+
+function useNavigation() {
+  const { projects, workspaces } = useProjectAgentData();
+  const statuses = useStatus(workspaces ?? []);
+  const source = useRuns();
+  return useMemo(() => {
+    if (!projects || !workspaces || (source && !source.runs)) return undefined;
+    return navigation(projects, workspaces, statuses, source);
+  }, [projects, workspaces, statuses, source]);
 }
 
 function useProjectAgentResumeHref(): string {
@@ -1448,6 +1465,11 @@ export const workspacesWeb: WebModule = {
         if (useStatus !== noStatus) throw new Error("The workspace status source is set twice");
         useStatus = hook;
       },
+      setRuns: (hook) => {
+        if (useRuns !== noRuns) throw new Error("The workspace runs source is set twice");
+        useRuns = hook;
+      },
+      useNavigation,
       CreateForm,
       useProjectAgentData,
     });

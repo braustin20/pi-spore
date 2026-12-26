@@ -47,6 +47,7 @@ afterEach(() => container?.remove());
 async function render(shown: Run, refuse?: string) {
   let panel: ComponentType<{ workspace: Workspace; onLoaded: () => void }> | undefined;
   const view = {
+    setRuns: () => {},
     addTab: () => {},
     addPanel: (added: { component: typeof panel }) => (panel = added.component),
   };

@@ -1,6 +1,7 @@
 import { useApi } from "@pi-spore/module-api";
 import { type Project, parse, Workspace } from "@pi-spore/shared";
 import {
+  AgentSpore,
   Button,
   closePane,
   cn,
@@ -60,7 +61,7 @@ function projectName(project: Project, projects: readonly Project[]) {
 
 function AgentList({ projects, agents, error, selected, memory }: ListProps) {
   const phone = usePhone();
-  const row = (href: string, label: string, subtitle?: string) => (
+  const row = (href: string, project: Project, agent?: ExternalAgent) => (
     <ListRow
       key={href}
       href={href}
@@ -81,10 +82,16 @@ function AgentList({ projects, agents, error, selected, memory }: ListProps) {
         href === selected && "bg-accent/20 text-accent-strong",
       )}
     >
-      <Bot aria-hidden="true" className="size-4 shrink-0" />
+      {agent ? (
+        <Bot aria-hidden="true" className="size-4 shrink-0" />
+      ) : (
+        <AgentSpore projectId={project.id} />
+      )}
       <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-        <bdi>{label}</bdi>
-        {subtitle && <span className="block text-xs text-muted">{subtitle}</span>}
+        <bdi>{agent?.label ?? projectName(project, projects)}</bdi>
+        {agent && (
+          <span className="block text-xs text-muted">{projectName(project, projects)}</span>
+        )}
       </span>
       <ChevronRight aria-hidden="true" className="size-3.5 shrink-0" />
     </ListRow>
@@ -93,7 +100,7 @@ function AgentList({ projects, agents, error, selected, memory }: ListProps) {
     <nav aria-label="Agents" className={cn("flex flex-col", !selected && "gap-1.5")}>
       <SectionLabel className="px-3 py-2">Projects</SectionLabel>
       {projects.map((project) =>
-        row((memory ? memoryHref : projectAgentHref)(project.id), projectName(project, projects)),
+        row((memory ? memoryHref : projectAgentHref)(project.id), project),
       )}
       {!projects.length && <a href="#/settings/projects">Add a project</a>}
       {agents?.length || error ? (
@@ -102,7 +109,7 @@ function AgentList({ projects, agents, error, selected, memory }: ListProps) {
           {error && <Notice tone="fail">{error}</Notice>}
           {agents?.map((agent) => {
             const project = projects.find((p) => p.id === agent.projectId);
-            return project && row(externalHref(agent), agent.label, projectName(project, projects));
+            return project && row(externalHref(agent), project, agent);
           })}
         </>
       ) : null}
@@ -276,8 +283,10 @@ export function ProjectAgents({
     <>
       {phone ? (
         <AgentSwitcher {...list} selected={selected} memory={memory} />
-      ) : (
+      ) : agent ? (
         <Bot aria-hidden="true" className="size-4 shrink-0" />
+      ) : (
+        <AgentSpore projectId={project.id} className="size-7" />
       )}
       <h1 className="m-0 flex min-w-0 flex-1 items-center gap-3 text-sm max-md:gap-2">
         <span title={agent ? `${agent.label} / ${name}` : name} className="truncate font-semibold">

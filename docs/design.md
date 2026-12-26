@@ -261,6 +261,7 @@ In `@pi-spore/ui` (`packages/ui/src/components`):
 | `Page`, `PageHeader` | a full page inside the shell |
 | `PhoneHeader` | page title, optional subtitle and trailing actions in the phone app bar |
 | `ImageViewer` | a full-size image over a dimmed page (Radix Dialog); Escape or the close button closes it |
+| `AgentSpore` | a static, decorative project identity beside the name in Agents, Home and Workspaces. The project id picks a color and a silhouette: radial Bloom, flowing Drift or orbital Veil. Workspaces and lanes share the color but take different shapes. A ring marks a coordinator. Status stays separate. |
 | `SporeLogo` | the pi-spore logo in the text color; `working` turns it and pops its spores; `sporeLogoSvg(color)` gives it as a standalone SVG |
 | `HelpTip` | a muted help icon (44 px below md); its text opens on hover, keyboard focus, and tap (Radix Popover) and closes on leave, blur, Escape, or a second tap |
 | `Spinner`, `Tooltip`, `ThemeMenu` | |

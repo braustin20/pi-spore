@@ -20,6 +20,7 @@ import {
   type RunningItem,
 } from "@pi-spore/shared";
 import {
+  AgentSpore,
   Button,
   Chip,
   EmptyState,
@@ -476,9 +477,10 @@ function ProjectAgents({
             <div className="flex min-h-15 items-center gap-3 py-2 text-sm max-md:flex-col max-md:items-start max-md:justify-center max-md:gap-0.5">
               <a
                 href={projectAgentHref(project.id)}
-                className="font-semibold underline [overflow-wrap:anywhere] md:flex-1"
+                className="flex min-w-0 max-w-full items-center gap-2 font-semibold underline [overflow-wrap:anywhere] md:flex-1"
               >
-                {project.name}
+                <AgentSpore projectId={project.id} className="max-md:size-8" />
+                <bdi>{project.name}</bdi>
               </a>
               {planner ? (
                 <StatusLine

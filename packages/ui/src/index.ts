@@ -1,5 +1,6 @@
 export { Dialog, Popover } from "radix-ui";
 export { cn } from "./cn.js";
+export { AgentSpore } from "./components/agent-spore.js";
 export { Button, type ButtonProps } from "./components/button.js";
 export { Chip, type Tone } from "./components/chip.js";
 export { CollapsibleSection } from "./components/collapsible-section.js";

@@ -3,7 +3,7 @@ import {
   type AttentionWeb,
   AttentionWebKey,
 } from "@pi-spore/mod-attention/web";
-import { WorkspaceViewKey } from "@pi-spore/mod-workspaces/web";
+import { type NavigationRuns, WorkspaceViewKey } from "@pi-spore/mod-workspaces/web";
 import { useApi, type WebModule } from "@pi-spore/module-api";
 import {
   type Lane,
@@ -36,7 +36,7 @@ import {
   type Tone,
 } from "@pi-spore/ui";
 import { Network } from "lucide-react";
-import { type SubmitEvent, useEffect, useState } from "react";
+import { type SubmitEvent, useEffect, useMemo, useState } from "react";
 import Type from "typebox";
 import { subscribeRuns } from "./run-data.js";
 import { RunPane } from "./run-pane.js";
@@ -46,8 +46,8 @@ export { type RunGraphInput, type RunGraphView, RunViewKey } from "./web-contrac
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-const STATES: Record<LaneState, { text: string; tone: Tone }> = {
-  approval: { text: "Needs your approval", tone: "warn" },
+const STATES: NavigationRuns["states"] = {
+  approval: { text: "Needs your approval", tone: "warn", wait: "user" },
   waiting: { text: "Waiting for its wave", tone: "neutral" },
   starting: { text: "Starting", tone: "run" },
   running: { text: "Running", tone: "run" },
@@ -466,6 +466,10 @@ export const runsWeb: WebModule = {
     DeclineNote = attention.DeclineNote;
     attention.addApprovalView("run-pr", RunPrView);
     const view = host.use(WorkspaceViewKey);
+    view.setRuns(() => {
+      const runs = useRuns();
+      return useMemo(() => ({ runs, states: STATES }), [runs]);
+    });
     view.addPanel({ id: "run", order: 7, component: RunPanel });
     let graph: RunGraphView | undefined;
     host.provide(RunViewKey, {

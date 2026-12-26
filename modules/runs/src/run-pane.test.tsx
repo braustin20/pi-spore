@@ -188,6 +188,7 @@ async function mount(id: string) {
     provide: () => {},
     addPage: () => {},
     use: () => ({
+      setRuns: () => {},
       addPanel: () => {},
       addApprovalView: () => {},
       addTab: (tab: WorkspaceTab) => tabs.push(tab),
