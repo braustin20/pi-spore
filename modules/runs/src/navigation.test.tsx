@@ -25,7 +25,13 @@ it("nests only linked lanes under active coordinators and separates user and age
   } as unknown as WebHost);
   agentsWeb.setup({
     provide: (_: unknown, agents: AgentsWeb) =>
-      agents.setUserWaits(() => new Map([["a", "question"]])),
+      agents.setUserWaits(
+        () =>
+          new Map([
+            ["a", "question"],
+            ["b", "approval"],
+          ]),
+      ),
     use: () => ({ ...view, addSection: () => {} }),
   } as unknown as WebHost);
   runsWeb.setup({
@@ -134,6 +140,17 @@ it("nests only linked lanes under active coordinators and separates user and age
       run: { id: "r" },
       lanes: [{ href: "#/workspaces/child", lane: { id: "l" }, status: { wait: "agent" } }],
     },
+  ]);
+  act(() => {
+    const lanes = run.lanes.map((lane) => ({ ...lane, state: "passed" }));
+    topics.get("runs:list")?.({ type: "runs", runs: [{ ...run, lanes }] });
+    topics.get("agents:list")?.({
+      type: "agent",
+      agent: { ...worker, id: "b", workspaceId: "child", status: "idle" },
+    });
+  });
+  expect(groups?.[0]?.workspaces[1]?.lanes).toMatchObject([
+    { lane: { state: "passed" }, status: { wait: "user" } },
   ]);
   act(() => topics.get("workspaces:list")?.({ type: "removed", id: "run" }));
   expect(groups?.[0]?.workspaces.map((row) => row.workspace.id)).toEqual(["work", "child"]);

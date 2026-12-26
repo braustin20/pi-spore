@@ -3438,6 +3438,8 @@ fill it through the workspaces web interface `WorkspaceViewKey`:
   workspace ids nest a lane under its active coordinator. Without a live lane workspace the link opens the
   coordinator's Run tab. With no runs module, active workspaces stay flat. Status `wait` distinguishes user input
   from an agent slot, a model queue or a lane waiting for its coordinator. It does not count Home items.
+  A live user wait in an active workspace takes precedence over its lane label, even after the lane passes,
+  is cancelled or is declined. The lane's own state stays available separately.
 - `CreateForm` is the "Start a workspace" form. Another module can fill in the name, lock the project, and send
   the request to its own route. The board uses it to start a workspace from a card.
 

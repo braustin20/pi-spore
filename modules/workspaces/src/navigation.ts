@@ -17,8 +17,8 @@ function laneStatus(
   status: WorkspaceStatus | undefined,
   asking: boolean,
 ): WorkspaceStatus {
-  if (lane.state !== "running") return state;
   if (status?.wait === "user") return status;
+  if (lane.state !== "running") return state;
   if (lane.blocked) return { text: "Blocked", tone: "fail" };
   if (asking) return { text: "Waiting for coordinator", tone: "neutral", wait: "agent" };
   return status && status.tone !== "neutral" ? status : state;
