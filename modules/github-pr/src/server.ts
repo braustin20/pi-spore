@@ -800,7 +800,7 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
       /** Stores the PR of the workspace's branch if there is one and pi-spore has none stored yet. */
       const adoptByBranch = async (workspace: Workspace, line: string): Promise<void> => {
         const unavailable = () =>
-          load(workspace.id) || task.reserved(workspace.id) || task.pending(workspace.id);
+          load(workspace.id) || task.occupied(workspace.id) || task.pending(workspace.id);
         if (unavailable()) return;
         const found = await gh.view(workspace.path, line);
         // A second look or publication may have claimed the branch while gh answered.

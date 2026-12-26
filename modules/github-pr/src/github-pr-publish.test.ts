@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { CardDetail, PrStatus, Workspace } from "@pi-spore/shared";
@@ -19,6 +20,7 @@ import {
   run,
   said,
   scheduledDelays,
+  scratch,
   server,
   setChecks,
   setUp,
@@ -93,6 +95,50 @@ describe("publish", () => {
     );
     expect(again.status).toBe(409);
     expectOnlyAllowedCalls();
+  });
+
+  it("keeps discovery in another checkout from adopting a manual PR between create and adoption", async () => {
+    const { workspace, origin } = await setUp(false);
+    const path = join(scratch, "other");
+    git(scratch, "clone", "-q", "-b", "main", origin, path);
+    git(path, "branch", workspace.line as string);
+    const { project } = await json<{ project: { id: string } }>(
+      await server.request("POST", "/api/projects", { path }),
+      201,
+    );
+    const { workspace: other } = await json<{ workspace: Workspace }>(
+      await server.request("POST", "/api/workspaces", {
+        projectId: project.id,
+        name: "Other",
+        isolation: "existing",
+        line: workspace.line,
+      }),
+      201,
+    );
+    const fifo = join(scratch, "adopt.fifo");
+    execFileSync("mkfifo", [fifo]);
+    editGh((state) => {
+      state.holdView = fifo;
+    });
+    const opening = publish(workspace);
+    await until(() => {
+      try {
+        return !readGh().holdView;
+      } catch {
+        return false;
+      }
+    });
+    try {
+      const result = await json<PrStatus>(
+        await server.request("GET", `/api/github-pr/workspaces/${other.id}?refresh=1`),
+      );
+      expect(result.pr).toBeUndefined();
+    } finally {
+      writeFileSync(fifo, "go");
+    }
+    expect((await opening).pr?.number).toBe(1);
+    expect((await status(other.id)).pr).toBeUndefined();
+    expect(readGh().prs).toHaveLength(1);
   });
 
   it("opens a PR for another module through the interface", async () => {

@@ -481,5 +481,5 @@ export function taskPublication(
       store.run("DELETE FROM github_pr_task_sends WHERE workspace_id = ?", id);
     });
   });
-  return { prepare: proposals.prepare, exclusive, reserved, pending, blocksDiscovery };
+  return { prepare: proposals.prepare, exclusive, occupied, pending, blocksDiscovery };
 }
