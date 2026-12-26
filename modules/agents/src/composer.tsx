@@ -9,6 +9,7 @@ import {
   useEffect,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import { readDraft, writeDraft } from "./drafts.js";
 
@@ -25,24 +26,35 @@ interface Attachment {
   image: PromptImage;
 }
 
-type AttachmentState = { items: Attachment[]; sending: boolean };
-const emptyDraft: AttachmentState = { items: [], sending: false };
+type Draft = { text: string; items: Attachment[]; sending: boolean };
 
-export type AttachmentDraft = {
-  value: AttachmentState;
-  update: (change: (current: AttachmentState) => AttachmentState) => void;
-};
-
-/** The send lock must survive a phone chat switch as long as the images it protects. */
-export function useAttachmentDraft(chatId: string | undefined): AttachmentDraft {
-  const [drafts, setDrafts] = useState<Record<string, AttachmentState>>({});
+/** File reads and pending sends can finish while another chat is on screen. */
+export function createChatDraft(chatId: string) {
+  let draft: Draft = { text: loadDraft(chatId), items: [], sending: false };
+  const listeners = new Set<() => void>();
   return {
-    value: (chatId && drafts[chatId]) || emptyDraft,
-    update(change) {
-      if (chatId) setDrafts((all) => ({ ...all, [chatId]: change(all[chatId] ?? emptyDraft) }));
+    reading: { top: undefined as number | undefined },
+    get: () => draft,
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    update(change: (current: Draft) => Draft) {
+      const previous = draft.text;
+      draft = change(draft);
+      if (previous !== draft.text) {
+        try {
+          writeDraft(localStorage, chatId, draft.text);
+        } catch (caught) {
+          console.error(`Could not save the draft of chat ${chatId}`, caught);
+        }
+      }
+      for (const notify of listeners) notify();
     },
   };
 }
+
+export type ChatDraft = ReturnType<typeof createChatDraft>;
 
 const imageType = (type: string) => IMAGE_TYPES.find((allowed) => allowed === type);
 
@@ -96,8 +108,7 @@ export function AbortButton({ onAbort }: { onAbort: () => void }) {
  * place of `controls` there.
  */
 export function Composer({
-  chatId,
-  attachmentDraft,
+  draft,
   busy,
   hidden = false,
   disabled,
@@ -107,9 +118,7 @@ export function Composer({
   onSend,
   onAbort,
 }: {
-  /** Keys the unsent text in browser storage. Images only live in memory. */
-  chatId: string;
-  attachmentDraft?: AttachmentDraft;
+  draft: ChatDraft;
   busy: boolean;
   hidden?: boolean;
   disabled: boolean;
@@ -125,25 +134,15 @@ export function Composer({
   onAbort: () => void;
 }) {
   const phone = usePhone();
-  const [text, setText] = useState(() => loadDraft(chatId));
-  const [local, setLocal] = useState(emptyDraft);
-  const { items: attachments, sending } = attachmentDraft?.value ?? local;
-  const update = attachmentDraft?.update ?? setLocal;
+  const { text, items: attachments, sending } = useSyncExternalStore(draft.subscribe, draft.get);
+  const { update } = draft;
+  const setText = (text: string) => update((draft) => ({ ...draft, text }));
   const setAttachments = (change: (items: Attachment[]) => Attachment[]) =>
     update((draft) => ({ ...draft, items: change(draft.items) }));
   const setSending = (value: boolean) => update((draft) => ({ ...draft, sending: value }));
   const [refused, setRefused] = useState<string | undefined>();
   const [dragging, setDragging] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
-
-  // Save on every change; an empty text (after a successful send) clears the draft. A failed send leaves it.
-  useEffect(() => {
-    try {
-      writeDraft(localStorage, chatId, text);
-    } catch (caught) {
-      console.error(`Could not save the draft of chat ${chatId}`, caught);
-    }
-  }, [chatId, text]);
 
   const addFiles = (files: readonly File[]) => {
     const wrong = files.filter((file) => !imageType(file.type));
@@ -229,8 +228,11 @@ export function Composer({
       sent.map((attachment) => attachment.image),
     )
       .then(() => {
-        setText("");
-        setAttachments((current) => current.filter((attachment) => !sent.includes(attachment)));
+        update((current) => ({
+          ...current,
+          text: current.text === text ? "" : current.text,
+          items: current.items.filter((attachment) => !sent.includes(attachment)),
+        }));
         setRefused(undefined);
       })
       .finally(() => setSending(false));

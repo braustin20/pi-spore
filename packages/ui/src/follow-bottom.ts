@@ -10,7 +10,12 @@ import {
 type Position = { bottom: number; top: number };
 
 /** Follow until the reader scrolls up. Proximity matters only on the way back. */
-export function useFollowBottom(phone = false, output?: unknown) {
+export function useFollowBottom(
+  phone = false,
+  output?: unknown,
+  reading?: { top: number | undefined },
+) {
+  const restored = useRef(false);
   const ref = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const last = useRef<Position | undefined>(undefined);
@@ -35,6 +40,14 @@ export function useFollowBottom(phone = false, output?: unknown) {
       if (action === "jump") stick.current = true;
       const viewport = box.clientHeight;
       if (!viewport) return;
+      if (reading && !restored.current) {
+        restored.current = true;
+        if (reading.top !== undefined) {
+          stick.current = false;
+          content.style.minHeight = `calc(100% + ${reading.top}px)`;
+          box.scrollTop = reading.top;
+        }
+      }
       let bottom = box.scrollHeight - viewport;
       let top = Math.max(0, Math.min(box.scrollTop, bottom));
       const previous = last.current;
@@ -68,13 +81,14 @@ export function useFollowBottom(phone = false, output?: unknown) {
         box.scrollTop = bottom;
         top = box.scrollTop;
       }
+      if (reading) reading.top = stick.current ? undefined : top;
       last.current = { bottom, top };
       const away = bottom - top > 1;
       // Keep the scroll range before a taller viewport or shorter footer can clamp the reader.
       content.style.minHeight = away || dragging ? `calc(100% + ${bottom}px)` : "";
       setAway(away);
     },
-    [phone, hidden],
+    [phone, hidden, reading],
   );
 
   const release = () => {
