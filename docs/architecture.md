@@ -735,7 +735,7 @@ See [ADR 0004](decisions/0004-state-in-sqlite.md).
   (R16.3, ADR 0032).
 - **Retired supervision state** ([ADR 0250](decisions/0250-full-project-agents-and-supervision-removal.md)).
   Upgrading from an older database leaves historical supervision tables untouched on disk and preserves positional
-  `MIGRATIONS` array lengths (`attention` = 13, `github-pr` = 18, `pipelines` = 34) with `SELECT 1` no-ops for
+  `MIGRATIONS` array lengths (`attention` = 13, `github-pr` = 18, `pipelines` = 35) with `SELECT 1` no-ops for
   removed supervision migrations. On startup before `jobs.resume()`, `retireSupervisionState` runs one idempotent
   transaction that cancels non-ended `supervision*.*` jobs, removes stale `assigned` deliveries (excluding active
   ordinary inquiries) and cancels their `agents.delivery` jobs, clears `delivery_id` on historical
@@ -972,7 +972,19 @@ fail_first = "artifact"
   the checked PR and workspace identities in `pipelines_runs.pr_review` instead of a decline. It rechecks before
   task and fix dispatch, including replacements. Only the confirmed task may merge the base by ID, after the
   worker's own immediate recheck. A cut, revise, review-only run or brief alone cannot grant this permission.
-  After a failed or stopped repair, an unmarked run requires a clean checkout at the original head.
+  After a failed or stopped pinned repair, an unmarked run requires a clean checkout at the original
+  head. A legacy recovery attempt never falls through to an unverified run.
+  - [ADR 0260](decisions/0260-verified-legacy-conflict-recovery.md) permits one narrow exception for an
+    original ordinary checkout whose SQL ownership record is NULL from before the workspaces v11
+    migration. A private start first proves the strict cutoff, filesystem and Git ownership evidence,
+    exact PR and remote tips, and clean HEAD without fetching or moving refs. One opaque Home approval
+    enables one run; a private pipelines-owned binding pins the brief, identities, fingerprint, branch,
+    PR, pins and approval. It is never backfilled or exposed, and decline, drift, stop or replay ends the
+    attempt. A later repair run needs a new binding and Home confirmation. An unmarked run after an ended
+    attempt is accepted only after the same binding, ownership, PR and original-head recheck; drift refuses it.
+    Public verification and lane, integration-owner, run-owner and ineligible starts never use the exception.
+    Ordinary stage errors still allow Retry within the approved run. Pipelines rechecks the binding and target
+    before dispatch, continuations (including stage answers), review, gates and final acceptance.
   - The nearest first-parent merge must have exactly the original head then the pinned base as parents. Linear
     fixes must descend from the checked result. Pin the clean head and gate definitions even for nonrepeatable
     tests. Review the result against both pinned commits, with one digest covering both omission inventories.

@@ -357,9 +357,11 @@ section, update this map in the same change.
 - [0257](decisions/0257-tier-independent-review.md): Independent review does not depend on model tier.
   Accepted; supersedes 0152 and parts of 0023 and 0140; amends 0009, 0141, 0158, 0162, 0178 and 0256.
 - [0258](decisions/0258-pinned-pr-conflict-repair.md): Only a verified implementation task may merge the pinned
-  PR base. Accepted.
+  PR base. Accepted; amended by 0260.
 - [0259](decisions/0259-list-first-workspaces.md): Workspace routes open grouped lists, with explicit links
   to the live graph. Accepted; amends 0176.
+- [0260](decisions/0260-verified-legacy-conflict-recovery.md): One verified legacy ordinary checkout may repair
+  one exact PR conflict after Home approval. Accepted; amends 0258.
 
 ## Hermes operator docs
 
