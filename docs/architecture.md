@@ -345,7 +345,8 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     (`PI_SPORE_CHAT_KIND=planner`) inherit global Pi `AGENTS.md` and load concise Markdown guidance from
     `<PI_SPORE_HOME>/project-agent.md` when present and non-whitespace, else
     `pi-extensions/spore-bridge/prompts/project-agent.md`, followed by `PROJECT_AGENT_ANSWER_RULES` for active
-    non-helper planner chats (ADR 0250). Stage agents get stage worker or
+    non-helper planner chats (ADR 0250). The bundled prompt favors direct links to Home for pending decisions
+    and to the specific chat when its ID is known. Stage agents get stage worker or
     stage reviewer rules: end every turn with `report`, and, on a bug-fix run, record a fail-first proof for each
     regression test, existing or new (ADR 0241). Reviewers check the brief's tests and the evidence of failure
     without the fix and success with it (section 8). The stage worker runs `check`, then
