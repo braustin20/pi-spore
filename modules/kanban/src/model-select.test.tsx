@@ -115,6 +115,7 @@ async function render(cardFields: Partial<Card>, models: "ok" | "fails") {
 
   const pages: WebPage[] = [];
   kanbanWeb.setup({
+    provide: () => {},
     api,
     addPage: (page: WebPage) => pages.push(page),
     use: (key: unknown) => {
@@ -336,7 +337,7 @@ describe("the model picker in the card-start approval view", () => {
   /** Renders the view the kanban module adds for `card-start`; `board` says when the snapshot arrives. */
   async function renderApproval(
     subject: unknown,
-    options: { cardFields?: Partial<Card>; board?: "first" | "later" } = {},
+    options: { cardFields?: Partial<Card>; board?: "first" | "later"; preview?: unknown } = {},
   ) {
     let View: ComponentType<ApprovalViewProps> | undefined;
     let deliver = () => {};
@@ -348,7 +349,7 @@ describe("the model picker in the card-start approval view", () => {
         if (path === "agents/models") return MODELS;
         throw new Error(`unexpected GET ${path}`);
       },
-      send: vi.fn(),
+      send: vi.fn(async () => options.preview),
       subscribe: (_topic: string, onEvent: (event: unknown) => void) => {
         deliver = () => onEvent({ type: "board", cards: [card(options.cardFields)] });
         if (options.board !== "later") deliver();
@@ -356,6 +357,7 @@ describe("the model picker in the card-start approval view", () => {
       },
     } as unknown as ApiClient;
     kanbanWeb.setup({
+      provide: () => {},
       api,
       addPage: () => {},
       use: (key: unknown) => {
@@ -396,6 +398,53 @@ describe("the model picker in the card-start approval view", () => {
     const { root, approve } = await renderApproval({ cardId: "c1", target: asked });
     await act(async () => button(root, "Approve and start").click());
     expect(approve).toHaveBeenCalledWith(undefined);
+  });
+
+  it("keeps suggestions separate, submits the displayed revision and resets on a target change", async () => {
+    const subject = {
+      cardId: "c1",
+      target: asked,
+      taskPrStart: true,
+      scope: { description: "One scope", companionIds: [] },
+      suggestion: "open",
+    };
+    const version = "f".repeat(64);
+    const preview = {
+      version,
+      snapshot: {
+        approvalId: "a1",
+        projectId: project.id,
+        plannerId: "chat0",
+        plannerWorkspaceId: "w1",
+        target: asked,
+        description: "One scope",
+        card: { id: "c1", title: "First", body: "Complete notes" },
+        companions: [],
+        destination: {
+          repository: "example/game",
+          pushDestination: "github.com/example/game",
+          base: "main",
+          initialOid: "a".repeat(40),
+        },
+      },
+    };
+    const { root, approve, target } = await renderApproval(subject, { preview });
+    const pick = (level: string) =>
+      root.querySelector(`input[value="${level}"]`) as HTMLInputElement;
+    expect(pick("ask").checked).toBe(true);
+    expect(root.textContent).toContain("Complete notes");
+    await act(async () => pick("open-and-merge").click());
+    await act(async () => button(root, "Approve and start").click());
+    expect(approve).toHaveBeenCalledWith({
+      ...subject,
+      prChoice: { version, level: "open-and-merge" },
+    });
+    await selectOption(target, JSON.stringify(existing));
+    expect(pick("open")).toBeNull();
+    await selectOption(target, JSON.stringify(asked));
+    expect(pick("ask").checked).toBe(true);
+    await act(async () => button(root, "Approve and start").click());
+    expect(approve).toHaveBeenLastCalledWith(undefined);
   });
 
   it("sends the picked model with the asked target", async () => {

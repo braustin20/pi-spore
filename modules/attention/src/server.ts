@@ -944,7 +944,11 @@ export const createAttentionModule = ({
     host.routes.get("/approvals", (c) => {
       const state = c.req.query("state");
       if (state !== undefined && !["open", "approved", "declined", "superseded"].includes(state))
-        throw new ApiError(400, "bad_query", '"state" must be open, approved, or declined');
+        throw new ApiError(
+          400,
+          "bad_query",
+          '"state" must be open, approved, declined or superseded',
+        );
       const rows = state
         ? host.store.all<ApprovalRow>(
             "SELECT * FROM attention_approvals WHERE state = ? ORDER BY created_at DESC",

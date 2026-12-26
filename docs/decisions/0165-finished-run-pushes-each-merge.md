@@ -2,7 +2,7 @@
 
 - Status: Accepted; changes [0151](0151-run-cancel-handover-and-pr-approval.md) and
   [0157](0157-finished-run-follows-the-active-chat.md) for finished runs; amended by
-  [0261](0261-task-pr-authority.md) (staged)
+  [0261](0261-task-pr-authority.md)
 - Date: 2026-11-09
 - Requirements: R7.3, R9.3
 

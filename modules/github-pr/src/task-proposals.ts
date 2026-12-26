@@ -70,6 +70,7 @@ const status = (row: Row): TaskPrProposalStatus => ({
   at: row.at,
   ...(row.decision && { decision: row.decision }),
   ...(row.reason && { reason: row.reason }),
+  ...(row.state === "manual" && row.withdrawable && { withdrawable: true }),
 });
 
 // Refuse rather than redact: a partial comparison cannot support a decision.
@@ -279,6 +280,7 @@ export function registerTaskProposals(
           "chat-bound",
         );
       }
+      grants.changed();
       home.changed();
       return status(result);
     });
@@ -293,6 +295,7 @@ export function registerTaskProposals(
       const row = load(id);
       if (row?.state === "claimed" || (row && options.busy(row.workspace_id))) throw stale();
       if (row?.state === "pending") finish(row, "User took over.", "manual");
+      if (row) grants.changed();
       if (row?.withdrawable)
         store.run("UPDATE github_pr_proposals SET withdrawable = 0 WHERE approval_id = ?", id);
     },
@@ -584,6 +587,7 @@ export function registerTaskProposals(
         delivery,
         approvalId,
       );
+      grants.changed();
       approval.taskPr = status(row);
     };
   };
@@ -675,6 +679,7 @@ export function registerTaskProposals(
       )
         throw stale();
       if (row.delivery_id) agents.cancelDelivery(row.delivery_id);
+      grants.changed();
       complete(id, version, "superseded", "User withdrew for fresh review of changed tips.");
       store.run(
         "UPDATE github_pr_proposals SET state = 'withdrawn', withdrawable = 0 WHERE approval_id = ?",
@@ -741,6 +746,7 @@ export function registerTaskProposals(
         state === "manual" ? 1 : 0,
         row.approval_id,
       );
+      grants.changed();
       if (!agents.isClosed(row.requester_id))
         agents.deliver(row.requester_id, message, "chat-bound");
       home.changed();

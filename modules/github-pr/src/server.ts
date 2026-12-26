@@ -371,6 +371,7 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
             ? mergeBlocked(workspace, pr)
             : undefined;
         return {
+          ...(task.hasGrant(workspaceId) && { hasTaskGrant: true }),
           ...(origin && { task: origin }),
           workspaceId: workspace.id,
           publishable: reason === undefined,

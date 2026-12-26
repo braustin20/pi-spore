@@ -116,6 +116,7 @@ export function taskFollowup(
       at,
       row.approval_id,
     );
+    grants.changed();
     home.changed();
     if (event === "opened" || event === "dispatch") return;
     const owner = proposals.claim(row.approval_id, "opened")?.requesterId;

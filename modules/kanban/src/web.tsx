@@ -85,6 +85,10 @@ import {
   type Step,
   stepTarget,
 } from "./board.js";
+import { TaskAuthority, TaskAuthorityKey, TaskPermission } from "./task-pr-view.js";
+
+export { TaskAuthorityKey };
+export type TaskAuthorityView = typeof TaskAuthority;
 
 const CardBody = Type.Object({ card: Card });
 
@@ -1127,6 +1131,9 @@ function CardEditor({
               {note}
             </Notice>
           ))}
+          {card.workspaceId && (
+            <TaskAuthority key={card.workspaceId} workspaceId={card.workspaceId} />
+          )}
           {hasOpenWorkspace ? (
             <p className="m-0 text-sm">
               Workspace <a href={`#/workspaces/${workspace.id}`}>{workspace.name}</a> (
@@ -1339,6 +1346,7 @@ function CardPanel({ workspace, onLoaded }: { workspace: Workspace; onLoaded: ()
           ))}
           <DueChip card={card} today={today} />
         </div>
+        <TaskAuthority key={workspace.id} workspaceId={workspace.id} />
         {card.blocked && (
           <div className="flex items-start gap-1 text-xs text-warn">
             <Lock aria-hidden="true" className="mt-0.5 size-3 shrink-0" />
@@ -1362,14 +1370,12 @@ function targetText(target: CardStartTarget, workspaces: readonly Workspace[]): 
     const name = workspaces.find((workspace) => workspace.id === target.workspaceId)?.name;
     return `the workspace "${name ?? target.workspaceId}"`;
   }
-  if (target.kind === "run") return "a new run";
-  const how =
-    target.isolation === "new"
-      ? "a new worktree or copy"
-      : target.isolation === "in-place"
-        ? "the main checkout"
-        : `the branch ${target.line ?? "(none given)"}`;
-  return `a new workspace on ${how}`;
+  if (target.kind === "run") return `new run${target.base ? ` from ${target.base}` : ""}`;
+  if (target.isolation === "new")
+    return `new worktree or copy${target.base ? ` from ${target.base}` : ""}`;
+  return target.isolation === "in-place"
+    ? "the main checkout"
+    : `existing branch ${target.line ?? "(none given)"}`;
 }
 
 /**
@@ -1378,7 +1384,8 @@ function targetText(target: CardStartTarget, workspaces: readonly Workspace[]): 
  */
 function CardStartView({ approval, busy, approve, decline }: ApprovalViewProps) {
   const all = useBoard();
-  const { workspaces } = useLookups();
+  const { workspaces, projects } = useLookups();
+  const [prChoice, setPrChoice] = useState<CardStartSubject["prChoice"]>();
   const [note, setNote] = useState("");
   const subject = parse(CardStartSubject, approval.subject, "card-start approval");
   const card = all?.find((candidate) => candidate.id === subject.cardId);
@@ -1445,7 +1452,13 @@ function CardStartView({ approval, busy, approve, decline }: ApprovalViewProps) 
         <MarkdownText text={approval.reason} />
       </div>
       <Field label="Start in">
-        <Select value={choice} onChange={(event) => setChoice(event.target.value)}>
+        <Select
+          value={choice}
+          onChange={(event) => {
+            setPrChoice(undefined);
+            setChoice(event.target.value);
+          }}
+        >
           {choices.map((candidate) => (
             <option key={candidate.key} value={candidate.key}>
               {candidate.label}
@@ -1458,6 +1471,18 @@ function CardStartView({ approval, busy, approve, decline }: ApprovalViewProps) 
       ) : (
         <ModelSelect value={model} onChange={setModel} {...startDefault(card)} />
       )}
+      {subject.scope && chosen && (
+        <TaskPermission
+          key={`${approval.id}:${chosen.key}`}
+          approvalId={approval.id}
+          projects={projects}
+          cards={all ?? []}
+          subject={subject}
+          target={chosen.target}
+          choice={prChoice}
+          change={setPrChoice}
+        />
+      )}
       <Note note={note} onChange={setNote} />
       <div className="flex gap-2">
         <Button
@@ -1466,12 +1491,14 @@ function CardStartView({ approval, busy, approve, decline }: ApprovalViewProps) 
           onClick={() => {
             if (!chosen) return;
             const sentModel = existing ? "" : model;
+            const { model: originalModel, ...filed } = subject;
             approve(
-              chosen.key === asked && sentModel === (subject.model ?? "")
+              !prChoice && chosen.key === asked && sentModel === (originalModel ?? "")
                 ? undefined
                 : {
-                    cardId: subject.cardId,
+                    ...filed,
                     target: chosen.target,
+                    ...(prChoice && { prChoice }),
                     ...(sentModel ? { model: sentModel } : {}),
                   },
             );
@@ -1492,6 +1519,7 @@ export const kanbanWeb: WebModule = {
   requires: ["workspaces", "attention"],
   core: false,
   setup(host) {
+    host.provide(TaskAuthorityKey, TaskAuthority);
     store = createBoardStore(host.api);
     const attention = host.use(AttentionWebKey);
     DeclineNote = attention.DeclineNote;

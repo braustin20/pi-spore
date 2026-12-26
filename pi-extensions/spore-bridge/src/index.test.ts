@@ -565,15 +565,22 @@ describe("spore-bridge", () => {
       status: 201,
       body: { approval: { id: "a3", title: "x" } },
     });
+    vi.stubEnv("PI_SPORE_CHAT_KIND", "planner");
+    vi.stubEnv("PI_SPORE_EVIDENCE_KEY", "parent-only");
     const pi = fakePi();
+    const scope = { description: "Both cards", companionIds: ["c2"], suggestion: "open" };
     await pi
       .tool("kanban_start_card")
-      .execute("toolu_k6", { cardId: "c1", run: true, base: "develop", reason: "Big" });
-    expect(seen[0]?.body).toEqual({ target: { kind: "run", base: "develop" }, reason: "Big" });
+      .execute("toolu_k6", { cardId: "c1", run: true, base: "develop", reason: "Big", ...scope });
+    expect(seen[0]).toMatchObject({
+      evidenceKey: "parent-only",
+      body: { target: { kind: "run", base: "develop" }, reason: "Big", ...scope },
+    });
     await pi
       .tool("kanban_start_card")
       .execute("toolu_k7", { cardId: "c1", run: true, reason: "Big" });
     expect(seen[1]?.body).toEqual({ target: { kind: "run" }, reason: "Big" });
+    expect(seen[1]?.evidenceKey).toBe("parent-only");
     for (const mixed of [{ workspaceId: "w2" }, { isolation: "new" }, { line: "feature" }]) {
       await expect(
         pi

@@ -291,7 +291,7 @@ export default function sporeBridge(pi: ExtensionAPI) {
 
   // Side chats get only request_human_input and the two read-only artifact tools (the launch allowlist),
   // so the card tools and artifacts_write stay off there.
-  registerCardTools(pi, client, env);
+  registerCardTools(pi, client, env, evidenceKey);
   registerProjectStatusTool(pi, client, env);
   registerProjectQuestionTools(pi, client, env, evidenceKey);
   if (env.chatKind === "planner" && !env.runRole && !env.helper) {

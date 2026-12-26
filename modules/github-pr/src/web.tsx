@@ -3,6 +3,7 @@ import {
   type AttentionWeb,
   AttentionWebKey,
 } from "@pi-spore/mod-attention/web";
+import { TaskAuthorityKey, type TaskAuthorityView } from "@pi-spore/mod-kanban/web";
 import { WorkspaceViewKey } from "@pi-spore/mod-workspaces/web";
 import { useApi, type WebModule } from "@pi-spore/module-api";
 import {
@@ -621,6 +622,9 @@ function PrView({
 /** The PR tab: publish the branch, then the PR's state, checks, and watch. */
 function PrTab({ workspace }: { workspace: Workspace }) {
   const { status, error, loading, load, act } = usePrStatus(workspace, true);
+  const publish = status && !status.pr && status.publishable && (
+    <PublishForm key={workspace.id} status={status} workspace={workspace} act={act} />
+  );
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex shrink-0 items-center gap-2 border-b border-line px-3 py-2">
@@ -644,16 +648,21 @@ function PrTab({ workspace }: { workspace: Workspace }) {
             {error}
           </Notice>
         )}
-        {status &&
-          (status.pr ? (
-            <PrView status={status} pr={status.pr} act={act} />
-          ) : status.publishable ? (
-            <PublishForm key={workspace.id} status={status} workspace={workspace} act={act} />
-          ) : (
-            <EmptyState icon={GitPullRequest} title="No pull request">
-              {status.reason}
-            </EmptyState>
-          ))}
+        {status?.hasTaskGrant ? (
+          <div className="mx-3">
+            <TaskAuthority key={workspace.id} workspaceId={workspace.id} managed={!!status.task}>
+              {publish}
+            </TaskAuthority>
+          </div>
+        ) : (
+          publish
+        )}
+        {status?.pr && <PrView status={status} pr={status.pr} act={act} />}
+        {status && !status.pr && !status.publishable && (
+          <EmptyState icon={GitPullRequest} title="No pull request">
+            {status.reason}
+          </EmptyState>
+        )}
       </div>
     </div>
   );
@@ -693,6 +702,7 @@ function PrPanel({ workspace, onLoaded }: { workspace: Workspace; onLoaded: () =
   );
 }
 
+let TaskAuthority: TaskAuthorityView;
 let DeclineNote: AttentionWeb["DeclineNote"] | undefined;
 
 /** A `workspace-pr` approval on Home: the PR a chat wants to open. Approve may change the title and body, and opt in to merging. */
@@ -741,9 +751,10 @@ function WorkspacePrView({ approval, busy, approve, decline }: ApprovalViewProps
 
 export const githubPrWeb: WebModule = {
   id: "github-pr",
-  requires: ["workspaces", "attention"],
+  requires: ["workspaces", "attention", "kanban"],
   core: false,
   setup(host) {
+    TaskAuthority = host.use(TaskAuthorityKey);
     const attention = host.use(AttentionWebKey);
     DeclineNote = attention.DeclineNote;
     attention.addApprovalView("workspace-pr", WorkspacePrView);

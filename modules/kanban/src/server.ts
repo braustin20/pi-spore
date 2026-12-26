@@ -298,6 +298,7 @@ export const kanbanModule: ServerModule = {
     const publish = () => {
       const event: BoardEvent = { type: "board", cards: listCards({}) };
       host.events.publish(BOARD_TOPIC, event);
+      taskPr.changed();
       homeItems.changed();
     };
     // A card that is past due or due today waits for the user until it is done. Days are local, as on the board.
@@ -695,6 +696,17 @@ export const kanbanModule: ServerModule = {
         const asking = workspaces.get(approval.workspaceId);
         const requester = agents.get(approval.agentId);
         const grant = await taskPr.prepare(approval, subject);
+        const scope = subject.scope;
+        const context =
+          grant?.brief ??
+          (scope &&
+            [
+              scope.description,
+              ...(scope.companionIds.length && subject.target.kind === "run"
+                ? [`Listed companion cards (not started): ${scope.companionIds.join(", ")}`]
+                : []),
+              "No task PR authority. Use the ordinary approval.",
+            ].join("\n"));
         const result = await startCard(subject.cardId, subject.target, {
           ...(grant ? { verifyStart: grant.verify } : {}),
           projectId: asking.projectId,
@@ -705,7 +717,7 @@ export const kanbanModule: ServerModule = {
             requester.role === "planner",
           confirmBlocked: true,
           ...(subject.model === undefined ? {} : { model: subject.model }),
-          origin: `The user approved starting it here, as an agent asked. The agent's reason: ${approval.reason}`,
+          origin: `The user approved starting it here, as an agent asked. The agent's reason: ${approval.reason}${context ? `\n\n${context}` : ""}`,
         });
         const outcome = result.run
           ? `Card "${result.card.title}" (${result.card.id}) started the new run "${result.workspace.name}" (run ${result.run.id}, workspace ${result.workspace.id}). Its brief went to the run's coordinator chat (${result.chatId}).`
@@ -763,7 +775,15 @@ export const kanbanModule: ServerModule = {
           kind: CARD_START,
           title: `Start card "${card.title}" in ${describeTarget(request.target)}${blocked}`,
           reason: request.reason,
-          subject: { cardId: card.id, target: request.target, ...(scope ? { scope } : {}) },
+          subject: {
+            cardId: card.id,
+            target: request.target,
+            ...(scope && {
+              scope,
+              ...(taskPr.enabled() && { taskPrStart: true }),
+              ...(request.suggestion && { suggestion: request.suggestion }),
+            }),
+          },
         });
       },
     });

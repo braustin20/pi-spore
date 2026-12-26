@@ -439,7 +439,7 @@ function RunPrView({ approval, busy, approve, decline }: ApprovalViewProps) {
         <Input value={title} onChange={(event) => setTitle(event.target.value)} maxLength={256} />
       </Field>
       <MarkdownEditor label="Description" value={body} onChange={setBody} />
-      <Notice>pi-spore never merges this PR. A human does.</Notice>
+      <Notice>{approval.reason}</Notice>
       <Note note={note} onChange={setNote} />
       <div className="flex gap-2">
         <Button

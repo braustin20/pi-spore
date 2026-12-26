@@ -1,5 +1,7 @@
+import { createHmac, randomBytes } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { AgentsKey } from "@pi-spore/mod-agents/server";
+import { ApprovalsKey } from "@pi-spore/mod-attention/server";
 import { ProjectsKey } from "@pi-spore/mod-projects/server";
 import { RunsKey } from "@pi-spore/mod-runs/server";
 import { WorkspacesKey } from "@pi-spore/mod-workspaces/server";
@@ -7,7 +9,7 @@ import { ApiError, type ServerHost } from "@pi-spore/module-api";
 import {
   type Approval,
   type CardStartSubject,
-  type CardStartTarget,
+  CardStartTarget,
   parse,
   parseJsonBody,
   type StartCardResponse,
@@ -57,6 +59,7 @@ export function taskPrStarts(host: ServerHost, kind: string) {
     const agent = agents.get(agentId);
     if (
       !workspace.planner ||
+      workspaces.archiving().has(workspaceId) ||
       workspace.state !== "active" ||
       agent.workspaceId !== workspaceId ||
       agent.kind !== "worker" ||
@@ -84,12 +87,13 @@ export function taskPrStarts(host: ServerHost, kind: string) {
     target: CardStartTarget,
     workspace?: Workspace,
   ): Promise<TaskPrSnapshot> => {
-    const { scope, cardId } = approval.subject as CardStartSubject;
+    const { scope, cardId, taskPrStart } = approval.subject as CardStartSubject;
     if (
       !checks ||
       approval.kind !== kind ||
       approval.state !== "open" ||
       !scope ||
+      !taskPrStart ||
       target.kind === "existing" ||
       (target.kind === "new" &&
         (target.isolation !== "new" || target.line !== undefined || scope.companionIds.length)) ||
@@ -132,6 +136,21 @@ export function taskPrStarts(host: ServerHost, kind: string) {
       "task PR snapshot",
     );
   };
+
+  // A preview is good for this exact start only. A restart requires another look.
+  const key = randomBytes(32);
+  const version = (task: TaskPrSnapshot) =>
+    createHmac("sha256", key).update(JSON.stringify(task)).digest("hex");
+  host.routes.post("/starts/:id/task-pr", async (c) => {
+    const target = parseJsonBody(CardStartTarget, await c.req.text(), "task PR target");
+    const approval = host
+      .use(ApprovalsKey)
+      .current(kind)
+      .find((a) => a.id === c.req.param("id"));
+    if (!approval) throw stale();
+    const task = await snapshot(approval, target);
+    return c.json({ snapshot: task, version: version(task) });
+  });
 
   const blocked = ({ workspaceId, runId, line, snapshot: task }: TaskPrGrant, starting = false) => {
     try {
@@ -196,7 +215,20 @@ export function taskPrStarts(host: ServerHost, kind: string) {
   };
 
   const revoked: ((workspaceId: string) => void)[] = [];
+  host.events.onSubscribe("kanban:task-pr", () => [null]);
+  let scheduled = false;
+  const changed = () => {
+    if (scheduled) return;
+    scheduled = true;
+    queueMicrotask(() => {
+      scheduled = false;
+      host.events.publish("kanban:task-pr", null);
+    });
+  };
+  runs.onChange(changed);
+  agents.afterWorkerChange(changed);
   host.provide(TaskPrGrantsKey, {
+    changed,
     onRevoke(listener) {
       revoked.push(listener);
     },
@@ -222,30 +254,64 @@ export function taskPrStarts(host: ServerHost, kind: string) {
             host.now(),
             id,
           );
-          if (changes) for (const listener of revoked) listener(id);
+          if (changes) {
+            for (const listener of revoked) listener(id);
+            changed();
+          }
         });
       }
-      return c.json({ status: status(id) ?? null });
+      const current = status(id);
+      return c.json({
+        status: current ?? null,
+        activity: [],
+        reserved: false,
+        ...(current && checks?.publication?.(id)),
+      });
     });
   }
 
   return {
     planner,
+    changed,
+    enabled: () => !!checks,
     async prepare(approval: Approval, subject: CardStartSubject) {
       const filed = approval.subject as CardStartSubject;
-      if (!isDeepStrictEqual(subject.scope, filed.scope)) throw stale();
-      const choice = filed.scope && checks?.decision(approval, subject);
-      if (!choice) return;
-      const decision = structuredClone(parse(TaskPrDecision, choice, "task PR decision"));
+      if (
+        !isDeepStrictEqual(subject.scope, filed.scope) ||
+        subject.taskPrStart !== filed.taskPrStart ||
+        subject.suggestion !== filed.suggestion ||
+        filed.prChoice
+      )
+        throw stale();
+      const choice = subject.prChoice;
+      let decision: TaskPrDecision;
+      if (choice) {
+        const task = await snapshot(approval, subject.target);
+        if (version(task) !== choice.version) throw stale();
+        decision = { snapshot: task, level: choice.level };
+      } else {
+        const injected = filed.scope && checks?.decision?.(approval, subject);
+        if (!injected) return;
+        decision = structuredClone(parse(TaskPrDecision, injected, "task PR decision"));
+        if (!isDeepStrictEqual(decision.snapshot, await snapshot(approval, subject.target)))
+          throw stale();
+      }
       const verify = async (workspace?: Workspace) => {
         if (
           !isDeepStrictEqual(decision.snapshot, await snapshot(approval, subject.target, workspace))
         )
           throw stale();
       };
-      await verify();
+      const { description, companions } = decision.snapshot;
       return {
         verify,
+        brief: [
+          `Task PR ceiling: ${decision.level}. This is not plan approval or permission to push. Fixed scope: ${description}`,
+          ...companions.map(
+            ({ id, title, body }) => `Required companion ${id} (not started): ${title}\n${body}`,
+          ),
+          `Use primary card ${filed.cardId} and taskRuns. Attach the plan and every named brief before Yes, including final review. No automatic follow-up pushes.`,
+        ].join("\n\n"),
         bind({ workspace, created, run }: StartCardResponse) {
           if (run ? subject.target.kind !== "run" : !created || subject.target.kind !== "new")
             throw stale();
@@ -260,6 +326,7 @@ export function taskPrStarts(host: ServerHost, kind: string) {
             "task PR grant",
           );
           if (blocked(grant, true)) throw stale();
+          changed();
           store.run(
             "INSERT INTO kanban_pr_grants (workspace_id, approval_id, run_id, binding) VALUES (?, ?, ?, ?)",
             workspace.id,

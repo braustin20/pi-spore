@@ -1,11 +1,9 @@
 # 0261. Let the user delegate one task PR at start
 
-- Status: Accepted, staged. Server binding, revocation, cumulative review evidence, exact Project Agent decisions,
-  destination verification, pinned publication with recovery, conditional merge and reviewed updates are wired
-  but dormant. Real starts cannot grant authority. Live PRs still use the existing approvals.
+- Status: Accepted. Enabled for new eligible ordinary workspaces and coordinator runs.
 - Date: 2026-12-26
-- Requirements: R9.1–R9.3, R9.5, R11.4, R11.8, R16.3
-- Amends, when enabled: [0142](0142-merge-button.md), [0163](0163-card-work-ends-with-a-pr-by-approval.md),
+- Requirements: R9.1–R9.3, R9.5, R9.7, R11.4, R11.8, R16.3
+- Amends: [0142](0142-merge-button.md), [0163](0163-card-work-ends-with-a-pr-by-approval.md),
   [0164](0164-merge-when-checks-pass.md) and [0165](0165-finished-run-pushes-each-merge.md) for server sends;
   [0250](0250-full-project-agents-and-supervision-removal.md), [0253](0253-project-agent-first.md) and
   [0254](0254-delegated-plan-confirmation.md) for one typed Project Agent decision, not advice or plan consent.

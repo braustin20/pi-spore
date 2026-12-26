@@ -106,6 +106,7 @@ export const TaskUpdate = Type.Object({
 export type TaskUpdate = Static<typeof TaskUpdate>;
 
 export const PrStatus = Type.Object({
+  hasTaskGrant: Type.Optional(Type.Boolean()),
   task: Type.Optional(
     Type.Object({
       repository: Type.String(),

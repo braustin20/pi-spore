@@ -354,7 +354,7 @@ const gateFailedMessage = (
 
 /** What the coordinator of a `running` run is told once every lane is merged or declined. */
 const OPEN_PR_MESSAGE =
-  "All lanes of the run are merged or declined. Call open_run_pr with a title and a body to ask the user to open the run's one PR. pi-spore never merges to the base line.";
+  "All lanes of the run are merged or declined. For a task PR grant, complete the approved cumulative review of the integration first. Call open_run_pr with a title and a body for the run's one PR. Never send it yourself.";
 
 /** The user's decline of a lane, as the coordinator hears it. */
 const userDeclineMessage = (lane: LaneRow, reason: string) =>
@@ -1079,7 +1079,7 @@ export const runsModule: ServerModule = {
           title: `Open the PR of run "${workspaces.get(now.workspace_id).name}"`,
           // The user reads each declined lane and its reason here, before the PR opens.
           reason: [
-            "Opening a PR sends the run's branch and this text to GitHub. pi-spore never merges it; a human does (ADR 0130).",
+            "Opening a PR sends the run's branch and this text to GitHub. Manual approval does not authorize a merge.",
             ...lanes
               .filter((lane) => lane.state === "declined")
               .map(

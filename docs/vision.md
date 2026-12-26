@@ -210,14 +210,19 @@ not built in v1.
 
 - R9.1 The worker or the user publishes the branch and opens the PR.
 - R9.2 pi-spore watches checks and conflicts with the base. It sends failures (with log tails) back to the worker,
-  at most 3 tries in a row, then stops and waits for the user.
+  at most 3 tries in a row, then stops and waits for the user. Delegated task PRs stop without automatic fixes.
 - R9.3 pi-spore never merges on its own and never enables auto-merge. An agent merges a PR only when the user asks
   for that merge, or when it asks and the user says yes (ADR 0130). pi-spore merges a PR only when the user clicks
   Merge in the PR tab and confirms (ADR 0142), or when the user chose "Open and merge when checks pass" on that
-  PR's approval and the PR is ready (ADR 0164).
+  PR's approval and the PR is ready (ADR 0164), or under R9.7.
 - R9.5 A decline authorizes nothing. For ordinary agent resubmissions, require fresh passing review and gates on
   changed work at filing and approval, including when a normal pipeline supplied them. A title or body change alone
   needs no repeat code review. Every resubmission needs fresh user approval. Push only the approved commit.
+- R9.7 Only at a new isolated workspace or run start requested by the primary Project Agent, the user may
+  delegate one PR for the displayed scope and destination (ADR 0261). Default to Ask first. Require exact plan
+  and lane approvals, complete independent review and passing gates, then one Project Agent decision to open
+  or, within the user's ceiling, open and merge that revision when ready. Otherwise use one manual approval.
+  Show history and permanent revocation. No automatic follow-up pushes. Confirm each reviewed update separately.
 
 ## R10. Unity support
 
@@ -252,8 +257,8 @@ not built in v1.
 - R11.8 When a Project Agent requests a card start and the user approves an ordinary workspace or a coordinator
   run, notify the project's active Project Agent once per distinct report, failure, pipeline block or new Home
   decision. Group linked delegated cards in one status-only notice. Lane traffic and routine coordinator
-  orchestration stay with the coordinator and do not wake it. A notice grants no authority. Plan, PR, merge and
-  all Home decisions stay with the user.
+  orchestration stay with the coordinator and do not wake it. A notice grants no authority. Keep plan and PR
+  decisions separate (R3.10, R9.7). Only the user decides on Home.
 
 ## R12. Actions
 

@@ -2,7 +2,7 @@ import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { AgentsKey } from "@pi-spore/mod-agents/server";
 import type { TaskPrClaim } from "@pi-spore/mod-github-pr/server";
-import { CardsKey, TaskPrGrantsKey } from "@pi-spore/mod-kanban/server";
+import { CardsKey } from "@pi-spore/mod-kanban/server";
 import { TaskPrReviewsKey } from "@pi-spore/mod-pipelines/server";
 import { RunsKey } from "@pi-spore/mod-runs/server";
 import { WorkspacesKey } from "@pi-spore/mod-workspaces/server";
@@ -17,8 +17,8 @@ import type {
   PipelineRun,
   ProjectQuestionReceipt,
   PrStatus,
-  TaskPrDecision,
   TaskPrPage,
+  TaskPrPreview,
   TaskPrProposalStatus,
   TaskUpdate,
 } from "@pi-spore/shared";
@@ -565,11 +565,82 @@ function fakePublication() {
   return gh;
 }
 
+it("keeps Ask first after a forged or stale task choice and never starts companions by suggestion", async () => {
+  const gh = fakePublication();
+  const server = await recorded({ exec: gh.exec });
+  const { projectId, folder } = await workspace(server, "manual", { git: true });
+  git(folder, "init", "--bare", "-q", gh.remote);
+  git(folder, "remote", "add", "origin", gh.remote);
+  git(folder, "push", "-q", "origin", "main");
+  const agent = await planner(server, projectId, 201);
+  await wake(server, agent);
+  const add = async (title: string) =>
+    (
+      await json<{ card: Card }>(
+        await server.request("POST", "/api/kanban/cards", { projectId, title }),
+        201,
+      )
+    ).card;
+  const main = await add("Main");
+  const other = await add("Other");
+  const route = `cards/${main.id}/start`;
+  const target = { kind: "run" };
+  const input = {
+    target,
+    reason: "Next",
+    suggestion: "open-and-merge",
+    description: "Both cards",
+    companionIds: [other.id],
+  };
+  await json(await post(server, agent, input, "helper", route, "wrong"), 403);
+  await json(
+    await post(server, agent, { ...input, prChoice: { level: "open" } }, "forged", route),
+    400,
+  );
+  const { approval } = await json<{ approval: Approval }>(
+    await post(server, agent, input, "main", route),
+    201,
+  );
+  const path = `/api/attention/approvals/${approval.id}/approve`;
+  await json(
+    await server.request("POST", `/api/kanban/starts/${approval.id}/task-pr`, target),
+    409,
+  );
+  git(folder, "push", "-q", "origin", "feature");
+  const { version } = await json<TaskPrPreview>(
+    await server.request("POST", `/api/kanban/starts/${approval.id}/task-pr`, target),
+  );
+  const elevate = (next: object, stamp = version) =>
+    server.request("POST", path, {
+      subject: {
+        ...(approval.subject as object),
+        target: next,
+        prChoice: { level: "open", version: stamp },
+      },
+    });
+  await json(await elevate(target, "0".repeat(64)), 409);
+  await json(await elevate({ ...target, base: "main" }), 409);
+  await json(await server.request("PATCH", `/api/kanban/cards/${other.id}`, { body: "Changed" }));
+  await json(await elevate(target), 409);
+  await json(await server.request("POST", path, {}));
+  const get = async (id: string) =>
+    (await json<{ card: Card }>(await server.request("GET", `/api/kanban/cards/${id}`))).card
+      .workspaceId;
+  const id = await get(main.id);
+  expect(id).toBeTruthy();
+  expect(await get(other.id)).toBeUndefined();
+  expect(
+    await json(await server.request("POST", `/api/kanban/workspaces/${id}/task-pr/status`, {})),
+  ).toMatchObject({ status: null });
+  expect(gh.writes).toEqual([]);
+});
+
 async function taskReviewFixture(
   mode: "ordinary" | "integration" | "light" = "ordinary",
   receiver: boolean | ReturnType<typeof fakePublication> = true,
 ) {
   const integrated = mode === "integration";
+  const gh = typeof receiver === "boolean" ? fakePublication() : receiver;
   const claims: TaskPrClaim[] = [];
   const home = join(scratch, "task-home");
   let host!: ServerHost;
@@ -578,8 +649,9 @@ async function taskReviewFixture(
   const approval = { summary: "Inspected", verdict: "approve" };
   const server = await start({
     home,
+    exec: gh.exec,
     ...(typeof receiver !== "boolean"
-      ? { exec: receiver.exec, timer }
+      ? { timer }
       : receiver
         ? {
             receiveTaskPr: (claim: TaskPrClaim) => {
@@ -626,45 +698,60 @@ async function taskReviewFixture(
     config: config({ check: "pass", test: "pass" }),
   });
   baseOid = git(folder, "rev-parse", "main");
-  if (typeof receiver !== "boolean") {
-    git(folder, "init", "--bare", "-q", receiver.remote);
-    git(folder, "remote", "add", "origin", receiver.remote);
-    git(folder, "push", "-q", "origin", "main");
-  }
+  git(folder, "init", "--bare", "-q", gh.remote);
+  git(folder, "remote", "add", "origin", gh.remote);
+  git(folder, "push", "-q", "origin", "main");
   const adviser = await planner(server, projectId, 201);
   const { card } = await json<{ card: Card }>(
     await server.request("POST", "/api/kanban/cards", { projectId, title: "Cache" }),
     201,
   );
-  const grants = host.use(TaskPrGrantsKey);
   const cards = host.use(CardsKey);
-  let decision: TaskPrDecision;
-  grants.setStartChecks({
-    decision: () => decision,
-    resolve: async () => ({
-      repository: "example/game",
-      pushDestination: "github.com/example/game",
-      base: "main",
-      initialOid: baseOid,
-    }),
-  });
+  const companion = integrated
+    ? (
+        await json<{ card: Card }>(
+          await server.request("POST", "/api/kanban/cards", {
+            projectId,
+            title: "Lookup",
+            body: "Handle misses",
+          }),
+          201,
+        )
+      ).card
+    : undefined;
+  await wake(server, adviser);
   const target = integrated
     ? ({ kind: "run", base: "main" } as const)
     : ({ kind: "new", isolation: "new", base: "main" } as const);
-  const ask = cards.requestStart(
-    adviser,
-    card.id,
-    { target, reason: "Next" },
-    { description: "Add caching", companionIds: [] },
+  const { approval: ask } = await json<{ approval: Approval }>(
+    await post(
+      server,
+      adviser,
+      {
+        target,
+        reason: "Next",
+        description: "Add caching",
+        ...(companion && { companionIds: [companion.id], suggestion: "open" }),
+      },
+      "start",
+      `cards/${card.id}/start`,
+    ),
+    201,
   );
-  decision = {
-    snapshot: await grants.snapshot(ask, target),
-    level:
-      integrated || (typeof receiver !== "boolean" && receiver.conditional)
-        ? "open-and-merge"
-        : "open",
-  };
-  await json(await server.request("POST", `/api/attention/approvals/${ask.id}/approve`, {}));
+  const { snapshot, version } = await json<TaskPrPreview>(
+    await server.request("POST", `/api/kanban/starts/${ask.id}/task-pr`, target),
+  );
+  expect(snapshot).toMatchObject({
+    destination: { initialOid: baseOid, repository: "example/game" },
+    companions: companion ? [{ id: companion.id, body: companion.body }] : [],
+  });
+  const level = integrated || gh.conditional ? "open-and-merge" : "open";
+  await json(
+    await server.request("POST", `/api/attention/approvals/${ask.id}/approve`, {
+      subject: { ...(ask.subject as object), prChoice: { version, level } },
+    }),
+  );
+  if (companion) expect(cards.get(companion.id).workspaceId).toBeUndefined();
   const workspaceId = cards.get(card.id).workspaceId as string;
   const { path } = host.use(WorkspacesKey).get(workspaceId);
   const origin = { workspaceId, agentId: (await host.use(AgentsKey).activeWorker(workspaceId)).id };
@@ -683,7 +770,12 @@ async function taskReviewFixture(
   const work = { name: "Cache", pipeline: mode === "light" ? "light" : "default" };
   const final = { name: "Final", pipeline: "default" };
   const taskRuns = [
-    { ...work, kind: run ? "lane" : "work", brief: "brief.md" },
+    {
+      ...work,
+      kind: run ? "lane" : "work",
+      brief: "brief.md",
+      ...(companion && { cardId: companion.id }),
+    },
     { ...final, kind: "review", brief: "brief.md" },
   ];
   const input = {
@@ -780,6 +872,7 @@ async function taskReviewFixture(
   return {
     server,
     adviser,
+    companion,
     claims,
     propose,
     home,
@@ -895,7 +988,13 @@ async function integratedTask(gh?: ReturnType<typeof fakePublication>) {
   if (!run) throw new Error("Expected run");
   const runs = host.use(RunsKey);
   const integrate = async (name: string) => {
-    const lane = await runs.startLane(origin, { ...work, name, brief: "brief.md", wave: 1 });
+    const lane = await runs.startLane(origin, {
+      ...work,
+      name,
+      brief: "brief.md",
+      wave: 1,
+      ...(fixture.companion && name === work.name && { cardId: fixture.companion.id }),
+    });
     await launch(true, 409);
     await until(async () => (await laneOf(server, run.id, lane.id)).state === "running");
     const started = await laneOf(server, run.id, lane.id);
@@ -963,6 +1062,11 @@ it.each([false, true])(
       ? await integratedTask(gh)
       : await ordinaryProposal(gh);
     const { ref, inspect, decide } = await propose("--exact");
+    const task = `/api/kanban/workspaces/${origin.workspaceId}/task-pr/status`;
+    expect(await json(await server.request("POST", task, {}))).toMatchObject({
+      reserved: true,
+      activity: [{ event: "pending", reference: ref.version }],
+    });
     await inspect();
     const head = git(path, "rev-parse", "HEAD");
     const line = git(path, "branch", "--show-current");
@@ -1003,6 +1107,12 @@ it.each([false, true])(
       pr: { number: 7, headId: head, line },
       mergeWhenReady: false,
       task: { armed: integrated },
+    });
+    expect(await json(await server.request("POST", task, {}))).toMatchObject({
+      status: { grant: { level: choice } },
+      activity: expect.arrayContaining([
+        expect.objectContaining({ event: "opened", actor: "server" }),
+      ]),
     });
     if (run) expect(host.use(RunsKey).runOf(origin.workspaceId)?.state).toBe("finished");
     expect(gh.writes).toEqual([`push ${head}:refs/heads/${line}`, "create Cache keys --exact"]);
@@ -1490,13 +1600,17 @@ it.each([
     advance();
     await json(await decide(), 409);
   } else if (failure === "revoked") {
-    await json(
+    const revoked = await json(
       await server.request(
         "POST",
         `/api/kanban/workspaces/${origin.workspaceId}/task-pr/revoke`,
         {},
       ),
     );
+    expect(revoked).toMatchObject({
+      status: { blocked: "Revoked", history: [{ event: "bound" }, { event: "revoked" }] },
+      activity: [{ event: "manual" }],
+    });
   } else if (failure === "takeover") {
     const reviews = host.use(TaskPrReviewsKey);
     const verify = reviews.taskPrEvidence;

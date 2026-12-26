@@ -56,6 +56,7 @@ import {
   StartBridgeRunRequest,
   StartLaneRequest,
   slugify,
+  type TaskPrScope,
   type Workspace,
   WorkspaceInquiry,
 } from "@pi-spore/shared";
@@ -380,7 +381,25 @@ export const bridgeModule: ServerModule = {
       refuseReadOnly(caller, "start work");
       refuseCoordinator(caller);
       const request = parseJsonBody(BridgeStartCardRequest, await c.req.text(), "start request");
-      const approval = cards.requestStart(caller, c.req.param("id"), request);
+      const id = c.req.param("id");
+      const proof = c.req.header("x-spore-evidence");
+      const { description, companionIds, suggestion, target } = request;
+      let scope: TaskPrScope | undefined;
+      if (proof || description !== undefined || companionIds || suggestion) {
+        requirePlanner(caller, proof);
+        if (
+          companionIds?.length &&
+          (target.kind !== "run" || !description || companionIds.includes(id))
+        )
+          throw new ApiError(
+            400,
+            "bad_companions",
+            "List other cards only for a new run and describe the complete combined work",
+          );
+        for (const companion of companionIds ?? []) ownCard(caller, companion);
+        scope = { description: description ?? request.reason, companionIds: companionIds ?? [] };
+      }
+      const approval = cards.requestStart(caller, id, request, scope);
       return c.json({ approval }, 201);
     });
 

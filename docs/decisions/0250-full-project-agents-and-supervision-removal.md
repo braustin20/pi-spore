@@ -2,7 +2,7 @@
 
 - Status: Accepted; amended by [0253](0253-project-agent-first.md) for the coordinator ask tool and
   [0254](0254-delegated-plan-confirmation.md) for delegated plan consent; amended by
-  [0261](0261-task-pr-authority.md) (staged)
+  [0261](0261-task-pr-authority.md)
 - Date: 2026-12-24
 - Requirements: R1.4, R2.8, R3.5, R3.10, R7.5, R7.6, R9.3, R9.5, R11, R14, R15.1, R16.3, R19.13
 - Supersedes: [0232](0232-planner-supervision-drafts.md),

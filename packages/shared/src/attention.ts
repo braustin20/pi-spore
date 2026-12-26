@@ -360,6 +360,7 @@ export const TaskPrProposalStatus = Type.Object(
     ]),
     at: Type.Integer(),
     decision: Type.Optional(prChoice),
+    withdrawable: Type.Optional(Type.Boolean()),
     reason: Type.Optional(Type.String()),
   },
   strict,

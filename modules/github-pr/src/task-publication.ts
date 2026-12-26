@@ -3,9 +3,17 @@ import { createHash } from "node:crypto";
 import { ApprovalsKey, HomeItemsKey } from "@pi-spore/mod-attention/server";
 import { TaskPrGrantsKey } from "@pi-spore/mod-kanban/server";
 import type { TaskPrReader } from "@pi-spore/mod-pipelines/server";
+import { ProjectsKey } from "@pi-spore/mod-projects/server";
 import { WorkspacesKey } from "@pi-spore/mod-workspaces/server";
 import { ApiError, GitPublicationKey, type ServerHost } from "@pi-spore/module-api";
-import type { HomeNotice, PullRequest, Workspace } from "@pi-spore/shared";
+import {
+  type HomeNotice,
+  type PullRequest,
+  parse,
+  type TaskPrActivity,
+  TaskPrDestination,
+  type Workspace,
+} from "@pi-spore/shared";
 import type { TaskPrClaim } from "./contract.js";
 import type { Gh } from "./gh.js";
 import { openedTask, taskFollowup } from "./task-followup.js";
@@ -183,6 +191,77 @@ export function taskPublication(
     await gh.verifyRepository(path, result.repository);
     return result;
   }
+  grants.setStartChecks({
+    async resolve(project, target, workspace) {
+      const unavailable = new ApiError(
+        409,
+        "task_pr_destination",
+        "Cannot verify the GitHub destination and matching base commit. Check your branch and remote or use Ask first.",
+      );
+      if (target.kind === "existing" || project.vcs !== "git") throw unavailable;
+      const lines = await host.use(ProjectsKey).vcsFor(project).lines?.list(project);
+      const base = target.base ?? lines?.current;
+      if (!base || !lines?.lines.includes(base)) throw unavailable;
+      const path = workspace?.path ?? project.path;
+      const line = workspace?.line;
+      const remote = await inspect(path, base, line).catch(() => {
+        throw unavailable;
+      });
+      if (
+        remote.postedHead ||
+        (line && (await gh.taskNumbers(path, remote.repository, line)).length)
+      )
+        throw unavailable;
+      const local = await host.exec(
+        "git",
+        ["rev-parse", "--verify", "--end-of-options", `refs/heads/${base}`],
+        { cwd: project.path, timeoutMs: 10000 },
+      );
+      if (
+        local.code !== 0 ||
+        parse(TaskPrDestination.properties.initialOid, local.stdout.trim(), "Git base commit") !==
+          remote.baseOid
+      )
+        throw unavailable;
+      return {
+        repository: remote.repository,
+        pushDestination: `github.com/${remote.repository}`,
+        base,
+        initialOid: remote.baseOid,
+      };
+    },
+    publication(id) {
+      const activity = store.all<TaskPrActivity>(
+        `SELECT at, CASE WHEN state = 'withdrawn' THEN 'user' WHEN decision IS NULL THEN 'server' ELSE planner_id END AS actor,
+          state || coalesce(' · ' || decision, '') AS event,
+          CASE WHEN state = 'withdrawn' THEN 'Changed tips require fresh review' ELSE coalesce(reason, 'Awaiting Project Agent inspection') END AS reason,
+          version AS reference
+          FROM github_pr_proposals WHERE workspace_id = ?
+        UNION ALL SELECT at, 'server', phase, detail, version FROM github_pr_task_sends
+          WHERE workspace_id = ? AND phase != 'opened'
+        UNION ALL SELECT e.at, e.actor, e.event, e.detail, coalesce(e.digest, e.head, e.approval_id)
+          FROM github_pr_task_events e JOIN github_pr_task_sends s USING(approval_id) WHERE s.workspace_id = ?`,
+        id,
+        id,
+        id,
+      );
+      const approval = approvals
+        .current(grants.status(id)?.grant.runId ? "run-pr" : "workspace-pr")
+        .find((a) => a.workspaceId === id && a.state !== "open");
+      if (approval?.decidedAt !== undefined && !openedTask(host, id))
+        activity.push({
+          at: approval.decidedAt,
+          actor: approval.state === "superseded" ? "server" : "user",
+          event: approval.state,
+          reason: approval.outcome ?? "",
+          reference: approval.id,
+        });
+      return {
+        activity: activity.sort((a, b) => a.at - b.at),
+        reserved: reserved(id) || pending(id),
+      };
+    },
+  });
   // Only this claim's evidence recheck may expect the formerly absent branch or PR.
   type Verification = {
     claim: TaskPrClaim;
@@ -523,6 +602,7 @@ export function taskPublication(
   });
   return {
     ...followup,
+    hasGrant: (id: string) => !!grants.status(id),
     delegated: (id: string) => !!openedTask(host, id),
     prepare: proposals.prepare,
     exclusive,
