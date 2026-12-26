@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Actions, ActionsKey, actionsModule } from "@pi-spore/mod-actions/server";
-import { createAgentsModule } from "@pi-spore/mod-agents/server";
+import { type Agents, AgentsKey, createAgentsModule } from "@pi-spore/mod-agents/server";
 import { type Artifacts, ArtifactsKey, artifactsModule } from "@pi-spore/mod-artifacts/server";
 import { attentionModule } from "@pi-spore/mod-attention/server";
 import { createGithubPrModule } from "@pi-spore/mod-github-pr/server";
@@ -51,6 +51,7 @@ export let scratch: string;
 export let servers: { server: TestServer; agents: ReturnType<typeof createAgentsModule> }[];
 
 export let actions: Actions;
+export let agentApi: Agents;
 
 export let runs: Runs;
 
@@ -80,10 +81,11 @@ export const tearDown = async () => {
 /** A module that hands the tests the interfaces the bridge will call in slice 4. */
 const probe: ServerModule = {
   id: "runs-probe",
-  requires: ["runs", "artifacts", "kanban", "projects", "actions"],
+  requires: ["runs", "artifacts", "kanban", "projects", "actions", "agents"],
   core: false,
   setup(host) {
     actions = host.use(ActionsKey);
+    agentApi = host.use(AgentsKey);
     runs = host.use(RunsKey);
     projects = host.use(ProjectsKey);
     artifacts = host.use(ArtifactsKey);

@@ -1,6 +1,6 @@
 # 0258. Only a verified implementation task may merge the pinned PR base
 
-- Status: Accepted
+- Status: Accepted; amended by [0260](0260-verified-legacy-conflict-recovery.md)
 - Date: 2026-12-25
 - Requirements: R7.4, R9.2, R9.3
 

@@ -334,6 +334,15 @@ export const workspacesModule: ServerModule = {
     let readStatus: Parameters<Workspaces["setProjectStatusReader"]>[0] | undefined;
     const workspaces: Workspaces = {
       get: (id) => toWorkspace(load(id)),
+      conflictOwnership(id) {
+        const row = load(id);
+        return {
+          identity: row.checkout_identity,
+          createdAt: row.created_at,
+          identityMigrationAt: host.store.migrationAppliedAt("workspaces", 11),
+          runOwner: row.settings_source === "run",
+        };
+      },
       async checkoutProtection(project, id) {
         const row = load(id);
         const config = await projects.config(project, overrideOf(row));

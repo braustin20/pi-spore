@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { ActionsKey } from "@pi-spore/mod-actions/server";
 import { AgentsKey } from "@pi-spore/mod-agents/server";
 import { ArtifactsKey } from "@pi-spore/mod-artifacts/server";
@@ -26,6 +27,7 @@ import {
 } from "@pi-spore/router";
 import {
   type AnswerStageRequest,
+  type Approval,
   type AskStageRequest,
   type ChangedFileList,
   cutAnswerLines,
@@ -53,6 +55,11 @@ import {
 } from "@pi-spore/shared";
 import Type, { type Static } from "typebox";
 import {
+  decodeLegacyConflictBinding,
+  type LegacyConflictBinding,
+  legacyConflictTarget,
+} from "./conflict-recovery.js";
+import {
   LatestPipelineKey,
   type Pipelines,
   PipelinesKey,
@@ -61,7 +68,12 @@ import {
 } from "./contract.js";
 import { type AddedLines, type DiffRender, NO_DIFF, renderDiff } from "./diff.js";
 import { cutPipeline, loadPipelines, ROUTE_MODEL } from "./files.js";
-import { conflictPrompt, verifyPrConflict } from "./pr-conflict.js";
+import {
+  conflictPrompt,
+  refuseInactiveConflict,
+  verifyPrConflict,
+  verifyPrConflictWithEvidence,
+} from "./pr-conflict.js";
 import {
   type PrReview,
   requireApprovals,
@@ -180,6 +192,15 @@ const MIGRATIONS = [
   "ALTER TABLE pipelines_runs ADD COLUMN gate_snapshot TEXT",
   "ALTER TABLE pipelines_runs ADD COLUMN gate_recheck TEXT",
   "ALTER TABLE pipelines_runs ADD COLUMN pr_review TEXT",
+  `CREATE TABLE pipelines_conflict_recovery (
+    run_id TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL,
+    approval_id TEXT NOT NULL UNIQUE,
+    binding TEXT NOT NULL,
+    decided_at INTEGER,
+    failure TEXT,
+    ended_at INTEGER
+  )`,
 ];
 
 /** The approval kind filed when a review stage uses its last round on a REVISE. */
@@ -201,6 +222,13 @@ const LocalImplementerSubject = Type.Object(
   { additionalProperties: false },
 );
 type LocalImplementerSubject = Static<typeof LocalImplementerSubject>;
+
+const LEGACY_CONFLICT = "pipeline-legacy-conflict";
+const LegacyConflictSubject = Type.Object(
+  { runId: Type.String({ minLength: 1 }) },
+  { additionalProperties: false },
+);
+type LegacyConflictSubject = Static<typeof LegacyConflictSubject>;
 
 // JSON columns are written by this module only: the database is inside the boundary.
 interface RunRow {
@@ -239,6 +267,16 @@ interface RunRow {
 
 const prOf = (run: RunRow): PrReview | undefined =>
   run.pr_review ? (JSON.parse(run.pr_review) as PrReview) : undefined;
+
+interface LegacyRecoveryRow {
+  run_id: string;
+  workspace_id: string;
+  approval_id: string;
+  binding: string;
+  decided_at: number | null;
+  failure: string | null;
+  ended_at: number | null;
+}
 
 interface GateSnapshot {
   head: string;
@@ -825,6 +863,44 @@ export const pipelinesModule: ServerModule = {
       if (!run) throw new ApiError(404, "run_not_found", `No pipeline run ${id}`);
       return run;
     };
+    const recoveryRow = (runId: string) =>
+      host.store.get<LegacyRecoveryRow>(
+        "SELECT * FROM pipelines_conflict_recovery WHERE run_id = ?",
+        runId,
+      );
+    const invalidRecovery = () =>
+      new ApiError(409, "conflict_recovery_invalid", "The legacy conflict binding is invalid");
+    const recoveryBinding = (
+      run: RunRow,
+      allowEnded = false,
+    ): LegacyConflictBinding | undefined => {
+      const review = prOf(run);
+      const row = recoveryRow(run.id);
+      if (!review?.legacyRecovery && !row) return undefined;
+      if (
+        !review?.legacyRecovery ||
+        !row ||
+        row.workspace_id !== run.workspace_id ||
+        (row.ended_at !== null && !allowEnded) ||
+        row.failure !== null ||
+        (run.state === "running" && row.decided_at === null) ||
+        (run.state === "waiting_user" && row.decided_at !== null)
+      )
+        throw invalidRecovery();
+      let binding: LegacyConflictBinding;
+      try {
+        binding = decodeLegacyConflictBinding(row.binding);
+      } catch {
+        throw invalidRecovery();
+      }
+      if (
+        binding.runId !== run.id ||
+        binding.approvalId !== row.approval_id ||
+        binding.workspaceId !== run.workspace_id
+      )
+        throw invalidRecovery();
+      return binding;
+    };
     const turnRows = (runId: string) =>
       host.store.all<TurnRow>(
         "SELECT * FROM pipelines_turns WHERE run_id = ? ORDER BY created_at, id",
@@ -850,6 +926,16 @@ export const pipelinesModule: ServerModule = {
         if (error instanceof ApiError && error.status === 404) return undefined;
         throw error;
       }
+    };
+    const ordinaryAsking = (agentId: string, workspaceId: string) => {
+      const asking = unlessGone(() => agents.get(agentId));
+      return asking?.kind === "worker" &&
+        asking.role !== "planner" &&
+        asking.active &&
+        asking.workspaceId === workspaceId &&
+        !agents.isClosed(asking.id)
+        ? asking
+        : undefined;
     };
     const loadQuestion = (id: string) =>
       host.store.get<QuestionRow>("SELECT * FROM pipelines_questions WHERE id = ?", id);
@@ -1027,11 +1113,17 @@ export const pipelinesModule: ServerModule = {
     const endListeners: Parameters<Pipelines["afterRunEnded"]>[0][] = [];
     // Every caller is inside a transaction (a job commit, `decided`, or cancel), so a listener's throw undoes the end.
     const endRun = (runId: string, state: "passed" | "failed" | "stopped", message?: string) => {
+      const endedAt = host.now();
       host.store.run(
         "UPDATE pipelines_runs SET state = ?, message = ?, ended_at = ? WHERE id = ?",
         state,
         message ?? null,
-        host.now(),
+        endedAt,
+        runId,
+      );
+      host.store.run(
+        "UPDATE pipelines_conflict_recovery SET ended_at = ? WHERE run_id = ?",
+        endedAt,
         runId,
       );
       const row = requireRun(runId);
@@ -1384,19 +1476,61 @@ export const pipelinesModule: ServerModule = {
       return used?.state.pressure ? { model, notes: used.state.notes } : undefined;
     };
 
+    const isConflictError = (error: unknown) =>
+      error instanceof ApiError &&
+      (error.code.startsWith("conflict_") || error.code === "checkout_unavailable");
+
+    const stopOnRecoveryDrift = (run: RunRow, error: unknown) => {
+      if (!isConflictError(error) || (!prOf(run)?.legacyRecovery && !recoveryRow(run.id))) return;
+      const state = loadRun(run.id)?.state;
+      if (state === "running" || state === "waiting_user")
+        stop(run.id, "The legacy conflict target could not be verified; the run stopped.");
+    };
+
+    const verifyRunConflict = async (
+      run: RunRow,
+      previous: Parameters<Pipelines["verifyPrConflict"]>[2],
+    ) => {
+      const review = prOf(run);
+      if (!review?.conflict) return undefined;
+      const binding = recoveryBinding(run);
+      try {
+        const verified = await verifyPrConflictWithEvidence(
+          { projects, workspaces, laneLookup, readConflict },
+          run.workspace_id,
+          run.brief,
+          previous,
+          binding ? { binding, allowFetch: true } : undefined,
+        );
+        if (binding && !isDeepStrictEqual(binding, recoveryBinding(requireRun(run.id))))
+          throw invalidRecovery();
+        return verified?.target;
+      } catch (error) {
+        if (!review.legacyRecovery || isConflictError(error)) throw error;
+        throw new ApiError(
+          409,
+          "conflict_recovery_failed",
+          "The legacy conflict target could not be verified",
+        );
+      }
+    };
+
     const verifyDispatch = async (run: RunRow) => {
       const review = prOf(run);
-      if (!review?.conflict) return;
+      if (!review?.conflict) {
+        if (review?.legacyRecovery || recoveryRow(run.id)) throw invalidRecovery();
+        return;
+      }
       const target = review.conflict;
       if (run.stage_index === 0) {
-        await api.verifyPrConflict(run.workspace_id, run.brief, {
-          target,
-          revision: target.headOid,
-        });
+        await verifyRunConflict(run, { target, revision: target.headOid });
         return;
       }
       const revision = review.headId ?? review.ancestor;
-      if (!revision) throw new Error("Missing verified revision for the conflict fix");
+      if (!revision) {
+        if (review.legacyRecovery) throw invalidRecovery();
+        throw new Error("Missing verified revision for the conflict fix");
+      }
       await verifyResolution(run, review, revision);
     };
 
@@ -1521,11 +1655,20 @@ export const pipelinesModule: ServerModule = {
       const turnId = host.newId();
       // Even an unchanged head cannot carry approvals across a fix or polish turn.
       if (role === "worker" && kind !== "task" && run.pr_review) {
-        const { approvalId, agentId, line, base, only, conflict, headId, ancestor } = prOf(
-          run,
-        ) as PrReview;
+        const {
+          approvalId,
+          agentId,
+          line,
+          base,
+          only,
+          conflict,
+          legacyRecovery,
+          headId,
+          ancestor,
+        } = prOf(run) as PrReview;
         savePr(run, {
           ...(approvalId && { approvalId }),
+          ...(legacyRecovery && { legacyRecovery }),
           ...(conflict && { conflict, ancestor: headId ?? ancestor ?? conflict.headOid }),
           agentId,
           line,
@@ -1710,6 +1853,7 @@ export const pipelinesModule: ServerModule = {
     const requireClean = async (run: RunRow, pinned: boolean) => {
       const files = await uncommittedFiles(run.workspace_id);
       if (!files.length) return;
+      if (prOf(run)?.legacyRecovery) throw invalidRecovery();
       const count = files.length === 1 ? "1 file" : `${files.length} files`;
       const remedy = pinned
         ? "Restore the clean revision, then Retry."
@@ -1741,6 +1885,8 @@ export const pipelinesModule: ServerModule = {
 
     const prepareSnapshot = async (run: RunRow, review?: PrReview) => {
       const snapshot = await gateSnapshot(run, !!review?.conflict);
+      if (review?.legacyRecovery && snapshot && snapshot.head !== review.headId)
+        throw invalidRecovery();
       if (review?.conflict && (!snapshot || snapshot.head !== review.headId))
         throw new Error("Expected check and test on the verified resolution commit");
       return () => {
@@ -1773,6 +1919,9 @@ export const pipelinesModule: ServerModule = {
         gateSnapshot(run, true),
         requireClean(run, true),
       ]);
+      const review = prOf(run);
+      if (review?.legacyRecovery && snapshot && snapshot.head !== review.headId)
+        throw invalidRecovery();
       if (
         !pipeline ||
         "error" in pipeline ||
@@ -1788,6 +1937,7 @@ export const pipelinesModule: ServerModule = {
 
     const checkGate = async (run: RunRow) => {
       await verifySnapshot(run);
+      if (prOf(run)?.legacyRecovery) await verifyDispatch(run);
       if (requireRun(run.id).state !== "running") throw new Error("Pipeline is no longer running");
     };
 
@@ -1865,7 +2015,8 @@ export const pipelinesModule: ServerModule = {
           throw new Error("PR review needs the original workspace branch and base");
         if (review.headId && review.headId !== current.headId)
           throw new Error("The workspace changed during PR review. Review the final commit again.");
-        if (review.conflict && !review.headId) await verifyResolution(run, review, current.headId);
+        if (review.conflict && (!review.headId || review.legacyRecovery))
+          await verifyResolution(run, review, current.headId);
         review.headId = current.headId;
       } catch (error) {
         if (review.only || review.conflict)
@@ -1876,7 +2027,7 @@ export const pipelinesModule: ServerModule = {
 
     const verifyResolution = async (run: RunRow, review: PrReview, revision: string) => {
       if (review.conflict)
-        await api.verifyPrConflict(run.workspace_id, run.brief, {
+        await verifyRunConflict(run, {
           target: review.conflict,
           revision,
           phase: "resolution",
@@ -2223,6 +2374,7 @@ export const pipelinesModule: ServerModule = {
       const stage = stageOf(run, subject.stageIndex);
       if (stage.role === "worker") return advanceWorker(run, stage, subject.stageIndex);
       await verifySnapshot(run);
+      if (prOf(run)?.legacyRecovery) await verifyDispatch(run);
       return advanceGroup(run, groupOf(run, subject.stageIndex), checkpoint);
     };
 
@@ -2297,6 +2449,7 @@ export const pipelinesModule: ServerModule = {
         if (problem) throw new ApiError(409, "missing_proof", problem);
       }
       await verifySnapshot(run);
+      if (prOf(run)?.legacyRecovery) await verifyDispatch(run);
       return () => {
         const current = requireRun(run.id);
         requireNewest(current);
@@ -2324,6 +2477,7 @@ export const pipelinesModule: ServerModule = {
       if (waiting?.failureId !== failureId)
         throw new ApiError(409, "not_waiting", "This test is not waiting for a recheck");
       const check = await verifyRecheck(run, caller).catch((error: unknown) => {
+        stopOnRecoveryDrift(run, error);
         if (error instanceof ApiError) throw error;
         throw new ApiError(409, "recheck_invalid", (error as Error).message);
       });
@@ -2633,7 +2787,7 @@ export const pipelinesModule: ServerModule = {
       // what this step would give them now.
       const continued = open.filter((turn) => turn.retry_error !== null);
       if (
-        open.some((turn) => turn.role === "worker") &&
+        (prOf(run)?.legacyRecovery || open.some((turn) => turn.role === "worker")) &&
         (continued.length || wasPaused || checkpoint.boot !== bootId)
       )
         await verifyDispatch(run);
@@ -2716,6 +2870,8 @@ export const pipelinesModule: ServerModule = {
         }
         remind.push(turn);
       }
+      if (prOf(run)?.legacyRecovery && (remind.length > 0 || nudge.length > 0))
+        await verifyDispatch(run);
       const paused = holdIfPaused();
       if (paused) return paused;
       return withGates({
@@ -3019,6 +3175,7 @@ export const pipelinesModule: ServerModule = {
         const stale = await checkPr(run, prOf(run), (review) => verifyPr(run, review));
         if (stale) return stale;
         await verifySnapshot(run);
+        if (prOf(run)?.legacyRecovery) await verifyDispatch(run);
       }
       return {
         next: null,
@@ -3062,7 +3219,36 @@ export const pipelinesModule: ServerModule = {
       { name: "gate", run: async () => ({ next: "advance" }) },
       { name: "finish", run: unlessPaused(finish) },
     ];
-    host.jobs.define(STAGE_JOB, steps);
+    const guardRecovery =
+      (step: StageStep): StageStep =>
+      async (context) => {
+        try {
+          return await step(context);
+        } catch (error) {
+          if (!isConflictError(error)) throw error;
+          const run = loadRun(context.subject.runId);
+          if (!run || (!prOf(run)?.legacyRecovery && !recoveryRow(run.id))) throw error;
+          return {
+            next: null,
+            commit: () => {
+              const current = loadRun(context.subject.runId);
+              if (
+                (current?.state === "running" || current?.state === "waiting_user") &&
+                (prOf(current)?.legacyRecovery || recoveryRow(current.id))
+              )
+                endRun(
+                  current.id,
+                  "failed",
+                  "The legacy conflict target could not be verified; the run stopped.",
+                );
+            },
+          };
+        }
+      };
+    host.jobs.define(
+      STAGE_JOB,
+      steps.map((step) => ({ ...step, run: guardRecovery(step.run) })),
+    );
 
     /**
      * Refuses with 400 responses on a turn that is not a polish, a last fix, or a cut run's task, a number with no
@@ -3306,19 +3492,36 @@ export const pipelinesModule: ServerModule = {
       return asked;
     };
 
-    const answerStage = (caller: BridgeCaller, request: AnswerStageRequest): StageQuestion => {
-      const question = loadQuestion(request.questionId);
+    const requireOpenQuestion = (caller: BridgeCaller, questionId: string) => {
+      const question = loadQuestion(questionId);
       if (!question)
-        throw new ApiError(404, "question_not_found", `No stage question ${request.questionId}`);
+        throw new ApiError(404, "question_not_found", `No stage question ${questionId}`);
       if (question.asked_agent_id !== caller.agentId)
         throw new ApiError(403, "not_asked", `Question ${question.id} was asked of another chat`);
       if (question.state !== "open")
         throw new ApiError(409, "question_answered", `Question ${question.id} has an answer`);
       const run = requireRun(question.run_id);
-      const turn = turnById(question.turn_id) as TurnRow;
-      if (run.state !== "running" || turn.report !== null || turn.error !== null)
+      const turn = turnById(question.turn_id);
+      if (run.state !== "running" || turn?.report !== null || turn.error !== null)
         throw new ApiError(409, "turn_closed", `The turn of question ${question.id} is closed`);
+      return { question, run };
+    };
+
+    const answerStage = async (
+      caller: BridgeCaller,
+      request: AnswerStageRequest,
+    ): Promise<StageQuestion> => {
+      const { run } = requireOpenQuestion(caller, request.questionId);
+      if (prOf(run)?.legacyRecovery || recoveryRow(run.id)) {
+        try {
+          await verifyDispatch(run);
+        } catch (error) {
+          stopOnRecoveryDrift(run, error);
+          throw error;
+        }
+      }
       const answered = host.store.transaction(() => {
+        const { question } = requireOpenQuestion(caller, request.questionId);
         host.store.run(
           "UPDATE pipelines_questions SET answer = ?, state = 'answered', answered_at = ? WHERE id = ?",
           request.answer,
@@ -3392,6 +3595,153 @@ export const pipelinesModule: ServerModule = {
           run.id,
         );
         host.jobs.wake(STAGE_JOB, run.workspace_id);
+      },
+    });
+
+    const legacyContext = (runId: string, approvalId: string, requireAsking = true) => {
+      const run = loadRun(runId);
+      const row = recoveryRow(runId);
+      if (
+        !run ||
+        !row ||
+        row.approval_id !== approvalId ||
+        row.workspace_id !== run.workspace_id ||
+        row.decided_at !== null ||
+        row.ended_at !== null ||
+        run.state !== "waiting_user" ||
+        newestRun(run.workspace_id)?.id !== run.id
+      )
+        return undefined;
+      if (requireAsking && !ordinaryAsking(run.asking_agent_id, run.workspace_id)) return undefined;
+      return { run, row };
+    };
+    const stopLegacyAttempt = (run: RunRow, approvalId: string, message: string) => {
+      try {
+        host.store.transaction(() => {
+          const current = loadRun(run.id);
+          if (current?.state === "waiting_user" && recoveryRow(run.id)?.approval_id === approvalId)
+            endRun(current.id, "stopped", message);
+        });
+      } catch {
+        // A failed stop still leaves the binding unable to start work.
+      }
+      queueMicrotask(() => publish(run.workspace_id));
+    };
+
+    approvals.register({
+      kind: LEGACY_CONFLICT,
+      subject: LegacyConflictSubject,
+      approve: async (subject: LegacyConflictSubject, approval: Approval) => {
+        const filed = approval.subject as LegacyConflictSubject;
+        if (subject.runId !== filed.runId)
+          throw new ApiError(
+            422,
+            "approval_conflict_changed",
+            "The legacy conflict approval can only approve its original run",
+          );
+        const context = legacyContext(filed.runId, approval.id);
+        if (!context)
+          throw new ApiError(
+            409,
+            "conflict_recovery_closed",
+            "The legacy conflict attempt is no longer pending",
+          );
+        const { run } = context;
+        let binding: LegacyConflictBinding | undefined;
+        try {
+          binding = recoveryBinding(run);
+        } catch {
+          host.store.run(
+            "UPDATE pipelines_conflict_recovery SET failure = 'invalid' WHERE run_id = ? AND approval_id = ? AND decided_at IS NULL",
+            run.id,
+            approval.id,
+          );
+          stopLegacyAttempt(run, approval.id, "The legacy conflict binding is invalid");
+          throw invalidRecovery();
+        }
+        if (
+          !binding ||
+          binding.brief !== run.brief ||
+          !isDeepStrictEqual(prOf(run)?.conflict, legacyConflictTarget(binding))
+        ) {
+          host.store.run(
+            "UPDATE pipelines_conflict_recovery SET failure = 'invalid' WHERE run_id = ? AND approval_id = ? AND decided_at IS NULL",
+            run.id,
+            approval.id,
+          );
+          stopLegacyAttempt(run, approval.id, "The legacy conflict binding does not match the run");
+          throw new ApiError(
+            409,
+            "conflict_recovery_closed",
+            "The legacy conflict binding does not match the run",
+          );
+        }
+        try {
+          const verified = await verifyRunConflict(run, {
+            target: legacyConflictTarget(binding),
+            revision: binding.headOid,
+          });
+          if (!isDeepStrictEqual(verified, legacyConflictTarget(binding)))
+            throw new ApiError(409, "conflict_changed", "The legacy conflict target changed");
+        } catch {
+          host.store.run(
+            "UPDATE pipelines_conflict_recovery SET failure = 'verification' WHERE run_id = ? AND approval_id = ? AND decided_at IS NULL",
+            run.id,
+            approval.id,
+          );
+          stopLegacyAttempt(run, approval.id, "The legacy conflict target changed before approval");
+          throw new ApiError(
+            409,
+            "conflict_changed",
+            "The legacy conflict target changed before approval",
+          );
+        }
+        return "One exact legacy repair attempt is approved for this run only. It does not publish, merge the PR, move the base, or transfer approval to another run.";
+      },
+      decided: (subject: LegacyConflictSubject, approval: Approval, approved: boolean) => {
+        const context = legacyContext(subject.runId, approval.id, false);
+        if (!context) return;
+        const { run, row } = context;
+        let binding: LegacyConflictBinding | undefined;
+        try {
+          binding = recoveryBinding(run);
+        } catch {
+          binding = undefined;
+        }
+        const consumed = host.store.run(
+          "UPDATE pipelines_conflict_recovery SET decided_at = ? WHERE run_id = ? AND approval_id = ? AND decided_at IS NULL",
+          host.now(),
+          run.id,
+          approval.id,
+        );
+        if (!consumed.changes) return;
+        if (
+          !approved ||
+          row.failure ||
+          !binding ||
+          binding.brief !== run.brief ||
+          !isDeepStrictEqual(prOf(run)?.conflict, legacyConflictTarget(binding))
+        ) {
+          endRun(
+            run.id,
+            "stopped",
+            row.failure
+              ? "The legacy conflict target changed before approval"
+              : "Declined or invalidated legacy conflict recovery",
+          );
+        } else {
+          host.store.run(
+            "UPDATE pipelines_runs SET state = 'running', message = NULL WHERE id = ? AND state = 'waiting_user'",
+            run.id,
+          );
+          host.jobs.start(
+            STAGE_JOB,
+            { runId: run.id, stageIndex: run.stage_index },
+            { key: run.workspace_id },
+          );
+          host.jobs.wake(STAGE_JOB, run.workspace_id);
+        }
+        queueMicrotask(() => publish(run.workspace_id));
       },
     });
 
@@ -3469,6 +3819,7 @@ export const pipelinesModule: ServerModule = {
         );
       }
       if (workspace.state !== "active") {
+        refuseInactiveConflict(laneLookup, workspace.id, request.brief);
         throw new ApiError(
           409,
           "workspace_not_active",
@@ -3485,7 +3836,25 @@ export const pipelinesModule: ServerModule = {
       if ("error" in entry) throw new ApiError(422, "bad_pipeline", entry.error);
       const only = request.review !== undefined;
       const eligible = !cutOf && supportsReview(entry.stages, !!request.bugFix);
-      const conflict = await api.verifyPrConflict(workspace.id, request.brief);
+      const recoveryAllowed =
+        !cutOf &&
+        eligible &&
+        !only &&
+        !request.cuts &&
+        !request.previousRunId &&
+        !request.testsFrom &&
+        entry.id !== "revise" &&
+        entry.id !== "cut" &&
+        !laneLookup?.(workspace.id);
+      const verifiedConflict = await verifyPrConflictWithEvidence(
+        { projects, workspaces, laneLookup, readConflict },
+        workspace.id,
+        request.brief,
+        undefined,
+        recoveryAllowed ? { allow: true, allowFetch: false } : undefined,
+      );
+      const conflict = verifiedConflict?.target;
+      const legacyEvidence = verifiedConflict?.legacy;
       if (
         conflict &&
         (!eligible ||
@@ -3580,17 +3949,101 @@ export const pipelinesModule: ServerModule = {
       // A new brief without a run reference must not turn rejected work into an ordinary change.
       const latest = newestRun(workspace.id);
       if (!conflict && latest && latest.state !== "passed") {
-        const target = prOf(latest)?.conflict;
-        if (target) {
-          const project = await projects.get(workspace.projectId);
-          const verify = projects.vcsFor(project).verifyConflict;
-          if (!verify) throw conflictContinuation();
-          await verify(project, workspace, target.headOid);
+        const latestReview = prOf(latest);
+        if (latestReview?.legacyRecovery) {
+          const binding = recoveryBinding(latest, true);
+          const target = latestReview.conflict;
+          if (!binding || !target)
+            throw new ApiError(409, "conflict_bound", "The legacy fallback is not bound");
+          await verifyPrConflictWithEvidence(
+            { projects, workspaces, laneLookup, readConflict },
+            latest.workspace_id,
+            latest.brief,
+            { target, revision: target.headOid },
+            { binding, allowFetch: false },
+          );
           requireNewest(latest);
+        } else {
+          const target = latestReview?.conflict;
+          if (target) {
+            const project = await projects.get(workspace.projectId);
+            const verify = projects.vcsFor(project).verifyConflict;
+            if (!verify) throw conflictContinuation();
+            await verify(project, workspace, target.headOid);
+            requireNewest(latest);
+          }
         }
       }
+      if (legacyEvidence) {
+        if (!ordinaryAsking(askingAgentId, workspace.id))
+          throw new ApiError(
+            409,
+            "conflict_owner",
+            "Legacy conflict recovery needs the original active workspace chat",
+          );
+        const confirmed = await verifyPrConflictWithEvidence(
+          { projects, workspaces, laneLookup, readConflict },
+          workspace.id,
+          request.brief,
+          undefined,
+          { allow: true, allowFetch: false },
+        );
+        if (
+          !confirmed?.legacy ||
+          !isDeepStrictEqual(confirmed.legacy, legacyEvidence) ||
+          !isDeepStrictEqual(confirmed.target, conflict)
+        )
+          throw new ApiError(
+            409,
+            "conflict_changed",
+            "The legacy conflict target changed before the approval was filed",
+          );
+      }
+      const legacyOffer =
+        legacyEvidence && conflict
+          ? {
+              evidence: legacyEvidence,
+              target: conflict,
+              title: `Repair PR #${conflict.number} in workspace "${workspace.name}"?`,
+              reason: [
+                `Workspace "${workspace.name}", branch "${conflict.workerLine}", PR #${conflict.number}.`,
+                `Original head ${conflict.headOid}; pinned base ${conflict.base} (${conflict.baseOid}).`,
+                "Attempt 1 for this run. Yes enables one fresh implementation repair with independent review, check and test. No publication, PR merge, base movement, or transfer to another run is authorized. A later attempt needs fresh verification and Home confirmation.",
+              ].join("\n"),
+            }
+          : undefined;
+      const legacyProvider = legacyOffer
+        ? projects.vcsFor(await projects.get(workspace.projectId))
+        : undefined;
       const runId = host.store.transaction(() => {
         requireNoActiveRun(workspace.id);
+        if (!conflict && latest && prOf(latest)?.legacyRecovery) requireNewest(latest);
+        if (legacyOffer) {
+          const current = workspaces.get(workspace.id);
+          const ownership = workspaces.conflictOwnership(workspace.id);
+          let fingerprint: string | undefined;
+          try {
+            fingerprint = legacyProvider?.evidence?.identity(current.path);
+          } catch {
+            fingerprint = undefined;
+          }
+          if (
+            current.state !== "active" ||
+            current.path !== workspace.path ||
+            current.line !== workspace.line ||
+            current.base !== workspace.base ||
+            ownership.identity !== null ||
+            ownership.runOwner ||
+            ownership.createdAt !== legacyOffer.evidence.createdAt ||
+            ownership.identityMigrationAt !== legacyOffer.evidence.migrationAt ||
+            fingerprint !== legacyOffer.evidence.fingerprint
+          )
+            throw new ApiError(
+              409,
+              "conflict_changed",
+              "The legacy checkout changed before the approval was filed",
+            );
+        }
         if (cutOf) requireNewest(cutOf);
         if (cutOf) requireWorker(cutOf);
         const id = host.newId();
@@ -3599,6 +4052,7 @@ export const pipelinesModule: ServerModule = {
         const review: PrReview | undefined = conflict
           ? {
               conflict,
+              ...(legacyOffer && { legacyRecovery: true as const }),
               agentId: askingAgentId,
               line: conflict.workerLine,
               base: workspace.base as string,
@@ -3648,7 +4102,51 @@ export const pipelinesModule: ServerModule = {
           createdAt,
           review ? JSON.stringify(review) : null,
         );
-        host.jobs.start(STAGE_JOB, { runId: id, stageIndex }, { key: workspace.id });
+        if (!legacyOffer) {
+          host.jobs.start(STAGE_JOB, { runId: id, stageIndex }, { key: workspace.id });
+          return id;
+        }
+        host.store.run(
+          "UPDATE pipelines_runs SET state = 'waiting_user', message = ? WHERE id = ?",
+          legacyOffer.reason,
+          id,
+        );
+        const approval = approvals.file(
+          { agentId: askingAgentId, workspaceId: workspace.id },
+          {
+            kind: LEGACY_CONFLICT,
+            pipelineRunId: id,
+            title: legacyOffer.title,
+            reason: legacyOffer.reason,
+            subject: { runId: id },
+          },
+        );
+        const binding: LegacyConflictBinding = {
+          runId: id,
+          approvalId: approval.id,
+          brief: request.brief,
+          projectId: workspace.projectId,
+          workspaceId: workspace.id,
+          fingerprint: legacyOffer.evidence.fingerprint,
+          branch: legacyOffer.target.workerLine,
+          base: legacyOffer.target.base,
+          prNumber: legacyOffer.target.number,
+          prUrl: legacyOffer.target.url,
+          headOid: legacyOffer.target.headOid,
+          baseOid: legacyOffer.target.baseOid,
+          workspaceCreatedAt: legacyOffer.evidence.createdAt,
+          identityMigrationAt: legacyOffer.evidence.migrationAt,
+        };
+        const encodedBinding = JSON.stringify(decodeLegacyConflictBinding(JSON.stringify(binding)));
+        host.store.run(
+          `INSERT INTO pipelines_conflict_recovery
+             (run_id, workspace_id, approval_id, binding, decided_at, failure, ended_at)
+           VALUES (?, ?, ?, ?, NULL, NULL, NULL)`,
+          id,
+          workspace.id,
+          approval.id,
+          encodedBinding,
+        );
         return id;
       });
       publish(workspace.id);

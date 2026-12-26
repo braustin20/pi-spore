@@ -44,8 +44,10 @@ export const Lane = Type.Object({
   message: Type.Optional(Type.String()),
   /** The lane's current pipeline run, once it has one. */
   pipelineRunId: Type.Optional(Type.String()),
-  /** Why the lane's pipeline run does not move: its error, until the user fixes the cause and presses Retry. */
+  /** Why the launch or pipeline is blocked until the user fixes the cause and presses Retry. */
   blocked: Type.Optional(Type.String()),
+  /** Retry this job, not a pipeline, when launch is blocked. */
+  launchJobId: Type.Optional(Type.String()),
   /** The merge job's current step while the lane is `merging`: `merging`, `gate <action>`, `committing`, `pushing`. */
   mergeStep: Type.Optional(Type.String()),
   /** The lane fixes an observed bug: its runs' regression tests need a fail-first proof. Absent when not. */

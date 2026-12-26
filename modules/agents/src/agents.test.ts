@@ -2294,6 +2294,7 @@ describe("chats", () => {
       );
       INSERT INTO agents_agents SELECT * FROM old;
       DROP TABLE old;
+      DROP INDEX IF EXISTS agents_deliveries_pending;
       ALTER TABLE agents_deliveries DROP COLUMN job_id;
       ALTER TABLE agents_deliveries DROP COLUMN options;
       DELETE FROM core_migrations WHERE module = 'agents' AND version >= 4;
@@ -2305,6 +2306,14 @@ describe("chats", () => {
       await server.request("POST", "/api/agents", { workspaceId }),
     );
     expect(agent).toMatchObject({ id: agentId, kind: "worker", active: true });
+    const plan = server.store.all<{ detail: string }>(
+      `EXPLAIN QUERY PLAN SELECT error FROM agents_deliveries
+       WHERE agent_id = ? AND state = 'pending' AND error IS NOT NULL ORDER BY created_at, id LIMIT 1`,
+      agentId,
+    );
+    expect(plan.map((step) => step.detail)).toEqual([
+      expect.stringContaining("SEARCH agents_deliveries"),
+    ]);
     expect(texts(await chat(agentId))).toEqual(["user: before", "assistant: echo: before"]);
     // The title comes from the history once the chat is read.
     expect((await view(agentId)).title).toBe("before");

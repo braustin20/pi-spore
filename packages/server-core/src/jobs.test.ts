@@ -133,6 +133,7 @@ function threeStepModule(log: string[], held?: Gate): ServerModule {
       },
       {
         name: "two",
+        parkOnFailure: {},
         async run(context) {
           log.push(`two:${context.checkpoint?.a}`);
           await held?.promise;
@@ -200,6 +201,38 @@ describe("a restart", () => {
     await ticks();
 
     expect(job(second, id)).toMatchObject({ state: "done", attempts: 0, error: null });
+  });
+
+  it("parks only failed waits despite a latched wake, then resumes healthy waits", async () => {
+    const home = newHome();
+    let calls = 0;
+    const module = testModule(({ jobs }) => {
+      jobs.define("t.park", [
+        {
+          name: "only",
+          parkOnFailure: {},
+          async run() {
+            if (++calls === 1) {
+              jobs.wake("t.park", "key");
+              throw new Error("refused");
+            }
+            return calls === 2 ? { wait: true } : {};
+          },
+        },
+      ]);
+    });
+    const first = await open([module], { home });
+    const id = first.services.jobs.start("t.park", {}, { key: "key" });
+    await ticks();
+    expect(job(first, id)).toMatchObject({ state: "waiting", error: "refused" });
+    first.services.jobs.retry(id);
+    expect(job(first, id)).toMatchObject({ attempts: 1, error: null });
+    await ticks();
+    expect(job(first, id)).toMatchObject({ state: "waiting", error: null });
+    shutdown(first);
+    const second = await open([module], { home, firstId: 1000 });
+    await ticks();
+    expect(job(second, id).state).toBe("done");
   });
 
   it("leaves jobs of a kind nobody defined as they are", async () => {

@@ -411,8 +411,6 @@ export const createAttentionModule = ({
           },
         ]),
       );
-      const all = agents.attention();
-      const chats = new Map(all.map(({ agent }) => [agent.id, chatOf(agent)]));
       const open = host.store.all<Row>("SELECT * FROM attention_questions WHERE state = 'open'");
       // An open question or approval already says why the agent stopped.
       const asking = new Set([
@@ -425,6 +423,8 @@ export const createAttentionModule = ({
           )
           .map((row) => row.agent_id),
       ]);
+      const all = agents.attention({ asking });
+      const chats = new Map(all.map(({ agent }) => [agent.id, chatOf(agent)]));
       const items: InboxItem[] = [];
       for (const row of open) {
         const question = toQuestion(row);
@@ -638,6 +638,7 @@ export const createAttentionModule = ({
         host.log.info("Closed the questions of an inactive chat", { agent: agentId });
     };
     host.jobs.onChange(changed);
+    workspaces.afterStateChange(changed);
     agents.onChange((agentId, change) => {
       // Home shows only the running count (`helpers`), not each helper step or tool.
       if (change === "children") return;

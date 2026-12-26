@@ -121,7 +121,7 @@ it("nests only linked lanes under active coordinators and separates user and age
   );
   act(() => {
     topics.get("workspaces:list")?.({ type: "snapshot", workspaces });
-    topics.get("agents:list")?.({
+    topics.get("agents:live")?.({
       type: "snapshot",
       agents: [
         { ...worker, role: "planner", id: "p1", workspaceId: "plan", status: "busy" },
@@ -144,7 +144,7 @@ it("nests only linked lanes under active coordinators and separates user and age
   act(() => {
     const lanes = run.lanes.map((lane) => ({ ...lane, state: "passed" }));
     topics.get("runs:list")?.({ type: "runs", runs: [{ ...run, lanes }] });
-    topics.get("agents:list")?.({
+    topics.get("agents:live")?.({
       type: "agent",
       agent: { ...worker, id: "b", workspaceId: "child", status: "idle" },
     });

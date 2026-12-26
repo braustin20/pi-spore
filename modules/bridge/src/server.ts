@@ -831,7 +831,7 @@ export const bridgeModule: ServerModule = {
       refuseReadOnly(caller, "answer stage questions");
       refusePlanner(caller, "answer stage questions");
       const request = parseJsonBody(AnswerStageRequest, await c.req.text(), "answer");
-      return c.json({ question: pipelines.answerStage(caller, request) });
+      return c.json({ question: await pipelines.answerStage(caller, request) });
     });
 
     host.routes.post("/runs", async (c) => {

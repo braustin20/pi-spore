@@ -320,8 +320,8 @@ export interface Agents {
    * has. It joins the caller's `store.transaction`.
    */
   moveDeliveries(fromAgentId: string, toAgentId: string): void;
-  /** Every agent, for Home. */
-  attention(): AgentAttention[];
+  /** All open chats by default. Home needs live chats plus outstanding requests, failures and dialogs. */
+  attention(home?: { asking: ReadonlySet<string> }): AgentAttention[];
   /**
    * Called after an agent's status, dialogs, or waiting mark change, and with `chat` after its title or active flag
    * changed (an older worker chat is not active).
