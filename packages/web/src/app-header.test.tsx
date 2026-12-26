@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { type ApiClient, ApiContext, type WebPage } from "@pi-spore/module-api";
-import { PHONE_QUERY, PhoneHeader } from "@pi-spore/ui";
+import { PHONE_QUERY, PhoneHeader, THEMES } from "@pi-spore/ui";
 import { act, useSyncExternalStore } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -212,7 +212,8 @@ describe("the rail", () => {
     });
     const menu = document.querySelector<HTMLElement>('[role="menu"]');
     expect(menu).not.toBeNull();
-    expect(document.querySelectorAll('[role="menuitemradio"]')).toHaveLength(13);
+    expect(menu?.querySelectorAll('[role="menuitemradio"]')).toHaveLength(THEMES.length);
+    expect(menu?.querySelector('[aria-checked="true"]')?.textContent).toBe("Ink");
     expect(menu?.className).toContain(
       "data-[side=top]:max-h-[calc(var(--radix-dropdown-menu-content-available-height)-env(safe-area-inset-top))]",
     );

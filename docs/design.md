@@ -8,9 +8,8 @@
 
 ## Feel
 
-Dark, calm, and dense, in the style of current agent workbenches. A near-black background with a slight violet
-tint, gray-violet panels separated by thin borders, and one accent color for the primary action, the selection, and
-live state. Information is packed into small chips and one-line status rows, not large cards.
+Dark, calm, and dense, in the style of current agent workbenches. A near-black background, charcoal panels
+separated by thin borders, and a violet accent for primary actions and selections. Information is packed into small chips and one-line status rows, not large cards.
 
 ## Themes
 
@@ -26,12 +25,12 @@ Colors are swappable. The look of the components (shapes, spacing, type, layout)
   palette is removed, so a raw color class does not exist.
 - A theme menu (desktop top bar, phone drawer and Settings) lists the themes with a color preview and applies the choice at once,
   without a reload.
-- v1 keeps the choice in the browser (`localStorage`). When the settings module lands, it moves to
-  `~/.pi-spore/settings.json`, so the CLI and every browser share it.
-- Built-in themes, in menu order (dark first, then light): **Spore Night** (the default, below), **Ayu Dark**
-  (matches the user's Pi theme), **Catppuccin Mocha**, **Dracula**, **Everforest Dark**, **Gruvbox Dark**,
-  **Monokai**, **Nord**, **One Dark**, **Primer Dark**, **Solarized Dark**, **Tokyo Night**, and **Spore Day**
-  (light). Adding a theme means adding one token block in `themes.css` and one entry in `themes.ts`. A theme from
+- A browser with no saved choice uses Ink. A saved choice in `localStorage`, including Spore Night, takes precedence.
+- Built-in themes, in menu order (dark first, then light): **Ink** (the default, below), **Spore Night**,
+  **Ayu Dark**, **Catppuccin Mocha**, **Dracula**,
+  **Everforest Dark**, **Gruvbox Dark**, **Monokai**, **Nord**, **One Dark**, **Primer Dark**, **Solarized Dark**,
+  **Tokyo Night**, and **Spore Day** (light).
+- Adding a theme means adding one token block in `themes.css` and one entry in `themes.ts`. A theme from
   another project's palette names its source and license in a comment above its block, and lists each color
   changed to meet AA (ADR 0171).
 - The theme menu scrolls when it is taller than the screen.
@@ -39,31 +38,29 @@ Colors are swappable. The look of the components (shapes, spacing, type, layout)
   (`packages/ui/src/themes.test.ts`) checks every text and status token on `--bg`, `--panel`, and `--raised`, and
   `--on-accent` on `--accent`, for each built-in theme. It also checks that each block sets every token.
 
-## Default theme: Spore Night
+## Default theme: Ink
 
-pi-spore's own values, as HSL.
+The page and the installed app start with Ink's background (`#101112`).
 
 | Role token | HSL | Use |
 |---|---|---|
-| `--bg` | 255 16% 9% | App background |
-| `--panel` | 255 14% 12% | Panels, sidebars |
-| `--raised` | 254 12% 16% | Raised rows, inputs, selection |
-| `--line` | 254 12% 22% | Borders, dividers |
-| `--text` | 250 10% 88% | Body text |
-| `--text-muted` | 250 6% 60% | Secondary text, icons |
-| `--accent` | 258 90% 62% | Primary buttons, selection bar |
-| `--accent-strong` | 258 95% 80% | Links, active nav, live-state text |
+| `--bg` | 210 6% 6.7% | App background |
+| `--panel` | 220 6.4% 9.2% | Panels, sidebars |
+| `--raised` | 216 6.5% 15.1% | Raised rows, inputs, selection |
+| `--line` | 216 4.7% 21% | Borders, dividers |
+| `--text` | 200 4% 85% | Body text |
+| `--text-muted` | 210 4.8% 67.5% | Secondary text, icons |
+| `--accent` | 256 54.2% 55.5% | Primary buttons, selection bar |
+| `--accent-strong` | 254 97.6% 83.7% | Links, active nav, live-state text |
 | `--on-accent` | 0 0% 100% | Text on `--accent` |
-| `--ok` | 145 55% 55% | Passed gates, merged |
-| `--fail` | 355 75% 66% | Failed gates, blocking findings |
-| `--warn` | 38 90% 62% | Waiting for you, approvals, warnings |
-| `--run` | 210 85% 66% | Running |
-| `--diff-add` | 145 55% 55% | `+` line counts |
-| `--diff-del` | 355 75% 66% | `-` line counts |
+| `--ok` | 149 61.5% 62.4% | Passed gates, merged |
+| `--fail` | 358 100% 76.5% | Failed gates, blocking findings |
+| `--warn` | 36 82.2% 69.2% | Waiting for you, approvals, warnings |
+| `--run` | 213 100% 75.3% | Running |
+| `--diff-add` | 149 61.5% 62.4% | `+` line counts |
+| `--diff-del` | 358 100% 76.5% | `-` line counts |
 
 Status colors are kept apart from the accent, so "selected" never reads as "ok" or "failed".
-
-The first plan had `--accent` at 66% lightness. White on it is 4.31:1, below AA, so it is 62% (5.1:1).
 
 ## Type
 

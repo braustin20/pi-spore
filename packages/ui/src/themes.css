@@ -4,6 +4,25 @@
  */
 
 :root,
+[data-theme="ink"] {
+  color-scheme: dark;
+  --bg: hsl(210 6% 6.7%);
+  --panel: hsl(220 6.4% 9.2%);
+  --raised: hsl(216 6.5% 15.1%);
+  --line: hsl(216 4.7% 21%);
+  --text: hsl(200 4% 85%);
+  --text-muted: hsl(210 4.8% 67.5%);
+  --accent: hsl(256 54.2% 55.5%);
+  --accent-strong: hsl(254 97.6% 83.7%);
+  --on-accent: hsl(0 0% 100%);
+  --ok: hsl(149 61.5% 62.4%);
+  --fail: hsl(358 100% 76.5%);
+  --warn: hsl(36 82.2% 69.2%);
+  --run: hsl(213 100% 75.3%);
+  --diff-add: hsl(149 61.5% 62.4%);
+  --diff-del: hsl(358 100% 76.5%);
+}
+
 [data-theme="spore-night"] {
   color-scheme: dark;
   --bg: hsl(255 16% 9%);

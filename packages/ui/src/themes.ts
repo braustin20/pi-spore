@@ -9,6 +9,7 @@ export interface Theme {
 
 /** The built-in themes, in menu order. Each has one block in themes.css. */
 export const THEMES: readonly Theme[] = [
+  { id: "ink", name: "Ink" },
   { id: "spore-night", name: "Spore Night" },
   { id: "ayu-dark", name: "Ayu Dark" },
   { id: "catppuccin-mocha", name: "Catppuccin Mocha" },
@@ -24,7 +25,7 @@ export const THEMES: readonly Theme[] = [
   { id: "spore-day", name: "Spore Day" },
 ];
 
-export const DEFAULT_THEME = "spore-night";
+export const DEFAULT_THEME = "ink";
 
 /** v1 keeps the choice in the browser; the settings module moves it to settings.json later. */
 export const THEME_STORAGE_KEY = "pi-spore.theme";
