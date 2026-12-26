@@ -252,10 +252,13 @@ describe("Project Agents on Home", () => {
     await click(choice("Which colour?"));
     expect(send).not.toHaveBeenCalled();
     expect(container.querySelector("textarea")).not.toBeNull();
-    await later({ ...busy, items: [{ ...planner, kind: "finished", at: 1 }], running: [work] });
+    const finished = { ...planner, kind: "finished", at: 1 } as const;
+    await later({ ...busy, items: [...busy.items, finished], running: [work] });
+    expect(container.querySelector("output")?.textContent).toBe("1");
+    await later({ ...busy, items: [finished], running: [work] });
     expect(links()).toEqual(ordered);
     expect(container.querySelector("h1")?.textContent).toContain("caught up");
-    expect(container.querySelector("output")?.textContent).toBe("1");
+    expect(container.querySelector("output")?.textContent).toBe("0");
     expect(container.querySelector("[aria-label='Workspaces']")?.textContent).toContain(
       "Waiting for a free agent slot",
     );

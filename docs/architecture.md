@@ -2036,8 +2036,8 @@ See [ADR 0008](decisions/0008-questions-up-the-chain.md). Requirements R3.5, R5.
   that work, and a worker chat that only waits for its stage (status `pipeline`) is not one of them. A workspace with
   a working label (section 2) and no running item gets one: status `pipeline`, the label as its detail, on its
   active worker chat, else its newest chat. A workspace without a chat has no `running` item.
-  The Home sidebar link, phone Menu button and Home drawer link show the full inbox count through
-  `RailItem.useBadge`: all items including unread completions, plus interrupted jobs.
+  The Home sidebar link, phone Menu button and Home drawer link show the same **Needs you** count
+  through `RailItem.useBadge`. Unread completions have a separate count under **Recently completed**.
 - The chat page shows its own open questions and approvals at the end of the chat. The agents web interface has `AgentsWebKey.addChatPanel(id, component)`: the chat page renders each added component,
   given the chat's id, at the end of an active chat's scrolling list, after the messages and dialogs. The user can
   scroll up to read the chat before answering. The chat follows a panel that grows (`useFollowBottom` watches the
@@ -2092,7 +2092,8 @@ See [ADR 0008](decisions/0008-questions-up-the-chain.md). Requirements R3.5, R5.
     subscription. Other notices do not push. The server uses
     `web-push` (TTL one day, urgency high), unless a desktop page has focus. The payload is `PushPayload`: the
     `notification(item)` title and body, each cut to 200 characters, the item's link, its key as the tag, and the
-    Home count as the badge. `createAttentionModule({ sendPush })` lets tests pass a fake sender.
+    full inbox count (including unread completions and interrupted jobs) as the app icon badge.
+    `createAttentionModule({ sendPush })` lets tests pass a fake sender.
   - A desktop page (the toast rule) reports focus with `POST /api/attention/push/focus { page, focused }` at load,
     on focus, every 30 seconds while focused, and on blur. The server keeps each report in memory for 60 seconds.
   - A 404 or 410 from the push service deletes that subscription. A failed push is logged by subscription id and

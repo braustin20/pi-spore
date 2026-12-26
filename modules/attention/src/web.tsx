@@ -399,6 +399,11 @@ function ChatAsks({ store, chatId }: { store: InboxStore; chatId: string }) {
   );
 }
 
+function pending(inbox: Inbox) {
+  const items = inbox.items.filter((item) => item.kind !== "finished");
+  return { items, count: items.length + inbox.interrupted.length };
+}
+
 function NeedsYou({
   inbox,
   work,
@@ -408,8 +413,7 @@ function NeedsYou({
   work: ReturnType<typeof homeWork>;
   DialogCard: AgentsWeb["DialogCard"];
 }) {
-  const items = inbox.items.filter((item) => item.kind !== "finished");
-  const count = items.length + inbox.interrupted.length;
+  const { items, count } = pending(inbox);
   const projectOf = (item: Pending) =>
     item.kind === "notice"
       ? item.messaging?.projectId
@@ -605,7 +609,7 @@ export const attentionWeb: WebModule = {
         icon: House,
         useBadge: () => {
           const inbox = useSyncExternalStore(store.subscribe, store.get);
-          return (inbox?.items.length ?? 0) + (inbox?.interrupted.length ?? 0);
+          return inbox ? pending(inbox).count : 0;
         },
       },
       component: makeHomePage(store, DialogCard, useNavigation),
