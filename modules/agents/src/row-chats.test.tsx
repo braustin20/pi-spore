@@ -99,7 +99,7 @@ async function render(params: Record<string, string>) {
       if (topic === "workspaces:list") {
         onEvent({ type: "snapshot", workspaces: [workspace("w1"), workspace("w2")] });
       }
-      if (topic === "agents:list") onEvent({ type: "snapshot", agents: AGENTS });
+      if (topic === "agents:live") onEvent({ type: "snapshot", agents: AGENTS });
       return () => {};
     },
   } as unknown as ApiClient;

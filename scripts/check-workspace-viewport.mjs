@@ -88,7 +88,7 @@ const snapshots = {
   "runs:list": { type: "runs", runs: [] },
   "kanban:board": { type: "board", cards: [] },
   "workspaces:list": { type: "snapshot", workspaces },
-  "agents:list": { type: "snapshot", agents: [agent] },
+  "agents:live": { type: "snapshot", agents: [agent] },
   "agents:working": { type: "working", workspaces: {} },
   "attention:inbox": { type: "inbox", inbox: { items: [], interrupted: [], running: [] } },
   "usage:calls:a": { type: "snapshot", show: false, calls: [] },

@@ -366,6 +366,7 @@ const cut = (text: string, limit: number): string =>
 
 export class AgentManager {
   private readonly agents = new Map<string, Live>();
+  private readonly byWorkspace = new Map<string, Set<string>>();
   private readonly waiting: (() => void)[] = [];
   private readonly images: ChatImages;
   private inspectCount = 1;
@@ -381,6 +382,9 @@ export class AgentManager {
   /** Registers an agent the store knows about. Idempotent. */
   track(record: AgentRecord): void {
     if (!this.agents.has(record.id)) {
+      const ids = this.byWorkspace.get(record.workspaceId) ?? new Set<string>();
+      ids.add(record.id);
+      this.byWorkspace.set(record.workspaceId, ids);
       this.agents.set(record.id, {
         record,
         status: "stopped",
@@ -452,10 +456,19 @@ export class AgentManager {
     this.options.onChange(id, "delivery");
   }
 
+  chatIds(workspaceId: string): Iterable<string> {
+    return this.byWorkspace.get(workspaceId) ?? [];
+  }
+
   chats(workspaceId: string): Agent[] {
-    return [...this.agents.values()]
-      .filter((live) => live.record.workspaceId === workspaceId)
-      .map((live) => this.view(live.record.id));
+    return Array.from(this.chatIds(workspaceId), (id) => this.view(id)).sort(
+      (a, b) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : 1),
+    );
+  }
+
+  failedOrAsking(id: string): boolean {
+    const live = this.get(id);
+    return live.status === "failed" || live.dialogs.size > 0;
   }
 
   rename(id: string, title: string): void {
@@ -505,14 +518,16 @@ export class AgentManager {
     await this.stop(id);
     for (const dialogId of [...live.dialogs.keys()]) this.closeDialog(live, dialogId);
     this.agents.delete(id);
+    const ids = this.byWorkspace.get(live.record.workspaceId);
+    ids?.delete(id);
+    if (!ids?.size) this.byWorkspace.delete(live.record.workspaceId);
     this.images.forget(id);
     this.options.events.publish("agents:list", { type: "removed", id });
   }
 
-  /** What Home needs about every open agent. */
-  attention(): AgentAttention[] {
-    return [...this.agents.values()]
-      .filter((live) => !live.record.closed)
+  attention(ids: Iterable<string> = this.agents.keys()): AgentAttention[] {
+    return Array.from(ids, (id) => this.agents.get(id))
+      .filter((live): live is Live => !!live && !live.record.closed)
       .map((live) => {
         // A question beats the last step: it is what stops the run.
         const activity = live.dialogs.size > 0 ? "Asked a question" : chatActivity(live.chat);

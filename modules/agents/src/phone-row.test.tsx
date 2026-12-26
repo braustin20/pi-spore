@@ -462,7 +462,7 @@ describe("Current work in the Project Agent chat", () => {
       subscribe(topic: string, listener: (event: unknown) => void) {
         events.set(topic, listener);
         if (topic === "agent:a1") listener({ type: "snapshot", agent: worker });
-        else if (topic !== "agents:list") listener({});
+        else if (topic !== "agents:live") listener({});
         return () => events.delete(topic);
       },
     } as unknown as ApiClient);

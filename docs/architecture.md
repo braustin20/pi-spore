@@ -153,8 +153,9 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     from their history when first read; side chats never take it from the copied history. The user can rename.
   - Chat bar: the tab of a working chat (busy, starting, or waiting) shows a pulsing dot that screen readers read as
     "working", and the selected tab scrolls into view when the selection changes. The chat pane keeps its tabs in step
-    with `agents:list` after its first load: live statuses, new chats of the workspace (such as a stage agent that a
-    pipeline or Retry starts), and closed chats. It sorts them with `orderChats`, the server's order. Project Agents
+    with `agents:live`: live statuses, new chats of the workspace (such as a stage agent that a pipeline or Retry
+    starts), and closed chats. It replays events that arrive during a scoped read and sorts with `orderChats`, the
+    server's order. Archived workspaces read only their own chats, without starting a worker. Project Agents
     have a New chat button and an Active label independent of selection. In ordinary workspaces one "+" button
     after the tabs ("New chat or side chat") opens a `Menu` with New chat, Side chat, and Side chat with context,
     each with a one-line hint. It is
@@ -2011,8 +2012,11 @@ See [ADR 0008](decisions/0008-questions-up-the-chain.md). Requirements R3.5, R5.
     (`status: "helpers"`). When the helper ends, an idle agent that waits for the user is `finished` again. The list
     has at most one item per workspace: `chat` is the chat that row stands for, and
     `others` counts the chats behind it (below).
-- The agents module tracks what Home needs (`AgentsKey.attention()`): when each agent entered its status, when each
-  dialog opened, and `waiting_since` on `agents_agents`. `waiting_since` is set when a run settles without an abort,
+- Home calls `AgentsKey.attention({ asking })` for open chats of active and parked workspaces, plus chats with
+  outstanding requests, failures or dialogs even after archive. Workspace state changes refresh Home. Without the
+  argument, `attention()` still includes all open chats. The agents module tracks when each agent entered its
+  status, when each dialog opened, and `waiting_since` on `agents_agents`. `waiting_since` is set when a run
+  settles without an abort,
   and cleared when the user sends a message, opens the chat, the chat page sees the run end while it is visible, or
   the user dismisses it (`POST /api/agents/:id/seen`). A queued delivery clears it too, in the transaction that
   stores the row (`Agents.deliver`): an answer to a question or a pipeline end message is work for
@@ -2481,14 +2485,15 @@ See [ADR 0176](decisions/0176-live-agent-graph.md). Requirements R3.3, R6, R7, R
 - The `agent-graph` module (requires `projects`, `workspaces`, `agents`, `pipelines`, `runs`) builds one live picture
   of every agent that works now, as trees. Its one table, `agent_graph_positions`, holds where the user dragged each
   node (ADR 0176, card 4). It reads the other modules only through
-  `WorkspacesKey`, `AgentsKey` (`get`, `inWorkspace`, `isClosed`, `attention`, `liveState`), `PipelinesKey` (`get`,
+  `WorkspacesKey`, `AgentsKey` (`get`, `inWorkspace`, `isClosed`, `liveState`), `PipelinesKey` (`get`,
   `runsOf`), and `RunsKey` (`runOf`, `laneOf`). The build is `buildGraph` in `modules/agent-graph/src/graph.ts`.
 - Trees, for workspaces in state `active` only, not the planner workspace, oldest workspace first:
   - A run workspace gives a `run` tree: root the coordinator chat, one group per lane whose workspace is active and
     that has a pipeline run. A lane workspace gives no tree of its own.
   - Any other workspace with an active worker chat that is not closed gives a `workspace` tree: root that chat, one
     group per pipeline run that is `running` or `waiting_user`, plus the newest run when it ended.
-  - Side chats and planner chats are not in the graph.
+  - Side chats and planner chats are not in the graph. Nodes use the chat's `statusSince`, or its creation time
+    for a closed stage chat.
 - A group (`GraphGroup`) has the pipeline run id, workspace, lane id for a lane, a name (slice name, lane name, or
   pipeline id), the run state, the current stage and round, `live` (state `running`), `merging` while the run
   merges that lane (the lane's `mergeStep`, such as `gate test`, else `merging`; ADR 0150), and its steps in pipeline
@@ -3437,9 +3442,11 @@ fill it through the workspaces web interface `WorkspaceViewKey`:
   and New workspace are still available.
 - `setStatus` sets a React hook that returns one status line per workspace, with the row's open chats in `chats`
   (label, hint, icon, and whether it works). The agents module subscribes to
-  `agents:list`, which sends a snapshot on subscription and updates as chats are created or change. Reconnection
-  supplies a fresh snapshot. A busy, starting, or waiting stage agent of the workspace wins first: "Working:
-  <title>" (tone `run`), or "Waiting for a free agent slot" (tone `warn`), since the worker chat of a pipeline or a
+  `agents:live`, the internal list of open chats in active and parked workspaces. The agents module builds membership
+  at startup and adds new chats on creation. Close and committed archive send `removed` events. Reconnection
+  replaces the list with a fresh snapshot. `agents:list` and unscoped REST still include archived history.
+  A busy, starting, or waiting stage agent of the workspace wins first: "Working: <title>" (tone `run`), or
+  "Waiting for a free agent slot" (tone `warn`), since the worker chat of a pipeline or a
   run lane sits stopped while stages work. A stage that works beats one that waits. An idle, stopped, or failed
   stage agent never shows. Otherwise the status line follows the active orchestrator chat. When that chat is idle or
   stopped and waits for the user, or has a dialog open while busy (`waitShows`, section 11b), the line says "Waiting

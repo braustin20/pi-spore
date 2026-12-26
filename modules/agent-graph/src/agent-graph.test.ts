@@ -26,7 +26,7 @@ import type {
   PipelineTurn,
   Run,
 } from "@pi-spore/shared";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { agentGraphModule, GRAPH_TOPIC } from "./server.js";
 
 const FAKE_PI = fileURLToPath(new URL("../../agents/test-fixtures/fake-pi.mjs", import.meta.url));
@@ -489,8 +489,10 @@ describe("the agent graph", () => {
     const mark = events(server).length;
     await json(await server.request("POST", `/api/workspaces/${workspaceId}/archive`, {}));
 
-    expect(await graph(server)).toEqual([]);
     await until(() => events(server).length > mark && events(server).at(-1)?.trees.length === 0);
+    const reads = vi.spyOn(server.store, "get");
+    expect(await graph(server)).toEqual([]);
+    expect(reads.mock.calls.filter(([sql]) => sql.includes("agents_deliveries"))).toEqual([]);
   });
 
   it("ends every member of the group a stopped run was in, not only the first", async () => {
