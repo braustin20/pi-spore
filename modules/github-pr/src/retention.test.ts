@@ -15,9 +15,11 @@ import { runsModule } from "@pi-spore/mod-runs/server";
 import { vcsFolderModule } from "@pi-spore/mod-vcs-folder/server";
 import { vcsGitModule } from "@pi-spore/mod-vcs-git/server";
 import { workspacesModule } from "@pi-spore/mod-workspaces/server";
+import type { ServerModule } from "@pi-spore/module-api";
 import { createTestServer, type TestServer } from "@pi-spore/server-core/testing";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createGithubPrModule } from "./server.js";
+import { inspectionPackets } from "./task-proposals.js";
 
 const FAKE_PI = fileURLToPath(new URL("../../agents/test-fixtures/fake-pi.mjs", import.meta.url));
 
@@ -46,7 +48,11 @@ afterEach(async () => {
   rmSync(scratch, { recursive: true, force: true });
 });
 
-async function start(startAt: number, firstId = 0): Promise<TestServer> {
+async function start(
+  startAt: number,
+  firstId = 0,
+  extra: ServerModule[] = [],
+): Promise<TestServer> {
   const agents = createAgentsModule({
     pi: { command: process.execPath, args: [FAKE_PI] },
     resourceArgs: async () => ["--no-extensions"],
@@ -70,6 +76,7 @@ async function start(startAt: number, firstId = 0): Promise<TestServer> {
       bridgeModule,
       kanbanModule,
       createGithubPrModule({ gh: { command: process.execPath, args: ["unused"] } }),
+      ...extra,
     ],
     { home, startAt, firstId },
   );
@@ -216,6 +223,50 @@ it("recovers both task proposals when cancelling failed planner deliveries durin
 });
 
 describe("github-pr retention", () => {
+  it("drops populated inspection packets for deleted workspaces and planner chats", async () => {
+    const first = await start(START);
+    const { workspaceId } = await makeWorkspace(first, "old");
+    const planner = await makeWorkspace(first, "planner");
+    const { agent } = await ok<{ agent: { id: string } }>(
+      await first.request("POST", "/api/agents", { workspaceId: planner.workspaceId }),
+      201,
+    );
+    first.store.run(
+      "UPDATE agents_agents SET active = 0, closed = 1, closed_at = ? WHERE id = ?",
+      START,
+      agent.id,
+    );
+    await archive(first, workspaceId);
+    await stop();
+
+    let packets!: ReturnType<typeof inspectionPackets>;
+    const read = (version: string, value: string) =>
+      packets.read(
+        {
+          version,
+          workspace_id: version === "workspace" ? workspaceId : "active",
+          requester_id: "requester",
+          planner_id: version === "chat" ? agent.id : "other",
+        },
+        planner.workspaceId,
+        async () => value,
+      );
+    await start(START + 31 * DAY, 1000, [
+      {
+        id: "packet-probe",
+        requires: ["agents", "workspaces"],
+        core: false,
+        async setup(host) {
+          packets = inspectionPackets(host);
+          for (const id of ["workspace", "chat", "unrelated"]) await read(id, "cached");
+        },
+      },
+    ]);
+    expect(await read("workspace", "fresh")).toBe("fresh");
+    expect(await read("chat", "fresh")).toBe("fresh");
+    expect(await read("unrelated", "fresh")).toBe("cached");
+  });
+
   it("deletes the PR records of an archived workspace past the limit", async () => {
     const { server, workspaceId } = await archivedThenRestarted(31);
 

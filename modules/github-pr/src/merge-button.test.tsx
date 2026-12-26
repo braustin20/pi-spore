@@ -55,11 +55,17 @@ async function render(shown: PrStatus) {
   githubPrWeb.setup({ use: () => view } as unknown as WebHost);
   if (!tab) throw new Error("the github-pr module did not add its tab");
   const Tab = tab;
-  const send = vi.fn(async () => shown);
+  const send = vi.fn(async (_method: string, path: string) =>
+    path.endsWith("/update-preview") ? { diff: "pending", blocked: "Needs review" } : shown,
+  );
+  let publish!: (status: PrStatus) => void;
   const api = {
     get: async () => shown,
     send,
-    subscribe: () => () => {},
+    subscribe: (_topic: string, notify: (raw: unknown) => void) => {
+      publish = (status) => notify({ type: "status", status });
+      return () => {};
+    },
   } as unknown as ApiClient;
   container = document.body.appendChild(document.createElement("div"));
   await act(async () => {
@@ -75,8 +81,34 @@ async function render(shown: PrStatus) {
     (candidate) => candidate.textContent === "Merge",
   );
   if (!button) throw new Error("the Merge button did not render");
-  return { button, send };
+  return { button, send, publish };
 }
+
+it("keeps the update preview across watch polls until a tip changes or the user refreshes", async () => {
+  const shown = status();
+  shown.task = {
+    repository: "owner/repo",
+    armed: false,
+    revoked: false,
+    locked: false,
+    detail: "Open",
+  };
+  shown.local.headId = "b".repeat(40);
+  const { send, publish } = await render(shown);
+  await act(async () => publish({ ...shown, watch: { ...shown.watch, polledAt: 10 } }));
+  expect(send).toHaveBeenCalledExactlyOnceWith(
+    "POST",
+    "github-pr/workspaces/W1/update-preview",
+    {},
+  );
+  shown.local = { ...shown.local, headId: "c".repeat(40) };
+  await act(async () => publish({ ...shown }));
+  expect(send).toHaveBeenCalledTimes(2);
+  await act(async () =>
+    container?.querySelector<HTMLButtonElement>('[aria-label="Refresh from GitHub"]')?.click(),
+  );
+  expect(send).toHaveBeenCalledTimes(3);
+});
 
 describe("the Merge button", () => {
   it("is disabled while the PR cannot merge", async () => {

@@ -143,6 +143,40 @@ function inspection(
   return `${JSON.stringify(packet, null, 2)}\n${comparison}`;
 }
 
+type PacketOwner = Pick<Row, "workspace_id" | "requester_id" | "planner_id" | "version">;
+
+export function inspectionPackets(host: ServerHost) {
+  // Version covers both the approval and its evidence digest. Share even concurrent page requests.
+  const packets = new Map<
+    string,
+    { workspaces: string[]; chats: string[]; text: Promise<string> }
+  >();
+  const forget = (kind: "workspaces" | "chats", id: string) => {
+    for (const [version, packet] of packets) {
+      if (packet[kind].includes(id)) packets.delete(version);
+    }
+  };
+  host.use(WorkspacesKey).beforeDeleteWorkspace(async ({ id }) => forget("workspaces", id));
+  host.use(AgentsKey).beforeDeleteChat((id) => forget("chats", id));
+  return {
+    delete: (version: string) => packets.delete(version),
+    read(owner: PacketOwner, plannerWorkspaceId: string, build: () => Promise<string>) {
+      const cached = packets.get(owner.version);
+      if (cached) return cached.text;
+      const text = build().catch((error) => {
+        packets.delete(owner.version);
+        throw error;
+      });
+      packets.set(owner.version, {
+        workspaces: [owner.workspace_id, plannerWorkspaceId],
+        chats: [owner.requester_id, owner.planner_id],
+        text,
+      });
+      return text;
+    },
+  };
+}
+
 export function registerTaskProposals(
   host: ServerHost,
   options: {
@@ -240,8 +274,7 @@ export function registerTaskProposals(
     context: (caller) => context(caller, checking.getStore()),
   });
 
-  // Version covers both the approval and its evidence digest. Share even concurrent page requests.
-  const packets = new Map<string, Promise<string>>();
+  const packets = inspectionPackets(host);
   function finish(
     row: Row,
     reason: string,
@@ -392,13 +425,9 @@ export function registerTaskProposals(
   });
   // A restarted server cannot prove which pages the interrupted turn received.
   reconcile("restart");
-  agents.beforeDeleteChat((id) => {
-    const deleted = store.all<{ version: string }>(
-      "DELETE FROM github_pr_proposals WHERE requester_id = ? RETURNING version",
-      id,
-    );
-    for (const row of deleted) packets.delete(row.version);
-  });
+  agents.beforeDeleteChat((id) =>
+    store.run("DELETE FROM github_pr_proposals WHERE requester_id = ?", id),
+  );
 
   function pending(caller: BridgeCaller, input: Pick<ReadTaskPr, "approvalId" | "version">) {
     const row = load(input.approvalId);
@@ -448,15 +477,7 @@ export function registerTaskProposals(
   bridge.setTaskPrTools({
     async read(caller, input) {
       const original = pending(caller, input);
-      let reading = packets.get(original.version);
-      if (!reading) {
-        reading = packet(original).catch((error) => {
-          packets.delete(original.version);
-          throw error;
-        });
-        packets.set(original.version, reading);
-      }
-      const text = await reading;
+      const text = await packets.read(original, caller.workspaceId, () => packet(original));
       return store.transaction(() => {
         const row = pending(caller, input);
         const { offset } = input;

@@ -259,7 +259,7 @@ function PendingUpdate({
     return () => {
       active = false;
     };
-  }, [api, status]);
+  }, [api, status.workspaceId]);
   const target = preview?.target;
   return (
     <section
@@ -314,10 +314,12 @@ function PendingUpdate({
 function PrView({
   status,
   pr,
+  refresh,
   act,
 }: {
   status: PrStatus;
   pr: PullRequest;
+  refresh: number;
   act: (method: "POST" | "DELETE", suffix: string, body: unknown) => Promise<boolean>;
 }) {
   const { confirm, dialog } = useConfirm();
@@ -454,7 +456,22 @@ function PrView({
         </section>
       )}
       {task && !task.locked && pr.state === "open" && unpushed && (
-        <PendingUpdate status={status} pr={pr} busy={busy} push={pushUpdate} />
+        <PendingUpdate
+          key={JSON.stringify([
+            status.workspaceId,
+            task.repository,
+            pr.number,
+            pr.line,
+            pr.base,
+            pr.headId,
+            status.local.headId,
+            refresh,
+          ])}
+          status={status}
+          pr={pr}
+          busy={busy}
+          push={pushUpdate}
+        />
       )}
       {!task && pr.state === "open" && unpushed && (
         <Notice tone="warn">
@@ -622,6 +639,7 @@ function PrView({
 /** The PR tab: publish the branch, then the PR's state, checks, and watch. */
 function PrTab({ workspace }: { workspace: Workspace }) {
   const { status, error, loading, load, act } = usePrStatus(workspace, true);
+  const [refresh, setRefresh] = useState(0);
   const publish = status && !status.pr && status.publishable && (
     <PublishForm key={workspace.id} status={status} workspace={workspace} act={act} />
   );
@@ -636,7 +654,7 @@ function PrTab({ workspace }: { workspace: Workspace }) {
             size="icon-sm"
             variant="ghost"
             aria-label="Refresh from GitHub"
-            onClick={() => void load(true)}
+            onClick={() => void load(true).then(() => setRefresh((n) => n + 1))}
           >
             <RefreshCw />
           </Button>
@@ -657,7 +675,7 @@ function PrTab({ workspace }: { workspace: Workspace }) {
         ) : (
           publish
         )}
-        {status?.pr && <PrView status={status} pr={status.pr} act={act} />}
+        {status?.pr && <PrView status={status} pr={status.pr} refresh={refresh} act={act} />}
         {status && !status.pr && !status.publishable && (
           <EmptyState icon={GitPullRequest} title="No pull request">
             {status.reason}
