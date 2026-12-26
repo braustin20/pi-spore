@@ -54,20 +54,12 @@ const ownershipUnavailable = (role: string) =>
   new ApiError(503, "checkout_unavailable", `Cannot verify the original active ${role} worktree.`);
 
 export function refuseInactiveConflict(
-  {
-    workspaces,
-    laneLookup,
-  }: {
-    workspaces: Workspaces;
-    laneLookup: Parameters<Pipelines["setLaneLookup"]>[0] | undefined;
-  },
+  laneLookup: Readers["laneLookup"],
   workspaceId: string,
   brief: string,
 ): void {
   const first = brief.split("\n", 1)[0] ?? "";
   if (!/^PR-conflict\b/.test(first)) return;
-  const workspace = workspaces.get(workspaceId);
-  if (workspace.state === "active") return;
   const role = laneLookup?.(workspaceId) ? "lane" : "ordinary";
   throw ownershipRefusal(role, "it is inactive", "conflict_inactive");
 }

@@ -3819,7 +3819,7 @@ export const pipelinesModule: ServerModule = {
         );
       }
       if (workspace.state !== "active") {
-        refuseInactiveConflict({ workspaces, laneLookup }, workspace.id, request.brief);
+        refuseInactiveConflict(laneLookup, workspace.id, request.brief);
         throw new ApiError(
           409,
           "workspace_not_active",
