@@ -68,7 +68,12 @@ import {
 } from "./contract.js";
 import { type AddedLines, type DiffRender, NO_DIFF, renderDiff } from "./diff.js";
 import { cutPipeline, loadPipelines, ROUTE_MODEL } from "./files.js";
-import { conflictPrompt, verifyPrConflict, verifyPrConflictWithEvidence } from "./pr-conflict.js";
+import {
+  conflictPrompt,
+  refuseInactiveConflict,
+  verifyPrConflict,
+  verifyPrConflictWithEvidence,
+} from "./pr-conflict.js";
 import {
   type PrReview,
   requireApprovals,
@@ -3814,6 +3819,7 @@ export const pipelinesModule: ServerModule = {
         );
       }
       if (workspace.state !== "active") {
+        refuseInactiveConflict({ workspaces, laneLookup }, workspace.id, request.brief);
         throw new ApiError(
           409,
           "workspace_not_active",

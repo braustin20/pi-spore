@@ -9,6 +9,7 @@ import {
   openServer,
   pipelines,
   publish,
+  scratch,
   server,
   setUp,
   until,
@@ -44,10 +45,10 @@ async function conflict() {
   };
 }
 
-function makeLegacy(path: string, id: string) {
+function makeLegacy(path: string, id: string, extraBirth = 0) {
   const root = statSync(path, { bigint: true });
   const marker = statSync(join(path, ".git"), { bigint: true });
-  const createdAt = Math.max(Number(root.birthtimeMs), Number(marker.birthtimeMs)) + 1;
+  const createdAt = Math.max(Number(root.birthtimeMs), Number(marker.birthtimeMs), extraBirth) + 1;
   server.store.run(
     "UPDATE workspaces_workspaces SET checkout_identity = NULL, created_at = ? WHERE id = ?",
     createdAt,
@@ -87,6 +88,98 @@ it("offers one Home approval for a verified pre-migration ordinary checkout", as
   );
   expect(approved.status).toBe(200);
   expect(git(path, "cat-file", "-t", request.baseOid)).toBe("commit\n");
+});
+
+it("reports an inactive ordinary conflict before the generic start refusal", async () => {
+  const { id, brief } = await conflict();
+  const askingAgentId = await worker(id);
+  server.store.run("UPDATE workspaces_workspaces SET state = 'parked' WHERE id = ?", id);
+
+  await expect(
+    pipelines.start(id, { pipeline: "light", brief, askingAgentId }),
+  ).rejects.toMatchObject({
+    status: 409,
+    code: "conflict_inactive",
+    message: "Expected the original active ordinary worktree: it is inactive.",
+  });
+  await expect(
+    pipelines.start(id, { pipeline: "light", brief: "ordinary work", askingAgentId }),
+  ).rejects.toMatchObject({ code: "workspace_not_active" });
+  expect(server.services.jobs.list({ kind: "pipelines.stage", key: id })).toEqual([]);
+});
+
+it("refuses a pending Home approval after a real checkout marker replacement", async () => {
+  const { id, path, brief } = await conflict();
+  const askingAgentId = await worker(id);
+  const marker = join(path, ".git");
+  const markerText = readFileSync(marker, "utf8");
+  const originalMarker = join(scratch, "original-git-marker");
+  const replacementMarker = join(scratch, "replacement-git-marker");
+  writeFileSync(replacementMarker, markerText);
+  makeLegacy(path, id, Number(statSync(replacementMarker, { bigint: true }).birthtimeMs));
+  const original = statSync(marker, { bigint: true });
+  const run = await pipelines.start(id, { pipeline: "light", brief, askingAgentId });
+  expect(run.state).toBe("waiting_user");
+  const response = await server.request("GET", "/api/attention/approvals?state=open");
+  const { approvals } = (await response.json()) as {
+    approvals: { id: string; kind: string; subject: { runId: string } }[];
+  };
+  const approval = approvals.find(
+    (entry) => entry.kind === "pipeline-legacy-conflict" && entry.subject.runId === run.id,
+  );
+  if (!approval) throw new Error("Missing legacy conflict approval");
+  const registration = () =>
+    server.store.get<{
+      path: string;
+      line: string | null;
+      base: string | null;
+      project_id: string;
+      isolation: string;
+      state: string;
+      checkout_identity: string | null;
+    }>(
+      "SELECT path, line, base, project_id, isolation, state, checkout_identity FROM workspaces_workspaces WHERE id = ?",
+      id,
+    );
+  const before = registration();
+  if (!before) throw new Error("Missing workspace registration");
+  expect(before).toMatchObject({ path, state: "active", checkout_identity: null });
+  expect(git(path, "status", "--porcelain").trim()).toBe("");
+
+  renameSync(marker, originalMarker);
+  renameSync(replacementMarker, marker);
+  expect(statSync(marker, { bigint: true }).ino).not.toBe(original.ino);
+  expect(readFileSync(marker, "utf8")).toBe(markerText);
+  expect(registration()).toEqual(before);
+  expect(git(path, "status", "--porcelain").trim()).toBe("");
+
+  const refused = await server.request(
+    "POST",
+    `/api/attention/approvals/${approval.id}/approve`,
+    {},
+  );
+  expect(refused.status).toBe(409);
+  expect(await refused.json()).toMatchObject({ error: { code: "conflict_changed" } });
+  expect((await pipelines.get(run.id)).state).toBe("stopped");
+  expect((await pipelines.get(run.id)).workerAgentId).toBeUndefined();
+  expect(server.services.jobs.list({ kind: "pipelines.stage", key: id })).toEqual([]);
+  expect(registration()?.checkout_identity).toBeNull();
+  expect(git(path, "status", "--porcelain").trim()).toBe("");
+
+  unlinkSync(marker);
+  renameSync(originalMarker, marker);
+  expect(statSync(marker, { bigint: true }).ino).toBe(original.ino);
+  expect(registration()).toEqual(before);
+  expect(git(path, "status", "--porcelain").trim()).toBe("");
+  const replay = await server.request(
+    "POST",
+    `/api/attention/approvals/${approval.id}/approve`,
+    {},
+  );
+  expect(replay.status).toBe(409);
+  expect((await pipelines.get(run.id)).state).toBe("stopped");
+  expect(server.services.jobs.list({ kind: "pipelines.stage", key: id })).toEqual([]);
+  expect(registration()?.checkout_identity).toBeNull();
 });
 
 it("declines a legacy attempt once without dispatch or adoption", async () => {
