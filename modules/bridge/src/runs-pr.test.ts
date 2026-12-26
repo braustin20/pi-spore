@@ -360,6 +360,11 @@ describe("the run PR", () => {
       "integration owner worktree: its legacy ownership record is missing",
     );
     const lane = await laneOf(server, run.id, id);
+    expect(lane).toMatchObject({
+      state: "starting",
+      launchJobId: job().id,
+      blocked: expect.stringMatching(/ownership.*Retry/),
+    });
     const workspace = await workspaceOf(server, lane.workspaceId as string);
     makeLegacy(server, workspace);
     server.services.jobs.retry(job().id);
@@ -367,6 +372,58 @@ describe("the run PR", () => {
     expect(job().error).toContain("lane worktree: its legacy ownership record is missing");
     expect(await openApprovals(server)).toEqual([]);
     expect(server.services.jobs.list({ kind: "pipelines.stage", key: workspace.id })).toEqual([]);
+  });
+
+  it("notifies the current coordinator per refused launch and verifies the same target on Retry", async () => {
+    const { server, run, caller, folder, chatId } = await finishedRun("retry");
+    const { brief, baseOid } = diverge(folder, run.line);
+    await artifacts.write({ scope: "workspace", id: run.workspaceId }, "repair.md", brief);
+    const vcs = projects.vcsFor(await projects.get(run.projectId));
+    const refusal = new Error("private verifier output");
+    vi.spyOn(vcs, "verifyConflict").mockRejectedValueOnce(refusal).mockRejectedValueOnce(refusal);
+    const { id } = await startLane(run, caller, "repair", {
+      brief: "repair.md",
+      pipeline: "default",
+    });
+    const job = () => laneJob(server, id);
+    const lane = () => laneOf(server, run.id, id);
+    const retry = async () => json(await server.request("POST", `/api/jobs/${job().id}/retry`));
+    await until(() => job().attempts === 1);
+    const blocked = await lane();
+    expect(blocked.blocked).toMatch(/approval.*Retry/);
+    const notice = await deliveredWith(server, chatId, "Launch blocked");
+    expect(notice).toContain(id);
+    expect(notice).toContain(blocked.blocked);
+    expect(notice).not.toContain(refusal.message);
+    await stopped(server, chatId);
+    const next = await newWorkerChat(server, run.workspaceId);
+    await deliveredWith(server, next, "coordinator of the run");
+    await retry();
+    expect(job()).toMatchObject({ state: "running", attempts: 1, error: null });
+    expect((await lane()).blocked).toBeUndefined();
+    await until(() => job().attempts === 2);
+    await deliveredWith(server, next, "Launch blocked");
+    await retry();
+    await until(async () => (await lane()).state === "running");
+    const started = await lane();
+    expect(started.blocked).toBeUndefined();
+    expect(started).not.toHaveProperty("launchJobId");
+    const worker = await laneWorker(server, started);
+    expect(await deliveredWith(server, worker.agentId, "Server-verified PR conflict")).toContain(
+      baseOid,
+    );
+    const { runs } = await json<{ runs: PipelineRun[] }>(
+      await server.request("GET", `/api/pipelines/workspaces/${started.workspaceId}/runs`),
+    );
+    expect(runs).toHaveLength(1);
+    expect(runs[0]?.turns).toHaveLength(1);
+    for (const agent of [chatId, next]) {
+      expect(
+        (await chat(server, agent)).filter(
+          (line) => line.startsWith("user: ") && line.includes("Launch blocked"),
+        ),
+      ).toHaveLength(1);
+    }
   });
 
   it("does not integrate a resolution rejected by review", { timeout: 15_000 }, async () => {

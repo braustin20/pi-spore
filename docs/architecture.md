@@ -689,7 +689,10 @@ See [ADR 0004](decisions/0004-state-in-sqlite.md).
     ones, so deliveries keep their order. `jobs.wake(kind, key)` makes waiting jobs due again; a wake during a
     running step applies when it settles. A step that throws makes its job `waiting` with the error; waiting jobs
     run again on a wake, a retry, and a server start. `jobs.retry(id)` does the same for one job; a module can retry
-    only jobs of its own kinds.
+    only jobs of its own kinds. With `parkOnFailure`, an unscheduled wait with an error stays parked across
+    wakes and restarts. Resume emits the waiting job for reconciliation. Retry runs the policy's optional
+    `beforeRetry` hook first. A throw leaves the job parked. Otherwise Retry clears the error but retains
+    the attempt count until the step succeeds. Normal waits and cut-off work follow the usual rules.
   - After every module's setup, the runner resumes running and waiting jobs on the step they were on, so a
     committed step never runs again. A delayed step keeps its due time. Jobs of a kind no enabled module defines
     are left as they are.
@@ -1510,6 +1513,13 @@ The `runs` module (not core, requires `projects`, `workspaces`, `agents`, `artif
 - **Blocked lanes.** A lane's pipeline run that blocks tells the coordinator once per new error (section 8). The lane
   view carries `pipelineRunId` and the pipeline's `blocked` text; it is not a lane state. `PipelinesKey.onChange`
   republishes `runs:list` when a lane's pipeline changes, so the block shows and clears live.
+  If `launch` fails before the pipeline starts, the lane stays `starting` with safe `blocked` guidance in
+  the view and `run_status`. Only the view adds `launchJobId`. A revision's prior pipeline is not current.
+  Launch opts into `parkOnFailure` (section 6). Runs records the job ID and attempt in `runs_lanes.launch_notice`
+  and enqueues one continuation to the current coordinator in the same transaction. Restart, coordinator
+  handover and explicit Retry catch up any missing notice, including for older waits. Retry cannot clear
+  a failure while its notice still cannot be queued. This applies to running and finished runs, not cancelled runs
+  ([ADR 0261](decisions/0261-park-failed-lane-launches.md)).
 - **Status** (`run_status`). `RunsKey.status` (bridge `GET /api/bridge/run-status/:id`) returns the run's state and
   each lane: id, name, wave, state, workspace name, the pipeline's current stage and round, `blocked`, the last
   message, and the diff path once it has one. Only an agent in the run workspace or in one of its lanes' may call
@@ -1525,12 +1535,13 @@ The `runs` module (not core, requires `projects`, `workspaces`, `agents`, `artif
   those publishes; a throw is logged and the other listeners still run.
 - Web: a Runs page (`#/runs`, under More) with a start form and every run's state and lanes by wave, and a run panel
   on a run workspace (the same card) or a lane workspace (a link to its run). A blocked lane shows `Blocked`, the
-  error, and Retry, which calls the pipeline's retry route. A running run's card has Cancel, with
+  error, and Retry, which calls the pipeline's retry route. A blocked launch instead shows `Launch blocked`
+  and Retry posts to `/api/jobs/:launchJobId/retry`. A running run's card has Cancel, with
   a confirm that names what stops. Home shows a `run-pr` approval with the head and base and an editable title and
   body. The body shows as rendered Markdown, with Preview and Edit buttons.
 - **Run tab.** This read-only workspace tab follows `runs:list` and `pipelines:<workspace>` for the open
   workspace and the selected coordinator's lane workspaces. It defaults to the workspace's coordinator run,
-  otherwise the active or latest local pipeline. The selector also offers a lane's parent run and earlier
+  a starting lane's parent run, or the active or latest local pipeline. The selector also offers the parent and earlier
   local executions. An explicit choice lasts while the tab stays mounted in this workspace.
   - Activity orders run, lane, lane question and execution creation, turn reports (including verdicts and
     fixes), and execution ends by their recorded times, breaking ties by event kind and source id. The tab

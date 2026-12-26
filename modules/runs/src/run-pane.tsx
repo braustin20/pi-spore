@@ -111,7 +111,14 @@ export function RunPane({
   const options = [...(related ?? []), ...(local ?? [])].map((item) => choice(item, workspace));
   const current =
     options.find((option) => option.key === selection) ??
-    options.find(({ context }) => "run" in context && context.run.workspaceId === workspace.id) ??
+    options.find(
+      ({ context }) =>
+        "run" in context &&
+        (context.run.workspaceId === workspace.id ||
+          context.run.lanes.some(
+            (lane) => lane.workspaceId === workspace.id && lane.state === "starting",
+          )),
+    ) ??
     options.find(({ context }) => !("run" in context) && active(context)) ??
     options.find(({ context }) => !("run" in context)) ??
     options[0];

@@ -270,6 +270,27 @@ it("orders parallel lane handoffs and targets the blocking finding, stalled turn
   expect(links()).not.toContain("#/workspaces/export/chats/coordinator");
 });
 
+it("shows a blocked launch rather than the previous stage in the overview and agents", async () => {
+  const { send, agents, links } = await mount("export");
+  const blocked = "Confirm approval before Retry.";
+  const starting = lane("Download", "button", "starting");
+  await send("runs:list", {
+    ...parent,
+    state: "finished",
+    lanes: [{ ...starting, blocked, launchJobId: "job" }],
+  });
+  await send("pipelines:export");
+  await send("pipelines:button", download);
+  expect(page.textContent).toContain("Launch blocked");
+  expect(page.textContent).toContain(blocked);
+  await agents();
+  expect(page.querySelector("section")?.textContent).toContain(blocked);
+  expect(links().some((link) => link?.includes("button1"))).toBe(false);
+  await send("runs:list", { ...parent, lanes: [starting] });
+  expect(page.textContent).not.toContain(blocked);
+  expect(page.textContent).toContain("Starting");
+});
+
 it("keeps observed attempts and the reader's row through replay, then isolates context and workspace changes", async () => {
   const { send, select, open, listeners } = await mount("csv");
   await send("pipelines:csv", { ...single, workspaceId: "csv" }, writer);

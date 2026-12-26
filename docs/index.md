@@ -362,6 +362,7 @@ section, update this map in the same change.
   to the live graph. Accepted; amends 0176.
 - [0260](decisions/0260-verified-legacy-conflict-recovery.md): One verified legacy ordinary checkout may repair
   one exact PR conflict after Home approval. Accepted; amends 0258.
+- [0261](decisions/0261-park-failed-lane-launches.md): Failed lane launches wait for explicit Retry. Accepted.
 
 ## Hermes operator docs
 

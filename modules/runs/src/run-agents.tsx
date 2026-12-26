@@ -1,10 +1,11 @@
 import type { Lane, PipelineRun, PipelineTurn } from "@pi-spore/shared";
 import { Chip, type Tone } from "@pi-spore/ui";
 import type { Ref } from "react";
-import { active, lanePipeline, type Pipelines } from "./run-data.js";
+import { active, type Pipelines } from "./run-data.js";
 import {
   type Context,
   coordinatorStatus,
+  currentLane,
   type Destinations,
   laneStatus,
   latestGates,
@@ -22,6 +23,7 @@ const tones: Record<string, Tone> = {
   Merged: "ok",
   "PR opened": "ok",
   Blocked: "warn",
+  "Launch blocked": "warn",
   "Waiting for you": "warn",
   "Waiting for answer": "warn",
   "Changes requested": "warn",
@@ -210,7 +212,7 @@ export function Agents({
             key={lane.id}
             ref={focusLane === lane.id ? focusGroup : undefined}
             lane={lane}
-            pipeline={lanePipeline(lane, pipelines)}
+            pipeline={currentLane(run, lane, pipelines).pipeline}
             links={links}
           />
         ))}
