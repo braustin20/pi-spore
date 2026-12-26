@@ -133,7 +133,7 @@ describe("the sidebar", () => {
     ]);
     const trigger = app.querySelector<HTMLButtonElement>("header button");
     expect(app.querySelector("header")?.hasAttribute("data-hide-while-typing")).toBe(false);
-    expect(app.querySelector("header")?.textContent).toBe("Home");
+    expect(app.querySelector("header")?.textContent).toBe("pi-spore");
     act(() => update(123));
     expect(trigger?.getAttribute("aria-label")).toContain("123");
     expect(trigger?.textContent).toBe("99+");
@@ -196,7 +196,7 @@ describe("the sidebar", () => {
     createdAt: 0,
   };
   function workspacePages() {
-    const pages = [page("/")];
+    const pages: WebPage[] = [{ ...page("/"), component: () => <h1>Home</h1> }];
     workspacesWeb.setup({
       provide: () => {},
       addPage: (page: WebPage) => pages.push(page),
@@ -213,6 +213,8 @@ describe("the sidebar", () => {
       async () => (stalled ? new Promise(() => {}) : { projects: [project] }),
       () => () => {},
     );
+    expect(app.querySelector("main h1")?.textContent).toBe("Home");
+    expect(window.location.hash).toBe("");
     stalled = true;
     await act(async () => app.querySelector<HTMLButtonElement>("header button")?.click());
     const resume = () =>

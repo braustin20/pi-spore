@@ -480,7 +480,14 @@ function Shell({ pages, sidebar }: { pages: readonly ShellPage[]; sidebar?: Side
             )}
             <div ref={setSlot} className="min-w-0 flex-1">
               <div className="hidden items-center gap-2 only:flex">
-                <span className="min-w-0 flex-1 truncate font-semibold">{title}</span>
+                {phone && path === "/" && found ? (
+                  <span className="flex min-w-0 flex-1 items-center gap-2 text-[17px] font-semibold tracking-tight">
+                    <SporeLogo className="size-6 text-accent" />
+                    pi-spore
+                  </span>
+                ) : (
+                  <span className="min-w-0 flex-1 truncate font-semibold">{title}</span>
+                )}
                 <Button
                   variant="ghost"
                   size="icon"

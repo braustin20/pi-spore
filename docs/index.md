@@ -34,8 +34,8 @@ section, update this map in the same change.
 - [10. Model routing](architecture.md#10-model-routing): the `spore/auto` router, ladders, the local queue, and
   calibration.
 - [11a. Usage module](architecture.md#11a-usage-module): plan usage windows for Claude and Codex.
-- [11b. Home and questions (attention module)](architecture.md#11b-home-and-questions-attention-module): Home,
-  questions, workspace inquiries, local Project Agent threads, approvals, and notifications.
+- [11b. Home and questions (attention module)](architecture.md#11b-home-and-questions-attention-module): Home
+  counts, active work, recent completions, questions, workspace inquiries, Project Agent threads, approvals and notifications.
 - [11c. Terminals](architecture.md#11c-terminals): PTY terminals in workspace folders.
 - [11d. Changes](architecture.md#11d-changes): the Changes tab and how it reads a workspace's changes.
 - [11e. Pull requests](architecture.md#11e-pull-requests): the `github-pr` module, the PR tab, the PR watch, and

@@ -137,7 +137,8 @@ not built in v1.
 - R5.8 One resizable, collapsible sidebar, or the same destinations in a phone drawer, connects projects,
   workspaces and lanes. Project names open chat. Separate buttons fold branches. Keyboard search includes Runs.
   Workspaces opens a grouped list, including when filtered by project. Graph and List keep that filter and
-  support direct links and Back.
+  support direct links and Back. Switching pages in a tab keeps each chat’s draft, attachments and reading
+  position.
 
 ## R6. Review pipelines
 
@@ -305,10 +306,12 @@ not built in v1.
 
 ## R15. Attention
 
-- R15.1 A Home page shows what needs the user across projects: waiting for input, questions, approvals, extension
-  dialogs, failures, and running work. Home links to every Project Agent in this browser's visit order, including
-  read-only visits. Unvisited projects follow in directory order. Each project shows its agent's status separately
-  from the count of running workspaces, which expand in place. Background activity never reorders projects. A
+- R15.1 A fresh launch opens Home. An open conversation, direct link or push destination takes precedence.
+  Show questions, approvals, extension dialogs, failures, notices and interrupted jobs first. Count these
+  separately from unread completions and ongoing work. A wait for another agent is not a user decision.
+  Keep recent Project Agents, active workspaces and recent completions visible when caught up. Link to both
+  full directories. Order project shortcuts by visits in this browser, including read-only visits. Unvisited
+  projects follow in directory order. Background activity never reorders projects. A
   Project Agent escalation for ordinary work is one Home question linked to the original asking chat;
   explicit closure and delivery failures are visible there too. If a delegated plan cannot be confirmed by the
   planner, show the actual named confirmation and original artifact links once. Only explicit Yes grants consent.

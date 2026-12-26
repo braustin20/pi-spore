@@ -58,7 +58,7 @@ it("distinguishes shared Local from a remote assistant named Local on Home and s
   attentionWeb.setup({
     api,
     use: () => ({
-      useProjectAgentData: () => ({ projects: [], workspaces: [] }),
+      useNavigation: () => [],
       addChatPanel() {},
       setUserWaits() {},
     }),
@@ -85,6 +85,12 @@ it("distinguishes shared Local from a remote assistant named Local on Home and s
         </ApiContext>,
       ),
     );
+    await act(async () => {
+      for (const button of container.querySelectorAll<HTMLButtonElement>(
+        'button[aria-expanded="false"]',
+      ))
+        button.click();
+    });
     expect(container.textContent).toContain(text);
     expect(container.textContent).toContain("Atlas · From Local (shared with all local clients)");
     expect(container.textContent).toContain("Atlas · From remote assistant Local");

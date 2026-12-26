@@ -101,11 +101,14 @@ Status colors are kept apart from the accent, so "selected" never reads as "ok" 
   Desktop shows Handoffs and Sessions on the left and the selected record on the right. Phones start on the
   list; a row opens its detail with a back link. Requests, results and saved prompts are plain text. A disclosure
   explains where to find full replies. A missing record shows recovery guidance, never another record.
-- **Home:** the Project Agents panel links to the directory with **All agents →**. Each project name opens its
-  agent. The status sits beside the name on desktop and below it on phones. The running workspace count opens
-  an indented list with workspace and chat links, extra chat count, activity, status and time. On phones the
-  44 px button says “2 workspaces” with the full accessible label. “No running work” is plain text.
-- **Agents:** the centered directory and the switcher group Projects and External. Each external row shows
+- **Home:** Needs you comes first. Each summary opens its full request and actions in place. A compact
+  caught-up message replaces the stack when nothing needs action. The navigation badge matches Needs you
+  and excludes unread completions. In progress shows live workspace statuses. The chevron reveals chat activity and a chat link.
+  Recently completed links to unread replies with a separate Dismiss action. Three recent Project Agents
+  complement the desktop sidebar. On phones these shortcuts come before Workspaces, and the bar shows the
+  logo and name. Both sections have an All link.
+- **Agents:** the centered directory shows active workspace counts beside project identities, a Workspaces
+  link and a folded External agents list. The switcher groups Projects and External. Each external row shows
   the assistant above the project. Conversations have no second sidebar or Details. Phone chats link to the
   directory through Projects & agents. Memory has a switcher for changing projects without opening a chat.
   Resume Agents opens the last successful view or the directory if it is no longer available.
@@ -149,11 +152,11 @@ Status colors are kept apart from the accent, so "selected" never reads as "ok" 
   Chat actions includes Close this chat. Project Agent chats have no tabs or work strip below the bar.
   Workspace Chat actions starts with Workspace tools: Details, then the registered tabs in order.
   A tool opens over the chat. Switch tabs inside the sheet or tap Back to return to the same draft.
-  Switching chats keeps unsent images in memory until leaving that workspace or Project Agent chat view.
+  Desktop and phone keep unsent images in tab memory across page and chat switches.
 - **Composer:** the rounded, translucent box floats over the conversation. A compact pill above it shows
   the current activity and elapsed time. Away from the bottom a round down arrow at the right jumps to the
-  latest message and resumes following, even when idle. Opening or returning to a chat follows the newest
-  output as it loads. Scrolling up pauses following immediately. Scrolling back down within 80 px of the
+  latest message and resumes following, even when idle. Opening a chat follows the newest output as it
+  loads unless returning to a paused reading position. Scrolling up pauses following immediately. Scrolling back down within 80 px of the
   bottom resumes it. Sending a message jumps to the latest and resumes following too.
   On phones, after half a screen of upward travel the box loses focus and hides, leaving activity and Abort
   available. Scrolling down brings the draft and images back without opening the keyboard or forcing a jump.

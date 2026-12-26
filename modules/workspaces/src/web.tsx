@@ -1195,7 +1195,7 @@ export const workspacesWeb: WebModule = {
     });
     const agents: ShellPage = {
       path: "/project-agents",
-      title: "Agents",
+      title: "Project Agents",
       rail: { order: 15, icon: Bot, useHref: useProjectAgentResumeHref },
       sidebar: WorkspaceSidebar,
       component: ProjectAgentsPage,

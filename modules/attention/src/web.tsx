@@ -1,14 +1,10 @@
 import { type AgentsWeb, AgentsWebKey } from "@pi-spore/mod-agents/web";
-import {
-  type ProjectAgentData,
-  projectAgentHref,
-  type UseProjectAgentData,
-  WorkspaceViewKey,
-} from "@pi-spore/mod-workspaces/web";
+import { type WorkspaceView, WorkspaceViewKey } from "@pi-spore/mod-workspaces/web";
 import { type ApiClient, useApi, type WebModule } from "@pi-spore/module-api";
 import {
   type Approval,
   type HomeNotice,
+  type Inbox,
   type InboxChat,
   type InboxItem,
   type InboxWorkspace,
@@ -16,34 +12,32 @@ import {
   itemKey,
   type Job,
   notification,
-  type Project,
-  type RunningItem,
 } from "@pi-spore/shared";
 import {
   AgentSpore,
   Button,
   Chip,
-  EmptyState,
+  cn,
   Markdown,
   Notice,
-  Page,
-  PageHeader,
   Panel,
   PanelHeader,
-  StatusLine,
   showToast,
   Textarea,
   usePhone,
 } from "@pi-spore/ui";
-import { Bell, CheckCheck, ChevronDown, House } from "lucide-react";
+import { ArrowRight, Bell, ChevronRight, CircleAlert, CircleCheck, House } from "lucide-react";
 import {
   type ComponentType,
   type ReactNode,
   useEffect,
+  useLayoutEffect,
   useMemo,
+  useRef,
   useState,
   useSyncExternalStore,
 } from "react";
+import { ago, HomeWork, homeWork, validTimestamp } from "./home-work.js";
 import { chatAsks, chatWaits, createInboxStore, type InboxStore } from "./inbox-store.js";
 import { BlockedChip, PhonePushButton } from "./phone-push.js";
 import { QuestionCard, setArtifactLink } from "./question-card.js";
@@ -57,21 +51,7 @@ const noticeViews = new Map<string, ComponentType<{ item: HomeNotice }>>();
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-function validTimestamp(at: number): boolean {
-  return Number.isFinite(at) && at > 0;
-}
-
-export function ago(at: number, now: number, compact = false): string {
-  if (!validTimestamp(at)) return "";
-  const seconds = Math.max(0, Math.round((now - at) / 1_000));
-  if (seconds < 60) return "just now";
-  const minutes = Math.round(seconds / 60);
-  if (minutes < 60) return compact ? `${minutes}m` : `${minutes} min ago`;
-  const hours = Math.round(minutes / 60);
-  if (hours < 24) return compact ? `${hours}h` : `${hours} h ago`;
-  if (compact) return `${Math.floor(hours / 24)}d`;
-  return new Date(at).toLocaleString();
-}
+export { ago };
 
 let notificationFailureWarned = false;
 
@@ -235,101 +215,151 @@ function ApprovalCard({
   );
 }
 
-const TITLES: Record<InboxItem["kind"], string> = {
+const TITLES: Record<Pending["kind"], string> = {
   question: "Question",
   approval: "Approval",
   dialog: "Waiting for an answer",
   failed: "Agent failed",
-  finished: "Finished, waits for you",
   notice: "Needs you",
 };
 
 function NoticeCard({ item }: { item: Extract<InboxItem, { kind: "notice" }> }) {
   const View = noticeViews.get(item.source);
+  if (View) return <View item={item} />;
   return (
-    <Panel aria-label={`${TITLES.notice}: ${item.title}`}>
-      <div className="flex flex-col gap-2.5">
-        <div className="flex flex-wrap items-center gap-2 text-sm">
-          <Chip tone={TONES.notice}>{TITLES.notice}</Chip>
-          <span className="font-semibold">{item.title}</span>
-          {validTimestamp(item.at) && (
-            <span className="ml-auto text-xs text-muted" title={new Date(item.at).toLocaleString()}>
-              {ago(item.at, Date.now())}
-            </span>
-          )}
-        </div>
-        {View ? (
-          <View item={item} />
-        ) : (
-          <>
-            {item.detail && <p className="m-0 text-sm text-muted">{item.detail}</p>}
-            <div>
-              <Button size="sm" asChild>
-                <a href={itemHref(item)} className="no-underline">
-                  Open
-                </a>
-              </Button>
-            </div>
-          </>
-        )}
+    <>
+      {item.detail && <p className="text-sm text-muted">{item.detail}</p>}
+      <div>
+        <Button size="sm" asChild>
+          <a href={itemHref(item)}>Open</a>
+        </Button>
       </div>
-    </Panel>
+    </>
   );
+}
+
+type Pending = Exclude<InboxItem, { kind: "finished" }>;
+
+function headline(item: Pending) {
+  switch (item.kind) {
+    case "question":
+      return item.question.question;
+    case "approval":
+      return item.approval.title;
+    case "dialog":
+      return item.dialog.title ?? item.dialog.message ?? item.workspace.name;
+    case "failed":
+      return item.workspace.name;
+    case "notice":
+      return item.title;
+  }
 }
 
 function ItemCard({
   item,
+  projectId,
   DialogCard,
-  onError,
 }: {
-  item: Exclude<InboxItem, { kind: "notice" }>;
+  item: Pending;
+  projectId: string | undefined;
   DialogCard: AgentsWeb["DialogCard"];
-  onError: (text: string) => void;
 }) {
   const api = useApi();
+  const [expanded, setExpanded] = useState<boolean>();
+  const [error, onError] = useState<string>();
   const call = (path: string, body?: unknown) =>
     api.send("POST", path, body).catch((caught: unknown) => onError(message(caught)));
+  const title = TITLES[item.kind];
+  const project = item.kind === "notice" ? item.messaging?.project : item.workspace.projectName;
   return (
-    <Panel aria-label={`${TITLES[item.kind]}: ${item.workspace.name}`}>
-      <div className="flex flex-col gap-3">
-        <Where workspace={item.workspace} chat={item.chat} at={item.at}>
-          <Chip tone={TONES[item.kind]}>{TITLES[item.kind]}</Chip>
-        </Where>
-        {item.kind === "question" && <QuestionCard question={item.question} onError={onError} />}
-        {item.kind === "approval" && <ApprovalCard approval={item.approval} onError={onError} />}
-        {item.kind === "dialog" && (
-          <DialogCard
-            dialog={item.dialog}
-            onAnswer={(answer) =>
-              void call(`agents/${item.agentId}/dialog`, { dialogId: item.dialog.id, ...answer })
-            }
-          />
+    <section
+      aria-label={`${title}: ${item.kind === "notice" ? item.title : item.workspace.name}`}
+      className="rounded-[14px] border bg-panel"
+    >
+      <button
+        type="button"
+        aria-expanded={!!expanded}
+        onClick={() => setExpanded(!expanded)}
+        className="flex min-h-[100px] w-full cursor-pointer items-center gap-3 rounded-[14px] px-5 py-3 text-left hover:bg-raised max-md:min-h-[69px] max-md:gap-2 max-md:px-2.5 max-md:py-2 max-[22rem]:min-h-[60px] max-[22rem]:gap-1.5 max-[22rem]:px-1.5"
+      >
+        {projectId ? (
+          <AgentSpore projectId={projectId} className="size-11 max-md:size-10 max-[22rem]:size-9" />
+        ) : item.kind === "failed" ? (
+          <CircleAlert className="size-6 shrink-0 text-fail" />
+        ) : (
+          <Bell className="size-6 shrink-0 text-muted" />
         )}
-        {item.kind === "failed" && (
-          <pre className="m-0 max-h-40 overflow-auto rounded-lg bg-raised p-2 text-xs whitespace-pre-wrap">
-            {item.error}
-          </pre>
-        )}
-        {(item.kind === "failed" || item.kind === "finished") && (
-          <div className="flex gap-2">
-            <Button size="sm" asChild>
-              <a href={itemHref(item)} className="no-underline">
-                Open chat
-              </a>
-            </Button>
-            {item.kind === "finished" && (
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={() => void call(`agents/${item.agentId}/seen`)}
-              >
-                Dismiss
-              </Button>
+        <span className="flex min-w-0 flex-1 flex-col gap-1 max-[22rem]:gap-0.5">
+          <span className="truncate text-xs text-muted max-[22rem]:text-[11px]">
+            {project && <bdi className="md:hidden">{project} · </bdi>}
+            <span
+              className={
+                item.kind === "failed"
+                  ? "text-fail"
+                  : item.kind === "approval"
+                    ? "text-accent-strong"
+                    : "text-warn"
+              }
+            >
+              {title}
+            </span>
+          </span>
+          <span className="line-clamp-2 font-medium [overflow-wrap:anywhere] max-[22rem]:text-[13px]">
+            {headline(item)}
+          </span>
+          <span className="truncate text-[12.5px] text-muted max-md:hidden">
+            {item.kind === "notice"
+              ? ago(item.at, Date.now())
+              : `${project} · ${item.workspace.name}`}
+          </span>
+        </span>
+        <span className="flex items-center gap-2 rounded-lg border bg-raised px-2.5 py-1.5 text-xs max-md:hidden">
+          {expanded ? "Close" : "Review"}{" "}
+          <ArrowRight className={cn("size-3.5", expanded && "rotate-90")} />
+        </span>
+        <ChevronRight
+          className={cn("size-4 shrink-0 text-muted md:hidden", expanded && "rotate-90")}
+        />
+      </button>
+      {expanded !== undefined && (
+        <div hidden={!expanded} className="border-t p-3 md:p-5">
+          <div className="flex flex-col gap-3 [overflow-wrap:anywhere]">
+            {item.kind === "notice" ? (
+              <>
+                <strong>{item.title}</strong>
+                <NoticeCard item={item} />
+              </>
+            ) : (
+              <Where workspace={item.workspace} chat={item.chat} at={item.at} />
             )}
+            {item.kind === "question" && (
+              <QuestionCard question={item.question} onError={onError} />
+            )}
+            {item.kind === "approval" && (
+              <ApprovalCard approval={item.approval} onError={onError} />
+            )}
+            {item.kind === "dialog" && (
+              <DialogCard
+                dialog={item.dialog}
+                onAnswer={(answer) =>
+                  void call(`agents/${item.agentId}/dialog`, {
+                    dialogId: item.dialog.id,
+                    ...answer,
+                  })
+                }
+              />
+            )}
+            {item.kind === "failed" && (
+              <pre className="m-0 max-h-40 overflow-auto rounded-lg bg-raised p-2 text-xs whitespace-pre-wrap">
+                {item.error}
+              </pre>
+            )}
+            {item.kind === "failed" && <a href={itemHref(item)}>Open chat</a>}
           </div>
-        )}
-      </div>
-    </Panel>
+        </div>
+      )}
+      {error && <Notice tone="fail">{error}</Notice>}
+    </section>
   );
 }
 
@@ -369,144 +399,81 @@ function ChatAsks({ store, chatId }: { store: InboxStore; chatId: string }) {
   );
 }
 
-const RUNNING_TEXT: Record<RunningItem["status"], string> = {
-  busy: "Working",
-  starting: "Starting",
-  waiting: "Waiting for a free agent slot",
-  helpers: "Working (helper running)",
-  pipeline: "Working",
-  idle: "Idle",
-  stopped: "Stopped",
-  failed: "Failed",
-};
-
-function runningTone(run: RunningItem) {
-  return run.status === "waiting" || (run.detail && run.status !== "pipeline") ? "warn" : "run";
+function pending(inbox: Inbox) {
+  const items = inbox.items.filter((item) => item.kind !== "finished");
+  return { items, count: items.length + inbox.interrupted.length };
 }
 
-function RunningRow({ run }: { run: RunningItem }) {
-  return (
-    <li className="flex items-center gap-3 py-2.5 text-[13px] max-md:grid max-md:grid-cols-[minmax(0,1fr)_fit-content(50%)] max-md:gap-1.5">
-      <a href={`#/workspaces/${run.workspace.id}`} className="[overflow-wrap:anywhere] md:w-[28%]">
-        {run.workspace.name}
-      </a>
-      <div className="min-w-0 flex-1 max-md:col-span-2 max-md:row-start-2">
-        <div className="flex items-center gap-1">
-          <a href={chatHref(run.workspace, run.chat)} className="truncate text-fg underline">
-            {chatName(run.chat)}
-          </a>
-          {run.others !== undefined && <span className="shrink-0">· +{run.others} more</span>}
-        </div>
-        {run.activity !== undefined && (
-          <div title={run.activity} className="mt-0.5 truncate text-xs text-muted">
-            {run.activity}
-          </div>
-        )}
-      </div>
-      <Chip tone={runningTone(run)} className="min-w-0 rounded-full px-2 py-0.5 md:max-w-[30%]">
-        {run.detail ?? RUNNING_TEXT[run.status]}
-      </Chip>
-      {validTimestamp(run.since) && (
-        <span className="text-xs text-muted max-md:col-span-2 md:w-19 md:text-right">
-          since {ago(run.since, Date.now(), true)}
-        </span>
-      )}
-    </li>
-  );
-}
-
-function RunningWork({ name, runs }: { name: string; runs: RunningItem[] }) {
-  const [expanded, setExpanded] = useState(false);
-  const noun = runs.length === 1 ? "workspace" : "workspaces";
-  return (
-    <>
-      <Button
-        className="h-10 justify-between px-3 text-[13px] max-md:px-2 max-md:text-xs"
-        aria-label={`${runs.length} running ${noun} for ${name}`}
-        aria-expanded={expanded}
-        onClick={() => setExpanded(!expanded)}
-      >
-        <span>
-          {runs.length} <span className="max-md:hidden">running </span>
-          {noun}
-        </span>
-        <ChevronDown aria-hidden className={expanded ? "rotate-180" : ""} />
-      </Button>
-      {expanded && (
-        <ul className="col-span-2 mb-3 ml-1.5 divide-y divide-line border-l-2 border-line pl-4 max-md:pl-3">
-          {runs.map((run) => (
-            <RunningRow key={run.workspace.id} run={run} />
-          ))}
-        </ul>
-      )}
-    </>
-  );
-}
-
-function ProjectAgents({
-  projects,
-  workspaces,
-  running,
-}: ProjectAgentData & { running: RunningItem[] }) {
-  if (!projects || !workspaces) return null;
-  const groups = new Map<string, { project: Project; planner?: RunningItem; runs: RunningItem[] }>(
-    projects.map((project) => [project.id, { project, runs: [] }]),
-  );
-  const registry = new Map(workspaces.map((workspace) => [workspace.id, workspace]));
-  for (const run of running) {
-    const workspace = registry.get(run.workspace.id);
-    if (!workspace) continue;
-    const group = groups.get(workspace.projectId);
-    if (!group) continue;
-    if (workspace.planner) group.planner = run;
-    else group.runs.push(run);
-  }
-  return (
-    <Panel aria-label="Project Agents">
-      <PanelHeader title="Project Agents">
-        <a href="#/project-agents" className="text-[13px] font-medium underline">
-          All agents →
-        </a>
-      </PanelHeader>
-      <ul className="divide-y divide-line">
-        {[...groups.values()].map(({ project, planner, runs }) => (
-          <li
-            key={project.id}
-            className="grid grid-cols-[minmax(0,1fr)_202px] items-center gap-x-3 max-md:grid-cols-[minmax(0,1fr)_136px] max-md:gap-x-2"
-          >
-            <div className="flex min-h-15 items-center gap-3 py-2 text-sm max-md:flex-col max-md:items-start max-md:justify-center max-md:gap-0.5">
-              <a
-                href={projectAgentHref(project.id)}
-                className="flex min-w-0 max-w-full items-center gap-2 font-semibold underline [overflow-wrap:anywhere] md:flex-1"
-              >
-                <AgentSpore projectId={project.id} className="max-md:size-8" />
-                <bdi>{project.name}</bdi>
-              </a>
-              {planner ? (
-                <StatusLine
-                  tone={runningTone(planner)}
-                  className="max-w-full md:max-w-1/2"
-                  title={planner.detail}
-                >
-                  {planner.detail
-                    ? `Agent: ${planner.detail}`
-                    : `Agent ${RUNNING_TEXT[planner.status].toLowerCase()}`}
-                </StatusLine>
-              ) : (
-                <span className="text-xs text-muted">Agent idle</span>
-              )}
-            </div>
-            {runs.length > 0 ? (
-              <RunningWork name={project.name} runs={runs} />
-            ) : (
-              <span className="pl-3 text-[13px] text-muted max-md:pl-2 max-md:text-xs">
-                No running work
+function NeedsYou({
+  inbox,
+  work,
+  DialogCard,
+}: {
+  inbox: Inbox;
+  work: ReturnType<typeof homeWork>;
+  DialogCard: AgentsWeb["DialogCard"];
+}) {
+  const { items, count } = pending(inbox);
+  const projectOf = (item: Pending) =>
+    item.kind === "notice"
+      ? item.messaging?.projectId
+      : (work.projects.get(item.workspace.id) ?? work.planners.get(item.chat.id));
+  const projects = new Set(items.map(projectOf));
+  const [error, setError] = useState<string>();
+  if (!count) {
+    const active = work.rows.length;
+    return (
+      <section className="max-md:flex max-md:items-center max-md:gap-3 max-md:rounded-[14px] max-md:border max-md:bg-panel/60 max-md:p-3.5">
+        <CircleCheck className="size-[22px] text-ok md:float-left md:mt-2 md:mr-2.5" />
+        <div>
+          <h1 className="font-semibold md:text-[27px] md:tracking-tight">You’re caught up</h1>
+          <p className="text-muted max-md:text-xs md:mt-2">
+            No decisions waiting.
+            {active > 0 && (
+              <span className="max-md:hidden">
+                {" "}
+                {active} {active === 1 ? "workspace is" : "workspaces are"} still active.
               </span>
             )}
-          </li>
-        ))}
-      </ul>
-    </Panel>
+          </p>
+        </div>
+      </section>
+    );
+  }
+  return (
+    <section className="flex flex-col gap-2 md:gap-2.5">
+      <h1 className="mb-1 flex items-center gap-2 font-semibold tracking-tight max-md:text-base max-[22rem]:text-[15px] md:text-[27px]">
+        Needs you{" "}
+        <span className="rounded-md bg-accent/30 px-1.5 text-xs font-normal leading-5 md:sr-only">
+          {count}
+        </span>
+      </h1>
+      <p className="-mt-2 mb-3 text-muted max-md:hidden">
+        {count} {count === 1 ? "item" : "items"}
+        {!inbox.interrupted.length &&
+          !projects.has(undefined) &&
+          ` across ${projects.size} ${projects.size === 1 ? "project" : "projects"}`}
+      </p>
+      {items.map((item) => (
+        <ItemCard
+          key={itemKey(item)}
+          item={item}
+          DialogCard={DialogCard}
+          projectId={projectOf(item)}
+        />
+      ))}
+      {inbox.interrupted.length > 0 && (
+        <Panel aria-label="Interrupted work">
+          <PanelHeader title="Interrupted work" />
+          <ul className="flex flex-col gap-3 [overflow-wrap:anywhere]">
+            {inbox.interrupted.map((job) => (
+              <InterruptedJob key={job.id} job={job} onError={setError} />
+            ))}
+          </ul>
+          {error && <Notice tone="fail">{error}</Notice>}
+        </Panel>
+      )}
+    </section>
   );
 }
 
@@ -519,8 +486,8 @@ function InterruptedJob({ job, onError }: { job: Job; onError: (text: string) =>
       .catch((caught: unknown) => onError(message(caught)));
   return (
     <li className="flex flex-col gap-1.5">
-      <div className="flex items-center gap-2 text-sm">
-        <span className="min-w-0 flex-1 truncate font-semibold">{job.kind}</span>
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        <span className="flex-1 font-semibold max-md:basis-full">{job.kind}</span>
         <span className="text-muted">step {job.step}</span>
         {validTimestamp(job.updatedAt) && (
           <span className="text-xs whitespace-nowrap text-muted">
@@ -573,58 +540,42 @@ const FOCUS_MS = 30_000;
 function makeHomePage(
   store: InboxStore,
   DialogCard: AgentsWeb["DialogCard"],
-  useProjectAgentData: UseProjectAgentData,
+  useNavigation: WorkspaceView["useNavigation"],
 ) {
+  let scrollTop = 0;
   return function HomePage() {
     const inbox = useSyncExternalStore(store.subscribe, store.get);
-    const projectAgents = useProjectAgentData();
-    const [error, setError] = useState<string | undefined>();
+    const groups = useNavigation();
+    const work = homeWork(groups, inbox?.running);
+    const scroller = useRef<HTMLDivElement>(null);
+    const ready = !!groups && !!inbox;
+    useLayoutEffect(() => {
+      const box = scroller.current;
+      if (!box || !ready) return;
+      box.scrollTop = scrollTop;
+      return () => {
+        scrollTop = box.scrollTop;
+      };
+    }, [ready]);
     useEffect(() => {
       // The badge on the app's icon counts what Home holds, so opening Home clears it.
       navigator.clearAppBadge?.().catch(() => {});
     }, []);
     return (
-      <Page>
-        <PageHeader title="Home">
-          <NotificationButton />
-          <PhonePushButton />
-        </PageHeader>
-        {error && (
-          <Notice tone="fail">
-            <div className="flex items-start gap-2">
-              <span className="flex-1">{error}</span>
-              <Button size="sm" variant="ghost" onClick={() => setError(undefined)}>
-                Dismiss
-              </Button>
-            </div>
-          </Notice>
-        )}
-        {inbox === undefined && <p className="m-0 text-sm text-muted">Loading...</p>}
-        {inbox && inbox.items.length === 0 && inbox.interrupted.length === 0 && (
-          <EmptyState icon={CheckCheck} title="Nothing needs you">
-            Questions, approvals, dialogs, failures, finished work, waiting PRs, due cards, and
-            usage warnings show up here.
-          </EmptyState>
-        )}
-        {inbox?.items.map((item) =>
-          item.kind === "notice" ? (
-            <NoticeCard key={itemKey(item)} item={item} />
+      <div className="h-full overflow-y-auto" ref={scroller}>
+        <div className="mx-auto flex max-w-[930px] flex-col gap-9 px-8 py-12 [overflow-wrap:anywhere] max-md:gap-6 max-md:px-[17px] max-md:py-5 max-[22rem]:gap-5 max-[22rem]:px-[13px] max-[22rem]:py-4">
+          {inbox ? (
+            <NeedsYou inbox={inbox} work={work} DialogCard={DialogCard} />
           ) : (
-            <ItemCard key={itemKey(item)} item={item} DialogCard={DialogCard} onError={setError} />
-          ),
-        )}
-        {inbox && inbox.interrupted.length > 0 && (
-          <Panel aria-label="Interrupted work">
-            <PanelHeader title="Interrupted work" />
-            <ul className="m-0 flex list-none flex-col gap-3 p-0">
-              {inbox.interrupted.map((job) => (
-                <InterruptedJob key={job.id} job={job} onError={setError} />
-              ))}
-            </ul>
-          </Panel>
-        )}
-        {inbox && <ProjectAgents {...projectAgents} running={inbox.running} />}
-      </Page>
+            <p className="text-muted">Loading…</p>
+          )}
+          <HomeWork groups={groups} rows={work.rows} items={inbox?.items} />
+          <div className="order-last flex flex-wrap items-center gap-2 empty:hidden">
+            <NotificationButton />
+            <PhonePushButton />
+          </div>
+        </div>
+      </div>
     );
   };
 }
@@ -635,7 +586,7 @@ export const attentionWeb: WebModule = {
   core: true,
   setup(host) {
     const { DialogCard, addChatPanel, setUserWaits, shownChat } = host.use(AgentsWebKey);
-    const { useProjectAgentData } = host.use(WorkspaceViewKey);
+    const { useNavigation } = host.use(WorkspaceViewKey);
     const store = createInboxStore(host.api, (item) => notifyItem(item, shownChat));
     setUserWaits(() => {
       const inbox = useSyncExternalStore(store.subscribe, store.get);
@@ -658,10 +609,10 @@ export const attentionWeb: WebModule = {
         icon: House,
         useBadge: () => {
           const inbox = useSyncExternalStore(store.subscribe, store.get);
-          return (inbox?.items.length ?? 0) + (inbox?.interrupted.length ?? 0);
+          return inbox ? pending(inbox).count : 0;
         },
       },
-      component: makeHomePage(store, DialogCard, useProjectAgentData),
+      component: makeHomePage(store, DialogCard, useNavigation),
     });
     if (window.matchMedia(DESKTOP_QUERY).matches) {
       const page = crypto.randomUUID();

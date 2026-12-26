@@ -6,7 +6,9 @@ import {
   Menu,
   MenuItem,
   Notice,
+  StatusIcon,
   splitHash,
+  statusText,
   usePhone,
   useStoredFlag,
 } from "@pi-spore/ui";
@@ -15,14 +17,8 @@ import {
   ArrowUpRight,
   ChevronDown,
   ChevronRight,
-  CircleAlert,
-  CircleCheck,
-  CircleDot,
-  CircleHelp,
-  Clock,
   Ellipsis,
   Globe,
-  Layers,
   MessagesSquare,
   Plus,
 } from "lucide-react";
@@ -53,25 +49,6 @@ function Chevron({ open }: { open: boolean }) {
   return <Icon className="size-3.5 shrink-0 text-muted" />;
 }
 
-function StatusIcon({ status, run }: { status: WorkspaceStatus | undefined; run: boolean }) {
-  let Icon = Clock;
-  if (status?.wait === "user") Icon = CircleHelp;
-  else if (status?.tone === "fail") Icon = CircleAlert;
-  else if (run && !status?.wait) Icon = Layers;
-  else if (status?.tone === "ok") Icon = CircleCheck;
-  else if (status?.tone === "run") Icon = CircleDot;
-  return <Icon className="size-3.5 shrink-0" />;
-}
-
-const tones = {
-  neutral: "text-muted",
-  ok: "text-ok",
-  fail: "text-fail",
-  run: "text-run",
-  accent: "text-accent-strong",
-  warn: "text-warn",
-};
-
 type Row = NavigationWorkspace | NavigationLane;
 type RowProps = { current: string; archive?: (workspace: Workspace) => void; compact?: boolean };
 function WorkRow({ row, current, archive, compact = false }: RowProps & { row: Row }) {
@@ -97,8 +74,10 @@ function WorkRow({ row, current, archive, compact = false }: RowProps & { row: R
   const chatAction = `${showChats ? "Hide" : "Show"} chats of ${name}`;
   const chatSelected =
     showChats && chats?.some((chat) => `${href}/chats/${encodeURIComponent(chat.id)}` === current);
-  const icon = <StatusIcon status={status} run={!lane && !!row.run} />;
-  const tone = tones[status?.tone ?? "neutral"];
+  const icon = (
+    <StatusIcon tone={status?.tone ?? "neutral"} wait={status?.wait} run={!lane && !!row.run} />
+  );
+  const tone = statusText[status?.tone ?? "neutral"];
   const text =
     status?.text ??
     (workspace?.state === "parked"
@@ -343,7 +322,7 @@ function ProjectBranch({
             {status && (status.wait || status.tone !== "neutral") && (
               <span
                 title={status.text}
-                className={cn("block truncate text-[11.5px]", tones[status.tone])}
+                className={cn("block truncate text-[11.5px]", statusText[status.tone])}
               >
                 {status.text}
               </span>
