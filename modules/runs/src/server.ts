@@ -581,7 +581,7 @@ export const runsModule: ServerModule = {
 
     const createRun = async (
       request: CreateRunRequest,
-      { model }: { model?: string } = {},
+      { model, requireSetup }: Parameters<Runs["create"]>[1] = {},
     ): Promise<Run> => {
       const { project, integrate } = await integrateOf(request.projectId);
       const base = request.base ?? (await projects.vcsFor(project).lines?.list(project))?.current;
@@ -599,7 +599,7 @@ export const runsModule: ServerModule = {
       const id = host.newId();
       const line = `run/${slugify(request.name)}-${id.slice(-6).toLowerCase()}`;
       await integrate.createLine(project, line, base);
-      const { workspace } = await workspaces.create(
+      const { workspace, steps } = await workspaces.create(
         {
           projectId: project.id,
           name: request.name,
@@ -610,6 +610,8 @@ export const runsModule: ServerModule = {
         },
         { overrideSource: "run" },
       );
+      if (requireSetup && steps.some((step) => !step.ok))
+        throw new ApiError(409, "setup_failed", "Run workspace setup failed");
       const coordinator = await agents.activeWorker(
         workspace.id,
         model === undefined ? {} : { model },

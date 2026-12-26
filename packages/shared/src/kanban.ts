@@ -241,11 +241,86 @@ export const StartCardResponse = Type.Object({
 });
 export type StartCardResponse = Static<typeof StartCardResponse>;
 
+const nonblank = Type.String({ pattern: "\\S" });
+const strict = { additionalProperties: false };
+export const TaskPrScope = Type.Object(
+  {
+    description: Type.String({ pattern: "\\S", maxLength: 50_000 }),
+    companionIds: Type.Array(nonblank, { uniqueItems: true, maxItems: 50 }),
+  },
+  strict,
+);
+export type TaskPrScope = Static<typeof TaskPrScope>;
+
+/** Canonical GitHub names, never raw remote URLs or credentials. */
+export const TaskPrDestination = Type.Object(
+  {
+    repository: Type.String({ pattern: "^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$" }),
+    pushDestination: Type.String({ pattern: "^github\\.com/[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$" }),
+    base: nonblank,
+    initialOid: Type.String({ pattern: "^(?:[0-9a-f]{40}|[0-9a-f]{64})$" }),
+  },
+  strict,
+);
+export type TaskPrDestination = Static<typeof TaskPrDestination>;
+
+const TaskCard = Type.Object({ id: nonblank, title: nonblank, body: Body }, strict);
+export const TaskPrSnapshot = Type.Object(
+  {
+    approvalId: nonblank,
+    projectId: nonblank,
+    plannerId: nonblank,
+    plannerWorkspaceId: nonblank,
+    target: CardStartTarget,
+    destination: TaskPrDestination,
+    description: nonblank,
+    card: TaskCard,
+    companions: Type.Array(TaskCard),
+  },
+  strict,
+);
+export type TaskPrSnapshot = Static<typeof TaskPrSnapshot>;
+
+export const TaskPrDecision = Type.Object(
+  {
+    snapshot: TaskPrSnapshot,
+    level: Type.Union([Type.Literal("open"), Type.Literal("open-and-merge")]),
+  },
+  strict,
+);
+export type TaskPrDecision = Static<typeof TaskPrDecision>;
+
+export const TaskPrGrant = Type.Object(
+  {
+    ...TaskPrDecision.properties,
+    workspaceId: nonblank,
+    line: nonblank,
+    runId: Type.Optional(nonblank),
+  },
+  strict,
+);
+export type TaskPrGrant = Static<typeof TaskPrGrant>;
+
+export const TaskPrStatus = Type.Object({
+  grant: TaskPrGrant,
+  blocked: Type.Optional(Type.String()),
+  history: Type.Array(
+    Type.Object({
+      event: Type.Union([Type.Literal("bound"), Type.Literal("revoked")]),
+      actor: Type.Literal("user"),
+      at: Type.Integer(),
+      reason: nonblank,
+    }),
+  ),
+});
+export type TaskPrStatus = Static<typeof TaskPrStatus>;
+
 /** The subject of a `card-start` approval. */
 export const CardStartSubject = Type.Object(
   {
     cardId: Type.String({ minLength: 1 }),
     target: CardStartTarget,
+    scope: Type.Optional(TaskPrScope),
     /** The model of the new chat, when the user changed it on approval. */
     model: Type.Optional(ModelRef),
   },

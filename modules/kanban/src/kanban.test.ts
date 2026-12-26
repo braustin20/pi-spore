@@ -30,15 +30,25 @@ import {
   type CardColumn,
   CardDetail,
   CardList,
+  type CardStartTarget,
   Project,
   parse,
   Run,
   StartCardResponse,
+  type TaskPrDecision,
+  TaskPrStatus,
   Workspace,
 } from "@pi-spore/shared";
 import Type from "typebox";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { type Cards, CardsKey, cardBrief, kanbanModule } from "./server.js";
+import {
+  type Cards,
+  CardsKey,
+  cardBrief,
+  kanbanModule,
+  type TaskPrGrants,
+  TaskPrGrantsKey,
+} from "./server.js";
 
 const CardBody = Type.Object({ card: Card });
 const FAKE_PI = fileURLToPath(new URL("../../agents/test-fixtures/fake-pi.mjs", import.meta.url));
@@ -48,6 +58,7 @@ let agents: ReturnType<typeof createAgentsModule>;
 let scratch: string;
 let record: string;
 let cards: Cards;
+let grants: TaskPrGrants;
 let memory: Memory;
 let beforeLaunch: (() => Promise<void>) | undefined;
 
@@ -58,6 +69,7 @@ const probe: ServerModule = {
   core: false,
   setup(host) {
     cards = host.use(CardsKey);
+    grants = host.use(TaskPrGrantsKey);
     memory = host.use(MemoryKey);
   },
 };
@@ -934,6 +946,215 @@ async function addGitProject(name: string): Promise<Project> {
   const body = await json(await server.request("POST", "/api/projects", { path }), 201);
   return parse(Type.Object({ project: Project }), body, "project").project;
 }
+
+describe("task PR authority", () => {
+  const ordinary = { kind: "new", isolation: "new" } as const;
+  const approve = (id: string, subject?: unknown) =>
+    server.request("POST", `/api/attention/approvals/${id}/approve`, { subject });
+  const settled = () =>
+    until(
+      () =>
+        !server.services.jobs.list({ kind: "agents.delivery", states: ["running", "waiting"] })
+          .length,
+    );
+
+  async function fixture() {
+    const project = await addGitProject("game");
+    const projectId = project.id;
+    const { workspace } = parse(
+      Type.Object({ workspace: Workspace }),
+      await json(await server.request("POST", "/api/workspaces/planner", { projectId })),
+      "planner",
+    );
+    const caller = { workspaceId: workspace.id, agentId: (await newWorker(workspace.id)).id };
+    const card = await addCard({ projectId, title: "Crafting", body: "Add recipes" });
+    const destination = {
+      repository: "example/game",
+      pushDestination: "github.com/example/game",
+      base: "main",
+      initialOid: execFileSync("git", ["rev-parse", "HEAD"], {
+        cwd: project.path,
+        encoding: "utf8",
+      }).trim(),
+    };
+    let decision: TaskPrDecision | undefined;
+    grants.setStartChecks({ decision: () => decision, resolve: async () => ({ ...destination }) });
+    const file = (target: CardStartTarget, companionIds: string[] = []) =>
+      cards.requestStart(
+        caller,
+        card.id,
+        { target, reason: "Next" },
+        { description: "Build crafting and its tests", companionIds },
+      );
+    const choose = async (
+      target: CardStartTarget,
+      level: TaskPrDecision["level"],
+      companionIds?: string[],
+    ) => {
+      const approval = file(target, companionIds);
+      decision = { snapshot: await grants.snapshot(approval, target), level };
+      return decision;
+    };
+    return { card, projectId, caller, destination, choose, file };
+  }
+
+  it("binds one new branch on approval and keeps the user's revocation across restart", async () => {
+    await stop();
+    const home = join(scratch, "home");
+    await start({ home, firstId: 0 });
+    const { card, caller, choose } = await fixture();
+    const decision = await choose(ordinary, "open");
+    const id = decision.snapshot.approvalId;
+    await json(await approve(id));
+    await settled();
+    const workspaceId = cards.get(card.id).workspaceId as string;
+    const grant = grants.status(workspaceId);
+    expect(grant?.grant).toEqual({
+      ...decision,
+      workspaceId,
+      line: expect.stringMatching(/^spore\//),
+    });
+    expect(grant?.blocked).toBeUndefined();
+    const path = `/api/kanban/workspaces/${workspaceId}/task-pr`;
+    const reader = server.agentTokens.issue({ ...caller, readApi: true });
+    for (const action of ["status", "revoke"]) {
+      expect(
+        (
+          await server.request(
+            "POST",
+            `${path}/${action}`,
+            {},
+            { "x-pi-spore-token": "", authorization: `Bearer ${reader}` },
+          )
+        ).status,
+      ).toBe(401);
+    }
+    await workspaceStep(workspaceId, "archive");
+    expect(grants.status(workspaceId)?.blocked).toBeDefined();
+    const read = async (action: string) =>
+      parse(
+        Type.Object({ status: TaskPrStatus }),
+        await json(await server.request("POST", `${path}/${action}`)),
+        action,
+      ).status;
+    const revoked = await read("revoke");
+    expect(revoked).toMatchObject({
+      blocked: "Revoked",
+      history: [
+        { actor: "user", event: "bound" },
+        { actor: "user", event: "revoked" },
+      ],
+    });
+    await stop();
+    await start({ home, firstId: 1000 });
+    expect(await read("status")).toEqual(revoked);
+    expect(await read("revoke")).toEqual(revoked);
+    expect(await errorCode(await approve(id), 409)).toBe("approval_decided");
+  });
+
+  it("requires exactly the approved run cards and text, not their columns, and stops on cancellation", async () => {
+    const { card, projectId, choose } = await fixture();
+    const companion = await addCard({ projectId, title: "Tests", body: "Cover recipes" });
+    const decision = await choose({ kind: "run" }, "open-and-merge", [companion.id]);
+    await json(await approve(decision.snapshot.approvalId));
+    await settled();
+    const workspaceId = cards.get(card.id).workspaceId as string;
+    const status = () => grants.status(workspaceId);
+    expect(status()?.grant).toMatchObject({
+      ...decision,
+      runId: expect.any(String),
+      line: expect.stringMatching(/^run\//),
+    });
+    expect(cards.get(companion.id).workspaceId).toBeUndefined();
+    expect(status()?.blocked).toBeDefined();
+    await startCard(companion.id, { workspaceId });
+    cards.workChanged(workspaceId, "review", "reviewing");
+    expect(status()?.blocked).toBeUndefined();
+    await cardCall("PATCH", companion.id, { body: "More work" });
+    expect(status()?.blocked).toBeDefined();
+    await cardCall("PATCH", companion.id, { body: companion.body });
+    const extra = await addCard({ projectId, title: "Unrelated" });
+    await startCard(extra.id, { workspaceId });
+    expect(status()?.blocked).toBeDefined();
+    await json(await server.request("DELETE", `/api/kanban/cards/${extra.id}`));
+    expect(status()?.blocked).toBeUndefined();
+    await json(await server.request("POST", `/api/runs/${status()?.grant.runId}/cancel`));
+    expect(status()?.blocked).toBe("Run cancelled");
+  });
+
+  it("rejects stale scope, wrong planner, unsafe targets and a mismatched checkout tip", async () => {
+    const { card, caller, choose, file, destination } = await fixture();
+    const run = { kind: "run" } as const;
+    const foreign = await addCard({ projectId: (await addProject("other")).id, title: "Foreign" });
+    await expect(grants.snapshot(file(run, [foreign.id]), run)).rejects.toMatchObject({
+      status: 409,
+    });
+    expect(() => file(run, [foreign.id, foreign.id])).toThrow();
+    const { snapshot } = await choose(ordinary, "open");
+    for (const target of [
+      { kind: "existing", workspaceId: caller.workspaceId },
+      { kind: "new", isolation: "existing", line: "main" },
+      { kind: "new", isolation: "in-place" },
+    ]) {
+      expect(
+        (
+          await approve(snapshot.approvalId, {
+            cardId: card.id,
+            target,
+            scope: { description: snapshot.description, companionIds: [] },
+          })
+        ).status,
+      ).toBe(409);
+    }
+    await cardCall("PATCH", card.id, { body: "Changed" });
+    expect((await approve(snapshot.approvalId)).status).toBe(409);
+    destination.initialOid = "a".repeat(40);
+    const changed = await choose(ordinary, "open");
+    expect((await approve(changed.snapshot.approvalId)).status).toBe(409);
+    expect(cards.get(card.id).workspaceId).toBeUndefined();
+    await json(
+      await server.request("POST", "/api/agents/chats", {
+        workspaceId: caller.workspaceId,
+        kind: "worker",
+      }),
+      201,
+    );
+    expect((await approve(changed.snapshot.approvalId)).status).toBe(403);
+  });
+
+  it("never upgrades a regular start from a request body or another approval's choice", async () => {
+    const { card, caller, choose } = await fixture();
+    const decision = await choose(ordinary, "open-and-merge");
+    const legacy = cards.requestStart(caller, card.id, {
+      target: ordinary,
+      reason: "Open and merge",
+    });
+    expect((await approve(legacy.id, { cardId: card.id, target: ordinary, decision })).status).toBe(
+      400,
+    );
+    expect(
+      (
+        await approve(legacy.id, {
+          cardId: card.id,
+          target: ordinary,
+          scope: { description: "Open", companionIds: [] },
+        })
+      ).status,
+    ).toBe(409);
+    expect(
+      (
+        await server.request("POST", `/api/kanban/cards/${card.id}/start`, {
+          isolation: "new",
+          decision,
+        })
+      ).status,
+    ).toBe(400);
+    await json(await approve(legacy.id));
+    await settled();
+    expect(grants.status(cards.get(card.id).workspaceId as string)).toBeUndefined();
+    expect((await approve(decision.snapshot.approvalId)).status).toBe(409);
+  });
+});
 
 const RunStart = Type.Intersect([StartCardResponse, Type.Object({ run: Run })]);
 const startRun = async (id: string, request: Record<string, unknown> = {}) =>

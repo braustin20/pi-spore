@@ -1,6 +1,6 @@
 # 0254. Confirm a named routine plan for a delegated card
 
-- Status: Accepted
+- Status: Accepted; amended by [0261](0261-task-pr-authority.md) (staged)
 - Date: 2026-12-25
 - Requirements: R3.5, R3.10, R7.5, R7.6, R15.1, R16.3
 - Amends: [0008](0008-questions-up-the-chain.md), [0162](0162-orchestrator-starts-pipeline-runs.md) and

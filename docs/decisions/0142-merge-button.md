@@ -3,6 +3,7 @@
 - Status: Accepted; superseded in part by [0164](0164-merge-when-checks-pass.md), where the PR watch merges a
   PR whose approval said "Open and merge when checks pass"; amended by
   [0250](0250-full-project-agents-and-supervision-removal.md) (removed delegated PR merges from 0247)
+  and [0261](0261-task-pr-authority.md) (staged)
 - Date: 2026-11-08
 - Requirements: R9.3
 

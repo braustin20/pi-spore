@@ -2136,8 +2136,9 @@ See [ADR 0008](decisions/0008-questions-up-the-chain.md). Requirements R3.5, R5.
   items (`kind: "approval"`); an agent with an open approval is not also shown as finished.
   - `GET /api/attention/approvals?state=` lists them, newest first; `GET /api/attention/approvals/:id` reads one.
   - `POST /api/attention/approvals/:id/approve` `{ subject? }` runs the kind's `approve` with the filed subject or a
-    changed one, then stores the decision and delivers the outcome to the asking agent in one transaction. A throw
-    leaves the approval open and answers with the error. A second approve while one runs is 409
+    changed one, then stores the decision and delivers the outcome to the asking agent in one transaction.
+    `approve` may return a `commit` callback with the outcome to save evidence from this attempt in that
+    transaction. A throw leaves the approval open and answers with the error. A second approve while one runs is 409
     `approval_deciding`; a decided one is 409 `approval_decided`; a kind no enabled module handles is 409
     `approval_kind_unknown`.
   - `POST /api/attention/approvals/:id/decline` `{ note? }` stores the decline and delivers it with the note.
@@ -2922,6 +2923,17 @@ R11.
   a `card-start` approval (subject `{ cardId, target, model? }`); approving it starts the work as above, with the
   target and model the user chose (a changed subject is checked with the same schema), and tells the asking agent
   where it started.
+- **Task PR grants** ([ADR 0261](decisions/0261-task-pr-authority.md), dormant). Real starts cannot grant
+  authority. The bridge supplies no scope and no production module registers `TaskPrGrantsKey.setStartChecks`.
+  A scoped filing needs the primary Project Agent. Only a separate typed user choice can bind the displayed
+  snapshot. Kanban compares it before creation and against the new checkout before linking the card and queuing
+  its brief. A run creates its own branch before checking it out as `existing`; only a new run qualifies.
+  Attention commits the binding with the approval decision, never from a historical link or a notice.
+  `kanban_pr_grants` holds one immutable snapshot per approval and workspace. `kanban_pr_history` records the
+  binding and optional final revocation. `POST /api/kanban/workspaces/:id/task-pr/status` and `.../revoke`
+  return the record, history and any local blocker, or null without a grant. Both require the user token.
+  Status checks the live planner, workspace, run and exact linked card set and text, not the board columns.
+  Listing companions starts none. This is not a review, a live remote check or permission to send.
 - **Delegated work notices** (R11.8). For a planner's approved start, Kanban sets `kanban_cards.delegated`
   with the link and brief for an ordinary workspace or a non-cancelled coordinator run in the same project.
   New and existing targets count. Linking a card to a lane preserves an approved start on the same run
@@ -3663,8 +3675,8 @@ See [ADR 0121](decisions/0121-retention.md). The workspaces module sweeps once a
 With `retention.days = N` (N > 0), it deletes data older than N days:
 
 - an archived workspace, counted from `archived_at`: its session folder, chats, deliveries, note receipts,
-  questions, approvals, review comments, PR records, action runs and logs, and Unity lease, then its row. A `removed` event on
-  `workspaces:list` drops it from the list.
+  questions, approvals, review comments, PR records, task PR grants and history, action runs and logs, and Unity
+  lease, then its row. A `removed` event on `workspaces:list` drops it from the list.
 - a closed chat, counted from `closed_at`: its session file, deliveries, questions, approvals, and row. The server
   forgets it too, so its id answers 404.
   A closed chat stays while an open fork of it has not started.

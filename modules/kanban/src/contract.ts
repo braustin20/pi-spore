@@ -5,8 +5,17 @@ import type {
   Card,
   CardAuthor,
   CardColumn,
+  CardStartSubject,
+  CardStartTarget,
   CreateCardRequest,
+  Project,
+  TaskPrDecision,
+  TaskPrDestination,
+  TaskPrScope,
+  TaskPrSnapshot,
+  TaskPrStatus,
   UpdateCardRequest,
+  Workspace,
 } from "@pi-spore/shared";
 
 /**
@@ -37,10 +46,33 @@ export interface Cards {
    * Files a `card-start` approval on Home for the calling agent. Checks the card and target first: the
    * card must be in the agent's project, and an existing target must be an active workspace of that project.
    */
-  requestStart(caller: BridgeCaller, cardId: string, request: BridgeStartCardRequest): Approval;
+  requestStart(
+    caller: BridgeCaller,
+    cardId: string,
+    request: BridgeStartCardRequest,
+    scope?: TaskPrScope,
+  ): Approval;
 }
 
 export const CardsKey = defineInterface<Cards>("kanban", "cards");
+
+export interface TaskPrGrants {
+  /** Only for a verified planner filing and a typed user choice. No registration means Ask first. */
+  setStartChecks(checks: {
+    decision(approval: Approval, subject: CardStartSubject): TaskPrDecision | undefined;
+    /** Resolve again against the created checkout, including its actual branch and push remote. */
+    resolve(
+      project: Project,
+      target: CardStartTarget,
+      workspace?: Workspace,
+    ): Promise<TaskPrDestination>;
+  }): void;
+  snapshot(approval: Approval, target: CardStartTarget): Promise<TaskPrSnapshot>;
+  /** Local eligibility only. A grant is not evidence of a reviewed revision or permission to send it. */
+  status(workspaceId: string): TaskPrStatus | undefined;
+}
+
+export const TaskPrGrantsKey = defineInterface<TaskPrGrants>("kanban", "task-pr-grants");
 
 export const DelegationsKey = defineInterface<{
   cardIds(workspaceId: string): string[];

@@ -178,6 +178,12 @@ export {
   MoveCardRequest,
   StartCardRequest,
   StartCardResponse,
+  TaskPrDecision,
+  TaskPrDestination,
+  TaskPrGrant,
+  TaskPrScope,
+  TaskPrSnapshot,
+  TaskPrStatus,
   UpdateCardRequest,
 } from "./kanban.js";
 export {

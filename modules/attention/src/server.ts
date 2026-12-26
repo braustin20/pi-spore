@@ -879,7 +879,13 @@ export const createAttentionModule = ({
       return row;
     };
     /** Stores the decision and queues it for the asking agent in one transaction. */
-    const decide = (row: ApprovalRow, approved: boolean, subject: string, outcome: string) =>
+    const decide = (
+      row: ApprovalRow,
+      approved: boolean,
+      subject: string,
+      outcome: string,
+      commit?: () => void,
+    ) =>
       host.store.transaction(() => {
         const now = host.now();
         const state = approved ? "approved" : "declined";
@@ -901,6 +907,7 @@ export const createAttentionModule = ({
           outcome: outcome === "" ? null : outcome,
           decided_at: now,
         });
+        commit?.();
         kinds.get(row.kind)?.decided?.(decided.subject, decided, approved);
         agents.deliver(row.agent_id, decisionMessage(decided, approved, outcome), "continuation");
         return decided;
@@ -933,13 +940,14 @@ export const createAttentionModule = ({
         `${row.kind} approval`,
       );
       deciding.add(row.id);
-      let outcome: string;
+      let result: Awaited<ReturnType<ApprovalKind["approve"]>>;
       try {
-        outcome = await kind.approve(subject, toApproval(row));
+        result = await kind.approve(subject, toApproval(row));
       } finally {
         deciding.delete(row.id);
       }
-      const approval = decide(row, true, JSON.stringify(subject), outcome);
+      const { outcome, commit } = typeof result === "string" ? { outcome: result } : result;
+      const approval = decide(row, true, JSON.stringify(subject), outcome, commit);
       changed();
       return c.json({ approval });
     });

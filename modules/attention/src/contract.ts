@@ -110,9 +110,12 @@ export interface ApprovalKind<S extends TSchema = TSchema> {
   /**
    * Carries out the approved request with the subject the user approved, which may differ from the filed one.
    * Returns what happened, for the asking agent. A throw leaves the approval open and answers the user with the
-   * error.
+   * error. Return a commit callback to store evidence from this attempt in the decision transaction.
    */
-  approve(subject: Static<S>, approval: Approval): Promise<string>;
+  approve(
+    subject: Static<S>,
+    approval: Approval,
+  ): Promise<string | { outcome: string; commit(): void }>;
   /**
    * Runs for an approve and for a decline, inside the transaction that stores the decision, with the decided
    * approval and its final subject. A throw rolls the decision back, so the approval stays open and the user gets

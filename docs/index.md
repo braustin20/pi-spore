@@ -136,7 +136,7 @@ section, update this map in the same change.
 - [0141](decisions/0141-router-ladders.md): The router picks a rung on a ladder of cloud plans. Accepted;
   changed by 0213, 0255, 0256 and 0257; eager catalog failure superseded by 0217.
 - [0142](decisions/0142-merge-button.md): pi-spore merges a PR only when the user clicks Merge and confirms.
-  Accepted; superseded in part by 0164; amended by 0250.
+  Accepted; superseded in part by 0164; amended by 0250 and 0261 (staged).
 - [0143](decisions/0143-phone-over-tailscale-serve.md): A phone reaches pi-spore through `tailscale serve`, checked
   by Tailscale login. Accepted; changed in part by 0202.
 - [0144](decisions/0144-routing-calibration.md): Calibrate the router's local choice from recorded outcomes.
@@ -163,11 +163,11 @@ section, update this map in the same change.
 - [0162](decisions/0162-orchestrator-starts-pipeline-runs.md): The orchestrator sends each slice through the
   workspace's pipeline. Accepted; amended by 0244 for declined PRs, 0250, 0254 and 0257.
 - [0163](decisions/0163-card-work-ends-with-a-pr-by-approval.md): Card work ends with a PR, opened on the user's
-  approval. Accepted; amended by 0244 for resubmission and 0250.
+  approval. Accepted; amended by 0244 for resubmission, 0250 and 0261 (staged).
 - [0164](decisions/0164-merge-when-checks-pass.md): "Open and merge when checks pass" on the workspace PR approval.
-  Accepted; amended by 0250.
+  Accepted; amended by 0250 and 0261 (staged).
 - [0165](decisions/0165-finished-run-pushes-each-merge.md): A merge into a finished run is pushed to its open PR.
-  Accepted.
+  Accepted; amended by 0261 (staged).
 - [0166](decisions/0166-settings-overrides-at-creation.md): A workspace or run gets its settings override when it
   is made. Accepted.
 - [0167](decisions/0167-browser-permission-is-the-notification-switch.md): The browser permission is the only
@@ -343,13 +343,13 @@ section, update this map in the same change.
 - [0250](decisions/0250-full-project-agents-and-supervision-removal.md): Restore normal Pi capabilities for
   Project Agents with concise Markdown guidance and remove supervision. Accepted; supersedes 0232, 0233,
   0237–0240 and 0245–0248; amends 0008, 0031, 0100, 0142, 0162–0164, 0174, 0194, 0218, 0219, 0227, 0230, 0231,
-  0243, 0244 and 0249; amended by 0253 and 0254.
+  0243, 0244 and 0249; amended by 0253, 0254 and 0261 (staged).
 - [0252](decisions/0252-local-project-peers.md): Trust active local Project Agents for bounded technical
   exchanges in their original chats. Accepted.
 - [0253](decisions/0253-project-agent-first.md): Consult the Project Agent first for routine gaps, with bounded
-  test or documentation repairs. Accepted; amends 0008, 0151, 0157, 0179, 0230, 0231 and 0250; amended by 0254.
+  test or documentation repairs. Accepted; amends 0008, 0151, 0157, 0179, 0230, 0231 and 0250; amended by 0254 and 0261 (staged).
 - [0254](decisions/0254-delegated-plan-confirmation.md): Confirm a named routine plan for a delegated card.
-  Accepted; amends 0008, 0162, 0227, 0230, 0231, 0250 and 0253.
+  Accepted; amends 0008, 0162, 0227, 0230, 0231, 0250 and 0253; amended by 0261 (staged).
 - [0255](decisions/0255-route-by-remaining-judgment.md): Classify implementation by the judgment still needed.
   Accepted; amends 0141 and 0144 and supersedes 0173; amended by 0256.
 - [0256](decisions/0256-reviewed-local-implementation.md): Allow reviewed intermediate implementation on the
@@ -362,6 +362,8 @@ section, update this map in the same change.
   to the live graph. Accepted; amends 0176.
 - [0260](decisions/0260-verified-legacy-conflict-recovery.md): One verified legacy ordinary checkout may repair
   one exact PR conflict after Home approval. Accepted; amends 0258.
+- [0261](decisions/0261-task-pr-authority.md): One revocable PR grant at a task start. Accepted, staged;
+  amends 0142, 0163–0165, 0250, 0253 and 0254 when enabled.
 
 ## Hermes operator docs
 
