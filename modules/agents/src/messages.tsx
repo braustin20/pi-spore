@@ -496,7 +496,7 @@ function Activity({
             </span>
             {launched > 0 && <span> · {launched} launched</span>}
             {runningText && (
-              <span className="inline-flex items-center gap-2 text-run">
+              <span className="inline-flex items-center gap-2 whitespace-nowrap text-run">
                 <span className="text-muted"> · </span>
                 <Spinner className="border-run border-t-transparent" />
                 {runningText}

@@ -267,6 +267,15 @@ async function check(browser) {
     pi({ type: "tool_execution_start", toolCallId: id, toolName: "read" });
   await summary.filter({ hasText: "2 running" }).waitFor();
   assert.equal(await status.textContent(), "2 running");
+  const lines = await summary.evaluate((row) => {
+    row.style.width = "110px";
+    const range = document.createRange();
+    range.selectNodeContents(row.querySelector(".text-run").lastChild);
+    const count = range.getClientRects().length;
+    row.style.removeProperty("width");
+    return count;
+  });
+  assert.equal(lines, 1, "Keep the running count and label on one line");
   await exercise(page, "running", initial);
   for (const { id } of calls) {
     pi({ type: "tool_execution_end", toolCallId: id });
