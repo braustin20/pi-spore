@@ -1,6 +1,26 @@
 import type { DeclinedPr } from "@pi-spore/mod-bridge/server";
 import { defineInterface } from "@pi-spore/module-api";
-import type { PullRequest } from "@pi-spore/shared";
+import type { PullRequest, TaskPrDecision } from "@pi-spore/shared";
+
+export interface TaskPrClaim {
+  approvalId: string;
+  version: string;
+  requesterId: string;
+  plannerId: string;
+  grantId: string;
+  workspaceId: string;
+  runId?: string;
+  repository: string;
+  pushDestination: string;
+  line: string;
+  headId: string;
+  base: string;
+  baseOid: string;
+  title: string;
+  body: string;
+  digest: string;
+  decision: TaskPrDecision["level"];
+}
 
 export interface PullRequests {
   /** The workspace's decline still applies while a replacement proposal awaits approval. */

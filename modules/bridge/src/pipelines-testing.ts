@@ -77,6 +77,7 @@ export async function start(
     env?: Record<string, string>;
     extraModules?: readonly ServerModule[];
     taskPrRemote?: GithubPrModuleOptions["taskPrRemote"];
+    receiveTaskPr?: GithubPrModuleOptions["receiveTaskPr"];
     roleDefaults?: AgentsModuleOptions["roleDefaults"];
   } = {},
 ) {
@@ -102,6 +103,7 @@ export async function start(
       createGithubPrModule({
         gh: { command: process.execPath, args: [FAKE_GH, join(scratch, "gh.json")] },
         ...(options.taskPrRemote && { taskPrRemote: options.taskPrRemote }),
+        ...(options.receiveTaskPr && { receiveTaskPr: options.receiveTaskPr }),
       }),
       pipelinesModule,
       runsModule,

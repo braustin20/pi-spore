@@ -309,7 +309,57 @@ export const ApprovalState = Type.Union([
 ]);
 export type ApprovalState = Static<typeof ApprovalState>;
 
+const proposalVersion = Type.String({ pattern: "^[0-9a-f]{64}$" });
+const proposal = { approvalId: Type.String({ minLength: 1 }), version: proposalVersion };
+const prChoice = Type.Union([
+  Type.Literal("open"),
+  Type.Literal("open-and-merge"),
+  Type.Literal("refer"),
+]);
+export const ReadTaskPr = Type.Object(
+  { ...proposal, offset: Type.Integer({ minimum: 0 }) },
+  strict,
+);
+export type ReadTaskPr = Static<typeof ReadTaskPr>;
+export const TaskPrPage = Type.Object(
+  {
+    ...ReadTaskPr.properties,
+    text: Type.String(),
+    total: Type.Integer(),
+    nextOffset: Type.Optional(Type.Integer()),
+  },
+  strict,
+);
+export type TaskPrPage = Static<typeof TaskPrPage>;
+export const DecideTaskPr = Type.Object(
+  {
+    ...proposal,
+    decision: prChoice,
+    reason: requiredText(1000),
+  },
+  strict,
+);
+export type DecideTaskPr = Static<typeof DecideTaskPr>;
+export const DecideTaskPrRequest = Type.Object(
+  { ...DecideTaskPr.properties, callId: requiredText(512) },
+  strict,
+);
+export const TakeOverTaskPr = Type.Object({ version: proposalVersion }, strict);
+export const TaskPrProposalStatus = Type.Object(
+  {
+    ...proposal,
+    plannerId: Type.String(),
+    state: Type.Union([Type.Literal("pending"), Type.Literal("manual"), Type.Literal("claimed")]),
+    at: Type.Integer(),
+    decision: Type.Optional(prChoice),
+    reason: Type.Optional(Type.String()),
+  },
+  strict,
+);
+export type TaskPrProposalStatus = Static<typeof TaskPrProposalStatus>;
+
 export const Approval = Type.Object({
+  taskPr: Type.Optional(TaskPrProposalStatus),
   id: Type.String(),
   /** Which gate, such as `card-start`. */
   kind: Type.String(),

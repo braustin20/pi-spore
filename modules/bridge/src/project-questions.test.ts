@@ -1,6 +1,7 @@
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { AgentsKey } from "@pi-spore/mod-agents/server";
+import type { TaskPrClaim } from "@pi-spore/mod-github-pr/server";
 import { CardsKey, TaskPrGrantsKey } from "@pi-spore/mod-kanban/server";
 import { TaskPrReviewsKey } from "@pi-spore/mod-pipelines/server";
 import { RunsKey } from "@pi-spore/mod-runs/server";
@@ -15,6 +16,8 @@ import type {
   PipelineRun,
   ProjectQuestionReceipt,
   TaskPrDecision,
+  TaskPrPage,
+  TaskPrProposalStatus,
 } from "@pi-spore/shared";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
@@ -100,7 +103,7 @@ function post(
   const token = server.agentTokens.issue({ agentId, workspaceId, readOnly: !!readOnly });
   return server.request("POST", `/api/bridge/${route}`, body, {
     authorization: `Bearer ${token}`,
-    "idempotency-key": key,
+    ...(key && { "idempotency-key": key }),
     ...(proof && { "x-spore-evidence": proof }),
   });
 }
@@ -407,13 +410,25 @@ const writePlan = (server: TestServer, origin: BridgeCaller, content = plan.summ
     content,
   }).then((r) => json(r));
 
-async function taskReviewFixture(mode: "ordinary" | "integration" | "light" = "ordinary") {
+async function taskReviewFixture(
+  mode: "ordinary" | "integration" | "light" = "ordinary",
+  receiver = true,
+) {
   const integrated = mode === "integration";
+  const claims: TaskPrClaim[] = [];
+  const home = join(scratch, "task-home");
   let host!: ServerHost;
   let postedHead: string | undefined;
   let baseOid: string;
   const approval = { summary: "Inspected", verdict: "approve" };
   const server = await start({
+    home,
+    ...(receiver && {
+      receiveTaskPr: (claim: TaskPrClaim) => {
+        claims.push(claim);
+        return true as const;
+      },
+    }),
     env: {
       ...scriptEnv({
         worker: integrated ? ["hang", "hang"] : [mode === "light" ? REGRESSION : DONE],
@@ -476,7 +491,10 @@ async function taskReviewFixture(mode: "ordinary" | "integration" | "light" = "o
     { target, reason: "Next" },
     { description: "Add caching", companionIds: [] },
   );
-  decision = { snapshot: await grants.snapshot(ask, target), level: "open" };
+  decision = {
+    snapshot: await grants.snapshot(ask, target),
+    level: integrated ? "open-and-merge" : "open",
+  };
   await json(await server.request("POST", `/api/attention/approvals/${ask.id}/approve`, {}));
   const workspaceId = cards.get(card.id).workspaceId as string;
   const { path } = host.use(WorkspacesKey).get(workspaceId);
@@ -507,6 +525,7 @@ async function taskReviewFixture(mode: "ordinary" | "integration" | "light" = "o
       artifacts: [...plan.artifacts, { scope: "workspace", path: "brief.md" }],
     },
   };
+  let endPlanner!: (requestId: string) => Promise<void>;
   if (run) {
     const receipt = await json<{ homeQuestionId: string }>(
       await post(server, origin, { ...input, homeOnly: true }, "home"),
@@ -519,7 +538,7 @@ async function taskReviewFixture(mode: "ordinary" | "integration" | "light" = "o
     );
   } else {
     await until(() => servers[0]?.agents.manager().view(adviser.agentId).status === "idle");
-    await busy(server, adviser.agentId);
+    endPlanner = await busy(server, adviser.agentId);
     const { requestId } = await json<ProjectQuestionReceipt>(
       await post(server, origin, input, "plan"),
       201,
@@ -549,8 +568,52 @@ async function taskReviewFixture(mode: "ordinary" | "integration" | "light" = "o
     git(dir, "commit", "-qam", text);
     return git(dir, "rev-parse", "HEAD");
   };
+  const propose = async (body = "Full proposal") => {
+    if (run) {
+      await until(() => servers[0]?.agents.manager().view(adviser.agentId).status === "idle");
+      endPlanner = await busy(server, adviser.agentId);
+    }
+    const { approval } = await json<{ approval: Approval }>(
+      await call("POST", run ? "coordinator/pr" : "workspace/pr", { title: "Cache keys", body }),
+      201,
+    );
+    if (!approval.taskPr) throw new Error("Expected a task PR status");
+    const { approvalId, version, state } = approval.taskPr;
+    if (state === "pending")
+      await queued(server, adviser.agentId, `Task PR proposal ${approvalId}`);
+    const ref = { approvalId, version };
+    const read = (offset: number) => post(server, adviser, { ...ref, offset }, "", "task-pr/read");
+    return {
+      ref,
+      state,
+      read,
+      end: () => endPlanner(approvalId),
+      async inspect() {
+        let offset: number | undefined = 0;
+        let text = "";
+        while (offset !== undefined) {
+          const page: TaskPrPage = await json(await read(offset));
+          text += page.text;
+          offset = page.nextOffset;
+        }
+        return text;
+      },
+      decide: (decision = "open", key = "answer") =>
+        post(
+          server,
+          adviser,
+          { ...ref, decision, reason: "Matches plan", callId: key },
+          "",
+          "task-pr/decide",
+        ),
+    };
+  };
   return {
     server,
+    adviser,
+    claims,
+    propose,
+    home,
     origin,
     run,
     work,
@@ -623,11 +686,12 @@ it("reuses only the exact delegated cumulative review and compares updates to th
 it("does not certify a substituted work brief under an approved run name", {
   timeout: 20000,
 }, async () => {
-  const { path, edit, launch, evidence } = await taskReviewFixture();
+  const { path, edit, launch, evidence, propose } = await taskReviewFixture();
   edit(path, "cache");
   await launch(false, 201, "cache.md");
   expect(await evidence()).toBeUndefined();
   await launch(true, 409);
+  expect((await propose()).state).toBe("manual");
 });
 
 it("refuses a passed subset of review stages and invalidates a fresh review on proof drift", {
@@ -651,11 +715,9 @@ it("refuses a passed subset of review stages and invalidates a fresh review on p
   expect(await evidence()).toBeUndefined();
 });
 
-it("requires direct Home lane coverage and fresh review of the integrated commit", {
-  timeout: 20000,
-}, async () => {
-  const { host, server, origin, run, work, path, launch, edit, evidence } =
-    await taskReviewFixture("integration");
+async function integratedTask() {
+  const fixture = await taskReviewFixture("integration");
+  const { host, server, origin, run, work, launch, edit, evidence } = fixture;
   if (!run) throw new Error("Expected run");
   const runs = host.use(RunsKey);
   const integrate = async (name: string) => {
@@ -673,6 +735,13 @@ it("requires direct Home lane coverage and fresh review of the integrated commit
   await integrate(work.name);
   expect(await evidence()).toBeUndefined();
   expect((await launch(true))?.workerAgentId).toBeUndefined();
+  return { ...fixture, integrate };
+}
+
+it("requires direct Home lane coverage and fresh review of the integrated commit", {
+  timeout: 20000,
+}, async () => {
+  const { evidence, path, integrate, launch } = await integratedTask();
   expect(await evidence()).toMatchObject({
     headId: git(path, "rev-parse", "HEAD"),
     plans: [{ decision: { homeId: expect.any(String) } }],
@@ -680,6 +749,160 @@ it("requires direct Home lane coverage and fresh review of the integrated commit
   await integrate("Unnamed");
   expect(await evidence()).toBeUndefined();
   await launch(true, 409);
+});
+
+async function onlyProposal(server: TestServer) {
+  const items = (await inbox(server)).items.filter(
+    (i) => i.kind === "approval" || i.kind === "question",
+  );
+  expect(items).toHaveLength(1);
+  const item = items[0];
+  if (item?.kind !== "approval" || !item.approval.taskPr) throw new Error("Expected task PR");
+  return item.approval.taskPr;
+}
+
+async function ordinaryProposal(receiver = true) {
+  const fixture = await taskReviewFixture("ordinary", receiver);
+  fixture.edit(fixture.path, "cache");
+  await fixture.launch(false);
+  return fixture;
+}
+
+it.each([false, true])(
+  "binds complete task PR reads and one decision to the exact approval (run: %s)",
+  { timeout: 30000 },
+  async (integrated) => {
+    const { server, origin, adviser, propose, claims, evidence, launch, path } = integrated
+      ? await integratedTask()
+      : await ordinaryProposal();
+    const certified = await evidence();
+    const body = "Detailed scope ".repeat(700);
+    const { ref, read, inspect, decide } = await propose(body);
+    expect(await onlyProposal(server)).toMatchObject({ ...ref, state: "pending" });
+    await launch(true, 409);
+    await json(
+      await post(server, adviser, { ...ref, offset: 0 }, "helper", "task-pr/read", "wrong"),
+      403,
+    );
+    await json(
+      await post(
+        server,
+        adviser,
+        { ...ref, version: "0".repeat(64), offset: 0 },
+        "",
+        "task-pr/read",
+      ),
+      409,
+    );
+    await json(await read(8192), 400);
+    const text = await inspect();
+    for (const part of [
+      body,
+      "Add caching",
+      "Review cache",
+      "Inspected",
+      "example/game",
+      "succeeded",
+      integrated ? "+Cache" : "+cache",
+      integrated ? "mergeId" : "plannerId",
+    ])
+      expect(text).toContain(part);
+    expect(text).not.toContain(path);
+    const choice = integrated ? "open-and-merge" : "open";
+    const receipt = await json<TaskPrProposalStatus>(await decide(choice));
+    expect(receipt).toMatchObject({ ...ref, state: "claimed", decision: choice });
+    expect(await json(await decide(choice))).toEqual(receipt);
+    await json(await decide(choice, "late"), 409);
+    await json(await read(0), 409);
+    await json(
+      await server.request("POST", `/api/attention/approvals/${ref.approvalId}/decline`, {}),
+      409,
+    );
+    expect(claims).toMatchObject([
+      {
+        ...ref,
+        decision: choice,
+        requesterId: origin.agentId,
+        body,
+        digest: certified?.digest,
+        headId: certified?.headId,
+        baseOid: certified?.remote.baseOid,
+      },
+    ]);
+  },
+);
+
+it.each([
+  "incomplete",
+  "ceiling",
+  "base",
+  "revoked",
+  "takeover",
+  "requester change",
+  "referral",
+  "no answer",
+  "restart",
+  "no receiver",
+])("leaves one editable task PR on Home after %s", { timeout: 30000 }, async (failure) => {
+  const { server, origin, claims, propose, advance, home, host } = await ordinaryProposal(
+    failure !== "no receiver",
+  );
+  const { ref, decide, inspect, end } = await propose();
+  if (failure !== "incomplete") await inspect();
+  let current = server;
+  if (failure === "restart") {
+    server.services.jobs.stop();
+    await servers.pop()?.agents.manager().stopAll();
+    server.close();
+    current = await recorded({ home, firstId: 1000 });
+  } else if (failure === "no answer") {
+    await end();
+    await until(async () => (await onlyProposal(server)).state === "manual");
+  } else if (failure === "base") {
+    advance();
+    await json(await decide(), 409);
+  } else if (failure === "revoked") {
+    await json(
+      await server.request(
+        "POST",
+        `/api/kanban/workspaces/${origin.workspaceId}/task-pr/revoke`,
+        {},
+      ),
+    );
+  } else if (failure === "takeover") {
+    const reviews = host.use(TaskPrReviewsKey);
+    const verify = reviews.taskPrEvidence;
+    vi.spyOn(reviews, "taskPrEvidence").mockImplementationOnce(async (...args) => {
+      const evidence = await verify(...args);
+      await json(
+        await server.request("POST", `/api/github-pr/proposals/${ref.approvalId}/takeover`, {
+          version: ref.version,
+        }),
+      );
+      return evidence;
+    });
+    await json(await decide(), 409);
+  } else if (failure === "requester change") {
+    await stopped(server, origin.agentId);
+    await newWorkerChat(server, origin.workspaceId);
+  } else if (failure === "referral") {
+    expect(await json(await decide("refer"))).toMatchObject({
+      decision: "refer",
+      reason: "Matches plan",
+    });
+  } else {
+    const receipt = await json<TaskPrProposalStatus>(
+      await decide(failure === "ceiling" ? "open-and-merge" : "open"),
+    );
+    expect(receipt.state).toBe("manual");
+    expect(receipt.decision).toBe(failure === "no receiver" ? "open" : undefined);
+  }
+  expect(await onlyProposal(current)).toMatchObject({ ...ref, state: "manual" });
+  if (current === server) await json(await decide("open", "late"), 409);
+  await json(
+    await current.request("POST", `/api/attention/approvals/${ref.approvalId}/decline`, {}),
+  );
+  expect(claims).toHaveLength(0);
 });
 
 async function delegatedPlan(server: TestServer, run = false) {

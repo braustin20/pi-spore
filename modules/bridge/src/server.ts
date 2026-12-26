@@ -37,6 +37,7 @@ import {
   type Card,
   type CardColumn,
   CutLaneRequest,
+  DecideTaskPrRequest,
   DeclineLaneRequest,
   FileQuestionRequest,
   MergeLaneRequest,
@@ -47,6 +48,7 @@ import {
   PushLineRequest,
   parse,
   parseJsonBody,
+  ReadTaskPr,
   RecheckGateRequest,
   ReviseLaneRequest,
   type RoutinePlan,
@@ -58,7 +60,7 @@ import {
   WorkspaceInquiry,
 } from "@pi-spore/shared";
 
-import { type Bridge, BridgeKey, type CachedPrReader } from "./contract.js";
+import { type Bridge, BridgeKey, type CachedPrReader, type TaskPrTools } from "./contract.js";
 import { registerDelegatedNotices } from "./delegated-notices.js";
 import { registerMemory } from "./memory.js";
 import { digest } from "./memory-consent.js";
@@ -161,7 +163,41 @@ export const bridgeModule: ServerModule = {
       requireWorker(caller, "orchestrator");
       return decline;
     };
+    let taskPr: TaskPrTools | undefined;
     host.provide(BridgeKey, {
+      setTaskPrTools(tools) {
+        if (taskPr) throw new Error("Task PR tools already registered");
+        taskPr = tools;
+      },
+      async taskPrAttachments({ plans, grant, proofs }) {
+        const text: Record<string, string> = {};
+        const append = (bytes: Buffer, hash: string | undefined) => {
+          if (
+            !hash ||
+            createHash("sha256").update(bytes).digest("hex") !== hash ||
+            bytes.includes(0)
+          )
+            throw new Error("Task PR attachment changed or unreadable");
+          text[hash] = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+        };
+        for (const plan of plans) {
+          for (const [i, file] of plan.artifacts.entries()) {
+            const { bytes } =
+              file.scope === "workspace"
+                ? await artifacts.readEvidence(grant.workspaceId, file.path)
+                : await artifacts.read(
+                    { scope: "project", id: grant.snapshot.projectId },
+                    file.path,
+                  );
+            append(bytes, plan.hashes[i]);
+          }
+        }
+        for (const proof of proofs) {
+          const { bytes } = await artifacts.readEvidence(proof.workspaceId, proof.path);
+          append(bytes, proof.hash);
+        }
+        return text;
+      },
       declinedPr,
       setCachedPrReader(read) {
         if (cachedPr) throw new Error("The bridge module already has a cached PR reader");
@@ -660,6 +696,21 @@ export const bridgeModule: ServerModule = {
       if (caller.readOnly || !isParent(caller, proof))
         throw new ApiError(403, "wrong_chat", "This requires the active Project Agent itself");
     };
+    for (const action of ["read", "decide"]) {
+      host.routes.post(`/task-pr/${action}`, async (c) => {
+        const caller = bridgeCaller(c);
+        const body = await c.req.text();
+        requirePlanner(caller, c.req.header("x-spore-evidence"));
+        if (!taskPr) throw new ApiError(409, "task_pr_unavailable", "No task PR handler");
+        // A cached HTTP response would skip the parent credential and live proposal checks.
+        if (c.req.header("idempotency-key") !== undefined)
+          throw new ApiError(400, "unexpected_receipt", "Do not cache task PR responses");
+        if (action === "read")
+          return c.json(await taskPr.read(caller, parseJsonBody(ReadTaskPr, body, "task PR read")));
+        const { callId, ...input } = parseJsonBody(DecideTaskPrRequest, body, "task PR decision");
+        return c.json(await taskPr.decide(caller, input, projectCall(caller, callId, body)));
+      });
+    }
     host.routes.get("/project-peers", (c) => {
       const caller = bridgeCaller(c);
       requirePlanner(caller, c.req.header("x-spore-evidence"));

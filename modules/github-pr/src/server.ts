@@ -2,8 +2,8 @@ import { existsSync } from "node:fs";
 import { AgentsKey } from "@pi-spore/mod-agents/server";
 import { ApprovalsKey, HomeItemsKey } from "@pi-spore/mod-attention/server";
 import { BridgeKey, type DeclinedPr } from "@pi-spore/mod-bridge/server";
-import { CardsKey, TaskPrGrantsKey } from "@pi-spore/mod-kanban/server";
-import { PipelinesKey, type TaskPrReader, TaskPrReviewsKey } from "@pi-spore/mod-pipelines/server";
+import { CardsKey } from "@pi-spore/mod-kanban/server";
+import { PipelinesKey, type TaskPrReader } from "@pi-spore/mod-pipelines/server";
 import { ProjectsKey, type VcsProvider } from "@pi-spore/mod-projects/server";
 import { RunsKey } from "@pi-spore/mod-runs/server";
 import { WorkspacesKey } from "@pi-spore/mod-workspaces/server";
@@ -32,8 +32,9 @@ import {
   type Workspace,
   WorkspacePrSubject,
 } from "@pi-spore/shared";
-import { PullRequestsKey } from "./contract.js";
+import { PullRequestsKey, type TaskPrClaim } from "./contract.js";
 import { type BotComment, Gh, type GhCommand, jobIdOf, tail } from "./gh.js";
+import { registerTaskProposals, TASK_PROPOSALS } from "./task-proposals.js";
 
 export * from "./contract.js";
 export type { GhCommand } from "./gh.js";
@@ -103,6 +104,7 @@ const MIGRATIONS = [
   "SELECT 1",
   "SELECT 1",
   "SELECT 1",
+  TASK_PROPOSALS,
 ];
 
 interface PrRow {
@@ -147,6 +149,8 @@ const LISTED_FILES = 20;
 export interface GithubPrModuleOptions {
   gh?: GhCommand;
   taskPrRemote?: TaskPrReader["resolve"];
+  /** Synchronously record the dispatch claim in this transaction. Never perform I/O here. */
+  receiveTaskPr?: (claim: TaskPrClaim) => true;
   /** Automatic tries in a row before the watch waits for the user. */
   maxTries?: number;
   /** Poll interval after a change, doubling up to `maxIntervalMs` while nothing changes. */
@@ -1011,38 +1015,14 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
         declined,
       });
       const runs = host.use(RunsKey);
-      runs.setPrOpener(openPullRequest);
-      if (options.taskPrRemote) {
-        const grants = host.use(TaskPrGrantsKey);
-        host.use(TaskPrReviewsKey).setTaskPrReader({
-          resolve: options.taskPrRemote,
-          context({ workspaceId, agentId }) {
-            const status = grants.status(workspaceId);
-            if (!status || status.blocked || declined(workspaceId) || pending(workspaceId)) return;
-            const { grant } = status;
-            const agent = agents.get(agentId);
-            if (
-              agent.workspaceId !== workspaceId ||
-              agent.role !== "orchestrator" ||
-              agent.kind !== "worker" ||
-              !agent.active ||
-              agents.isClosed(agentId) ||
-              agent.status === "failed"
-            )
-              return;
-            if (!grant.runId) return { grant };
-            const integration = runs.taskIntegration(grant.runId);
-            if (
-              integration.run.coordinatorAgentId !== agentId ||
-              approvals
-                .current("run-pr")
-                .some((item) => item.workspaceId === workspaceId && item.state !== "approved")
-            )
-              return;
-            return { grant, integration };
-          },
-        });
-      }
+      const preparePr = registerTaskProposals(host, {
+        pending,
+        declined,
+        tracked: load,
+        remote: options.taskPrRemote,
+        receive: options.receiveTaskPr,
+      });
+      runs.setPrOpener(openPullRequest, preparePr);
       pipelines.setPrConflictReader(async (owner, request) => {
         const changed = () =>
           new ApiError(
@@ -1083,6 +1063,7 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
         const { workspace, line } = await publishable(caller.workspaceId);
         refuseOpenPr(workspace.id);
         refusePending(workspace.id);
+        const propose = await preparePr(caller);
         const headId = await cleanHead(workspace, line);
         const base = await baseOf(workspace);
         if (!base) {
@@ -1120,6 +1101,7 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
             headId,
             decline?.approvalId ?? null,
           );
+          propose?.(filed);
           return filed;
         });
       };

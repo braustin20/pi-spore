@@ -2341,6 +2341,25 @@ Requirements R9.
   records approval, requester, branch and head at filing. The user may edit the title and body, not the workspace
   or base (422 `approval_workspace_changed`). Approval uses the Publish path. `decided` deletes the ask row.
   Nothing is pushed before approve; decline pushes nothing. Without this module the route answers 422 `not_supported`.
+- Task PR decisions (ADR 0261, dormant; grants and evidence in section 12). `open_pr` and `open_run_pr` still
+  file one ordinary approval. With a task grant, `github_pr_proposals` binds its ID, requester, branch pair,
+  repository, tips, exact text, grant and cumulative review digest. Only the proposal's own evidence recheck
+  can see past the pending approval. No new cumulative review can start while it waits.
+  - The original primary Project Agent gets a chat-bound delivery. `read_task_pr` and `decide_task_pr` use
+    `POST /api/bridge/task-pr/read` and `.../decide` with the parent credential, approval ID and version.
+    No HTTP receipt cache: recheck access each time. The decision's tool call ID travels in the body.
+    Read from offset zero through every page of the scope, plan attachments, lanes, proposal, reviews, tests,
+    proofs, gate results and cumulative diff. The server records the contiguous range served, not comprehension.
+    It never sends raw sessions, gate logs or chat history. Unreadable evidence goes manual rather than being cut.
+  - One explicit `open` or `open-and-merge` within the user's ceiling needs complete inspection and unchanged
+    evidence. `refer` gives a public reason. Missing evidence, revocation, changed chats, cancellation, delivery
+    failure, a turn without a decision or an interrupted inspection at restart leave the original manual route.
+    No retargeting or second question. Home and approval reads include optional `taskPr` status. The user can
+    `POST /api/github-pr/proposals/:id/takeover` with `{ version }` before editing. Manual approve or decline
+    also takes over before acting. The decision and manual paths compete for the same pending row.
+  - `receiveTaskPr` is a synchronous server-only handoff for a transactional claim, not a send or a completed PR.
+    A claim locks the manual route. No production receiver is installed. Without it even a valid decision leaves
+    the approval manual. No start choice, publication, conditional merge or takeover controls are enabled yet.
 - Resubmission (ADR 0244). `github_pr_declines` keeps the declined approval, requester, decision time, filed
   branch, head and base by workspace. A repeat decline replaces it; adopting a PR clears it. A bare decline
   starts no work. Only by direction, refile unchanged code with revised text without repeat review: same clean

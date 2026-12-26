@@ -414,6 +414,7 @@ export const runsModule: ServerModule = {
     const confirmations = host.use(ProjectQuestionsKey);
     const actions = host.use(ActionsKey);
     let openPr: Parameters<Runs["setPrOpener"]>[0] | undefined;
+    let preparePr: Parameters<Runs["setPrOpener"]>[1];
     let linkCard: Parameters<Runs["setCardLinker"]>[0] | undefined;
 
     const loadRun = (id: string) =>
@@ -1048,6 +1049,7 @@ export const runsModule: ServerModule = {
     ): Promise<Approval> => {
       const run = runOfCaller(caller);
       refuseAsk(run);
+      const propose = await preparePr?.(caller);
       await refuseUncommitted(run);
       const approval = host.store.transaction(() => {
         // The workspace check awaits, so a second request can ask and the user can cancel meanwhile. Refuse on the
@@ -1076,6 +1078,7 @@ export const runsModule: ServerModule = {
           } satisfies RunPrSubject,
         });
         host.store.run("UPDATE runs_runs SET pr_approval_id = ? WHERE id = ?", filed.id, now.id);
+        propose?.(filed);
         return filed;
       });
       publish();
@@ -1859,9 +1862,10 @@ export const runsModule: ServerModule = {
           })),
         };
       },
-      setPrOpener: (open) => {
+      setPrOpener: (open, prepare) => {
         if (openPr) throw new Error("The runs module already has a PR opener");
         openPr = open;
+        preparePr = prepare;
       },
       setCardLinker: (link) => {
         if (linkCard) throw new Error("The runs module already has a card linker");

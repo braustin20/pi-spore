@@ -70,6 +70,7 @@ export interface TaskPrGrants {
   snapshot(approval: Approval, target: CardStartTarget): Promise<TaskPrSnapshot>;
   /** Local eligibility only. A grant is not evidence of a reviewed revision or permission to send it. */
   status(workspaceId: string): TaskPrStatus | undefined;
+  onRevoke(listener: (workspaceId: string) => void): void;
 }
 
 export const TaskPrGrantsKey = defineInterface<TaskPrGrants>("kanban", "task-pr-grants");

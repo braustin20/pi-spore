@@ -381,6 +381,15 @@ export const createAttentionModule = ({
   requires: ["projects", "workspaces", "agents"],
   core: true,
   setup(host) {
+    let taskPr: Parameters<Approvals["setTaskPrHooks"]>[0] | undefined;
+    const proposal = (row: ApprovalRow) =>
+      row.kind === "workspace-pr" || row.kind === "run-pr" ? taskPr : undefined;
+    const presented = (row: ApprovalRow) => {
+      const approval = toApproval(row);
+      const status = proposal(row)?.status(row.id);
+      if (status) approval.taskPr = status;
+      return approval;
+    };
     host.store.migrate("attention", MIGRATIONS);
     const vapid = ensureVapidKeys(join(host.home.root, "vapid.json"));
     const projects = host.use(ProjectsKey);
@@ -443,7 +452,7 @@ export const createAttentionModule = ({
       }
       for (const approval of host.store
         .all<ApprovalRow>("SELECT * FROM attention_approvals WHERE state = 'open'")
-        .map(toApproval)) {
+        .map(presented)) {
         const workspace = places.get(approval.workspaceId);
         if (!workspace) continue;
         const chat = chats.get(approval.agentId);
@@ -802,6 +811,10 @@ export const createAttentionModule = ({
       return kind;
     };
     const approvals: Approvals = {
+      setTaskPrHooks(hooks) {
+        if (taskPr) throw new Error("Task PR hooks already registered");
+        taskPr = hooks;
+      },
       register: (kind) => {
         if (kinds.has(kind.kind))
           throw new Error(`Approval kind "${kind.kind}" is registered twice`);
@@ -889,6 +902,7 @@ export const createAttentionModule = ({
       host.store.transaction(() => {
         const now = host.now();
         const state = approved ? "approved" : "declined";
+        if (!approved) proposal(row)?.beforeManual(row.id);
         const { changes } = host.store.run(
           `UPDATE attention_approvals SET state = ?, subject = ?, outcome = ?, decided_at = ?
            WHERE id = ? AND state = 'open' AND subject = ?`,
@@ -923,11 +937,11 @@ export const createAttentionModule = ({
             state,
           )
         : host.store.all<ApprovalRow>("SELECT * FROM attention_approvals ORDER BY created_at DESC");
-      return c.json({ approvals: rows.map(toApproval) });
+      return c.json({ approvals: rows.map(presented) });
     });
 
     host.routes.get("/approvals/:id", (c) =>
-      c.json({ approval: toApproval(loadApproval(c.req.param("id"))) }),
+      c.json({ approval: presented(loadApproval(c.req.param("id"))) }),
     );
 
     host.routes.post("/approvals/:id/approve", async (c) => {
@@ -939,6 +953,8 @@ export const createAttentionModule = ({
         request.subject === undefined ? toApproval(row).subject : request.subject,
         `${row.kind} approval`,
       );
+      // Even a failed manual send must not restore a delegated decision.
+      proposal(row)?.beforeManual(row.id);
       deciding.add(row.id);
       let result: Awaited<ReturnType<ApprovalKind["approve"]>>;
       try {

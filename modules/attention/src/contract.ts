@@ -12,6 +12,7 @@ import type {
   ProjectQuestionReceipt,
   Question,
   RoutinePlan,
+  TaskPrProposalStatus,
   WorkspaceInquiry,
 } from "@pi-spore/shared";
 import type { Static, TSchema } from "typebox";
@@ -146,6 +147,10 @@ export interface ApprovalKind<S extends TSchema = TSchema> {
 
 /** Decision gates on Home. Only the user decides them, through the attention routes. */
 export interface Approvals {
+  setTaskPrHooks(hooks: {
+    status(approvalId: string): TaskPrProposalStatus | undefined;
+    beforeManual(approvalId: string): void;
+  }): void;
   register<S extends TSchema>(kind: ApprovalKind<S>): void;
   /** Open approvals and the last decision per workspace, for a returning gate owner. */
   current(kind: string): Approval[];

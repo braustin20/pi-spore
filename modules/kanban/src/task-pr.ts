@@ -195,7 +195,11 @@ export function taskPrStarts(host: ServerHost, kind: string) {
     return { grant, history, ...(reason ? { blocked: reason } : {}) };
   };
 
+  const revoked: ((workspaceId: string) => void)[] = [];
   host.provide(TaskPrGrantsKey, {
+    onRevoke(listener) {
+      revoked.push(listener);
+    },
     snapshot,
     status,
     setStartChecks(value) {
@@ -210,13 +214,16 @@ export function taskPrStarts(host: ServerHost, kind: string) {
       parseJsonBody(empty, await c.req.text(), "task PR request");
       const id = c.req.param("id");
       if (action === "revoke") {
-        store.run(
-          `INSERT INTO kanban_pr_history (workspace_id, event, at, actor, reason)
-          SELECT workspace_id, 'revoked', ?, 'user', 'User stopped future sends' FROM kanban_pr_grants WHERE workspace_id = ?
-          ON CONFLICT (workspace_id, event) DO NOTHING`,
-          host.now(),
-          id,
-        );
+        store.transaction(() => {
+          const { changes } = store.run(
+            `INSERT INTO kanban_pr_history (workspace_id, event, at, actor, reason)
+            SELECT workspace_id, 'revoked', ?, 'user', 'User stopped future sends' FROM kanban_pr_grants WHERE workspace_id = ?
+            ON CONFLICT (workspace_id, event) DO NOTHING`,
+            host.now(),
+            id,
+          );
+          if (changes) for (const listener of revoked) listener(id);
+        });
       }
       return c.json({ status: status(id) ?? null });
     });
