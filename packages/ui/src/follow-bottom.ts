@@ -84,8 +84,8 @@ export function useFollowBottom(
       if (reading) reading.top = stick.current ? undefined : top;
       last.current = { bottom, top };
       const away = bottom - top > 1;
-      // Keep the scroll range before a taller viewport or shorter footer can clamp the reader.
-      content.style.minHeight = away || dragging ? `calc(100% + ${bottom}px)` : "";
+      // A paused reader can be at the temporary bottom while history is still loading.
+      content.style.minHeight = !stick.current || dragging ? `calc(100% + ${bottom}px)` : "";
       setAway(away);
     },
     [phone, hidden, reading],

@@ -127,6 +127,11 @@ describe("chat panels", () => {
     return { section, scroller, emit, update, select, send: api.send };
   }
 
+  function reservedHeight(scroller: HTMLElement) {
+    const content = scroller.firstElementChild as HTMLElement;
+    return scroller.clientHeight + Number(content.style.minHeight.match(/(\d+)px/)?.[1] ?? 0);
+  }
+
   function scrollGeometry(scroller: HTMLElement, height: () => number) {
     let clientHeight = 400;
     let top = 0;
@@ -443,9 +448,11 @@ describe("chat panels", () => {
     await select(agent.id);
     const reopened = container?.querySelector("section .overflow-y-auto") as HTMLElement;
     expect(reopened).not.toBe(scroller);
-    let height = 1100;
-    const geometry = scrollGeometry(reopened, () => height);
-    geometry.move(480);
+    let height = 500;
+    const geometry = scrollGeometry(reopened, () => Math.max(height, reservedHeight(reopened)));
+    resize();
+    // Layout clamps to the available range before the next scroll event.
+    geometry.move(geometry.top);
     act(() => {
       reopened.dispatchEvent(new Event("scroll"));
     });
@@ -697,14 +704,12 @@ describe("chat panels", () => {
     );
     const { section, scroller } = await renderChat([], true);
     const footer = section.lastElementChild as HTMLElement;
-    const content = scroller.firstElementChild as HTMLElement;
     const remove = () =>
       footer.querySelector<HTMLButtonElement>('[aria-label="Remove image draft.png"]');
     Object.defineProperty(footer, "offsetHeight", { get: () => (remove() ? 200 : 148) });
     const geometry = scrollGeometry(scroller, () => {
       const clearance = Number.parseFloat(scroller.style.getPropertyValue("--chat-clearance"));
-      const range = Number(content.style.minHeight.match(/(\d+)px/)?.[1] ?? 0);
-      return Math.max(1200 + clearance, scroller.clientHeight + range);
+      return Math.max(1200 + clearance, reservedHeight(scroller));
     });
     const reflow = () =>
       act(() => {
