@@ -306,6 +306,7 @@ export const ApprovalState = Type.Union([
   Type.Literal("open"),
   Type.Literal("approved"),
   Type.Literal("declined"),
+  Type.Literal("superseded"),
 ]);
 export type ApprovalState = Static<typeof ApprovalState>;
 
@@ -349,7 +350,14 @@ export const TaskPrProposalStatus = Type.Object(
   {
     ...proposal,
     plannerId: Type.String(),
-    state: Type.Union([Type.Literal("pending"), Type.Literal("manual"), Type.Literal("claimed")]),
+    state: Type.Union([
+      Type.Literal("pending"),
+      Type.Literal("manual"),
+      Type.Literal("claimed"),
+      Type.Literal("opened"),
+      Type.Literal("blocked"),
+      Type.Literal("withdrawn"),
+    ]),
     at: Type.Integer(),
     decision: Type.Optional(prChoice),
     reason: Type.Optional(Type.String()),

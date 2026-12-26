@@ -150,7 +150,12 @@ export interface Approvals {
   setTaskPrHooks(hooks: {
     status(approvalId: string): TaskPrProposalStatus | undefined;
     beforeManual(approvalId: string): void;
-  }): void;
+  }): (
+    approvalId: string,
+    version: string,
+    state: "approved" | "superseded",
+    outcome: string,
+  ) => void;
   register<S extends TSchema>(kind: ApprovalKind<S>): void;
   /** Open approvals and the last decision per workspace, for a returning gate owner. */
   current(kind: string): Approval[];

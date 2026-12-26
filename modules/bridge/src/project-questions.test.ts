@@ -6,7 +6,8 @@ import { CardsKey, TaskPrGrantsKey } from "@pi-spore/mod-kanban/server";
 import { TaskPrReviewsKey } from "@pi-spore/mod-pipelines/server";
 import { RunsKey } from "@pi-spore/mod-runs/server";
 import { WorkspacesKey } from "@pi-spore/mod-workspaces/server";
-import type { BridgeCaller, ServerHost } from "@pi-spore/module-api";
+import type { BridgeCaller, Exec, ExecOptions, ServerHost } from "@pi-spore/module-api";
+import { exec } from "@pi-spore/server-core";
 import type { TestServer } from "@pi-spore/server-core/testing";
 import type {
   Approval,
@@ -410,9 +411,74 @@ const writePlan = (server: TestServer, origin: BridgeCaller, content = plan.summ
     content,
   }).then((r) => json(r));
 
+function fakePublication() {
+  const remote = join(scratch, "bare");
+  const repository = "example/game";
+  const url = `https://github.com/${repository}`;
+  const writes: string[] = [];
+  let pr: Record<string, unknown> | undefined;
+  const gh = {
+    remote,
+    writes,
+    mismatch: false,
+    afterPush: async () => {},
+    exec: (async (command: string, args: string[], options: ExecOptions) => {
+      const ok = (value: unknown) => ({ code: 0, stderr: "", stdout: JSON.stringify(value) });
+      if (command === "git") {
+        const result = await exec(
+          command,
+          args.map((arg) => (arg === url ? remote : arg)),
+          options,
+        );
+        if (args.includes("get-url") && result.stdout === `${remote}\n`)
+          return { ...result, stdout: `${url}\n` };
+        if (args.includes("push")) {
+          writes.push(`push ${args.at(-1)}`);
+          await gh.afterPush();
+        }
+        return result;
+      }
+      if (!args[0]?.endsWith("fake-gh.mjs")) return exec(command, args, options);
+      const flag = (name: string) =>
+        args.find((arg) => arg.startsWith(`--${name}=`))?.slice(name.length + 3);
+      if (args[2] === "repo" && args[4] === `github.com/${repository}`)
+        return ok({ nameWithOwner: repository, url });
+      if (args[3] === "view" && !flag("repo"))
+        return { code: 1, stdout: "", stderr: "no pull requests found" };
+      if (flag("repo") !== `github.com/${repository}`)
+        throw new Error("Expected pinned repository");
+      if (args[3] === "list") return ok(pr ? [pr] : []);
+      if (args[3] === "create") {
+        writes.push(`create ${flag("title")} ${flag("body")}`);
+        const line = flag("head") as string;
+        pr = {
+          number: 7,
+          url: `${url}/pull/7`,
+          title: flag("title"),
+          body: flag("body"),
+          state: "OPEN",
+          isDraft: false,
+          isCrossRepository: false,
+          headRefName: line,
+          baseRefName: flag("base"),
+          headRefOid: git(remote, "rev-parse", line),
+          baseRefOid: git(remote, "rev-parse", "main"),
+          reviewDecision: "",
+          mergeable: "MERGEABLE",
+          statusCheckRollup: [],
+        };
+        return { ...ok(null), stdout: `${pr.url}\n` };
+      }
+      if (args[3] === "view") return ok(gh.mismatch ? { ...pr, baseRefOid: "a".repeat(40) } : pr);
+      throw new Error("Unexpected gh call");
+    }) as Exec,
+  };
+  return gh;
+}
+
 async function taskReviewFixture(
   mode: "ordinary" | "integration" | "light" = "ordinary",
-  receiver = true,
+  receiver: boolean | ReturnType<typeof fakePublication> = true,
 ) {
   const integrated = mode === "integration";
   const claims: TaskPrClaim[] = [];
@@ -423,12 +489,16 @@ async function taskReviewFixture(
   const approval = { summary: "Inspected", verdict: "approve" };
   const server = await start({
     home,
-    ...(receiver && {
-      receiveTaskPr: (claim: TaskPrClaim) => {
-        claims.push(claim);
-        return true as const;
-      },
-    }),
+    ...(typeof receiver !== "boolean"
+      ? { exec: receiver.exec }
+      : receiver
+        ? {
+            receiveTaskPr: (claim: TaskPrClaim) => {
+              claims.push(claim);
+              return true as const;
+            },
+          }
+        : { receiveTaskPr: false as const }),
     env: {
       ...scriptEnv({
         worker: integrated ? ["hang", "hang"] : [mode === "light" ? REGRESSION : DONE],
@@ -449,14 +519,16 @@ async function taskReviewFixture(
     ],
     roleDefaults: async (role) =>
       role.endsWith("reviewer") ? { provider: "fake", modelId: "strong" } : {},
-    taskPrRemote: async ({ line, snapshot }, baseAncestor) => ({
-      ...snapshot.destination,
-      line,
-      baseAncestor,
-      baseOid,
-      ...(postedHead
-        ? { kind: "update" as const, postedHead, number: 7 }
-        : { kind: "open" as const }),
+    ...(typeof receiver === "boolean" && {
+      taskPrRemote: async ({ line, snapshot }, baseAncestor) => ({
+        ...snapshot.destination,
+        line,
+        baseAncestor,
+        baseOid,
+        ...(postedHead
+          ? { kind: "update" as const, postedHead, number: 7 }
+          : { kind: "open" as const }),
+      }),
     }),
   });
   writeTiers(server.paths.root, { ...TIERS, "fake/fake-1": "medium" });
@@ -465,6 +537,11 @@ async function taskReviewFixture(
     config: config({ check: "pass", test: "pass" }),
   });
   baseOid = git(folder, "rev-parse", "main");
+  if (typeof receiver !== "boolean") {
+    git(folder, "init", "--bare", "-q", receiver.remote);
+    git(folder, "remote", "add", "origin", receiver.remote);
+    git(folder, "push", "-q", "origin", "main");
+  }
   const adviser = await planner(server, projectId, 201);
   const { card } = await json<{ card: Card }>(
     await server.request("POST", "/api/kanban/cards", { projectId, title: "Cache" }),
@@ -646,6 +723,8 @@ async function taskReviewFixture(
     },
     advance: () => {
       baseOid = edit(folder, "upstream");
+      if (typeof receiver !== "boolean")
+        git(folder, "push", "-q", "origin", `${baseOid}:refs/heads/main`);
     },
   };
 }
@@ -715,8 +794,8 @@ it("refuses a passed subset of review stages and invalidates a fresh review on p
   expect(await evidence()).toBeUndefined();
 });
 
-async function integratedTask() {
-  const fixture = await taskReviewFixture("integration");
+async function integratedTask(gh?: ReturnType<typeof fakePublication>) {
+  const fixture = await taskReviewFixture("integration", gh);
   const { host, server, origin, run, work, launch, edit, evidence } = fixture;
   if (!run) throw new Error("Expected run");
   const runs = host.use(RunsKey);
@@ -761,12 +840,186 @@ async function onlyProposal(server: TestServer) {
   return item.approval.taskPr;
 }
 
-async function ordinaryProposal(receiver = true) {
+async function ordinaryProposal(receiver: boolean | ReturnType<typeof fakePublication> = true) {
   const fixture = await taskReviewFixture("ordinary", receiver);
   fixture.edit(fixture.path, "cache");
   await fixture.launch(false);
   return fixture;
 }
+
+async function publication(server: TestServer, id: string, state: string) {
+  let receipt: Approval | undefined;
+  await until(async () => {
+    const { approval } = await json<{ approval: Approval }>(
+      await server.request("GET", `/api/attention/approvals/${id}`),
+    );
+    receipt = approval;
+    return receipt.taskPr?.state === state;
+  }, 12000);
+  return receipt;
+}
+
+it.each([false, true])(
+  "publishes one pinned task revision and adopts only the verified PR (run: %s)",
+  { timeout: 30000 },
+  async (integrated) => {
+    const gh = fakePublication();
+    const { server, origin, path, propose, host, run } = integrated
+      ? await integratedTask(gh)
+      : await ordinaryProposal(gh);
+    const { ref, inspect, decide } = await propose("--exact");
+    await inspect();
+    const head = git(path, "rev-parse", "HEAD");
+    const line = git(path, "branch", "--show-current");
+    const choice = integrated ? "open-and-merge" : "open";
+    const api = `/api/github-pr/workspaces/${origin.workspaceId}`;
+    const pushed = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    gh.afterPush = async () => {
+      pushed.resolve();
+      await release.promise;
+    };
+    expect(await json(await decide(choice))).toMatchObject({ state: "claimed" });
+    await pushed.promise;
+    try {
+      await json(await decide(choice));
+      await json(
+        await server.request("POST", `${api}/publish`, {
+          title: "Different",
+          body: "",
+          base: "main",
+          confirm: true,
+        }),
+        409,
+      );
+      await json(await server.request("POST", `${api}/push`, { confirm: true }), 409);
+      await json(
+        await server.request("POST", `/api/attention/approvals/${ref.approvalId}/approve`, {}),
+        409,
+      );
+    } finally {
+      release.resolve();
+    }
+    expect(await publication(server, ref.approvalId, "opened")).toMatchObject({
+      state: "approved",
+      taskPr: { decision: choice },
+    });
+    expect(await json(await server.request("GET", api))).toMatchObject({
+      pr: { number: 7, headId: head, line },
+      mergeWhenReady: false,
+    });
+    if (run) expect(host.use(RunsKey).runOf(origin.workspaceId)?.state).toBe("finished");
+    expect(gh.writes).toEqual([`push ${head}:refs/heads/${line}`, "create Cache keys --exact"]);
+  },
+);
+
+it("retires an unsent stale approval for fresh review and a new decision, never a decline", {
+  timeout: 30000,
+}, async () => {
+  const gh = fakePublication();
+  const { server, propose, launch, advance } = await ordinaryProposal(gh);
+  const first = await propose();
+  await first.inspect();
+  advance();
+  await json(await first.decide(), 409);
+  const withdraw = ({ approvalId, version }: typeof first.ref) =>
+    server.request("POST", `/api/github-pr/proposals/${approvalId}/withdraw`, { version });
+  await json(await withdraw(first.ref));
+  await launch(true);
+  const fresh = await propose();
+  expect(fresh.state).toBe("pending");
+  await json(await first.decide(), 409);
+  expect(gh.writes).toEqual([]);
+  await json(
+    await server.request("POST", `/api/attention/approvals/${fresh.ref.approvalId}/decline`, {}),
+  );
+  await json(await withdraw(fresh.ref), 409);
+  await launch(true, 409);
+});
+
+it.each(["revoke", "cancel", "head", "redirect", "mismatch"])(
+  "stops after the pinned push on %s without resending or discovering an unverified PR",
+  { timeout: 30000 },
+  async (failure) => {
+    const gh = fakePublication();
+    const { server, origin, path, propose, edit } = await ordinaryProposal(gh);
+    const { ref, inspect, decide } = await propose();
+    await inspect();
+    gh.afterPush = async () => {
+      if (failure === "revoke")
+        await json(
+          await server.request(
+            "POST",
+            `/api/kanban/workspaces/${origin.workspaceId}/task-pr/revoke`,
+            {},
+          ),
+        );
+      if (failure === "cancel") {
+        const [job] = server.services.jobs.list({ kind: "github-pr.task-send" });
+        await json(await server.request("POST", `/api/jobs/${job?.id}/cancel`, {}));
+      }
+      if (failure === "head") edit(path, "new head");
+      if (failure === "redirect")
+        git(path, "remote", "set-url", "--push", "origin", join(scratch, "other"));
+      gh.mismatch = failure === "mismatch";
+    };
+    await json(await decide());
+    expect(await publication(server, ref.approvalId, "blocked")).toMatchObject({
+      state: "superseded",
+    });
+    const api = `/api/github-pr/workspaces/${origin.workspaceId}`;
+    expect(await json(await server.request("GET", `${api}?refresh=1`))).not.toHaveProperty("pr");
+    await json(await server.request("POST", `${api}/push`, { confirm: true }), 409);
+    expect(gh.writes).toHaveLength(gh.mismatch ? 2 : 1);
+  },
+);
+
+it.each(["queued", "pushing", "pushed", "creating", "revoked"])(
+  "resumes only proven unsent task operations after restart from %s",
+  { timeout: 30000 },
+  async (phase) => {
+    const gh = fakePublication();
+    const { server, home, propose, path, origin } = await ordinaryProposal(gh);
+    const { ref, inspect, decide } = await propose();
+    await inspect();
+    server.services.jobs.stop();
+    await json(await decide());
+    if (phase === "revoked") {
+      await json(
+        await server.request(
+          "POST",
+          `/api/kanban/workspaces/${origin.workspaceId}/task-pr/revoke`,
+          {},
+        ),
+      );
+    } else if (phase !== "queued") {
+      git(path, "push", "-q", "origin", git(path, "branch", "--show-current"));
+      server.store.run(
+        "UPDATE github_pr_task_sends SET phase = ?, push_at = 1, pushed_at = ?, create_at = ? WHERE approval_id = ?",
+        phase,
+        phase === "pushing" ? null : 2,
+        phase === "creating" ? 3 : null,
+        ref.approvalId,
+      );
+    }
+    await servers.pop()?.agents.manager().stopAll();
+    server.close();
+    const restarted = await recorded({
+      home,
+      firstId: 1000,
+      exec: gh.exec,
+      roleDefaults: async (role) =>
+        role.endsWith("reviewer") ? { provider: "fake", modelId: "strong" } : {},
+    });
+    const expected = phase === "queued" ? 2 : phase === "pushed" ? 1 : 0;
+    await publication(
+      restarted,
+      ref.approvalId,
+      expected ? "opened" : phase === "revoked" ? "manual" : "blocked",
+    );
+    expect(gh.writes).toHaveLength(expected);
+  },
+);
 
 it.each([false, true])(
   "binds complete task PR reads and one decision to the exact approval (run: %s)",

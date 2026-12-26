@@ -28,7 +28,7 @@ import { runsModule } from "@pi-spore/mod-runs/server";
 import { vcsFolderModule } from "@pi-spore/mod-vcs-folder/server";
 import { vcsGitModule } from "@pi-spore/mod-vcs-git/server";
 import { workspacesModule } from "@pi-spore/mod-workspaces/server";
-import type { ServerModule } from "@pi-spore/module-api";
+import type { Exec, ServerModule } from "@pi-spore/module-api";
 import { createTestServer, type TestServer } from "@pi-spore/server-core/testing";
 import type { PipelineRun } from "@pi-spore/shared";
 import { bridgeModule } from "./server.js";
@@ -76,6 +76,7 @@ export async function start(
     startAt?: number;
     env?: Record<string, string>;
     extraModules?: readonly ServerModule[];
+    exec?: Exec;
     taskPrRemote?: GithubPrModuleOptions["taskPrRemote"];
     receiveTaskPr?: GithubPrModuleOptions["receiveTaskPr"];
     roleDefaults?: AgentsModuleOptions["roleDefaults"];
@@ -103,7 +104,7 @@ export async function start(
       createGithubPrModule({
         gh: { command: process.execPath, args: [FAKE_GH, join(scratch, "gh.json")] },
         ...(options.taskPrRemote && { taskPrRemote: options.taskPrRemote }),
-        ...(options.receiveTaskPr && { receiveTaskPr: options.receiveTaskPr }),
+        ...(options.receiveTaskPr !== undefined && { receiveTaskPr: options.receiveTaskPr }),
       }),
       pipelinesModule,
       runsModule,
@@ -113,6 +114,7 @@ export async function start(
     ],
     {
       listen: true,
+      ...(options.exec && { exec: options.exec }),
       ...(options.home ? { home: options.home } : {}),
       ...(options.firstId ? { firstId: options.firstId } : {}),
       ...(options.startAt ? { startAt: options.startAt } : {}),

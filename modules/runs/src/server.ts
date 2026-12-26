@@ -476,7 +476,24 @@ export const runsModule: ServerModule = {
     };
     // Coordinators that carry a "merging" working label. In memory only, so boot sets it again.
     const labelled = new Set<string>();
-    agents.beforeDeleteChat((agentId) => labelled.delete(agentId));
+    agents.beforeDeleteChat((agentId) => {
+      labelled.delete(agentId);
+      const open = new Set(
+        approvals
+          .current(RUN_PR)
+          .filter((a) => a.state === "open" && a.agentId !== agentId)
+          .map((a) => a.id),
+      );
+      for (const { pr_approval_id } of host.store.all<RunRow>(
+        "SELECT * FROM runs_runs WHERE pr_approval_id IS NOT NULL",
+      )) {
+        if (pr_approval_id && !open.has(pr_approval_id))
+          host.store.run(
+            "UPDATE runs_runs SET pr_approval_id = NULL WHERE pr_approval_id = ?",
+            pr_approval_id,
+          );
+      }
+    });
     /**
      * Marks the coordinator of each run that merges a lane as working, so Home does not show it as done.
      * A run merges one lane at a time; the lane with a step is the active one. Every label that no longer has a merging lane is cleared, with the lane's step.
@@ -1112,18 +1129,22 @@ export const runsModule: ServerModule = {
             "No module opens pull requests: enable the github-pr module",
           );
         }
-        const pr = await openPr(run.workspace_id, {
-          title: subject.title,
-          body: subject.body,
-          base: run.base,
-        });
+        const pr = await openPr(
+          run.workspace_id,
+          {
+            title: subject.title,
+            body: subject.body,
+            base: run.base,
+          },
+          approval,
+        );
         return `Opened PR #${pr.number} (${pr.url}) from ${run.line} into ${run.base}. A human merges it; pi-spore never merges it and never turns on auto-merge.`;
       },
       decided: (subject, approval, approved) => {
         const run = loadRun(subject.runId);
         if (run?.pr_approval_id !== approval.id) return;
         host.store.run(
-          approved
+          approved && run.state !== "cancelled"
             ? "UPDATE runs_runs SET pr_approval_id = NULL, state = 'finished' WHERE id = ?"
             : "UPDATE runs_runs SET pr_approval_id = NULL WHERE id = ?",
           run.id,
@@ -1852,6 +1873,7 @@ export const runsModule: ServerModule = {
       onChange: (listener) => {
         changeListeners.push(listener);
       },
+      pendingPr: (runId) => requireRun(runId).pr_approval_id,
       taskIntegration(runId) {
         return {
           run: viewOf(requireRun(runId)),

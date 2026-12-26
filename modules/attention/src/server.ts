@@ -814,6 +814,18 @@ export const createAttentionModule = ({
       setTaskPrHooks(hooks) {
         if (taskPr) throw new Error("Task PR hooks already registered");
         taskPr = hooks;
+        return (id, version, state, outcome) => {
+          const row = openApproval(id);
+          const task = proposal(row)?.status(id);
+          if (
+            !task ||
+            task.version !== version ||
+            (state === "approved" && task.state !== "claimed")
+          )
+            throw new ApiError(409, "task_pr_changed", "The task PR decision changed");
+          decide(row, state, row.subject, outcome, undefined, true);
+          changed();
+        };
       },
       register: (kind) => {
         if (kinds.has(kind.kind))
@@ -894,15 +906,16 @@ export const createAttentionModule = ({
     /** Stores the decision and queues it for the asking agent in one transaction. */
     const decide = (
       row: ApprovalRow,
-      approved: boolean,
+      state: "approved" | "declined" | "superseded",
       subject: string,
       outcome: string,
       commit?: () => void,
+      delegated = false,
     ) =>
       host.store.transaction(() => {
         const now = host.now();
-        const state = approved ? "approved" : "declined";
-        if (!approved) proposal(row)?.beforeManual(row.id);
+        const approved = state === "approved";
+        if (state === "declined") proposal(row)?.beforeManual(row.id);
         const { changes } = host.store.run(
           `UPDATE attention_approvals SET state = ?, subject = ?, outcome = ?, decided_at = ?
            WHERE id = ? AND state = 'open' AND subject = ?`,
@@ -923,13 +936,14 @@ export const createAttentionModule = ({
         });
         commit?.();
         kinds.get(row.kind)?.decided?.(decided.subject, decided, approved);
-        agents.deliver(row.agent_id, decisionMessage(decided, approved, outcome), "continuation");
+        if (!delegated)
+          agents.deliver(row.agent_id, decisionMessage(decided, approved, outcome), "continuation");
         return decided;
       });
 
     host.routes.get("/approvals", (c) => {
       const state = c.req.query("state");
-      if (state !== undefined && !["open", "approved", "declined"].includes(state))
+      if (state !== undefined && !["open", "approved", "declined", "superseded"].includes(state))
         throw new ApiError(400, "bad_query", '"state" must be open, approved, or declined');
       const rows = state
         ? host.store.all<ApprovalRow>(
@@ -963,7 +977,7 @@ export const createAttentionModule = ({
         deciding.delete(row.id);
       }
       const { outcome, commit } = typeof result === "string" ? { outcome: result } : result;
-      const approval = decide(row, true, JSON.stringify(subject), outcome, commit);
+      const approval = decide(row, "approved", JSON.stringify(subject), outcome, commit);
       changed();
       return c.json({ approval });
     });
@@ -971,7 +985,7 @@ export const createAttentionModule = ({
     host.routes.post("/approvals/:id/decline", async (c) => {
       const request = parseJsonBody(DeclineRequest, await c.req.text(), "decline request");
       const row = openApproval(c.req.param("id"));
-      const approval = decide(row, false, row.subject, request.note?.trim() ?? "");
+      const approval = decide(row, "declined", row.subject, request.note?.trim() ?? "");
       changed();
       return c.json({ approval });
     });

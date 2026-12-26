@@ -34,7 +34,8 @@ import {
 } from "@pi-spore/shared";
 import { PullRequestsKey, type TaskPrClaim } from "./contract.js";
 import { type BotComment, Gh, type GhCommand, jobIdOf, tail } from "./gh.js";
-import { registerTaskProposals, TASK_PROPOSALS } from "./task-proposals.js";
+import { TASK_PROPOSALS } from "./task-proposals.js";
+import { TASK_SENDS, taskPublication } from "./task-publication.js";
 
 export * from "./contract.js";
 export type { GhCommand } from "./gh.js";
@@ -105,6 +106,7 @@ const MIGRATIONS = [
   "SELECT 1",
   "SELECT 1",
   TASK_PROPOSALS,
+  TASK_SENDS,
 ];
 
 interface PrRow {
@@ -150,7 +152,7 @@ export interface GithubPrModuleOptions {
   gh?: GhCommand;
   taskPrRemote?: TaskPrReader["resolve"];
   /** Synchronously record the dispatch claim in this transaction. Never perform I/O here. */
-  receiveTaskPr?: (claim: TaskPrClaim) => true;
+  receiveTaskPr?: ((claim: TaskPrClaim) => true) | false;
   /** Automatic tries in a row before the watch waits for the user. */
   maxTries?: number;
   /** Poll interval after a change, doubling up to `maxIntervalMs` while nothing changes. */
@@ -199,6 +201,7 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
     id: "github-pr",
     requires: [
       "projects",
+      "vcs-git",
       "workspaces",
       "agents",
       "attention",
@@ -796,9 +799,12 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
 
       /** Stores the PR of the workspace's branch if there is one and pi-spore has none stored yet. */
       const adoptByBranch = async (workspace: Workspace, line: string): Promise<void> => {
+        const unavailable = () =>
+          load(workspace.id) || task.reserved(workspace.id) || task.pending(workspace.id);
+        if (unavailable()) return;
         const found = await gh.view(workspace.path, line);
-        // A second look may have stored the PR while gh answered.
-        if (!found || load(workspace.id)) return;
+        // A second look or publication may have claimed the branch while gh answered.
+        if (!found || unavailable()) return;
         adopt(workspace, found);
         await publishStatus(workspace.id);
       };
@@ -931,53 +937,55 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
         approval?: Approval,
       ): Promise<PullRequest> => {
         const { workspace, push, line } = await publishable(workspaceId);
-        let pinned: string | undefined;
-        if (approval) {
-          const ask = pending(workspaceId);
-          if (ask?.approval_id !== approval.id || ask.agent_id !== approval.agentId)
-            throw staleProposal();
-          if (ask.refines) {
-            const decline = reviewTarget(workspaceId);
-            const headId = await cleanHead(workspace, line);
-            if (
-              decline?.approvalId !== ask.refines ||
-              ask.line !== line ||
-              ask.head_id !== headId ||
-              request.base !== (await baseOf(workspace))
-            )
+        return task.exclusive(workspace, approval?.id, async () => {
+          let pinned: string | undefined;
+          if (approval?.kind === WORKSPACE_PR) {
+            const ask = pending(workspaceId);
+            if (ask?.approval_id !== approval.id || ask.agent_id !== approval.agentId)
               throw staleProposal();
-            pinned = await requireReview(decline, line, request.base, headId);
+            if (ask.refines) {
+              const decline = reviewTarget(workspaceId);
+              const headId = await cleanHead(workspace, line);
+              if (
+                decline?.approvalId !== ask.refines ||
+                ask.line !== line ||
+                ask.head_id !== headId ||
+                request.base !== (await baseOf(workspace))
+              )
+                throw staleProposal();
+              pinned = await requireReview(decline, line, request.base, headId);
+            }
           }
-        }
-        const existing = refuseOpenPr(workspace.id);
-        const { remote } = await push({ path: workspace.path, line }, line, pinned);
-        const base = request.base.startsWith(`${remote}/`)
-          ? request.base.slice(remote.length + 1)
-          : request.base;
-        const { number, url } = await gh.create(workspace.path, {
-          line,
-          base,
-          title: request.title,
-          body: request.body,
-          draft: request.draft === true,
+          const existing = refuseOpenPr(workspace.id);
+          const { remote } = await push({ path: workspace.path, line }, line, pinned);
+          const base = request.base.startsWith(`${remote}/`)
+            ? request.base.slice(remote.length + 1)
+            : request.base;
+          const { number, url } = await gh.create(workspace.path, {
+            line,
+            base,
+            title: request.title,
+            body: request.body,
+            draft: request.draft === true,
+          });
+          const pr = await gh.view(workspace.path, String(number));
+          if (!pr)
+            throw new ApiError(422, "gh_failed", `gh cannot find PR #${number} it just opened`);
+          if (pr.number !== number || pr.url !== url || pr.line !== line || pr.base !== base)
+            throw new ApiError(
+              422,
+              "gh_failed",
+              `GitHub returned a different PR than ${url} from ${line} into ${base}`,
+            );
+          if (existing) {
+            host.store.run("DELETE FROM github_pr_prs WHERE workspace_id = ?", workspace.id);
+            host.store.run("DELETE FROM github_pr_sent WHERE workspace_id = ?", workspace.id);
+          }
+          adopt(workspace, pr, { watch: true, mergeWhenReady: request.mergeWhenReady === true });
+          host.log.info("PR opened", { workspace: workspace.id, number });
+          await publishStatus(workspace.id);
+          return pr;
         });
-        const pr = await gh.view(workspace.path, String(number));
-        if (!pr)
-          throw new ApiError(422, "gh_failed", `gh cannot find PR #${number} it just opened`);
-        if (pr.number !== number || pr.url !== url || pr.line !== line || pr.base !== base)
-          throw new ApiError(
-            422,
-            "gh_failed",
-            `GitHub returned a different PR than ${url} from ${line} into ${base}`,
-          );
-        if (existing) {
-          host.store.run("DELETE FROM github_pr_prs WHERE workspace_id = ?", workspace.id);
-          host.store.run("DELETE FROM github_pr_sent WHERE workspace_id = ?", workspace.id);
-        }
-        adopt(workspace, pr, { watch: true, mergeWhenReady: request.mergeWhenReady === true });
-        host.log.info("PR opened", { workspace: workspace.id, number });
-        await publishStatus(workspace.id);
-        return pr;
       };
 
       const pending = (workspaceId: string) =>
@@ -1015,13 +1023,16 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
         declined,
       });
       const runs = host.use(RunsKey);
-      const preparePr = registerTaskProposals(host, {
+      const task = taskPublication(host, gh, {
         pending,
         declined,
         tracked: load,
-        remote: options.taskPrRemote,
-        receive: options.receiveTaskPr,
+        adopt: (workspace, pr) => adopt(workspace, pr, { watch: true }),
+        publish: publishStatus,
+        ...(options.taskPrRemote && { remote: options.taskPrRemote }),
+        ...(options.receiveTaskPr !== undefined && { receive: options.receiveTaskPr }),
       });
+      const preparePr = task.prepare;
       runs.setPrOpener(openPullRequest, preparePr);
       pipelines.setPrConflictReader(async (owner, request) => {
         const changed = () =>
@@ -1182,7 +1193,7 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
             : `Opened PR #${pr.number} (${pr.url}) into ${subject.base}. A human merges it; pi-spore never merges it and never turns on auto-merge.`;
         },
         decided: (subject, approval, approved) => {
-          if (!approved) recordDecline(approval);
+          if (!approved && approval.state === "declined") recordDecline(approval);
           host.store.run(
             "DELETE FROM github_pr_asks WHERE workspace_id = ? AND approval_id = ?",
             subject.workspaceId,

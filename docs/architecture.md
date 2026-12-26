@@ -2357,9 +2357,35 @@ Requirements R9.
     No retargeting or second question. Home and approval reads include optional `taskPr` status. The user can
     `POST /api/github-pr/proposals/:id/takeover` with `{ version }` before editing. Manual approve or decline
     also takes over before acting. The decision and manual paths compete for the same pending row.
-  - `receiveTaskPr` is a synchronous server-only handoff for a transactional claim, not a send or a completed PR.
-    A claim locks the manual route. No production receiver is installed. Without it even a valid decision leaves
-    the approval manual. No start choice, publication, conditional merge or takeover controls are enabled yet.
+  - Before a send, changed tips can require fresh review. The user can `POST /api/github-pr/proposals/:id/withdraw`
+    with `{ version }` on a pending proposal or one released after failed verification. Check the same live grant,
+    clean checkout, destination and forward base ancestry. Only changed tips qualify. Retire the old approval as
+    `superseded`, not declined. No review starts automatically. A new proposal needs another cumulative certificate,
+    complete inspection and its own decision. A decline, takeover, referral or sent revision cannot use this route.
+  - `receiveTaskPr` records a claim in `github_pr_task_sends` and starts a durable `github-pr.task-send` job in
+    the decision transaction. One target (repository and branch) can have one claim. An in-process reservation
+    covers ordinary publication through adoption. The Git provider checks other pushes too, including `push_line`
+    and finished-run pushes. While a task approval is open use that approval, not the PR tab. A manual send
+    consumes delegation. Discovery cannot adopt around a pending task or an unresolved send.
+  - Each send checks the exact proposal, live participants, grant, approval, run and cumulative evidence again.
+    Only the sending job's verification can expect its pushed tip, then the created number, instead of absence.
+    Record intent before each write. Push the full OID without force to the verified URL, requiring a new-branch
+    receipt. Create with the exact title, body, head, base and explicit GitHub repository. Verify the returned
+    number and canonical URL against the open same-repository non-draft PR, text, branches and both tips. Commit
+    adoption, watch, card move, approval completion, requester delivery and run finish together. Only the registered
+    task handler can complete that claimed version without a Home click. Home shows progress or recovery instructions.
+  - Restart can resume verification before push, after acknowledged push before create, or after a recorded create
+    receipt before adoption. A send intent without its receipt means an unknown outcome. Check the remote read-only,
+    never infer success or issue the call again. A pre-push blocker leaves the single manual approval. After dispatch,
+    an unverified result, partial push or interruption locks further sends and supersedes the approval. Inspect and
+    resolve on GitHub; the server does not undo a push, close a PR, or clear this lock automatically. Retention
+    drops the workspace records. For unresolved sends it keeps only hashes of the line and target to prevent reuse.
+  - Local changes or external writes can race the last read. An exact non-force push cannot substitute a different
+    commit or rewrite history, but could fast-forward a branch that appeared just before the push. A non-creation
+    receipt stops publication. GitHub creates by branch names, not expected OIDs. Either tip can move during create
+    or after verification. Revocation stops future sends, not one already dispatched. The job keeps delegated origin,
+    decision, version, operation times and number, never sets `merge_when_ready`, and permits no automatic updates.
+    Start controls, recovery UI, conditional merge and reviewed updates are not enabled.
 - Resubmission (ADR 0244). `github_pr_declines` keeps the declined approval, requester, decision time, filed
   branch, head and base by workspace. A repeat decline replaces it; adopting a PR clears it. A bare decline
   starts no work. Only by direction, refile unchanged code with revised text without repeat review: same clean
@@ -2965,10 +2991,11 @@ R11.
     merge. The pipeline records the work approval at start, even when it cannot certify the result. No retroactive
     coverage. Missing, ambiguous, changed or partial evidence goes manual.
   - `TaskPrReviewsKey.taskPrEvidence(workspaceId, expectedDigest?)` returns only the newest exact passing
-    certification. Supply the proposal digest again for revalidation. The GitHub module needs a server-only
-    `taskPrRemote` resolver; none is installed in production. It must verify the live repository, push destination,
-    branch pair, base OID and forward ancestry from the supplied previous base, and distinguish an unsent task
-    from a verified update of the same posted PR. No bridge request supplies these facts.
+    certification. Supply the proposal digest again for revalidation. The GitHub module's server-only `taskPrRemote`
+    resolver uses `GitPublicationKey` to check a single remote, matching canonical GitHub fetch and push destinations,
+    full remote OIDs and forward ancestry from the previous base. It refuses URL rewrites and redirects. It verifies
+    the canonical GitHub repository and absence of the new branch and prior PR before publication. No bridge request
+    supplies these facts. The live resolver does not yet authorize updates.
   - An eligible normal pipeline can cover the full comparison. Otherwise `review_task_pr` needs an approved
     named `review` or `update` and the active original orchestrator or coordinator. It starts at stage one on
     a clean, owned final checkout. All lanes must be merged and covered, including those without cards. No worker,

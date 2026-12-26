@@ -90,6 +90,7 @@ export interface Runs {
   laneOf(workspaceId: string): { runId: string; laneId: string } | undefined;
   /** The run whose workspace this is. */
   runOf(workspaceId: string): Run | undefined;
+  pendingPr(runId: string): string | null;
   taskIntegration(runId: string): NonNullable<TaskPrContext["integration"]>;
   /** Runs after each change that `runs:list` publishes, so a reader of runs follows them without polling. */
   onChange(listener: () => void): void;
@@ -101,6 +102,7 @@ export interface Runs {
     open: (
       workspaceId: string,
       request: { title: string; body: string; base: string },
+      approval: Approval,
     ) => Promise<PullRequest>,
     prepare?: (caller: BridgeCaller) => Promise<((approval: Approval) => void) | undefined>,
   ): void;

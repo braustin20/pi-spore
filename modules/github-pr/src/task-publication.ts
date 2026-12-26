@@ -1,0 +1,481 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+import { createHash } from "node:crypto";
+import { ApprovalsKey, HomeItemsKey } from "@pi-spore/mod-attention/server";
+import { TaskPrGrantsKey } from "@pi-spore/mod-kanban/server";
+import type { TaskPrReader } from "@pi-spore/mod-pipelines/server";
+import { WorkspacesKey } from "@pi-spore/mod-workspaces/server";
+import { ApiError, GitPublicationKey, type ServerHost } from "@pi-spore/module-api";
+import type { HomeNotice, PullRequest, Workspace } from "@pi-spore/shared";
+import type { TaskPrClaim } from "./contract.js";
+import type { Gh } from "./gh.js";
+import { registerTaskProposals } from "./task-proposals.js";
+
+export const TASK_SENDS = `ALTER TABLE github_pr_proposals ADD COLUMN withdrawable INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE github_pr_task_sends (
+  approval_id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, repository TEXT NOT NULL, line TEXT NOT NULL,
+  version TEXT NOT NULL, decision TEXT NOT NULL, phase TEXT NOT NULL, at INTEGER NOT NULL,
+  invalidated INTEGER, push_at INTEGER, pushed_at INTEGER, create_at INTEGER, created_at INTEGER,
+  number INTEGER, detail TEXT NOT NULL
+);
+CREATE UNIQUE INDEX github_pr_task_target ON github_pr_task_sends(repository COLLATE NOCASE, line) WHERE phase != 'manual';
+CREATE TABLE github_pr_manual_sends (workspace_id TEXT PRIMARY KEY, at INTEGER NOT NULL);
+CREATE TABLE github_pr_unresolved (line_hash TEXT NOT NULL, target_hash TEXT PRIMARY KEY)`;
+
+const JOB = "github-pr.task-send";
+type Phase =
+  | "queued"
+  | "pushing"
+  | "pushed"
+  | "creating"
+  | "created"
+  | "opened"
+  | "manual"
+  | "blocked";
+interface Send {
+  approval_id: string;
+  workspace_id: string;
+  repository: string;
+  line: string;
+  phase: Phase;
+  version: string;
+  decision: TaskPrClaim["decision"];
+  invalidated: number | null;
+  number: number | null;
+  at: number;
+  detail: string;
+}
+const busy = () =>
+  new ApiError(
+    409,
+    "publication_busy",
+    "Publication is reserved. Check the task PR on Home before sending.",
+  );
+const active = "phase IN ('queued','pushing','pushed','creating','created')";
+const hash = (s: string) => createHash("sha256").update(s).digest("hex");
+const target = (repository: string, line: string) => hash(`${repository.toLowerCase()}:${line}`);
+const url = (repository: string, number: number) =>
+  `https://github.com/${repository}/pull/${number}`;
+
+export function taskPublication(
+  host: ServerHost,
+  gh: Gh,
+  options: Pick<Parameters<typeof registerTaskProposals>[1], "declined" | "pending" | "tracked"> & {
+    remote?: TaskPrReader["resolve"];
+    receive?: ((claim: TaskPrClaim) => true) | false;
+    adopt(workspace: Workspace, pr: PullRequest): void;
+    publish(id: string): Promise<void>;
+  },
+) {
+  const { store } = host;
+  const git = host.use(GitPublicationKey);
+  const workspaces = host.use(WorkspacesKey);
+  const grants = host.use(TaskPrGrantsKey);
+  const home = host.use(HomeItemsKey);
+  const approvals = host.use(ApprovalsKey);
+  const load = (id: string) =>
+    store.get<Send>("SELECT * FROM github_pr_task_sends WHERE approval_id = ?", id);
+  const unresolved = (repository: string, line: string) =>
+    store.get("SELECT 1 FROM github_pr_unresolved WHERE target_hash = ?", target(repository, line));
+  const spent = (id: string) =>
+    !!store.get(
+      "SELECT 1 FROM github_pr_manual_sends WHERE workspace_id = ? UNION ALL SELECT 1 FROM github_pr_task_sends WHERE workspace_id = ? AND push_at IS NOT NULL",
+      id,
+      id,
+    );
+  const reserved = (id: string) =>
+    !!store.get(
+      "SELECT 1 FROM github_pr_task_sends WHERE workspace_id = ? AND phase != 'manual'",
+      id,
+    );
+  function pending(id: string, approvalId?: string) {
+    const binding = grants.status(id);
+    if (!binding) return false;
+    return approvals
+      .current(binding.grant.runId ? "run-pr" : "workspace-pr")
+      .some((a) => a.workspaceId === id && a.state === "open" && a.id !== approvalId);
+  }
+  const manual = new AsyncLocalStorage<{
+    path: string;
+    line: string;
+    approvalId: string | undefined;
+  }>();
+  const writers = new Set<string>();
+  const occupied = (id: string) => reserved(id) || writers.has(workspaces.get(id).line ?? "");
+
+  // Keep the reservation through create and adoption, not just the provider's push.
+  async function exclusive<T>(
+    workspace: Workspace,
+    approvalId: string | undefined,
+    open: () => Promise<T>,
+  ) {
+    const { id, line, path } = workspace;
+    if (!line || occupied(id) || pending(id, approvalId)) throw busy();
+    writers.add(line);
+    try {
+      return await manual.run({ path, line, approvalId }, open);
+    } finally {
+      writers.delete(line);
+    }
+  }
+  git.guardPush(async (path, line, repository) => {
+    const owner = manual.getStore();
+    const inside = owner?.path === path && owner.line === line;
+    if (!inside && writers.has(line)) throw busy();
+    if (!inside) writers.add(line);
+    const release = () => {
+      if (!inside) writers.delete(line);
+    };
+    try {
+      const workspace = workspaces.list().find((w) => w.path === path && w.line === line);
+      if (
+        workspace &&
+        (reserved(workspace.id) || pending(workspace.id, inside ? owner.approvalId : undefined))
+      )
+        throw busy();
+      const targets = store.all<{ repository: string }>(
+        "SELECT repository FROM github_pr_task_sends WHERE line = ? AND phase != 'manual'",
+        line,
+      );
+      if (
+        targets.length ||
+        store.get("SELECT 1 FROM github_pr_unresolved WHERE line_hash = ?", hash(line))
+      ) {
+        const name = await repository();
+        if (
+          !name ||
+          unresolved(name, line) ||
+          targets.some((t) => t.repository.toLowerCase() === name.toLowerCase())
+        )
+          throw busy();
+      }
+      if (workspace && grants.status(workspace.id))
+        store.run(
+          "INSERT OR IGNORE INTO github_pr_manual_sends VALUES (?, ?)",
+          workspace.id,
+          host.now(),
+        );
+      return release;
+    } catch (error) {
+      release();
+      throw error;
+    }
+  });
+
+  async function inspect(path: string, base: string, line: string, ancestor: string) {
+    const result = await git.inspect(path, base, line, ancestor);
+    await gh.verifyRepository(path, result.repository);
+    return result;
+  }
+  // Only this claim's evidence recheck may expect the formerly absent branch or PR.
+  type Verification = {
+    claim: TaskPrClaim;
+    number: number | null;
+    pushed: boolean;
+    remote?: Awaited<ReturnType<typeof inspect>>;
+  };
+  const checking = new AsyncLocalStorage<Verification>();
+  const resolve: TaskPrReader["resolve"] = async (
+    { workspaceId, line, snapshot },
+    baseAncestor,
+  ) => {
+    const { path } = workspaces.get(workspaceId);
+    const { base, pushDestination, repository } = snapshot.destination;
+    const expected = checking.getStore();
+    const remote = await inspect(path, base, line, baseAncestor);
+    if (
+      remote.repository !== repository ||
+      pushDestination !== `github.com/${repository}` ||
+      (expected && expected.claim.workspaceId !== workspaceId) ||
+      remote.postedHead !== (expected?.pushed ? expected.claim.headId : undefined)
+    )
+      throw busy();
+    const prs = await gh.taskNumbers(path, repository, line);
+    if (expected?.number ? prs.length !== 1 || prs[0]?.number !== expected.number : prs.length)
+      throw busy();
+    if (expected) expected.remote = remote;
+    return {
+      kind: "open",
+      repository,
+      pushDestination,
+      line,
+      base,
+      baseAncestor,
+      baseOid: remote.baseOid,
+    };
+  };
+
+  const receive = (claim: TaskPrClaim) => {
+    const { approvalId, workspaceId, repository, line, version, decision } = claim;
+    if (occupied(workspaceId) || spent(workspaceId) || unresolved(repository, line)) return false;
+    const result = store.run(
+      `INSERT INTO github_pr_task_sends
+      (approval_id,workspace_id,repository,line,version,decision,phase,at,detail)
+      VALUES (?,?,?,?,?,?,'queued',?,?) ON CONFLICT DO NOTHING`,
+      approvalId,
+      workspaceId,
+      repository,
+      line,
+      version,
+      decision,
+      host.now(),
+      `Project Agent chose ${decision}. Checking the reviewed revision.`,
+    );
+    if (!result.changes) return false;
+    host.jobs.start(JOB, { approvalId }, { key: approvalId });
+    return true;
+  };
+  const proposals = registerTaskProposals(host, {
+    ...options,
+    remote: (grant, ancestor) =>
+      (checking.getStore() ? resolve : (options.remote ?? resolve))(grant, ancestor),
+    receive: options.receive === false ? undefined : (options.receive ?? receive),
+    busy: occupied,
+    spent,
+    invalidate(id) {
+      store.run(
+        `UPDATE github_pr_task_sends SET invalidated = ? WHERE approval_id = ? AND ${active} AND invalidated IS NULL`,
+        host.now(),
+        id,
+      );
+    },
+  });
+
+  function current(claim: TaskPrClaim, phase: Phase) {
+    const send = load(claim.approvalId);
+    if (
+      send?.phase !== phase ||
+      send.invalidated !== null ||
+      send.version !== claim.version ||
+      send.decision !== claim.decision ||
+      send.workspace_id !== claim.workspaceId ||
+      send.repository !== claim.repository ||
+      send.line !== claim.line
+    )
+      throw busy();
+    proposals.validate(claim);
+    return send;
+  }
+  async function recheck(claim: TaskPrClaim, phase: "queued" | "pushed" | "created") {
+    const { number } = current(claim, phase);
+    const verification: Verification = { claim, number, pushed: phase !== "queued" };
+    await checking.run(verification, () => proposals.verifyClaim(claim));
+    if (!verification.remote) throw busy();
+    return verification.remote;
+  }
+
+  function move(
+    id: string,
+    from: Phase,
+    to: "pushing" | "pushed" | "creating" | "created",
+    number?: number,
+  ) {
+    const stamp = {
+      pushing: "push_at",
+      pushed: "pushed_at",
+      creating: "create_at",
+      created: "created_at",
+    }[to];
+    if (
+      !store.run(
+        `UPDATE github_pr_task_sends SET phase = ?, ${stamp} = ?, number = ? WHERE approval_id = ? AND phase = ?`,
+        to,
+        host.now(),
+        number ?? null,
+        id,
+        from,
+      ).changes
+    )
+      throw busy();
+  }
+  function finish(
+    send: Send,
+    claim: TaskPrClaim | undefined,
+    phase: "opened" | "manual" | "blocked",
+    detail: string,
+  ) {
+    store.transaction(() => {
+      const result = store.run(
+        "UPDATE github_pr_task_sends SET phase = ?, at = ?, detail = ? WHERE approval_id = ? AND phase = ?",
+        phase,
+        host.now(),
+        detail,
+        send.approval_id,
+        send.phase,
+      );
+      if (!result.changes) throw busy();
+      if (claim) proposals.settle(claim, phase, detail);
+      home.changed();
+    });
+  }
+
+  async function stop(send: Send, claim?: TaskPrClaim) {
+    if (send.phase === "queued") {
+      finish(
+        send,
+        claim,
+        "manual",
+        "Task PR stopped before push. Check eligibility and the revision. Use the original Home approval or withdraw changed tips for fresh review.",
+      );
+      return;
+    }
+    const reason =
+      send.phase === "pushing"
+        ? "Push outcome unknown"
+        : send.phase === "pushed"
+          ? "Branch pushed; PR not sent"
+          : "Branch pushed; PR outcome unverified";
+    let observation = "Could not verify remote state.";
+    if (claim) {
+      try {
+        const { path } = workspaces.get(send.workspace_id);
+        const remote = await inspect(path, claim.base, claim.line, claim.baseOid);
+        if (remote.repository === claim.repository) {
+          const prs = await gh.taskNumbers(path, claim.repository, claim.line);
+          observation = `${remote.postedHead === claim.headId ? "Reviewed tip visible" : "Reviewed tip not confirmed"}; ${prs.length ? "PR found" : "no PR found"}.`;
+        }
+      } catch {
+        /* Never surface Git or gh diagnostics containing remote credentials. */
+      }
+    }
+    finish(
+      send,
+      claim,
+      "blocked",
+      `${reason}. ${observation} Inspect ${send.repository}:${send.line} and its pull requests on GitHub. Resolve manually there; do not resend. Server publication locked.`,
+    );
+  }
+
+  async function dispatch(id: string) {
+    const send = load(id);
+    if (!send || ["manual", "blocked", "opened"].includes(send.phase)) return;
+    const claim = proposals.claim(id);
+    if (!claim || send.phase === "pushing" || send.phase === "creating") return stop(send, claim);
+    try {
+      if (send.phase === "queued") {
+        const remote = await recheck(claim, "queued");
+        current(claim, "queued");
+        move(id, "queued", "pushing");
+        await remote.pushNew(claim.headId);
+        move(id, "pushing", "pushed");
+      }
+      if (load(id)?.phase === "pushed") {
+        await recheck(claim, "pushed");
+        const workspace = workspaces.get(claim.workspaceId);
+        current(claim, "pushed");
+        move(id, "pushed", "creating");
+        const created = await gh.create(workspace.path, { ...claim, draft: false });
+        if (created.url !== url(claim.repository, created.number)) throw busy();
+        move(id, "creating", "created", created.number);
+      }
+      const created = current(claim, "created");
+      const { number } = created;
+      if (!number) throw busy();
+      const workspace = workspaces.get(claim.workspaceId);
+      const { pr, body, baseOid } = await gh.taskView(workspace.path, claim.repository, number);
+      if (
+        pr.number !== number ||
+        pr.url !== url(claim.repository, number) ||
+        pr.draft ||
+        pr.state !== "open" ||
+        pr.line !== claim.line ||
+        pr.base !== claim.base ||
+        pr.title !== claim.title ||
+        body !== claim.body ||
+        pr.headId !== claim.headId ||
+        baseOid !== claim.baseOid
+      )
+        throw busy();
+      await recheck(claim, "created");
+      store.transaction(() => {
+        current(claim, "created");
+        options.adopt(workspace, pr);
+        finish(
+          created,
+          claim,
+          "opened",
+          `Task PR #${number} opened: ${pr.url}. No automatic updates or merge.`,
+        );
+      });
+    } catch {
+      const latest = load(id);
+      if (latest && !["manual", "blocked", "opened"].includes(latest.phase))
+        await stop(latest, claim);
+    }
+  }
+  host.jobs.define<{ approvalId: string }, never>(JOB, [
+    {
+      name: "publish",
+      async run({ subject }) {
+        await dispatch(subject.approvalId);
+        return { next: null };
+      },
+    },
+  ]);
+  function cancelled(send: Send) {
+    if (!["manual", "opened", "blocked"].includes(send.phase)) {
+      finish(
+        send,
+        proposals.claim(send.approval_id),
+        send.phase === "queued" ? "manual" : "blocked",
+        send.phase === "queued"
+          ? "Publication cancelled before push. Use the Home approval."
+          : "Publication cancelled after dispatch. Inspect the branch and PR on GitHub. Do not resend.",
+      );
+    }
+  }
+  host.onStarted(() => {
+    // The runner records cancellation before notifying the owner.
+    for (const send of store.all<Send>(`SELECT * FROM github_pr_task_sends WHERE ${active}`)) {
+      if (
+        !host.jobs.list({
+          kind: JOB,
+          key: send.approval_id,
+          states: ["running", "waiting", "interrupted"],
+        }).length
+      )
+        cancelled(send);
+    }
+  });
+  host.jobs.onChange((job) => {
+    if (job.kind !== JOB || !job.key) return;
+    const send = load(job.key);
+    if (!send) return;
+    if (job.state === "cancelled") cancelled(send);
+    if (job.state === "done" && send.phase === "opened")
+      void options.publish(send.workspace_id).catch(() => home.changed());
+  });
+  home.register("task-pr", () =>
+    store
+      .all<Send>(
+        `SELECT * FROM github_pr_task_sends WHERE rowid IN (SELECT max(rowid) FROM github_pr_task_sends GROUP BY workspace_id)`,
+      )
+      .filter((s) => s.phase !== "manual" || pending(s.workspace_id))
+      .map(
+        (s): HomeNotice => ({
+          id: s.approval_id,
+          at: s.at,
+          title: `Task PR: ${s.phase} · ${s.repository}:${s.line}`,
+          detail: s.detail,
+          href: `#/workspaces/${s.workspace_id}`,
+        }),
+      ),
+  );
+  workspaces.beforeDeleteWorkspace(async ({ id }) => {
+    store.transaction(() => {
+      // Remember only the duplicate-send guard, not the deleted task, workspace or destination.
+      const uncertain = store.get<Send>(
+        "SELECT * FROM github_pr_task_sends WHERE workspace_id = ? AND phase NOT IN ('opened','manual','queued')",
+        id,
+      );
+      if (uncertain)
+        store.run(
+          "INSERT OR IGNORE INTO github_pr_unresolved VALUES (?, ?)",
+          hash(uncertain.line),
+          target(uncertain.repository, uncertain.line),
+        );
+      store.run("DELETE FROM github_pr_manual_sends WHERE workspace_id = ?", id);
+      store.run("DELETE FROM github_pr_task_sends WHERE workspace_id = ?", id);
+    });
+  });
+  return { prepare: proposals.prepare, exclusive, reserved, pending };
+}

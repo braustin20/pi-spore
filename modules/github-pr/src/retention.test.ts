@@ -39,6 +39,7 @@ beforeEach(() => {
   writeFileSync(join(home, "settings.json"), JSON.stringify({ retention: { days: 30 } }));
 });
 afterEach(async () => {
+  for (const server of servers) server.services.jobs.stop();
   for (const agents of agentModules) await agents.manager().stopAll();
   for (const server of servers) server.close();
   rmSync(home, { recursive: true, force: true });
@@ -77,6 +78,7 @@ async function start(startAt: number, firstId = 0): Promise<TestServer> {
 }
 
 const stop = async (): Promise<void> => {
+  servers.at(-1)?.services.jobs.stop();
   await agentModules.pop()?.manager().stopAll();
   servers.pop()?.close();
 };
@@ -109,7 +111,13 @@ async function makeWorkspace(server: TestServer, name: string) {
 const archive = async (server: TestServer, id: string) =>
   ok(await server.request("POST", `/api/workspaces/${id}/archive`, {}));
 
-const TABLES = ["github_pr_prs", "github_pr_sent", "github_pr_tries", "github_pr_proposals"];
+const TABLES = [
+  "github_pr_prs",
+  "github_pr_sent",
+  "github_pr_tries",
+  "github_pr_proposals",
+  "github_pr_task_sends",
+];
 
 const rows = (server: TestServer, workspaceId: string): number[] =>
   TABLES.map(
@@ -129,6 +137,12 @@ async function archivedThenRestarted(days: number) {
   first.store.run(
     `INSERT INTO github_pr_proposals (approval_id, workspace_id, requester_id, planner_id, version, state, at)
      VALUES ('approval', ?, 'requester', 'planner', 'version', 'manual', ?)`,
+    workspaceId,
+    START,
+  );
+  first.store.run(
+    `INSERT INTO github_pr_task_sends(approval_id, workspace_id, repository, line, version, decision, phase, at, detail)
+    VALUES ('approval', ?, 'example/repo', 'work', 'version', 'open', 'opened', ?, '')`,
     workspaceId,
     START,
   );
@@ -205,7 +219,7 @@ describe("github-pr retention", () => {
   it("deletes the PR records of an archived workspace past the limit", async () => {
     const { server, workspaceId } = await archivedThenRestarted(31);
 
-    expect(rows(server, workspaceId)).toEqual([0, 0, 0, 0]);
+    expect(rows(server, workspaceId)).toEqual([0, 0, 0, 0, 0]);
     expect(liveWatchJobs(server)).toBe(0);
   });
 });

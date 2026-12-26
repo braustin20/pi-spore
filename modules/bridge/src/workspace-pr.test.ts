@@ -722,6 +722,9 @@ describe("a chat asks to open its workspace's PR", () => {
       DROP TABLE IF EXISTS github_pr_calls;
       DROP TABLE IF EXISTS github_pr_holds;
       DROP TABLE IF EXISTS github_pr_publications;
+      DROP TABLE github_pr_task_sends;
+      DROP TABLE github_pr_manual_sends;
+      DROP TABLE github_pr_unresolved;
       DROP TABLE github_pr_proposals;
       DROP TABLE github_pr_declines;
       ALTER TABLE github_pr_asks DROP COLUMN refines;

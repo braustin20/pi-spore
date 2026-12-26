@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { AgentsKey } from "@pi-spore/mod-agents/server";
 import { ApprovalsKey, HomeItemsKey, type ProjectCall } from "@pi-spore/mod-attention/server";
 import { BridgeKey } from "@pi-spore/mod-bridge/server";
@@ -9,6 +10,7 @@ import {
   type TaskPrReader,
   TaskPrReviewsKey,
 } from "@pi-spore/mod-pipelines/server";
+import { ProjectsKey } from "@pi-spore/mod-projects/server";
 import { RunsKey } from "@pi-spore/mod-runs/server";
 import { WorkspacesKey } from "@pi-spore/mod-workspaces/server";
 import { ApiError, type BridgeCaller, type ServerHost } from "@pi-spore/module-api";
@@ -48,6 +50,7 @@ interface Row {
   decision: DecideTaskPr["decision"] | null;
   reason: string | null;
   answer_hash: string | null;
+  withdrawable: number;
 }
 
 const stale = () =>
@@ -143,8 +146,11 @@ export function registerTaskProposals(
       | undefined;
     declined(id: string): unknown;
     tracked(id: string): unknown;
-    remote: TaskPrReader["resolve"] | undefined;
-    receive: ((claim: TaskPrClaim) => true) | undefined;
+    remote: TaskPrReader["resolve"];
+    spent(workspaceId: string): boolean;
+    busy(workspaceId: string): boolean;
+    invalidate(approvalId: string): void;
+    receive: ((claim: TaskPrClaim) => boolean) | undefined;
   },
 ) {
   const { store } = host;
@@ -181,8 +187,11 @@ export function registerTaskProposals(
     const integration = runs.taskIntegration(grant.runId);
     const requests = approvals
       .current("run-pr")
-      .filter((a) => a.workspaceId === workspaceId && a.state !== "approved");
+      .filter(
+        (a) => a.workspaceId === workspaceId && (a.state === "open" || a.state === "declined"),
+      );
     if (
+      (runs.pendingPr(grant.runId) ?? undefined) !== approvalId ||
       integration.run.coordinatorAgentId !== agentId ||
       requests.length !== (approvalId ? 1 : 0) ||
       requests.some((a) => a.id !== approvalId || a.agentId !== agentId || a.state !== "open")
@@ -190,11 +199,10 @@ export function registerTaskProposals(
       return;
     return { grant, integration };
   };
-  if (options.remote)
-    reviews.setTaskPrReader({
-      resolve: options.remote,
-      context: (caller) => context(caller, checking.getStore()),
-    });
+  reviews.setTaskPrReader({
+    resolve: options.remote,
+    context: (caller) => context(caller, checking.getStore()),
+  });
 
   function finish(
     row: Row,
@@ -218,7 +226,14 @@ export function registerTaskProposals(
       );
       if (!result) throw stale();
       if (row.delivery_id) agents.cancelDelivery(row.delivery_id);
-      if (claim && !options.receive?.(claim)) throw stale();
+      if (claim && !options.receive?.(claim)) {
+        result.state = "manual";
+        store.run(
+          "UPDATE github_pr_proposals SET state = 'manual' WHERE approval_id = ?",
+          row.approval_id,
+        );
+        claim = undefined;
+      }
       if (answer !== "manual" && !agents.isClosed(row.requester_id)) {
         const outcome = claim
           ? `Project Agent chose ${claim.decision}. Await publication confirmation.`
@@ -234,15 +249,17 @@ export function registerTaskProposals(
     });
   }
 
-  approvals.setTaskPrHooks({
+  const complete = approvals.setTaskPrHooks({
     status(id) {
       const row = load(id);
       return row && status(row);
     },
     beforeManual(id) {
       const row = load(id);
-      if (row?.state === "claimed") throw stale();
+      if (row?.state === "claimed" || (row && options.busy(row.workspace_id))) throw stale();
       if (row?.state === "pending") finish(row, "User took over.", "manual");
+      if (row?.withdrawable)
+        store.run("UPDATE github_pr_proposals SET withdrawable = 0 WHERE approval_id = ?", id);
     },
   });
   host.routes.post("/proposals/:id/takeover", async (c) => {
@@ -255,20 +272,23 @@ export function registerTaskProposals(
   function live(row: Row) {
     const { workspace_id: workspaceId, requester_id: agentId, approval_id: id } = row;
     const current = context({ workspaceId, agentId }, id);
-    return (
-      current &&
-      !options.tracked(workspaceId) &&
-      !agents.get(row.planner_id).deliveryError &&
-      approvals
-        .current(current.grant.runId ? "run-pr" : "workspace-pr")
-        .some(
-          (a) =>
-            a.id === id &&
-            a.agentId === agentId &&
-            a.workspaceId === workspaceId &&
-            a.state === "open",
-        )
-    );
+    if (
+      !current ||
+      options.tracked(workspaceId) ||
+      agents.get(row.planner_id).deliveryError ||
+      workspaces.archiving().has(current.grant.snapshot.plannerWorkspaceId)
+    )
+      return;
+    const approval = approvals
+      .current(current.grant.runId ? "run-pr" : "workspace-pr")
+      .find(
+        (a) =>
+          a.id === id &&
+          a.agentId === agentId &&
+          a.workspaceId === workspaceId &&
+          a.state === "open",
+      );
+    if (approval) return { grant: current.grant, approval };
   }
   let reconciling = false;
   function reconcile(event?: "restart" | { ended: string; stopped: boolean }) {
@@ -277,10 +297,21 @@ export function registerTaskProposals(
     reconciling = true;
     try {
       const pending = store.all<{ approval_id: string }>(
-        "SELECT approval_id FROM github_pr_proposals WHERE state = 'pending'",
+        "SELECT approval_id FROM github_pr_proposals WHERE state IN ('pending', 'claimed')",
       );
       for (const { approval_id } of pending) {
         const row = load(approval_id);
+        if (row?.state === "claimed") {
+          if (
+            !live(row) ||
+            (event &&
+              event !== "restart" &&
+              event.stopped &&
+              [row.requester_id, row.planner_id].includes(event.ended))
+          )
+            options.invalidate(approval_id);
+          continue;
+        }
         if (row?.state !== "pending") continue;
         if (event === "restart") {
           if (
@@ -294,6 +325,8 @@ export function registerTaskProposals(
         const delivery = row.delivery_id && agents.deliveryState(row.delivery_id);
         if (!delivery || delivery === "failed" || delivery === "missing" || !live(row))
           finish(row, unavailable);
+        else if (row.requester_id === event?.ended && event.stopped)
+          finish(row, "Requesting chat stopped.");
         else if (row.planner_id === event?.ended && (event.stopped || delivery === "done"))
           finish(row, "Project Agent finished without deciding.");
       }
@@ -338,7 +371,13 @@ export function registerTaskProposals(
       reviews.taskPrEvidence(row.workspace_id, proposal.digest),
     );
     if (!evidence) {
-      finish(row, unavailable);
+      store.transaction(() => {
+        finish(row, unavailable);
+        store.run(
+          "UPDATE github_pr_proposals SET withdrawable = 1 WHERE approval_id = ?",
+          row.approval_id,
+        );
+      });
       throw stale();
     }
     return { proposal, evidence, ceiling: evidence.grant.level };
@@ -416,14 +455,18 @@ export function registerTaskProposals(
     },
   });
 
-  return async (caller: BridgeCaller) => {
+  const prepare = async (caller: BridgeCaller) => {
     const { workspaceId, agentId } = caller;
     const binding = grants.status(workspaceId);
     if (!binding) return;
     const { grant } = binding;
     const { plannerId, approvalId: grantId, destination } = grant.snapshot;
-    const evidence = !binding.blocked && (await reviews.taskPrEvidence(workspaceId));
+    const evidence =
+      !binding.blocked &&
+      !options.spent(workspaceId) &&
+      (await reviews.taskPrEvidence(workspaceId));
     return (approval: Approval) => {
+      if (options.busy(workspaceId)) throw stale();
       const { id: approvalId } = approval;
       if (approval.kind !== (grant.runId ? "run-pr" : "workspace-pr"))
         throw new ApiError(
@@ -436,6 +479,12 @@ export function registerTaskProposals(
       const { runId, line } = grant;
       const valid =
         evidence &&
+        !options.spent(workspaceId) &&
+        !store.get(
+          "SELECT 1 FROM github_pr_proposals WHERE workspace_id = ? AND state = 'withdrawn' AND json_extract(proposal, '$.digest') = ?",
+          workspaceId,
+          evidence.digest,
+        ) &&
         evidence.remote.kind === "open" &&
         evidence.pipeline.askingAgentId === agentId &&
         base === destination.base &&
@@ -499,5 +548,151 @@ export function registerTaskProposals(
       );
       approval.taskPr = status(row);
     };
+  };
+
+  function validate(claim: TaskPrClaim) {
+    const { workspaceId, runId, title, body, base, line, version, decision } = claim;
+    const row = load(claim.approvalId);
+    if (row?.state !== "claimed" || !row.proposal) throw stale();
+    const current = live(row);
+    const subject = runId
+      ? { runId, title, body, base, head: line }
+      : { workspaceId, title, body, base };
+    if (
+      !current ||
+      row.version !== version ||
+      row.decision !== decision ||
+      row.requester_id !== claim.requesterId ||
+      row.planner_id !== claim.plannerId ||
+      row.workspace_id !== workspaceId ||
+      current.grant.snapshot.approvalId !== claim.grantId ||
+      current.grant.snapshot.plannerId !== claim.plannerId ||
+      current.grant.line !== line ||
+      current.grant.runId !== runId ||
+      (decision === "open-and-merge" && current.grant.level !== decision) ||
+      createHash("sha256").update(row.proposal).digest("hex") !== version ||
+      !isDeepStrictEqual({ ...JSON.parse(row.proposal), version, decision }, claim) ||
+      !isDeepStrictEqual(current.approval.subject, subject) ||
+      (!runId && options.pending(workspaceId)?.head_id !== claim.headId)
+    )
+      throw stale();
+  }
+
+  // A stale, unsent request may be retired without recording a user decline. No permission carries over.
+  host.routes.post("/proposals/:id/withdraw", async (c) => {
+    const { version } = parseJsonBody(TakeOverTaskPr, await c.req.text(), "task PR withdrawal");
+    const id = c.req.param("id");
+    const row = load(id);
+    if (
+      !row?.proposal ||
+      row.version !== version ||
+      (row.state !== "pending" && !row.withdrawable) ||
+      !live(row)
+    )
+      throw stale();
+    const proposal: Proposal = JSON.parse(row.proposal);
+    const binding = grants.status(row.workspace_id);
+    if (!binding || binding.blocked || options.spent(row.workspace_id)) throw stale();
+    const remote = await options.remote(binding.grant, proposal.baseOid).catch(() => {
+      throw stale();
+    });
+    const work = workspaces.get(row.workspace_id);
+    const projects = host.use(ProjectsKey);
+    const project = await projects.get(work.projectId);
+    const vcs = projects.vcsFor(project);
+    const head = await vcs.changes?.head(work);
+    if (
+      !head ||
+      !vcs.verifyConflict ||
+      remote.kind !== "open" ||
+      remote.repository !== proposal.repository ||
+      remote.pushDestination !== proposal.pushDestination ||
+      remote.baseAncestor !== proposal.baseOid ||
+      remote.line !== proposal.line ||
+      remote.base !== proposal.base ||
+      (remote.baseOid === proposal.baseOid && head === proposal.headId)
+    )
+      throw stale();
+    await vcs.verifyConflict(project, work, head);
+    store.transaction(() => {
+      const latest = load(id);
+      if (
+        latest?.state !== row.state ||
+        latest.withdrawable !== row.withdrawable ||
+        !live(row) ||
+        options.busy(row.workspace_id) ||
+        options.spent(row.workspace_id)
+      )
+        throw stale();
+      if (row.delivery_id) agents.cancelDelivery(row.delivery_id);
+      complete(id, version, "superseded", "User withdrew for fresh review of changed tips.");
+      store.run(
+        "UPDATE github_pr_proposals SET state = 'withdrawn', withdrawable = 0 WHERE approval_id = ?",
+        id,
+      );
+      agents.deliver(
+        row.requester_id,
+        "Task PR withdrawn. A new proposal needs fresh cumulative review and a new decision.",
+        "chat-bound",
+      );
+    });
+    return c.json(status(load(id) as Row));
+  });
+
+  return {
+    prepare,
+    validate,
+    claim(id: string): TaskPrClaim | undefined {
+      const row = load(id);
+      if (row?.state !== "claimed" || !row.proposal || !row.decision || row.decision === "refer")
+        return;
+      return { ...JSON.parse(row.proposal), version: row.version, decision: row.decision };
+    },
+    async verifyClaim(claim: TaskPrClaim) {
+      const evidence = await checking.run(claim.approvalId, () =>
+        reviews.taskPrEvidence(claim.workspaceId, claim.digest),
+      );
+      if (
+        !evidence ||
+        evidence.headId !== claim.headId ||
+        evidence.remote.kind !== "open" ||
+        evidence.remote.baseOid !== claim.baseOid ||
+        evidence.remote.repository !== claim.repository ||
+        evidence.remote.pushDestination !== claim.pushDestination ||
+        evidence.remote.base !== claim.base ||
+        evidence.remote.line !== claim.line ||
+        evidence.pipeline.askingAgentId !== claim.requesterId
+      )
+        throw stale();
+    },
+    settle(claim: TaskPrClaim, state: "opened" | "manual" | "blocked", message: string) {
+      const row = load(claim.approvalId);
+      if (row?.state !== "claimed") {
+        if (state === "opened") throw stale();
+        return;
+      }
+      if (
+        state === "opened" ||
+        (state === "blocked" &&
+          approvals
+            .current(claim.runId ? "run-pr" : "workspace-pr")
+            .some((a) => a.id === claim.approvalId && a.state === "open"))
+      )
+        complete(
+          row.approval_id,
+          row.version,
+          state === "opened" ? "approved" : "superseded",
+          message,
+        );
+      store.run(
+        "UPDATE github_pr_proposals SET state = ?, withdrawable = ? WHERE approval_id = ?",
+        state,
+        state === "manual" ? 1 : 0,
+        row.approval_id,
+      );
+      if (!agents.isClosed(row.requester_id))
+        agents.deliver(row.requester_id, message, "chat-bound");
+      home.changed();
+    },
   };
 }

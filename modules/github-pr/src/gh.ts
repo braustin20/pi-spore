@@ -77,6 +77,12 @@ const ConflictPr = Type.Object({
   headRefOid: ChangeComparison.properties.from,
 });
 
+const TaskPr = Type.Object({
+  ...GhPullRequest.properties,
+  ...ConflictPr.properties,
+  body: Type.String(),
+});
+
 const GhUser = Type.Union([
   Type.Null(),
   Type.Object({ login: Type.String(), type: Type.String() }),
@@ -266,6 +272,55 @@ export class Gh {
     }
   }
 
+  async verifyRepository(cwd: string, repository: string) {
+    const output = await this.ok(cwd, [
+      "repo",
+      "view",
+      `github.com/${repository}`,
+      "--json",
+      "nameWithOwner,url",
+    ]);
+    const repo = this.json(
+      Type.Object({ nameWithOwner: Type.String(), url: Type.String() }),
+      output,
+      "GitHub repository",
+    );
+    if (repo.nameWithOwner !== repository || repo.url !== `https://github.com/${repository}`)
+      throw new ApiError(409, "repository_changed", "GitHub repository changed");
+  }
+
+  async taskNumbers(cwd: string, repository: string, line: string) {
+    const output = await this.ok(cwd, [
+      "pr",
+      "list",
+      `--repo=github.com/${repository}`,
+      `--head=${line}`,
+      "--state=all",
+      "--limit=2",
+      "--json",
+      "number",
+    ]);
+    return this.json(
+      Type.Array(Type.Object({ number: Type.Integer({ minimum: 1 }) })),
+      output,
+      "GitHub branch PRs",
+    );
+  }
+
+  async taskView(cwd: string, repository: string, number: number) {
+    const fields = Object.keys(TaskPr.properties).join(",");
+    const output = await this.ok(cwd, [
+      "pr",
+      "view",
+      String(number),
+      `--repo=github.com/${repository}`,
+      "--json",
+      fields,
+    ]);
+    const pr = this.json(TaskPr, output, "GitHub task PR");
+    return { pr: toPullRequest(pr), body: pr.body, baseOid: pr.baseRefOid };
+  }
+
   async conflictPr(cwd: string, number: number) {
     const fields = Object.keys(ConflictPr.properties).join(",");
     const output = await this.ok(cwd, ["pr", "view", String(number), "--json", fields]);
@@ -281,11 +336,13 @@ export class Gh {
       title: string;
       body: string;
       draft: boolean;
+      repository?: string;
     },
   ) {
     const output = await this.ok(cwd, [
       "pr",
       "create",
+      ...(request.repository ? [`--repo=github.com/${request.repository}`] : []),
       `--base=${request.base}`,
       `--head=${request.line}`,
       `--title=${request.title}`,
