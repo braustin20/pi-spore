@@ -197,13 +197,19 @@ describe("the chat row on a phone", () => {
     expect(byName("Stop agent")).toBeUndefined();
     expect(byName("Chat actions")).toBeDefined();
     expect(byName(/Switch conversation: Work · Workspace.*Main work/, header)).toBeDefined();
-    const picker = await openPicker();
-    expect(picker.textContent).toContain("idle");
-    await choose(picker, "Close");
     await act(async () => byName("context 42%", header)?.click());
     expect(document.querySelector("[role=dialog]")?.textContent).toMatch(
       /42.000 of 100.000 tokens/,
     );
+  });
+
+  it("shows the selected chat status and closes the picker without navigating", async () => {
+    await render({ phone: true });
+    const picker = await openPicker();
+    expect(picker.textContent).toContain("idle");
+    await choose(picker, "Close");
+    expect(document.querySelector("[role=dialog]")).toBeNull();
+    expect(window.location.hash).toBe("");
   });
 
   it("keeps chat actions separate from fresh and side chat choices", async () => {
