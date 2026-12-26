@@ -163,21 +163,19 @@ class Jobs implements JobService {
   }
 
   private parked(row: JobRow) {
-    return (
-      row.state === "waiting" &&
-      row.run_at === null &&
-      row.error !== null &&
-      this.stepOf(row)?.parkOnFailure
-    );
+    if (row.state === "waiting" && row.run_at === null && row.error !== null)
+      return this.stepOf(row)?.parkOnFailure;
   }
 
   retry(id: string): void {
     const row = this.row(id);
     if (!row) return;
+    const parked = this.parked(row);
+    parked?.beforeRetry?.(toView(row));
     const { changes } = this.options.store.run(
       `UPDATE core_jobs SET state = 'running', run_at = NULL, started_at = NULL, error = ?, updated_at = ?
        WHERE id = ? AND state IN ('interrupted', 'waiting')`,
-      this.parked(row) ? null : row.error,
+      parked ? null : row.error,
       this.options.now(),
       id,
     );

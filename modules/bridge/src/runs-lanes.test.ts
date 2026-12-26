@@ -21,6 +21,7 @@ import {
   laneWithWorker,
   laneWorker,
   launchOf,
+  newWorkerChat,
   openApprovals,
   passLane,
   project,
@@ -384,6 +385,44 @@ describe("a lane", () => {
     await until(async () => (await laneOf(server, run.id, lane.id)).state === "passed");
   });
 
+  function rollBackNotice() {
+    const deliver = agentApi.deliver;
+    vi.spyOn(agentApi, "deliver").mockImplementationOnce((...args) => {
+      deliver(...args);
+      throw new Error("rollback");
+    });
+  }
+
+  it.each(["handover", "retry"])(
+    "recovers a rolled-back launch notice on %s without restarting",
+    async (trigger) => {
+      const server = await start();
+      const { projectId } = await project(server, "recovery");
+      const { run, coordinator } = await createRun(server, projectId, "recovery");
+      rollBackNotice();
+      const { id } = await startLane(run, coordinator, "feature", { pipeline: "later" });
+      const job = () => laneJob(server, id);
+      await until(() => job().state === "waiting");
+      const deliveries = (key: string) =>
+        server.services.jobs.list({ kind: "agents.delivery", key });
+      expect(deliveries(coordinator.agentId)).toHaveLength(0);
+      let target = coordinator.agentId;
+      if (trigger === "handover") {
+        target = await newWorkerChat(server, run.workspaceId);
+        expect(deliveries(target)).toHaveLength(2);
+        expect(job()).toMatchObject({ state: "waiting", attempts: 1 });
+      }
+      writeFileSync(
+        join(server.paths.root, "pipelines", "later.toml"),
+        IMPLEMENT.replace('id = "p"', 'id = "later"'),
+      );
+      await json(await server.request("POST", `/api/jobs/${job().id}/retry`));
+      expect(deliveries(target)).toHaveLength(trigger === "handover" ? 2 : 1);
+      expect(await deliveredWith(server, target, "Launch blocked")).toContain(id);
+      await until(async () => (await laneOf(server, run.id, id)).state === "running");
+    },
+  );
+
   it("reconciles an unnotified blocked revision once across restarts without launching it", async () => {
     const home = join(scratch, "home");
     let server = await start({ home });
@@ -404,11 +443,7 @@ describe("a lane", () => {
     const before = deliveries().length;
     await runs.reviseLane(coordinator, { laneId: lane.id, brief: lane.brief });
     vi.spyOn(artifacts, "read").mockRejectedValueOnce(new Error("private diagnostic"));
-    const deliver = agentApi.deliver;
-    vi.spyOn(agentApi, "deliver").mockImplementationOnce((...args) => {
-      deliver(...args);
-      throw new Error("rollback");
-    });
+    rollBackNotice();
     const job = () => server.services.jobs.list({ kind: "runs.lane", key: lane.id }).at(-1);
     await until(() => job()?.error === "private diagnostic");
     expect(deliveries()).toHaveLength(before);

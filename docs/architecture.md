@@ -690,7 +690,8 @@ See [ADR 0004](decisions/0004-state-in-sqlite.md).
     running step applies when it settles. A step that throws makes its job `waiting` with the error; waiting jobs
     run again on a wake, a retry, and a server start. `jobs.retry(id)` does the same for one job; a module can retry
     only jobs of its own kinds. With `parkOnFailure`, an unscheduled wait with an error stays parked across
-    wakes and restarts. Resume emits the waiting job for reconciliation. Retry clears the error but retains
+    wakes and restarts. Resume emits the waiting job for reconciliation. Retry runs the policy's optional
+    `beforeRetry` hook first. A throw leaves the job parked. Otherwise Retry clears the error but retains
     the attempt count until the step succeeds. Normal waits and cut-off work follow the usual rules.
   - After every module's setup, the runner resumes running and waiting jobs on the step they were on, so a
     committed step never runs again. A delayed step keeps its due time. Jobs of a kind no enabled module defines
@@ -1513,8 +1514,9 @@ The `runs` module (not core, requires `projects`, `workspaces`, `agents`, `artif
   If `launch` fails before the pipeline starts, the lane stays `starting` with safe `blocked` guidance in
   the view and `run_status`. Only the view adds `launchJobId`. A revision's prior pipeline is not current.
   Launch opts into `parkOnFailure` (section 6). Runs records the job ID and attempt in `runs_lanes.launch_notice`
-  and enqueues one continuation to the current coordinator in the same transaction. Restart catches up
-  unnotified waits, including older ones. This applies to running and finished runs, not cancelled runs
+  and enqueues one continuation to the current coordinator in the same transaction. Restart, coordinator
+  handover and explicit Retry catch up any missing notice, including for older waits. Retry cannot clear
+  a failure while its notice still cannot be queued. This applies to running and finished runs, not cancelled runs
   ([ADR 0261](decisions/0261-park-failed-lane-launches.md)).
 - **Status** (`run_status`). `RunsKey.status` (bridge `GET /api/bridge/run-status/:id`) returns the run's state and
   each lane: id, name, wave, state, workspace name, the pipeline's current stage and round, `blocked`, the last

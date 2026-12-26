@@ -566,29 +566,31 @@ export const runsModule: ServerModule = {
       const event: RunEvent = { type: "runs", runs: allRuns() };
       return [event];
     });
+    const reconcileLaunch = (laneId: string | null) => {
+      if (!laneId) return;
+      host.store.transaction(() => {
+        const lane = loadLane(laneId);
+        if (!lane) return;
+        const job = blockedLaunch(lane);
+        if (!job) return;
+        const episode = `${job.id}:${job.attempts}`;
+        const { changes } = host.store.run(
+          "UPDATE runs_lanes SET launch_notice = ? WHERE id = ? AND launch_notice IS NOT ?",
+          episode,
+          lane.id,
+          episode,
+        );
+        if (changes)
+          tellCoordinator(
+            lane.run_id,
+            `Lane "${lane.name}" (${lane.id}): Launch blocked. ${launchGuidance(job)}`,
+          );
+      });
+    };
     host.jobs.onChange((job) => {
       if (job.kind !== LANE_JOB && job.kind !== MERGE_JOB) return;
       try {
-        const key = job.key;
-        if (job.kind !== LANE_JOB || !key || !failedLaunch(job)) return;
-        host.store.transaction(() => {
-          const lane = loadLane(key);
-          if (!lane) return;
-          const current = blockedLaunch(lane);
-          if (current?.id !== job.id || current.attempts !== job.attempts) return;
-          const episode = `${job.id}:${job.attempts}`;
-          const { changes } = host.store.run(
-            "UPDATE runs_lanes SET launch_notice = ? WHERE id = ? AND launch_notice IS NOT ?",
-            episode,
-            lane.id,
-            episode,
-          );
-          if (changes)
-            tellCoordinator(
-              lane.run_id,
-              `Lane "${lane.name}" (${lane.id}): Launch blocked. ${launchGuidance(current)}`,
-            );
-        });
+        if (job.kind === LANE_JOB && failedLaunch(job)) reconcileLaunch(job.key);
       } finally {
         publish();
       }
@@ -1376,7 +1378,11 @@ export const runsModule: ServerModule = {
 
     const steps: JobStep<LaneSubject, never>[] = [
       { name: "ready", run: ready },
-      { name: "launch", parkOnFailure: true, run: launch },
+      {
+        name: "launch",
+        parkOnFailure: { beforeRetry: (job) => reconcileLaunch(job.key) },
+        run: launch,
+      },
       { name: "await", run: awaitPipeline },
       { name: "report", run: report },
     ];
@@ -1772,6 +1778,9 @@ export const runsModule: ServerModule = {
       });
       pipelines.refreshWorking();
       publish();
+      for (const lane of lanes) {
+        if (lane.state === "starting") reconcileLaunch(lane.id);
+      }
     });
 
     /** Stops a run. It deletes nothing and never merges, pushes, or opens a PR. */

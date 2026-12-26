@@ -133,7 +133,7 @@ function threeStepModule(log: string[], held?: Gate): ServerModule {
       },
       {
         name: "two",
-        parkOnFailure: true,
+        parkOnFailure: {},
         async run(context) {
           log.push(`two:${context.checkpoint?.a}`);
           await held?.promise;
@@ -210,7 +210,7 @@ describe("a restart", () => {
       jobs.define("t.park", [
         {
           name: "only",
-          parkOnFailure: true,
+          parkOnFailure: {},
           async run() {
             if (++calls === 1) {
               jobs.wake("t.park", "key");

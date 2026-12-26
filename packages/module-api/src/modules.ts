@@ -144,7 +144,10 @@ export interface JobStep<S, C> {
   /** A step that waits on an agent turn cannot be re-run after a restart: the job becomes `interrupted` instead. */
   agentTurn?: boolean;
   /** Only explicit retry resumes an unscheduled wait with an error, even after restart. */
-  parkOnFailure?: boolean;
+  parkOnFailure?: {
+    /** Reconcile the failed attempt before clearing it. A throw leaves the job parked. */
+    beforeRetry?(job: JobView): void;
+  };
   run(context: JobContext<S, C>): Promise<StepOutcome<C>>;
 }
 
