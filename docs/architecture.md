@@ -974,7 +974,8 @@ fail_first = "artifact"
   verified merge. Only fresh implementation with independent review, check and test qualifies. Pipelines stores
   the checked PR and workspace identities in `pipelines_runs.pr_review` instead of a decline. It rechecks before
   task and fix dispatch, including replacements. Only the confirmed task may merge the base by ID, after the
-  worker's own immediate recheck. A cut, revise, review-only run or brief alone cannot grant this permission.
+  worker's own immediate recheck of the checkout, PR, live GitHub base branch and both Git remote tips.
+  A cut, revise, review-only run or brief alone cannot grant this permission.
   After a failed or stopped pinned repair, an unmarked run requires a clean checkout at the original
   head. A legacy recovery attempt never falls through to an unverified run.
   - [ADR 0260](decisions/0260-verified-legacy-conflict-recovery.md) permits one narrow exception for an
@@ -2300,8 +2301,9 @@ Requirements R9.
 - The only gh commands it runs: `gh pr view <number|branch|url> --json ...`,
   `gh pr create --base= --head= --title= --body= [--draft]` (the `=` form keeps a title starting
   with `-` a value), `gh run view --job <id> --log-failed`, `gh api --method=GET --paginate --slurp` for the PR's
-  comments, reviews, and line comments, and `gh pr merge <number> --merge --match-head-commit <sha>` from the Merge
-  route or the merge-when-ready watch. It never closes, enables
+  comments, reviews, and line comments, `gh api --method=GET --hostname=<host> repos/<owner>/<repo>/git/ref/heads/<base>`
+  for the live conflict base, and `gh pr merge <number> --merge --match-head-commit <sha>` from the Merge route
+  or the merge-when-ready watch. It never closes, enables
   auto-merge, deletes a branch, merges with `--admin`, or force-pushes (R9.3). The tests fail on any other gh
   command.
 - Merge (ADR 0142), `confirm: true` and the head the user saw: reads the PR fresh and refuses with 409
@@ -2320,12 +2322,18 @@ Requirements R9.
   module opens a run's PR when the user approves a `run-pr` approval (section 9) and does not depend on this module
   (kanban requires runs, and this module requires kanban).
 - `PipelinesKey.verifyPrConflict` verifies an explicit PR conflict target for implementation, review and lane
-  integration (sections 8 and 9). `github-pr` registers a reader that compares the tracked open PR with fresh `gh pr view`
-  evidence: same repository, URL, number, branches and approved commits. The worker needs its original isolated
+  integration (sections 8 and 9). `github-pr` checks the tracked open PR and fresh `gh pr view` before and after
+  reading the live base ref. Both reads must identify the same open, same-repository PR by HTTPS URL, number,
+  branches and approved head. The PR's base SHA is a snapshot, not evidence of the current base. The exact ref
+  from the verified host and repository must name the approved base commit. Its API URL must match the ref and
+  repository on `api.github.com` for GitHub.com or under `/api/v3` on the Enterprise host.
+  The worker needs its original isolated
   worktree on its own new branch. For a fresh lane the runs lookup must identify a finished run. Its workspace
   owns the PR and its integration tip must match the PR head. The lane starts at that tip, not at the PR base.
-  Git checks both remote tips and obtains a missing base commit by ID with an empty fetch refmap, without moving
-  branches. It refuses a shared branch, wrong revision, dirty index, changed or untracked files or pending operation.
+  Git independently requires one selected remote with one fetch URL and exactly the two pinned branch tips
+  from `ls-remote --refs`. When fetching is allowed it obtains a missing base commit by ID with an empty refmap,
+  without moving branches. It refuses a shared branch, wrong revision, dirty index, changed or untracked files
+  or pending operation.
   A later check takes the original target and expected worker revision; the PR and integration tips stay pinned
   until integration. Only the expected pending lane merge is allowed in the run worktree during that step.
 - Workspace PR by approval (ADR 0163). The module sets the bridge's requester with `BridgeKey.setPrRequester`, so

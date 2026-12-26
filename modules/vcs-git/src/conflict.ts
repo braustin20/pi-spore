@@ -107,22 +107,17 @@ export function createGitConflictVerifier(exec: Exec): NonNullable<VcsProvider["
         const configured = await run(["config", "--get-all", `branch.${line}.remote`]);
         const remote =
           configured.code === 0
-            ? configured.stdout.trimEnd()
-            : configured.code === 1 && remotes.length === 1
+            ? configured.stdout.replace(/\n$/, "")
+            : configured.code === 1 && !configured.stdout && remotes.length === 1
               ? remotes[0]
               : undefined;
         if (!remote || !remotes.includes(remote) || !/^[\w.][\w.-]*$/.test(remote))
           throw refused("Cannot identify the PR branch's remote");
-        if (legacy) {
-          const urls = await run(["remote", "get-url", "--all", remote]);
-          if (
-            urls.code !== 0 ||
-            urls.stdout.split("\n").filter(Boolean).length !== 1 ||
-            !urls.stdout.trim()
-          )
-            throw refused("Cannot identify one unambiguous PR remote");
-        }
+        const urls = await git("remote", "get-url", "--all", remote);
+        if (!/^[^\r\n]+\n$/.test(urls) || !urls.trim())
+          throw refused("Cannot identify one unambiguous PR remote");
         const baseRef = `refs/heads/${base}`;
+        if (baseRef === branch) throw refused("Expected distinct PR and base branches");
         const refs = (await git("ls-remote", "--refs", "--", remote, branch, baseRef)).split("\n");
         if (
           refs.length !== 3 ||
