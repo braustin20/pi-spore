@@ -237,7 +237,7 @@ function WorkRow({ row, current, archive, compact = false }: RowProps & { row: R
               <span className="truncate">{label}</span>
               {working && (
                 <>
-                  <span className="size-1.5 shrink-0 rounded-full bg-run animate-pulse" />
+                  <span className="size-1.5 shrink-0 rounded-full bg-run" />
                   <span className="sr-only">working</span>
                 </>
               )}

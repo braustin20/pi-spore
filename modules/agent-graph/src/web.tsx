@@ -13,7 +13,6 @@ const AgentGraph = lazy(() =>
   import("./canvas.js").then(({ AgentGraph }) => ({ default: AgentGraph })),
 );
 
-/** The agent graph's web side: the live canvas in the workspace directory's Graph view. */
 export const agentGraphWeb: WebModule = {
   id: "agent-graph",
   requires: ["workspaces", "agents", "runs"],
