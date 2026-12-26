@@ -182,12 +182,15 @@ describe("the chat pane's tabs", () => {
     return main;
   }
 
-  /** Renders the pane over a fake API that lists `agents`; returns a way to send `agents:list` events. */
-  async function renderPane(agents: Agent[]) {
+  async function renderPane(agents: Agent[], get = async (_path: string) => ({ agents })) {
     const listeners = new Map<string, (event: unknown) => void>();
+    let starts = 0;
     const api = {
-      get: async () => ({ agents }),
-      send: async () => ({}),
+      get,
+      send: async (_method: string, path: string) => {
+        if (path === "agents") starts++;
+        return {};
+      },
       subscribe: (topic: string, onEvent: (event: unknown) => void) => {
         listeners.set(topic, onEvent);
         if (topic === "agent:worker") onEvent({ type: "snapshot", agent: agents[0] });
@@ -197,16 +200,19 @@ describe("the chat pane's tabs", () => {
     const Pane = mainPane();
     container = document.body.appendChild(document.createElement("div"));
     reactRoot = createRoot(container);
-    await act(async () =>
-      reactRoot?.render(
-        <ApiContext value={api}>
-          <TooltipProvider>
-            <Pane workspace={workspace} chatId="worker" />
-          </TooltipProvider>
-        </ApiContext>,
-      ),
-    );
-    return (event: unknown) => act(async () => listeners.get("agents:list")?.(event));
+    const show = (place: Workspace, chatId: string) =>
+      act(async () =>
+        reactRoot?.render(
+          <ApiContext value={api}>
+            <TooltipProvider>
+              <Pane workspace={place} chatId={chatId} />
+            </TooltipProvider>
+          </ApiContext>,
+        ),
+      );
+    await show(workspace, "worker");
+    const list = (event: unknown) => act(async () => listeners.get("agents:live")?.(event));
+    return { list, show, starts: () => starts, listeners };
   }
 
   const order = () =>
@@ -216,8 +222,33 @@ describe("the chat pane's tabs", () => {
   const worker: Agent = { ...chat("worker", "idle"), kind: "worker", active: true };
   const side = chat("side", "idle");
 
-  it("follow live status changes from agents:list and keep their order", async () => {
-    const list = await renderPane([worker, side]);
+  it("keeps reconnect and archived stage selection ahead of late focus reads", async () => {
+    const stage: Agent = { ...chat("stage", "stopped"), kind: "stage", role: "reviewer" };
+    const late = Promise.withResolvers<{ agents: Agent[] }>();
+    let reads = 0;
+    const pane = await renderPane([worker, side], async (path) => {
+      expect(path).toBe("agents?workspaceId=w1");
+      if (++reads === 2) return late.promise;
+      return { agents: reads === 1 ? [worker, side] : [worker, stage] };
+    });
+    const focus = () =>
+      act(async () => {
+        window.dispatchEvent(new Event("focus"));
+      });
+    await focus();
+    await pane.list({ type: "snapshot", agents: [worker] });
+    await act(async () => late.resolve({ agents: [worker, side] }));
+    expect(order()).toEqual(["#/workspaces/w1/chats/worker"]);
+    await pane.show({ ...workspace, state: "archived" }, stage.id);
+    await focus();
+    await pane.list({ type: "snapshot", agents: [] });
+    expect(pane.starts()).toBe(2);
+    expect(pane.listeners.has("agent:stage")).toBe(true);
+    expect(tab(stage.id)).toBeDefined();
+  });
+
+  it("follow live status changes and keep their order", async () => {
+    const { list } = await renderPane([worker, side]);
     expect(tab("side")).not.toContain("working");
 
     await list({ type: "agent", agent: { ...side, status: "busy" } });
@@ -228,8 +259,8 @@ describe("the chat pane's tabs", () => {
     expect(tab("side")).not.toContain("working");
   });
 
-  it("add a new chat of this workspace from agents:list, in the server's order", async () => {
-    const list = await renderPane([worker, side]);
+  it("add a new chat of this workspace, in the server's order", async () => {
+    const { list } = await renderPane([worker, side]);
     const stage: Agent = {
       ...chat("stage", "starting"),
       kind: "stage",
@@ -245,14 +276,14 @@ describe("the chat pane's tabs", () => {
   });
 
   it("add no tab for a chat of another workspace", async () => {
-    const list = await renderPane([worker, side]);
+    const { list } = await renderPane([worker, side]);
     await list({ type: "agent", agent: { ...chat("other", "idle"), workspaceId: "w2" } });
     expect(container?.querySelector('a[href$="/chats/other"]')).toBeNull();
     expect(order()).toEqual(["#/workspaces/w1/chats/worker", "#/workspaces/w1/chats/side"]);
   });
 
   it("drop a closed chat's tab on a removed event", async () => {
-    const list = await renderPane([worker, side]);
+    const { list } = await renderPane([worker, side]);
     await list({ type: "removed", id: "side" });
     expect(order()).toEqual(["#/workspaces/w1/chats/worker"]);
   });

@@ -211,7 +211,6 @@ export const nodesOf = (trees: GraphTree[]): GraphAgent[] =>
 
 /** Every tree of the agent graph, with running helpers only. */
 export function buildGraph({ agents, pipelines, runs, workspaces }: GraphSources): GraphTree[] {
-  const since = new Map(agents.attention().map((entry) => [entry.agent.id, entry.since]));
   const toNode = (agent: Agent): GraphAgent => {
     const live = agents.liveState(agent.id);
     return {
@@ -224,8 +223,7 @@ export function buildGraph({ agents, pipelines, runs, workspaces }: GraphSources
       ...(agent.workingFor === undefined ? {} : { workingFor: agent.workingFor }),
       ...(live.model ? { model: live.model } : {}),
       ...(live.routedModel ? { routedModel: live.routedModel } : {}),
-      // `attention()` leaves out closed agents, so a closed agent has no status time; its creation time stands in.
-      since: since.get(agent.id) ?? agent.createdAt,
+      since: agents.isClosed(agent.id) ? agent.createdAt : agent.statusSince,
       helpers: helpersOf(live.children),
     };
   };

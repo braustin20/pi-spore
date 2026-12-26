@@ -260,6 +260,16 @@ export function createAgentsModule(
 
       const catalog = new ModelCatalog(host.home.root, host.now);
       const pi = options.pi ?? { command: "pi", args: [] };
+      const liveIds = new Set<string>();
+      const interruptions = new Set<string>();
+      const removeLive = (id: string) => {
+        if (liveIds.delete(id)) host.events.publish("agents:live", { type: "removed", id });
+      };
+      const publishAgent = (agent: Agent) => {
+        const event = { type: "agent", agent };
+        host.events.publish("agents:list", event);
+        if (liveIds.has(agent.id)) host.events.publish("agents:live", event);
+      };
       const agents = new AgentManager({
         catalog,
         saveEndpoint: (id, endpoint) => {
@@ -341,13 +351,15 @@ export function createAgentsModule(
             change !== "queue" &&
             change !== "delivery-ended" &&
             change !== "turn"
-          )
-            host.events.publish(
-              "agents:list",
-              agents.isClosed(agentId)
-                ? { type: "removed", id: agentId }
-                : { type: "agent", agent: agents.view(agentId) },
-            );
+          ) {
+            if (agents.isClosed(agentId))
+              host.events.publish("agents:list", { type: "removed", id: agentId });
+            else publishAgent(agents.view(agentId));
+          }
+          if (change === "status" || change === "dialog") {
+            if (agents.failedOrAsking(agentId)) interruptions.add(agentId);
+            else interruptions.delete(agentId);
+          }
           for (const listener of listeners) listener(agentId, change, settled, queue);
           if (change === "status" && agents.view(agentId).status === "idle")
             host.jobs.wake(DELIVERY_JOB, agentId);
@@ -387,8 +399,18 @@ export function createAgentsModule(
         catalog.selection(ref);
       };
       projects.registerModels(() => agents.availableModels(), checkModelSelection);
-      for (const row of host.store.all<Row>("SELECT * FROM agents_agents"))
+      const archived = new Set(
+        workspaces.list({ state: "archived" }).map((workspace) => workspace.id),
+      );
+      for (const row of host.store.all<Row>("SELECT * FROM agents_agents")) {
         agents.track(toRecord(row));
+        if (!row.closed && !archived.has(row.workspace_id)) liveIds.add(row.id);
+      }
+      workspaces.afterStateChange((workspace) => {
+        if (workspace.state === "archived") {
+          for (const id of agents.chatIds(workspace.id)) removeLive(id);
+        }
+      });
 
       let prepareContext: DeliveryContextHook = async () => {
         throw new Error("No delivery context hook registered with setDeliveryContext");
@@ -443,6 +465,9 @@ export function createAgentsModule(
             .map((row) => agents.view(row.id)),
         },
       ]);
+      host.events.onSubscribe("agents:live", () => [
+        { type: "snapshot", agents: Array.from(liveIds, (id) => agents.view(id)) },
+      ]);
       host.events.onSubscribe("agents:working", () => [
         { type: "working", workspaces: Object.fromEntries(workspaceWorking) },
       ]);
@@ -465,6 +490,8 @@ export function createAgentsModule(
         );
 
       const insert = (row: Row): Agent => {
+        // A queued chat change can outlive the workspace state it was requested in.
+        requireNotArchived(workspaces.get(row.workspace_id));
         host.store.run(
           `INSERT INTO agents_agents (id, workspace_id, role, kind, active, title, forked_from, session_file, created_at, model, model_endpoint)
            VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)`,
@@ -480,8 +507,9 @@ export function createAgentsModule(
           row.model_endpoint,
         );
         agents.track(toRecord(row));
+        liveIds.add(row.id);
         const agent = agents.view(row.id);
-        host.events.publish("agents:list", { type: "agent", agent });
+        publishAgent(agent);
         return agent;
       };
 
@@ -532,7 +560,6 @@ export function createAgentsModule(
       });
 
       const insertWorker = (workspace: Workspace, model?: string) => {
-        requireNotArchived(workspace);
         const agent = insert(
           newRow(workspace.id, "worker", null, model ?? null, workerRole(workspace)),
         );
@@ -639,13 +666,7 @@ export function createAgentsModule(
         },
         chatEvidence: chatEvidence(host.store, host.home.sessions),
         isClosed: (agentId) => agents.isClosed(agentId),
-        inWorkspace: (workspaceId) =>
-          host.store
-            .all<Row>(
-              "SELECT * FROM agents_agents WHERE workspace_id = ? ORDER BY created_at, id",
-              workspaceId,
-            )
-            .map((row) => agents.view(row.id)),
+        inWorkspace: (workspaceId) => agents.chats(workspaceId),
         sessionRoles: (workspaceId) =>
           host.store
             .all<Row>(
@@ -664,7 +685,8 @@ export function createAgentsModule(
         },
         dropDeliveries: (agentId) => queue.drop(agentId),
         moveDeliveries: (fromAgentId, toAgentId) => queue.move(fromAgentId, toAgentId),
-        attention: () => agents.attention(),
+        attention: (home) =>
+          agents.attention(home && new Set([...liveIds, ...home.asking, ...interruptions])),
         onChange: (listener) => {
           listeners.push(listener);
         },
@@ -694,7 +716,9 @@ export function createAgentsModule(
         queue.cancelJobs(row.id);
         host.store.run("DELETE FROM agents_deliveries WHERE agent_id = ?", row.id);
         host.store.run("DELETE FROM agents_agents WHERE id = ?", row.id);
+        removeLive(row.id);
         await agents.forget(row.id);
+        interruptions.delete(row.id);
       };
 
       workspaces.onRetention(async (cutoff) => {
@@ -884,6 +908,7 @@ export function createAgentsModule(
             host.now(),
             id,
           );
+          removeLive(id);
           await agents.close(id);
           return c.json({ ok: true });
         });

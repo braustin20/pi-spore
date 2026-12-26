@@ -214,6 +214,44 @@ describe("chat retention", () => {
     expect(await agentStatus(third, fork)).toBe(200);
   });
 
+  it("keeps parked chats live but removes archived history through reconnect, restart and purge", async () => {
+    const topic = "agents:live";
+    const snapshot = async (server: TestServer) => (await server.events.snapshot(topic))[0];
+    setDays(30);
+    const first = await start(START);
+    const workspaceId = await makeWorkspace(first, "history");
+    const worker = await newChat(first, workspaceId, "worker");
+    const side = await newChat(first, workspaceId, "side");
+    await close(first, side);
+    const change = async (state: string) =>
+      ok(await first.request("POST", `/api/workspaces/${workspaceId}/${state}`, {}));
+    await change("park");
+    expect(await snapshot(first)).toMatchObject({ agents: [{ id: worker }] });
+    await change("resume");
+    await change("park");
+    await change("archive");
+    await ok(await first.request("POST", `/api/agents/${worker}/title`, { title: "Late" }));
+    expect(await snapshot(first)).toMatchObject({ agents: [] });
+    expect(first.events.eventsOf(topic)).toMatchObject([
+      { type: "agent", agent: { id: worker } },
+      { type: "agent", agent: { id: side } },
+      { type: "removed", id: side },
+      { type: "removed", id: worker },
+    ]);
+    await stop();
+    const second = await start(START + DAY, 1000);
+    expect(await snapshot(second)).toMatchObject({ agents: [] });
+    const history = { agents: [{ id: worker, title: "Late" }] };
+    expect((await second.events.snapshot("agents:list"))[0]).toMatchObject(history);
+    expect(
+      await ok(await second.request("GET", `/api/agents?workspaceId=${workspaceId}`)),
+    ).toMatchObject(history);
+    await stop();
+    const third = await start(START + 31 * DAY, 2000);
+    expect(await snapshot(third)).toMatchObject({ agents: [] });
+    expect(await agentStatus(third, worker)).toBe(404);
+  });
+
   it("deletes the chats, session folder, and questions of an archived workspace past the limit", async () => {
     setDays(30);
     const first = await start(START);
