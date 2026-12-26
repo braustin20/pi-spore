@@ -45,7 +45,7 @@ export function pushRef(
       remote,
       `${source}:refs/heads/${line}`,
     ],
-    { cwd, timeoutMs: 300_000, env },
+    { cwd, timeoutMs: 300_000, env: create ? { ...env, LC_ALL: "C" } : env },
   );
 }
 
@@ -126,7 +126,7 @@ export function inspectGit(exec: Exec): GitPublication["inspect"] {
           const result = await pushRef(exec, cwd, target, line, oid(head), true);
           if (
             result.code !== 0 ||
-            !result.stdout.split("\n").some((s) => s.startsWith(`*\t${head}:${headRef}\t`))
+            !result.stdout.split("\n").includes(`*\t${head}:${headRef}\t[new branch]`)
           )
             throw refused();
         },

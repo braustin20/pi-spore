@@ -74,8 +74,23 @@ export function taskPublication(
   const approvals = host.use(ApprovalsKey);
   const load = (id: string) =>
     store.get<Send>("SELECT * FROM github_pr_task_sends WHERE approval_id = ?", id);
-  const unresolved = (repository: string, line: string) =>
+  const protectedLine = (line: string) =>
+    store.get("SELECT 1 FROM github_pr_task_sends WHERE line = ? AND phase != 'manual'", line) ||
+    store.get("SELECT 1 FROM github_pr_unresolved WHERE line_hash = ?", hash(line));
+  const reservedTarget = (repository: string, line: string) =>
+    store.get(
+      "SELECT 1 FROM github_pr_task_sends WHERE repository = ? COLLATE NOCASE AND line = ? AND phase != 'manual'",
+      repository,
+      line,
+    ) ||
     store.get("SELECT 1 FROM github_pr_unresolved WHERE target_hash = ?", target(repository, line));
+  function blocksDiscovery(pr: PullRequest) {
+    if (!protectedLine(pr.line)) return false;
+    const repository = /^https:\/\/github\.com\/([\w-]+\/[\w.-]+)\/pull\/[1-9]\d*$/i.exec(
+      pr.url,
+    )?.[1];
+    return !repository || !!reservedTarget(repository, pr.line);
+  }
   const spent = (id: string) =>
     !!store.get(
       "SELECT 1 FROM github_pr_manual_sends WHERE workspace_id = ? UNION ALL SELECT 1 FROM github_pr_task_sends WHERE workspace_id = ? AND push_at IS NOT NULL",
@@ -132,21 +147,9 @@ export function taskPublication(
         (reserved(workspace.id) || pending(workspace.id, inside ? owner.approvalId : undefined))
       )
         throw busy();
-      const targets = store.all<{ repository: string }>(
-        "SELECT repository FROM github_pr_task_sends WHERE line = ? AND phase != 'manual'",
-        line,
-      );
-      if (
-        targets.length ||
-        store.get("SELECT 1 FROM github_pr_unresolved WHERE line_hash = ?", hash(line))
-      ) {
+      if (protectedLine(line)) {
         const name = await repository();
-        if (
-          !name ||
-          unresolved(name, line) ||
-          targets.some((t) => t.repository.toLowerCase() === name.toLowerCase())
-        )
-          throw busy();
+        if (!name || reservedTarget(name, line)) throw busy();
       }
       if (workspace && grants.status(workspace.id))
         store.run(
@@ -206,7 +209,8 @@ export function taskPublication(
 
   const receive = (claim: TaskPrClaim) => {
     const { approvalId, workspaceId, repository, line, version, decision } = claim;
-    if (occupied(workspaceId) || spent(workspaceId) || unresolved(repository, line)) return false;
+    if (occupied(workspaceId) || spent(workspaceId) || reservedTarget(repository, line))
+      return false;
     const result = store.run(
       `INSERT INTO github_pr_task_sends
       (approval_id,workspace_id,repository,line,version,decision,phase,at,detail)
@@ -477,5 +481,5 @@ export function taskPublication(
       store.run("DELETE FROM github_pr_task_sends WHERE workspace_id = ?", id);
     });
   });
-  return { prepare: proposals.prepare, exclusive, reserved, pending };
+  return { prepare: proposals.prepare, exclusive, reserved, pending, blocksDiscovery };
 }

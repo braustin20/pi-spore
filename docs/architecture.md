@@ -2366,7 +2366,8 @@ Requirements R9.
     the decision transaction. One target (repository and branch) can have one claim. An in-process reservation
     covers ordinary publication through adoption. The Git provider checks other pushes too, including `push_line`
     and finished-run pushes. While a task approval is open use that approval, not the PR tab. A manual send
-    consumes delegation. Discovery cannot adopt around a pending task or an unresolved send.
+    consumes delegation. Discovery checks the returned PR's repository and branch across workspaces. A pending
+    task, claimed or opened target, or retained lock for an unresolved send prevents unrelated adoption.
   - Each send checks the exact proposal, live participants, grant, approval, run and cumulative evidence again.
     Only the sending job's verification can expect its pushed tip, then the created number, instead of absence.
     Record intent before each write. Push the full OID without force to the verified URL, requiring a new-branch

@@ -421,10 +421,34 @@ function fakePublication() {
     remote,
     writes,
     mismatch: false,
+    discoveries: 0,
+    views: 0,
+    beforePush: () => {},
     afterPush: async () => {},
+    seed(line: string, title: string, body: string, base: string): string {
+      const prUrl = `${url}/pull/7`;
+      pr = {
+        number: 7,
+        url: prUrl,
+        title,
+        body,
+        state: "OPEN",
+        isDraft: false,
+        isCrossRepository: false,
+        headRefName: line,
+        baseRefName: base,
+        headRefOid: git(remote, "rev-parse", line),
+        baseRefOid: git(remote, "rev-parse", base),
+        reviewDecision: "",
+        mergeable: "MERGEABLE",
+        statusCheckRollup: [],
+      };
+      return prUrl;
+    },
     exec: (async (command: string, args: string[], options: ExecOptions) => {
       const ok = (value: unknown) => ({ code: 0, stderr: "", stdout: JSON.stringify(value) });
       if (command === "git") {
+        if (args.includes("push")) gh.beforePush();
         const result = await exec(
           command,
           args.map((arg) => (arg === url ? remote : arg)),
@@ -443,33 +467,30 @@ function fakePublication() {
         args.find((arg) => arg.startsWith(`--${name}=`))?.slice(name.length + 3);
       if (args[2] === "repo" && args[4] === `github.com/${repository}`)
         return ok({ nameWithOwner: repository, url });
-      if (args[3] === "view" && !flag("repo"))
+      if (args[3] === "view" && !flag("repo")) {
+        if (pr && args[4] === pr.headRefName) {
+          gh.discoveries++;
+          return ok(pr);
+        }
         return { code: 1, stdout: "", stderr: "no pull requests found" };
+      }
       if (flag("repo") !== `github.com/${repository}`)
         throw new Error("Expected pinned repository");
       if (args[3] === "list") return ok(pr ? [pr] : []);
       if (args[3] === "create") {
         writes.push(`create ${flag("title")} ${flag("body")}`);
-        const line = flag("head") as string;
-        pr = {
-          number: 7,
-          url: `${url}/pull/7`,
-          title: flag("title"),
-          body: flag("body"),
-          state: "OPEN",
-          isDraft: false,
-          isCrossRepository: false,
-          headRefName: line,
-          baseRefName: flag("base"),
-          headRefOid: git(remote, "rev-parse", line),
-          baseRefOid: git(remote, "rev-parse", "main"),
-          reviewDecision: "",
-          mergeable: "MERGEABLE",
-          statusCheckRollup: [],
-        };
-        return { ...ok(null), stdout: `${pr.url}\n` };
+        const created: string = gh.seed(
+          flag("head") as string,
+          flag("title") as string,
+          flag("body") as string,
+          flag("base") as string,
+        );
+        return { ...ok(null), stdout: `${created}\n` };
       }
-      if (args[3] === "view") return ok(gh.mismatch ? { ...pr, baseRefOid: "a".repeat(40) } : pr);
+      if (args[3] === "view") {
+        gh.views++;
+        return ok(gh.mismatch ? { ...pr, baseRefOid: "a".repeat(40) } : pr);
+      }
       throw new Error("Unexpected gh call");
     }) as Exec,
   };
@@ -937,12 +958,61 @@ it("retires an unsent stale approval for fresh review and a new decision, never 
   await launch(true, 409);
 });
 
-it.each(["revoke", "cancel", "head", "redirect", "mismatch"])(
+it("refuses discovery of a blocked task PR from another workspace on the same target", {
+  timeout: 30000,
+}, async () => {
+  const gh = fakePublication();
+  const { server, path, propose } = await ordinaryProposal(gh);
+  const { ref, inspect, decide } = await propose();
+  await inspect();
+  gh.mismatch = true;
+  await json(await decide());
+  await publication(server, ref.approvalId, "blocked");
+  const line = git(path, "branch", "--show-current");
+  const other = await workspace(server, "second", { git: true });
+  git(other.folder, "remote", "add", "origin", gh.remote);
+  git(other.folder, "fetch", "-q", "origin", `refs/heads/${line}:refs/heads/${line}`);
+  const { workspace: copy } = await json<{ workspace: { id: string } }>(
+    await server.request("POST", "/api/workspaces", {
+      projectId: other.projectId,
+      name: "Other",
+      isolation: "existing",
+      line,
+    }),
+    201,
+  );
+  const status = await json(
+    await server.request("GET", `/api/github-pr/workspaces/${copy.id}?refresh=1`),
+  );
+  expect(gh.discoveries).toBe(1);
+  expect(status).not.toHaveProperty("pr");
+  expect(gh.writes).toHaveLength(2);
+});
+
+it("stops before PR creation when a racing branch is fast-forwarded instead of created", {
+  timeout: 30000,
+}, async () => {
+  const gh = fakePublication();
+  const { server, path, propose } = await ordinaryProposal(gh);
+  const { ref, inspect, decide } = await propose();
+  await inspect();
+  const branch = `refs/heads/${git(path, "branch", "--show-current")}`;
+  const head = git(path, "rev-parse", "HEAD");
+  gh.beforePush = () => {
+    git(gh.remote, "update-ref", branch, "refs/heads/main");
+  };
+  await json(await decide());
+  await publication(server, ref.approvalId, "blocked");
+  expect(git(gh.remote, "rev-parse", branch)).toBe(head);
+  expect(gh.writes).toEqual([`push ${head}:${branch}`]);
+});
+
+it.each(["revoke", "cancel", "head", "base", "redirect", "mismatch"])(
   "stops after the pinned push on %s without resending or discovering an unverified PR",
   { timeout: 30000 },
   async (failure) => {
     const gh = fakePublication();
-    const { server, origin, path, propose, edit } = await ordinaryProposal(gh);
+    const { server, origin, path, propose, edit, advance } = await ordinaryProposal(gh);
     const { ref, inspect, decide } = await propose();
     await inspect();
     gh.afterPush = async () => {
@@ -959,6 +1029,7 @@ it.each(["revoke", "cancel", "head", "redirect", "mismatch"])(
         await json(await server.request("POST", `/api/jobs/${job?.id}/cancel`, {}));
       }
       if (failure === "head") edit(path, "new head");
+      if (failure === "base") advance();
       if (failure === "redirect")
         git(path, "remote", "set-url", "--push", "origin", join(scratch, "other"));
       gh.mismatch = failure === "mismatch";
@@ -974,7 +1045,7 @@ it.each(["revoke", "cancel", "head", "redirect", "mismatch"])(
   },
 );
 
-it.each(["queued", "pushing", "pushed", "creating", "revoked"])(
+it.each(["queued", "pushing", "pushed", "creating", "created", "created mismatch", "revoked"])(
   "resumes only proven unsent task operations after restart from %s",
   { timeout: 30000 },
   async (phase) => {
@@ -984,6 +1055,7 @@ it.each(["queued", "pushing", "pushed", "creating", "revoked"])(
     await inspect();
     server.services.jobs.stop();
     await json(await decide());
+    const created = phase === "created" || phase === "created mismatch";
     if (phase === "revoked") {
       await json(
         await server.request(
@@ -993,12 +1065,20 @@ it.each(["queued", "pushing", "pushed", "creating", "revoked"])(
         ),
       );
     } else if (phase !== "queued") {
-      git(path, "push", "-q", "origin", git(path, "branch", "--show-current"));
+      const line = git(path, "branch", "--show-current");
+      git(path, "push", "-q", "origin", line);
+      if (created) {
+        gh.seed(line, "Cache keys", "Full proposal", "main");
+        gh.mismatch = phase === "created mismatch";
+      }
       server.store.run(
-        "UPDATE github_pr_task_sends SET phase = ?, push_at = 1, pushed_at = ?, create_at = ? WHERE approval_id = ?",
-        phase,
+        `UPDATE github_pr_task_sends SET phase = ?, push_at = 1, pushed_at = ?, create_at = ?,
+          created_at = ?, number = ? WHERE approval_id = ?`,
+        created ? "created" : phase,
         phase === "pushing" ? null : 2,
-        phase === "creating" ? 3 : null,
+        phase === "creating" || created ? 3 : null,
+        created ? 4 : null,
+        created ? 7 : null,
         ref.approvalId,
       );
     }
@@ -1015,8 +1095,20 @@ it.each(["queued", "pushing", "pushed", "creating", "revoked"])(
     await publication(
       restarted,
       ref.approvalId,
-      expected ? "opened" : phase === "revoked" ? "manual" : "blocked",
+      expected || phase === "created" ? "opened" : phase === "revoked" ? "manual" : "blocked",
     );
+    if (created) {
+      expect(gh.views).toBe(1);
+      const status = await json(
+        await restarted.request("GET", `/api/github-pr/workspaces/${origin.workspaceId}`),
+      );
+      if (gh.mismatch) expect(status).not.toHaveProperty("pr");
+      else
+        expect(status).toMatchObject({
+          pr: { number: 7, headId: git(path, "rev-parse", "HEAD") },
+          mergeWhenReady: false,
+        });
+    }
     expect(gh.writes).toHaveLength(expected);
   },
 );

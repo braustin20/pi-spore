@@ -804,7 +804,7 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
         if (unavailable()) return;
         const found = await gh.view(workspace.path, line);
         // A second look or publication may have claimed the branch while gh answered.
-        if (!found || unavailable()) return;
+        if (!found || found.line !== line || unavailable() || task.blocksDiscovery(found)) return;
         adopt(workspace, found);
         await publishStatus(workspace.id);
       };
