@@ -100,7 +100,10 @@ function LaneRow({ runId, runState, lane }: { runId: string; runState: RunState;
     setBusy(true);
     setError(undefined);
     try {
-      await api.send("POST", `pipelines/runs/${lane.pipelineRunId}/retry`);
+      const target = lane.launchJobId
+        ? `jobs/${lane.launchJobId}`
+        : `pipelines/runs/${lane.pipelineRunId}`;
+      await api.send("POST", `${target}/retry`);
     } catch (caught) {
       setError(message(caught));
     }
@@ -128,8 +131,8 @@ function LaneRow({ runId, runState, lane }: { runId: string; runState: RunState;
         ) : (
           <span className="font-medium">{lane.name}</span>
         )}
-        <Chip tone={shown.tone}>{chipText}</Chip>
-        {lane.blocked && <Chip tone="warn">Blocked</Chip>}
+        {!lane.launchJobId && <Chip tone={shown.tone}>{chipText}</Chip>}
+        {lane.blocked && <Chip tone="warn">{lane.launchJobId ? "Launch blocked" : "Blocked"}</Chip>}
         {lane.model && <Chip mono>{lane.model}</Chip>}
         {declineable && !declining && (
           <Button variant="danger" size="sm" disabled={busy} onClick={() => setDeclining(true)}>

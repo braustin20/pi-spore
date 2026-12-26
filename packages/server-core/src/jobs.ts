@@ -158,10 +158,26 @@ class Jobs implements JobService {
     this.kick();
   }
 
+  private stepOf(row: JobRow) {
+    return this.definitions.get(row.kind)?.find((step) => step.name === row.step);
+  }
+
+  private parked(row: JobRow) {
+    return (
+      row.state === "waiting" &&
+      row.run_at === null &&
+      row.error !== null &&
+      this.stepOf(row)?.parkOnFailure
+    );
+  }
+
   retry(id: string): void {
+    const row = this.row(id);
+    if (!row) return;
     const { changes } = this.options.store.run(
-      `UPDATE core_jobs SET state = 'running', run_at = NULL, started_at = NULL, updated_at = ?
+      `UPDATE core_jobs SET state = 'running', run_at = NULL, started_at = NULL, error = ?, updated_at = ?
        WHERE id = ? AND state IN ('interrupted', 'waiting')`,
+      this.parked(row) ? null : row.error,
       this.options.now(),
       id,
     );
@@ -215,7 +231,11 @@ class Jobs implements JobService {
       )
       .filter((row) => this.definitions.has(row.kind));
     for (const row of rows) {
-      const step = this.definitions.get(row.kind)?.find((candidate) => candidate.name === row.step);
+      if (this.parked(row)) {
+        this.emit(row);
+        continue;
+      }
+      const step = this.stepOf(row);
       // A cut-off agent turn cannot be told apart from one that finished, so a person decides.
       const cutOff = row.started_at !== null && step?.agentTurn === true;
       store.run(
@@ -266,12 +286,15 @@ class Jobs implements JobService {
   }
 
   private applyWake(kind: string, key: string): void {
+    const manual = this.definitions.get(kind)?.filter((step) => step.parkOnFailure) ?? [];
     const { changes } = this.options.store.run(
       `UPDATE core_jobs SET state = 'running', run_at = NULL, updated_at = ?
-       WHERE kind = ? AND key = ? AND state = 'waiting'`,
+       WHERE kind = ? AND key = ? AND state = 'waiting'
+       AND (error IS NULL OR run_at IS NOT NULL OR step NOT IN (${manual.map(() => "?").join(", ")}))`,
       this.options.now(),
       kind,
       key,
+      ...manual.map((step) => step.name),
     );
     if (changes === 0) return;
     for (const job of this.list({ kind, key, states: ["running"] })) this.emitById(job.id);

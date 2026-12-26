@@ -61,7 +61,7 @@ export function laneStatus(lane: Lane, run?: PipelineRun) {
   return {
     approval: "Waiting for you",
     waiting: "Queued",
-    starting: "Starting",
+    starting: lane.launchJobId ? "Launch blocked" : "Starting",
     passed: "Passed",
     failed: "Failed",
     declined: "Declined",
@@ -76,8 +76,8 @@ export function coordinatorStatus(run: Run) {
   return run.state === "cancelled" ? "Cancelled" : "Running";
 }
 
-function currentLane(run: Run, lane: Lane, pipelines: Pipelines) {
-  const pipeline = lanePipeline(lane, pipelines);
+export function currentLane(run: Run, lane: Lane, pipelines: Pipelines) {
+  const pipeline = lane.state === "starting" ? undefined : lanePipeline(lane, pipelines);
   const status = laneStatus(lane, pipeline);
   const asking =
     status === "Running" && run.questions.some((question) => question.laneId === lane.id);
@@ -157,6 +157,8 @@ export function overview(context: Context, pipelines: Pipelines) {
     const { pipeline, status, asking } = currentLane(run, lane, pipelines);
     if (asking) {
       notes.push(`${lane.name}: waiting for coordinator`);
+    } else if (status === "Launch blocked") {
+      notes.push(`${lane.name}: ${lane.blocked}`);
     } else if (status === "Blocked") {
       const open = pipeline?.turns.filter((turn) => !turn.report && !turn.error);
       notes.push(`${lane.name}: ${open?.length === 1 ? `${open[0]?.stage} ` : ""}blocked`);
@@ -171,7 +173,14 @@ export function overview(context: Context, pipelines: Pipelines) {
     }
     return status;
   });
-  const priority = ["Waiting for you", "Blocked", "Failed", "Paused", "Waiting for answer"];
+  const priority = [
+    "Waiting for you",
+    "Launch blocked",
+    "Blocked",
+    "Failed",
+    "Paused",
+    "Waiting for answer",
+  ];
   const status =
     run.state === "cancelled"
       ? "Cancelled"

@@ -4,8 +4,9 @@ import { COORDINATOR_TOOLS } from "@pi-spore/mod-runs/server";
 import type { BridgeCaller, JobView } from "@pi-spore/module-api";
 import { TEST_TOKEN, type TestServer } from "@pi-spore/server-core/testing";
 import type { Lane, PipelineRun, Run } from "@pi-spore/shared";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  agentApi,
   artifacts,
   createRun,
   deliveredWith,
@@ -25,6 +26,7 @@ import {
   project,
   runs,
   scratch,
+  servers,
   setUp,
   start,
   startLane,
@@ -380,6 +382,61 @@ describe("a lane", () => {
 
     await json(await server.request("POST", `/api/pipelines/runs/${pipelineRunId}/resume`));
     await until(async () => (await laneOf(server, run.id, lane.id)).state === "passed");
+  });
+
+  it("reconciles an unnotified blocked revision once across restarts without launching it", async () => {
+    const home = join(scratch, "home");
+    let server = await start({ home });
+    const restart = async (firstId: number) => {
+      const entry = servers.pop();
+      server.services.jobs.stop();
+      await entry?.agents.manager().stopAll();
+      server.close();
+      server = await start({ home, firstId });
+    };
+    const { projectId } = await project(server, "revision");
+    const { run, coordinator } = await createRun(server, projectId, "revision");
+    const lane = await startLane(run, coordinator, "feature");
+    await passLane(server, run.id, lane.id);
+    await untilDelivered(server, coordinator.agentId, "passed its pipeline");
+    const deliveries = () =>
+      server.services.jobs.list({ kind: "agents.delivery", key: coordinator.agentId });
+    const before = deliveries().length;
+    await runs.reviseLane(coordinator, { laneId: lane.id, brief: lane.brief });
+    vi.spyOn(artifacts, "read").mockRejectedValueOnce(new Error("private diagnostic"));
+    const deliver = agentApi.deliver;
+    vi.spyOn(agentApi, "deliver").mockImplementationOnce((...args) => {
+      deliver(...args);
+      throw new Error("rollback");
+    });
+    const job = () => server.services.jobs.list({ kind: "runs.lane", key: lane.id }).at(-1);
+    await until(() => job()?.error === "private diagnostic");
+    expect(deliveries()).toHaveLength(before);
+    await restart(1000);
+    expect(job()).toMatchObject({ state: "waiting", step: "launch", attempts: 1 });
+    const blocked = await laneOf(server, run.id, lane.id);
+    expect(blocked.blocked).toContain("Retry");
+    expect(blocked.blocked).not.toContain("private diagnostic");
+    expect(runs.status(coordinator, run.id).lanes).toEqual([
+      {
+        id: lane.id,
+        name: lane.name,
+        state: "starting",
+        wave: 1,
+        workspace: lane.name,
+        blocked: blocked.blocked,
+      },
+    ]);
+    const notice = await deliveredWith(server, coordinator.agentId, "Launch blocked");
+    expect(notice).toContain(blocked.blocked);
+    expect(notice).not.toContain("private diagnostic");
+    await restart(2000);
+    server.services.jobs.wake("runs.lane", lane.id);
+    expect(job()).toMatchObject({ state: "waiting", attempts: 1 });
+    expect(deliveries()).toHaveLength(before + 1);
+    await json(await server.request("POST", `/api/runs/${run.id}/cancel`));
+    expect(job()?.state).toBe("cancelled");
+    expect((await laneOf(server, run.id, lane.id)).blocked).toBeUndefined();
   });
 
   it("tells the coordinator once when the lane's pipeline blocks on a missing gate action, and passes after the fix", async () => {

@@ -10,6 +10,7 @@ import {
   ApiError,
   type BridgeCaller,
   type JobStep,
+  type JobView,
   type ServerModule,
   type StepOutcome,
 } from "@pi-spore/module-api";
@@ -125,6 +126,7 @@ const MIGRATIONS = [
   "ALTER TABLE runs_lanes ADD COLUMN new_model TEXT",
   // The lane fixes an observed bug, so each run it starts needs fail-first proofs.
   "ALTER TABLE runs_lanes ADD COLUMN bug_fix INTEGER NOT NULL DEFAULT 0",
+  "ALTER TABLE runs_lanes ADD COLUMN launch_notice TEXT",
 ];
 
 // JSON columns are written by this module only: the database is inside the boundary.
@@ -229,8 +231,22 @@ const MERGE_FILES_LIMIT = 500;
 const UNCOMMITTED_LIMIT = 1000;
 const LISTED_FILES = 20;
 
-/** `blocked` comes from the lane's pipeline run, which the pipelines module owns. */
-const laneToView = (row: LaneRow, blocked: string | undefined): Lane => ({
+const failedLaunch = (job: JobView) =>
+  job.step === "launch" && job.state === "waiting" && job.runAt === null && job.error !== null;
+
+function launchGuidance(job: JobView) {
+  const missingOwner = ["integration owner", "lane"].find(
+    (role) =>
+      job.error ===
+      `Expected the original active ${role} worktree: its legacy ownership record is missing.`,
+  );
+  const cause = missingOwner
+    ? `The ${missingOwner} worktree lacks an ownership record.`
+    : "The pipeline could not start. Check the job error locally.";
+  return `${cause} Fix the cause and confirm required approvals before choosing Retry in Runs.`;
+}
+
+const laneToView = (row: LaneRow): Lane => ({
   id: row.id,
   runId: row.run_id,
   name: row.name,
@@ -243,8 +259,6 @@ const laneToView = (row: LaneRow, blocked: string | undefined): Lane => ({
   state: row.state,
   ...(row.workspace_id === null ? {} : { workspaceId: row.workspace_id }),
   ...(row.message === null ? {} : { message: row.message }),
-  ...(row.pipeline_run_id === null ? {} : { pipelineRunId: row.pipeline_run_id }),
-  ...(blocked === undefined ? {} : { blocked }),
   ...(row.bug_fix === 1 ? { bugFix: true as const } : {}),
   createdAt: row.created_at,
 });
@@ -439,14 +453,35 @@ export const runsModule: ServerModule = {
         "SELECT * FROM runs_questions WHERE run_id = ? AND state = 'open' ORDER BY created_at, id",
         runId,
       );
-    const blockedOf = (lane: LaneRow) =>
-      lane.pipeline_run_id === null ? undefined : pipelines.get(lane.pipeline_run_id).blocked;
+    const blockedLaunch = (lane: LaneRow) => {
+      if (lane.state !== "starting" || requireRun(lane.run_id).state === "cancelled") return;
+      return host.jobs
+        .list({ kind: LANE_JOB, key: lane.id, states: ["waiting"] })
+        .find(failedLaunch);
+    };
+    const progressOf = (lane: LaneRow) => {
+      const launch = blockedLaunch(lane);
+      // A starting revision keeps the previous pipeline for worker reuse, not for status or retry.
+      const pipelineRun =
+        lane.state !== "starting" && lane.pipeline_run_id
+          ? pipelines.get(lane.pipeline_run_id)
+          : undefined;
+      return {
+        pipelineRun,
+        launch,
+        blocked: launch ? launchGuidance(launch) : pipelineRun?.blocked,
+      };
+    };
     // The merge job's current step for each merging lane. In memory only: a restart repeats the steps.
     const mergeSteps = new Map<string, string>();
     const laneView = (lane: LaneRow) => {
       const step = lane.state === "merging" ? mergeSteps.get(lane.id) : undefined;
+      const { pipelineRun, launch, blocked } = progressOf(lane);
       return {
-        ...laneToView(lane, blockedOf(lane)),
+        ...laneToView(lane),
+        ...(pipelineRun && { pipelineRunId: pipelineRun.id }),
+        ...(launch && { launchJobId: launch.id }),
+        ...(blocked !== undefined && { blocked }),
         ...(step === undefined ? {} : { mergeStep: step }),
       };
     };
@@ -531,9 +566,32 @@ export const runsModule: ServerModule = {
       const event: RunEvent = { type: "runs", runs: allRuns() };
       return [event];
     });
-    // Job steps move lanes on; the browser sees it here.
     host.jobs.onChange((job) => {
-      if (job.kind === LANE_JOB || job.kind === MERGE_JOB) publish();
+      if (job.kind !== LANE_JOB && job.kind !== MERGE_JOB) return;
+      try {
+        const key = job.key;
+        if (job.kind !== LANE_JOB || !key || !failedLaunch(job)) return;
+        host.store.transaction(() => {
+          const lane = loadLane(key);
+          if (!lane) return;
+          const current = blockedLaunch(lane);
+          if (current?.id !== job.id || current.attempts !== job.attempts) return;
+          const episode = `${job.id}:${job.attempts}`;
+          const { changes } = host.store.run(
+            "UPDATE runs_lanes SET launch_notice = ? WHERE id = ? AND launch_notice IS NOT ?",
+            episode,
+            lane.id,
+            episode,
+          );
+          if (changes)
+            tellCoordinator(
+              lane.run_id,
+              `Lane "${lane.name}" (${lane.id}): Launch blocked. ${launchGuidance(current)}`,
+            );
+        });
+      } finally {
+        publish();
+      }
     });
 
     /** The run of a bridge caller: only a run workspace's agents command a run. */
@@ -1318,7 +1376,7 @@ export const runsModule: ServerModule = {
 
     const steps: JobStep<LaneSubject, never>[] = [
       { name: "ready", run: ready },
-      { name: "launch", run: launch },
+      { name: "launch", parkOnFailure: true, run: launch },
       { name: "await", run: awaitPipeline },
       { name: "report", run: report },
     ];
@@ -1778,8 +1836,7 @@ export const runsModule: ServerModule = {
         name: workspaces.get(run.workspace_id).name,
         state: run.state,
         lanes: lanes.map((lane): LaneStatus => {
-          const pipelineRun =
-            lane.pipeline_run_id === null ? undefined : pipelines.get(lane.pipeline_run_id);
+          const { pipelineRun, blocked } = progressOf(lane);
           const rounds = (pipelineRun?.turns ?? [])
             .filter((turn) => turn.stageIndex === pipelineRun?.stageIndex)
             .map((turn) => turn.round);
@@ -1795,7 +1852,7 @@ export const runsModule: ServerModule = {
               ? { stage: (pipelineRun.stages[pipelineRun.stageIndex] as PipelineStage).name }
               : {}),
             ...(rounds.length === 0 ? {} : { round: Math.max(...rounds) }),
-            ...(pipelineRun?.blocked === undefined ? {} : { blocked: pipelineRun.blocked }),
+            ...(blocked !== undefined && { blocked }),
             ...(lane.message === null ? {} : { message: lane.message }),
             ...(HAS_LANE_DIFF.includes(lane.state) ? { diff: laneDiffPath(run.id, lane.id) } : {}),
           };
