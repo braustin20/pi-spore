@@ -1,6 +1,6 @@
 import Type, { type Static } from "typebox";
 import { ModelRef } from "./agents.js";
-import { Cuts } from "./pipelines.js";
+import { PrReviewEvidence, ReviewAcceptance } from "./pipelines.js";
 import { SettingsOverrideValues } from "./projects.js";
 
 /** Where a lane is. `approval`: its model waits for the user. `waiting`: its wave has not come. */
@@ -174,14 +174,11 @@ export const ReviseLaneRequest = Type.Object(
 );
 export type ReviseLaneRequest = Static<typeof ReviseLaneRequest>;
 
-export const CutLaneRequest = Type.Object(
-  { laneId: Type.String({ minLength: 1 }), cuts: Cuts },
-  { additionalProperties: false },
-);
-export type CutLaneRequest = Static<typeof CutLaneRequest>;
-
 export const MergeLaneRequest = Type.Object(
-  { laneId: Type.String({ minLength: 1 }) },
+  {
+    laneId: Type.String({ minLength: 1 }),
+    ...ReviewAcceptance.properties,
+  },
   { additionalProperties: false },
 );
 export type MergeLaneRequest = Static<typeof MergeLaneRequest>;
@@ -225,10 +222,21 @@ export const OpenRunPrRequest = Type.Object(
   {
     title: Type.String({ minLength: 1, maxLength: 256 }),
     body: Type.String({ maxLength: 65_536 }),
+    ...ReviewAcceptance.properties,
   },
   { additionalProperties: false },
 );
 export type OpenRunPrRequest = Static<typeof OpenRunPrRequest>;
+
+export const DeclinedLaneSummary = Type.Object(
+  {
+    id: Type.String(),
+    name: Type.String(),
+    reason: Type.Optional(Type.String()),
+  },
+  { additionalProperties: false },
+);
+export type DeclinedLaneSummary = Static<typeof DeclinedLaneSummary>;
 
 /** What a `run-pr` approval holds. The user may edit `title` and `body` on approve, not the rest. */
 export const RunPrSubject = Type.Object(
@@ -238,6 +246,10 @@ export const RunPrSubject = Type.Object(
     body: Type.String(),
     base: Type.String(),
     head: Type.String(),
+    /** Trusted server-verified review summary; separate from editable text and declined-lane notes. */
+    evidence: Type.Optional(PrReviewEvidence),
+    /** Untrusted or user-written reasons for lanes that were not merged. */
+    declinedLanes: Type.Optional(Type.Array(DeclinedLaneSummary)),
   },
   { additionalProperties: false },
 );

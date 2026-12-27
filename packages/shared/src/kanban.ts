@@ -301,6 +301,8 @@ export const TaskPrGrant = Type.Object(
     workspaceId: nonblank,
     line: nonblank,
     runId: Type.Optional(nonblank),
+    /** Present on grants created after pre-work task-plan confirmations were retired; absent on legacy grants. */
+    directStart: Type.Optional(Type.Literal(true)),
   },
   strict,
 );

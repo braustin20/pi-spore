@@ -1,4 +1,5 @@
 import Type, { type Static } from "typebox";
+import { PrReviewEvidence, ReviewAcceptance } from "./pipelines.js";
 
 export const PrCheckState = Type.Union([
   Type.Literal("pending"),
@@ -166,11 +167,12 @@ export const PublishRequest = Type.Object(
 );
 export type PublishRequest = Static<typeof PublishRequest>;
 
-/** A chat asks the user to open its workspace's PR. The user may edit both fields on approve. */
+/** A chat asks the user to open its workspace's PR. The user may edit title and body on approve. */
 export const OpenWorkspacePrRequest = Type.Object(
   {
     title: Type.String({ minLength: 1, maxLength: 256 }),
     body: Type.String({ maxLength: 65_536 }),
+    ...ReviewAcceptance.properties,
   },
   { additionalProperties: false },
 );
@@ -187,6 +189,8 @@ export const WorkspacePrSubject = Type.Object(
     title: Type.String(),
     body: Type.String(),
     base: Type.String(),
+    /** Trusted server-verified review summary; cannot be altered on approve. */
+    evidence: Type.Optional(PrReviewEvidence),
     /** Set by the user on approve only; the chat files the subject without it. */
     mergeWhenReady: Type.Optional(Type.Boolean()),
   },

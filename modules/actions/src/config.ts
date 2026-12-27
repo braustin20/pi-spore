@@ -75,13 +75,24 @@ function readSection(
   });
 }
 
+const MANDATORY_ACTIONS = new Set(["check", "test"]);
+
 /** The project's actions, sorted by name. The local override replaces a whole action of the same name. */
 export async function readActions(settings: Settings, project: Project): Promise<ActionView[]> {
   const files = await settings.configFiles(project.path);
+  const projectNames = new Set<string>();
   const byName = new Map<string, ActionView>();
-  for (const action of readSection(settings, files.project, "project file"))
+  for (const action of readSection(settings, files.project, "project file")) {
+    projectNames.add(action.name);
     byName.set(action.name, action);
-  for (const action of readSection(settings, files.local, "local override"))
-    byName.set(action.name, action);
+  }
+  for (const action of readSection(settings, files.local, "local override")) {
+    byName.set(
+      action.name,
+      projectNames.has(action.name) || MANDATORY_ACTIONS.has(action.name)
+        ? action
+        : { ...action, localOnly: true },
+    );
+  }
   return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
