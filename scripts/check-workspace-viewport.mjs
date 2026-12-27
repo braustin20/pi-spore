@@ -102,8 +102,16 @@ const snapshots = {
   "agents:working": { type: "working", workspaces: {} },
   "attention:inbox": { type: "inbox", inbox: { items: [], interrupted: [], running: [] } },
   "usage:calls:a": { type: "snapshot", show: false, calls: [] },
-  "agent:a": {
+  "agent-recent:a": {
     type: "snapshot",
+    sequence: 0,
+    history: {
+      revision: "test",
+      start: 0,
+      total: messages.length,
+      turnCount: messages.length,
+      markerCount: messages.length,
+    },
     agent,
     chat: {
       messages,
@@ -115,13 +123,17 @@ const snapshots = {
   },
 };
 
-async function fixture(browser) {
-  const context = await browser.newContext({ viewport, serviceWorkers: "block" });
+export async function fixture(browser, history) {
+  const context = await browser.newContext({
+    viewport: history?.viewport ?? viewport,
+    serviceWorkers: "block",
+  });
   context.setDefaultTimeout(5000);
   await context.route("**/*", (route) => {
     const url = new URL(route.request().url());
     if (url.origin !== origin) return route.abort();
     if (url.pathname.startsWith("/api/")) {
+      if (history && url.pathname.startsWith("/api/agents/a/")) return history.read(route, url);
       const json = api[url.pathname.slice(5)];
       assert(json, `Missing response for ${url.pathname}`);
       return route.fulfill({ json });
@@ -137,6 +149,8 @@ async function fixture(browser) {
       const { type, topic } = JSON.parse(frame);
       if (type !== "subscribe") return;
       assert(snapshots[topic], `Missing snapshot for ${topic}`);
+      if (history && topic === "agent-recent:a")
+        return history.subscribe((event) => send(topic, event));
       send(topic, snapshots[topic]);
     });
   });
@@ -145,6 +159,11 @@ async function fixture(browser) {
     throw error;
   });
   await page.clock.setFixedTime(10000);
+  if (history) {
+    await page.addInitScript(history.init);
+    await page.goto(`${origin}/#/workspaces/w0`);
+    return { page, send };
+  }
   await page.goto(`${origin}/#/workspaces/w0?pane=details`);
   await page.getByText("Earlier prompt 39", { exact: true }).waitFor();
   await page.getByLabel("Run check-15").waitFor();
@@ -245,7 +264,23 @@ async function exercise(page, phase, baseline) {
 
 async function check(browser) {
   const { page, send } = await fixture(browser);
-  const pi = (event) => send("agent:a", { type: "pi", event });
+  let sequence = 0;
+  let total = messages.length;
+  const pi = (event) =>
+    send("agent-recent:a", {
+      type: "pi",
+      event,
+      sequence: ++sequence,
+      ...(event.type === "message_end" && {
+        history: {
+          revision: "test",
+          position: total++,
+          total,
+          turnCount: messages.length,
+          markerCount: messages.length,
+        },
+      }),
+    });
   const chat = page.locator(panes.chat);
   const summary = chat.locator("details:not([open]) > summary").filter({ hasText: "2 actions" });
   const status = chat.locator('[role="status"][aria-live="polite"]');
@@ -315,7 +350,7 @@ async function check(browser) {
   }
   pi({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text }] } });
   pi({ type: "agent_settled" });
-  send("agent:a", { type: "status", status: "idle", since: 10000 });
+  send("agent-recent:a", { type: "status", status: "idle", since: 10000, sequence: ++sequence });
   await page.getByRole("button", { name: "Send", exact: true }).waitFor();
   const idle = await measure(page, "idle");
   for (const name of ["shell", "header", "composer", "list", "details"]) {
@@ -325,16 +360,18 @@ async function check(browser) {
   await exercise(page, "finished", idle);
 }
 
-assert(
-  existsSync(join(dist, "index.html")),
-  "Build the web app first: npm run build -w @pi-spore/web",
-);
-const browser = await chromium.launch().catch((error) => {
-  console.error("Chromium required. Install with: npx playwright install chromium");
-  throw error;
-});
-try {
-  await check(browser);
-} finally {
-  await browser.close();
+if (import.meta.main) {
+  assert(
+    existsSync(join(dist, "index.html")),
+    "Build the web app first: npm run build -w @pi-spore/web",
+  );
+  const browser = await chromium.launch().catch((error) => {
+    console.error("Chromium required. Install with: npx playwright install chromium");
+    throw error;
+  });
+  try {
+    await check(browser);
+  } finally {
+    await browser.close();
+  }
 }

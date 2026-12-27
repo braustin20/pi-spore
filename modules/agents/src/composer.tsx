@@ -12,6 +12,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { readDraft, writeDraft } from "./drafts.js";
+import type { ReadingWindow } from "./page-state.js";
 
 export interface SlashCommand {
   name: string;
@@ -34,7 +35,8 @@ export function createChatDraft(chatId: string) {
   const listeners = new Set<() => void>();
   return {
     reading: { top: undefined as number | undefined, hidden: false },
-    disclosures: new Set<string>(),
+    resume: undefined as ReadingWindow | undefined,
+    disclosures: { revision: "", origin: 0, open: new Set<string>() },
     get: () => draft,
     subscribe(listener: () => void) {
       listeners.add(listener);

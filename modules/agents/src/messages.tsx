@@ -2,6 +2,7 @@ import {
   type Agent,
   type ChatMessage,
   type ChatState,
+  type ChatWindow,
   type ImageRef,
   isImageRef,
   type KnowledgeDocument,
@@ -481,6 +482,7 @@ function Activity({
   return (
     <>
       <details
+        data-group={calls[0]?.key}
         ref={remember(items.map((item) => `group:${item.key}`))}
         className="group/activity text-sm"
       >
@@ -530,6 +532,7 @@ function ToolCall({ call, ref }: { call: Call; ref: React.RefCallback<HTMLDetail
     <div className="flex flex-col gap-2">
       <details
         ref={ref}
+        data-call={call.key}
         className={cn(
           "group text-sm",
           routine ? "max-md:text-[13px]" : "rounded-lg border border-line bg-panel",
@@ -600,7 +603,7 @@ function AssistantMessage({
       )}
     >
       {identity && (
-        <div className="flex items-center gap-2 text-[13px] font-semibold">
+        <div data-speaker="" className="flex items-center gap-2 text-[13px] font-semibold">
           {identity}
           {message.timestamp !== undefined && (
             <span className="text-[11px] font-normal text-muted">
@@ -637,6 +640,7 @@ export function MessageList({
   speaker,
   projectId,
   disclosures,
+  history,
   messages,
   streaming,
   running,
@@ -650,7 +654,8 @@ export function MessageList({
   workspaceId: string;
   speaker?: Agent;
   projectId?: string;
-  disclosures?: Set<string>;
+  disclosures?: { revision: string; origin: number; open: Set<string> };
+  history?: ChatWindow | undefined;
   messages: readonly ChatMessage[];
   streaming?: ChatMessage;
   running: readonly RunningTool[];
@@ -660,7 +665,16 @@ export function MessageList({
   /** What to show under a reply that ends a run. */
   footer?: (message: ChatMessage) => ReactNode;
 }) {
-  const remember = useDisclosures(disclosures);
+  const start = history?.start ?? 0;
+  const [saved] = useState(() =>
+    disclosures?.revision === (history?.revision ?? "")
+      ? disclosures
+      : { revision: history?.revision ?? "", origin: start, open: new Set<string>() },
+  );
+  useLayoutEffect(() => {
+    if (disclosures && history) Object.assign(disclosures, saved);
+  }, [disclosures, history, saved]);
+  const remember = useDisclosures(saved.open);
   const identity = speaker && projectId && (
     <>
       <AgentSpore
@@ -673,7 +687,10 @@ export function MessageList({
       {agentName(speaker)}
     </>
   );
-  const rows = activityRows(messages, streaming, running, busy, pending);
+  const rows = activityRows(messages, streaming, running, busy, pending, start);
+  const visibleUser = ({ message }: ActivityRow) =>
+    message.role === "user" && message.hidden !== true && message.display !== false;
+  let turn = (history?.turnCount ?? 0) - rows.filter(visibleUser).length;
 
   // Pi queues only text. Number identical prompts in delivery order, so the next
   // delivered copy takes the disclosure keys of the first matching follow-up.
@@ -688,19 +705,21 @@ export function MessageList({
       setQueueEnds(nextEnds);
     }
   });
-  const userMessage = (content: unknown, rowKey?: string, stagePrompt = false) => {
+  const userMessage = (content: unknown, position?: number) => {
     const text = plainText(content);
-    const occurrence = copies.get(text) ?? 0;
-    copies.set(text, occurrence + 1);
+    // Prepended copies must not renumber the live queue or delivered handoffs.
+    const earlier = position !== undefined && position < saved.origin;
+    const occurrence = earlier ? position - saved.origin : (copies.get(text) ?? 0);
+    if (!earlier) copies.set(text, occurrence + 1);
     return (
       <UserMessage
-        key={rowKey ?? `f-${occurrence}-${text}`}
+        key={position ?? `f-${occurrence}-${text}`}
         content={content}
         text={text}
         occurrence={occurrence}
         remember={remember}
-        queued={rowKey === undefined}
-        stagePrompt={stagePrompt}
+        queued={position === undefined}
+        stagePrompt={speaker?.kind === "stage" && position === 0}
       />
     );
   };
@@ -717,52 +736,78 @@ export function MessageList({
     return texts.map((text) => userMessage(text));
   };
 
+  function renderRow(row: ActivityRow, index: number) {
+    const { message, key } = row;
+    switch (message.role) {
+      case "user":
+        return userMessage(message.content, row.position);
+      case "assistant":
+        return (
+          <AssistantMessage
+            row={row}
+            identity={rows[index - 1]?.message.role !== "assistant" && identity}
+            remember={remember}
+            streaming={message === streaming}
+            footer={message !== streaming && message.stopReason !== "toolUse" && footer?.(message)}
+          />
+        );
+      case "toolResult":
+        return (
+          <div className="flex flex-col gap-2">
+            <Pre>{clip(plainText(message.content))}</Pre>
+            <ImageRow images={imagesOf(message.content)} />
+          </div>
+        );
+      case "compaction":
+        return (
+          <Fold
+            ref={remember([key])}
+            className="[&>summary]:text-xs [&>summary]:after:h-px [&>summary]:after:flex-1 [&>summary]:after:bg-line"
+            label={
+              <span>
+                Context compacted
+                {typeof message.tokensBefore === "number" &&
+                  ` · ${message.tokensBefore.toLocaleString()} tokens before`}
+              </span>
+            }
+          >
+            <MarkdownText text={plainText(message.content)} />
+          </Fold>
+        );
+      case "bashExecution":
+        return (
+          <Pre>
+            $ {String(message.command ?? "")}
+            {"\n"}
+            {clip(String(message.output ?? ""))}
+          </Pre>
+        );
+      default:
+        return null;
+    }
+  }
+
   return (
     <ChatImages agentId={agentId}>
       <WorkspaceContext value={workspaceId}>
-        <div className="flex flex-col gap-5 tracking-[-0.01em]">
+        <div data-transcript="" className="flex flex-col gap-5 tracking-[-0.01em]">
           {rows.map((row, index) => {
-            const { message, key } = row;
-            switch (message.role) {
-              case "user":
-                return userMessage(message.content, key, speaker?.kind === "stage" && index === 0);
-              case "assistant":
-                return (
-                  <AssistantMessage
-                    key={key}
-                    row={row}
-                    identity={rows[index - 1]?.message.role !== "assistant" && identity}
-                    remember={remember}
-                    streaming={message === streaming}
-                    footer={
-                      message !== streaming && message.stopReason !== "toolUse" && footer?.(message)
-                    }
-                  />
-                );
-              case "toolResult":
-                return (
-                  <div key={key} className="flex flex-col gap-2">
-                    <Pre>{clip(plainText(message.content))}</Pre>
-                    <ImageRow images={imagesOf(message.content)} />
-                  </div>
-                );
-              case "compaction":
-                return (
-                  <Fold key={key} ref={remember([key])} label="Context compacted">
-                    <MarkdownText text={plainText(message.content)} />
-                  </Fold>
-                );
-              case "bashExecution":
-                return (
-                  <Pre key={key}>
-                    $ {String(message.command ?? "")}
-                    {"\n"}
-                    {clip(String(message.output ?? ""))}
-                  </Pre>
-                );
-              default:
-                return null;
-            }
+            const body = renderRow(row, index);
+            return (
+              body && (
+                <div
+                  key={row.key}
+                  data-position={row.position}
+                  data-turn={visibleUser(row) ? ++turn : undefined}
+                  data-result={
+                    row.message.role === "toolResult" ? `call:${row.message.toolCallId}` : undefined
+                  }
+                  tabIndex={-1}
+                >
+                  {body}
+                </div>
+              )
+            );
           })}
         </div>
         {queue && (queue.steering.length > 0 || queue.followUp.length > 0) && (

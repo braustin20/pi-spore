@@ -144,6 +144,12 @@ Status colors are kept apart from the accent, so "selected" never reads as "ok" 
   and 20 px between turns. Replies start with a spore, agent role and recorded time when available.
   User bubbles sit at the right edge (14 px on phones). A stage’s opening prompt spans the column. Images fit the column. Wide code and tables
   scroll within the message.
+  **Show earlier messages** sits above the oldest loaded message while there is more history. Press it to
+  prepend one page without moving the text being read. Scrolling alone never loads a page. On desktop,
+  thin marks on the right represent user turns, grouped in dense chats. The brighter mark follows the
+  reader. Hover or focus the marks for a text preview. Up and Down step through turns, Escape dismisses,
+  and clicking never moves the chat. Phones have no marks. **Context compacted** expands inline to show
+  the summary. Its divider shows the token count before compaction only when recorded.
   A board handoff shows its original title beside Open card and up to two lines from an explicit Goal section.
   Original brief opens the full Markdown. Project context, when supplied, shows private evidence as it was
   at handoff, including coverage and limits. Each source shows its status and origin and opens to just its

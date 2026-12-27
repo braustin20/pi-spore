@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { type ApiClient, ApiContext, type WebHost } from "@pi-spore/module-api";
+import { type ApiClient, ApiContext, ApiRequestError, type WebHost } from "@pi-spore/module-api";
 import { type Agent, type ChatMessage, emptyChat, type Workspace } from "@pi-spore/shared";
 import { openPane, PHONE_QUERY, PhoneHeaderSlot, TooltipProvider } from "@pi-spore/ui";
 import type { ComponentType } from "react";
@@ -77,10 +77,11 @@ describe("chat panels", () => {
     web.addChatPanel("test", () => <p data-testid="panel">Panel</p>);
     let emit!: (event: unknown) => void;
     const topics: string[] = [];
-    const get = vi.fn(async (path: string) =>
-      path === "agents?workspaceId=w1"
-        ? { agents: agents.filter((item) => item.workspaceId === workspace.id) }
-        : { agent: agents.find((item) => path === `agents/${item.id}`) },
+    const get = vi.fn(
+      async (path: string): Promise<unknown> =>
+        path === "agents?workspaceId=w1"
+          ? { agents: agents.filter((item) => item.workspaceId === workspace.id) }
+          : { agent: agents.find((item) => path === `agents/${item.id}`) },
     );
     const api = {
       get,
@@ -89,9 +90,10 @@ describe("chat panels", () => {
       subscribe: (topic: string, onEvent: (event: unknown) => void) => {
         topics.push(topic);
         if (topic === "agents:live") onEvent({ type: "snapshot", agents });
-        const selected = agents.find((chat) => topic === `agent:${chat.id}`);
+        const selected = agents.find((chat) => topic === `agent-recent:${chat.id}`);
         if (selected) {
           emit = onEvent;
+          if (topics.at(-2) === topic) return () => {};
           onEvent({
             type: "snapshot",
             agent: selected,
@@ -133,7 +135,16 @@ describe("chat panels", () => {
       });
     const section = container.querySelector("section") as HTMLElement;
     const scroller = section.querySelector(".overflow-y-auto") as HTMLElement;
-    return { section, scroller, emit, update, select, get, topics, send: api.send };
+    return {
+      section,
+      scroller,
+      emit: (event: unknown) => emit(event),
+      update,
+      select,
+      get,
+      topics,
+      send: api.send,
+    };
   }
 
   function reservedHeight(scroller: HTMLElement) {
@@ -430,6 +441,145 @@ describe("chat panels", () => {
     expect(box.value).toBe("Draft");
   });
 
+  const recent = (messages: ChatMessage[], start: number, revision = "branch") => ({
+    type: "snapshot",
+    sequence: 10,
+    agent,
+    chat: { ...emptyChat(), messages },
+    history: {
+      revision,
+      start,
+      total: start + messages.length,
+      before: `at${start}`,
+      turnCount: 3,
+      markerCount: 3,
+    },
+  });
+
+  it("joins earlier actions around a live append and retains the open group on reconnect", async () => {
+    const { scroller, section, emit, get } = await renderChat([]);
+    const action = (id: string) => [
+      {
+        role: "assistant",
+        content: [{ type: "toolCall", id, name: "read", arguments: { path: id } }],
+      },
+      { role: "toolResult", toolCallId: id, content: "ok" },
+    ];
+    const user = { role: "user", content: "Second", timestamp: 5 };
+    const snapshot = recent([...action("two"), ...action("three"), user], 3);
+    act(() => emit(snapshot));
+    const group = scroller.querySelector("summary") as HTMLElement;
+    const draft = section.querySelector("textarea") as HTMLTextAreaElement;
+    const load = () => scroller.querySelector<HTMLButtonElement>("[data-earlier]")?.click();
+    const page = Promise.withResolvers<unknown>();
+    get.mockReturnValueOnce(page.promise);
+    act(() => {
+      group.click();
+      group.focus();
+      load();
+      load();
+    });
+    expect(get.mock.calls.filter(([path]) => path.endsWith("history?before=at3"))).toHaveLength(1);
+    const append = { ...user, content: "Live" };
+    await act(async () => {
+      emit({
+        type: "pi",
+        sequence: 11,
+        event: { type: "message_end", message: append },
+        history: { revision: "branch", position: 8, total: 9, turnCount: 4, markerCount: 4 },
+      });
+      emit({ type: "pi", sequence: 12, event: { type: "queue_update", followUp: ["Later"] } });
+      emit({ type: "pi", sequence: 11, event: { type: "queue_update", followUp: [] } });
+      page.resolve({ ...snapshot.history, start: 1, before: "at1", messages: action("one") });
+    });
+    expect(scroller.querySelector("details[open] > summary")).toBe(document.activeElement);
+    expect(document.activeElement?.textContent).toContain("3 actions");
+    expect(scroller.textContent).toContain("Later");
+    expect(scroller.textContent).toContain("SecondLive");
+    get.mockResolvedValueOnce({
+      revision: "branch",
+      start: 0,
+      messages: [{ role: "user", content: "First" }],
+    });
+    await act(async () => load());
+    expect(scroller.querySelector("[data-earlier]")).toBeNull();
+    act(() => {
+      emit({ ...recent([append], 8), sequence: 13 });
+      emit(snapshot);
+    });
+    expect(scroller.textContent).toMatch(/First.*3 actions.*SecondLive/s);
+    expect(scroller.querySelector("details[open] > summary")).toBe(document.activeElement);
+    expect(section.querySelector("textarea")).toBe(draft);
+  });
+
+  it("retries read-only history, resets a replaced branch and ignores a switched chat's late page", async () => {
+    const older = { ...agent, active: false };
+    const other = { ...agent, id: "other" };
+    const { scroller, section, emit, get, select, topics } = await renderChat([], true, [
+      older,
+      other,
+    ]);
+    const snapshot = { ...recent([{ role: "user", content: "Old" }], 1), agent: older };
+    act(() => emit(snapshot));
+    expect(section.querySelector("textarea, ol[aria-label]")).toBeNull();
+    const load = () => scroller.querySelector<HTMLButtonElement>("[data-earlier]")?.click();
+    get.mockRejectedValueOnce(new Error("offline"));
+    await act(async () => load());
+    expect(scroller.querySelector('[role="alert"]')).not.toBeNull();
+    get.mockRejectedValueOnce(new ApiRequestError(409, "history_changed", "Changed"));
+    await act(async () => load());
+    expect(topics.filter((t) => t === "agent-recent:a1")).toHaveLength(2);
+    act(() =>
+      emit({
+        ...recent([{ role: "user", content: "Replacement" }], 1, "next"),
+        agent: older,
+        sequence: 1,
+      }),
+    );
+    expect(scroller.textContent).toContain("Replacement");
+    expect(scroller.textContent).not.toContain("Old");
+    expect(scroller.textContent).toContain("history changed");
+    const page = Promise.withResolvers<unknown>();
+    get.mockReturnValueOnce(page.promise);
+    act(load);
+    await select(other.id);
+    await act(async () =>
+      page.resolve({ revision: "next", start: 0, messages: [{ role: "user", content: "Late" }] }),
+    );
+    expect(container?.textContent).not.toContain("Late");
+  });
+
+  it("previews unloaded turns by keyboard without moving the current mark or fetching messages", async () => {
+    const { section, emit, get } = await renderChat([]);
+    act(() => emit(recent([{ role: "user", content: "Latest" }], 6)));
+    get.mockResolvedValueOnce({
+      revision: "branch",
+      markerCount: 3,
+      markers: ["First", "Earlier", "Latest"].map((excerpt, i) => ({
+        type: "user",
+        ordinal: i + 1,
+        excerpt,
+      })),
+    });
+    const rail = section.querySelector("ol[aria-label]") as HTMLElement;
+    const key = (key: string) =>
+      rail.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+    await act(async () => rail.focus());
+    expect(rail.textContent).toBe("Latest");
+    await act(async () => {
+      key("ArrowUp");
+    });
+    expect(rail.textContent).toBe("Earlier");
+    expect(rail.querySelector("[aria-current]")).toBe(rail.lastElementChild);
+    expect(get.mock.calls.filter(([path]) => path.startsWith("agents/a1/"))).toEqual([
+      ["agents/a1/turns?revision=branch&start=0&limit=100"],
+    ]);
+    act(() => {
+      key("Escape");
+    });
+    expect(rail.querySelector('[role="tooltip"]')).toBeNull();
+  });
+
   function controlResize() {
     let resize!: () => void;
     vi.stubGlobal(
@@ -524,7 +674,7 @@ describe("chat panels", () => {
     });
     expect(send).not.toHaveBeenCalled();
     expect(get.mock.calls).toEqual([["agents/stage"]]);
-    expect(topics).toEqual(["agent:stage"]);
+    expect(topics).toEqual(["agent-recent:stage"]);
   });
 
   it("inspects a busy stage read-only and restores the draft, image and reading mode on Return and Back", async () => {

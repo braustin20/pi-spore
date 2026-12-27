@@ -187,7 +187,15 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     values: Pi can change effort on a model switch. A failed list refresh leaves the confirmed selection in place.
     Picking a model returns to the overview. Dragging effort sends one change on release. Neither edits role defaults.
   - The chat view is keyed by chat id. Live snapshots and width changes keep the same composer, chat panels
-    and scroll box. The scroll box's content and the composer or older-chat banner share one centered width,
+    and scroll box. Chat uses only `agent-recent:<id>` (section 15). Show earlier messages requests one
+    preceding page. A paused chat keeps its loaded window in tab memory across a switch. A fresh snapshot
+    replaces the live state and reuses the contiguous prefix on the same revision. On a stale read the view
+    resubscribes. A different revision or a gap resets to recent messages with a notice.
+    Message keys use absolute positions within a revision. While paused, the view tracks the first visible
+    text with a DOM range and compensates for layout changes, including late image loads. Calls can move
+    between groups, so their ids also identify disclosures and anchors. Desktop marks use the whole turn
+    count. Hover and keyboard previews fetch bounded marker ranges on demand, not transcript pages.
+    The scroll box's content and the composer or older-chat banner share one centered width,
     Wide (1500 px) by default. Planner and workspace chats share the choice in `localStorage` under
     `pi-spore.chat-width`, independent of panel sizes. The floating controls are a sibling of the scroll box.
     A `ResizeObserver` reserves their height, including bottom safe area, at the end of the list.

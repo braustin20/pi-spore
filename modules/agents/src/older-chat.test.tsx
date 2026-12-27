@@ -60,7 +60,7 @@ async function render(agent: Agent, state: Workspace["state"]) {
     get: async () => ({ agents: [agent] }),
     send: async () => ({}),
     subscribe: (topic: string, onEvent: (event: unknown) => void) => {
-      if (topic === `agent:${agent.id}`) onEvent({ type: "snapshot", agent });
+      if (topic === `agent-recent:${agent.id}`) onEvent({ type: "snapshot", agent });
       return () => {};
     },
   } as unknown as ApiClient;

@@ -127,7 +127,7 @@ describe("the chat on screen", () => {
         return {};
       },
       subscribe: (topic: string, onEvent: (event: unknown) => void) => {
-        const agent = agents.find((item) => topic === `agent:${item.id}`);
+        const agent = agents.find((item) => topic === `agent-recent:${item.id}`);
         if (agent) {
           update = onEvent;
           const messages = [{ role: "user", content: `Message for ${agent.id}` }];
