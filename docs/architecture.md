@@ -1583,7 +1583,7 @@ The `runs` module (not core, requires `projects`, `workspaces`, `agents`, `artif
   Work sheet. The chat pane reads the stage directly from `GET /api/agents/:id`, even for an archived lane,
   and uses the stage's workspace for file links. Inspection does not start a source chat or mount a composer,
   action menu, dialogs or contributed chat panels. It skips the explicit seen request on reply completion,
-  but the normal `agent:<id>` snapshot still marks the last reply seen on Home when opening or reconnecting.
+  but the normal `agent-recent:<id>` snapshot still marks the last reply seen on Home when opening or reconnecting.
   Return and Back restore the source chat through the normal draft and reading state. Regular stage links
   retain the chat's permissions. Lane questions link directly to the asking chat because it need not be a stage.
 - **Run tab.** This read-only workspace tab follows `runs:list` and `pipelines:<workspace>` for the open

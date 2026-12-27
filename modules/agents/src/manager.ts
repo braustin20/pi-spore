@@ -452,7 +452,6 @@ export class AgentManager {
     if (live.workingFor.get(source) === label) return;
     if (label === undefined) live.workingFor.delete(source);
     else live.workingFor.set(source, label);
-    // An open chat page follows `agent:<id>`, not `agents:list`.
     this.publish(live, { type: "agent", agent: this.view(id) });
     this.options.onChange(id, "working");
   }
