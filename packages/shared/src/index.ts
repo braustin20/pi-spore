@@ -157,6 +157,16 @@ export {
   routedModel,
   toolActivity,
 } from "./chat.js";
+export {
+  type ChatAppend,
+  type ChatCounts,
+  type ChatHistoryPage,
+  ChatHistoryQuery,
+  type ChatMarker,
+  type ChatTurns,
+  ChatTurnsQuery,
+  type ChatWindow,
+} from "./chat-history.js";
 export { HealthResponse } from "./health.js";
 export { HermesHistory, HermesHistoryDetail } from "./hermes.js";
 export { type ImageType, imageHeaders, imageTypeOfPath, sniffImage } from "./images.js";

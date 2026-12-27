@@ -3880,6 +3880,38 @@ row and is tried again on the next sweep. Each kind of data deleted gets one log
   `agents:list` (agent list snapshots and updates), `workspaces:list` (workspace list snapshots and updates),
   `attention:inbox` (Home), `kanban:board` (the board), `runs:list` (runs), and `agent-graph:trees` (the agent
   graph).
+- The opt-in browser topic `agent-recent:<id>` leaves `agent:<id>` and its full snapshots unchanged. Both check
+  for a registered chat and mark the last reply seen on subscribe, including reconnect. Neither starts Pi nor
+  activates the chat. Recent reads use the registered session's last parent chain, including messages before
+  compaction, plus outstanding live messages. This bounds delivery, not server reconstruction or message bytes.
+  - Every recent event adds `sequence`. Accept the subscription snapshot first, then ignore events at or below
+    the last sequence: the socket queues events while the server reads the file. A new subscription starts over.
+    All snapshots (including forks and interruptions) have the normal agent, dialog, helper and chat state,
+    but `chat.messages` is at most the last 100 messages, oldest first, with the same image refs. Top-level
+    `history` is `{ revision, total, turnCount, markerCount, start, before? }`. Counts are for the whole branch:
+    messages, visible user turns, and those turns plus compactions. `start + index` is a zero-based message
+    position. Key by chat, revision and position, never timestamp. `before` is absent at the beginning.
+  - Live events follow the full topic except that Pi's aggregate `messages`, raw `entry` and `compaction_end`
+    result are omitted. A Pi event that commits a message adds top-level `history` with the four revision/count
+    fields and `position`. Use `event.message` on `message_end` or `history.compaction` on a recorded compaction.
+    Reduce Pi events for streaming, running calls, pending results and queue state; use these positioned writes
+    **instead of** the reducer's timestamp merge for finished messages. Ignore already loaded positions, since
+    the file can lead RPC. Live appends do not move the loaded start or its cursor.
+  - `GET /api/agents/:id/history?before=<cursor>` returns the snapshot history fields plus `messages`, ending
+    just before the old start. Apply only to the matching revision and edge. Prepend by position, then match
+    results by call id and group across the joined list, not per page. A cut inside consecutive tool results
+    moves forward past the batch when that leaves a nonempty page. For a batch larger than the cap, retain
+    leading results until the call arrives. Reconnect can reuse earlier positions on the same revision; never
+    concatenate across a gap or replace newer live counts with an older HTTP response.
+  - `GET /api/agents/:id/turns?revision=<revision>&start=0&limit=100` returns the four revision/count fields,
+    `start` (zero-based **marker** offset) and up to `limit` markers in message order. All parameters required;
+    limit 1–100. Each has `position` and optional `timestamp` (ms). `type: "user"` adds one-based `ordinal`
+    and a plain `excerpt` of at most 120 characters. `type: "compaction"` adds only `tokensBefore` when
+    recorded. The summary stays in the transcript. No savings or missing counts are inferred.
+  - Cursors are opaque page boundaries, not credentials. Each read rechecks the registered history. Appending
+    preserves positions. A different chat, a changed parent chain or replaced session, or a server restart
+    invalidates old reads (409 `history_changed`); discard stale pages and resubscribe. Invalid parameters
+    return 400 and unknown chats 404. Neither GET marks a reply seen.
 - Modules add their own WebSocket routes with `host.sockets.add(path, open)`, under `/api/<module id>/`. `open`
   gets the path params and throws an ApiError to refuse the upgrade with its status. Every upgrade, `/api/ws`
   included, passes `guardRequest` (Host, Origin, peer, and login; section 13, Remote access) and needs the user's
@@ -3887,7 +3919,8 @@ row and is tried again on the next sweep. Each kind of data deleted gets one log
   WebSocket). Agent tokens are never accepted. `ApiClient.socketUrl(path)` builds the URL in the page.
 - Routes under `/api/bridge/` are for spore-bridge and take only agent tokens; other `/api/*` routes take the user's
   token, plus read-only `GET /api/*` for Project Agent tokens issued with `readApi: true` (ADR 0032, ADR 0250).
-  All mutating non-bridge routes, WebSockets, and side-effecting `GET` routes (`GET /api/agents/models`,
+  All mutating non-bridge routes, WebSockets, the browser `history` and `turns` reads above, and
+  side-effecting `GET` routes (`GET /api/agents/models`,
   `GET /api/agents/:id/models`, `GET /api/agents/:id/commands`, child transcripts, and
   `GET /api/github-pr/workspaces/:id?refresh=1`) require the user's token. Card routes (ADR 0100):
   `GET /api/bridge/cards?label=&column=`, `GET /api/bridge/cards/:id` (one card with its body; a read-only token may
