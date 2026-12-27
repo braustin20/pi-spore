@@ -18,6 +18,7 @@
     "pi-subagents": "0.86.0"
   },
   "peerDependencies": {
+    "@earendil-works/pi-ai": "*",
     "@earendil-works/pi-coding-agent": "*",
     "typebox": "*"
   }

@@ -125,4 +125,8 @@ export function registerWorkspaceEvidence(
       return { content: [text(file)], details: undefined };
     },
   });
+
+  return async function requireActivePlanner(signal: AbortSignal) {
+    await get(FoundWorkspaces, "workspaces", { limit: 1 }, signal);
+  };
 }
