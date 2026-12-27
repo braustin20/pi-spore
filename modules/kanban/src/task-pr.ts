@@ -306,11 +306,11 @@ export function taskPrStarts(host: ServerHost, kind: string) {
       return {
         verify,
         brief: [
-          `Task PR ceiling: ${decision.level}. This is not plan approval or permission to push. Fixed scope: ${description}`,
+          `Task PR ceiling: ${decision.level}. Start approval authorizes implementation, supporting changes and corrections within this fixed scope, not push or merge. Fixed scope: ${description}`,
           ...companions.map(
             ({ id, title, body }) => `Required companion ${id} (not started): ${title}\n${body}`,
           ),
-          `Use primary card ${filed.cardId} and taskRuns. Attach the plan and every named brief before Yes, including final review. No automatic follow-up pushes.`,
+          `Link work to primary card ${filed.cardId}. Run independent cumulative review and required gates before proposing the PR. No automatic follow-up pushes.`,
         ].join("\n\n"),
         bind({ workspace, created, run }: StartCardResponse) {
           if (run ? subject.target.kind !== "run" : !created || subject.target.kind !== "new")
@@ -322,6 +322,7 @@ export function taskPrStarts(host: ServerHost, kind: string) {
               workspaceId: workspace.id,
               line: workspace.line,
               ...(run ? { runId: run.id } : {}),
+              directStart: true,
             },
             "task PR grant",
           );

@@ -44,6 +44,7 @@ import { ago, HomeWork, homeWork, validTimestamp } from "./home-work.js";
 import { chatAsks, chatWaits, createInboxStore, type InboxStore } from "./inbox-store.js";
 import { BlockedChip, PhonePushButton } from "./phone-push.js";
 import { QuestionCard, setArtifactLink } from "./question-card.js";
+import { ReviewEvidence } from "./review-evidence.js";
 import { type ApprovalViewProps, AttentionWebKey } from "./web-contract.js";
 
 export * from "./web-contract.js";
@@ -236,6 +237,7 @@ function ApprovalCard({
                 {proposal.base}
               </p>
               <p className="whitespace-pre-wrap">{proposal.body}</p>
+              {proposal.evidence && <ReviewEvidence evidence={proposal.evidence} />}
             </>
           )}
           <a href={`#/workspaces/${approval.workspaceId}?pane=pr`}>Task history and revocation</a>
@@ -674,6 +676,7 @@ export const attentionWeb: WebModule = {
         approvalViews.set(kind, view);
       },
       DeclineNote,
+      ReviewEvidence,
       setArtifactLink,
     });
     host.addPage({

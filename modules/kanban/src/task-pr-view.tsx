@@ -145,7 +145,7 @@ export function TaskPermission({
           </fieldset>
           <p>
             Ask first keeps the PR decision on Home. Otherwise the Project Agent can authorize one
-            reviewed push and PR without asking again. Plan approval is separate.
+            reviewed push and PR without asking again.
           </p>
           {choice && (
             <Notice>

@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { isDeepStrictEqual } from "node:util";
 import { AgentsKey } from "@pi-spore/mod-agents/server";
 import { ApprovalsKey, HomeItemsKey } from "@pi-spore/mod-attention/server";
 import { BridgeKey, type DeclinedPr } from "@pi-spore/mod-bridge/server";
@@ -1117,7 +1118,13 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
         const { workspace, line } = await publishable(caller.workspaceId);
         refuseOpenPr(workspace.id);
         refusePending(workspace.id);
-        const propose = await preparePr(caller);
+        const acceptance =
+          request.explanation || request.diagnosticNotes
+            ? {
+                ...(request.explanation && { explanation: request.explanation }),
+                ...(request.diagnosticNotes && { diagnosticNotes: request.diagnosticNotes }),
+              }
+            : undefined;
         const headId = await cleanHead(workspace, line);
         const base = await baseOf(workspace);
         if (!base) {
@@ -1128,7 +1135,22 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
           );
         }
         const decline = reviewTarget(workspace.id);
-        if (decline) await requireReview(decline, line, base, headId);
+        if (decline && (!headId || decline.line !== line || decline.base !== base))
+          throw staleProposal();
+        const changedAfterDecline = Boolean(decline && decline.headId !== headId);
+        const evidence = headId
+          ? await pipelines.reviewEvidence(
+              workspace.id,
+              caller,
+              { line, base, headId },
+              acceptance,
+              {
+                ...(changedAfterDecline && decline && { afterDecline: decline }),
+                require: changedAfterDecline,
+              },
+            )
+          : undefined;
+        const propose = await preparePr(caller, acceptance);
         if (declined(workspace.id)?.approvalId !== decline?.approvalId) throw staleProposal();
         refuseOpenPr(workspace.id);
         refusePending(workspace.id);
@@ -1137,12 +1159,13 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
             kind: WORKSPACE_PR,
             title: `Open the PR of workspace "${workspace.name}"`,
             reason:
-              "Opening a PR pushes the branch and sends this text to GitHub. You may choose to have pi-spore merge it when checks pass (ADR 0164).",
+              "Opening a PR pushes the branch and sends this text to GitHub. You may choose to have pi-spore merge it when checks pass.",
             subject: {
               workspaceId: workspace.id,
               title: request.title,
               body: request.body,
               base,
+              ...(evidence && { evidence }),
             } satisfies WorkspacePrSubject,
           });
           host.store.run(
@@ -1223,11 +1246,15 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
         subject: WorkspacePrSubject,
         approve: async (subject, approval) => {
           const filed = approval.subject as WorkspacePrSubject;
-          if (subject.workspaceId !== filed.workspaceId || subject.base !== filed.base) {
+          if (
+            subject.workspaceId !== filed.workspaceId ||
+            subject.base !== filed.base ||
+            !isDeepStrictEqual(subject.evidence, filed.evidence)
+          ) {
             throw new ApiError(
               422,
               "approval_workspace_changed",
-              "Approve can change the title and body, not the workspace or base",
+              "Approve can change the title and body, not the workspace, base, or server evidence",
             );
           }
           const pr = await openPullRequest(subject.workspaceId, subject, approval);
