@@ -1017,6 +1017,26 @@ it("reuses only the exact delegated cumulative review and compares updates to th
   await launch(true, 409);
 });
 
+it("notifies the planner once when a coordinator sends a task plan directly to Home", async () => {
+  const fixture = await taskReviewFixture("integration");
+  const { server, host, origin, adviser, input, run, submitHome } = fixture;
+  const deliver = vi.spyOn(host.use(AgentsKey), "deliver");
+  const send = () => submitHome(input, "direct-plan");
+  const receipt = await send();
+  expect(await send()).toEqual(receipt);
+  const id = receipt.homeQuestionId;
+  expect(deliver.mock.calls.filter(([agent]) => agent === adviser.agentId)).toEqual([
+    [
+      adviser.agentId,
+      `Delegated workspace ${origin.workspaceId} · run ${run?.id} · cards ${input.cardId} · question ${id}`,
+    ],
+  ]);
+  await deliveredWith(server, adviser.agentId, id);
+  expect(await json(await server.request("GET", `/api/attention/questions/${id}`))).toMatchObject({
+    question: { state: "open" },
+  });
+});
+
 it("keeps an approved cumulative review's minor findings in the task proposal", {
   timeout: 20000,
 }, async () => {

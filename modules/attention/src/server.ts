@@ -2,7 +2,12 @@ import { join } from "node:path";
 import { type AgentAttention, AgentsKey } from "@pi-spore/mod-agents/server";
 import { ProjectsKey } from "@pi-spore/mod-projects/server";
 import { WorkspacesKey } from "@pi-spore/mod-workspaces/server";
-import { ApiError, type ServerModule, type StartupReads } from "@pi-spore/module-api";
+import {
+  ApiError,
+  type BridgeCaller,
+  type ServerModule,
+  type StartupReads,
+} from "@pi-spore/module-api";
 import {
   type Agent,
   AnswerQuestionRequest,
@@ -777,12 +782,15 @@ export const createAttentionModule = ({
         return toQuestion(row);
       },
     };
+    const questionFiled = (caller: BridgeCaller, id: string) => {
+      for (const listener of filed) listener(caller, "question", id);
+    };
     host.provide(QuestionsKey, {
       ...questions,
       file(caller, request) {
         const question = host.store.transaction(() => {
           const created = questions.file(caller, request);
-          for (const listener of filed) listener(caller, "question", created.id);
+          questionFiled(caller, created.id);
           return created;
         });
         changed();
@@ -790,7 +798,7 @@ export const createAttentionModule = ({
       },
     });
     registerProjectPeers(host);
-    const projectQuestions = registerProjectQuestions(host, questions, changed);
+    const projectQuestions = registerProjectQuestions(host, questions, changed, questionFiled);
     sources.set("project-questions", projectQuestions.failures);
 
     const kinds = new Map<string, ApprovalKind>();

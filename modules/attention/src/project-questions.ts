@@ -155,6 +155,7 @@ export function registerProjectQuestions(
   host: ServerHost,
   questions: Questions,
   changed: () => void,
+  questionFiled: (caller: BridgeCaller, id: string) => void,
 ) {
   const { store, now } = host;
   const agents = host.use(AgentsKey);
@@ -457,7 +458,7 @@ export function registerProjectQuestions(
           )
             ? previous.id
             : undefined;
-        return submit(
+        const receipt = submit(
           projectId,
           caller,
           eligible ? agent.id : undefined,
@@ -465,6 +466,9 @@ export function registerProjectQuestions(
           call,
           previousRequestId,
         );
+        if (homeOnly && receipt.state === "escalated")
+          questionFiled(caller, receipt.homeQuestionId);
+        return receipt;
       });
     },
     setWorkerCheck(check) {
