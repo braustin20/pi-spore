@@ -2,8 +2,6 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { JobView } from "@pi-spore/module-api";
-import type { TestServer } from "@pi-spore/server-core/testing";
 import type {
   Approval,
   BridgeArtifactFile,
@@ -17,12 +15,10 @@ import {
   config,
   DONE,
   FINDING,
-  FIX,
   getRun,
   holdJobs,
   IMPLEMENT,
   kinds,
-  LAST_FIX,
   modelOf,
   REGRESSION,
   REVISE,
@@ -307,7 +303,7 @@ describe("report rules", () => {
     expect(await response.json()).toMatchObject({ error: { code: "turn_not_found" } });
   });
 
-  it("refuses a worker report with a verdict, or with responses on a task turn, with 400", async () => {
+  it("refuses a worker report with a verdict or inspectedOmissions with 400", async () => {
     const { worker, turn } = await waiting("verdict");
 
     const response = await worker("POST", "reports", {
@@ -315,15 +311,9 @@ describe("report rules", () => {
       summary: "Fine",
       verdict: "approve",
     });
-    const responses = await worker("POST", "reports", {
-      turn: turn.id,
-      summary: "F",
-      responses: [],
-    });
 
     expect(response.status).toBe(400);
     expect(await response.json()).toMatchObject({ error: { code: "bad_report" } });
-    expect(await responses.json()).toMatchObject({ error: { code: "bad_report" } });
     const inspection = await worker("POST", "reports", {
       turn: turn.id,
       summary: "Fine",
@@ -498,14 +488,11 @@ describe("a restart in the middle of a stage", () => {
 });
 
 describe("a review stage", () => {
-  it("sends a local reviewer's REVISE back to the same local model and starts a fresh review", async () => {
+  it("ends failed in one pass on a local reviewer's REVISE with no automatic fix or round-limit approval", async () => {
     const server = await start({
       env: scriptEnv({
-        worker: [DONE, FIX],
-        reviewer: [
-          { summary: "Not yet", verdict: "revise", findings: [FINDING] },
-          { summary: "Good", verdict: "approve" },
-        ],
+        worker: [DONE],
+        reviewer: [{ summary: "Not yet", verdict: "revise", findings: [FINDING] }],
       }),
     });
 
@@ -514,32 +501,28 @@ describe("a review stage", () => {
       'tier = "route"',
       'model = "fake/weak"',
     );
-    const { run } = await runUntil(server, "revise", pipeline, "passed");
+    const { run } = await runUntil(server, "revise", pipeline, "failed");
 
-    expect(kinds(run)).toEqual(["task1", "review1", "fix1", "review2"]);
-    const [task, first, fix, second] = run.turns as [
-      PipelineTurn,
-      PipelineTurn,
-      PipelineTurn,
-      PipelineTurn,
-    ];
+    expect(kinds(run)).toEqual(["task1", "review1"]);
+    const [task, first] = run.turns as [PipelineTurn, PipelineTurn];
     expect(task.model).toBe("fake/weak");
     expect(first.model).toBe(task.model);
     expect(first.agentId).not.toBe(task.agentId);
-    expect(fix.agentId).toBe(task.agentId);
-    expect(second.agentId).not.toBe(first.agentId);
-    const prompt = (await chat(server, task.agentId)).find((message) =>
-      message.includes(`Turn: ${fix.id}`),
-    );
-    expect(prompt).toContain("[important] Missing null check (a.txt:2)");
-    expect(prompt).toContain("Reviewer summary: Not yet");
-    const [one, two] = await Promise.all([
-      stageAgent(server, first.agentId),
-      stageAgent(server, second.agentId),
-    ]);
+    const prompt = (await chat(server, first.agentId))[0] as string;
+    expect(prompt).toContain("Check why every changed file belongs.");
+    expect(prompt).toContain("Accept necessary supporting changes, even if not predicted.");
+    const one = await stageAgent(server, first.agentId);
     expect(one.agent).toMatchObject({ role: "reviewer", kind: "stage", title: "Review 1" });
-    expect(two.agent).toMatchObject({ role: "reviewer", kind: "stage", title: "Review 2" });
     expect(one.tools).not.toMatch(/bash|edit|write/);
+    const { approvals } = await json<{ approvals: Approval[] }>(
+      await server.request("GET", "/api/attention/approvals?state=open"),
+    );
+    expect(approvals).toEqual([]);
+    await until(async () =>
+      (await chat(server, run.askingAgentId as string)).some(
+        (m) => m.includes("ended failed") && m.includes("Missing null check (a.txt:2)"),
+      ),
+    );
   });
 
   it("titles the stage chats with the slice name when the run has one", async () => {
@@ -564,30 +547,6 @@ describe("a review stage", () => {
     expect((await stageAgent(server, review.agentId)).agent.title).toBe(
       "push_line tool - Review 1",
     );
-  });
-
-  it("tells the round 2 reviewer what round 1 found and when to answer revise", async () => {
-    const server = await start({
-      env: scriptEnv({
-        worker: [DONE, FIX],
-        reviewer: [
-          { summary: "Not yet", verdict: "revise", findings: [FINDING] },
-          { summary: "Good", verdict: "approve" },
-        ],
-      }),
-    });
-    const { run } = await runUntil(server, "converge", withReview("rounds = 2"), "passed");
-
-    const [first, second] = [run.turns[1], run.turns[3]] as [PipelineTurn, PipelineTurn];
-    const round1 = (await chat(server, first.agentId))[0] as string;
-    const round2 = (await chat(server, second.agentId))[0] as string;
-    expect(round1).not.toContain("Answer revise only");
-    expect(round2).toContain("Round 1 reviewer summary: Not yet");
-    expect(round2).toContain("Round 1 findings:\n1. [important] Missing null check (a.txt:2)");
-    expect(round2).toContain("The worker's fix report: Fixed the findings");
-    expect(round2).toContain("First check that each earlier finding is fixed.");
-    expect(round2.split("\n").some((line) => line.startsWith("Answer revise only"))).toBe(true);
-    expect(round2).toContain("A new finding that round 1 could have raised is important at most");
   });
 
   it("gives the round 1 reviewer the brief, the diff, the tests, and the worker's report", async () => {
@@ -660,57 +619,6 @@ describe("a review stage", () => {
     expect(plainPrompt).not.toContain("Open the proof");
     expect(plainPrompt).not.toContain("regression");
     expect(plainPrompt).toContain("every test the change adds is in this list");
-  });
-
-  it("gives the round 2 reviewer the fix report once, not the task report line", async () => {
-    const server = await start({
-      env: scriptEnv({
-        worker: [DONE, FIX],
-        reviewer: [REVISE, { summary: "Good", verdict: "approve" }],
-      }),
-    });
-
-    const { run } = await runUntil(server, "task-report-fix", withReview("rounds = 2"), "passed");
-
-    const second = run.turns[3] as PipelineTurn;
-    const prompt = (await chat(server, second.agentId))[0];
-    expect(prompt).toContain("The worker's fix report: Fixed the findings");
-    expect(prompt).not.toContain("The worker's report: Done");
-  });
-
-  it.each([
-    { kind: "a bug fix", bugFix: true },
-    { kind: "a run that is not a bug fix", bugFix: false },
-  ])("asks the fix prompt of $kind for what its proofs need", async (testCase) => {
-    const server = await start({
-      env: scriptEnv({
-        worker: [testCase.bugFix ? REGRESSION : DONE, FIX],
-        reviewer: [REVISE, { summary: "Good", verdict: "approve" }],
-      }),
-    });
-
-    const { run } = await runUntil(
-      server,
-      "proof-fix",
-      withReview("rounds = 2"),
-      "passed",
-      testCase.bugFix,
-    );
-
-    const fix = run.turns[2] as PipelineTurn;
-    const prompt = (await chat(server, fix.agentId)).find((message) =>
-      message.includes(`Turn: ${fix.id}`),
-    );
-    if (testCase.bugFix) {
-      expect(prompt).toContain("prove each new regression test can fail");
-      expect(prompt).toContain("a failing run before the fix");
-      expect(prompt).toContain("with the fix reverted on purpose and then restored");
-      expect(prompt).not.toContain("Write each new test first");
-    } else {
-      expect(prompt).toContain("Fix what the findings ask for.");
-      expect(prompt).not.toMatch(/prove/i);
-      expect(prompt).not.toContain("regression");
-    }
   });
 
   it("says there is no diff for a project without change support", async () => {
@@ -793,28 +701,6 @@ describe("each turn's model", () => {
     ).toBe(true);
   });
 
-  it("keeps the model each turn reported on when the reused worker fixes on another model", async () => {
-    const server = await start({
-      env: scriptEnv({
-        worker: [
-          { ...DONE, model: "strata/qwen" },
-          { ...FIX, model: "fake/strong" },
-        ],
-        reviewer: [
-          { summary: "Not yet", verdict: "revise", findings: [FINDING] },
-          { summary: "Good", verdict: "approve" },
-        ],
-      }),
-    });
-
-    const { run } = await runUntil(server, "kept-model", withReview("rounds = 2"), "passed");
-
-    const [task, , fix] = run.turns as [PipelineTurn, PipelineTurn, PipelineTurn];
-    expect(fix.agentId).toBe(task.agentId);
-    expect(task.model).toBe("strata/qwen");
-    expect(fix.model).toBe("fake/strong");
-  });
-
   it("shows the stage's model on a review turn whose agent has not reported", async () => {
     const server = await start({ env: scriptEnv({ worker: [DONE], reviewer: ["hang"] }) });
     const { workspaceId } = await workspace(server, "stage-model");
@@ -831,137 +717,51 @@ describe("each turn's model", () => {
   });
 });
 
-describe("the round limit", () => {
-  const limited = () => scriptEnv({ worker: [DONE, FIX], reviewer: [REVISE, REVISE] });
-
-  const openApprovals = async (server: TestServer) =>
-    (
-      await json<{ approvals: Approval[] }>(
-        await server.request("GET", "/api/attention/approvals?state=open"),
-      )
-    ).approvals;
-
-  it("waits on a pipeline-round-limit approval after two REVISEs, and accept passes the run", async () => {
-    const server = await start({ env: limited() });
-    const { run } = await runUntil(server, "limit", withReview("rounds = 2"), "waiting_user");
-
-    expect(kinds(run)).toEqual(["task1", "review1", "fix1", "review2"]);
-    const [approval] = await openApprovals(server);
-    expect(approval).toMatchObject({
-      kind: "pipeline-round-limit",
-      subject: { runId: run.id, stage: "review", action: "fix" },
-      agentId: run.askingAgentId,
-    });
-    await json(
-      await server.request("POST", `/api/attention/approvals/${approval?.id}/approve`, {
-        subject: { ...(approval?.subject as object), action: "accept" },
-      }),
+describe("legacy round-limit approvals", () => {
+  it("resolves a pre-upgrade open pipeline-round-limit approval cleanly on accept or decline", async () => {
+    const server = await start({ env: scriptEnv({ worker: [DONE], reviewer: [REVISE] }) });
+    const { workspaceId, run } = await runUntil(server, "legacy-limit", withReview(), "failed");
+    const approvalId = "01LEGACYROUNDLIMITAPPROVAL";
+    server.store.run(
+      `INSERT INTO attention_approvals (id, kind, state, workspace_id, agent_id, title, reason, subject, created_at)
+       VALUES (?, 'pipeline-round-limit', 'open', ?, ?, 'Legacy round limit', 'Earlier review hit limit', ?, 1)`,
+      approvalId,
+      workspaceId,
+      run.askingAgentId,
+      JSON.stringify({ runId: run.id, stage: "review", action: "fix" }),
     );
-    await until(async () => (await getRun(server, run.id)).state === "passed");
-    expect(kinds(await getRun(server, run.id))).toEqual(["task1", "review1", "fix1", "review2"]);
-    await until(async () =>
-      (await chat(server, run.askingAgentId as string)).some((message) =>
-        message.includes(
-          "The user chose accept: the run goes on after stage review without a fix for its findings.",
-        ),
-      ),
-    );
-  });
-
-  it("names the workspace and lists the findings and the three choices", async () => {
-    const server = await start({ env: limited() });
-    const { run } = await runUntil(server, "named", withReview("rounds = 2"), "waiting_user");
-
-    const [approval] = await openApprovals(server);
-
-    const title = 'Review round limit in workspace "named": stage "review" of pipeline p';
-    expect(approval?.title).toBe(title);
-    expect(approval?.reason).toContain("Reviewer: Still wrong");
-    expect(approval?.reason).toContain("Findings:\n1. [important] Missing null check (a.txt:2)");
-    expect(approval?.reason).toContain(
-      "\nFix: the worker makes one last fix for these findings, with no review after it, and the run goes on.\nAccept: the run goes on without a fix.\nDecline: the run stops.",
-    );
-    await json(
-      await server.request("POST", `/api/attention/approvals/${approval?.id}/approve`, {}),
-    );
-    await until(async () =>
-      (await chat(server, run.askingAgentId as string)).some((message) =>
-        message.includes(`Request: ${title}`),
-      ),
-    );
-  });
-
-  it("fix starts one last worker fix with the findings, and the run passes with no review after it", async () => {
-    const server = await start({
-      env: scriptEnv({ worker: [DONE, FIX, LAST_FIX], reviewer: [REVISE, REVISE] }),
-    });
-    const { run } = await runUntil(server, "fixlast", withReview("rounds = 2"), "waiting_user");
-    const [approval] = await openApprovals(server);
-
-    await json(
-      await server.request("POST", `/api/attention/approvals/${approval?.id}/approve`, {}),
+    server.store.run(
+      "UPDATE pipelines_runs SET state = 'waiting_user', approval_id = ?, ended_at = NULL WHERE id = ?",
+      approvalId,
+      run.id,
     );
 
-    await until(async () => (await getRun(server, run.id)).state === "passed");
-    const done = await getRun(server, run.id);
-    expect(kinds(done)).toEqual(["task1", "review1", "fix1", "review2", "fix2"]);
-    const lastFix = done.turns.at(-1) as PipelineTurn;
-    const prompt = (await chat(server, lastFix.agentId)).find((message) =>
-      message.includes(`Turn: ${lastFix.id}`),
-    );
-    expect(prompt).toContain("[important] Missing null check (a.txt:2)");
-    expect(prompt).toContain("This is the last fix: no review follows it.");
-    expect(done.message).toBeUndefined();
-    await until(async () =>
-      (await chat(server, run.askingAgentId as string)).some((message) =>
-        message.includes(
-          "The user chose fix: the worker makes one last fix for stage review, with no review after it; then the run goes on.",
-        ),
-      ),
-    );
-  });
-
-  it("stops the run when the user declines", async () => {
-    const server = await start({ env: limited() });
-    const { run } = await runUntil(server, "decline", withReview("rounds = 2"), "waiting_user");
-    const [approval] = await openApprovals(server);
-
-    await json(
-      await server.request("POST", `/api/attention/approvals/${approval?.id}/decline`, {}),
-    );
-
+    await json(await server.request("POST", `/api/attention/approvals/${approvalId}/decline`, {}));
     expect(await getRun(server, run.id)).toMatchObject({
       state: "stopped",
-      message: "Declined at the review round limit",
+      message: "Stopped at the legacy review round limit",
     });
-  });
 
-  it("keeps waiting after a restart, and a job retry does not move it on", async () => {
-    const home = join(scratch, "home");
-    const env = limited();
-    const first = await start({ home, env });
-    const { run } = await runUntil(first, "restartlimit", withReview("rounds = 2"), "waiting_user");
-    const entry = servers.pop();
-    await entry?.agents.manager().stopAll();
-    entry?.server.close();
-
-    const second = await start({ home, env, firstId: 1_000 });
-    const stageJob = () =>
-      second.services.jobs.list({
-        kind: "pipelines.stage",
-        states: ["running", "waiting"],
-      })[0] as JobView;
-    await until(() => stageJob().state === "waiting");
-    expect(stageJob().step).toBe("decide");
-    const retried = await json<JobView>(
-      await second.request("POST", `/api/jobs/${stageJob().id}/retry`),
+    const acceptId = "01LEGACYROUNDLIMITACCEPT00";
+    server.store.run(
+      `INSERT INTO attention_approvals (id, kind, state, workspace_id, agent_id, title, reason, subject, created_at)
+       VALUES (?, 'pipeline-round-limit', 'open', ?, ?, 'Legacy round limit', 'Earlier review hit limit', ?, 2)`,
+      acceptId,
+      workspaceId,
+      run.askingAgentId,
+      JSON.stringify({ runId: run.id, stage: "review", action: "accept" }),
     );
-    await until(() => stageJob().state === "waiting");
-
-    expect(retried.state).toBe("running");
-    expect(await getRun(second, run.id)).toMatchObject({ state: "waiting_user" });
-    expect(kinds(await getRun(second, run.id))).toEqual(["task1", "review1", "fix1", "review2"]);
-    expect(await openApprovals(second)).toHaveLength(1);
+    server.store.run(
+      "UPDATE pipelines_runs SET state = 'waiting_user', approval_id = ?, ended_at = NULL WHERE id = ?",
+      acceptId,
+      run.id,
+    );
+    await json(
+      await server.request("POST", `/api/attention/approvals/${acceptId}/approve`, {
+        subject: { runId: run.id, stage: "review", action: "accept" },
+      }),
+    );
+    expect((await getRun(server, run.id)).state).toBe("running");
   });
 });
 

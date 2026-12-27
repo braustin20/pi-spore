@@ -49,7 +49,6 @@ import {
   FINDING,
   IMPLEMENT,
   kinds,
-  LAST_FIX,
   REGRESSION,
   REVISE,
   said,
@@ -576,11 +575,11 @@ describe("reviewing a declined PR", () => {
     expect(await run(review)).toMatchObject({ state: "failed", turns: [] });
   });
 
-  it("certifies lower-tier review of delegated work but not a last fix with only green gates", {
+  it("certifies lower-tier review of delegated work but not an unexplained single-pass revise", {
     timeout: 15_000,
   }, async () => {
     const { run, covered } = await refinement({
-      worker: [{ ...DONE, model: "fake/strong" }, DONE, LAST_FIX],
+      worker: [{ ...DONE, model: "fake/strong" }, DONE],
       reviewer: [approve, { ...approve, model: "fake/mid" }, approve],
       "adversarial-reviewer": [REVISE],
     });
@@ -588,9 +587,9 @@ describe("reviewing a declined PR", () => {
     expect(await covered()).toBe(true);
     expect((await run(review)).state).toBe("passed");
     expect(await covered()).toBe(true);
-    const fixed = await run({ brief });
-    expect(fixed.state).toBe("passed");
-    expect(kinds(fixed)).toEqual(["task1", "review1", "review1", "fix1"]);
+    const revised = await run({ brief });
+    expect(revised.state).toBe("failed");
+    expect(kinds(revised)).toEqual(["task1", "review1", "review1"]);
     expect(await covered()).toBe(false);
   });
 

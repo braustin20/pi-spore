@@ -154,18 +154,18 @@ not built in v1.
   the same id wins.
 - R6.3 The default pipeline:
   1. `implement`: the worker.
-  2. `review`: a fresh read-only reviewer each round, at most 2 rounds. A REVISE on round 2 gets one last fix pass,
-     with no review after it.
-  3. `adversarial`: an adversarial reviewer, 1 round, one fix pass on REVISE.
+  2. `review`: a fresh read-only reviewer, single pass.
+  3. `adversarial`: an adversarial reviewer, single pass.
   4. `gates`: the project's checks, plus a recorded fail-first proof for each regression test of a bug fix.
 
-  Stages 2 to 4 run together as one parallel group (ADR 0178). Each round runs its reviewers and the gates at the
-  same time. One fix gets the findings of every reviewer and every red gate. After each fix, the gates run again.
-  A stage joins the group of the stage before it with `with_previous = true`; the worker stage never joins a group.
-- R6.4 Round limits are hard: no stage runs more review rounds than it declares. A stage may declare one last fix
-  pass after its last round. A Jev check after each review round may stop early when the remaining findings are
-  minor. It can never add rounds. A stage with no last fix pass asks the user at its limit: fix once, go on, or
-  stop.
+  Stages 2 to 4 run together as one parallel group (ADR 0178, ADR 0265). Reviewers and gates run at the same time in
+  one pass. There are no automatic fix loops, polish turns, or round-limit approvals; any `revise` verdict or red gate
+  ends the run `failed` and returns findings to the owning chat. A stage joins the group of the stage before it with
+  `with_previous = true`; the worker stage never joins a group.
+- R6.4 Every review stage runs a single pass (ADR 0265). Legacy TOML keys (`rounds`, `fix_passes`, `early_stop`,
+  `polish`) remain accepted on parse and are ignored at runtime. The responsible orchestrator or coordinator decides
+  whether to fix and re-run or proceed with an attributable explanation or documented nonmandatory local diagnostic
+  evidence. Mandatory checks cannot be waived.
 - R6.5 Fail-first proof: a bug fix needs at least one test that reproduces the observed bug. An existing test
   counts. If none reproduces it, the worker adds one. For each regression test the worker records both runs in a
   workspace artifact: failure for that bug before the fix or with the fix deliberately reverted, then the same test
@@ -174,9 +174,9 @@ not built in v1.
 - R6.6 Stages survive a server restart and resume from their last committed step.
 - R6.7 Verdicts and findings (blocking, important, minor) are shown on the workspace.
 - R6.8 A workspace can run a pipeline without a run.
-- R6.9 After a declined workspace PR, the requesting ordinary orchestrator can refine the work directly or by
-  pipeline under one named agreement. It can request the selected pipeline's independent review and gates on the
-  accumulated changes without a worker. Findings return to the chat. Bug-fix proof rules still apply.
+- R6.9 After a declined workspace PR, unchanged code with revised title or body reuses valid review evidence.
+  Changed commits require fresh independent review and mandatory gates on the final commit before resubmission.
+  Findings return to the chat. Bug-fix proof rules still apply.
 
 ## R7. Coordinator runs and lanes
 

@@ -693,34 +693,19 @@ describe("the agent graph", () => {
     expect(positionRows(server)).toEqual([]);
   });
 
-  it("shows a worker's helper on its fix step only, not on its earlier task step", async () => {
-    const revise = {
-      summary: "Not yet",
-      verdict: "revise",
-      findings: [{ severity: "important", title: "Missing check" }],
-    };
-    const server = await start(
-      { worker: [DONE, "hang"], reviewer: [revise] },
-      `${IMPLEMENT}\n[[stage]]\nname = "review"\nrole = "reviewer"\nrounds = 2\nfix_passes = 1\n`,
-    );
-    const { workspaceId } = await workspace(server, "fix");
+  it("keeps a crashed turn failed after Fresh agent replaces it and the run passes", async () => {
+    const server = await start({ worker: [DONE], reviewer: ["crash", APPROVE] }, WITH_REVIEW);
+    const { workspaceId } = await workspace(server, "fresh-graph");
     const run = await startRun(server, workspaceId);
-    await until(async () => (await getPipelineRun(server, run.id)).turns.length === 3);
-    const [task, , fix] = (await getPipelineRun(server, run.id)).turns as [
-      PipelineTurn,
-      PipelineTurn,
-      PipelineTurn,
-    ];
-    expect(fix).toMatchObject({ kind: "fix", agentId: task.agentId });
+    await until(async () => (await getPipelineRun(server, run.id)).blocked !== undefined);
 
-    await json(await prompt(server, task.agentId, "helper:run-1:scout:running"));
-    const steps = async () => (await graph(server))[0]?.groups[0]?.steps ?? [];
-    await until(async () => (await steps()).some((step) => step.agent?.helpers.length));
+    await json(await server.request("POST", `/api/pipelines/runs/${run.id}/fresh`));
+    await until(async () => (await getPipelineRun(server, run.id)).state === "passed");
 
-    const byId = new Map((await steps()).map((step) => [step.id, step.agent?.helpers]));
-    expect(byId.get(task.id)).toEqual([]);
-    expect(byId.get(fix.id)).toEqual([
-      expect.objectContaining({ id: "run-1:0", state: "running" }),
+    expect(await rows(server)).toEqual([
+      { stage: "implement", kind: "task", round: 1, state: "done" },
+      { stage: "review", kind: "review", round: 1, state: "failed" },
+      { stage: "review", kind: "review", round: 1, state: "done" },
     ]);
   });
 });
@@ -745,51 +730,21 @@ describe("the steps of a parallel group", () => {
     ]);
   });
 
-  it("shows the next gate round as waiting while the worker fixes", async () => {
+  it("ends a single-pass parallel review group on revise without adding phantom fix or round rows", async () => {
+    const adversarial = `\n[[stage]]\nname = "adversarial"\nrole = "adversarial-reviewer"\nwith_previous = true\n${GATES_BESIDE}`;
     const server = await start(
-      { worker: [DONE, "hang"], reviewer: [REVISE] },
-      reviewThen("rounds = 2\nfix_passes = 1\n", GATES_BESIDE),
-    );
-    const { workspaceId } = await workspace(server, "fixing", gateConfig());
-    const run = await startRun(server, workspaceId);
-    await until(async () => {
-      const now = await getPipelineRun(server, run.id);
-      return now.turns.some((turn) => turn.kind === "fix") && now.gateRuns[0]?.state === "passed";
-    });
-
-    expect(await rows(server)).toEqual([
-      { stage: "implement", kind: "task", round: 1, state: "done" },
-      { stage: "review", kind: "review", round: 1, state: "done" },
-      { stage: "gates", kind: "gates", round: 1, state: "done", beside: true },
-      { stage: "review", kind: "fix", round: 1, state: "running" },
-      { stage: "gates", kind: "gates", round: 2, state: "waiting" },
-    ]);
-  });
-
-  it("gives each round its own row, with the fix between them", async () => {
-    const adversarial = `\n[[stage]]\nname = "adversarial"\nrole = "adversarial-reviewer"\nwith_previous = true\nrounds = 1\n${GATES_BESIDE}`;
-    const server = await start(
-      { worker: [DONE, DONE], reviewer: [REVISE, "hang"], "adversarial-reviewer": [APPROVE] },
+      { worker: [DONE], reviewer: [REVISE], "adversarial-reviewer": [APPROVE] },
       reviewThen("rounds = 2\nfix_passes = 1\n", adversarial),
     );
-    const { workspaceId } = await workspace(server, "rounds", gateConfig({ test: 2 }));
+    const { workspaceId } = await workspace(server, "single-pass", gateConfig());
     const run = await startRun(server, workspaceId);
-    await until(async () => {
-      const now = await getPipelineRun(server, run.id);
-      return (
-        now.turns.some((turn) => turn.kind === "review" && turn.round === 2) &&
-        now.gateRuns.some((gate) => gate.round === 2)
-      );
-    });
+    await until(async () => (await getPipelineRun(server, run.id)).state === "failed");
 
     expect(await rows(server)).toEqual([
       { stage: "implement", kind: "task", round: 1, state: "done" },
       { stage: "review", kind: "review", round: 1, state: "done" },
       { stage: "adversarial", kind: "review", round: 1, state: "done", beside: true },
       { stage: "gates", kind: "gates", round: 1, state: "done", beside: true },
-      { stage: "review", kind: "fix", round: 1, state: "done" },
-      { stage: "review", kind: "review", round: 2, state: "running" },
-      { stage: "gates", kind: "gates", round: 2, state: "running", beside: true },
     ]);
   });
 

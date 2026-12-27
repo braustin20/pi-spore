@@ -397,20 +397,16 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     yes. `open_run_pr` refuses a run workspace with uncommitted files, and a coordinator cannot commit, so its rules
     make it ask the user, with the folder and the list. The orchestrator and coordinator rules name the tests
     in each brief and check them when the work comes back (ADR 0199).
-    The orchestrator and coordinator rules share one interview block (`interviewRules` in
-    `pi-extensions/spore-bridge/src/rules.ts`; [ADR 0227](decisions/0227-confirm-the-named-action.md)). They investigate
-    directly with available tools and ask only for decisions. Clarification may take rounds, each one
-    `request_human_input` with independent open decisions and recommendations; more than about 4 rounds means split
-    first. End with one `request_human_input` on Home containing one confirm step, except for settled delegated
-    plans (section 11b), then stop. Its self-contained Markdown prompt uses **Is this the shared understanding?**,
-    **Outcome** with short `-` bullets, **Decisions**, **Assumptions** and **Implementation and checks** when relevant,
-    omitting empty groups and ending with a bold role-specific Yes action. Attachments are optional reading through
-    the existing Read controls. The workspace writes the full plan before asking, attaches it with relevant briefs and
-    approved visuals, and names slices, pipelines, routing, and checks. The plan's Yes covers implementation, runs,
-    fixes, cuts, and tests within its named scope; reconfirm material scope, design, or pipeline
-    changes. Coordinator Yes names only the actual next action. A spec-only Yes grants no lane authority.
-    No starts nothing; gather feedback, revise, and reconfirm. Settle design with required comparisons first;
-    picking a design never starts work. Record dated decisions and assumptions in the outputs.
+    The orchestrator and coordinator rules (`pi-extensions/spore-bridge/src/rules.ts`; [ADR 0265](decisions/0265-simplify-delegation-and-review.md))
+    treat the user-approved card start and scope snapshot as authoritative for new work. They investigate directly,
+    design slices or lanes internally, and start work without stopping for mandatory pre-work shared-understanding
+    or `TaskPlan`/`taskRuns` confirmations. They ask the user only for real product decisions, architectural
+    trade-offs, visual/UX choices, external side effects, or safety boundaries that cannot be resolved from the task
+    and codebase. Brief file lists are guidance, not exhaustive edit permissions. Pipelines run one pass of review and
+    gates with no automatic fix loops, polish turns, or `cut_run` / `cut_lane`; on a reviewer `revise` or failed
+    nonmandatory local diagnostic, the orchestrator or coordinator decides whether to fix and re-run or proceed with
+    an attributable explanation or pre-existing/environmental evidence. Mandatory checks cannot be waived. Pre-upgrade
+    Task PR grants without `directStart` retain their original plan-confirmation terms.
     Every role's rules include one shared privacy block (`PRIVACY_RULES`, ADR 0031) after the role and lane rules,
     and before the docs. Private repositories are potentially public. The block is in the shared prompts for every
     project. It requires minimized capture and retrieval; "the user", relative paths, placeholders, and synthetic fixtures
@@ -428,17 +424,14 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     or the architecture doc; a project with no ADR folder gets none. The orchestrator, coordinator, planner, stage
     worker, and reviewer rules each point at those tests.
   - `start_pipeline` `{ brief, pipeline?, name?, bugFix?, review? }`, only in the orchestrator chat (`worker` kind,
-    no run role; ADR 0162). `bugFix` (default `false`) marks a slice that fixes an observed bug (ADR 0206).
-    `review: { tests: TestProof[] }` requests only review and gates for a declined PR (section 8). The tool
-    posts `POST /api/bridge/pipelines` with the tool call id as receipt and ends the turn with `terminate: true`.
-    The run's end arrives later as a message (section 8). `start_pipeline`, `start_lane`, and `revise_lane` read a
-    brief artifact, so they are registered with `executionMode: "sequential"`. Pi then runs every tool call of that
-    assistant message one by one, in order, so an `artifacts_write` of the brief earlier in the same message is done
-    first. The rules also say to call them in the next step after the write's result, in the same turn, and never
-    to end a turn to wait for the user without `request_human_input`.
-  - `cut_run` `{ run, cuts }`, in the same chats as `start_pipeline`, sends leftover cuts of a passed run to that
-    run's worker, then the gates (section 15). The rules say to send leftover cuts with it, and to start a new run
-    only for new work or when it refuses.
+    no run role; ADR 0162, ADR 0265). `bugFix` (default `false`) marks a slice that fixes an observed bug (ADR 0206).
+    `review: { tests: TestProof[] }` requests single-pass independent review and gates without a worker (section 8).
+    The tool posts `POST /api/bridge/pipelines` with the tool call id as receipt and ends the turn with
+    `terminate: true`. The run's end arrives later as a message (section 8). `start_pipeline`, `start_lane`, and
+    `revise_lane` read a brief artifact, so they are registered with `executionMode: "sequential"`. Pi then runs every
+    tool call of that assistant message one by one, in order, so an `artifacts_write` of the brief earlier in the same
+    message is done first. The rules also say to call them in the next step after the write's result, in the same
+    turn, and never to end a turn to wait for the user without `request_human_input`.
   - `recheck_gate` `{ run, failureId }` is for the orchestrator and the lane coordinator, not helpers.
     Inspect the evidence read-only first. A matching failure on the unchanged base is evidence only. A failed
     gate alone is not a bug fix. Changed work needs normal review and gates.
@@ -452,14 +445,11 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     `terminate: true` through `POST /api/bridge/reports` (open to read-only reviewers). Reviewers give a verdict
     (`approve`, `revise`) and findings (`blocking`, `important`, `minor`); the worker lists new tests and existing
     regression tests as `{ name, regression?, proof? }`. A test marked `regression: true` needs `proof`, the
-    workspace artifact path for both runs, or the report answers 400 `bad_report`. For a reviewer's REVISE with
-    findings but none blocking, the tool first asks
-    the Jev classifier (`router.classifier`, through `ctx.modelRegistry.classify`) whether another round is worth
-    it, and adds `earlyStop: { stop, probability }` (stop at P >= 0.7), or `{ stop: false, error }` when the
-    classifier fails (ADR 0140).
-  - Run tools (R7, ADR 0150), by `PI_SPORE_RUN_ROLE`. The coordinator gets `start_lane` `{ name, brief, wave,
-    dependsOn?, cardId?, pipeline?, model?, bugFix? }`, `revise_lane` `{ laneId, brief, model? }`, `cut_lane` `{ laneId, cuts }`, `merge_lane` `{ laneId }`, and
-    `answer_lane` `{ questionId, answer }`, and coordinator rules in place of the orchestrator rules. Of the card
+    workspace artifact path for both runs, or the report answers 400 `bad_report`.
+  - Run tools (R7, ADR 0150, ADR 0265), by `PI_SPORE_RUN_ROLE`. The coordinator gets `start_lane` `{ name, brief, wave,
+    dependsOn?, cardId?, pipeline?, model?, bugFix? }`, `revise_lane` `{ laneId, brief, model? }`, `merge_lane`
+    `{ laneId, explanation?, diagnosticNotes? }`, `decline_lane` `{ laneId, reason }`, and `answer_lane`
+    `{ questionId, answer }`, and coordinator rules in place of the orchestrator rules. Of the card
     tools it gets only `kanban_list_cards`, `kanban_read_card`, and `kanban_add_card` (ADR 0154). A lane agent
     gets `ask_coordinator` `{ question }` in place of `request_human_input`; it files the question and ends the turn
     with `terminate: true`. Lane agents get one more paragraph of rules: ask the coordinator, never the user.
@@ -857,20 +847,20 @@ interface ChangeOps {
 
 ## 8. Pipelines
 
-See [ADR 0006](decisions/0006-declared-pipelines.md), [ADR 0015](decisions/0015-review-rounds.md),
-[ADR 0016](decisions/0016-fail-first-proof.md), [ADR 0199](decisions/0199-proof-by-breaking-the-code.md),
-[ADR 0206](decisions/0206-fail-first-proof-only-for-bug-fixes.md), [ADR 0241](decisions/0241-existing-regression-tests.md),
-[ADR 0140](decisions/0140-pipeline-stage-agents.md),
+See [ADR 0006](decisions/0006-declared-pipelines.md), [ADR 0016](decisions/0016-fail-first-proof.md),
+[ADR 0199](decisions/0199-proof-by-breaking-the-code.md), [ADR 0206](decisions/0206-fail-first-proof-only-for-bug-fixes.md),
+[ADR 0241](decisions/0241-existing-regression-tests.md), [ADR 0140](decisions/0140-pipeline-stage-agents.md),
 [ADR 0158](decisions/0158-revise-lane-is-a-fix-pass.md), [ADR 0162](decisions/0162-orchestrator-starts-pipeline-runs.md),
-[ADR 0178](decisions/0178-parallel-reviews-and-early-gates.md), and [ADR 0187](decisions/0187-pause-and-resume-a-pipeline-run.md). Requirements R6, R4.4,
-R4.9.
+[ADR 0178](decisions/0178-parallel-reviews-and-early-gates.md), [ADR 0187](decisions/0187-pause-and-resume-a-pipeline-run.md),
+and [ADR 0265](decisions/0265-simplify-delegation-and-review.md). Requirements R6, R4.4, R4.9.
 
 The `pipelines` module (not core, requires `projects`, `workspaces`, `agents`, `artifacts`, `attention`,
 `actions`) runs declared pipelines on a workspace. A run needs no coordinator run (R6.8).
 
 Pipeline files are TOML (`smol-toml`, as config.toml): `~/.pi-spore/pipelines/<id>.toml` (source `user`) and
 `<project>/.pi-spore/pipelines/<id>.toml` (source `project`). A project file with the same id wins. The file's `id`
-must equal its file name. A built-in `default` is used when no file has id `default`:
+must equal its file name. All built-in pipelines run single-pass review and gates (ADR 0265). A built-in `default`
+is used when no file has id `default`:
 
 ```toml
 id = "default"
@@ -883,98 +873,29 @@ tier = "route"            # spore/auto (R4.9)
 [[stage]]
 name = "review"
 role = "reviewer"
-rounds = 2                # the most reviewer runs; a fresh read-only agent each round
-early_stop = "jev"        # Jev may end the review early; it never adds a round
-fix_passes = 1            # a REVISE on round 2 gets one fix, with no review after it
 
 [[stage]]
 name = "adversarial"
 role = "adversarial-reviewer"
-with_previous = true      # runs next to review; its findings join the same fix
-rounds = 1
-fix_passes = 1            # a REVISE on the last round gets one fix, with no review after it
+with_previous = true
 
 [[stage]]
 name = "gates"
-with_previous = true      # runs while the reviewers read; runs again after every fix
+with_previous = true      # runs while the reviewers read
 gates = ["check", "test"] # action names from config.toml
 fail_first = "artifact"   # a bug-fix run's regression tests need their proof artifacts (ADR 0206)
 ```
 
-A built-in `light` is used the same way when no file has id `light`. It is `default` without the `adversarial`
-stage. The orchestrator names the pipeline for each slice in the plan the user approves
-(ADR 0162):
-
-```toml
-id = "light"
-
-[[stage]]
-name = "implement"
-role = "worker"
-tier = "route"
-
-[[stage]]
-name = "review"
-role = "reviewer"
-rounds = 2
-fix_passes = 1
-early_stop = "jev"
-
-[[stage]]
-name = "gates"
-with_previous = true
-gates = ["check", "test"]
-fail_first = "artifact"
-```
-
-A built-in `revise` is used the same way when no file has id `revise`. The runs module starts it for `revise_lane`
-(ADR 0158):
-
-```toml
-id = "revise"
-
-[[stage]]
-name = "fix"
-role = "worker"
-worker = "reuse"          # the worker of the previous run gets the brief; no new agent
-
-[[stage]]
-name = "review"
-role = "reviewer"
-rounds = 1
-fix_passes = 1            # a REVISE gets one last fix, with no review after it
-
-[[stage]]
-name = "gates"
-with_previous = true
-gates = ["check", "test"]
-fail_first = "artifact"
-```
-
-A built-in `cut` is not in the workspace's list, and a file with id `cut` never replaces it. Only `Pipelines.cut`
-starts it, for `cut_run` (see "Cut run" below):
-
-```toml
-id = "cut"
-
-[[stage]]
-name = "cut"
-role = "worker"
-worker = "reuse"          # the passed run's worker makes the cuts; no review
-
-[[stage]]
-name = "gates"
-gates = ["check", "test"]
-fail_first = "artifact"
-```
+A built-in `light` is used the same way when no file has id `light` (`default` without `adversarial`), and a
+built-in `revise` reuses the previous run's worker (`worker = "reuse"`) for follow-up fixes with one review and
+gates pass (ADR 0158, ADR 0265).
 
 - Checks: unknown keys, keys of the other stage kind, and bad values are 422 `bad_pipeline` naming the file. The
   first stage, and only it, is the `worker` stage. A stage sets `model` (`provider/id`) or `tier`, or neither (the
   role default). Only `tier = "route"` is built; other tiers are an error that says so. `model` is refused in
   project files (R17.3). `worker = "reuse"` is allowed only on the worker stage, and not with `model` or `tier`.
-  `rounds` defaults to 1, `fix_passes` (0 or 1) to 0. `polish` (a boolean, reviewer stages only) defaults to
-  `true`, so no file needs the key; `polish = false` keeps that stage's findings out of the polish turn (ADR 0209).
-  A per-stage thinking level is not built (R6.1); it comes from the role default.
+  Legacy keys (`rounds`, `fix_passes`, `early_stop`, `polish`, `min_strength_over`) are accepted on parse and ignored
+  at runtime (ADR 0257, ADR 0265). A per-stage thinking level is not built (R6.1); it comes from the role default.
 - **Parallel groups** (ADR 0178). A reviewer or gate stage with `with_previous = true` joins the group of the stage
   before it; `stageGroups` in `@pi-spore/shared` lists the groups. The key on the worker stage or the stage right
   after it is 422 `bad_pipeline`. `default` groups `review`, `adversarial`, and `gates`.
@@ -1177,65 +1098,25 @@ fail_first = "artifact"
   note. A restart or another wake does not mark the turn, so it only blocks again. Retry also works while such a wake
   runs the blocked step again: it marks the turn and wakes the job, so the step runs once more after it settles.
   Failed turns do not count as rounds.
-- **Review rounds** (R6.3, R6.4). Round r starts a fresh reviewer with the brief, the manifest with proof paths, and
-  a diff artifact `pipelines/<run>/<stage>-<r>.diff` (commits since the base, then uncommitted and untracked files,
-  from the provider's `changes`). The prompt names the run's kind (bug fix or not) and asks for each test the brief
-  suggests. On a bug-fix run reviewers open each proof and check both runs. Missing regression coverage, missing
-  proof, unrelated or intermittent failures and a missing pass for the same test are blocking findings. Both
-  prompts name the brief's Out of scope part (the trust boundary, the defences and features not to add, the code to
-  match) and treat code the brief did not ask for as `important`, with a revise verdict. The adversarial prompt also
-  asks for real harm within the brief's scope that is not handled or not tested, never for a defence the brief puts
-  out of scope, and not for tests of minor cases; it raises a scope it thinks wrong as one `minor` finding to the
-  orchestrator (ADR 0207). Each prompt has a size line: the lines the change adds in
-  test files and in other files, summed from the provider's file list (test files by path: `.test.`, `.spec.`,
-  `Tests.cs`, or a `test-fixtures`, `__tests__`, or `Tests` folder). It is information, not a gate; it is left out
-  without version control and for a reviewer that takes a failed review over (ADR 0207).
-  Round 1 also gets the worker's task report summary, so the reviewer can read why a suggested test changed.
-  From round 2 on, the prompt also has the previous round's summary and findings and
-  the worker's fix report. It tells the reviewer to check each earlier finding first, to answer REVISE only for a
-  bug, a wrong test, a missing test of the golden path or of a harmful failure, a regression, a break of
-  the brief, or code the brief did not ask for, to list style, naming, wording, and taste as
-  `minor`, and to rate a new finding the previous round could have raised `important` at most. APPROVE ends the
-  stage. REVISE sends the findings to the same worker as a fix
-  turn, then round r + 1. Jev ends the stage after that fix instead when the stage has `early_stop = "jev"`, the
-  report's `earlyStop.stop` is true, and no finding is blocking. A REVISE on the last round gets one last fix with
-  `fix_passes = 1` (it answers each finding, see "Last fix" below); otherwise the run is `waiting_user` with a `pipeline-round-limit` approval on Home for the asking
-  chat. Its title names the workspace, and for a lane the run and the lane id; the runs module gives pipelines that
-  lookup through `Pipelines.setLaneLookup`, because runs requires pipelines. The reason lists the findings with their
-  severity. The subject is `{ runId, stage, action }`, filed with `action: "fix"`. Its `decided` hook, in the
-  decision's transaction, acts on the choice: `fix` starts one last fix turn with no review after it, then the stage
-  ends; `accept` ends the stage without a fix; decline stops the run. Home shows the three as buttons, fix first.
-- **Last fix** (ADR 0214). A fix turn is last when no member is open in the round after it
-  (`openMembers(..., round + 1)` is empty); `startFix` callers and the report check compute it the same way, so no
-  column holds it. Every fix prompt numbers its findings across stages, and a last fix with findings asks the worker
-  to fix each finding inside the brief's scope and to decline one the brief puts out of scope, or that is wrong, with
-  one line; a red gate is always fixed. Its numbered findings are, for each member in `fix_for` in stage order, every
-  finding of that member's live review of the turn's round. `answerableCount` counts them, as it counts a polish
-  turn's and a cut run's cuts, and `checkResponses` validates all three the same way: `responses` on any other turn
-  (a fix that is not last, a task of a run without cuts, a review) is 400 `bad_report`, and the first last-fix report
-  that leaves a number out gets the one 409 `missing_responses`. Any severity may be declined. The gates still run once
-  more after it, and a red one still fails the run.
-- **Polish turn** (ADR 0209). When `decide` finds no REVISE and no red gate in the group's round, and every
-  reviewer member's last live review is an APPROVE, it collects the `important` and `minor` findings of those reviews
-  from the members whose stage has polish on, in stage order. With none the group ends. Otherwise the run's worker
-  gets one turn of kind `polish` in that round, at the group's first stage index, with `fix_for` naming the members
-  that gave findings. Its prompt numbers the findings across members, with stage, severity, title, file, and line,
-  and says they are optional: fix the ones worth it, decline the rest with one line each, keep the change small. The
-  report's `responses` give `{ finding, status: "fixed" | "declined", reason? }` per number. `responses` on another
-  turn, a number with no finding, a number given twice, or a decline with no reason is 400 `bad_report`. The first
-  polish report that leaves a number out is refused with 409 `missing_responses` naming the numbers (column
-  `responses_reminded`); the next is taken. For rounds the polish counts as the round's last fix: no gate runs while
-  it is open, gates in the group run once more after it, a red one ends the run `failed`, and no review follows.
-  A later gate stage runs after it, because the group ends only when it reported. Retry and Fresh agent treat a
-  failed polish turn as a failed fix turn; the fresh worker gets the worker stage's model. A group that ends through
-  a fix (a REVISE, a Jev stop, a last fix, an accepted round limit, or a red gate) gets no polish.
-- **Parallel review rounds** (ADR 0178). A group runs in rounds. Round r starts every open member in one commit; all
-  of them read one diff, rendered once and written as each member's `<stage>-<r>.diff`. Round 1 opens every member.
-  Round r + 1 opens each member that said REVISE in round r, has rounds left, and was not stopped by Jev. When every
-  review of the round reported, one fix turn holds every REVISE, each under its stage name. The fix row has the
-  group's first stage index and `fix_for`, the member names (view `fixFor`). The round rules above apply per member.
-  One round-limit approval lists every member at its limit; accept drops their findings from the fix. A gate
-  member runs every round; its red gates join the round's one fix, and accept keeps them.
+- **Single-pass review and responsible-agent decisions** (R6.3, R6.4, ADR 0265). Every review/gate group runs a
+  single pass. Each reviewer runs in a fresh read-only chat with the brief (plus original root brief on follow-up
+  passes), the complete diff artifact, test manifest and proof paths, added-line summary, and worker report summary.
+  Reviewers check why every changed file belongs, accept necessary supporting changes even if not predicted, and push
+  back on unrelated refactors, speculative abstractions, incidental formatting, unnecessary dependencies, and
+  unrequested behavior. `approve` with green gates passes the run; any `revise` verdict or red gate ends the run
+  `failed` and delivers findings to the owning chat with no automatic fix turn, polish turn, Jev check, or round-limit
+  approval. (A minimal legacy handler resolves any pre-upgrade open `pipeline-round-limit` approval cleanly.)
+  - When a run ends `failed` on `revise` or on a completed nonzero nonmandatory local-only diagnostic (defined solely
+    in `.pi-spore/config.local.toml` on a user pipeline; mandatory checks `check`, `test`, tracked `config.toml`
+    actions, built-in/project gates, and coordinator `run.gates` are never `localOnly`), the orchestrator or
+    coordinator may accept it at PR filing or lane merge with a short `explanation` and/or `diagnosticNotes`. The
+    server stores that `ReviewDecision` in `pipelines_runs.decision` strictly attributed to the caller's role
+    (`orchestrator` or `coordinator`) and agent ID, while preserving original `revise` verdicts, findings, actual
+    worker summaries, and failed check/pipeline statuses untouched.
+  - Ordinary review runs on clean Git branches also capture comparison evidence so unchanged commits reuse valid
+    review and gate evidence without repeat review (including after a PR decline with title or body edits only).
+    Follow-up `revise` and cumulative review runs automatically retain earlier contributing tests and regression proof
+    links across single workspaces and integrated run lanes.
 - **Working label.** While a run is `running`, the pipelines module marks its chat with `Agents.setWorkingFor`, and
   its workspace with `Agents.setWorkspaceWorkingFor`, so Home and the workspace list do not show them as done:
   `Pipeline: <stages of the group, joined with ", ">`, with `, round <n>` from round 2 of a review stage, or
@@ -1410,8 +1291,8 @@ The `runs` module (not core, requires `projects`, `workspaces`, `agents`, `artif
   the run's settings override (section 13); the run workspace and every lane workspace get it, with source `run`.
 - **Coordinator.** A launch hook gives a `worker`-kind chat in a run workspace `PI_SPORE_RUN_ROLE=coordinator` and
   the allowlist `read,grep,find,ls,request_human_input,ask_project_agent,artifacts_list,artifacts_read,artifacts_write,
-  kanban_list_cards,kanban_read_card,kanban_add_card,start_lane,revise_lane,cut_lane,recheck_gate,merge_lane,decline_lane,
-  answer_lane,review_task_pr,open_run_pr,run_status,start_helper`: no write or shell tools, and no `subagent` (ADR 0194). Its token is not read-only, so it writes artifacts and calls the
+  kanban_list_cards,kanban_read_card,kanban_add_card,start_lane,revise_lane,recheck_gate,merge_lane,decline_lane,
+  answer_lane,review_task_pr,open_run_pr,run_status,start_helper`: no write or shell tools, and no `subagent` (ADR 0194, ADR 0265). Its token is not read-only, so it writes artifacts and calls the
   run routes. The hook also gives `role: "coordinator"` (`LaunchContext.role`, ADR 0181), so the coordinator starts
   on `subagents.agentOverrides.coordinator`, else `orchestrator`, else Pi's default. The chat row's role stays
   `orchestrator`. Every agent in a lane workspace gets `PI_SPORE_RUN_ROLE=lane`.
@@ -1474,10 +1355,12 @@ The `runs` module (not core, requires `projects`, `workspaces`, `agents`, `artif
     run with every lane `merged` or `declined`, one merged, tells the coordinator to call `open_run_pr`.
   - States: `approval`, `waiting`, `starting`, `running`, `passed`, `failed`, `declined`, `merging`, `merged`,
     `cancelled`.
-- **Merge** (ADR 0150). `merge_lane` takes a `passed` lane (409 `lane_not_mergeable`), makes it `merging`, and
+- **Merge** (ADR 0150, ADR 0265). `merge_lane` takes a `passed` lane, or a `failed` lane whose single-pass review
+  disagreement or completed nonzero local-only diagnostic is validly accepted with `explanation` / `diagnosticNotes`
+  via `PipelinesKey.acceptLaneReview` (409 `lane_not_mergeable` otherwise). It makes the lane `merging` and
   starts job `runs.merge`, keyed by the run, so merges go one at a time. `merge` aborts any merge a restart left,
   then merges the lane line into the run worktree without a commit. A lane line that adds nothing to the run line
-  (an empty `integrate.diff`) is not merged: the lane goes back to `passed` with the message
+  (an empty `integrate.diff`) is not merged: the lane goes back to its prior `passed` or `failed` state with the message
   `empty lane: its branch adds no commits`, and the coordinator is told that its worker may have left work
   uncommitted (ADR 0195). `finish` still skips the commit when the diff is empty, because then a restart already made
   it. A conflict aborts, puts the lane back to
@@ -1530,9 +1413,11 @@ The `runs` module (not core, requires `projects`, `workspaces`, `agents`, `artif
   in that workspace and only the merge is committed, so what a gate's tool changed there stays behind, and the
   coordinator cannot commit it. The check runs when the coordinator asks, not when the user approves, and pi-spore
   never commits, stages, or reverts those files itself. The refusals run again when it files, so a cancel or a second
-  request in between leaves one approval and no orphan. It files a `run-pr` approval with the title, body, base, and
-  head (the run line); its reason names each declined lane and its reason, and the tool ends the turn. On approve,
-  where the user may edit the title and body only (422 `approval_run_changed`), the runs module opens the PR through
+  request in between leaves one approval and no orphan. It files a `run-pr` approval with the title, body, base,
+  head (the run line), trusted server `evidence` (when available), and separate `declinedLanes` (`{ id, name, reason }`,
+  kept outside `approval.reason` and `evidence`); the tool ends the turn. On approve, where the user may edit the title
+  and body only (422 `approval_run_changed`, including any edit to `evidence` or `declinedLanes`), the runs module opens
+  the PR through
   the opener the github-pr module sets with `RunsKey.setPrOpener`, the same path as the PR tab's publish, and the run
   becomes `finished`.
   Without that module the approve is 409 `pr_not_supported` and the approval stays open. The outcome or the
@@ -3091,43 +2976,18 @@ R11.
   pending inspection, takeover, withdrawal for changed tips, dispatch or the original manual controls.
   Status checks the live planner, workspace, run and exact linked card set and text, not the board columns.
   Listing companions starts none. This is not a review, a live remote check or permission to send.
-  - The bridge records the first delegated card and chat at start. Only the original owner can attach
-    `taskRuns` to a plan confirmation for that grant. Only a plan with these named task runs can use
-    `request_human_input` with `homePlan` to file the versioned confirm directly on Home. `ask_project_agent` keeps the ordinary
-    eligibility and fallback rules. The server shows the fixed scope and named work, lanes and review pipelines
-    with the public summary and Yes action. Attention reads the typed decisions, not chat messages. A plan
-    without named runs cannot cover work. Keep amendments in new files; all approved versions must still match.
-    An amendment that repeats the same work name, pipeline and brief path counts as one scheduled run.
-    A conflicting definition blocks review. Each run stays bound to the plan recorded at launch.
-  - Only a validated Home confirm `No` for a task marks a decline; legacy negative resolutions and free text remain
-    feedback (ADR 0264). Before the first approved task plan, a replacement may follow marked declines only when
-    serialized submission linked each immediately preceding task request and selection proves the same project,
-    workspace, requester chat, start approval, primary card and optional run. Require current, answered evidence
-    and unbroken links in stored task order; missing, conflicting, stale or ambiguous evidence blocks. The first
-    valid Yes may use either approval path. Return only approved plans without prefix metadata, retain amendments,
-    and keep later declines blocking. No later Yes retroactively binds work.
-  - Attach the workspace plan or actual run spec first. Name and attach the workspace brief for each work,
-    lane, review or update run. The executed brief must match its approved path and hash. For a lane also
-    name its card if any. The runs module records the matching approval at lane start and the integration commit at
-    merge. After a revision, verify the first pipeline's brief against the path in that launch approval, not the
-    latest fix brief. Include all pipeline manifests and require the latest run to pass.
-    The pipeline records the work approval at start, even when it cannot certify the result. No retroactive
-    coverage. Missing, ambiguous, changed or partial evidence goes manual.
-  - `TaskPrReviewsKey.taskPrEvidence(workspaceId, expectedDigest?)` returns only the newest exact passing
-    certification. Supply the proposal digest again for revalidation. The GitHub module's server-only `taskPrRemote`
-    resolver uses `GitPublicationKey` to check a single remote, matching canonical GitHub fetch and push destinations,
-    full remote OIDs and forward ancestry from the previous base. It refuses URL rewrites and redirects. It verifies
-    the canonical GitHub repository and absence of the new branch and prior PR before publication. No bridge request
-    supplies these facts. For updates it verifies the tracked PR and posted tip. Only the user's confirmation
-    of the exact reviewed update authorizes a push (section 11e).
-  - An eligible normal pipeline can cover the full comparison. Otherwise `review_task_pr` needs an approved
-    named `review` or `update` and the active original orchestrator or coordinator. It starts at stage one on
-    a clean, owned final checkout. All lanes must be merged and covered, including those without cards. No worker,
-    fix, polish or cut. A later update also compares against the posted head. Coverage requires complete diffs,
-    unchanged artifacts, test manifests and regression proofs, session and model provenance, every configured
-    reviewer approving without blocking findings, and all declared gates including check and test on this commit.
-    Non-blocking findings stay visible in the task PR proposal. A different tip needs fresh review.
-    A certificate grants no publication or merge permission.
+  - For new Task PR grants (`directStart: true`, ADR 0265), the user-approved start scope snapshot authorizes work
+    directly without mandatory pre-work `TaskPlan`/`taskRuns` confirmation. Orchestrators and coordinators may adapt
+    slice structure, lanes, and corrective work within the approved task scope. Pre-upgrade grants without
+    `directStart` preserve their original plan-confirmation, amendment, and replacement-prefix rules (ADR 0254,
+    ADR 0264).
+  - `TaskPrReviewsKey.taskPrEvidence(workspaceId, expectedDigest?, acceptance?)` certifies either a clean passing
+    cumulative review or a single-pass review where a `revise` verdict or completed nonzero nonmandatory local-only
+    diagnostic is validly documented under the responsible agent's identity. Original verdicts, findings, worker
+    summaries, responsible-agent explanations, and local diagnostic notes are included in the Project Agent's
+    inspection packet so the Project Agent exercises engineering judgment within the user's publication ceiling
+    without automatic Home fallback solely because of a `revise` verdict or local diagnostic failure. Mandatory checks
+    and all genuine security, ceiling, and revocation boundaries remain strictly enforced.
 - **Delegated work notices** (R11.8). For a planner's approved start, Kanban sets `kanban_cards.delegated`
   with the link and brief for an ordinary workspace or a non-cancelled coordinator run in the same project.
   New and existing targets count. Linking a card to a lane preserves an approved start on the same run

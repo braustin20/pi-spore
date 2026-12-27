@@ -603,35 +603,6 @@ describe("a lane", () => {
   });
 });
 
-describe("the review round limit of a lane", () => {
-  it("names the workspace, the lane, and the run in the approval", async () => {
-    const server = await start({
-      script: {
-        worker: [{ summary: "Done" }],
-        reviewer: [{ summary: "Still wrong", verdict: "revise", findings: [] }],
-      },
-    });
-    writeFileSync(
-      join(server.paths.root, "pipelines", "limit.toml"),
-      `${IMPLEMENT.replace('id = "p"', 'id = "limit"')}\n[[stage]]\nname = "review"\nrole = "reviewer"\nrounds = 1\n`,
-    );
-    const { projectId } = await project(server, "roundlimit");
-    const { run, coordinator } = await createRun(server, projectId, "roundlimit");
-    const lane = await startLane(run, coordinator, "feature", { pipeline: "limit" });
-
-    await until(async () =>
-      (await openApprovals(server)).some((entry) => entry.kind === "pipeline-round-limit"),
-    );
-
-    const approval = (await openApprovals(server)).find(
-      (entry) => entry.kind === "pipeline-round-limit",
-    );
-    expect(approval?.title).toBe(
-      `Review round limit in workspace "feature", lane "feature" (${lane.id}) of run "roundlimit": stage "review" of pipeline limit`,
-    );
-  });
-});
-
 describe("the lane model approval", () => {
   it("files a lane-model approval for a tier above the worker default; approve starts the lane", async () => {
     const server = await start();
@@ -771,7 +742,10 @@ describe("decline_lane", () => {
     const filed = await runs.requestPr(coordinator, { title: "Ship it", body: "" });
     const [approval] = await openApprovals(server);
     expect(approval?.id).toBe(filed.id);
-    expect(approval?.reason).toContain('Declined lane "dropped": redone in the kept lane.');
+    expect(approval?.reason).not.toContain("redone in the kept lane");
+    expect(approval?.subject).toMatchObject({
+      declinedLanes: [{ name: "dropped", reason: "redone in the kept lane" }],
+    });
   });
 
   it("refuses a lane that is not waiting, passed, or failed with 409, and a stranger lane with 404", async () => {

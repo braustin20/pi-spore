@@ -333,9 +333,6 @@ describe("the run PR", () => {
     await expect(
       runs.reviseLane(caller, { laneId: lane.id, brief: "repair.md" }),
     ).rejects.toMatchObject({ code: "conflict_bound" });
-    await expect(runs.cutLane(caller, { laneId: lane.id, cuts: ["edit"] })).rejects.toMatchObject({
-      code: "conflict_bound",
-    });
     const publish = projects.vcsFor(await projects.get(run.projectId)).publish;
     if (!publish) throw new Error("Missing Git publisher");
     const push = publish.push.bind(publish);
@@ -482,10 +479,10 @@ describe("the run PR", () => {
     expect(git(origin, "rev-parse", run.line)).toBe(headOid);
   });
 
-  it("accepts an ordinary PR resolution with reviewed linear fixes but refuses reversed parents", {
+  it("accepts an ordinary PR resolution in one pass and refuses reversed parents", {
     timeout: 15_000,
   }, async () => {
-    const server = await start({ script: { ...script, reviewer: ["hang", approve] } });
+    const server = await start({ script: { ...script, reviewer: [approve] } });
     const { projectId, folder } = await project(server, "ordinary", GREEN);
     const origin = join(scratch, "ordinary.git");
     git(scratch, "init", "-q", "--bare", origin);
@@ -525,7 +522,7 @@ describe("the run PR", () => {
       expect(run.pipelineId).toBe("pr-conflict");
       expect(run.stages).toMatchObject([
         { role: "worker", tier: "route" },
-        { role: "reviewer", rounds: 4 },
+        { role: "reviewer" },
         { gates: ["check", "test"], with_previous: true },
       ]);
       const status = async () =>
@@ -560,30 +557,6 @@ describe("the run PR", () => {
         const reviewer = (await status()).turns.at(-1);
         if (!reviewer) throw new Error("Missing reviewer");
         await deliveredWith(server, reviewer.agentId, "Inspect the result against both");
-        git(origin, "update-ref", "refs/heads/main", headOid);
-        await json(
-          await asAgent(server, reviewer.agentId, id)("POST", "reports", {
-            turn: reviewer.id,
-            ...revise,
-          }),
-        );
-        await until(async () => !!(await status()).blocked);
-        expect((await status()).turns.at(-1)?.kind).toBe("review");
-        git(origin, "update-ref", "refs/heads/main", baseOid);
-        const job = server.services.jobs
-          .list({ kind: "pipelines.stage", key: id })
-          .find((job) => job.error);
-        if (!job) throw new Error("Expected a blocked fix");
-        server.services.jobs.retry(job.id);
-        await until(async () => (await status()).turns.at(-1)?.kind === "fix");
-        writeFileSync(join(path, "a.txt"), "base edit + feature\n");
-        git(path, "commit", "-qam", "linear fix");
-        await json(
-          await report("POST", "reports", {
-            turn: (await status()).turns.at(-1)?.id,
-            summary: "Fixed",
-          }),
-        );
       }
       await until(async () => (await status()).state !== "running");
       expect((await status()).state).toBe(reversed ? "failed" : "passed");

@@ -35,53 +35,37 @@ agents across Git projects, with first-class Unity support. Read these before ch
   on that PR's approval and the PR is ready (ADR 0164), or for one unchanged reviewed task PR under an explicit
   start grant and a matching Project Agent decision (ADR 0263). No grant lets an agent push or merge.
 
-## Delegation (ADR 0120, ADR 0162, ADR 0244, ADR 0250)
+## Delegation (ADR 0120, ADR 0162, ADR 0244, ADR 0250, ADR 0265)
 
 **Project Agents** follow `pi-extensions/spore-bridge/prompts/project-agent.md` or the override at
 `<PI_SPORE_HOME>/project-agent.md`. Prefer Kanban cards, dedicated workspaces and pipelines for substantial
-implementation. Investigate directly. Make, test and repair changes directly when appropriate or requested.
+implementation. Investigate directly. Make, test and repair changes directly when appropriate or requested. For
+delegated Task PRs, inspect the complete evidence packet—including any reviewer disagreement or local diagnostic
+evidence—and exercise engineering judgment within the user's publication ceiling.
 
 **Workspace orchestrators and coordinators** follow the delivery rules below:
 
-- The orchestrator plans and checks. Normally the pipeline writes the feature code: one slice is one `start_pipeline`
-  run, its worker on `spore/auto`. The orchestrator may write failing tests first, edit docs and make tiny corrections.
-- `scout` and `researcher` remain read-only helpers; a `reviewer` is not a routine plan prerequisite and runs when
-  explicitly requested. After drafting the full plan with `artifacts_write`, ask once with one final bulleted
-  shared-understanding confirm on Home, except for the delegated plan below. The plan's Yes covers implementation,
-  runs, fixes and cuts within its named scope, even small jobs; No starts nothing. Reconfirm only material scope,
-  design or pipeline changes. Coordinator actions use the same confirm. Pipeline reviews, tests, gates, required
-  visual comparisons and separate GitHub, model and Unity permissions remain in force.
-- Only for a Project Agent–requested, user-approved start of this specific card: after resolving choices, use
-  `ask_project_agent` with `cardId` and `plan` for settled work following established patterns, including production
-  code or coordinator plans. Attach the workspace plan or draft spec first. Require independent pipeline review and
-  all gates. Keep explicit user review, post-decline refinements, unsettled design, security or data risks, new public
-  contracts, material scope changes, conflicts and missing safeguards direct with the user. Stop and wait; the server
-  handles Home fallback. Only the Project Agent's explicit plan Yes or the user's Yes covers that exact version,
-  action and named runs. No, feedback, failure, silence and advice grant nothing. A spec alone grants no lanes.
-- For a start with a task PR ceiling, keep the exact card scope. Before plan Yes attach the plan or spec first,
-  then every named brief. Include `taskRuns` for work or lanes and final review. Use `ask_project_agent` or
-  `request_human_input` with `homePlan` for direct user review. Require cumulative review and all gates on the
-  exact final branch or integration. Use approved `review_task_pr` when needed. File one PR request and wait for
-  the Project Agent decision or Home fallback. Never push updates; the user confirms each reviewed push.
-- Only after an actual `workspace-pr` decline may the requesting ordinary orchestrator refine code directly. Not a
-  pending request, review verdict or failed run. A bare decline starts nothing. Answer feedback here, not through
-  the Project Agent. Get one named refinement agreement on Home as above, including allowed routes, pipeline and
-  checks. It covers successive in-scope tweaks. Follow user preference; otherwise use judgment between hands-on
-  edits with quick checks and normal delegation. One writer. Keep required visual comparisons and commit checks.
-- Before proposing changed work again, get independent review and gates on the full PR. An exact passing normal
-  pipeline after decline counts. Otherwise use `start_pipeline` with the selected pipeline, a cumulative brief
-  and `review: { tests: [...] }`, including regression proofs and `bugFix` for bugs. No worker or cut in this run.
-  Resolve findings within the agreement and repeat on the final clean commit. Only by direction, refile unchanged
-  work with revised text without new code review. Always get fresh publication approval.
-- One brief per run: one outcome, the files it may edit, one example of the pattern, the invariants, a short Out of
-  scope part (trust boundary, defences and features not to add, code to match), the tests (few), one pass or
-  fail command. One run per workspace at a time; wait for its end message.
-- After each run that passes, read the real diff and check it for conciseness: extra validation, duplicated types,
-  code that skips an existing seam, changes outside the brief, tests of trivial behavior, and comments that restate
-  the code or cite documents are cuts. The reviewers and the last fix check conciseness too, so read the end message
-  first and cut only what they left. For runs with workers, send the exact cuts with `cut_run`. It gives them to
-  that worker, then the gates. Start a new implementation run only for new work or when `cut_run` refuses. After
-  three runs, re-split the task or take it over.
+- The user-approved card start and scope snapshot authorize implementation. Do not stop for mandatory pre-work plan
+  or `taskRuns` confirmations on clear work (only pre-upgrade Task PR grants retain their original plan-confirmation
+  terms). Ask the user only when a real product decision, architectural trade-off, visual/UX choice, external side
+  effect, or safety boundary cannot be resolved from the task and codebase.
+- Normally the pipeline writes feature code: one slice is one `start_pipeline` run (or one `start_lane` in a
+  coordinator run), its worker on `spore/auto`. Briefs describe the outcome, constraints, invariants, and suggested
+  tests; file lists are guidance, not exhaustive edit permissions. The orchestrator may write failing tests first,
+  edit docs, and make small direct adjustments, while keeping independent review and mandatory gates on the final
+  commit before opening or updating a PR.
+- Every pipeline runs one single pass of independent review and gates—no automatic fix loops, Jev early-stop,
+  automatic polish turns, mandatory worker finding-response checklists, or `cut_run` / `cut_lane`.
+- When a reviewer returns `revise` or a nonmandatory local-only diagnostic fails, the pipeline ends `failed` and
+  reports the findings to the owning chat. Decide whether to fix and re-run (`revise` or a new run) or proceed with
+  a short attributable explanation (for `revise`) or pre-existing/environmental evidence (for a completed nonzero
+  local-only diagnostic). Mandatory checks (`check`, `test`, tracked `.pi-spore/config.toml` actions, project or
+  built-in gates, coordinator `run.gates`, and protected GitHub checks) cannot be waived.
+- Unchanged clean commits reuse valid review and gate evidence (including after a PR decline with title or body
+  edits only). Any commit change, base move, or dirty worktree requires fresh independent review and checks on the
+  final commit before resubmission. Keep publication, model, and Unity approvals separate.
+- `scout` and `researcher` remain read-only helpers for exceptionally large investigations; investigate directly by
+  default. One pipeline run per workspace at a time; wait for its end message.
 
 ## Module rules
 

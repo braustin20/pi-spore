@@ -9,15 +9,12 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   DONE,
   FINDING,
-  FIX,
   getRun,
   holdJobs,
   IMPLEMENT,
   kinds,
-  LAST_FIX,
   LIMIT,
   modelOf,
-  REVISE,
   reminderOf,
   runUntil,
   said,
@@ -188,28 +185,6 @@ describe("a stage agent whose turn failed", () => {
     expect((await agentOf(server, failed.agentId)).deliveryError).toBeUndefined();
   });
 
-  it("gives a refused fix turn to a fresh worker, and the next review round runs", async () => {
-    const server = await start({
-      env: scriptEnv({
-        worker: [DONE, { error: LIMIT }, FIX],
-        reviewer: [{ summary: "Not yet", verdict: "revise", findings: [FINDING] }, APPROVE],
-      }),
-    });
-    const { run } = await blockedRun(server, "refused-fix", withReview("rounds = 2"));
-    expect(kinds(run)).toEqual(["task1", "review1", "fix1"]);
-
-    await freshAgent(server, run.id);
-    await until(async () => (await getRun(server, run.id)).state === "passed");
-
-    const passed = await getRun(server, run.id);
-    expect(kinds(passed)).toEqual(["task1", "review1", "fix1", "fix1", "review2"]);
-    const [task, , failedFix, fix] = passed.turns as PipelineTurn[];
-    expect(failedFix?.error).toContain(LIMIT);
-    expect(fix?.agentId).not.toBe(task?.agentId);
-    expect(passed.workerAgentId).toBe(fix?.agentId);
-    expect(fix?.report?.summary).toBe(FIX.summary);
-  });
-
   const NPM_TEST = { error: LIMIT, calls: [{ name: "bash", arguments: { command: "npm test" } }] };
   const firstMessage = async (server: TestServer, agentId: string) =>
     (await chat(server, agentId)).find((message) => message.startsWith("user: ")) as string;
@@ -250,63 +225,6 @@ describe("a stage agent whose turn failed", () => {
     expect(note).toContain("Uncommitted:\n(none)");
     expect(note).toContain("## Brief");
     expect(note).not.toContain("Retry tells the same agent");
-  });
-
-  it("gives the fresh worker of a fix turn a handoff note before the findings", async () => {
-    const server = await start({
-      env: scriptEnv({
-        worker: [DONE, NPM_TEST, FIX],
-        reviewer: [{ summary: "Not yet", verdict: "revise", findings: [FINDING] }, APPROVE],
-      }),
-    });
-    const { run } = await blockedRun(server, "handoff-fix", withReview("rounds = 2"));
-
-    await freshAgent(server, run.id);
-    const passed = await passedRun(server, run.id);
-
-    const fix = passed.turns[3] as PipelineTurn;
-    expect(fix).toMatchObject({ kind: "fix", attempts: 2 });
-    const note = await firstMessage(server, fix.agentId);
-    expect(note).toContain("This is attempt 2 of this turn.");
-    expect(note).toContain('- bash {"command":"npm test"}');
-    expect(note).toContain("(no version control shows the changes)");
-    expect(note).toContain('The reviewer of stage "review" asked for changes.');
-    expect(note).toContain("1. [important] Missing null check (a.txt:2)");
-  });
-
-  it("hands the latest failed fix worker's work to the next fresh worker", async () => {
-    const CHECK = {
-      error: LIMIT,
-      calls: [{ name: "bash", arguments: { command: "npm run check" } }],
-    };
-    const server = await start({
-      env: scriptEnv({
-        worker: [DONE, NPM_TEST, CHECK, FIX],
-        reviewer: [{ summary: "Not yet", verdict: "revise", findings: [FINDING] }, APPROVE],
-      }),
-    });
-    const { run } = await blockedRun(server, "handoff-fix-twice", withReview("rounds = 2"));
-    await freshAgent(server, run.id);
-    await until(async () => {
-      const again = await getRun(server, run.id);
-      return again.turns.length === 4 && again.blocked !== undefined;
-    });
-    const second = (await getRun(server, run.id)).turns[3] as PipelineTurn;
-
-    await freshAgent(server, run.id);
-    const passed = await passedRun(server, run.id);
-
-    expect(kinds(passed)).toEqual(["task1", "review1", "fix1", "fix1", "fix1", "review2"]);
-    const fix = passed.turns[4] as PipelineTurn;
-    expect(fix).toMatchObject({ kind: "fix", attempts: 3 });
-    const note = await firstMessage(server, fix.agentId);
-    expect(note).toContain("This is attempt 3 of this turn.");
-    expect(note).toContain(`Its session file: ${sessionOf(server, second.agentId)}`);
-    expect(note).toContain('- bash {"command":"npm run check"}');
-    expect(note).not.toContain('"npm test"');
-    expect((await agentOf(server, second.agentId)).title).toBe("review (failed)");
-    const first = passed.turns[2] as PipelineTurn;
-    expect((await agentOf(server, first.agentId)).title).toBe("implement (failed)");
   });
 
   const continueOf = (turnId: string, failure: string, attempt: number) =>
@@ -457,25 +375,6 @@ describe("a stage agent whose turn failed", () => {
     expect(kinds(passed)).toEqual(["task1", "review1"]);
     expect(passed.turns[1]).toMatchObject({ id: review.id, agentId: review.agentId, attempts: 2 });
     expect(passed.turns[1]?.report?.verdict).toBe("approve");
-  });
-
-  it("continues the same worker in a fix turn on Retry", async () => {
-    const server = await start({
-      env: scriptEnv({
-        worker: [DONE, { error: LIMIT }, FIX],
-        reviewer: [{ summary: "Not yet", verdict: "revise", findings: [FINDING] }, APPROVE],
-      }),
-    });
-    const { run } = await blockedRun(server, "continue-fix", withReview("rounds = 2"));
-    const fix = run.turns[2] as PipelineTurn;
-
-    await retry(server, run.id);
-    const passed = await passedRun(server, run.id);
-
-    expect(kinds(passed)).toEqual(["task1", "review1", "fix1", "review2"]);
-    expect(passed.turns[2]).toMatchObject({ id: fix.id, agentId: fix.agentId, attempts: 2 });
-    expect(fix.agentId).toBe(run.turns[0]?.agentId);
-    expect(passed.turns[2]?.report?.summary).toBe(FIX.summary);
   });
 
   it("continues a worker that ended its turn twice without a report", async () => {
@@ -664,83 +563,60 @@ describe("pause and resume", () => {
   const reportAs = async (server: TestServer, turn: PipelineTurn, body: object, ws: string) =>
     json(await asAgent(server, turn.agentId, ws)("POST", "reports", { turn: turn.id, ...body }));
 
-  it("starts no round 2 reviewer while a fix turn's report waits, and goes on after Resume", async () => {
+  it("holds completion while a review's report waits during Pause, and finishes after Resume", async () => {
     const server = await start({
-      env: scriptEnv({ worker: [DONE, "hang"], reviewer: [REVISE, APPROVE] }),
-    });
-    const { workspaceId } = await workspace(server, "pause-fix");
-    userPipeline(server.paths.root, "p", withReview("rounds = 2"));
-    const { run } = await json<{ run: PipelineRun }>(await startRun(server, workspaceId), 201);
-    await until(async () => (await getRun(server, run.id)).turns.length === 3);
-
-    const paused = await json<{ run: PipelineRun }>(await pause(server, run.id));
-    expect(paused.run).toMatchObject({ state: "running", paused: true });
-    const fix = (await getRun(server, run.id)).turns[2] as PipelineTurn;
-    await settleAfter(server, workspaceId, () =>
-      reportAs(server, fix, { summary: "Fixed" }, workspaceId),
-    );
-
-    const held = await getRun(server, run.id);
-    expect(kinds(held)).toEqual(["task1", "review1", "fix1"]);
-    expect(held).toMatchObject({ state: "running", paused: true });
-    expect(held.turns[2]?.report?.summary).toBe("Fixed");
-
-    const resumed = await json<{ run: PipelineRun }>(await resume(server, run.id));
-    expect(resumed.run.paused).toBeUndefined();
-    await until(async () => (await getRun(server, run.id)).state === "passed");
-    expect(kinds(await getRun(server, run.id))).toEqual(["task1", "review1", "fix1", "review2"]);
-  });
-
-  it("starts no fix turn while a review's report waits, and starts it after Resume", async () => {
-    const server = await start({
-      env: scriptEnv({ worker: [DONE, { summary: "Fixed" }], reviewer: ["hang", APPROVE] }),
+      env: scriptEnv({ worker: [DONE], reviewer: ["hang"] }),
     });
     const { workspaceId } = await workspace(server, "pause-review");
-    userPipeline(server.paths.root, "p", withReview("rounds = 2"));
+    userPipeline(server.paths.root, "p", withReview());
     const { run } = await json<{ run: PipelineRun }>(await startRun(server, workspaceId), 201);
     await until(async () => (await getRun(server, run.id)).turns.length === 2);
     await json(await pause(server, run.id));
     const review = (await getRun(server, run.id)).turns[1] as PipelineTurn;
     await until(() => said(server, review.agentId).some((m) => m.startsWith("assistant:")));
 
-    await settleAfter(server, workspaceId, () => reportAs(server, review, REVISE, workspaceId));
+    await settleAfter(server, workspaceId, () => reportAs(server, review, APPROVE, workspaceId));
 
     const held = await getRun(server, run.id);
     expect(kinds(held)).toEqual(["task1", "review1"]);
-    expect(held.paused).toBe(true);
+    expect(held).toMatchObject({ state: "running", paused: true });
 
     await json(await resume(server, run.id));
     await until(async () => (await getRun(server, run.id)).state === "passed");
-    expect(kinds(await getRun(server, run.id))).toEqual(["task1", "review1", "fix1", "review2"]);
+    expect(kinds(await getRun(server, run.id))).toEqual(["task1", "review1"]);
   });
 
   it("stays paused and starts nothing after a restart, and Resume goes on to the end", async () => {
     const home = join(scratch, "home");
-    const env = scriptEnv({
-      worker: [DONE, "hang", { summary: "Fixed after resume" }],
-      reviewer: [REVISE, APPROVE],
+    const first = await start({
+      home,
+      env: scriptEnv({ worker: [DONE], reviewer: ["hang"] }),
     });
-    const first = await start({ home, env });
     const { workspaceId } = await workspace(first, "pause-restart");
-    userPipeline(home, "p", withReview("rounds = 2"));
+    userPipeline(home, "p", withReview());
     const { run } = await json<{ run: PipelineRun }>(await startRun(first, workspaceId), 201);
-    await until(async () => (await getRun(first, run.id)).turns.length === 3);
+    await until(async () => (await getRun(first, run.id)).turns.length === 2);
     await json(await pause(first, run.id));
     const entry = servers.pop();
     await entry?.agents.manager().stopAll();
     entry?.server.close();
 
-    const second = await start({ home, env, firstId: 1_000, startAt: 1_700_000_100_000 });
+    const second = await start({
+      home,
+      env: scriptEnv({ worker: [DONE], reviewer: [APPROVE] }),
+      firstId: 1_000,
+      startAt: 1_700_000_100_000,
+    });
     await until(() => stageJob(second, workspaceId).state === "waiting");
 
     const held = await getRun(second, run.id);
     expect(held).toMatchObject({ state: "running", paused: true });
-    expect(kinds(held)).toEqual(["task1", "review1", "fix1"]);
+    expect(kinds(held)).toEqual(["task1", "review1"]);
     expect(held.blocked).toBeUndefined();
 
     await json(await resume(second, run.id));
     await until(async () => (await getRun(second, run.id)).state === "passed");
-    expect(kinds(await getRun(second, run.id))).toEqual(["task1", "review1", "fix1", "review2"]);
+    expect(kinds(await getRun(second, run.id))).toEqual(["task1", "review1"]);
   });
 
   it("sends no reminder to a turn that ends without a report during the pause, and one resume message after Resume", async () => {
@@ -821,11 +697,10 @@ describe("pause and resume", () => {
     expect(kinds(await getRun(server, run.id))).toEqual(["task1", "review1"]);
   });
 
-  it("starts no fresh fix worker when Pause lands while the handoff note reads, and starts it after Resume", async () => {
+  it("starts no fresh worker when Pause lands while the handoff note reads, and starts it after Resume", async () => {
     const server = await start({
       env: scriptEnv({
-        worker: [DONE, { error: LIMIT }, FIX],
-        reviewer: [{ summary: "Not yet", verdict: "revise", findings: [FINDING] }, APPROVE],
+        worker: [{ error: LIMIT }, DONE],
       }),
     });
     const manager = (servers.at(-1) as (typeof servers)[number]).agents.manager();
@@ -841,7 +716,7 @@ describe("pause and resume", () => {
       return real(id);
     };
     const { workspaceId } = await workspace(server, "pause-handoff");
-    userPipeline(server.paths.root, "p", withReview("rounds = 2"));
+    userPipeline(server.paths.root, "p", IMPLEMENT);
     const { run } = await json<{ run: PipelineRun }>(await startRun(server, workspaceId), 201);
     await until(async () => (await getRun(server, run.id)).blocked !== undefined);
     await json(await server.request("POST", `/api/pipelines/runs/${run.id}/fresh`));
@@ -856,17 +731,11 @@ describe("pause and resume", () => {
     });
 
     const held = await getRun(server, run.id);
-    expect(kinds(held)).toEqual(["task1", "review1", "fix1"]);
+    expect(kinds(held)).toEqual(["task1"]);
     expect(held).toMatchObject({ state: "running", paused: true });
     await json(await resume(server, run.id));
     await until(async () => (await getRun(server, run.id)).state === "passed");
-    expect(kinds(await getRun(server, run.id))).toEqual([
-      "task1",
-      "review1",
-      "fix1",
-      "fix1",
-      "review2",
-    ]);
+    expect(kinds(await getRun(server, run.id))).toEqual(["task1", "task1"]);
   });
 
   /**
@@ -1425,76 +1294,11 @@ describe("a reviewer default on a full plan", () => {
   });
 });
 
-describe("the Jev early stop", () => {
-  const MINOR = { severity: "minor", title: "Naming" };
-  const STOP = { stop: true, probability: 0.9 };
-  const reviewer = (...entries: unknown[]) => scriptEnv({ worker: [DONE, FIX], reviewer: entries });
-
-  it("ends the stage after one fix when Jev stops a REVISE with minor findings", async () => {
-    const server = await start({
-      env: scriptEnv({
-        worker: [DONE, LAST_FIX],
-        reviewer: [{ summary: "Nits", verdict: "revise", findings: [MINOR], earlyStop: STOP }],
-      }),
-    });
-
-    const { run } = await runUntil(
-      server,
-      "jev",
-      withReview("rounds = 2", 'early_stop = "jev"'),
-      "passed",
-    );
-
-    expect(kinds(run)).toEqual(["task1", "review1", "fix1"]);
-    expect(run.turns[1]?.report?.earlyStop).toEqual(STOP);
-    const prompt = (await chat(server, run.workerAgentId as string)).find((message) =>
-      message.includes(`Turn: ${run.turns[2]?.id}`),
-    );
-    expect(prompt).toContain("This is the last fix");
-  });
-
-  it("runs round 2 when a finding is blocking (Jev cannot veto it)", async () => {
-    const server = await start({
-      env: reviewer(
-        {
-          summary: "Bad",
-          verdict: "revise",
-          findings: [{ ...MINOR, severity: "blocking" }],
-          earlyStop: STOP,
-        },
-        { summary: "Good", verdict: "approve" },
-      ),
-    });
-
-    const { run } = await runUntil(
-      server,
-      "veto",
-      withReview("rounds = 2", 'early_stop = "jev"'),
-      "passed",
-    );
-
-    expect(kinds(run)).toEqual(["task1", "review1", "fix1", "review2"]);
-  });
-
-  it("ignores earlyStop when the stage has no early_stop", async () => {
-    const server = await start({
-      env: reviewer(
-        { summary: "Nits", verdict: "revise", findings: [MINOR], earlyStop: STOP },
-        { summary: "Good", verdict: "approve" },
-      ),
-    });
-
-    const { run } = await runUntil(server, "ignored", withReview("rounds = 2"), "passed");
-
-    expect(kinds(run)).toEqual(["task1", "review1", "fix1", "review2"]);
-  });
-});
-
 describe("an adversarial stage", () => {
-  it("ends after one worker fix on REVISE, with no second adversarial reviewer", async () => {
+  it("ends failed in one pass on REVISE, with no automatic worker fix", async () => {
     const server = await start({
       env: scriptEnv({
-        worker: [DONE, LAST_FIX],
+        worker: [DONE],
         "adversarial-reviewer": [{ summary: "Broken", verdict: "revise", findings: [FINDING] }],
       }),
     });
@@ -1503,15 +1307,15 @@ describe("an adversarial stage", () => {
       server,
       "adversarial",
       withAdversarial("rounds = 1", "fix_passes = 1"),
-      "passed",
+      "failed",
     );
 
-    expect(kinds(run)).toEqual(["task1", "review1", "fix1"]);
+    expect(kinds(run)).toEqual(["task1", "review1"]);
     const stage = await stageAgent(server, (run.turns[1] as PipelineTurn).agentId);
     expect(stage.agent).toMatchObject({ role: "adversarial-reviewer", title: "Adversarial 1" });
   });
 
-  it("has both reviewers check the brief's scope and the adversarial one hunt harm only within it", async () => {
+  it("tells both reviewers how to weigh changed files and has the adversarial reviewer hunt real harm", async () => {
     const server = await start({
       env: scriptEnv({
         worker: [DONE, DONE],
@@ -1524,17 +1328,12 @@ describe("an adversarial stage", () => {
     const adversarial = await runUntil(server, "adv-paths", withAdversarial(), "passed");
 
     const plainPrompt = (await chat(server, (plain.run.turns[1] as PipelineTurn).agentId))[0];
-    expect(plainPrompt).not.toContain("no test covers");
-    const outOfScope = "Read the brief's Out of scope part";
-    expect(plainPrompt).toContain(outOfScope);
-    expect(plainPrompt).not.toContain("within the brief's scope");
+    const scopeLine = "Check why every changed file belongs.";
+    expect(plainPrompt).toContain(scopeLine);
+    expect(plainPrompt).not.toContain("Hunt for real harm");
     const prompt = (await chat(server, (adversarial.run.turns[1] as PipelineTurn).agentId))[0];
-    expect(prompt).toContain(outOfScope);
-    expect(prompt).toContain("within the brief's scope that is not handled or not tested");
-    expect(prompt).toContain(
-      "If you think the scope itself is wrong, say so in one minor finding addressed to the orchestrator, not as a fix.",
-    );
-    expect(prompt).not.toContain("no test covers");
+    expect(prompt).toContain(scopeLine);
+    expect(prompt).toContain("Hunt for real harm (data loss, security, money, a crash)");
     expect(prompt).toContain("Check that each test the brief suggests is there");
   });
 });

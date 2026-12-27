@@ -223,7 +223,7 @@ describe("Timeline", () => {
     expect(log?.textContent).not.toContain("\u001b");
   });
 
-  it("shows Jev's answer, the worker's tests with proofs, the route, and the chat link in an open row", async () => {
+  it("shows the worker's tests with proofs, the route, and the chat link in an open row", async () => {
     const worker = turn({
       id: "t-w",
       stageIndex: 0,
@@ -237,7 +237,6 @@ describe("Timeline", () => {
         turn: "t-w",
         summary: "Done",
         tests: [{ name: "adds", proof: "proofs/adds.txt" }],
-        earlyStop: { stop: false, probability: 0.2 },
       },
       routing: { route: "local", model: "strata/qwen", reasons: ["bounded", "free quota"] },
     });
@@ -247,7 +246,6 @@ describe("Timeline", () => {
       await act(async () => (group as HTMLElement).click());
     }
     const text = root.textContent ?? "";
-    expect(text).toContain("Jev: keep reviewing (20%)");
     expect(text).toContain("adds");
     expect(text).toContain("proofs/adds.txt");
     expect(text).toContain("Route: local → strata/qwen. bounded. free quota");

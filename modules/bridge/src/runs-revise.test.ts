@@ -9,7 +9,6 @@ import {
   createRun,
   deliveredWith,
   gateConfig,
-  git,
   laneOf,
   launchOf,
   newWorkerChat,
@@ -22,7 +21,6 @@ import {
   startLane,
   stopped,
   tearDown,
-  workspaceOf,
 } from "./runs-testing.js";
 import { asAgent, chat, json, until } from "./testing.js";
 
@@ -34,7 +32,6 @@ describe("revising a lane", () => {
   const FINDING = { severity: "important", title: "Missing null check", file: "a.txt", line: 2 };
   const DONE = { summary: "Done" };
   const FIX = { summary: "Fixed" };
-  const LAST_FIX = { ...FIX, responses: [{ finding: 1, status: "fixed" }] };
   /** The report of a bug fix's fix turn: one regression test with its proof, so the revise's gates check passes. */
   const FIX_PROVED = {
     summary: "Fixed",
@@ -271,15 +268,15 @@ describe("revising a lane", () => {
     },
   );
 
-  it("makes one last fix after a REVISE, with no second reviewer and no approval", async () => {
+  it("fails the lane after a REVISE on a single-pass revise run without opening a round-limit approval", async () => {
     const { server, first, revise, untilLane, ofRole } = await passedLane("lastfix", {
-      worker: [DONE, FIX, LAST_FIX],
+      worker: [DONE, FIX],
       reviewer: [LOOKS_FINE, REVISE],
     });
     const reviewers = await ofRole("reviewer");
 
     await revise();
-    await untilLane("passed");
+    await untilLane("failed");
 
     expect((await ofRole("reviewer")).length).toBe(reviewers.length + 1);
     expect(await ofRole("worker")).toEqual([first.workerAgentId]);
@@ -346,131 +343,6 @@ describe("revising a lane", () => {
     expect(revised.pipelineId).toBe("rv");
     expect(revised.workerAgentId).not.toBe(first.workerAgentId);
     expect(revised.tests).toEqual(first.tests);
-  });
-
-  describe("cutting a passed lane", () => {
-    const CUT_ANSWERS = {
-      summary: "Cut",
-      responses: [
-        { finding: 1, status: "fixed" },
-        { finding: 2, status: "declined", reason: "the test guards the null check" },
-      ],
-    };
-
-    it("gives the cuts to the lane's own worker with no review, runs the gates, and the lane merges after", async () => {
-      const { server, run, coordinator, lane, first, newRun, untilLane, ofRole, coordinatorSaid } =
-        await passedLane("cut", { worker: [DONE, CUT_ANSWERS], reviewer: [LOOKS_FINE] });
-      const reviewers = await ofRole("reviewer");
-      const gatesBefore = counterLines().length;
-
-      const cutting = await runs.cutLane(coordinator, {
-        laneId: lane.id,
-        cuts: ["a.txt: drop the restating comment", "b.test.ts: remove the getter test"],
-      });
-      const cut = await newRun();
-      await untilLane("passed");
-
-      expect(cutting.state).toBe("running");
-      expect(counterLines().slice(gatesBefore)).toEqual(["check", "test"]);
-      expect(cut).toMatchObject({ pipelineId: "cut", workerAgentId: first.workerAgentId });
-      expect(cut.turns[0]).toMatchObject({ kind: "task", agentId: first.workerAgentId });
-      expect(await ofRole("worker")).toEqual([first.workerAgentId]);
-      expect(await ofRole("reviewer")).toEqual(reviewers);
-      expect((await laneOf(server, run.id, lane.id)).pipelineRunId).toBe(cut.id);
-      await until(async () => (await coordinatorSaid("passed its pipeline")).length === 2);
-      const message = (await coordinatorSaid("Cuts:")).join("\n");
-      expect(message).toContain("- 1. a.txt: drop the restating comment. Done");
-      expect(message).toContain(
-        "- 2. b.test.ts: remove the getter test. Declined: the test guards the null check",
-      );
-
-      const workspace = await workspaceOf(server, lane.workspaceId as string);
-      writeFileSync(join(workspace.path, "feature.txt"), "lane change\n");
-      git(workspace.path, "add", ".");
-      git(workspace.path, "commit", "-q", "-m", "change feature.txt");
-      await runs.mergeLane(coordinator, { laneId: lane.id });
-      await untilLane("merged");
-    });
-
-    it("fails the lane on a red gate after the cut, with no fix turn, so it cannot merge", async () => {
-      const { coordinator, lane, newRun, untilLane, pipelineRuns } = await passedLane(
-        "cut-red",
-        {
-          worker: [DONE, { summary: "Cut", responses: [{ finding: 1, status: "fixed" }] }],
-          reviewer: [LOOKS_FINE],
-        },
-        { check: "pass", test: "fail" },
-      );
-      const gatesBefore = counterLines().length;
-
-      await runs.cutLane(coordinator, { laneId: lane.id, cuts: ["a.txt: drop the comment"] });
-      const started = await newRun();
-      await untilLane("failed");
-      const cut = (await pipelineRuns()).find((entry) => entry.id === started.id) as PipelineRun;
-
-      expect(cut.state).toBe("failed");
-      expect(counterLines().slice(gatesBefore)).toEqual(["check", "test"]);
-      expect(cut.turns.map((turn) => turn.kind)).toEqual(["task"]);
-      await expect(runs.mergeLane(coordinator, { laneId: lane.id })).rejects.toMatchObject({
-        status: 409,
-        code: "lane_not_mergeable",
-      });
-    });
-
-    // The head read is held so that the revise is queued before the cut run exists; the cut then loses its
-    // compare-and-set and is stopped, and that stop must not fail the revise.
-    it("leaves a revise that won the race alone when its own cut run is stopped", async () => {
-      const { run, coordinator, lane, writeFix, untilLane, coordinatorSaid } = await passedLane(
-        "cut-race",
-        { worker: [DONE, FIX, FIX], reviewer: [LOOKS_FINE, APPROVE] },
-      );
-      await until(async () => (await coordinatorSaid("passed its pipeline")).length === 1);
-      await writeFix();
-      const changes = projects.vcsFor(await projects.get(run.projectId)).changes;
-      const head = changes?.head;
-      if (!changes || !head) throw new Error("the project's VCS reads no head");
-      const held: (() => void)[] = [];
-      const hold = async (...args: Parameters<typeof head>) => {
-        await new Promise<void>((release) => held.push(release));
-        return head(...args);
-      };
-      const spy = vi
-        .spyOn(changes, "head")
-        .mockImplementationOnce(hold)
-        .mockImplementationOnce(hold);
-
-      const cutting = runs.cutLane(coordinator, {
-        laneId: lane.id,
-        cuts: ["a.txt: drop the comment"],
-      });
-      const refused = expect(cutting).rejects.toMatchObject({
-        status: 409,
-        code: "lane_not_passed",
-      });
-      await until(async () => held.length === 1);
-      await runs.reviseLane(coordinator, { laneId: lane.id, brief: "briefs/fix.md" });
-      await until(async () => held.length === 2);
-      held[0]?.();
-      await refused;
-      held[1]?.();
-      await untilLane("passed");
-
-      expect(spy).toHaveBeenCalled();
-    });
-
-    it("refuses a lane that is not passed and leaves it as it was", async () => {
-      const server = await start();
-      const { projectId } = await project(server, "cut-running", GREEN);
-      const { run, coordinator } = await createRun(server, projectId, "cut-running");
-      const lane = await startLane(run, coordinator, "busy");
-      await until(async () => (await laneOf(server, run.id, lane.id)).state === "running");
-
-      await expect(
-        runs.cutLane(coordinator, { laneId: lane.id, cuts: ["a.txt: drop the comment"] }),
-      ).rejects.toMatchObject({ status: 409, code: "lane_not_passed" });
-
-      expect((await laneOf(server, run.id, lane.id)).state).toBe("running");
-    });
   });
 
   describe("on a new model", () => {
