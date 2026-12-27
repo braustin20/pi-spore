@@ -1,10 +1,10 @@
 /**
- * Run tools: the coordinator of a run starts, revises, cuts, merges, and declines lanes and
+ * Run tools: the coordinator of a run starts, revises, merges, and declines lanes and
  * answers their questions; an agent in a lane asks its coordinator. The server checks who may call each route.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import Type, { type Static } from "typebox";
-import { ApprovalAnswer } from "./cards.js";
+import { ApprovalAnswer, ReviewAcceptanceFields } from "./cards.js";
 import { type BridgeClient, type BridgeEnv, QuestionAnswer } from "./client.js";
 
 const LaneAnswer = Type.Object({
@@ -137,8 +137,8 @@ export function registerRunTools(pi: ExtensionAPI, client: BridgeClient, env: Br
     // Pi then runs this message's tool calls one by one, so an artifacts_write before it is done first.
     executionMode: "sequential",
     promptGuidelines: [
-      "A spec-only Yes, advice or pending receipt never authorizes lanes. Stay within the named action and runs. Keep independent review, all gates and separate approvals.",
-      "Write each lane's brief with artifacts_write first, then call start_lane with its path.",
+      "Stay within the approved card or run scope, with independent review, all mandatory gates, and separate approvals.",
+      "Write each lane's brief with artifacts_write first, then call start_lane with its path in the same turn.",
     ],
     parameters: Type.Object({
       name: Type.String({ minLength: 1, maxLength: 120, description: "Short lane name" }),
@@ -221,50 +221,18 @@ export function registerRunTools(pi: ExtensionAPI, client: BridgeClient, env: Br
   });
 
   pi.registerTool({
-    name: "cut_lane",
-    label: "Cut lane",
-    description:
-      "Send leftover cuts of a passed lane to that lane's worker. It makes only those cuts, with no review, then the " +
-      "gates run. The result arrives later as a message.",
-    promptSnippet: "Send leftover cuts of a passed lane to its worker",
-    executionMode: "sequential",
-    promptGuidelines: [
-      "Use cut_lane for leftover conciseness cuts on a passed lane before merge_lane: only removals or simplifications. Use revise_lane for real fixes, missing tests, or when cut_lane refuses.",
-    ],
-    parameters: Type.Object({
-      laneId: Type.String({ minLength: 1 }),
-      cuts: Type.Array(
-        Type.String({
-          minLength: 1,
-          maxLength: 500,
-          description: "One cut: the file, what to remove or simplify, and why",
-        }),
-        { minItems: 1, maxItems: 20 },
-      ),
-    }),
-    async execute(toolCallId, params, signal) {
-      const { summary, lane } = await laneCall(
-        "lanes/cut",
-        params,
-        toolCallId,
-        signal,
-        "was sent its cuts",
-      );
-      return { content: text(summary), details: { laneId: lane.id } };
-    },
-  });
-
-  pi.registerTool({
     name: "merge_lane",
     label: "Merge lane",
     description:
-      "Merge a passed lane into the run's line. pi-spore commits the merge only if the run's gates pass on the merged " +
-      "tree. The result arrives later as a message.",
-    promptSnippet: "Merge a passed lane into the run line; the result arrives later as a message",
+      "Merge a passed lane into the run's line, or a failed lane when you supply a concise explanation for disputed revise findings and/or concrete evidence for completed nonmandatory local-only diagnostics. pi-spore commits the merge only if the run's mandatory gates pass on the merged tree. The result arrives later as a message.",
+    promptSnippet: "Merge a reviewed lane into the run line; the result arrives later as a message",
     promptGuidelines: [
-      "Read the lane's diff artifact before you call merge_lane. After it, stop and wait for the result message.",
+      "Read the lane's diff artifact and review findings before calling merge_lane. After it, stop and wait for the result message.",
     ],
-    parameters: Type.Object({ laneId: Type.String({ minLength: 1 }) }),
+    parameters: Type.Object({
+      laneId: Type.String({ minLength: 1 }),
+      ...ReviewAcceptanceFields,
+    }),
     async execute(toolCallId, params, signal) {
       const { summary, lane } = await laneCall(
         "lanes/merge",
@@ -341,13 +309,15 @@ export function registerRunTools(pi: ExtensionAPI, client: BridgeClient, env: Br
     name: "open_run_pr",
     label: "Ask to open the run's PR",
     description:
-      "Ask the user to open the one PR of this run, then end your turn. Call it only when every lane is merged or " +
-      "declined. One Home approval unless the user delegated this task PR and the Project Agent decides on the reviewed integration. Wait for the result.",
-    promptSnippet: "Ask the user to open the run's PR once every lane is merged or declined",
+      "Ask to open the one PR of this run, then end your turn. Call it only when every lane is merged or declined. " +
+      "When proceeding despite a reviewer revise verdict or a completed nonmandatory local-only diagnostic failure on the final review, pass explanation and/or diagnosticNotes. " +
+      "One Home approval unless the user delegated this task PR and the Project Agent decides on the reviewed integration. Wait for the result.",
+    promptSnippet: "Ask to open the run's PR once every lane is merged or declined",
     promptGuidelines: ["Call open_run_pr alone, as the last tool call of your turn, then stop."],
     parameters: Type.Object({
       title: Type.String({ minLength: 1, maxLength: 256, description: "The PR title" }),
       body: Type.String({ maxLength: 65_536, description: "The PR body: what the run built" }),
+      ...ReviewAcceptanceFields,
     }),
     async execute(toolCallId, params, signal) {
       const { approval } = await client.call(ApprovalAnswer, "coordinator/pr", {

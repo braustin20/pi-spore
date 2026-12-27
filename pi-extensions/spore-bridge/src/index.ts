@@ -193,7 +193,7 @@ export default function sporeBridge(pi: ExtensionAPI) {
         "If an ask_user tool is also available, use ask_user only for a quick choice while the user is watching the chat; it blocks and is lost if the process stops. Prefer request_human_input otherwise.",
         ...(env.chatKind === "worker" && !env.helper
           ? [
-              "Use ask_project_agent first for unresolved routine gaps and settled delegated card plans. Keep user-requested review, feedback and PR decline decisions here. Never duplicate a pending consultation or Home question.",
+              "Use ask_project_agent first for unresolved routine project gaps. Keep genuine user choices, explicit user review, and PR decline feedback here. Never duplicate a pending consultation or Home question.",
             ]
           : []),
         "Ask several related decisions in one request_human_input call with steps; put each option's details in its description and a code example or text diagram in its preview.",
@@ -207,7 +207,7 @@ export default function sporeBridge(pi: ExtensionAPI) {
             },
             {
               description:
-                "For direct user confirmation of a task PR plan, instead of question or steps. Include taskRuns, summary, exact Yes action and attachments. Goes only to Home.",
+                "Legacy pre-upgrade task PR plans only: direct Home confirmation when a legacy grant requires TaskPlan/taskRuns. Omit for normal starts.",
               additionalProperties: false,
             },
           ),

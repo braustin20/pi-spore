@@ -17,6 +17,42 @@ export function StringEnum<const T extends readonly string[]>(
   return Type.Unsafe<T[number]>({ type: "string", enum: [...values], ...options });
 }
 
+export const DiagnosticNoteParam = Type.Object(
+  {
+    action: Type.String({
+      minLength: 1,
+      description: "Name of a completed nonmandatory local-only diagnostic action",
+    }),
+    category: StringEnum(["pre-existing", "environmental"] as const, {
+      description: "Why this local diagnostic failure is unrelated to the change",
+    }),
+    evidence: Type.String({
+      minLength: 1,
+      maxLength: 4_000,
+      description: "Concrete evidence showing the failure is unrelated to this change",
+    }),
+  },
+  { additionalProperties: false },
+);
+
+export const ReviewAcceptanceFields = {
+  explanation: Type.Optional(
+    Type.String({
+      minLength: 1,
+      maxLength: 4_000,
+      description:
+        "Concise explanation attributed to you when proceeding despite a reviewer revise verdict",
+    }),
+  ),
+  diagnosticNotes: Type.Optional(
+    Type.Array(DiagnosticNoteParam, {
+      minItems: 1,
+      description:
+        "Evidence for each completed nonzero nonmandatory local-only diagnostic failure you are accepting",
+    }),
+  ),
+};
+
 const COLUMNS = ["backlog", "ready", "in-progress", "review", "done"] as const;
 
 const Blocker = Type.Object({
@@ -334,6 +370,7 @@ export function registerCardTools(
     label: "Ask to open the workspace's PR",
     description:
       "File one workspace PR request, then end your turn. The user decides on Home unless their task grant and exact review allow a Project Agent decision. " +
+      "When proceeding despite a reviewer revise verdict or a completed nonmandatory local-only diagnostic failure, pass explanation and/or diagnosticNotes. " +
       "The decision arrives as a new user message.",
     promptSnippet: "Ask the user to open this workspace's PR when the work is done",
     promptGuidelines: [
@@ -346,6 +383,7 @@ export function registerCardTools(
         maxLength: 65_536,
         description: "The PR body: what changed, what was tested, what the user must decide",
       }),
+      ...ReviewAcceptanceFields,
     }),
     async execute(toolCallId, params, signal) {
       const { approval } = await client.call(ApprovalAnswer, "workspace/pr", {
