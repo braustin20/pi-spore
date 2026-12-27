@@ -16,6 +16,7 @@ import {
   type Run,
   RunAnswer,
 } from "./client.js";
+import { registerProjectCompaction } from "./compaction.js";
 import { registerServerGuard } from "./guard.js";
 import { registerHelperTool } from "./helpers.js";
 import { registerKnowledge } from "./knowledge.js";
@@ -295,7 +296,8 @@ export default function sporeBridge(pi: ExtensionAPI) {
   registerProjectStatusTool(pi, client, env);
   registerProjectQuestionTools(pi, client, env, evidenceKey);
   if (env.chatKind === "planner" && !env.runRole && !env.helper) {
-    registerWorkspaceEvidence(pi, client, evidenceKey);
+    const requireActivePlanner = registerWorkspaceEvidence(pi, client, evidenceKey);
+    registerProjectCompaction(pi, requireActivePlanner);
     registerProjectPeers(pi, client, evidenceKey);
   }
   registerKnowledge(pi, client, env);

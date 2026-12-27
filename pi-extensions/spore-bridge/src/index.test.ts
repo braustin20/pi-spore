@@ -1408,6 +1408,7 @@ describe("project agent tools", () => {
       const where = JSON.stringify(test.env);
       expect(pi.tools.has("ask_project_agent"), where).toBe(test.ask);
       expect(pi.tools.has("answer_project_question"), where).toBe(test.answer);
+      expect(pi.handlers.has("session_before_compact"), where).toBe(test.answer);
       expect(pi.tools.has("ask_workspace_orchestrator"), where).toBe(test.answer);
       for (const name of [
         "list_project_peers",
@@ -1437,6 +1438,25 @@ describe("project agent tools", () => {
       if (test.human !== undefined)
         expect(pi.tools.has("request_human_input"), where).toBe(test.human);
     }
+  });
+
+  it("leaves focused and unverified planner compactions to Pi", async () => {
+    vi.stubEnv("PI_SPORE_CHAT_KIND", "planner");
+    vi.stubEnv("PI_SPORE_EVIDENCE_KEY", "parent-only");
+    const compact = fakePi().handlers.get("session_before_compact");
+    const event = { reason: "manual", branchEntries: [], signal: new AbortController().signal };
+    const notify = vi.fn();
+    const ctx = { ui: { notify } };
+    expect(await compact?.({ ...event, customInstructions: "keep links" }, ctx)).toBeUndefined();
+    expect(seen).toHaveLength(0);
+    reply("GET /api/bridge/workspace-evidence/workspaces", {
+      status: 403,
+      body: { error: { code: "wrong_chat", message: "private detail" } },
+    });
+    expect(await compact?.(event, ctx)).toBeUndefined();
+    expect(seen).toMatchObject([{ auth: "Bearer agent-token", evidenceKey: "parent-only" }]);
+    expect(notify).toHaveBeenCalledWith(expect.stringContaining("native Pi"), "warning");
+    expect(JSON.stringify(notify.mock.calls)).not.toContain("private detail");
   });
 
   it("keeps PR decline design preferences in the workspace instead of relaying them", async () => {

@@ -138,6 +138,26 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     one. Pre-upgrade Project Agent chats remain readable with their history, drop removed supervision tools, and
     activate new extension tools, but Pi keeps `bash`, `edit`, and `write` inactive from the recorded transcript
     loadout; use New chat to get the full built-in toolset. The usual busy, close and retention rules apply.
+  - **Project Agent compaction**. For plain manual, threshold and overflow compaction, spore-bridge checks
+    the active planner and its parent proof with a one-item workspace evidence request. The result never goes
+    to the model. Other roles, helpers and manual requests with instructions stay native. If verification fails,
+    the selected model is virtual or unavailable, or the complete request lacks output space, the bridge warns
+    and leaves compaction to Pi. It estimates one token per 3.5 UTF-8 bytes, reserves 4,096 safety tokens and
+    requests 4,096 to 8,192 output tokens within model limits. Native summaries have no bridge size cap.
+    The bridge sends the prior summary, Pi's serialized selection and any split-turn prefix as untrusted data
+    to the selected physical model with current thinking, signal and request-time registry authentication.
+    It keeps Pi's cut, recent tail, token count and prepared file metadata. One four-section working summary
+    targets 6,000 characters. The limit is 12,000 Unicode code points including the live-state reminder.
+    The bundled guidance calls for `project_status` and relevant approval checks before acting. Missing context
+    can be checked in retained planner chats. A summary grants no authority and starts no work.
+
+    Only configured transient retries can repeat a request. Partial or invalid output cancels compaction, with
+    no native retry. The bridge allows one automatic generation through `agent_settled`, and checks branch
+    usage after the last message or compaction to avoid repeating a failed attempt on restart. A new manual
+    request is distinct. Pi counts saved usage on the compaction. Other attempts use session usage entries
+    (zero reported tokens with a note if the stream throws without usage).
+    **Only one replacement generator is supported: spore-bridge.** Observer extensions can stay enabled.
+    Pi does not enforce exclusivity. Another generator can silently duplicate requests and corrupt accounting.
   - **First-task orientation** ([ADR 0223](decisions/0223-planner-knowledge.md)). Only the planner, not helpers,
     watches Pi's user `message_start`. Before Pi records the message, spore-bridge checks the active branch for
     earlier conversation, compaction or a branch summary. A fresh task supplies the query from its first text
