@@ -3115,8 +3115,9 @@ R11.
     a clean, owned final checkout. All lanes must be merged and covered, including those without cards. No worker,
     fix, polish or cut. A later update also compares against the posted head. Coverage requires complete diffs,
     unchanged artifacts, test manifests and regression proofs, session and model provenance, every configured
-    reviewer approving without findings, and all declared gates including check and test on this commit.
-    A different tip needs fresh review. A certificate grants no publication or merge permission.
+    reviewer approving without blocking findings, and all declared gates including check and test on this commit.
+    Non-blocking findings stay visible in the task PR proposal. A different tip needs fresh review.
+    A certificate grants no publication or merge permission.
 - **Delegated work notices** (R11.8). For a planner's approved start, Kanban sets `kanban_cards.delegated`
   with the link and brief for an ordinary workspace or a non-cancelled coordinator run in the same project.
   New and existing targets count. Linking a card to a lane preserves an approved start on the same run

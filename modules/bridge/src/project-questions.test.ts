@@ -638,7 +638,11 @@ it("keeps Ask first after a forged or stale task choice and never starts compani
 async function taskReviewFixture(
   mode: "ordinary" | "integration" | "light" = "ordinary",
   receiver: boolean | ReturnType<typeof fakePublication> = true,
-  options: { home?: boolean; initialAnswer?: "yes" | "no" | "feedback" } = {},
+  options: {
+    home?: boolean;
+    initialAnswer?: "yes" | "no" | "feedback";
+    reviewFinding?: "minor" | "blocking";
+  } = {},
 ) {
   const integrated = mode === "integration";
   const gh = typeof receiver === "boolean" ? fakePublication() : receiver;
@@ -648,6 +652,12 @@ async function taskReviewFixture(
   let postedHead: string | undefined;
   let baseOid: string;
   const approval = { summary: "Inspected", verdict: "approve" };
+  const reviews = Array(4).fill(approval);
+  if (options.reviewFinding)
+    reviews[1] = {
+      ...approval,
+      findings: [{ severity: options.reviewFinding, title: "Check cache expiry" }],
+    };
   const server = await start({
     home,
     exec: gh.exec,
@@ -664,7 +674,7 @@ async function taskReviewFixture(
     env: {
       ...scriptEnv({
         worker: integrated ? ["hang", "hang"] : [mode === "light" ? REGRESSION : DONE],
-        reviewer: Array(4).fill(approval),
+        reviewer: reviews,
         "adversarial-reviewer": Array(4).fill(approval),
       }),
       FAKE_PI_RECORD: launches(),
@@ -1005,6 +1015,38 @@ it("reuses only the exact delegated cumulative review and compares updates to th
   await writePlan(server, origin, "different plan");
   expect(await evidence()).toBeUndefined();
   await launch(true, 409);
+});
+
+it("keeps an approved cumulative review's minor findings in the task proposal", {
+  timeout: 20000,
+}, async () => {
+  const { edit, path, launch, propose } = await taskReviewFixture("ordinary", true, {
+    reviewFinding: "minor",
+  });
+  edit(path, "cache");
+  await launch(false);
+  await launch(true);
+  const proposal = await propose();
+  expect(await proposal.inspect()).toContain("Check cache expiry");
+});
+
+it("refuses cumulative approval with a blocking finding", { timeout: 20000 }, async () => {
+  const fixture = await taskReviewFixture("ordinary", true, { reviewFinding: "blocking" });
+  const { server, origin, edit, path, launch, evidence } = fixture;
+  edit(path, "cache");
+  await launch(false);
+  const review = {
+    name: "Final",
+    pipeline: "default",
+    brief: "brief.md",
+    taskReview: { tests: [] },
+  };
+  const { run } = await json<{ run: PipelineRun }>(
+    await post(server, origin, review, "review", "pipelines"),
+    201,
+  );
+  expect((await untilEnded(server, run.id)).state).toBe("failed");
+  expect(await evidence()).toBeUndefined();
 });
 
 it("counts unchanged work once across amendments but rejects a different brief path", {

@@ -396,10 +396,7 @@ export function taskReviews(host: ServerHost, history: (id: string) => PriorWork
       if (
         !material ||
         pipeline.cuts ||
-        pipeline.turns.some(
-          (t) =>
-            t.error || (t.kind !== "task" && t.kind !== "review") || t.report?.findings?.length,
-        )
+        pipeline.turns.some((t) => t.error || (t.kind !== "task" && t.kind !== "review"))
       )
         throw unavailable();
       const sessions = [...material.sessions];
