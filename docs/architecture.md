@@ -3147,9 +3147,10 @@ R11.
     finish notices. Pipeline messages, project exchanges, Home replies, lane results and questions, and run
     handovers carry a continuation flag through durable delivery and Pi's follow-up queue. Settling that
     prompt is not a new report. Routine coordinator mutations are suppressed; waiting for lanes and receiving
-    lane status, failure or block stay with the coordinator. A direct Home filing by the current coordinator,
-    including `run-pr` and `lane-model`, sends its own notice in the filing transaction and suppresses only
-    that turn's generic finish, not a separate failure or a later report while the decision remains open.
+    lane status, failure or block stay with the coordinator. Direct Home filings include `run-pr`, `lane-model`
+    and task plans sent straight to the user by the orchestrator or coordinator. They send one status notice
+    in the filing transaction and suppress only that turn's generic finish, not a separate failure or a later
+    report while the decision remains open. Replays and referrals from the Project Agent send no extra notice.
   - If a pipeline is already running or waiting for approval at enrollment, `bridge_run_exclusions` keeps
     that card out of its block, failure and approval notices until the run ends. Pipeline failures notify in
     the end transaction. `bridge_delegation_stops` tracks the current blocked run and failed chat per workspace,
