@@ -1003,6 +1003,11 @@ it("binds only the approved replacement after a linked decline prefix", {
   await answerHome(secondReceipt.homeQuestionId, {
     answers: [{ type: "confirm", yes: false }],
   });
+  const nonTask = await json<{ homeQuestionId: string }>(
+    await post(fixture.server, fixture.origin, { plan }, "non-task"),
+    201,
+  );
+  await answerHome(nonTask.homeQuestionId, { answers: [{ type: "confirm", yes: true }] });
   const approved = await replacement("replacement.md", "replacement-brief.md", "light");
   const approvedReceipt = await submitHome(approved, "replacement-yes");
   await answerHome(approvedReceipt.homeQuestionId, {
@@ -1080,9 +1085,11 @@ it("never retroactively binds work started before a replacement Yes", {
     home: true,
     initialAnswer: "no",
   });
-  await fixture.launch(false);
-  expect(await fixture.evidence()).toBeUndefined();
   const approved = await fixture.replacement("replacement.md", "replacement-brief.md", "light");
+  fixture.edit(fixture.path, "replacement");
+  await fixture.launch(false, 201, "replacement-brief.md", "light");
+  expect(await fixture.evidence()).toBeUndefined();
+  await fixture.launch(true, 409, "replacement-brief.md", "light");
   const receipt = await fixture.submitHome(approved, "replacement-yes");
   await fixture.answerHome(receipt.homeQuestionId, {
     answers: [{ type: "confirm", yes: true }],

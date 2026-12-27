@@ -454,7 +454,8 @@ export function registerProjectQuestions(
         const previous = plan.task
           ? store.get<StoredRow>(
               `SELECT * FROM attention_project_questions
-               WHERE workspace_id = ? AND ${PLAN_ROW} ORDER BY rowid DESC LIMIT 1`,
+               WHERE workspace_id = ? AND ${PLAN_ROW} AND json_extract(request, '$.task') IS NOT NULL
+               ORDER BY rowid DESC LIMIT 1`,
               workspaceId,
             )
           : undefined;
