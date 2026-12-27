@@ -128,6 +128,7 @@ export function reducePage(state: PageState, raw: unknown): PageState {
  * the state, so it follows reconnects and snapshots without extra events.
  */
 export function activity(state: PageState): string | undefined {
+  if (state.chat.compactingSince !== undefined) return "Compacting conversation…";
   const status = state.agent?.status;
   if (status === "waiting") return "Waiting for a free agent slot";
   if (status === "starting") return "Starting the agent";

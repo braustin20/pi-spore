@@ -1741,6 +1741,16 @@ describe("each agent's last activity", () => {
     );
   });
 
+  it("preserves the follow-up mode while Pi compacts before agent_start", async () => {
+    await setup();
+    const { agentId } = await makeAgent();
+    await json(await prompt(agentId, "compact-before-turn"));
+    expect((await chat(agentId)).compactingSince).toEqual(expect.any(Number));
+    await json(await prompt(agentId, "during-compaction", "followUp"));
+    await until(() => piTypes(agentId).includes("agent_settled"));
+    expect((await chat(agentId)).compactingSince).toBeUndefined();
+  });
+
   it("keeps the time the agent went busy for the whole run, so the chat counts from it", async () => {
     await setup();
     const { agentId } = await makeAgent();

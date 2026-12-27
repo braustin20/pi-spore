@@ -2060,7 +2060,10 @@ See [ADR 0008](decisions/0008-questions-up-the-chain.md). Requirements R3.5, R5.
   npm test"), else the newest assistant message's last tool call ("Ran read: <path>") or the first line of its text
   ("Replied: ..."), and "Asked a question" while a dialog is open. Only bash's command and the path of read, edit,
   and write show; never a tool's result. The chat page's working indicator uses the same `toolActivity` text and counts
-  from `statusSince` on the agent view, when the chat reached its status; a second `agent_start` in one run (a retry or
+  from `statusSince` on the agent view, when the chat reached its status. During automatic or manual compaction,
+  the indicator shows “Compacting conversation…” with its own elapsed time. The server timestamps Pi's
+  `compaction_start` in the chat snapshot and clears it on `compaction_end` or process exit. During that
+  interval chat uses the existing steer and follow-up modes, and idle eviction is suspended. Otherwise, a second `agent_start` in one run (a retry or
   a compaction) does not restart the count. The agents module fires `onChange(id, "activity")` only when a tool
   starts or a message ends, never per streamed token, and that change does not republish `agents:list`.
 - The empty hash and `#/` open Home (attention web module). No resume preference overrides a route.

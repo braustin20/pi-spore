@@ -149,6 +149,22 @@ describe("activity", () => {
       event: { type: "message_start", message: { role: "assistant", content, timestamp: 9 } },
     });
 
+  it("shows compaction across reconnects even before a turn starts, then restores activity", () => {
+    for (const state of [base, busy]) {
+      const compacting = reducePage(state, {
+        type: "pi",
+        event: { type: "compaction_start", since: 123 },
+      });
+      expect(activity(compacting)).toBe("Compacting conversation…");
+      const restored = reducePage(emptyPage(), { ...snapshot, chat: compacting.chat });
+      expect(restored.chat.compactingSince).toBe(123);
+      expect(activity(restored)).toBe("Compacting conversation…");
+      expect(
+        activity(reducePage(restored, { type: "pi", event: { type: "compaction_end" } })),
+      ).toBe(activity(state));
+    }
+  });
+
   it("names waiting and starting", () => {
     expect(activity(reducePage(base, { type: "status", status: "waiting" }))).toBe(
       "Waiting for a free agent slot",

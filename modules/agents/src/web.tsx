@@ -502,7 +502,8 @@ function ChatView({
 
   const { agent, chat, children, dialogs, contextUsage } = state;
   if (inspection && agent && !agent.active) return <MissingStage />;
-  const busy = chat.busy || agent?.status === "busy";
+  const compacting = chat.compactingSince !== undefined;
+  const busy = compacting || chat.busy || agent?.status === "busy";
   const older = agent?.kind === "worker" && !agent.active;
   const active = !inspection && workspace.state === "active" && agent?.active === true;
 
@@ -772,7 +773,13 @@ function ChatView({
             hidden && "order-last",
           )}
         >
-          {agent && label && <WorkingIndicator label={label} since={agent.statusSince} />}
+          {agent && label && (
+            <WorkingIndicator
+              label={label}
+              since={chat.compactingSince ?? agent.statusSince}
+              compacting={compacting}
+            />
+          )}
           {hidden && busy && <AbortButton onAbort={abort} />}
           {jump && (
             <Button
