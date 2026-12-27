@@ -184,7 +184,8 @@ Status colors are kept apart from the accent, so "selected" never reads as "ok" 
   it and explains that the selection hasn’t changed.
   Effort has a dotted slider with labeled stops. Tap, drag or use the arrow keys. The fill and thumb animate
   unless reduced motion is on. An unknown or unsupported value gets an explanation, not a guessed stop.
-- **Chat activity:** two or more routine calls fold into one unboxed row with a chevron and action count.
+- **Chat activity:** two or more routine calls fold into one unboxed row. The speaker name, action chevron
+  and action count use the theme accent. Timestamps, work duration and usage details stay muted.
   Both widths keep the launch count visible ("3 actions · 1 launched"), even beside the blue spinner and running
   count or the muted queued count. Settled work shows a duration when recorded times support it, with a breakdown
   inside. Without a duration, desktop shows the breakdown in the summary. Open the row to see calls and any Thinking between them along an
@@ -269,5 +270,5 @@ The PR header card lives in the `github-pr` module.
 
 ### Loading indicator
 
-The chat’s activity line shows a green dot, the live status and a right-aligned timer. Only the status is
-announced. Running tool calls use `Spinner`.
+A pill above the composer shows the animated `SporeLogo`, live status and elapsed time. The logo stays
+still with reduced motion. Only the status is announced. Compaction and running tool calls use `Spinner`.

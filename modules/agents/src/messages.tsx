@@ -489,12 +489,12 @@ function Activity({
         <summary className="flex min-h-7 cursor-pointer list-none items-center gap-1.5 text-[13px] text-muted hover:text-fg max-md:min-h-11 max-md:text-xs [&::-webkit-details-marker]:hidden">
           <ChevronRight
             aria-hidden="true"
-            className="size-3.5 shrink-0 transition-transform group-open/activity:rotate-90"
+            className="size-3.5 shrink-0 text-accent-strong transition-transform group-open/activity:rotate-90"
           />
           <span className="flex flex-wrap items-center gap-x-2 gap-y-1 max-md:gap-x-1.5">
             <span>
               {duration && `Worked for ${elapsed(duration)} · `}
-              {calls.length} actions
+              <span className="font-medium text-accent-strong">{calls.length} actions</span>
             </span>
             {launched > 0 && <span> · {launched} launched</span>}
             {runningText && (
@@ -603,7 +603,10 @@ function AssistantMessage({
       )}
     >
       {identity && (
-        <div data-speaker="" className="flex items-center gap-2 text-[13px] font-semibold">
+        <div
+          data-speaker=""
+          className="flex items-center gap-2 text-[13px] font-semibold text-accent-strong"
+        >
           {identity}
           {message.timestamp !== undefined && (
             <span className="text-[11px] font-normal text-muted">
