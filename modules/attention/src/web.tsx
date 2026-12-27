@@ -498,7 +498,7 @@ function NeedsYou({
   const projects = new Set(items.map(projectOf));
   const [error, setError] = useState<string>();
   if (!count) {
-    const active = work.rows.length;
+    const { active } = work;
     return (
       <section className="max-md:flex max-md:items-center max-md:gap-3 max-md:rounded-[14px] max-md:border max-md:bg-panel/60 max-md:p-3.5">
         <CircleCheck className="size-[22px] text-ok md:float-left md:mt-2 md:mr-2.5" />
@@ -646,7 +646,7 @@ function makeHomePage(
           ) : (
             <p className="text-muted">Loading…</p>
           )}
-          <HomeWork groups={groups} rows={work.rows} items={inbox?.items} />
+          <HomeWork groups={groups} work={work} items={inbox?.items} />
           <div className="order-last flex flex-wrap items-center gap-2 empty:hidden">
             <NotificationButton />
             <PhonePushButton />

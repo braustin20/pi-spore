@@ -1,7 +1,6 @@
 import type {
   NavigationLane,
   NavigationProject,
-  NavigationWorkspace,
   WorkspaceStatus,
 } from "@pi-spore/mod-workspaces/web";
 import { useApi } from "@pi-spore/module-api";
@@ -41,52 +40,102 @@ type Row = {
   status: WorkspaceStatus;
   kind: "workspace" | "coordinator" | "lane";
   running: RunningItem | undefined;
+  lanes?: Row[];
+  summary?: string;
+  attention?: boolean;
 };
+
+function liveStatus(
+  status: WorkspaceStatus | undefined,
+  item: RunningItem | undefined,
+): WorkspaceStatus | undefined {
+  if (status?.tone === "run" || status?.wait === "agent") return status;
+  if (!item) return;
+  // A side chat can be working while the main chat is idle.
+  if (status && (status.tone !== "neutral" || status.wait)) return status;
+  if (item.status === "waiting" || (item.status === "busy" && item.detail)) {
+    return {
+      text: item.detail ?? "Waiting for a free agent slot",
+      tone: "warn",
+      wait: "agent",
+    };
+  }
+  return { text: item.detail ?? "Working", tone: "run" };
+}
+
+function laneActivity(child: NavigationLane, live: WorkspaceStatus | undefined, current: boolean) {
+  const { lane, status } = child;
+  if (lane.blocked && (current || lane.state === "running" || lane.state === "starting"))
+    return "blocked";
+  if (status.wait === "user") return "need you";
+  if (status.tone === "fail" && (current || live)) return "failed";
+  if (live?.wait === "agent" || (current && lane.state === "waiting")) return "waiting";
+  if (live) return "working";
+}
 
 export function homeWork(groups: Groups, running: RunningItem[] = []) {
   const projects = new Map<string, string>();
   const planners = new Map<string, string>();
   const byWorkspace = new Map(running.map((item) => [item.workspace.id, item]));
   const rows: Row[] = [];
+  const active = new Set<string>();
   for (const { project, workspaces, status } of groups ?? []) {
     for (const chat of status?.chats ?? []) planners.set(chat.id, project.id);
-    const add = (row: NavigationWorkspace | NavigationLane) => {
-      if (!row.workspace) return;
+    for (const row of workspaces) {
       const { id, name } = row.workspace;
       projects.set(id, project.id);
       const item = byWorkspace.get(id);
-      const coordinator = "run" in row ? row.run : undefined;
-      let status = row.status;
-      if (
-        !item &&
-        status?.tone !== "run" &&
-        status?.wait !== "agent" &&
-        coordinator?.state !== "running"
-      )
-        return;
-      // Side chats can work while the workspace's main chat is idle.
-      if (!status || (status.tone === "neutral" && !status.wait)) {
-        status =
-          item?.status === "waiting"
-            ? { text: "Waiting for a free agent slot", tone: "warn", wait: "agent" }
-            : { text: item?.detail ?? "Working", tone: "run" };
+      const live = liveStatus(row.status, item);
+      const current = row.run?.state === "running";
+      if (live || current) active.add(id);
+
+      const lanes = new Map<string, Row>();
+      const counts = { working: 0, waiting: 0, blocked: 0, failed: 0, "need you": 0 };
+      for (const child of row.lanes) {
+        const { lane, workspace } = child;
+        if (workspace) projects.set(workspace.id, project.id);
+        if (lanes.has(lane.id)) continue;
+        const chat = workspace && byWorkspace.get(workspace.id);
+        const childLive = liveStatus(child.status, chat);
+        if (childLive && workspace) active.add(workspace.id);
+        const activity = laneActivity(child, childLive, current);
+        if (!activity) continue;
+        counts[activity]++;
+        const status = childLive ?? child.status;
+        lanes.set(lane.id, {
+          project,
+          id: lane.id,
+          name: lane.name,
+          href: child.href,
+          status:
+            activity === "blocked" && !status.wait ? { text: "Blocked", tone: "fail" } : status,
+          kind: "lane",
+          running: chat,
+        });
       }
+      if (!live && !current && !lanes.size) continue;
+      const summary = Object.entries(counts)
+        .filter(([, count]) => count)
+        .map(
+          ([label, count]) =>
+            `${count} ${label === "need you" && count === 1 ? "needs you" : label}`,
+        )
+        .join(" · ");
       rows.push({
         project,
         id,
         name,
         href: row.href,
-        status,
-        kind: coordinator ? "coordinator" : "lane" in row ? "lane" : "workspace",
+        status: live ?? row.status ?? { text: "Idle", tone: "neutral" },
+        kind: row.run ? "coordinator" : "workspace",
         running: item,
+        lanes: [...lanes.values()],
+        summary,
+        attention: !!(counts.blocked || counts.failed || counts["need you"]),
       });
-    };
-    for (const row of workspaces) {
-      add(row);
-      for (const lane of row.lanes) add(lane);
     }
   }
-  return { projects, planners, rows };
+  return { projects, planners, rows, active: active.size };
 }
 
 const heading =
@@ -106,66 +155,100 @@ function All({ href, label }: { href: string; label: string }) {
 
 function WorkRow({ row }: { row: Row }) {
   const { id, project, name, href, running, status, kind } = row;
-  const [expanded, setExpanded] = useState(false);
+  const [showChat, setShowChat] = useState(false);
+  const [showLanes, setShowLanes] = useState(false);
   return (
     <li className="border-b border-line/80">
       <div className="flex items-center">
+        {!!row.lanes?.length && (
+          <button
+            type="button"
+            aria-expanded={showLanes}
+            aria-label={`${showLanes ? "Hide" : "Show"} lanes of ${name}`}
+            onClick={() => setShowLanes(!showLanes)}
+            className="-ml-2 mr-1.5 flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted hover:bg-raised hover:text-fg"
+          >
+            <ChevronRight className={cn("size-4", showLanes && "rotate-90")} />
+          </button>
+        )}
         <a
           href={href}
-          className="flex min-h-[54px] min-w-0 flex-1 items-center gap-3 py-2 text-[13px] text-fg no-underline hover:text-accent-strong max-md:min-h-[58px] max-[22rem]:min-h-[54px] md:grid md:grid-cols-[42%_28%_1fr]"
+          className={cn(
+            "flex min-h-[54px] min-w-0 flex-1 items-center gap-x-3 gap-y-1 py-2 text-[13px] text-fg no-underline hover:text-accent-strong max-md:min-h-[58px] max-[22rem]:min-h-[54px] @min-[36rem]:grid @min-[36rem]:grid-cols-[minmax(0,1fr)_23cqi_25cqi]",
+            !running && "@min-[36rem]:mr-20",
+            row.summary && "@max-[36rem]:grid @max-[36rem]:grid-cols-1",
+          )}
         >
           <span className="flex min-w-0 flex-1 items-center gap-2.5 font-medium">
             <AgentSpore
               projectId={project.id}
               kind={kind}
               id={id}
-              className="size-8 max-md:hidden"
+              className="size-8 @max-[36rem]:hidden"
             />
             <span>
               <bdi className="line-clamp-2" title={name}>
                 {name}
               </bdi>
-              <bdi className="mt-0.5 line-clamp-2 text-xs font-normal text-muted md:hidden">
+              <bdi className="mt-0.5 line-clamp-2 text-xs font-normal text-muted @min-[36rem]:hidden">
                 {project.name}
               </bdi>
             </span>
           </span>
-          <bdi className="text-muted max-md:hidden">{project.name}</bdi>
+          <bdi className="text-muted @max-[36rem]:hidden">{project.name}</bdi>
           <span
             className={cn(
-              "flex items-center gap-2 max-md:max-w-[46%] max-md:text-xs max-[22rem]:text-[11px]",
+              "flex min-w-0 items-center gap-2 max-md:text-xs max-[22rem]:text-[11px]",
+              !row.summary && "@max-[36rem]:max-w-[46%]",
               statusText[status.tone],
             )}
           >
             <StatusIcon tone={status.tone} wait={status.wait} run={kind === "coordinator"} />
             {status.text}
           </span>
+          {row.summary && (
+            <span
+              className={cn(
+                "col-span-full text-xs @min-[36rem]:ml-10",
+                row.attention ? "font-medium text-warn" : "text-muted",
+              )}
+            >
+              Lanes: {row.summary}
+            </span>
+          )}
         </a>
         {running && (
           <button
             type="button"
-            aria-expanded={expanded}
+            aria-expanded={showChat}
             aria-label={`Chat activity for ${name}`}
             title="Chat activity"
-            onClick={() => setExpanded(!expanded)}
-            className="flex min-h-11 w-20 shrink-0 cursor-pointer items-center justify-end gap-1 text-xs text-muted hover:text-fg max-md:w-8"
+            onClick={() => setShowChat(!showChat)}
+            className="flex min-h-11 w-20 shrink-0 cursor-pointer items-center justify-end gap-1 text-xs text-muted hover:text-fg @max-[36rem]:w-11"
           >
-            <span className="max-md:hidden">{ago(running.since, Date.now(), true)}</span>
-            <ChevronRight className={cn("size-3.5", expanded && "rotate-90")} />
+            <span className="@max-[36rem]:hidden">{ago(running.since, Date.now(), true)}</span>
+            <ChevronRight className={cn("size-3.5", showChat && "rotate-90")} />
           </button>
         )}
       </div>
-      {running && expanded && (
-        <div className="pb-3 text-xs text-muted md:ml-10">
+      {running && showChat && (
+        <div className="pb-3 text-xs text-muted @min-[36rem]:ml-10">
           <a
-            href={`#/workspaces/${encodeURIComponent(id)}/chats/${encodeURIComponent(running.chat.id)}`}
+            href={`#/workspaces/${encodeURIComponent(running.workspace.id)}/chats/${encodeURIComponent(running.chat.id)}`}
           >
             {running.chat.title ?? "New chat"}
           </a>
           {running.others && ` · +${running.others} more`}
-          <span className="ml-2 md:hidden">{ago(running.since, Date.now(), true)}</span>
+          <span className="ml-2 @min-[36rem]:hidden">{ago(running.since, Date.now(), true)}</span>
           {running.activity && <p>{running.activity}</p>}
         </div>
+      )}
+      {showLanes && !!row.lanes?.length && (
+        <ul className="ml-10 border-l pl-4 @min-[36rem]:ml-14 [&>li:last-child]:border-b-0">
+          {row.lanes.map((lane) => (
+            <WorkRow key={lane.id} row={lane} />
+          ))}
+        </ul>
       )}
     </li>
   );
@@ -210,13 +293,14 @@ function Finished({ item }: { item: Extract<InboxItem, { kind: "finished" }> }) 
 
 export function HomeWork({
   groups,
-  rows,
+  work,
   items,
 }: {
   groups: Groups;
-  rows: Row[];
+  work: ReturnType<typeof homeWork>;
   items: InboxItem[] | undefined;
 }) {
+  const { rows, active } = work;
   const finished = items?.filter((item) => item.kind === "finished");
   const phone = usePhone();
   const agents = (
@@ -251,13 +335,13 @@ export function HomeWork({
   return (
     <>
       {phone && agents}
-      <section aria-label="Workspaces">
+      <section aria-label="Workspaces" className="@container">
         <h2 className={heading}>
           <span className="max-md:hidden">In progress</span>
           <span className="md:hidden">Workspaces</span>
           {groups && items && (
             <span className="rounded-md bg-raised px-1.5 text-xs font-normal leading-5 text-muted max-md:hidden">
-              {rows.length}
+              {active}
             </span>
           )}
           <All href="#/workspaces" label="All workspaces" />

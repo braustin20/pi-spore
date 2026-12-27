@@ -103,7 +103,9 @@ Status colors are kept apart from the accent, so "selected" never reads as "ok" 
   explains where to find full replies. A missing record shows recovery guidance, never another record.
 - **Home:** Needs you comes first. Each summary opens its full request and actions in place. A compact
   caught-up message replaces the stack when nothing needs action. The navigation badge matches Needs you
-  and excludes unread completions. In progress shows live workspace statuses. The chevron reveals chat activity and a chat link.
+  and excludes unread completions. In progress groups lanes under their coordinator on desktop and phone.
+  A folded run shows its own status and lane counts, highlighting blocked lanes, failures and user waits.
+  The leading chevron reveals indented lane links. The trailing chevron reveals chat activity and a chat link.
   Recently completed links to unread replies with a separate Dismiss action. Three recent Project Agents
   complement the desktop sidebar. On phones these shortcuts come before Workspaces, and the bar shows the
   logo and name. Both sections have an All link.

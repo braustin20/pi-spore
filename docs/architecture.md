@@ -1996,9 +1996,14 @@ See [ADR 0008](decisions/0008-questions-up-the-chain.md). Requirements R3.5, R5.
   invalid or non-positive timestamps so epoch 0 never renders as `1969`.
 - `WorkspaceViewKey.useNavigation` supplies Home's first three Project Agents in browser visit order, then
   directory order. The links open their active chats. **All** opens `#/project-agents` or `#/workspaces`.
-  Home matches `running` rows to active workspaces and lanes by id. It includes live work, agent waits and
-  running coordinators even without a running chat. Planner status stays on the project, outside that count.
-  Expanding a running row shows the chat and its activity. The server picks a stage chat that works, then a stage chat that waits for a worker slot,
+  Home matches `running` rows to active workspaces and lanes by id. The active workspace count includes live work,
+  agent waits and running coordinators even without a running chat. Folding lanes does not change it. Planner
+  status stays on the project, outside that count.
+  Home keeps the navigation hierarchy. A run starts folded, with the coordinator’s own status and a separate
+  summary that counts each relevant lane once. It distinguishes work, agent and wave waits, blocks, failures
+  and user waits. Finished lanes with no live activity or user wait stay off Home. An idle coordinator stays
+  visible while a child is active. Expanding lanes reveals their names, statuses and navigation links, including
+  the Run tab for a lane without a live workspace. A separate button reveals a running chat and its activity. The server picks a stage chat that works, then a stage chat that waits for a worker slot,
   then the workspace's active worker chat, and the newest of the rest; "+N more" counts the workspace's other chats
   that work, and a worker chat that only waits for its stage (status `pipeline`) is not one of them. A workspace with
   a working label (section 2) and no running item gets one: status `pipeline`, the label as its detail, on its
