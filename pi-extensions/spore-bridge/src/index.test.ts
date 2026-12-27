@@ -611,112 +611,57 @@ describe("spore-bridge", () => {
     await fakePi().handlers.get("before_agent_start")?.({ systemPromptOptions: options }, {});
     const rules = options.sections[RULES_SECTION] ?? "";
     expect(rules).toContain("You are the orchestrator of this workspace");
-    expect(rules).toContain("before the first run");
-    expect(rules).toContain("One pipeline run per workspace at a time");
-    expect(rules).toContain("After three runs without success");
-    expect(rules).toContain("exceptionally large investigation");
-    expect(rules).not.toContain("before you read code deeply");
+    expect(rules).toContain("plan internally and");
+    expect(rules).toContain("without stopping for a pre-work plan confirmation");
+    expect(rules).toContain("exceptionally large investigations");
+    expect(rules).not.toContain("**Is this the shared understanding?**");
+    expect(rules).not.toContain("cut_run");
     expect(rules).toContain("Never stop the pi-spore server");
-    expect(rules).toContain("`async: true`, never `async: false`");
+    expect(rules).toContain("`async: true`");
     expect(rules).toContain("request_human_input");
-    expect(rules).toContain("Never merge into the base branch on your own");
-    expect(rules).toContain("Merge a PR only when the user asks");
+    expect(rules).toContain("Never push, force-push, merge to a base branch, or enable auto-merge");
     expect(rules).not.toContain("the worker of one workspace");
   });
 
-  it.each([
-    [
-      "workspace",
-      {},
-      "start the described implementation and every run it names",
-      "Get the plan's Yes before the first run",
-    ],
-    [
-      "coordinator",
-      { PI_SPORE_RUN_ROLE: "coordinator", PI_SPORE_RUN_ID: "U1" },
-      "write the agreed spec artifact",
-      "A spec Yes alone grants no lane authority",
-    ],
-  ])("gives the %s one final named-action confirmation", async (_role, env, action, boundary) => {
-    for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
-    const options = { contextFiles: [], sections: {} as Record<string, string> };
-    await fakePi().handlers.get("before_agent_start")?.({ systemPromptOptions: options }, {});
-    const rules = options.sections[RULES_SECTION] ?? "";
-    const oneLine = rules.replace(/\s+/g, " ");
-
-    expect(oneLine).toContain("**Is this the shared understanding?**");
-    expect(oneLine).toContain("**Outcome** - ");
-    expect(oneLine).toContain("end with one final request_human_input");
-    expect(oneLine).toContain("Use cardId and plan only");
-    for (const phrase of [
-      "**Decisions**",
-      "**Assumptions**",
-      "**Implementation and checks**",
-      "Use steps with exactly one confirm step",
-      "last tool call of your turn, then stop",
-      "self-contained Markdown",
-      "Omit empty groups",
-      `**Yes: ${action}**`,
-      boundary,
-    ]) {
-      expect(oneLine).toContain(phrase);
-    }
-    for (const label of ["Approve and start", "Approve with plan review", "Request changes"]) {
-      expect(oneLine).not.toContain(label);
-    }
-    expect(oneLine).not.toContain("(Assumptions: ...)");
-    expect(oneLine).not.toContain("reviewer pass");
-  });
-
-  it("walks the workspace plan and the Yes, No, material-change, and design paths", async () => {
-    const options = { contextFiles: [], sections: {} as Record<string, string> };
-    await fakePi().handlers.get("before_agent_start")?.({ systemPromptOptions: options }, {});
-    const rules = options.sections[RULES_SECTION] ?? "";
-    const oneLine = rules.replace(/\s+/g, " ");
-    const planAt = oneLine.indexOf("Write the full plan");
-    const confirmAt = oneLine.indexOf("**Is this the shared understanding?**");
-
-    expect(planAt).toBeGreaterThanOrEqual(0);
-    expect(confirmAt).toBeGreaterThan(planAt);
-    for (const phrase of [
-      "Write the full plan with `artifacts_write` before work",
-      "end with one final request_human_input call on Home.",
-      "Attach the plan, each relevant existing brief, and approved visuals",
-      "optional reading",
-      "self-contained Markdown",
-      "**Implementation and checks** - Named slices, pipeline choices, `spore/auto` routing, and checks",
-      "No starts nothing; gather feedback, revise",
-      "Reconfirm only material scope, design, or pipeline changes",
-      "Settle unresolved design with required comparisons",
-      "picking a design never starts work",
-    ]) {
-      expect(oneLine).toContain(phrase);
-    }
+  it("delegates outcomes without mandatory pre-work confirmation and includes the exact reviewer file-belonging direction", async () => {
+    const orchestrator = RULES.replace(/\s+/g, " ");
+    const coordinator = COORDINATOR_RULES.replace(/\s+/g, " ");
+    const reviewer = STAGE_REVIEWER_RULES.replace(/\s+/g, " ");
+    expect(orchestrator).toContain("File lists are guidance, not exhaustive edit permissions");
+    expect(orchestrator).toContain("There is no automatic fix loop or polish pass.");
+    expect(coordinator).toContain(
+      "design the lane plan internally and start lanes without stopping for a pre-work plan confirmation",
+    );
+    expect(coordinator).not.toContain("cut_lane");
+    expect(coordinator).not.toContain("**Is this the shared understanding?**");
+    expect(reviewer).toContain(
+      "Check why every changed file belongs. Accept necessary supporting changes, even if not predicted. Push back on unrelated refactors, speculative abstractions, incidental formatting, unnecessary dependencies and unrequested behavior. Cite the file and explain the mismatch. A surprising path alone is not a defect.",
+    );
   });
 
   it.each([
     [
       "orchestrator rules",
       () => RULES,
-      "Pick a pipeline for each slice.",
-      ["unless the plan names another", "Prove each new test can fail", "in one batch"],
+      "Pick the pipeline:",
+      ["unless the plan names another", "Prove each new test can fail", "in one batch", "cut_run"],
     ],
     [
       "coordinator rules",
       () => COORDINATOR_RULES,
-      "Ask related decisions in one request_human_input call with steps",
-      ["in one batch"],
+      "Group related choices in one `steps` call",
+      ["in one batch", "cut_lane"],
     ],
     [
       "stage worker rules",
       () => STAGE_WORKER_RULES,
       "Never stop the pi-spore server",
-      ["before you make a new test pass"],
+      ["before you make a new test pass", "responses"],
     ],
     [
       "stage reviewer rules",
       () => STAGE_REVIEWER_RULES,
-      "A missing test is a blocking finding only for the golden path",
+      "A surprising path alone is not a defect.",
       ["A new test without a proof is a blocking finding"],
     ],
     [
@@ -1240,7 +1185,7 @@ describe("spore-bridge", () => {
 
   it("tells the implement worker to run check and the full test action before every report", () => {
     expect(STAGE_WORKER_RULES).toMatch(
-      /Before every `report`[^\n]*run `check`, then `run_action test`/,
+      /Before every `report`[^\n]*run `check` and `run_action test`/,
     );
   });
 
@@ -1254,7 +1199,6 @@ describe("spore-bridge", () => {
       expect(rules).toContain("ask_orchestrator");
       expect(rules).toContain("`ask_coordinator`");
       expect(rules).toContain("Never use `contact_supervisor`");
-      expect(rules).toContain("Do not guess.");
     },
   );
 
@@ -1426,13 +1370,8 @@ describe("project agent tools", () => {
       const ordinary = test.ask && !("PI_SPORE_RUN_ROLE" in test.env);
       expect(pi.tools.has("reply_to_planner"), where).toBe(ordinary);
       expect(rules.includes("reply_to_planner"), where).toBe(ordinary);
-      expect(rules.includes("Use ask_project_agent first"), where).toBe(test.askRules);
-      if (test.ask || test.answer) {
-        expect(rules).toContain("test-only or documentation-only");
-        expect(rules).toContain("independent review");
-        expect(rules).toContain("out-of-plan production changes");
-      }
-      expect(rules.includes("Answer a delivered ask_project_agent request"), where).toBe(
+      expect(rules.includes("Use `ask_project_agent`"), where).toBe(test.askRules);
+      expect(rules.includes("Answer a delivered `ask_project_agent` request"), where).toBe(
         test.answerRules,
       );
       if (test.human !== undefined)
@@ -1462,13 +1401,9 @@ describe("project agent tools", () => {
   it("keeps PR decline design preferences in the workspace instead of relaying them", async () => {
     const { pi, rules } = await roleFor({});
     const feedback = rules.split("Project Agent questions").at(-1)?.replace(/\s+/g, " ");
-    expect(feedback?.includes("PR decline note")).toBe(true);
-    expect(feedback).toContain(
-      "preference, scope or design trade-off, ask once with request_human_input",
-    );
-    expect(feedback).toContain("A decline stays declined");
+    expect(feedback?.includes("PR decline notes")).toBe(true);
+    expect(feedback).toContain("ask the user on Home if choices remain open");
     const ask = pi.tool("ask_project_agent");
-    expect(ask.description).toContain("not a relay for user feedback");
     expect(ask.promptSnippet).toContain("project evidence");
     expect(ask.promptGuidelines?.join(" ")).toContain("request_human_input");
     expect(pi.tool("request_human_input").promptGuidelines?.join(" ")).toContain("PR decline");
@@ -1662,7 +1597,6 @@ describe("project agent tools", () => {
 });
 
 describe("spore-bridge report tool", () => {
-  const JEV = "openrouter/~typesafe/jev-latest";
   let home: string;
   beforeEach(() => {
     home = mkdtempSync(join(tmpdir(), "pi-spore-bridge-"));
@@ -1672,38 +1606,6 @@ describe("spore-bridge report tool", () => {
     reply("POST /api/bridge/reports", { body: { turn: { id: "t1" } } });
   });
   afterEach(() => rmSync(home, { recursive: true, force: true }));
-
-  /** An extension context whose classifier answers `classify`; `calls` records what it was asked. */
-  function context(classify: () => unknown, options: { classifier?: boolean } = {}) {
-    const calls: { context: unknown; options: unknown }[] = [];
-    const ctx = {
-      modelRegistry: {
-        findOfType: (_type: string, provider: string, id: string) =>
-          options.classifier === false || `${provider}/${id}` !== JEV
-            ? undefined
-            : { provider, id, api: "typesafe-system-one" },
-        classify: async (_model: unknown, askedContext: unknown, askedOptions: unknown) => {
-          calls.push({ context: askedContext, options: askedOptions });
-          return classify();
-        },
-      },
-    };
-    return { ctx, calls };
-  }
-
-  /** What Jev answers when it gives `stop` this probability. */
-  const jev = (stop: number) => () => ({
-    stopReason: "stop",
-    answers: {
-      another_round: {
-        type: "choice",
-        choice: stop >= 0.5 ? "stop" : "continue",
-        probabilities: { stop, continue: 1 - stop },
-      },
-    },
-  });
-
-  const sentEarlyStop = () => ((seen[0] as Seen).body as { earlyStop?: unknown }).earlyStop;
 
   const minor = [{ severity: "minor", title: "Naming" }];
   const revise = { turn: "t1", summary: "Two nits", verdict: "revise", findings: minor };
@@ -1745,19 +1647,15 @@ describe("spore-bridge report tool", () => {
     expect(() => reportWith([{ name: "adds", proof: "" }])).toThrow();
   });
 
-  it("sends a worker report with the receipt, no earlyStop, and ends the turn", async () => {
+  it("sends a worker report with the receipt and ends the turn", async () => {
     vi.stubEnv("PI_SPORE_STAGE_ROLE", "worker");
-    const { ctx, calls } = context(jev(0.99));
     const report = {
       turn: "t1",
       summary: "Done",
       tests: [{ name: "adds", proof: "proofs/adds.txt" }],
     };
-    const result = await fakePi()
-      .tool("report")
-      .execute("toolu_9", report, undefined, undefined, ctx);
+    const result = await fakePi().tool("report").execute("toolu_9", report);
 
-    expect(calls).toHaveLength(0);
     expect(seen).toEqual([
       {
         method: "POST",
@@ -1772,118 +1670,10 @@ describe("spore-bridge report tool", () => {
     expect(result.content[0]?.text).toContain("turn t1");
   });
 
-  it("asks Jev once for a REVISE with only minor findings and sends stop when P(stop) is high", async () => {
-    const { ctx, calls } = context(jev(0.9));
-    await fakePi().tool("report").execute("toolu_1", revise, undefined, undefined, ctx);
-
-    expect(calls).toHaveLength(1);
-    expect(JSON.stringify(calls[0]?.context)).toContain("Two nits");
-    expect(JSON.stringify(calls[0]?.context)).toContain("minor: Naming");
-    expect(sentEarlyStop()).toEqual({
-      stop: true,
-      probability: 0.9,
-    });
-  });
-
-  it("sends stop false when P(stop) is low", async () => {
-    const { ctx, calls } = context(jev(0.3));
-    const findings = [...minor, { severity: "important", title: "Edge case" }];
-    await fakePi()
-      .tool("report")
-      .execute("toolu_1", { ...revise, findings }, undefined, undefined, ctx);
-
-    expect(calls).toHaveLength(1);
-    expect(sentEarlyStop()).toEqual({
-      stop: false,
-      probability: 0.3,
-    });
-  });
-
-  it("does not stop below the threshold", async () => {
-    const { ctx } = context(jev(0.69));
-    await fakePi().tool("report").execute("toolu_1", revise, undefined, undefined, ctx);
-    expect(sentEarlyStop()).toMatchObject({ stop: false });
-  });
-
-  it("skips Jev and earlyStop when a finding is blocking", async () => {
-    const { ctx, calls } = context(jev(0.99));
-    const findings = [...minor, { severity: "blocking", title: "Data loss" }];
-    await fakePi()
-      .tool("report")
-      .execute("toolu_1", { ...revise, findings }, undefined, undefined, ctx);
-
-    expect(calls).toHaveLength(0);
-    expect(seen[0]?.body).not.toHaveProperty("earlyStop");
-  });
-
-  it.each([
-    [
-      "an APPROVE",
-      "reviewer",
-      { turn: "t1", summary: "Fine", verdict: "approve", inspectedOmissions: "a".repeat(64) },
-    ],
-    ["an APPROVE that lists minor findings", "reviewer", { ...revise, verdict: "approve" }],
-    ["a worker, whatever the report says", "worker", revise],
-    ["a REVISE with no findings", "reviewer", { turn: "t1", summary: "Hm", verdict: "revise" }],
-  ])("skips Jev for %s", async (_name, role, report) => {
-    vi.stubEnv("PI_SPORE_STAGE_ROLE", role);
-    const { ctx, calls } = context(jev(0.99));
-    await fakePi().tool("report").execute("toolu_1", report, undefined, undefined, ctx);
-
-    expect(calls).toHaveLength(0);
-    expect(seen[0]?.body).toEqual(report);
-  });
-
-  it("asks Jev for an adversarial reviewer too", async () => {
-    vi.stubEnv("PI_SPORE_STAGE_ROLE", "adversarial-reviewer");
-    const { ctx, calls } = context(jev(0.9));
-    await fakePi().tool("report").execute("toolu_1", revise, undefined, undefined, ctx);
-    expect(calls).toHaveLength(1);
-  });
-
-  it.each([
-    [
-      "the classifier fails",
-      () => ({ stopReason: "error", errorMessage: "quota" }),
-      true,
-      "classifier failed (error): quota",
-    ],
-    [
-      "the answer is malformed",
-      () => ({ stopReason: "stop", answers: {} }),
-      true,
-      'classifier gave no usable answer to "another_round"',
-    ],
-    [
-      "the classifier is not in the catalog",
-      jev(0.99),
-      false,
-      `classifier ${JEV} is not in the catalog`,
-    ],
-  ])(
-    "sends stop false with the error and still reports when %s",
-    async (_name, classify, inCatalog, error) => {
-      const { ctx, calls } = context(classify, { classifier: inCatalog });
-      const result = await fakePi()
-        .tool("report")
-        .execute("toolu_1", revise, undefined, undefined, ctx);
-
-      expect(calls).toHaveLength(inCatalog ? 1 : 0);
-      expect(sentEarlyStop()).toEqual({ stop: false, error });
-      expect(result.terminate).toBe(true);
-    },
-  );
-
-  it("rethrows an abort instead of reporting", async () => {
-    const controller = new AbortController();
-    const { ctx } = context(() => {
-      controller.abort();
-      throw new Error("aborted");
-    });
-    await expect(
-      fakePi().tool("report").execute("toolu_1", revise, controller.signal, undefined, ctx),
-    ).rejects.toThrow(/^aborted$/);
-    expect(seen).toHaveLength(0);
+  it("sends a reviewer revise report directly without classifier early-stop fields", async () => {
+    const result = await fakePi().tool("report").execute("toolu_1", revise);
+    expect(seen[0]?.body).toEqual(revise);
+    expect(result.terminate).toBe(true);
   });
 
   it("turns a server refusal into a tool error that quotes the server", async () => {
@@ -1891,10 +1681,9 @@ describe("spore-bridge report tool", () => {
       status: 409,
       body: { error: { code: "stale_turn", message: "Turn t0 is not open" } },
     });
-    const { ctx } = context(jev(0.9));
-    await expect(
-      fakePi().tool("report").execute("toolu_1", revise, undefined, undefined, ctx),
-    ).rejects.toThrow("Turn t0 is not open");
+    await expect(fakePi().tool("report").execute("toolu_1", revise)).rejects.toThrow(
+      "Turn t0 is not open",
+    );
   });
 });
 
@@ -1902,7 +1691,6 @@ describe("spore-bridge run tools", () => {
   const RUN_TOOLS = [
     "start_lane",
     "revise_lane",
-    "cut_lane",
     "merge_lane",
     "decline_lane",
     "answer_lane",
@@ -1920,15 +1708,15 @@ describe("spore-bridge run tools", () => {
     const pi = fakePi();
 
     for (const name of RUN_TOOLS) expect(pi.tools.has(name)).toBe(true);
+    expect(pi.tools.has("cut_lane")).toBe(false);
+    expect(pi.tools.has("cut_run")).toBe(false);
     expect(pi.tools.has("request_human_input")).toBe(true);
     expect(pi.tools.has("ask_coordinator")).toBe(false);
     expect(await rulesOf(pi)).toBe(assembledRules(`${COORDINATOR_RULES}\n\n${CONSULTATION_RULES}`));
     expect(COORDINATOR_RULES).toContain("never edit files or run commands");
-    expect(COORDINATOR_RULES).toContain("exceptionally large investigation");
-    expect(COORDINATOR_RULES).not.toContain("before you read deeply");
     expect(COORDINATOR_RULES).toContain("answer_lane");
     expect(COORDINATOR_RULES).toContain("open_run_pr");
-    expect(COORDINATOR_RULES).toContain("refuses while the run workspace has uncommitted files");
+    expect(COORDINATOR_RULES).toContain("refuses uncommitted files in the run workspace");
   });
 
   it("gives the coordinator kanban_list_cards, kanban_read_card, and kanban_add_card, never update or start", async () => {
@@ -1944,7 +1732,6 @@ describe("spore-bridge run tools", () => {
     expect(COORDINATOR_RULES).toContain("kanban_list_cards");
     expect(COORDINATOR_RULES).toContain("kanban_read_card");
     expect(COORDINATOR_RULES).toContain("kanban_add_card");
-    expect(COORDINATOR_RULES).toContain("never start a card");
   });
 
   it("keeps all five card tools for an agent outside a run and for a lane agent", () => {
@@ -2183,25 +1970,23 @@ describe("spore-bridge run tools", () => {
   });
 
   // "A later message" read as the user's next message, so the chat ended its turn after each brief and waited.
-  it("tells the orchestrator and coordinator to call a brief tool in the next step of the same turn", () => {
+  it("tells the orchestrator and coordinator to call a brief tool in the same turn", () => {
     const oneLine = (rules: string) => rules.replace(/\s+/g, " ");
-    expect(oneLine(RULES)).toContain(
-      "wait for its result. Then call start_pipeline with its path in your next step, after that result, in the same turn. Do not end your turn between them.",
-    );
+    expect(oneLine(RULES)).toContain("then call `start_pipeline` with its path in the same turn");
     expect(oneLine(COORDINATOR_RULES)).toContain(
-      "wait for its result. Then call start_lane or revise_lane in your next step, after that result, in the same turn. Do not end your turn between them.",
+      "then call `start_lane` or `revise_lane` in the same turn",
     );
     expect(oneLine(RULES)).not.toContain("later message");
     expect(oneLine(COORDINATOR_RULES)).not.toContain("later message");
   });
 
   // A plain-text stop puts nothing on Home, so the user does not know the chat waits.
-  it("tells the orchestrator and coordinator to wait for the user only through request_human_input", () => {
+  it("tells the orchestrator and coordinator to wait for the user only through Home tools", () => {
     const oneLine = (rules: string) => rules.replace(/\s+/g, " ");
-    const rule =
-      "Never end a turn to wait for the user without request_human_input. A turn that ends with plain text puts nothing on Home.";
-    expect(oneLine(RULES)).toContain(rule);
-    expect(oneLine(COORDINATOR_RULES)).toContain(rule);
+    expect(oneLine(RULES)).toContain(
+      "Never end a turn waiting for the user without `request_human_input`",
+    );
+    expect(oneLine(COORDINATOR_RULES)).toContain("request_human_input");
   });
 
   it("gives the orchestrator start_pipeline and the rules that use it", () => {
@@ -2426,7 +2211,9 @@ describe("spore-bridge run tools", () => {
         ].join("\n"),
       );
       expect(result.details).toEqual(status);
-      expect(COORDINATOR_RULES).toContain("Call run_status before you say a lane is lost or stuck");
+      expect(COORDINATOR_RULES).toContain(
+        "Call `run_status` before saying a lane is lost or stuck",
+      );
     },
   );
 

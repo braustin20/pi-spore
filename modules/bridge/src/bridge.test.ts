@@ -1177,7 +1177,6 @@ describe("cards from agents", () => {
     for (const [path, body] of [
       ["pipelines", { brief: "note.md" }],
       ["pipelines/p1/recheck", { failureId: "f1" }],
-      ["pipelines/p1/cut", { cuts: "drop extra comment" }],
       ["stage-answers", { questionId: "q1", answer: "yes" }],
       ["workspace/pr", { title: "A PR", body: "Shipped it" }],
       ["workspace/push", {}],

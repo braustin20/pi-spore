@@ -1013,6 +1013,7 @@ describe("task PR authority", () => {
       ...decision,
       workspaceId,
       line: expect.stringMatching(/^spore\//),
+      directStart: true,
     });
     expect(grant?.blocked).toBeUndefined();
     const path = `/api/kanban/workspaces/${workspaceId}/task-pr`;

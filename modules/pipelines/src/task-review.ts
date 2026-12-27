@@ -6,7 +6,7 @@ import { ProjectQuestionsKey, type TaskPlan } from "@pi-spore/mod-attention/serv
 import { ProjectsKey } from "@pi-spore/mod-projects/server";
 import { WorkspacesKey } from "@pi-spore/mod-workspaces/server";
 import { ApiError, type BridgeCaller, type ServerHost } from "@pi-spore/module-api";
-import type { PipelineRun, PipelineStage, TestProof } from "@pi-spore/shared";
+import type { PipelineRun, PipelineStage, ReviewAcceptance, TestProof } from "@pi-spore/shared";
 import type {
   StartRunRequest,
   TaskPrContext,
@@ -14,7 +14,7 @@ import type {
   TaskPrReader,
   TaskPrRemote,
 } from "./contract.js";
-import { type PrReview, supportsReview } from "./pr-review.js";
+import { evaluateReview, type GateSnapshot, type PrReview, supportsReview } from "./pr-review.js";
 
 const hash = (value: Buffer | string) => createHash("sha256").update(value).digest("hex");
 const oid = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
@@ -80,7 +80,7 @@ export function taskReviews(host: ServerHost, history: (id: string) => PriorWork
       !context ||
       !isDeepStrictEqual(context.grant, task.grant) ||
       !isDeepStrictEqual(context.integration, task.integration) ||
-      !isDeepStrictEqual(questions.taskPlans(caller), task.plans)
+      (!task.grant.directStart && !isDeepStrictEqual(questions.taskPlans(caller), task.plans))
     )
       throw unavailable();
   };
@@ -114,6 +114,8 @@ export function taskReviews(host: ServerHost, history: (id: string) => PriorWork
     await vcs.verifyConflict(project, workspace, head);
     const ancestors = new Set([task.initialHead, destination.initialOid]);
     for (const lane of integration?.lanes ?? []) {
+      const liveLane = integration?.run.lanes.find((item) => item.id === lane.id);
+      if (liveLane?.state === "declined") continue;
       if (!lane.mergeId) throw unavailable();
       ancestors.add(lane.mergeId);
     }
@@ -147,14 +149,29 @@ export function taskReviews(host: ServerHost, history: (id: string) => PriorWork
     return revision;
   };
 
+  /** Returns the agent's session/models, or undefined for a crashed worker that never produced assistant or tool activity. */
+  const session = async (agentId: string, required = true) => {
+    const file = agents
+      .sessionRoles(agents.get(agentId).workspaceId)
+      .find((s) => s.agentId === agentId)?.sessionFile;
+    const models = await agents.modelsUsed(agentId);
+    if (!models.length && !required) {
+      const { lastText, toolCalls } = await agents.handoff(agentId);
+      if (!lastText && !toolCalls.length) return undefined;
+    }
+    if (!file || !models.length) throw unavailable();
+    return { agentId, session: hash(file), models };
+  };
+
   const sources = async (
     caller: BridgeCaller,
     task: TaskReview,
     stages: PipelineStage[],
     finalId?: string,
   ) => {
-    const { integration, plans } = task;
-    const authors = new Set([caller.agentId]);
+    const { grant, integration, plans } = task;
+    const direct = grant.directStart === true;
+    const authors = new Map<string, boolean>([[caller.agentId, true]]);
     const manifests: Material["manifests"] = [];
     const proofs: Material["proofs"] = [];
     const work = history(caller.workspaceId).filter(
@@ -164,53 +181,55 @@ export function taskReviews(host: ServerHost, history: (id: string) => PriorWork
     if (integration) {
       const lanes = integration.run.lanes;
       const gates = stages.flatMap((stage) => stage.gates ?? []);
-      const approved = named.filter((r) => r.kind === "lane");
       if (
         !lanes.length ||
-        lanes.length !== approved.length ||
         new Set(lanes.map((lane) => lane.name)).size !== lanes.length ||
         integration.run.questions.some((q) => q.state === "open") ||
         integration.run.gates.some((gate) => !gates.includes(gate)) ||
         work.some(({ run }) => run.workerAgentId)
       )
         throw unavailable();
-      for (const lane of lanes) {
-        const ref: (typeof integration.lanes)[number] | undefined = integration.lanes.find(
-          (item) => item.id === lane.id,
-        );
-        const plan: TaskPlan | undefined = plans.find((item) => item.id === ref?.planId);
-        // A revision replaces lane.brief, but the launch plan still names the original path.
-        const launch = plan?.task.runs.find(
-          (r) =>
-            r.kind === "lane" &&
-            r.name === lane.name &&
-            r.pipeline === lane.pipeline &&
-            r.cardId === lane.cardId,
-        );
-        if (
-          !plan ||
-          !launch ||
-          !ref?.mergeId ||
-          lane.state !== "merged" ||
-          !lane.workspaceId ||
-          !lane.pipelineRunId
-        )
-          throw unavailable();
+      const merged = lanes.filter((lane) => lane.state === "merged");
+      if (
+        !merged.length ||
+        (direct
+          ? lanes.some((lane) => lane.state !== "merged" && lane.state !== "declined")
+          : lanes.length !== merged.length ||
+            lanes.length !== named.filter((r) => r.kind === "lane").length)
+      )
+        throw unavailable();
+      for (const lane of merged) {
+        const ref = integration.lanes.find((item) => item.id === lane.id);
+        if (!ref?.mergeId || !lane.workspaceId || !lane.pipelineRunId) throw unavailable();
         const runs = history(lane.workspaceId);
         const latest = runs.at(-1)?.run;
         if (
           latest?.id !== lane.pipelineRunId ||
-          latest.state !== "passed" ||
-          !runs[0] ||
-          (launch.brief !== lane.brief && !runs.slice(1).some(({ run }) => !run.cuts)) ||
-          !matchesBrief(plan, launch.brief, runs[0].run.brief) ||
-          runs[0].run.pipelineId !== lane.pipeline
+          (latest.state !== "passed" && !(latest.state === "failed" && latest.decision))
         )
           throw unavailable();
+        if (!direct) {
+          const plan = plans.find((item) => item.id === ref.planId);
+          const launch = plan?.task.runs.find(
+            (r) =>
+              r.kind === "lane" &&
+              r.name === lane.name &&
+              r.pipeline === lane.pipeline &&
+              r.cardId === lane.cardId,
+          );
+          if (
+            !plan ||
+            !launch ||
+            !runs[0] ||
+            (launch.brief !== lane.brief && !runs.slice(1).some(({ run }) => !run.cuts)) ||
+            !matchesBrief(plan, launch.brief, runs[0].run.brief) ||
+            runs[0].run.pipelineId !== lane.pipeline
+          )
+            throw unavailable();
+        }
         work.push(...runs);
       }
-    } else {
-      // Every approved version of a brief must already match the same workspace file.
+    } else if (!direct) {
       const scheduled = new Map<string, (typeof named)[number]>();
       for (const item of named) {
         if (item.kind !== "work") continue;
@@ -240,9 +259,14 @@ export function taskReviews(host: ServerHost, history: (id: string) => PriorWork
           throw unavailable();
       }
     }
+    const seenProofs = new Set<string>();
     for (const { run, planId } of work) {
       if (run.askingAgentId !== caller.agentId) throw unavailable();
-      for (const turn of run.turns) if (turn.role === "worker") authors.add(turn.agentId);
+      for (const turn of run.turns) {
+        if (turn.role !== "worker") continue;
+        const reported = Boolean(turn.report);
+        authors.set(turn.agentId, (authors.get(turn.agentId) ?? false) || reported);
+      }
       const { workspaceId, tests } = run;
       manifests.push({
         runId: run.id,
@@ -252,29 +276,34 @@ export function taskReviews(host: ServerHost, history: (id: string) => PriorWork
         ...(planId && { planId }),
         tests,
       });
-      if (run.bugFix && (!supportsReview(stages, true) || !tests.some((test) => test.regression)))
+      if (
+        run.bugFix &&
+        (!supportsReview(stages, true) ||
+          !(run.id === finalId
+            ? work.some((entry) => entry.run.tests.some((test) => test.regression))
+            : tests.some((test) => test.regression)))
+      )
         throw unavailable();
       for (const test of tests) {
         if (!test.regression) continue;
         const path = test.proof;
         if (!path) throw unavailable();
+        const key = `${workspaceId}\0${path}`;
+        if (seenProofs.has(key)) continue;
+        seenProofs.add(key);
         const revision = version(workspaceId, path);
         const { bytes } = await artifacts.readEvidence(workspaceId, path);
         if (!bytes.toString().trim()) throw unavailable();
         proofs.push({ workspaceId, path, revision, hash: hash(bytes) });
       }
     }
-    const sessions = await Promise.all([...authors].map(session));
+    const resolved = await Promise.all(
+      [...authors.entries()].map(([agentId, required]) => session(agentId, required)),
+    );
+    const sessions = resolved.filter(
+      (entry): entry is NonNullable<typeof entry> => entry !== undefined,
+    );
     return { manifests, proofs, sessions };
-  };
-
-  const session = async (agentId: string) => {
-    const file = agents
-      .sessionRoles(agents.get(agentId).workspaceId)
-      .find((s) => s.agentId === agentId)?.sessionFile;
-    const models = await agents.modelsUsed(agentId);
-    if (!file || !models.length) throw unavailable();
-    return { agentId, session: hash(file), models };
   };
 
   const prepare = async (
@@ -286,21 +315,25 @@ export function taskReviews(host: ServerHost, history: (id: string) => PriorWork
     if (!reader || !context) return;
     const { grant, integration } = context;
     const { snapshot } = grant;
-    const plans = questions.taskPlans(caller);
+    const direct = grant.directStart === true;
+    const plans = direct ? [] : questions.taskPlans(caller);
     if (
-      !plans.length ||
-      plans.some(
-        ({ task, decision, cardId }) =>
-          task.approvalId !== snapshot.approvalId ||
-          task.runId !== grant.runId ||
-          cardId !== snapshot.card.id ||
-          ("plannerId" in decision && decision.plannerId !== snapshot.plannerId),
-      )
+      !direct &&
+      (!plans.length ||
+        plans.some(
+          ({ task, decision, cardId }) =>
+            task.approvalId !== snapshot.approvalId ||
+            task.runId !== grant.runId ||
+            cardId !== snapshot.card.id ||
+            ("plannerId" in decision && decision.plannerId !== snapshot.plannerId),
+        ))
     )
       throw unavailable();
     const { workspaceId } = caller;
     const prior = history(workspaceId).findLast(
-      ({ run, review }) => run.state === "passed" && review?.task?.digest,
+      ({ run, review }) =>
+        (run.state === "passed" || (run.state === "failed" && run.decision)) &&
+        review?.task?.digest,
     )?.review;
     const baseAncestor = prior?.task?.remote.baseOid ?? snapshot.destination.initialOid;
     const remote = await reader.resolve(grant, baseAncestor);
@@ -308,19 +341,23 @@ export function taskReviews(host: ServerHost, history: (id: string) => PriorWork
     const kind = only ? (remote.kind === "update" ? "update" : "review") : "work";
     if (
       remote.baseAncestor !== baseAncestor ||
-      (!only &&
-        (integration ||
-          remote.kind !== "open" ||
-          plans.some(({ task }) =>
-            task.runs.some((run) => run.kind === "review" && run.pipeline !== request.pipeline),
-          ))) ||
+      (!only && (integration || remote.kind !== "open")) ||
       (integration &&
         integration.run.state !== (remote.kind === "open" ? "running" : "finished")) ||
       (prior?.task?.remote.kind === "update" &&
-        (remote.kind !== "update" || remote.number !== prior.task.remote.number)) ||
-      !taskPlanId(plans, kind, request)
+        (remote.kind !== "update" || remote.number !== prior.task.remote.number))
     )
       throw unavailable();
+    if (!direct) {
+      if (
+        (!only &&
+          plans.some(({ task }) =>
+            task.runs.some((run) => run.kind === "review" && run.pipeline !== request.pipeline),
+          )) ||
+        !taskPlanId(plans, kind, request)
+      )
+        throw unavailable();
+    }
     const workspace = workspaces.get(workspaceId);
     const project = await projects.get(snapshot.projectId);
     const head = await projects.vcsFor(project).changes?.head(workspace);
@@ -390,38 +427,44 @@ export function taskReviews(host: ServerHost, history: (id: string) => PriorWork
     async certify(
       task: TaskReview,
       pipeline: PipelineRun,
-      gates: TaskPrEvidence["gates"],
+      snapshot: GateSnapshot,
+      review: PrReview,
       mergeBase: string,
       comparison: string,
-    ) {
+      acceptance?: { caller: BridgeCaller; input?: ReviewAcceptance },
+    ): Promise<{ evidence: TaskPrEvidence; changedDecision: boolean }> {
       const { plans, grant, integration, remote, material } = task;
       if (
         !material ||
         pipeline.cuts ||
-        pipeline.turns.some((t) => t.error || (t.kind !== "task" && t.kind !== "review"))
+        pipeline.turns.some((t) => !t.error && t.kind !== "task" && t.kind !== "review")
       )
         throw unavailable();
-      const sessions = [...material.sessions];
       const headId = task.initialHead;
+      const evaluated = evaluateReview(pipeline, snapshot, {
+        headId,
+        base: remote.base,
+        mergeBase,
+        review,
+        ...(acceptance && {
+          actor: {
+            agentId: acceptance.caller.agentId,
+            role: integration ? "coordinator" : "orchestrator",
+            at: host.now(),
+          },
+          acceptance: acceptance.input,
+        }),
+      });
+      const sessions = [...material.sessions];
       for (const stage of pipeline.stages.slice(1)) {
-        if (stage.gates) {
-          const attempts = pipeline.gateRuns.findLast((g) => g.stage === stage.name)?.attempts;
-          for (const [index, name] of stage.gates.entries()) {
-            const last = attempts?.findLast((attempt) => attempt.gate === index);
-            if (!gates[name] || last?.status !== "succeeded" || last.action !== name)
-              throw unavailable();
-          }
-          continue;
-        }
-        const turn = pipeline.turns.find((t) => t.stage === stage.name);
+        if (stage.gates) continue;
+        const turn = pipeline.turns.findLast(
+          (t) => t.stage === stage.name && t.kind === "review" && !t.error,
+        );
+        if (!turn || turn.role !== stage.role) throw unavailable();
+        const actual = await session(turn.agentId, true);
         if (
-          turn?.kind !== "review" ||
-          turn.role !== stage.role ||
-          turn.report?.verdict !== "approve"
-        )
-          throw unavailable();
-        const actual = await session(turn.agentId);
-        if (
+          !actual ||
           sessions.some((s) => s.session === actual.session || s.agentId === actual.agentId) ||
           !isDeepStrictEqual(actual.models, [task.reviewers[stage.name]])
         )
@@ -432,6 +475,8 @@ export function taskReviews(host: ServerHost, history: (id: string) => PriorWork
         const { bytes } = await artifacts.readEvidence(pipeline.workspaceId, path);
         if (hash(bytes) !== stamp.hash) throw unavailable();
       }
+      const { decision, implementerResponses } = evaluated.evidence;
+      const recordedPipeline: PipelineRun = decision ? { ...pipeline, decision } : pipeline;
       const result = {
         grant,
         ...(integration && { integration }),
@@ -442,12 +487,17 @@ export function taskReviews(host: ServerHost, history: (id: string) => PriorWork
         comparison,
         ...material,
         sessions,
-        gates,
-        pipeline: { ...pipeline, state: "passed" as const, endedAt: undefined },
+        gates: snapshot.actions,
+        ...(implementerResponses && { implementerResponses }),
+        ...(decision && { decision }),
+        pipeline: { ...pipeline, endedAt: undefined, decision: undefined },
       };
       const digest = hash(JSON.stringify([result, task.versions]));
-      if (task.digest && task.digest !== digest) throw unavailable();
-      return { ...result, digest, pipeline };
+      if (!evaluated.changedDecision && task.digest && task.digest !== digest) throw unavailable();
+      return {
+        evidence: { ...result, digest, pipeline: recordedPipeline },
+        changedDecision: evaluated.changedDecision,
+      };
     },
   };
 }

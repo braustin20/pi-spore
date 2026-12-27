@@ -1,4 +1,5 @@
 import { basename } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { ActionsKey } from "@pi-spore/mod-actions/server";
 import { AgentsKey } from "@pi-spore/mod-agents/server";
 import { ArtifactsKey } from "@pi-spore/mod-artifacts/server";
@@ -20,8 +21,7 @@ import {
   type Approval,
   type AskCoordinatorRequest,
   CreateRunRequest,
-  type CutLaneRequest,
-  cutAnswerLines,
+  type DeclinedLaneSummary,
   DeclineLaneBody,
   defaultPipelineForBrief,
   isPrConflictBrief,
@@ -30,9 +30,11 @@ import {
   type LaneStatus,
   type MergeLaneRequest,
   type OpenRunPrRequest,
+  type PipelineRun,
   type PipelineStage,
   type Project,
   parseJsonBody,
+  type ReviewAcceptance,
   type ReviseLaneRequest,
   type Run,
   type RunEvent,
@@ -68,7 +70,6 @@ export const COORDINATOR_TOOLS: readonly string[] = [
   "kanban_add_card",
   "start_lane",
   "revise_lane",
-  "cut_lane",
   "recheck_gate",
   "review_task_pr",
   "merge_lane",
@@ -312,28 +313,49 @@ const answerMessage = (question: QuestionRow, answer: string) =>
   ].join("\n");
 
 const freshConflict =
-  "For another repair, get a fresh approved PR conflict lane. Do not cut or revise this one.";
+  "For another repair, get a fresh approved PR conflict lane. Do not revise this one.";
 
-const passedMessage = (
-  lane: LaneRow,
-  diffPath: string,
-  cutLines: readonly string[],
-  conflict: boolean,
-) =>
+const reviewSummaryLines = (pipeline: PipelineRun): string[] => {
+  const lines: string[] = [];
+  for (const stage of pipeline.stages.slice(1)) {
+    if (stage.gates) continue;
+    const turn = pipeline.turns.findLast(
+      (item) => item.stage === stage.name && item.kind === "review" && !item.error && item.report,
+    );
+    if (!turn?.report?.verdict) continue;
+    lines.push(`- Stage "${stage.name}": ${turn.report.verdict} — ${turn.report.summary}`);
+    for (const finding of turn.report.findings ?? []) {
+      const where = finding.file
+        ? ` (${finding.file}${finding.line ? `:${finding.line}` : ""})`
+        : "";
+      lines.push(`  - [${finding.severity}] ${finding.title}${where}`);
+    }
+  }
+  return lines;
+};
+
+const passedMessage = (lane: LaneRow, diffPath: string, conflict: boolean) =>
   [
     `Lane "${lane.name}" (${lane.id}) passed its pipeline. Its diff is the artifact ${diffPath}.`,
     conflict
       ? `Review both pinned comparisons before merge_lane. ${freshConflict}`
-      : "Review it, then call merge_lane to merge it, cut_lane to send leftover cuts, or revise_lane for a real fix.",
+      : "Review it, then call merge_lane to merge it or revise_lane for a follow-up.",
     ...(lane.message ? [lane.message] : []),
-    ...cutLines,
   ].join("\n");
 
-const failedMessage = (lane: LaneRow, conflict = false) =>
+const failedMessage = (
+  lane: LaneRow,
+  conflict = false,
+  diffPath?: string,
+  reviewLines: readonly string[] = [],
+) =>
   [
-    `Lane "${lane.name}" (${lane.id}) failed its pipeline.`,
+    `Lane "${lane.name}" (${lane.id}) failed its pipeline.${diffPath ? ` Its diff is the artifact ${diffPath}.` : ""}`,
     ...(lane.message ? [lane.message] : []),
-    conflict ? freshConflict : "You can call revise_lane with a new brief to run it again.",
+    ...(reviewLines.length > 0 ? ["Reviews:", ...reviewLines] : []),
+    conflict
+      ? freshConflict
+      : "Call revise_lane to fix findings, or call merge_lane with an attributable explanation (and diagnosticNotes for failed nonmandatory local diagnostics) if you disagree with revise findings.",
   ].join("\n");
 
 const workerGoneMessage = (lane: LaneRow) =>
@@ -903,42 +925,16 @@ export const runsModule: ServerModule = {
       return laneView(loadLane(lane.id) as LaneRow);
     };
 
-    const notPassed = (lane: LaneRow) =>
-      new ApiError(
-        409,
-        "lane_not_passed",
-        `Lane ${lane.id} is ${lane.state}; only a passed lane takes cuts`,
-      );
-
-    const cutLane = async (caller: BridgeCaller, request: CutLaneRequest): Promise<Lane> => {
-      const run = runOfCaller(caller);
-      const lane = loadLane(request.laneId);
-      if (lane?.run_id !== run.id) {
-        throw new ApiError(404, "lane_not_found", `No lane ${request.laneId} in run ${run.id}`);
-      }
-      if (lane.state !== "passed") throw notPassed(lane);
-      const cutRun = await pipelines.cut(
-        lane.pipeline_run_id as string,
-        request.cuts,
-        run.coordinator_agent_id,
-      );
-      const moved = host.store.transaction(() => {
-        const { changes } = host.store.run(
-          "UPDATE runs_lanes SET state = 'running', pipeline_run_id = ?, message = NULL WHERE id = ? AND state = 'passed'",
-          cutRun.id,
-          lane.id,
-        );
-        if (changes === 0) {
-          pipelines.stop(cutRun.id, "The lane moved on before its cuts started");
-          return false;
-        }
-        startLaneJob(lane.id);
-        return true;
-      });
-      if (!moved) throw notPassed(loadLane(lane.id) as LaneRow);
-      publish();
-      return laneView(loadLane(lane.id) as LaneRow);
-    };
+    const acceptanceOf = (request: {
+      explanation?: string | undefined;
+      diagnosticNotes?: ReviewAcceptance["diagnosticNotes"] | undefined;
+    }): ReviewAcceptance | undefined =>
+      request.explanation || request.diagnosticNotes
+        ? {
+            ...(request.explanation && { explanation: request.explanation }),
+            ...(request.diagnosticNotes && { diagnosticNotes: request.diagnosticNotes }),
+          }
+        : undefined;
 
     const mergeLane = async (caller: BridgeCaller, request: MergeLaneRequest): Promise<Lane> => {
       const run = runOfCaller(caller);
@@ -946,14 +942,34 @@ export const runsModule: ServerModule = {
       if (lane?.run_id !== run.id) {
         throw new ApiError(404, "lane_not_found", `No lane ${request.laneId} in run ${run.id}`);
       }
-      if (lane.state !== "passed") {
+      const acceptance = acceptanceOf(request);
+      if (lane.state === "failed") {
+        if (run.state !== "running" || !lane.pipeline_run_id) {
+          throw new ApiError(
+            409,
+            "lane_not_mergeable",
+            `Lane ${lane.id} is ${lane.state}; a finished run requires a strictly passing lane`,
+          );
+        }
+        await pipelines.acceptLaneReview(lane.pipeline_run_id, caller, acceptance);
+      } else if (lane.state !== "passed") {
         throw new ApiError(
           409,
           "lane_not_mergeable",
-          `Lane ${lane.id} is ${lane.state}; only a passed lane can be merged`,
+          `Lane ${lane.id} is ${lane.state}; only a finished lane with verified review and mandatory checks can be merged`,
         );
+      } else if (acceptance && lane.pipeline_run_id) {
+        await pipelines.acceptLaneReview(lane.pipeline_run_id, caller, acceptance);
       }
       host.store.transaction(() => {
+        const current = loadLane(lane.id);
+        if (current?.state !== "passed" && current?.state !== "failed") {
+          throw new ApiError(
+            409,
+            "lane_not_mergeable",
+            `Lane ${lane.id} is ${current?.state ?? "missing"}; only a finished lane can be merged`,
+          );
+        }
         host.store.run(
           "UPDATE runs_lanes SET state = 'merging', message = NULL WHERE id = ?",
           lane.id,
@@ -1135,32 +1151,47 @@ export const runsModule: ServerModule = {
     ): Promise<Approval> => {
       const run = runOfCaller(caller);
       refuseAsk(run);
-      const propose = await preparePr?.(caller);
+      const acceptance = acceptanceOf(request);
       await refuseUncommitted(run);
+      const runWorkspace = workspaces.get(run.workspace_id);
+      const changes = projects.vcsFor(await projects.get(run.project_id)).changes;
+      const headId = changes
+        ? await changes.head({ path: runWorkspace.path, line: run.line })
+        : undefined;
+      const evidence = headId
+        ? await pipelines.reviewEvidence(
+            run.workspace_id,
+            caller,
+            { line: run.line, base: run.base, headId },
+            acceptance,
+          )
+        : undefined;
+      const propose = await preparePr?.(caller, acceptance);
       const approval = host.store.transaction(() => {
         // The workspace check awaits, so a second request can ask and the user can cancel meanwhile. Refuse on the
         // fresh row, so one request files and a cancelled run files nothing.
         const now = runOfCaller(caller);
         const lanes = refuseAsk(now);
+        const declinedLanes: DeclinedLaneSummary[] = lanes
+          .filter((lane) => lane.state === "declined")
+          .map((lane) => ({
+            id: lane.id,
+            name: lane.name,
+            ...(lane.message !== null && { reason: lane.message }),
+          }));
         const filed = approvals.file(caller, {
           kind: RUN_PR,
           title: `Open the PR of run "${workspaces.get(now.workspace_id).name}"`,
-          // The user reads each declined lane and its reason here, before the PR opens.
-          reason: [
+          reason:
             "Opening a PR sends the run's branch and this text to GitHub. Manual approval does not authorize a merge.",
-            ...lanes
-              .filter((lane) => lane.state === "declined")
-              .map(
-                (lane) =>
-                  `Declined lane "${lane.name}"${lane.message === null ? "" : `: ${lane.message}`}.`,
-              ),
-          ].join(" "),
           subject: {
             runId: now.id,
             title: request.title,
             body: request.body,
             base: now.base,
             head: now.line,
+            ...(evidence && { evidence }),
+            ...(declinedLanes.length > 0 && { declinedLanes }),
           } satisfies RunPrSubject,
         });
         host.store.run("UPDATE runs_runs SET pr_approval_id = ? WHERE id = ?", filed.id, now.id);
@@ -1179,12 +1210,14 @@ export const runsModule: ServerModule = {
         if (
           subject.runId !== filed.runId ||
           subject.base !== filed.base ||
-          subject.head !== filed.head
+          subject.head !== filed.head ||
+          !isDeepStrictEqual(subject.evidence, filed.evidence) ||
+          !isDeepStrictEqual(subject.declinedLanes, filed.declinedLanes)
         ) {
           throw new ApiError(
             422,
             "approval_run_changed",
-            "Approve can change the title and body, not the run, base, or head",
+            "Approve can change the title and body, not the run, base, head, or server evidence",
           );
         }
         const run = requireRun(subject.runId);
@@ -1403,30 +1436,40 @@ export const runsModule: ServerModule = {
       const run = requireRun(lane.run_id);
       const pipelineId = lane.pipeline_run_id as string;
       const conflict = !!pipelines.conflictOf(pipelineId);
-      if (lane.state === "failed") {
-        return {
-          next: null,
-          commit: () => tellCoordinator(run.id, failedMessage(lane, conflict)),
-        };
-      }
       const { integrate } = await integrateOf(run.project_id);
       const runWorkspace = workspaces.get(run.workspace_id);
-      const laneWorkspace = workspaces.get(lane.workspace_id as string);
+      const laneWorkspace = lane.workspace_id ? workspaces.get(lane.workspace_id) : undefined;
+      if (lane.state === "failed") {
+        let diffPath: string | undefined;
+        if (laneWorkspace?.line) {
+          try {
+            const diff = await integrate.diff(
+              { path: runWorkspace.path, line: run.line },
+              laneWorkspace.line,
+            );
+            diffPath = laneDiffPath(run.id, lane.id);
+            await artifacts.write({ scope: "workspace", id: run.workspace_id }, diffPath, diff);
+          } catch {
+            // A failed lane without a readable branch still reports its failure cleanly.
+          }
+        }
+        const reviews = reviewSummaryLines(pipelines.get(pipelineId));
+        return {
+          next: null,
+          commit: () => tellCoordinator(run.id, failedMessage(lane, conflict, diffPath, reviews)),
+        };
+      }
       const diff = conflict
         ? await pipelines.conflictDiff(pipelineId)
         : await integrate.diff(
             { path: runWorkspace.path, line: run.line },
-            laneWorkspace.line as string,
+            laneWorkspace?.line as string,
           );
       const path = laneDiffPath(run.id, lane.id);
       await artifacts.write({ scope: "workspace", id: run.workspace_id }, path, diff);
       return {
         next: null,
-        commit: () =>
-          tellCoordinator(
-            run.id,
-            passedMessage(lane, path, cutAnswerLines(pipelines.get(pipelineId)), conflict),
-          ),
+        commit: () => tellCoordinator(run.id, passedMessage(lane, path, conflict)),
       };
     };
 
@@ -1552,13 +1595,18 @@ export const runsModule: ServerModule = {
       if (!mergingLane(subject)) return { next: null };
       // A restart may have left an earlier try of this merge in progress.
       await integrate.abort(location);
+      const revertState = (lane: LaneRow) =>
+        lane.pipeline_run_id && pipelines.get(lane.pipeline_run_id).state === "passed"
+          ? "passed"
+          : "failed";
       // A lane without commits would "merge" as a no-op. Say so instead of showing it as merged.
       if ((await integrate.diff(location, laneLine)) === "") {
         return {
           next: null,
           commit: () => {
             host.store.run(
-              "UPDATE runs_lanes SET state = 'passed', message = ? WHERE id = ?",
+              "UPDATE runs_lanes SET state = ?, message = ? WHERE id = ?",
+              revertState(lane),
               "empty lane: its branch adds no commits",
               lane.id,
             );
@@ -1581,7 +1629,8 @@ export const runsModule: ServerModule = {
         next: null,
         commit: () => {
           host.store.run(
-            "UPDATE runs_lanes SET state = 'passed', message = ? WHERE id = ?",
+            "UPDATE runs_lanes SET state = ?, message = ? WHERE id = ?",
+            revertState(lane),
             `merge conflict in ${conflicts.join(", ")}`,
             lane.id,
           );
@@ -1682,11 +1731,16 @@ export const runsModule: ServerModule = {
           await integrate.diff(location, laneLine),
         );
         await integrate.abort(location);
+        const backState =
+          lane.pipeline_run_id && pipelines.get(lane.pipeline_run_id).state === "passed"
+            ? "passed"
+            : "failed";
         return {
           next: null,
           commit: () => {
             host.store.run(
-              "UPDATE runs_lanes SET state = 'passed', message = ? WHERE id = ?",
+              "UPDATE runs_lanes SET state = ?, message = ? WHERE id = ?",
+              backState,
               `gate ${failure.action} failed`,
               lane.id,
             );
@@ -1767,7 +1821,7 @@ export const runsModule: ServerModule = {
         commit: () => {
           host.store.run(
             "UPDATE runs_lanes SET state = 'merged', message = NULL, task_merge = ? WHERE id = ?",
-            lane.task_plan ? (mergeId ?? pinnedHeadId ?? null) : null,
+            mergeId ?? pinnedHeadId ?? null,
             lane.id,
           );
           wakeWaiting(run.id);
@@ -1932,7 +1986,6 @@ export const runsModule: ServerModule = {
       create: createRun,
       startLane,
       reviseLane,
-      cutLane,
       mergeLane,
       declineLane: (caller, request) =>
         declineLane(runOfCaller(caller), request.laneId, request.reason, false),
@@ -1985,6 +2038,7 @@ export const runsModule: ServerModule = {
         runningPipelineId:
           run.state !== "cancelled" && lane.state === "running" ? lane.pipeline_run_id : null,
         runWorkspaceId: run.workspace_id,
+        runGates: JSON.parse(run.gates) as string[],
         ...(run.state === "finished" &&
         ["starting", "running", "passed", "merging"].includes(lane.state)
           ? {
@@ -2005,6 +2059,10 @@ export const runsModule: ServerModule = {
             since,
           ),
       };
+    });
+    pipelines.setRunGatesLookup((workspaceId) => {
+      const run = runByWorkspace(workspaceId);
+      return run ? (JSON.parse(run.gates) as string[]) : undefined;
     });
 
     host.routes.get("/", (c) => {

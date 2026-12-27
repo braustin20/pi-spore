@@ -1,10 +1,5 @@
 import { AgentsWebKey } from "@pi-spore/mod-agents/web";
 import {
-  type ApprovalViewProps,
-  type AttentionWeb,
-  AttentionWebKey,
-} from "@pi-spore/mod-attention/web";
-import {
   type WorkspaceTarget,
   WorkspaceViewKey,
   workspaceDestinationHref,
@@ -344,6 +339,35 @@ function RunCard({
           <span className="whitespace-pre-wrap">{notice}</span>
         </Notice>
       )}
+      {run.decision && (
+        <section
+          aria-label="Responsible agent decision"
+          className="flex flex-col gap-1.5 rounded-lg border border-line bg-panel p-3 text-sm [overflow-wrap:anywhere]"
+        >
+          <div className="flex flex-wrap items-center gap-1.5">
+            <SectionLabel>
+              {run.decision.authorRole === "coordinator"
+                ? "Coordinator explanation"
+                : "Orchestrator explanation"}
+            </SectionLabel>
+            <code className="text-xs text-muted">{run.decision.authorAgentId}</code>
+          </div>
+          {run.decision.explanation && (
+            <p className="m-0 whitespace-pre-wrap text-xs">{run.decision.explanation}</p>
+          )}
+          {run.decision.diagnosticNotes && run.decision.diagnosticNotes.length > 0 && (
+            <ul className="m-0 flex list-none flex-col gap-1 p-0 text-xs">
+              {run.decision.diagnosticNotes.map((item) => (
+                <li key={item.action}>
+                  <code className="font-medium">{item.action}</code>{" "}
+                  <Chip tone="warn">{item.category}</Chip>
+                  <p className="m-0 mt-0.5 whitespace-pre-wrap text-muted">{item.evidence}</p>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
       {run.recheck && (
         <Notice tone="fail" className="bg-panel">
           <p className="m-0 font-medium">
@@ -556,47 +580,12 @@ function OpenTurnNote({ workspaceId, chatId }: { workspaceId: string; chatId: st
   );
 }
 
-let DeclineNote: AttentionWeb["DeclineNote"] | undefined;
-
-/** A `pipeline-round-limit` approval on Home: the three choices at a review stage's round limit. */
-function RoundLimitView({ approval, busy, approve, decline }: ApprovalViewProps) {
-  const [note, setNote] = useState("");
-  const Note = DeclineNote as AttentionWeb["DeclineNote"];
-  // The server checks the subject again on approve; only `action` changes here.
-  const subject = approval.subject as object;
-  return (
-    <div className="flex flex-col gap-2.5">
-      <p className="m-0 text-sm font-medium">{approval.title}</p>
-      <p className="m-0 text-sm whitespace-pre-wrap">{approval.reason}</p>
-      <Note note={note} onChange={setNote} />
-      <div className="flex gap-2">
-        <Button
-          variant="primary"
-          disabled={busy}
-          onClick={() => approve({ ...subject, action: "fix" })}
-        >
-          Fix the findings, then go on
-        </Button>
-        <Button disabled={busy} onClick={() => approve({ ...subject, action: "accept" })}>
-          Go on without a fix
-        </Button>
-        <Button disabled={busy} onClick={() => decline(note.trim() || undefined)}>
-          Stop the run
-        </Button>
-      </div>
-    </div>
-  );
-}
-
 export const pipelinesWeb: WebModule = {
   id: "pipelines",
-  requires: ["workspaces", "attention", "agents"],
+  requires: ["workspaces", "agents"],
   core: false,
   setup(host) {
     host.use(AgentsWebKey).addChatPanel("pipelines-note", StageChatNote);
-    const attention = host.use(AttentionWebKey);
-    DeclineNote = attention.DeclineNote;
-    attention.addApprovalView("pipeline-round-limit", RoundLimitView);
     const view = host.use(WorkspaceViewKey);
     view.addTab({ id: "pipeline", title: "Pipeline", order: 6, component: PipelineTab });
     view.addPanel({ id: "pipeline", order: 6, component: PipelinePanel });

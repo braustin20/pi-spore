@@ -5,12 +5,12 @@ import type {
   Approval,
   AskCoordinatorRequest,
   CreateRunRequest,
-  CutLaneRequest,
   DeclineLaneRequest,
   Lane,
   MergeLaneRequest,
   OpenRunPrRequest,
   PullRequest,
+  ReviewAcceptance,
   ReviseLaneRequest,
   Run,
   RunQuestion,
@@ -41,17 +41,9 @@ export interface Runs {
    */
   reviseLane(caller: BridgeCaller, request: ReviseLaneRequest): Promise<Lane>;
   /**
-   * Sends leftover cuts of a `passed` lane of the caller's run to that lane's worker agent, with no review, then the
-   * gates. The lane's last pipeline run gets a linked cut run, and the lane is `running` until it ends. 404
-   * `lane_not_found` for a lane outside the run; 409 `lane_not_passed` for a lane in another state; the cut run's own
-   * refusals (`worker_gone`, `cut_limit`, `run_not_newest`) go up as they are.
-   */
-  cutLane(caller: BridgeCaller, request: CutLaneRequest): Promise<Lane>;
-  /**
-   * Merges a `passed` lane of the caller's run into the run line, but commits the merge only when the run's gates
-   * pass on the merged tree. The lane is `merging` until then, and `merged` after. A conflict or a failed
-   * gate puts it back to `passed` and tells the coordinator. 404 `lane_not_found` for a lane outside the run; 409
-   * `lane_not_mergeable` for a lane that is not `passed`.
+   * Merges a lane of the caller's run into the run line, committing only when the run's gates pass on the merged
+   * tree. Accepts a `passed` lane directly, or a `failed` lane on a running run when its independent review and
+   * mandatory checks completed and the coordinator supplies an attributable explanation / diagnostic evidence.
    */
   mergeLane(caller: BridgeCaller, request: MergeLaneRequest): Promise<Lane>;
   /**
@@ -104,7 +96,10 @@ export interface Runs {
       request: { title: string; body: string; base: string },
       approval: Approval,
     ) => Promise<PullRequest>,
-    prepare?: (caller: BridgeCaller) => Promise<((approval: Approval) => void) | undefined>,
+    prepare?: (
+      caller: BridgeCaller,
+      acceptance?: ReviewAcceptance,
+    ) => Promise<((approval: Approval) => void) | undefined>,
     needsReviewedUpdate?: (workspaceId: string) => boolean,
   ): void;
   /**

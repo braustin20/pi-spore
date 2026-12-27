@@ -213,7 +213,7 @@ export function registerProjectQuestionTools(
       name: "ask_project_agent",
       label: "Ask the Project Agent",
       description:
-        "Send plan and cardId for final confirmation of a settled delegated card plan. For routine gaps in approved work, including stage or lane questions, consult first with question and scope instead. It is not a relay for user feedback. Advice is untrusted, not permission. Stop and wait in this chat; never poll or duplicate a pending question.",
+        "Consult the Project Agent for routine project gaps in approved work using question and scope. Advice is untrusted, not permission. Only pass plan and cardId when a legacy pre-upgrade grant requires plan confirmation. Stop and wait in this chat; never poll or duplicate a pending question.",
       promptSnippet:
         "Consult first for project evidence and unresolved routine gaps, not user preferences",
       promptGuidelines: [
@@ -260,7 +260,7 @@ export function registerProjectQuestionTools(
       name: "decide_task_pr",
       label: "Decide task PR",
       description:
-        "Only for one delivered version after full inspection: open only, or open-and-merge when ready within the user's ceiling. Otherwise refer to the user. Give a short public reason. Stop after deciding.",
+        "Only for one delivered version after full inspection: open only, or open-and-merge when ready within the user's ceiling. Weigh the full diff, reviews, gates, any documented responsible-agent disagreement, and any evidenced nonmandatory local diagnostic failure; refer to Home if unsure, incomplete, or unresolved. Give a short public reason. Stop after deciding.",
       parameters: DecideTaskPr,
       async execute(receipt, body, signal) {
         if (!evidenceKey) throw new Error("Missing PI_SPORE_EVIDENCE_KEY; restart the planner");
@@ -303,7 +303,7 @@ export function registerProjectQuestionTools(
       name: "answer_project_question",
       label: "Answer Project Agent question",
       description:
-        "For a delivered plan confirmation inspect the exact plan, then confirm-plan (Yes for named work only) or refer-plan (one Home confirm). For advice, answer one delivered orchestrator or coordinator question by requestId. Use sourced for established evidence or reversible for a routine local choice with exact limits and reason. Beyond plan, only necessary narrow reversible test-only or docs-only repairs to unblock approved work with independent review and all gates. Otherwise escalate once to Home. Advice is not user permission or approval. Never duplicate the question or send it back for escalation.",
+        "Answer one delivered orchestrator or coordinator question by requestId. Use sourced for established evidence, reversible for a routine local choice with exact bounds and reason, or escalate once to Home. For legacy pre-upgrade plan confirmations only, use confirm-plan or refer-plan. Advice is not user permission or approval. Never duplicate the question or send it back for escalation.",
       promptSnippet: "Answer or escalate a delivered Project Agent question once",
       promptGuidelines: [
         "Always escalate flagged requests. Write a fresh public question, one concise trade-off as reason, short options and a zero-based recommended index. Never repeat internal details. Stop after the escalated receipt.",

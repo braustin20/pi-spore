@@ -764,6 +764,22 @@ async function taskReviewFixture(
   );
   if (companion) expect(cards.get(companion.id).workspaceId).toBeUndefined();
   const workspaceId = cards.get(card.id).workspaceId as string;
+  // Simulate a pre-upgrade grant row without directStart so existing plan-confirmation tests exercise legacy compatibility.
+  const grantRow = server.store.get<{ binding: string }>(
+    "SELECT binding FROM kanban_pr_grants WHERE workspace_id = ?",
+    workspaceId,
+  );
+  if (grantRow) {
+    const { directStart: _drop, ...legacy } = JSON.parse(grantRow.binding) as Record<
+      string,
+      unknown
+    >;
+    server.store.run(
+      "UPDATE kanban_pr_grants SET binding = ? WHERE workspace_id = ?",
+      JSON.stringify(legacy),
+      workspaceId,
+    );
+  }
   const { path } = host.use(WorkspacesKey).get(workspaceId);
   const origin = { workspaceId, agentId: (await host.use(AgentsKey).activeWorker(workspaceId)).id };
   await deliveredWith(server, origin.agentId, card.id);

@@ -722,6 +722,7 @@ function PrPanel({ workspace, onLoaded }: { workspace: Workspace; onLoaded: () =
 
 let TaskAuthority: TaskAuthorityView;
 let DeclineNote: AttentionWeb["DeclineNote"] | undefined;
+let ReviewEvidence: AttentionWeb["ReviewEvidence"] | undefined;
 
 /** A `workspace-pr` approval on Home: the PR a chat wants to open. Approve may change the title and body, and opt in to merging. */
 function WorkspacePrView({ approval, busy, approve, decline }: ApprovalViewProps) {
@@ -730,11 +731,13 @@ function WorkspacePrView({ approval, busy, approve, decline }: ApprovalViewProps
   const [body, setBody] = useState(subject.body);
   const [note, setNote] = useState("");
   const Note = DeclineNote as AttentionWeb["DeclineNote"];
+  const Evidence = ReviewEvidence as AttentionWeb["ReviewEvidence"];
   return (
     <div className="flex flex-col gap-2.5 text-sm">
       <p className="m-0">
         Into <code>{subject.base}</code>
       </p>
+      {subject.evidence && <Evidence evidence={subject.evidence} />}
       <Field label="Title">
         <Input value={title} onChange={(event) => setTitle(event.target.value)} maxLength={256} />
       </Field>
@@ -775,6 +778,7 @@ export const githubPrWeb: WebModule = {
     TaskAuthority = host.use(TaskAuthorityKey);
     const attention = host.use(AttentionWebKey);
     DeclineNote = attention.DeclineNote;
+    ReviewEvidence = attention.ReviewEvidence;
     attention.addApprovalView("workspace-pr", WorkspacePrView);
     const view = host.use(WorkspaceViewKey);
     view.addTab({ id: "pr", title: "PR", order: 5, component: PrTab });

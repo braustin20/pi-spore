@@ -11,8 +11,7 @@ const PipelineName = Type.String({ pattern: PIPELINE_ID_PATTERN });
 
 /**
  * One `[[stage]]` of a pipeline file, as written. A stage is an agent stage (`role`) or a gate stage (`gates`); the
- * keys of the other kind are refused when the file is read. Defaults (`rounds` 1, `fix_passes` 0) apply when the
- * stage runs.
+ * keys of the other kind are refused when the file is read.
  */
 export const PipelineStage = Type.Object(
   {
@@ -23,8 +22,11 @@ export const PipelineStage = Type.Object(
     model: Type.Optional(ModelRef),
     /** Only `route` is built: the model `spore/auto`. */
     tier: Type.Optional(Type.String()),
+    /** @deprecated Accepted in pipeline files and saved runs, but ignored. */
     rounds: Type.Optional(Type.Integer({ minimum: 1 })),
+    /** @deprecated Accepted in pipeline files and saved runs, but ignored. */
     fix_passes: Type.Optional(Type.Union([Type.Literal(0), Type.Literal(1)])),
+    /** @deprecated Accepted in pipeline files and saved runs, but ignored. */
     early_stop: Type.Optional(Type.Literal("jev")),
     /** @deprecated Accepted in pipeline files and saved runs, but ignored. */
     min_strength_over: Type.Optional(PipelineName),
@@ -32,7 +34,7 @@ export const PipelineStage = Type.Object(
     fail_first: Type.Optional(Type.Literal("artifact")),
     /** The stage joins the parallel group of the stage before it. */
     with_previous: Type.Optional(Type.Boolean()),
-    /** Reviewer stages only: an approved review's findings get a polish turn. A missing key means `true`. */
+    /** @deprecated Accepted in pipeline files and saved runs, but ignored. */
     polish: Type.Optional(Type.Boolean()),
   },
   { additionalProperties: false },
@@ -93,16 +95,7 @@ export const StartPipelineRequest = Type.Object(
 );
 export type StartPipelineRequest = Static<typeof StartPipelineRequest>;
 
-/** The leftover cuts of a passed run, for its worker: one removal or simplification each. */
-export const Cuts = Type.Array(Type.String({ minLength: 1, maxLength: 500 }), {
-  minItems: 1,
-  maxItems: 20,
-});
-
-export const BridgeCutRunRequest = Type.Object({ cuts: Cuts }, { additionalProperties: false });
-export type BridgeCutRunRequest = Static<typeof BridgeCutRunRequest>;
-
-const Finding = Type.Object(
+export const ReviewFinding = Type.Object(
   {
     severity: Type.Union([
       Type.Literal("blocking"),
@@ -116,6 +109,38 @@ const Finding = Type.Object(
   },
   { additionalProperties: false },
 );
+export type ReviewFinding = Static<typeof ReviewFinding>;
+
+export const DiagnosticNote = Type.Object(
+  {
+    action: Type.String({ minLength: 1 }),
+    category: Type.Union([Type.Literal("pre-existing"), Type.Literal("environmental")]),
+    evidence: Type.String({ minLength: 1, maxLength: 4_000 }),
+  },
+  { additionalProperties: false },
+);
+export type DiagnosticNote = Static<typeof DiagnosticNote>;
+
+export const ReviewAcceptance = Type.Object(
+  {
+    explanation: Type.Optional(Type.String({ minLength: 1, maxLength: 4_000 })),
+    diagnosticNotes: Type.Optional(Type.Array(DiagnosticNote, { minItems: 1 })),
+  },
+  { additionalProperties: false },
+);
+export type ReviewAcceptance = Static<typeof ReviewAcceptance>;
+
+export const ReviewDecision = Type.Object(
+  {
+    authorAgentId: Type.String({ minLength: 1 }),
+    authorRole: Type.Union([Type.Literal("orchestrator"), Type.Literal("coordinator")]),
+    explanation: Type.Optional(Type.String({ minLength: 1 })),
+    diagnosticNotes: Type.Optional(Type.Array(DiagnosticNote)),
+    at: Type.Integer(),
+  },
+  { additionalProperties: false },
+);
+export type ReviewDecision = Static<typeof ReviewDecision>;
 
 /**
  * A new test or an existing regression test. A regression test needs a workspace artifact showing it fail for
@@ -175,7 +200,7 @@ export const StageReport = Type.Object(
     summary: Type.String({ minLength: 1, maxLength: 20_000 }),
     /** Required for reviewer roles, refused for the worker. */
     verdict: Type.Optional(Type.Union([Type.Literal("approve"), Type.Literal("revise")])),
-    findings: Type.Optional(Type.Array(Finding)),
+    findings: Type.Optional(Type.Array(ReviewFinding)),
     /** Reviewer confirms inspection of every omission and applicable visual checks for this digest. */
     inspectedOmissions: Type.Optional(Type.String({ pattern: "^[0-9a-f]{64}$" })),
     /** Worker only. */
@@ -365,8 +390,10 @@ export const PipelineRun = Type.Object({
   paused: Type.Optional(Type.Literal(true)),
   /** The run fixes an observed bug, so its regression tests need fail-first proofs. Set only when true. */
   bugFix: Type.Optional(Type.Literal(true)),
-  /** The cuts a cut run sends to the worker of the passed run it follows. Set only on a cut run. */
+  /** Historical cuts on pre-upgrade cut runs. */
   cuts: Type.Optional(Type.Array(Type.String())),
+  /** Attributable responsible-agent explanation when proceeding despite a revise verdict or nonmandatory local diagnostic failure. */
+  decision: Type.Optional(ReviewDecision),
   /** Every test a worker reported, with its proof path when it has one. */
   tests: Type.Array(TestProof),
   turns: Type.Array(PipelineTurn),
@@ -380,26 +407,58 @@ export const PipelineRun = Type.Object({
 });
 export type PipelineRun = Static<typeof PipelineRun>;
 
-/** The lines that tell how the worker answered a cut run's cuts; none for a run without cuts. */
-export const cutAnswerLines = (run: PipelineRun): string[] => {
-  if (!run.cuts) return [];
-  const task = run.turns.findLast(
-    (turn) => turn.kind === "task" && !turn.error && turn.report !== undefined,
-  );
-  return [
-    "Cuts:",
-    ...run.cuts.map((cut, index) => {
-      const response = task?.report?.responses?.find((r) => r.finding === index + 1);
-      const answer =
-        response === undefined
-          ? "No response"
-          : response.status === "fixed"
-            ? "Done"
-            : `Declined: ${response.reason}`;
-      return `- ${index + 1}. ${cut}. ${answer}`;
-    }),
-  ];
-};
+/** Trusted server-assembled review evidence shown separately from editable PR text and untrusted lane notes. */
+export const PrReviewEvidence = Type.Object(
+  {
+    runId: Type.String({ minLength: 1 }),
+    pipelineId: Type.String({ minLength: 1 }),
+    state: Type.Union([Type.Literal("passed"), Type.Literal("failed")]),
+    headId: Type.String({ minLength: 1 }),
+    base: Type.String({ minLength: 1 }),
+    mergeBase: Type.Optional(Type.String({ minLength: 1 })),
+    reviews: Type.Array(
+      Type.Object(
+        {
+          stage: Type.String(),
+          role: Type.String(),
+          agentId: Type.String(),
+          model: Type.Optional(Type.String()),
+          verdict: Type.Union([Type.Literal("approve"), Type.Literal("revise")]),
+          summary: Type.String(),
+          findings: Type.Array(ReviewFinding),
+        },
+        { additionalProperties: false },
+      ),
+    ),
+    implementerResponses: Type.Optional(
+      Type.Array(
+        Type.Object(
+          {
+            agentId: Type.String(),
+            summary: Type.String(),
+            responses: Type.Optional(Type.Array(PolishResponse)),
+          },
+          { additionalProperties: false },
+        ),
+      ),
+    ),
+    gates: Type.Array(
+      Type.Object(
+        {
+          stage: Type.String(),
+          action: Type.String(),
+          status: ActionRunStatus,
+          exitCode: Type.Optional(Type.Integer()),
+          localOnly: Type.Optional(Type.Literal(true)),
+        },
+        { additionalProperties: false },
+      ),
+    ),
+    decision: Type.Optional(ReviewDecision),
+  },
+  { additionalProperties: false },
+);
+export type PrReviewEvidence = Static<typeof PrReviewEvidence>;
 
 export const PipelineRunList = Type.Object({ runs: Type.Array(PipelineRun) });
 export type PipelineRunList = Static<typeof PipelineRunList>;

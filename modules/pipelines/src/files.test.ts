@@ -112,12 +112,7 @@ describe("pipeline files", () => {
       hash: createHash("sha256").update(BUILT_IN_REVISE).digest("hex"),
       stages: [
         { name: "fix", role: "worker", worker: "reuse" },
-        {
-          name: "review",
-          role: "reviewer",
-          rounds: 1,
-          fix_passes: 1,
-        },
+        { name: "review", role: "reviewer" },
         { name: "gates", with_previous: true, gates: ["check", "test"], fail_first: "artifact" },
       ],
     });
@@ -132,18 +127,25 @@ describe("pipeline files", () => {
       hash: createHash("sha256").update(BUILT_IN_LIGHT).digest("hex"),
       stages: [
         { name: "implement", role: "worker", tier: "route" },
-        {
-          name: "review",
-          role: "reviewer",
-          rounds: 2,
-          fix_passes: 1,
-          early_stop: "jev",
-        },
+        { name: "review", role: "reviewer" },
         { name: "gates", with_previous: true, gates: ["check", "test"], fail_first: "artifact" },
       ],
     });
     expect("stages" in entry && entry.stages).toHaveLength(3);
     expect(entry).not.toHaveProperty("path");
+  });
+
+  it("accepts deprecated reviewer loop keys in existing pipeline files without failing", () => {
+    const legacy = `${implementOnly("p")}\n[[stage]]\nname = "review"\nrole = "reviewer"\nrounds = 2\nfix_passes = 1\nearly_stop = "jev"\npolish = true\n`;
+    const parsed = parsePipeline(Buffer.from(legacy), "p", "user", "/files/p.toml");
+    expect(parsed.stages[1]).toMatchObject({
+      name: "review",
+      role: "reviewer",
+      rounds: 2,
+      fix_passes: 1,
+      early_stop: "jev",
+      polish: true,
+    });
   });
 
   it.each([

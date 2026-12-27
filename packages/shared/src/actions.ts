@@ -9,6 +9,8 @@ export const ActionView = Type.Object({
   shell: Type.Boolean(),
   exclusive: Type.Boolean(),
   repeatableTest: Type.Optional(Type.Literal(true)),
+  /** Defined only in config.local.toml, not in project config or built-in defaults, and never check/test. */
+  localOnly: Type.Optional(Type.Literal(true)),
   description: Type.Optional(Type.String()),
   source: SettingSource,
 });

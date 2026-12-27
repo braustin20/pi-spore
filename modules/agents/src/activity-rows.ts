@@ -66,7 +66,7 @@ function resultState(name: string, result: Block, finishing: boolean) {
   if (action && (status === "failed" || status === "cancelled" || status === "interrupted"))
     return status;
   if (finishing) return "finishing";
-  if (name === "start_helper" || name === "start_pipeline" || name === "cut_run")
+  if (name === "start_helper" || name === "start_pipeline" || name === "review_task_pr")
     return details?.runId ? "launched" : "unknown";
   if (!action) return "done";
   switch (status) {

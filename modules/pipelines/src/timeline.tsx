@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
 import { GateLog, runMessage } from "./gate-log.js";
-import { EarlyStopLine, FindingItems, routeText, SEVERITIES, TestList } from "./turns.js";
+import { FindingItems, routeText, SEVERITIES, TestList } from "./turns.js";
 
 type StepState =
   | "done"
@@ -362,7 +362,6 @@ function TurnBody({
           <p className="m-0 text-xs text-muted">{routeText(turn.routing)}</p>
         </CollapsibleSection>
       )}
-      {report?.earlyStop && <EarlyStopLine earlyStop={report.earlyStop} />}
       {turn.modelNote && <p className="m-0 whitespace-pre-wrap text-muted">{turn.modelNote}</p>}
       {turn.error && <p className="m-0 whitespace-pre-wrap text-muted">{turn.error}</p>}
       {!report && !turn.error && turn.question && (

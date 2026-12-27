@@ -425,6 +425,7 @@ function RunPanel({ workspace, onLoaded }: { workspace: Workspace; onLoaded: () 
 }
 
 let DeclineNote: AttentionWeb["DeclineNote"] | undefined;
+let ReviewEvidence: AttentionWeb["ReviewEvidence"] | undefined;
 
 /** A `run-pr` approval on Home: the PR the run wants to open. Approve may change only the title and the body. */
 function RunPrView({ approval, busy, approve, decline }: ApprovalViewProps) {
@@ -433,18 +434,36 @@ function RunPrView({ approval, busy, approve, decline }: ApprovalViewProps) {
   const [body, setBody] = useState(subject.body);
   const [note, setNote] = useState("");
   const Note = DeclineNote as AttentionWeb["DeclineNote"];
+  const Evidence = ReviewEvidence as AttentionWeb["ReviewEvidence"];
   return (
     <div className="flex flex-col gap-2.5 text-sm">
       <p className="m-0">
         From <code>{subject.head}</code> into <code>{subject.base}</code>
       </p>
+      {subject.evidence && <Evidence evidence={subject.evidence} />}
+      {subject.declinedLanes && subject.declinedLanes.length > 0 && (
+        <section
+          aria-label="Declined lanes"
+          className="flex flex-col gap-1.5 rounded-lg border border-line bg-panel p-3 [overflow-wrap:anywhere]"
+        >
+          <SectionLabel>Declined lanes</SectionLabel>
+          <ul className="m-0 flex list-none flex-col gap-1 p-0 text-xs">
+            {subject.declinedLanes.map((lane) => (
+              <li key={lane.name}>
+                <span className="font-medium">{lane.name}</span>:{" "}
+                <span className="whitespace-pre-wrap text-muted">{lane.reason}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       <Field label="Title">
         <Input value={title} onChange={(event) => setTitle(event.target.value)} maxLength={256} />
       </Field>
       <MarkdownEditor label="Description" value={body} onChange={setBody} />
       <Notice>{approval.reason}</Notice>
       <Note note={note} onChange={setNote} />
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2">
         <Button
           variant="primary"
           disabled={busy || title.trim() === ""}
@@ -467,6 +486,7 @@ export const runsWeb: WebModule = {
   setup(host) {
     const attention = host.use(AttentionWebKey);
     DeclineNote = attention.DeclineNote;
+    ReviewEvidence = attention.ReviewEvidence;
     attention.addApprovalView("run-pr", RunPrView);
     const view = host.use(WorkspaceViewKey);
     view.setRuns(() => {

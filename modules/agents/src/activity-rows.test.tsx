@@ -385,11 +385,11 @@ it("counts pipeline launches alongside an artifact write", async () => {
     batch(
       call("brief.md", "artifacts_write"),
       call("pipeline", "start_pipeline"),
-      call("cut", "cut_run"),
+      call("review", "review_task_pr"),
     ),
     result("brief.md"),
     { ...result("pipeline"), details: { runId: "run-2" } },
-    { ...result("cut"), details: { runId: "run-3" } },
+    { ...result("review"), details: { runId: "run-3" } },
   ]);
   expect(summaries()[0]?.textContent).toContain("3 actions · 2 launched");
 });

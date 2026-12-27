@@ -6,6 +6,9 @@ import type {
   LatestPipeline,
   PipelineRun,
   PipelineTurn,
+  PrReviewEvidence,
+  ReviewAcceptance,
+  ReviewDecision,
   Run,
   StageQuestion,
   StageReport,
@@ -54,8 +57,6 @@ export interface StartRunRequest {
    * proofs. A missing run, or one of another workspace, is 404 `run_not_found`.
    */
   testsFrom?: string;
-  /** A cut run's cuts: its worker gets them in place of the brief and answers each one in `responses`. */
-  cuts?: string[];
   /** Only the bridge's originating chat can review a declined proposal without a worker. */
   review?: { approvalId: string; tests: TestProof[] };
   taskReview?: { tests: TestProof[] };
@@ -91,7 +92,7 @@ export interface TaskPrEvidence extends TaskPrContext {
   mergeBase: string;
   comparison: string;
   pipeline: PipelineRun;
-  gates: Record<string, { hash: string; repeatable: boolean }>;
+  gates: Record<string, { hash: string; repeatable: boolean; localOnly?: true }>;
   sessions: { agentId: string; session: string; models: string[] }[];
   manifests: {
     runId: string;
@@ -102,6 +103,8 @@ export interface TaskPrEvidence extends TaskPrContext {
     tests: TestProof[];
   }[];
   proofs: { workspaceId: string; path: string; revision: string; hash: string }[];
+  implementerResponses?: PrReviewEvidence["implementerResponses"];
+  decision?: ReviewDecision;
   digest: string;
 }
 
@@ -117,7 +120,11 @@ export interface PrConflictTarget extends ConflictRequest {
 export interface TaskPrReviews {
   setTaskPrReader(reader: TaskPrReader): void;
   /** Newest exact certification only. Supply the proposal digest again before dispatch. Never permission to send. */
-  taskPrEvidence(workspaceId: string, expectedDigest?: string): Promise<TaskPrEvidence | undefined>;
+  taskPrEvidence(
+    workspaceId: string,
+    expectedDigest?: string,
+    acceptance?: { caller: BridgeCaller; input?: ReviewAcceptance },
+  ): Promise<TaskPrEvidence | undefined>;
 }
 export const TaskPrReviewsKey = defineInterface<TaskPrReviews>("pipelines", "task-pr-reviews");
 
@@ -140,20 +147,27 @@ export interface Pipelines {
   setPrDeclineReader(
     read: (workspaceId: string, reviewing: boolean) => PrDecline | undefined,
   ): void;
-  /** The newest run independently approved and checked this clean PR diff after the decline. */
+  /** Verifies and optionally records a responsible-agent decision on the newest review matching `current`. */
+  reviewEvidence(
+    workspaceId: string,
+    caller: BridgeCaller,
+    current: PrRevision,
+    acceptance?: ReviewAcceptance,
+    options?: { afterDecline?: PrDecline; require?: boolean },
+  ): Promise<PrReviewEvidence | undefined>;
+  /** Validates and records a responsible-agent decision on a lane's reviewed pipeline before merge. */
+  acceptLaneReview(
+    runId: string,
+    caller: BridgeCaller,
+    acceptance?: ReviewAcceptance,
+  ): Promise<ReviewDecision | undefined>;
+  /** True when a valid review covers this clean PR diff after the decline (or unchanged). */
   reviewedPr(decline: PrDecline, current: PrRevision): Promise<boolean>;
   /**
    * Starts a run as `POST /api/pipelines/workspaces/:id/runs` does, with the same errors: 409 `workspace_not_active`,
    * 409 `pipeline_running`, 404 `pipeline_not_found`, 422 `bad_pipeline`.
    */
   start(workspaceId: string, request: StartRunRequest): Promise<PipelineRun>;
-  /**
-   * Sends leftover cuts of a passed run to that run's worker agent: starts a run of the built-in `cut` pipeline linked
-   * to it, asked by `askingAgentId`. The passed run stays passed. Throws 404 `run_not_found`; 409 `run_not_passed`;
-   * 409 `cut_limit` when the run is the second cut run in a row; and `start`'s errors, including 409 `run_not_newest`
-   * when a later run of the workspace started and 409 `worker_gone` when its worker agent was deleted or closed.
-   */
-  cut(runId: string, cuts: string[], askingAgentId: string): Promise<PipelineRun>;
   recheck(runId: string, failureId: string, caller: BridgeCaller): Promise<PipelineRun>;
   /**
    * Refuses a model (`provider/id`) Pi cannot run: 400 `unknown_model`, naming the model and any model Pi has with
@@ -224,6 +238,7 @@ export interface Pipelines {
           coordinatorAgentId: string;
           runningPipelineId: string | null;
           runWorkspaceId: string;
+          runGates: string[];
           conflictRun?: { projectId: string; line: string; base: string; fresh: boolean };
           openQuestion(
             agentId: string,
@@ -232,6 +247,8 @@ export interface Pipelines {
         }
       | undefined,
   ): void;
+  /** Returns coordinator run gates for a run workspace itself (empty for ordinary workspaces). */
+  setRunGatesLookup(lookup: (workspaceId: string) => string[] | undefined): void;
 }
 
 /** The newest run without loading past runs, reports or live chat state. */

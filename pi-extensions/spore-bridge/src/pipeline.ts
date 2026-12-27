@@ -101,14 +101,16 @@ export function registerPipelineTools(
     name: "review_task_pr",
     label: "Review task PR",
     description:
-      "Only for a task PR grant and a named plan Yes. Run independent cumulative review and all gates on the clean final branch or integration. No worker, fixes or publication. Use review for opening or update for a later user-confirmed push.",
+      "For a task PR grant: run single-pass independent cumulative review and all gates on the clean final branch or integration. No worker, fixes, or publication. Supply name only when a legacy pre-upgrade plan requires it.",
     executionMode: "sequential",
     parameters: Type.Object({
-      name: Type.String({
-        minLength: 1,
-        maxLength: 80,
-        description: "Exact approved review run name",
-      }),
+      name: Type.Optional(
+        Type.String({
+          minLength: 1,
+          maxLength: 80,
+          description: "Optional review name; required only for a legacy pre-upgrade plan",
+        }),
+      ),
       pipeline: Type.String({ minLength: 1 }),
       brief: Type.String({
         minLength: 1,
@@ -142,15 +144,14 @@ export function registerPipelineTools(
     label: "Start pipeline",
     description:
       "Send one slice through this workspace's pipeline. Its worker stage writes the code; reviewers and gates " +
-      "check it. For your declined workspace PR only, review checks accumulated changes without a worker. " +
+      "check it in one pass. With review, runs independent reviewers and gates only on the clean branch. " +
       "The brief is an artifact you wrote in this workspace. One run per workspace at a time. The end " +
       "comes back to this chat as a message.",
     promptSnippet: "Start a pipeline run for one slice from a brief artifact",
     // Pi then runs this message's tool calls one by one, so an artifacts_write before it is done first.
     executionMode: "sequential",
     promptGuidelines: [
-      "Start only runs covered by the named plan Yes. Delegated plan confirmation requires independent review and all gates. Never start from advice or a pending receipt.",
-      "Write the slice's brief with artifacts_write first, then call start_pipeline with its path. Then stop and wait for the end message; do not poll.",
+      "Work within the approved card or request scope. Write the slice's brief with artifacts_write first, then call start_pipeline with its path in the same turn, then stop and wait for the end message; do not poll.",
     ],
     parameters: Type.Object({
       brief: Type.String({ minLength: 1, description: "Artifact path of the brief" }),
@@ -209,51 +210,6 @@ export function registerPipelineTools(
   });
 
   pi.registerTool({
-    name: "cut_run",
-    label: "Cut run",
-    description:
-      "Send the leftover cuts of a pipeline run you started that passed to that run's worker agent. It makes only " +
-      "those cuts, with no review, then the gates run. The end comes back to this chat as a message.",
-    promptSnippet: "Send leftover cuts of a passed run to its worker",
-    executionMode: "sequential",
-    promptGuidelines: [
-      "Use cut_run for leftover cuts after a run passed: only removals or simplifications, no new behavior. If it refuses, start a new run.",
-    ],
-    parameters: Type.Object({
-      run: Type.String({ minLength: 1, description: "The passed pipeline run's id" }),
-      cuts: Type.Array(
-        Type.String({
-          minLength: 1,
-          maxLength: 500,
-          description: "One cut: the file, what to remove or simplify, and why",
-        }),
-        { minItems: 1, maxItems: 20 },
-      ),
-    }),
-    async execute(toolCallId, params, signal) {
-      const { run } = await client.call(
-        PipelineRunAnswer,
-        `pipelines/${encodeURIComponent(params.run)}/cut`,
-        {
-          body: { cuts: params.cuts },
-          receipt: toolCallId,
-          ...(signal ? { signal } : {}),
-        },
-      );
-      return {
-        content: [
-          {
-            type: "text" as const,
-            text: `Cut run ${run.id} (${run.pipelineId}) started; it is ${run.state}. Stop now. Its end arrives as a new message; do not poll.`,
-          },
-        ],
-        details: { runId: run.id },
-        terminate: true,
-      };
-    },
-  });
-
-  pi.registerTool({
     name: "answer_stage",
     label: "Answer stage",
     description:
@@ -261,7 +217,7 @@ export function registerPipelineTools(
       "as a message, and its stage goes on.",
     promptSnippet: "Answer a stage agent's question",
     promptGuidelines: [
-      "Answer from your plan. Consult ask_project_agent first for unresolved routine gaps. Wait for the result before calling answer_stage. Keep known user-only decisions direct.",
+      "Answer from the approved scope and plan. Consult ask_project_agent first for unresolved routine project gaps. Keep genuine user-only decisions on Home.",
     ],
     parameters: Type.Object({
       questionId: Type.String({ minLength: 1, description: "The question id in the message" }),
