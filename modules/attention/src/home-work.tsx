@@ -51,8 +51,8 @@ function liveStatus(
 ): WorkspaceStatus | undefined {
   if (status?.tone === "run" || status?.wait === "agent") return status;
   if (!item) return;
-  // A side chat can be working while the main chat is idle.
-  if (status && (status.tone !== "neutral" || status.wait)) return status;
+  // A chat can still work or wait after its lane passes or merges.
+  if (status && (status.wait || (status.tone !== "neutral" && status.tone !== "ok"))) return status;
   if (item.status === "waiting" || (item.status === "busy" && item.detail)) {
     return {
       text: item.detail ?? "Waiting for a free agent slot",
@@ -63,13 +63,11 @@ function liveStatus(
   return { text: item.detail ?? "Working", tone: "run" };
 }
 
-function laneActivity(child: NavigationLane, live: WorkspaceStatus | undefined, current: boolean) {
-  const { lane, status } = child;
-  if (lane.blocked && (current || lane.state === "running" || lane.state === "starting"))
-    return "blocked";
+function laneActivity({ lane, status }: NavigationLane, live: WorkspaceStatus | undefined) {
   if (status.wait === "user") return "need you";
-  if (status.tone === "fail" && (current || live)) return "failed";
-  if (live?.wait === "agent" || (current && lane.state === "waiting")) return "waiting";
+  if (lane.blocked && (lane.state === "running" || lane.state === "starting")) return "blocked";
+  if (status.tone === "fail") return "failed";
+  if (live?.wait === "agent" || lane.state === "waiting") return "waiting";
   if (live) return "working";
 }
 
@@ -98,7 +96,7 @@ export function homeWork(groups: Groups, running: RunningItem[] = []) {
         const chat = workspace && byWorkspace.get(workspace.id);
         const childLive = liveStatus(child.status, chat);
         if (childLive && workspace) active.add(workspace.id);
-        const activity = laneActivity(child, childLive, current);
+        const activity = laneActivity(child, childLive);
         if (!activity) continue;
         counts[activity]++;
         const status = childLive ?? child.status;

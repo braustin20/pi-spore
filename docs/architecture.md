@@ -2001,8 +2001,10 @@ See [ADR 0008](decisions/0008-questions-up-the-chain.md). Requirements R3.5, R5.
   status stays on the project, outside that count.
   Home keeps the navigation hierarchy. A run starts folded, with the coordinator’s own status and a separate
   summary that counts each relevant lane once. It distinguishes work, agent and wave waits, blocks, failures
-  and user waits. Finished lanes with no live activity or user wait stay off Home. An idle coordinator stays
-  visible while a child is active. Expanding lanes reveals their names, statuses and navigation links, including
+  and user waits. Follow-up lanes still count after the run's PR opens. Passed, merged, declined and cancelled
+  lanes stay hidden unless a chat is active or needs the user. A user wait takes precedence; otherwise Home
+  shows the chat's work or wait instead of the old lane result. An idle coordinator stays visible while a child
+  is active. Expanding lanes reveals their names, statuses and navigation links, including
   the Run tab for a lane without a live workspace. A separate button reveals a running chat and its activity. The server picks a stage chat that works, then a stage chat that waits for a worker slot,
   then the workspace's active worker chat, and the newest of the rest; "+N more" counts the workspace's other chats
   that work, and a worker chat that only waits for its stage (status `pipeline`) is not one of them. A workspace with

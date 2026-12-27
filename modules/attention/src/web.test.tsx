@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { AgentsWebKey } from "@pi-spore/mod-agents/web";
-import { WorkspaceViewKey } from "@pi-spore/mod-workspaces/web";
+import { type WorkspaceStatus, WorkspaceViewKey } from "@pi-spore/mod-workspaces/web";
 import { type ApiClient, ApiContext, type WebHost, type WebPage } from "@pi-spore/module-api";
 import type { Inbox, Question, RunningItem } from "@pi-spore/shared";
 import { Toaster, TooltipProvider } from "@pi-spore/ui";
@@ -298,8 +298,15 @@ describe("Project Agents on Home", () => {
     expect(row.textContent).toContain(activity);
   });
 
+  const idle = { text: "Idle", tone: "neutral" };
+  const idleRun = {
+    workspace: { id: "R", name: "Map" },
+    href: "#/workspaces/R",
+    status: idle,
+    run: { state: "finished" },
+  };
+
   it("folds live lanes under an idle coordinator and keeps lane and chat controls independent through updates", async () => {
-    const idle = { text: "Idle", tone: "neutral" };
     const labels = {
       lane: { id: "L1", name: "Labels", state: "running" },
       workspace: work.workspace,
@@ -318,13 +325,7 @@ describe("Project Agents on Home", () => {
       href: "#/workspaces/Legend",
       status: { text: "Waiting for coordinator", tone: "neutral", wait: "agent" },
     };
-    const parent = {
-      workspace: { id: "R", name: "Map" },
-      href: "#/workspaces/R",
-      status: idle,
-      run: { state: "finished" },
-      lanes: [labels, tiles, waiting, labels],
-    };
+    const parent = { ...idleRun, lanes: [labels, tiles, waiting, labels] };
     const solo = { workspace: planner.workspace, href: "#/workspaces/W2", status: idle, lanes: [] };
     const side: RunningItem = {
       ...planner,
@@ -359,7 +360,7 @@ describe("Project Agents on Home", () => {
     expect(panel.textContent).toContain("+3 more");
 
     waiting.status = { text: "Waiting for your answer", tone: "warn", wait: "user" };
-    parent.run.state = "running";
+    parent.run = { state: "running" };
     const coordinator = { ...work, workspace: { ...work.workspace, ...parent.workspace } };
     await later({ ...inbox, running: [...inbox.running, coordinator] });
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
@@ -370,6 +371,75 @@ describe("Project Agents on Home", () => {
     expect(panel.querySelector("a[href='#/workspaces/R/chats/C1']")).not.toBeNull();
     expect(panel.textContent).not.toContain("Labels");
     expect(container.querySelector("output")?.textContent).toBe("0");
+  });
+
+  it("shows wave waits and failed follow-ups after PR open without keeping cancelled history", async () => {
+    const fallback = "#/workspaces/R?pane=run";
+    const lanes = [
+      {
+        lane: { id: "a", name: "Build", state: "failed" },
+        workspace: work.workspace,
+        status: { text: "Failed", tone: "fail" },
+        href: "#/workspaces/W1",
+      },
+      {
+        lane: { id: "b", name: "Ship", state: "waiting" },
+        status: { text: "Waiting for its wave", tone: "neutral" },
+        href: fallback,
+      },
+    ];
+    const inbox = { items: [], interrupted: [], running: [] };
+    const parent = { ...idleRun, lanes };
+    const { container, click, later } = await renderInbox(inbox, [
+      { ...directory[0], workspaces: [parent] },
+    ]);
+    const panel = container.querySelector("[aria-label='Workspaces']") as HTMLElement;
+    expect(panel.textContent).toContain("1 waiting · 1 failed");
+    expect(container.textContent).not.toContain("still active");
+    await click(panel.querySelector("button") as HTMLElement);
+    expect(panel.querySelector(`a[href='${fallback}']`)?.textContent).toContain(
+      "Waiting for its wave",
+    );
+    expect(panel.querySelector("a[href='#/workspaces/W1']")?.textContent).toContain("Failed");
+    parent.run = { state: "cancelled" };
+    for (const child of lanes) {
+      child.lane.state = "cancelled";
+      child.status = { text: "Cancelled", tone: "neutral" };
+    }
+    await later({ ...inbox });
+    expect(panel.querySelector("li")).toBeNull();
+  });
+
+  it("shows a completed lane's side chat wait unless the workspace needs the user", async () => {
+    const child = {
+      lane: { id: "a", name: "Build", state: "passed" },
+      workspace: work.workspace,
+      status: { text: "Passed", tone: "ok" } as WorkspaceStatus,
+      href: "#/workspaces/W1",
+    };
+    const side: RunningItem = { ...work, chat: { ...work.chat, kind: "side" }, status: "waiting" };
+    const inbox = { items: [], interrupted: [], running: [side] };
+    const { container, click, later } = await renderInbox(inbox, [
+      { ...directory[0], workspaces: [{ ...idleRun, lanes: [child] }] },
+    ]);
+    const panel = container.querySelector("[aria-label='Workspaces']") as HTMLElement;
+    expect(panel.textContent).toContain("1 waiting");
+    expect(container.textContent).toContain("1 workspace is still active");
+    await click(panel.querySelector("button") as HTMLElement);
+    const status = () => panel.querySelector("a[href='#/workspaces/W1']")?.textContent;
+    expect(status()).toContain("Waiting for a free agent slot");
+    child.lane.state = "merged";
+    child.status.text = "Merged";
+    await later({
+      ...inbox,
+      running: [{ ...side, status: "busy", detail: "Waiting for local/model" }],
+    });
+    expect(panel.textContent).toContain("1 waiting");
+    expect(status()).toContain("Waiting for local/model");
+    child.status = { text: "Waiting for your answer", tone: "warn", wait: "user" };
+    await later({ ...inbox });
+    expect(panel.textContent).toContain("1 needs you");
+    expect(status()).toContain("Waiting for your answer");
   });
 
   it("flags blocked launches and approvals without live workspaces and maps decisions even for hidden rows", async () => {
