@@ -284,7 +284,9 @@ export async function laneWorker(server: TestServer, lane: Lane) {
     const { runs: pipelineRuns } = await json<{ runs: PipelineRun[] }>(
       await server.request("GET", `/api/pipelines/workspaces/${lane.workspaceId}/runs`),
     );
-    found = pipelineRuns.find((entry) => entry.workerAgentId !== undefined);
+    found = pipelineRuns.find(
+      (entry) => entry.workerAgentId && (!lane.pipelineRunId || entry.id === lane.pipelineRunId),
+    );
     return found !== undefined;
   });
   const turn = found?.turns[0];

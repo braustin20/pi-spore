@@ -179,20 +179,21 @@ export function taskReviews(host: ServerHost, history: (id: string) => PriorWork
           (item) => item.id === lane.id,
         );
         const plan: TaskPlan | undefined = plans.find((item) => item.id === ref?.planId);
+        // A revision replaces lane.brief, but the launch plan still names the original path.
+        const launch = plan?.task.runs.find(
+          (r) =>
+            r.kind === "lane" &&
+            r.name === lane.name &&
+            r.pipeline === lane.pipeline &&
+            r.cardId === lane.cardId,
+        );
         if (
           !plan ||
+          !launch ||
           !ref?.mergeId ||
           lane.state !== "merged" ||
           !lane.workspaceId ||
-          !lane.pipelineRunId ||
-          !plan.task.runs.some(
-            (r) =>
-              r.kind === "lane" &&
-              r.name === lane.name &&
-              r.pipeline === lane.pipeline &&
-              r.cardId === lane.cardId &&
-              r.brief === lane.brief,
-          )
+          !lane.pipelineRunId
         )
           throw unavailable();
         const runs = history(lane.workspaceId);
@@ -201,7 +202,8 @@ export function taskReviews(host: ServerHost, history: (id: string) => PriorWork
           latest?.id !== lane.pipelineRunId ||
           latest.state !== "passed" ||
           !runs[0] ||
-          !matchesBrief(plan, lane.brief, runs[0].run.brief) ||
+          (launch.brief !== lane.brief && !runs.slice(1).some(({ run }) => !run.cuts)) ||
+          !matchesBrief(plan, launch.brief, runs[0].run.brief) ||
           runs[0].run.pipelineId !== lane.pipeline
         )
           throw unavailable();

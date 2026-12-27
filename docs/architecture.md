@@ -3109,7 +3109,9 @@ R11.
   - Attach the workspace plan or actual run spec first. Name and attach the workspace brief for each work,
     lane, review or update run. The executed brief must match its approved path and hash. For a lane also
     name its card if any. The runs module records the matching approval at lane start and the integration commit at
-    merge. The pipeline records the work approval at start, even when it cannot certify the result. No retroactive
+    merge. After a revision, verify the first pipeline's brief against the path in that launch approval, not the
+    latest fix brief. Include all pipeline manifests and require the latest run to pass.
+    The pipeline records the work approval at start, even when it cannot certify the result. No retroactive
     coverage. Missing, ambiguous, changed or partial evidence goes manual.
   - `TaskPrReviewsKey.taskPrEvidence(workspaceId, expectedDigest?)` returns only the newest exact passing
     certification. Supply the proposal digest again for revalidation. The GitHub module's server-only `taskPrRemote`

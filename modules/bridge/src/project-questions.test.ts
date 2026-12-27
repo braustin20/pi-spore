@@ -871,7 +871,12 @@ async function taskReviewFixture(
     git(dir, "commit", "-qam", text);
     return git(dir, "rev-parse", "HEAD");
   };
-  const integrate = async (name: string, brief = "brief.md", pipeline = work.pipeline) => {
+  const integrate = async (
+    name: string,
+    brief = "brief.md",
+    pipeline = work.pipeline,
+    fix?: string,
+  ) => {
     if (!run) throw new Error("Expected run");
     const runs = host.use(RunsKey);
     const lane = await runs.startLane(origin, {
@@ -888,6 +893,10 @@ async function taskReviewFixture(
     await until(() => said(server, worker.agentId).some((m) => m.startsWith("assistant:")));
     edit(host.use(WorkspacesKey).get(started.workspaceId as string).path, name);
     await passLane(server, run.id, lane.id);
+    if (fix) {
+      await runs.reviseLane(origin, { laneId: lane.id, brief: fix });
+      await passLane(server, run.id, lane.id);
+    }
     await runs.mergeLane(origin, { laneId: lane.id });
     await until(async () => (await laneOf(server, run.id, lane.id)).state === "merged");
   };
@@ -1233,6 +1242,20 @@ it("refuses a passed subset of review stages and invalidates a fresh review on p
   expect(result?.proofs).toMatchObject([{ path: "proofs/adds.md" }]);
   await write("replaced");
   expect(await evidence()).toBeUndefined();
+});
+
+it("verifies a revised lane against its approved launch and includes both manifests", {
+  timeout: 20000,
+}, async () => {
+  const fixture = await taskReviewFixture("integration");
+  await fixture.writeArtifact("fix.md", "Correct the cache key");
+  await fixture.integrate(fixture.work.name, "brief.md", "default", "fix.md");
+  await fixture.launch(true);
+  expect((await fixture.evidence())?.manifests.map((m) => m.pipelineId)).toEqual([
+    "default",
+    "default",
+    "revise",
+  ]);
 });
 
 async function integratedTask(gh?: ReturnType<typeof fakePublication>) {
