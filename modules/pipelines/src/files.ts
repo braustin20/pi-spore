@@ -22,20 +22,15 @@ tier = "route"
 [[stage]]
 name = "review"
 role = "reviewer"
-rounds = 2
-fix_passes = 1
-early_stop = "jev"
 
 [[stage]]
 name = "adversarial"
 role = "adversarial-reviewer"
-with_previous = true      # runs next to review; its findings join the same fix
-rounds = 1
-fix_passes = 1
+with_previous = true
 
 [[stage]]
 name = "gates"
-with_previous = true      # runs while the reviewers read; runs again after every fix
+with_previous = true
 gates = ["check", "test"]
 fail_first = "artifact"
 `;
@@ -51,9 +46,6 @@ tier = "route"
 [[stage]]
 name = "review"
 role = "reviewer"
-rounds = 2
-fix_passes = 1
-early_stop = "jev"
 
 [[stage]]
 name = "gates"
@@ -73,29 +65,10 @@ worker = "reuse"
 [[stage]]
 name = "review"
 role = "reviewer"
-rounds = 1
-fix_passes = 1
 
 [[stage]]
 name = "gates"
 with_previous = true
-gates = ["check", "test"]
-fail_first = "artifact"
-`;
-
-/**
- * Only `Pipelines.cut` starts it, never through the workspace's list, and a file with the id `cut` never replaces it:
- * the worker of a passed run makes leftover cuts, then the gates.
- */
-export const BUILT_IN_CUT = `id = "cut"
-
-[[stage]]
-name = "cut"
-role = "worker"
-worker = "reuse"
-
-[[stage]]
-name = "gates"
 gates = ["check", "test"]
 fail_first = "artifact"
 `;
@@ -110,8 +83,6 @@ tier = "route"
 [[stage]]
 name = "review"
 role = "reviewer"
-rounds = 4
-fix_passes = 1
 
 [[stage]]
 name = "gates"
@@ -297,5 +268,3 @@ export async function loadPipelines(userDir: string, projectDir: string): Promis
 
 const builtInPipeline = (id: string, text: string) =>
   parsePipeline(Buffer.from(text), id, "built-in", `built-in ${id}`);
-
-export const cutPipeline = (): Pipeline => builtInPipeline("cut", BUILT_IN_CUT);

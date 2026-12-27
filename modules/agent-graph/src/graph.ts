@@ -106,7 +106,13 @@ export function stepsOf(
   };
   const turnStep = (turn: PipelineTurn): GraphStep => {
     const agent = node(turn.agentId);
-    const state = passed || turn.report ? "done" : turn.error || ended ? "failed" : "running";
+    const state = turn.error
+      ? "failed"
+      : passed || turn.report
+        ? "done"
+        : ended
+          ? "failed"
+          : "running";
     return {
       id: turn.id,
       stage: stageAt(turn.stageIndex).name,

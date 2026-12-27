@@ -62,17 +62,6 @@ export function routeText(routing: NonNullable<PipelineTurn["routing"]>): string
   return `Route: ${routing.route}${routing.model ? ` → ${routing.model}` : ""}. ${routing.reasons.join(". ")}`;
 }
 
-/** Jev's answer on stopping early. */
-export function EarlyStopLine({ earlyStop }: { earlyStop: NonNullable<StageReport["earlyStop"]> }) {
-  return (
-    <p className="m-0 mt-1.5 text-xs text-muted">
-      Jev: {earlyStop.stop ? "stop after this fix" : "keep reviewing"}
-      {earlyStop.probability === undefined ? "" : ` (${Math.round(earlyStop.probability * 100)}%)`}
-      {earlyStop.error ? `. ${earlyStop.error}` : ""}
-    </p>
-  );
-}
-
 /** The findings of the latest review that reported, counted by severity. */
 export function openFindings(run: PipelineRun): Record<Severity, number> | undefined {
   const review = run.turns.findLast((turn) => turn.kind === "review" && turn.report);
