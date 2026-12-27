@@ -127,7 +127,7 @@ export class ChatHistory {
   onPi(event: Record<string, unknown>): ChatAppend | undefined {
     let message: ChatMessage | undefined;
     if (event.type === "message_end" && Check(Message, event.message)) {
-      if (["user", "assistant", "toolResult"].includes(event.message.role)) message = event.message;
+      if (event.message.role !== "system") message = event.message;
     } else if (event.type === "compaction_end" && !event.aborted) {
       message = compactionMessage(event.result);
     } else if (event.type === "entry_appended" && Check(CompactionEntry, event.entry)) {

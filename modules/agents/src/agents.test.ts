@@ -1951,6 +1951,26 @@ describe("chats", () => {
     );
   });
 
+  it("keeps live bash execution and reply positions aligned with saved messages on reconnect", async () => {
+    await setup();
+    const { agentId } = await makeAgent();
+    const { revision } = (await recent(agentId)).history;
+    await json(await prompt(agentId, "bash-execution"));
+    await replied(agentId, 2);
+    const live = (server.events.eventsOf(`agent-recent:${agentId}`) as AgentEvent[]).filter(
+      (e) => e.type === "pi" && (e.event as { type: string }).type === "message_end",
+    );
+    const saved = await recent(agentId);
+    expect(saved.chat.messages.map((m) => m.role)).toEqual(["user", "bashExecution", "assistant"]);
+    expect(live).toMatchObject(
+      saved.chat.messages.map((message, position) => ({
+        event: { message },
+        history: { revision, position, total: position + 1 },
+      })),
+    );
+    expect(saved.history).toMatchObject({ revision, start: 0, total: 3 });
+  });
+
   it("pages active history across parallel tools and compactions, limits previews and rejects switched branches", async () => {
     const image = { type: "image", data: FAKE_PNG, mimeType: "image/png" };
     const calls = ["a", "b"].map((id) => ({ type: "toolCall", id, name: "read", arguments: {} }));
