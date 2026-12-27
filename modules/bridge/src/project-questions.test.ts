@@ -817,10 +817,9 @@ async function taskReviewFixture(
       },
     };
   };
-  let initial: { requestId: string; homeQuestionId: string } | undefined;
   let endPlanner!: (requestId: string) => Promise<void>;
   if (run || options.home) {
-    initial = await submitHome(input, "home");
+    const initial = await submitHome(input, "home");
     const answer =
       options.initialAnswer === "feedback"
         ? { answer: "No" }
@@ -861,6 +860,26 @@ async function taskReviewFixture(
     writeFileSync(join(dir, "a.txt"), text);
     git(dir, "commit", "-qam", text);
     return git(dir, "rev-parse", "HEAD");
+  };
+  const integrate = async (name: string, brief = "brief.md", pipeline = work.pipeline) => {
+    if (!run) throw new Error("Expected run");
+    const runs = host.use(RunsKey);
+    const lane = await runs.startLane(origin, {
+      name,
+      pipeline,
+      brief,
+      wave: 1,
+      ...(companion && name === work.name && { cardId: companion.id }),
+    });
+    await launch(true, 409, brief, pipeline);
+    await until(async () => (await laneOf(server, run.id, lane.id)).state === "running");
+    const started = await laneOf(server, run.id, lane.id);
+    const worker = await laneWorker(server, started);
+    await until(() => said(server, worker.agentId).some((m) => m.startsWith("assistant:")));
+    edit(host.use(WorkspacesKey).get(started.workspaceId as string).path, name);
+    await passLane(server, run.id, lane.id);
+    await runs.mergeLane(origin, { laneId: lane.id });
+    await until(async () => (await laneOf(server, run.id, lane.id)).state === "merged");
   };
   const propose = async (body = "Full proposal") => {
     if (run) {
@@ -905,7 +924,7 @@ async function taskReviewFixture(
   return {
     server,
     adviser,
-    companion,
+    integrate,
     claims,
     propose,
     home,
@@ -913,7 +932,6 @@ async function taskReviewFixture(
     run,
     work,
     input,
-    initial,
     submitHome,
     answerHome,
     writeArtifact,
@@ -996,8 +1014,7 @@ it("binds only the approved replacement after a linked decline prefix", {
     home: true,
     initialAnswer: "no",
   });
-  const { initial, replacement, submitHome, answerHome } = fixture;
-  if (!initial) throw new Error("Expected an initial Home request");
+  const { replacement, submitHome, answerHome } = fixture;
   const second = await replacement("second.md", "second-brief.md", "default");
   const secondReceipt = await submitHome(second, "second-decline");
   await answerHome(secondReceipt.homeQuestionId, {
@@ -1029,32 +1046,12 @@ it("binds a replacement lane through the same exact review path", {
   timeout: 30000,
 }, async () => {
   const fixture = await taskReviewFixture("integration", true, { initialAnswer: "no" });
-  if (!fixture.initial || !fixture.run) throw new Error("Expected an initial Home request and run");
-  const runId = fixture.run.id;
   const approved = await fixture.replacement("replacement.md", "replacement-brief.md", "light");
   const approvedReceipt = await fixture.submitHome(approved, "replacement-yes");
   await fixture.answerHome(approvedReceipt.homeQuestionId, {
     answers: [{ type: "confirm", yes: true }],
   });
-  const runs = fixture.host.use(RunsKey);
-  const lane = await runs.startLane(fixture.origin, {
-    ...fixture.work,
-    pipeline: "light",
-    brief: "replacement-brief.md",
-    wave: 1,
-    ...(fixture.companion && { cardId: fixture.companion.id }),
-  });
-  await until(async () => (await laneOf(fixture.server, runId, lane.id)).state === "running");
-  const started = await laneOf(fixture.server, runId, lane.id);
-  const worker = await laneWorker(fixture.server, started);
-  await until(() =>
-    said(fixture.server, worker.agentId).some((message) => message.startsWith("assistant:")),
-  );
-  const lanePath = fixture.host.use(WorkspacesKey).get(started.workspaceId as string).path;
-  fixture.edit(lanePath, "replacement lane");
-  await passLane(fixture.server, runId, lane.id);
-  await runs.mergeLane(fixture.origin, { laneId: lane.id });
-  await until(async () => (await laneOf(fixture.server, runId, lane.id)).state === "merged");
+  await fixture.integrate(fixture.work.name, "replacement-brief.md", "light");
   await fixture.launch(true, 201, "replacement-brief.md", "light");
   const evidence = await fixture.evidence();
   expect(evidence?.plans.map((plan) => plan.id)).toEqual([approvedReceipt.requestId]);
@@ -1145,31 +1142,10 @@ it("refuses a passed subset of review stages and invalidates a fresh review on p
 
 async function integratedTask(gh?: ReturnType<typeof fakePublication>) {
   const fixture = await taskReviewFixture("integration", gh);
-  const { host, server, origin, run, work, launch, edit, evidence } = fixture;
-  if (!run) throw new Error("Expected run");
-  const runs = host.use(RunsKey);
-  const integrate = async (name: string) => {
-    const lane = await runs.startLane(origin, {
-      ...work,
-      name,
-      brief: "brief.md",
-      wave: 1,
-      ...(fixture.companion && name === work.name && { cardId: fixture.companion.id }),
-    });
-    await launch(true, 409);
-    await until(async () => (await laneOf(server, run.id, lane.id)).state === "running");
-    const started = await laneOf(server, run.id, lane.id);
-    const worker = await laneWorker(server, started);
-    await until(() => said(server, worker.agentId).some((m) => m.startsWith("assistant:")));
-    edit(host.use(WorkspacesKey).get(started.workspaceId as string).path, name);
-    await passLane(server, run.id, lane.id);
-    await runs.mergeLane(origin, { laneId: lane.id });
-    await until(async () => (await laneOf(server, run.id, lane.id)).state === "merged");
-  };
-  await integrate(work.name);
-  expect(await evidence()).toBeUndefined();
-  expect((await launch(true))?.workerAgentId).toBeUndefined();
-  return { ...fixture, integrate };
+  await fixture.integrate(fixture.work.name);
+  expect(await fixture.evidence()).toBeUndefined();
+  expect((await fixture.launch(true))?.workerAgentId).toBeUndefined();
+  return fixture;
 }
 
 it("requires direct Home lane coverage and fresh review of the integrated commit", {

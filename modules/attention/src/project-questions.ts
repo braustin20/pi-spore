@@ -66,11 +66,10 @@ const PLAN_ROW = "assignment IS NULL AND json_extract(request, '$.type') = 'plan
 const callerOf = (row: Origin) => ({ agentId: row.agent_id, workspaceId: row.workspace_id });
 const planOf = (row: Origin): StoredPlan => JSON.parse(row.request);
 
-function markedHomeDecline(row: StoredRow) {
-  if (row.state !== "answered" || !row.home_id || !row.resolution || !planOf(row).task)
-    return false;
-  const answer = JSON.parse(row.resolution) as Resolution;
-  return answer.kind === "home-plan" && answer.yes === false && answer.declined === true;
+function markedHomeDecline(row: StoredRow, answer: Resolution) {
+  return (
+    !!row.home_id && answer.kind === "home-plan" && answer.yes === false && answer.declined === true
+  );
 }
 
 function sameTaskIdentity(
@@ -350,12 +349,10 @@ export function registerProjectQuestions(
       );
       const approved: TaskPlan[] = [];
       const { projectId } = workspaces.get(caller.workspaceId);
-      let previous: StoredRow | undefined;
-      let previousPlan: StoredPlan | undefined;
-      let hasApproved = false;
+      let previous: { row: StoredRow; plan: StoredPlan } | undefined;
       for (const row of rows) {
         const plan = planOf(row);
-        if (!plan.task && !hasApproved) continue;
+        if (!plan.task && !approved.length) continue;
         if (
           !plan.task ||
           row.project_id !== projectId ||
@@ -365,47 +362,33 @@ export function registerProjectQuestions(
           !plans.current(caller, plan)
         )
           return [];
-        const answer = JSON.parse(row.resolution) as Resolution;
+        const { previousRequestId, ...publicPlan } = plan;
         if (
-          answer.declined !== undefined &&
-          (answer.kind !== "home-plan" || answer.yes !== false || answer.declined !== true)
+          previousRequestId !== previous?.row.id ||
+          (previous && !sameTaskIdentity(previous.row, previous.plan, row, plan))
         )
           return [];
+        const answer = JSON.parse(row.resolution) as Resolution;
+        if (answer.declined !== undefined) {
+          if (approved.length || !markedHomeDecline(row, answer)) return [];
+          previous = { row, plan };
+          continue;
+        }
         const decision =
           answer.kind === "home-plan" && answer.yes === true && row.home_id
             ? { homeId: row.home_id }
             : answer.kind === "confirm-plan" && !row.home_id && plans.eligible(caller, plan.cardId)
               ? { plannerId: row.planner_id }
               : undefined;
-        const declined = markedHomeDecline(row);
-        const hasLink = plan.previousRequestId !== undefined;
-        if (!hasApproved) {
-          if (previous) {
-            if (
-              !hasLink ||
-              plan.previousRequestId !== previous.id ||
-              !previousPlan ||
-              !markedHomeDecline(previous) ||
-              !sameTaskIdentity(previous, previousPlan, row, plan)
-            )
-              return [];
-          } else if (hasLink) return [];
-          if (!decision && !declined) return [];
-          if (decision && declined) return [];
-        } else if (hasLink || !decision || declined) return [];
-        if (decision) {
-          const { previousRequestId: _previousRequestId, ...publicPlan } = plan;
-          approved.push({
-            ...publicPlan,
-            task: plan.task,
-            id: row.id,
-            agentId: row.agent_id,
-            decision,
-          });
-          hasApproved = true;
-        }
-        previous = row;
-        previousPlan = plan;
+        if (!decision) return [];
+        approved.push({
+          ...publicPlan,
+          task: plan.task,
+          id: row.id,
+          agentId: row.agent_id,
+          decision,
+        });
+        previous = undefined;
       }
       return approved;
     },
@@ -463,7 +446,9 @@ export function registerProjectQuestions(
         const previousRequestId =
           previous &&
           previousPlan &&
-          markedHomeDecline(previous) &&
+          previous.state === "answered" &&
+          previous.resolution &&
+          markedHomeDecline(previous, JSON.parse(previous.resolution)) &&
           sameTaskIdentity(
             previous,
             previousPlan,
