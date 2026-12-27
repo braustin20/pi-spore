@@ -93,7 +93,7 @@ async function render({
           : { agents: [agent] },
     send,
     subscribe: (topic: string, onEvent: (event: unknown) => void) => {
-      if (topic === `agent:${agent.id}`) {
+      if (topic === `agent-recent:${agent.id}`) {
         emit = onEvent;
         onEvent({ type: "snapshot", agent, model: auto, thinkingLevel: "high", ...snapshot });
       }

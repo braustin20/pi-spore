@@ -3,7 +3,11 @@ import {
   type AgentDialog,
   type AgentModel,
   applyPiEvent,
+  type ChatAppend,
+  type ChatHistoryPage,
+  type ChatMessage,
   type ChatState,
+  type ChatWindow,
   type ChildRun,
   type ContextUsage,
   emptyChat,
@@ -17,7 +21,11 @@ export interface Notice {
   message: string;
 }
 
-/** What the chat page shows for one agent, rebuilt from the `agent:<id>` events (see AgentEvent in manager.ts). */
+export interface ReadingWindow {
+  history: ChatWindow;
+  messages: ChatMessage[];
+}
+
 export interface PageState {
   agent?: Agent;
   model?: AgentModel;
@@ -25,6 +33,8 @@ export interface PageState {
   contextUsage?: ContextUsage;
   dialogs: AgentDialog[];
   chat: ChatState;
+  history?: ChatWindow;
+  reset?: number;
   /** Background pi-subagents helpers of the worker. */
   children: ChildRun[];
   /** The latest extension notices, newest last. */
@@ -42,13 +52,29 @@ const MAX_NOTICES = 5;
 
 type Event = { type?: unknown } & Record<string, unknown>;
 
-/** Applies one server event. A snapshot replaces everything, so a reconnect catches up in one step. */
+function prepend(state: PageState, page: ChatHistoryPage): PageState {
+  const history = state.history;
+  if (history?.revision !== page.revision || page.start + page.messages.length !== history.start)
+    return state;
+  const { before: _old, ...counts } = history;
+  return {
+    ...state,
+    history: { ...counts, start: page.start, ...(page.before && { before: page.before }) },
+    chat: { ...state.chat, messages: [...page.messages, ...state.chat.messages] },
+  };
+}
+
 export function reducePage(state: PageState, raw: unknown): PageState {
   if (typeof raw !== "object" || raw === null) return state;
   const event = raw as Event;
   switch (event.type) {
+    case "earlier":
+      return prepend(state, event.page as ChatHistoryPage);
     case "snapshot": {
+      const history = event.history as ChatWindow | undefined;
       const next: PageState = {
+        ...(history && { history }),
+        ...(state.reset && { reset: state.reset }),
         agent: event.agent as Agent,
         dialogs: (event.dialogs as AgentDialog[] | undefined) ?? [],
         chat: (event.chat as ChatState | undefined) ?? emptyChat(),
@@ -58,10 +84,41 @@ export function reducePage(state: PageState, raw: unknown): PageState {
       if (event.model) next.model = event.model as AgentModel;
       if (typeof event.thinkingLevel === "string") next.thinkingLevel = event.thinkingLevel;
       if (event.contextUsage) next.contextUsage = event.contextUsage as ContextUsage;
+      const previous = state.history
+        ? { history: state.history, messages: state.chat.messages }
+        : (event.resume as ReadingWindow | undefined);
+      if (previous && history) {
+        const old = previous.history;
+        if (old.revision !== history.revision || old.total < history.start) {
+          next.reset = (state.reset ?? 0) + 1;
+          next.notices = [];
+        } else if (old.start < history.start) {
+          return prepend(next, {
+            ...old,
+            messages: previous.messages.slice(0, history.start - old.start),
+          });
+        }
+      }
       return next;
     }
-    case "pi":
-      return { ...state, chat: applyPiEvent(state.chat, event.event) };
+    case "pi": {
+      const history = state.history;
+      const write = event.history as ChatAppend | undefined;
+      if (write && write.revision !== history?.revision) return state;
+      const chat = applyPiEvent(state.chat, event.event);
+      if (!history) return { ...state, chat };
+      // The file can lead RPC. Only a positioned write at the live edge adds a message.
+      const messages = state.chat.messages;
+      if (!write || write.position !== history.total)
+        return { ...state, chat: chat.messages === messages ? chat : { ...chat, messages } };
+      const { position: _position, compaction, ...counts } = write;
+      const message = compaction ?? (event.event as { message: ChatMessage }).message;
+      return {
+        ...state,
+        history: { ...history, ...counts },
+        chat: { ...chat, messages: [...messages, message] },
+      };
+    }
     case "children":
       return { ...state, children: event.children as ChildRun[] };
     case "agent":

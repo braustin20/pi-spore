@@ -47,13 +47,13 @@ const MUTATING = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 /** Routes of the bridge module: spore-bridge calls from agents, which carry an agent token. */
 const BRIDGE_PREFIX = "/api/bridge/";
 
-const AGENT_SIDE_EFFECT_GET =
-  /^\/api\/agents\/(?:models|[^/]+\/(?:models|commands|children\/[^/]+\/transcript))\/?$/;
+const AGENT_USER_ONLY_GET =
+  /^\/api\/agents\/(?:models|[^/]+\/(?:models|commands|history|turns|children\/[^/]+\/transcript))\/?$/;
 const GITHUB_PR_WORKSPACE_GET = /^\/api\/github-pr\/workspaces\/[^/]+\/?$/;
 
-/** GET routes that spawn processes, send prompts, or update PR state stay user-token-only. */
-function hasReadApiSideEffect(path: string, refresh: string | undefined): boolean {
-  if (AGENT_SIDE_EFFECT_GET.test(path)) return true;
+/** Chat history and GET routes with side effects stay user-token-only. */
+function userOnlyGet(path: string, refresh: string | undefined): boolean {
+  if (AGENT_USER_ONLY_GET.test(path)) return true;
   return GITHUB_PR_WORKSPACE_GET.test(path) && refresh === "1";
 }
 
@@ -138,7 +138,7 @@ export function createApp(options: AppOptions): Hono {
       !tokensMatch(options.token, token) &&
       !(
         c.req.method === "GET" &&
-        !hasReadApiSideEffect(c.req.path, c.req.query("refresh")) &&
+        !userOnlyGet(c.req.path, c.req.query("refresh")) &&
         options.agentTokens.find(token)?.readApi
       )
     ) {

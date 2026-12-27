@@ -59,7 +59,7 @@ async function openPicker(
     },
     subscribe: (topic: string, listener: (event: unknown) => void) => {
       listeners.set(topic, listener);
-      if (topic === `agent:${selected.id}`) listener({ type: "snapshot", agent: selected });
+      if (topic === `agent-recent:${selected.id}`) listener({ type: "snapshot", agent: selected });
       return () => listeners.delete(topic);
     },
   } as unknown as ApiClient;
@@ -151,7 +151,7 @@ it("keeps reconnect and archived stage selection ahead of late focus reads", asy
   await act(async () => stale.resolve({ agents: [main] }));
   expect(pane.starts()).toBe(3);
   expect(reads).toEqual(Array(5).fill("agents?workspaceId=w1"));
-  expect([...pane.listeners.keys()]).toEqual(["agent:stage"]);
+  expect([...pane.listeners.keys()]).toEqual(["agent-recent:stage"]);
   await pane.open();
   expect(rows()[1]?.textContent).toContain("Viewing");
   expect(button("New chat")?.disabled).toBe(true);

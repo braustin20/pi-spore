@@ -142,6 +142,9 @@ not built in v1.
 - R5.9 Work shows progress, team and activity beside desktop chat and as a full pane on phones. Coordinator
   lanes and pipeline stages keep their own states. Inspecting a worker is read-only. Return restores the
   conversation without activating another chat.
+- R5.10 Open long chats at recent messages. Show earlier messages one page at a time without losing the
+  reading position. Desktop marks preview user turns without navigating. Show compactions inline with
+  recorded counts only.
 
 ## R6. Review pipelines
 

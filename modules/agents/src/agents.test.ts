@@ -4,6 +4,7 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -21,7 +22,10 @@ import { TIERS } from "@pi-spore/router";
 import { createTestServer, type TestServer } from "@pi-spore/server-core/testing";
 import {
   type Agent,
+  type ChatHistoryPage,
   type ChatState,
+  type ChatTurns,
+  type ChatWindow,
   MODEL_TIERS,
   type ModelChoices,
   type RoleModelsResponse,
@@ -1825,6 +1829,227 @@ describe("chats", () => {
       "SELECT session_file FROM agents_agents WHERE id = ?",
       agentId,
     )?.session_file;
+
+  const recent = async (id: string) => {
+    const [snapshot] = await server.events.snapshot(`agent-recent:${id}`);
+    return snapshot as { chat: ChatState; history: ChatWindow; sequence: number };
+  };
+
+  const user = (timestamp: number) => ({
+    type: "message",
+    message: { role: "user", content: `prompt ${timestamp}`, timestamp },
+  });
+  const users = (n: number) => Array.from({ length: n }, (_, i) => user(i));
+
+  async function stopped(entries: object[]) {
+    const home = join(scratch, "home");
+    await setup({}, {}, { home });
+    const agent = await makeAgent();
+    const file = join(server.paths.sessions, "history.jsonl");
+    const lines = [
+      { type: "session", id: "session", version: 3, cwd: agent.folder },
+      ...entries.map((entry, i) => ({ id: `m${i}`, parentId: i ? `m${i - 1}` : null, ...entry })),
+    ].map((entry) => JSON.stringify(entry));
+    writeFileSync(file, `${lines.join("\n")}\n`);
+    server.store.run("UPDATE agents_agents SET session_file = ? WHERE id = ?", file, agent.agentId);
+    server.close();
+    await setup({}, {}, { home, firstId: 100 });
+    return { ...agent, file, lines };
+  }
+
+  it("requires the user's token on both chat reads even with a valid cursor and readApi", async () => {
+    const { agentId, workspaceId } = await stopped(users(101));
+    const { history } = await recent(agentId);
+    const base = `/api/agents/${agentId}`;
+    const headers = {
+      "x-pi-spore-token": server.agentTokens.issue({ agentId, workspaceId, readApi: true }),
+    };
+    await json(await server.request("GET", base, undefined, headers));
+    for (const [route, query] of [
+      ["history", `before=${history.before}`],
+      ["turns", `revision=${history.revision}&start=0&limit=1`],
+    ]) {
+      await json(await server.request("GET", `${base}/${route}?${query}`));
+      for (const slash of ["", "/"]) {
+        const denied = await server.request(
+          "GET",
+          `${base}/${route}${slash}?${query}`,
+          undefined,
+          headers,
+        );
+        expect(await code(denied, 401)).toBe("unauthorized");
+      }
+    }
+    for (const invalid of [
+      "history?before=bad",
+      `turns?revision=${history.revision}&start=0&limit=101`,
+    ])
+      expect(await code(await server.request("GET", `${base}/${invalid}`), 400)).toBe(
+        "invalid_request",
+      );
+    expect(
+      await code(
+        await server.request("GET", `/api/agents/missing/history?before=${history.before}`),
+        404,
+      ),
+    ).toBe("agent_not_found");
+    await expect(recent("missing")).rejects.toMatchObject({ code: "agent_not_found" });
+    expect(existsSync(record)).toBe(false);
+  });
+
+  it("bounds recent, fork and interrupted snapshots while streaming live calls and keeping older cursors valid", async () => {
+    const { agentId, workspaceId } = await stopped(users(201));
+    const first = await recent(agentId);
+    expect(first.history).toMatchObject({ start: 101, total: 201, turnCount: 201 });
+    expect(first.chat.messages).toEqual((await chat(agentId)).messages.slice(101));
+    const topic = `agent-recent:${agentId}`;
+    await json(await prompt(agentId, "bash:build"));
+    await until(() => piTypes(agentId).includes("tool_execution_start"));
+    const reconnect = await recent(agentId);
+    expect(reconnect.chat.messages).toHaveLength(100);
+    expect(reconnect.chat).toMatchObject({
+      busy: true,
+      pending: [{ toolCallId: "call-bash" }],
+      running: [{ toolName: "bash" }],
+    });
+    expect(reconnect.history).toMatchObject({
+      revision: first.history.revision,
+      total: 203,
+      turnCount: 202,
+    });
+    expect(server.events.eventsOf(topic)).toContainEqual(
+      expect.objectContaining({
+        type: "pi",
+        history: expect.objectContaining({ position: 202, total: 203 }),
+      }),
+    );
+    await json(await prompt(agentId, "bash-done"));
+    await replied(agentId, 2);
+    const page = await json<ChatHistoryPage>(
+      await server.request("GET", `/api/agents/${agentId}/history?before=${first.history.before}`),
+    );
+    expect(page).toMatchObject({ start: 1, total: 205, revision: first.history.revision });
+    expect(page.messages.at(-1)?.content).toBe("prompt 100");
+    const waiting = () => agentsModule.manager().attention([agentId])[0]?.waitingSince;
+    expect(waiting()).toEqual(expect.any(Number));
+    expect((await recent(agentId)).sequence).toBeGreaterThan(reconnect.sequence);
+    expect(waiting()).toBeUndefined();
+    const { agent: side } = await json<{ agent: Agent }>(
+      await newChat(workspaceId, "side", true),
+      201,
+    );
+    await recent(side.id);
+    await json(await prompt(side.id, "compact-before-turn"));
+    await json(await server.request("POST", `/api/agents/${side.id}/stop`));
+    const snapshots = (server.events.eventsOf(`agent-recent:${side.id}`) as AgentEvent[]).filter(
+      (event) => event.type === "snapshot",
+    );
+    expect(snapshots.map((snapshot) => snapshot.chat.messages.length)).toEqual([100, 100]);
+    expect((await chat(side.id)).messages).toHaveLength(205);
+    expect(JSON.stringify([...snapshots, ...server.events.eventsOf(topic)])).not.toContain(
+      '"content":"prompt 0"',
+    );
+  });
+
+  it("keeps live bash execution and reply positions aligned with saved messages on reconnect", async () => {
+    await setup();
+    const { agentId } = await makeAgent();
+    const { revision } = (await recent(agentId)).history;
+    await json(await prompt(agentId, "bash-execution"));
+    await replied(agentId, 2);
+    const live = (server.events.eventsOf(`agent-recent:${agentId}`) as AgentEvent[]).filter(
+      (e) => e.type === "pi" && (e.event as { type: string }).type === "message_end",
+    );
+    const saved = await recent(agentId);
+    expect(saved.chat.messages.map((m) => m.role)).toEqual(["user", "bashExecution", "assistant"]);
+    expect(live).toMatchObject(
+      saved.chat.messages.map((message, position) => ({
+        event: { message },
+        history: { revision, position, total: position + 1 },
+      })),
+    );
+    expect(saved.history).toMatchObject({ revision, start: 0, total: 3 });
+  });
+
+  it("pages active history across parallel tools and compactions, limits previews and rejects switched branches", async () => {
+    const image = { type: "image", data: FAKE_PNG, mimeType: "image/png" };
+    const calls = ["a", "b"].map((id) => ({ type: "toolCall", id, name: "read", arguments: {} }));
+    const { agentId, workspaceId, file, lines } = await stopped([
+      user(1),
+      { type: "message", message: { role: "system", content: "private" } },
+      { type: "message", message: { role: "user", hidden: true, content: "private" } },
+      {
+        type: "message",
+        message: {
+          role: "user",
+          timestamp: 1,
+          content: [
+            image,
+            { type: "text", text: "x".repeat(140) },
+            { type: "toolResult", text: "private" },
+          ],
+        },
+      },
+      {
+        type: "compaction",
+        summary: "private",
+        tokensBefore: 123,
+        timestamp: "2026-01-01T00:00:00Z",
+      },
+      { type: "compaction", summary: "private" },
+      { type: "message", message: { role: "assistant", content: calls } },
+      ...calls.map(({ id }) => ({
+        type: "message",
+        message: { role: "toolResult", toolCallId: id, content: "private", timestamp: 1 },
+      })),
+      ...users(99),
+    ]);
+    const { history, chat } = await recent(agentId);
+    expect(chat.messages).toHaveLength(99);
+    const earlier = `history?before=${history.before}`;
+    const range = `turns?revision=${history.revision}&start=1&limit=3`;
+    const get = (route: string, id = agentId) =>
+      server.request("GET", `/api/agents/${id}/${route}`);
+    const page = await json<ChatHistoryPage>(await get(earlier));
+    expect(page.start).toBe(0);
+    expect(page.before).toBeUndefined();
+    expect(page.messages.slice(-3).map((m) => m.toolCallId)).toEqual([undefined, "a", "b"]);
+    expect(page.messages[2]?.content).toContainEqual(
+      expect.objectContaining({ ref: expect.any(String) }),
+    );
+    expect(JSON.stringify(page)).not.toContain(FAKE_PNG);
+    const turns = await json<ChatTurns>(await get(range));
+    expect(turns.markers).toEqual([
+      { type: "user", ordinal: 2, position: 2, timestamp: 1, excerpt: "x".repeat(120) },
+      {
+        type: "compaction",
+        position: 3,
+        timestamp: Date.parse("2026-01-01T00:00:00Z"),
+        tokensBefore: 123,
+      },
+      { type: "compaction", position: 4 },
+    ]);
+    expect(turns).toMatchObject({ turnCount: 101, markerCount: 103 });
+    const { agent: other } = await json<{ agent: Agent }>(
+      await newChat(workspaceId, "worker"),
+      201,
+    );
+    expect(await code(await get(earlier, other.id), 409)).toBe("history_changed");
+    lines.push(JSON.stringify({ ...user(1), id: "fork", parentId: "m0" }));
+    writeFileSync(file, lines.join("\n"));
+    for (const route of [earlier, range])
+      expect(await code(await get(route), 409)).toBe("history_changed");
+    const reset = await recent(agentId);
+    expect(reset.chat.messages).toEqual([user(1).message, user(1).message]);
+    expect(reset.history.revision).not.toBe(history.revision);
+    writeFileSync(`${file}.replacement`, lines.join("\n"));
+    renameSync(`${file}.replacement`, file);
+    expect(
+      await code(await get(`turns?revision=${reset.history.revision}&start=0&limit=1`), 409),
+    ).toBe("history_changed");
+    expect((await view(agentId)).active).toBe(false);
+    expect(existsSync(record)).toBe(false);
+  });
 
   it("starts a fresh worker chat; the old one stops, stays readable, and cannot run", async () => {
     await setup();

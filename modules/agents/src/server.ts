@@ -9,13 +9,16 @@ import {
   type Agent,
   type AgentModel,
   type AgentRole,
+  ChatHistoryQuery,
   type ChatKind,
+  ChatTurnsQuery,
   CreateAgentRequest,
   CreateChatRequest,
   DialogAnswer,
   imageHeaders,
   orderChats,
   PromptRequest,
+  parse,
   parseJsonBody,
   RefreshModelServerRequest,
   RenameChatRequest,
@@ -458,6 +461,9 @@ export function createAgentsModule(
       });
 
       host.events.onSubscribe("agent:", (topic) => agents.snapshot(topic.slice("agent:".length)));
+      host.events.onSubscribe("agent-recent:", (topic) =>
+        agents.recentSnapshot(topic.slice("agent-recent:".length)),
+      );
       host.events.onSubscribe("agents:list", () => [
         {
           type: "snapshot",
@@ -1029,6 +1035,14 @@ export function createAgentsModule(
         return c.json({ disposition });
       });
 
+      host.routes.get("/:id/history", async (c) => {
+        const { before } = parse(ChatHistoryQuery, c.req.query(), "chat history query");
+        return c.json(await agents.historyPage(c.req.param("id"), before));
+      });
+      host.routes.get("/:id/turns", async (c) => {
+        const query = parse(ChatTurnsQuery, c.req.query(), "chat turns query");
+        return c.json(await agents.turns(c.req.param("id"), query));
+      });
       /** An image block of the chat, by the ref that replaced its data in events and snapshots. */
       host.routes.get("/:id/images/:ref", async (c) => {
         const ref = c.req.param("ref");

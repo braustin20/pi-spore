@@ -36,6 +36,7 @@ import {
   useState,
 } from "react";
 import Type from "typebox";
+import { EarlierMessages, TurnRail } from "./chat-history.js";
 import { ChatPicker } from "./chat-picker.js";
 import { CHAT_WIDTHS, useChatWidth } from "./chat-width.js";
 import { agentName, type ChatBarProps, group, isWorking, rowChats, TitleForm } from "./chats.js";
@@ -46,6 +47,7 @@ import { MessageList, setFileLink } from "./messages.js";
 import { ModelServersSection } from "./model-servers-section.js";
 import { activity, emptyPage, reducePage } from "./page-state.js";
 import { ChatMenu, ConversationPicker } from "./phone-row.js";
+import { useReading } from "./reading.js";
 import { RoleModelsSection } from "./role-models-section.js";
 import { parseWorkspaceWorking, reduceAgentList, workspaceStatuses } from "./status.js";
 import {
@@ -423,6 +425,9 @@ function ChatView({
   const api = useApi();
   const phone = usePhone();
   const [state, dispatch] = useReducer(reducePage, undefined, emptyPage);
+  const [subscription, setSubscription] = useState(0);
+  const refresh = useCallback(() => setSubscription((id) => id + 1), []);
+  const [dismissed, setDismissed] = useState<number>();
   const [renaming, setRenaming] = useState(false);
   const [error, setError] = useState<string | undefined>();
   const [draft] = useState(() =>
@@ -432,12 +437,17 @@ function ChatView({
     if (!inspection) drafts.set(agentId, draft);
   }, [drafts, agentId, draft, inspection]);
   const follow = useFollowBottom(phone, state, state.agent && draft.reading);
+  const reading = useReading(follow, state, draft);
   const controls = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const box = follow.ref.current;
     const strip = controls.current;
     if (!box || !strip) return;
-    const reserve = () => box.style.setProperty("--chat-clearance", `${strip.offsetHeight}px`);
+    const reserve = () => {
+      const height = `${strip.offsetHeight}px`;
+      box.style.setProperty("--chat-clearance", height);
+      box.parentElement?.style.setProperty("--chat-clearance", height);
+    };
     reserve();
     const observer = new ResizeObserver(reserve);
     observer.observe(strip, { box: "border-box" });
@@ -455,7 +465,13 @@ function ChatView({
     "mx-auto w-[calc(100cqw-2rem)] [overflow-wrap:anywhere]",
     width.limit && "md:@xl:w-[min(100cqw-2rem,max(43.5rem,100cqw-7.25rem))]",
   );
-  const columnStyle = { maxWidth: width.limit };
+  const { history } = state;
+  const rail = !phone && history && history.turnCount > 0;
+  const columnStyle = {
+    maxWidth: rail
+      ? `min(${width.limit ? `${width.limit}px` : "100%"}, 100cqw - 4.5rem)`
+      : width.limit,
+  };
   const changed = useRef(onChatChanged);
   changed.current = onChatChanged;
   const footer = useReplyFooter(agentId);
@@ -468,13 +484,31 @@ function ChatView({
     };
   }, [agentId]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a stale cursor needs a fresh subscription snapshot
   useEffect(() => {
-    return api.subscribe(`agent:${agentId}`, (event) => {
-      dispatch(event);
+    let sequence = -1;
+    let revision: string | undefined;
+    return api.subscribe(`agent-recent:${agentId}`, (raw) => {
+      const event = raw as {
+        type: string;
+        sequence: number;
+        history?: { revision: string };
+        event?: { type?: string; aborted?: boolean };
+      };
+      if (event.type === "snapshot") {
+        // A reconnect after a server restart starts a new revision and sequence.
+        if (event.history?.revision === revision && event.sequence <= sequence) return;
+        revision = event.history?.revision;
+        dispatch({ ...event, resume: draft.resume });
+      } else {
+        if (sequence === -1 || event.sequence <= sequence) return;
+        dispatch(event);
+      }
+      sequence = event.sequence;
       if (inspection) return;
-      if ((event as { type?: string }).type === "agent") changed.current();
+      if (event.type === "agent") changed.current();
       // A reply that ends while the user watches this chat does not wait for them on Home.
-      const pi = (event as { type?: string; event?: { type?: string; aborted?: boolean } }).event;
+      const pi = event.event;
       if (
         pi?.type === "agent_settled" &&
         pi.aborted !== true &&
@@ -485,7 +519,7 @@ function ChatView({
           .catch((caught: unknown) => console.error(`pi-spore: mark seen: ${message(caught)}`));
       }
     });
-  }, [api, agentId, inspection]);
+  }, [api, agentId, inspection, draft, subscription]);
 
   const call = useCallback(
     (method: "POST", path: string, body?: unknown) =>
@@ -652,6 +686,11 @@ function ChatView({
       <div
         ref={follow.ref}
         {...follow.events}
+        onScroll={reading.onScroll}
+        onFocusCapture={(event) => {
+          // Tab can scroll to the history button without a wheel or key event in the list.
+          if (event.target.hasAttribute("data-earlier")) reading.onDetailsToggle();
+        }}
         onClickCapture={(event) => {
           const { target } = event;
           if (!(target instanceof Element)) return;
@@ -660,12 +699,12 @@ function ChatView({
           // Toggle and measure together: streaming can render before the next frame.
           event.preventDefault();
           details.open = !details.open;
-          follow.onDetailsToggle();
+          reading.onDetailsToggle();
         }}
         className="relative min-h-0 flex-1 overflow-y-auto scroll-pb-(--chat-clearance) [overflow-anchor:none] [scrollbar-gutter:stable_both-edges] [scrollbar-width:thin]"
       >
         <div
-          className={`${column} flex flex-col gap-3 pt-4 pb-[calc(1.25rem+var(--chat-clearance,0px))] md:pt-[18px]`}
+          className={`${column} flex flex-col gap-3 pb-[calc(1.25rem+var(--chat-clearance,0px))] ${history?.before ? "pt-3" : "pt-4 md:pt-[18px]"}`}
           style={columnStyle}
         >
           {agent?.kind === "side" && (
@@ -724,7 +763,21 @@ function ChatView({
               The agent starts with your first message.
             </EmptyState>
           )}
+          {history?.before && (
+            <EarlierMessages
+              key={`${history.revision}:${history.start}:${subscription}`}
+              agentId={agentId}
+              history={history}
+              refresh={refresh}
+              prepend={(page) => {
+                reading.beforePrepend();
+                dispatch({ type: "earlier", page });
+              }}
+            />
+          )}
           <MessageList
+            key={history?.revision}
+            history={history}
             agentId={agentId}
             workspaceId={bar.selected.workspaceId}
             speaker={bar.selected}
@@ -739,6 +792,14 @@ function ChatView({
             {...(footer ? { footer } : {})}
           />
           <Helpers agentId={agentId} runs={children} />
+          {state.reset !== dismissed && (
+            <Notice>
+              Chat history changed. Showing recent messages instead of your previous position.{" "}
+              <Button size="sm" variant="ghost" onClick={() => setDismissed(state.reset)}>
+                Dismiss
+              </Button>
+            </Notice>
+          )}
           {state.notices.map((notice) => (
             <Notice key={notice.id} tone={notice.level === "error" ? "fail" : "info"}>
               {notice.message}
@@ -760,6 +821,15 @@ function ChatView({
         </div>
       </div>
 
+      {rail && (
+        <TurnRail
+          key={history.revision}
+          agentId={agentId}
+          history={history}
+          refresh={refresh}
+          follow={follow}
+        />
+      )}
       <div
         ref={controls}
         className={`${column} pointer-events-none absolute inset-x-0 bottom-0 flex flex-col gap-2 pb-[max(1.375rem,env(safe-area-inset-bottom))] max-md:w-[calc(100cqw-1.25rem)] max-md:pb-[max(0.625rem,env(safe-area-inset-bottom))]`}

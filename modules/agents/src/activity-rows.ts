@@ -106,6 +106,7 @@ export interface ActivityRow {
   message: ChatMessage;
   parts: Part[];
   key: string;
+  position: number;
 }
 
 function describeCall(
@@ -169,6 +170,7 @@ export function activityRows(
   running: readonly RunningTool[],
   busy: boolean,
   pendingCalls: ChatState["pending"],
+  start = 0,
 ): ActivityRow[] {
   const transcript = streaming ? [...messages, streaming] : messages;
   const results = new Map<string, ChatMessage>();
@@ -205,7 +207,7 @@ export function activityRows(
     (message !== streaming && message.stopReason !== undefined && message.stopReason !== "toolUse");
 
   for (const [index, message] of transcript.entries()) {
-    const key = `${message.role}-${message.timestamp ?? index}-${index}`;
+    const key = `${message.role}-${start + index}`;
     const parts: Part[] = [];
     if (message.role !== "assistant") {
       if (
@@ -215,7 +217,7 @@ export function activityRows(
       )
         continue;
       endGroup();
-      rows.push({ message, parts, key });
+      rows.push({ message, parts, key, position: start + index });
       continue;
     }
 
@@ -254,7 +256,7 @@ export function activityRows(
         if (block.type === "thinking") {
           pending.push({
             parts,
-            item: { type: "thinking", key: `thinking:${index}:${position}`, text },
+            item: { type: "thinking", key: `thinking:${start + index}:${position}`, text },
           });
           continue;
         }
@@ -266,7 +268,7 @@ export function activityRows(
       }
     }
     if (endsReply(message)) endGroup();
-    rows.push({ message, parts, key });
+    rows.push({ message, parts, key, position: start + index });
   }
   endGroup();
   return rows.filter(

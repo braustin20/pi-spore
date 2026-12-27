@@ -669,6 +669,19 @@ async function run(text, images = [], queuedFollowUp, emitStart = true, startRes
     await screenshot();
     reply = "Here is the screenshot.";
   }
+  if (text === "bash-execution") {
+    const message = {
+      role: "bashExecution",
+      command: "echo ready",
+      output: "ready\n",
+      exitCode: 0,
+      cancelled: false,
+      truncated: false,
+      timestamp: ++clock,
+    };
+    write({ type: "message_end", message });
+    appendMessage(message);
+  }
   if (text.startsWith("bash:")) await runBashTool(text.slice("bash:".length));
   if (text === "tools") reply = `tools: ${arg("--tools") ?? "read,bash,edit,write"}`;
   if (text.startsWith("ask:")) reply = await ask(text.slice(4), `toolu_${entryCount}`);

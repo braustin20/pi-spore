@@ -13,6 +13,7 @@ import {
   CATALOG_API,
   type ChatKind,
   type ChatState,
+  type ChatTurnsQuery,
   type ChildRun,
   type ChildTranscript,
   type ContextUsage,
@@ -42,6 +43,7 @@ import type {
   LaunchContext,
   ModelCall,
 } from "./contract.js";
+import { ChatHistory } from "./history.js";
 import { ChatImages } from "./images.js";
 import {
   modelArgs,
@@ -182,6 +184,9 @@ interface Live {
   chat: ChatState;
   /** False until the transcript has been read once, so a stopped agent's snapshot still shows its history. */
   loaded: boolean;
+  loading?: Promise<void>;
+  history: ChatHistory;
+  sequence: number;
   model?: AgentModel;
   thinkingLevel?: string;
   contextUsage?: ContextUsage;
@@ -392,6 +397,8 @@ export class AgentManager {
         stopping: false,
         chat: emptyChat(),
         loaded: false,
+        history: new ChatHistory(),
+        sequence: 0,
         dialogs: new Map(),
         children: [],
         workingFor: new Map(),
@@ -445,7 +452,6 @@ export class AgentManager {
     if (live.workingFor.get(source) === label) return;
     if (label === undefined) live.workingFor.delete(source);
     else live.workingFor.set(source, label);
-    // An open chat page follows `agent:<id>`, not `agents:list`.
     this.publish(live, { type: "agent", agent: this.view(id) });
     this.options.onChange(id, "working");
   }
@@ -554,6 +560,26 @@ export class AgentManager {
     await this.loadHistory(live);
     this.setWaiting(live, null);
     return [this.snapshotEvent(live)];
+  }
+
+  private async readRecent(id: string) {
+    const live = this.get(id);
+    await this.loadHistory(live, true);
+    return this.get(id);
+  }
+
+  async recentSnapshot(id: string) {
+    const live = await this.readRecent(id);
+    this.setWaiting(live, null);
+    return [this.recentEvent(live, this.snapshotEvent(live))];
+  }
+
+  async historyPage(id: string, before: string) {
+    return (await this.readRecent(id)).history.page(before);
+  }
+
+  async turns(id: string, query: ChatTurnsQuery) {
+    return (await this.readRecent(id)).history.turns(query);
   }
 
   private snapshotEvent(live: Live): AgentEvent {
@@ -1074,6 +1100,29 @@ export class AgentManager {
 
   private publish(live: Live, event: AgentEvent): void {
     this.options.events.publish(`agent:${live.record.id}`, event);
+    this.publishRecent(live, event);
+  }
+
+  private publishRecent(live: Live, event: AgentEvent): void {
+    live.sequence++;
+    this.options.events.publish(`agent-recent:${live.record.id}`, this.recentEvent(live, event));
+  }
+
+  private recentEvent(live: Live, event: AgentEvent) {
+    const { sequence } = live;
+    if (event.type === "snapshot") {
+      const { messages, ...history } = live.history.page();
+      return { ...event, sequence, chat: { ...event.chat, messages }, history };
+    }
+    if (event.type === "pi") {
+      // A run ending can echo every message. An entry notification can contain a raw session record.
+      const raw = event.event as Record<string, unknown>;
+      const { messages: _messages, entry: _entry, ...pi } = raw;
+      const history = live.history.onPi(raw);
+      if (pi.type === "compaction_end") delete pi.result;
+      return { type: "pi", sequence, event: pi, ...(history ? { history } : {}) };
+    }
+    return { ...event, sequence };
   }
 
   private setStatus(
@@ -1128,29 +1177,49 @@ export class AgentManager {
    * Reads what a stopped agent's page needs: its history from the session file, and the model it will run with
    * (the session's last selection, else the role default), so the page shows it before Pi starts.
    */
-  private async loadHistory(live: Live): Promise<void> {
-    if (live.loaded) return;
+  private async loadHistory(live: Live, refresh = false): Promise<void> {
+    if (live.loading) return live.loading;
+    if (live.loaded && (!refresh || !live.record.sessionFile)) return;
+    live.loading = this.readHistory(live).finally(() => {
+      delete live.loading;
+    });
+    return live.loading;
+  }
+
+  private async readHistory(live: Live): Promise<void> {
     if (live.record.sessionFile) {
+      let transcript: Transcript;
       try {
-        const transcript = await readTranscript(live.record.sessionFile);
-        // Live events may have arrived already; keep them after the history.
-        const history = this.images.strip(live.record.id, transcript.messages);
-        const { messages } = [...history, ...live.chat.messages].reduce(
-          (chat, message) => applyPiEvent(chat, { type: "message_end", message }),
-          emptyChat(),
-        );
-        live.chat = { ...live.chat, messages };
-        if (!live.model && transcript.model) live.model = transcript.model;
-        if (!live.thinkingLevel && transcript.thinkingLevel)
-          live.thinkingLevel = transcript.thinkingLevel;
-        // Chats from before titles existed. A side chat's history starts with its worker's messages, so it is left
-        // to its own first message.
-        const first = transcript.messages.find((message) => message.role === "user");
-        if (live.record.title === null && live.record.forkedFrom === null && first)
-          this.setTitle(live, chatTitle(textOf(first.content)));
+        transcript = await readTranscript(live.record.sessionFile, true);
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+        transcript = { cwd: undefined, messages: [], branch: [] };
       }
+      this.get(live.record.id);
+      const history = this.images.strip(live.record.id, transcript.messages);
+      const changed = live.history.reconcile(
+        transcript.branch,
+        history,
+        live.loaded && !!live.process,
+      );
+      if (live.loaded) {
+        if (changed) this.publishRecent(live, this.snapshotEvent(live));
+        return;
+      }
+      // Live events may have arrived already; keep them after the history.
+      const { messages } = [...history, ...live.chat.messages].reduce(
+        (chat, message) => applyPiEvent(chat, { type: "message_end", message }),
+        emptyChat(),
+      );
+      live.chat = { ...live.chat, messages };
+      if (!live.model && transcript.model) live.model = transcript.model;
+      if (!live.thinkingLevel && transcript.thinkingLevel)
+        live.thinkingLevel = transcript.thinkingLevel;
+      // Chats from before titles existed. A side chat's history starts with its worker's messages, so it is left
+      // to its own first message.
+      const first = transcript.messages.find((message) => message.role === "user");
+      if (live.record.title === null && live.record.forkedFrom === null && first)
+        this.setTitle(live, chatTitle(textOf(first.content)));
     }
     if (!live.model || !live.thinkingLevel) {
       const workspace = this.options.workspace(live.record.workspaceId);
@@ -1249,7 +1318,7 @@ export class AgentManager {
     let context: LaunchContext;
     try {
       // Inside the try: the launch hooks it reads can throw, and the slot must be freed then.
-      await this.loadHistory(live);
+      await this.loadHistory(live, true);
       context = this.options.launchContext(this.view(record.id), workspace);
       const session = await this.sessionFileArgs(live, workspace, context);
       const choice = session.model;

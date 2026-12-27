@@ -122,7 +122,7 @@ async function render({
       return path === "agents/chats" ? { agent: { id: "a3" } } : {};
     },
     subscribe: (topic: string, onEvent: (event: unknown) => void) => {
-      if (topic !== `agent:${agent.id}`) return () => {};
+      if (topic !== `agent-recent:${agent.id}`) return () => {};
       onEvent({
         type: "snapshot",
         agent,
@@ -337,7 +337,7 @@ it("opens a registered workspace tool and returns to the selected side chat with
     send: async () => ({}),
     subscribe(topic: string, listener: (event: unknown) => void) {
       if (topic === "workspaces:list") listener({ type: "snapshot", workspaces: [workspace] });
-      if (topic === "agent:a2") listener({ type: "snapshot", agent: side });
+      if (topic === "agent-recent:a2") listener({ type: "snapshot", agent: side });
       return () => {};
     },
   } as unknown as ApiClient);
@@ -469,7 +469,7 @@ describe("Current work in the Project Agent chat", () => {
       send: async () => ({}),
       subscribe(topic: string, listener: (event: unknown) => void) {
         events.set(topic, listener);
-        if (topic === "agent:a1") listener({ type: "snapshot", agent: worker });
+        if (topic === "agent-recent:a1") listener({ type: "snapshot", agent: worker });
         else if (topic !== "agents:live") listener({});
         return () => events.delete(topic);
       },
@@ -555,7 +555,7 @@ describe("Current work in the Project Agent chat", () => {
       subscribe(topic: string, listener: (event: unknown) => void) {
         if (topic === "workspaces:list")
           listener({ type: "snapshot", workspaces: [{ ...workspace, planner: true }] });
-        if (topic === "agent:a1") listener({ type: "snapshot", agent: worker });
+        if (topic === "agent-recent:a1") listener({ type: "snapshot", agent: worker });
         return () => {};
       },
     } as unknown as ApiClient);
