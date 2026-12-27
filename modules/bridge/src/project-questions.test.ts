@@ -638,6 +638,7 @@ it("keeps Ask first after a forged or stale task choice and never starts compani
 async function taskReviewFixture(
   mode: "ordinary" | "integration" | "light" = "ordinary",
   receiver: boolean | ReturnType<typeof fakePublication> = true,
+  options: { home?: boolean; initialAnswer?: "yes" | "no" | "feedback" } = {},
 ) {
   const integrated = mode === "integration";
   const gh = typeof receiver === "boolean" ? fakePublication() : receiver;
@@ -786,17 +787,45 @@ async function taskReviewFixture(
       artifacts: [...plan.artifacts, { scope: "workspace", path: "brief.md" }],
     },
   };
-  let endPlanner!: (requestId: string) => Promise<void>;
-  if (run) {
-    const receipt = await json<{ homeQuestionId: string }>(
-      await post(server, origin, { ...input, homeOnly: true }, "home"),
+  const submitHome = async (body: object, key: string) =>
+    json<{ requestId: string; homeQuestionId: string }>(
+      await post(server, origin, { ...body, homeOnly: true }, key),
       201,
     );
-    await json(
-      await server.request("POST", `/api/attention/questions/${receipt.homeQuestionId}/answer`, {
-        answers: [{ type: "confirm", yes: true }],
-      }),
+  const answerHome = (homeQuestionId: string, answer: unknown) =>
+    server
+      .request("POST", `/api/attention/questions/${homeQuestionId}/answer`, answer)
+      .then((response) => json(response));
+  const writeArtifact = (path: string, content: string) =>
+    call("POST", "artifacts", { scope: "workspace", path, content }).then((response) =>
+      json(response),
     );
+  const replacement = async (path: string, brief: string, pipeline: string) => {
+    await writeArtifact(path, `Replacement plan ${path}`);
+    await writeArtifact(brief, `Replacement brief ${brief}`);
+    return {
+      cardId: input.cardId,
+      plan: {
+        ...plan,
+        summary: `Replacement plan ${path}`,
+        action: "implement the replacement",
+        artifacts: [
+          { scope: "workspace", path },
+          { scope: "workspace", path: brief },
+        ],
+        taskRuns: input.plan.taskRuns.map((run) => ({ ...run, pipeline, brief })),
+      },
+    };
+  };
+  let initial: { requestId: string; homeQuestionId: string } | undefined;
+  let endPlanner!: (requestId: string) => Promise<void>;
+  if (run || options.home) {
+    initial = await submitHome(input, "home");
+    const answer =
+      options.initialAnswer === "feedback"
+        ? { answer: "No" }
+        : { answers: [{ type: "confirm", yes: options.initialAnswer !== "no" }] };
+    await answerHome(initial.homeQuestionId, answer);
   } else {
     await until(() => servers[0]?.agents.manager().view(adviser.agentId).status === "idle");
     endPlanner = await busy(server, adviser.agentId);
@@ -809,10 +838,14 @@ async function taskReviewFixture(
       await post(server, adviser, { requestId, kind: "confirm-plan" }, "yes", "project-answers"),
     );
   }
-  const launch = async (review: boolean, status = 201, brief = "brief.md") => {
+  const launch = async (review: boolean, status = 201, brief = "brief.md", pipeline?: string) => {
+    const workRun = pipeline ? { ...work, pipeline } : work;
+    const finalRun = pipeline ? { ...final, pipeline } : final;
     const body = {
       brief,
-      ...(review ? { ...final, taskReview: { tests: [] } } : { ...work, bugFix: mode === "light" }),
+      ...(review
+        ? { ...finalRun, taskReview: { tests: [] } }
+        : { ...workRun, bugFix: mode === "light" }),
     };
     const result = await json<{ run: PipelineRun }>(
       await post(server, origin, body, host.newId(), "pipelines"),
@@ -879,6 +912,12 @@ async function taskReviewFixture(
     origin,
     run,
     work,
+    input,
+    initial,
+    submitHome,
+    answerHome,
+    writeArtifact,
+    replacement,
     host,
     path,
     launch,
@@ -948,6 +987,121 @@ it("reuses only the exact delegated cumulative review and compares updates to th
   await writePlan(server, origin, "different plan");
   expect(await evidence()).toBeUndefined();
   await launch(true, 409);
+});
+
+it("binds only the approved replacement after a linked decline prefix", {
+  timeout: 30000,
+}, async () => {
+  const fixture = await taskReviewFixture("ordinary", true, {
+    home: true,
+    initialAnswer: "no",
+  });
+  const { initial, replacement, submitHome, answerHome } = fixture;
+  if (!initial) throw new Error("Expected an initial Home request");
+  const second = await replacement("second.md", "second-brief.md", "default");
+  const secondReceipt = await submitHome(second, "second-decline");
+  await answerHome(secondReceipt.homeQuestionId, {
+    answers: [{ type: "confirm", yes: false }],
+  });
+  const approved = await replacement("replacement.md", "replacement-brief.md", "light");
+  const approvedReceipt = await submitHome(approved, "replacement-yes");
+  await answerHome(approvedReceipt.homeQuestionId, {
+    answers: [{ type: "confirm", yes: true }],
+  });
+  fixture.edit(fixture.path, "replacement");
+  await fixture.launch(false, 201, "replacement-brief.md", "light");
+  await fixture.launch(true, 201, "replacement-brief.md", "light");
+  const evidence = await fixture.evidence();
+  expect(evidence?.plans.map((plan) => plan.id)).toEqual([approvedReceipt.requestId]);
+  expect(evidence?.plans[0]).not.toHaveProperty("previousRequestId");
+  expect(evidence?.headId).toBe(git(fixture.path, "rev-parse", "HEAD"));
+  await fixture.writeArtifact("replacement-brief.md", "changed replacement brief");
+  expect(await fixture.evidence()).toBeUndefined();
+  await fixture.launch(true, 409, "replacement-brief.md", "light");
+});
+
+it("binds a replacement lane through the same exact review path", {
+  timeout: 30000,
+}, async () => {
+  const fixture = await taskReviewFixture("integration", true, { initialAnswer: "no" });
+  if (!fixture.initial || !fixture.run) throw new Error("Expected an initial Home request and run");
+  const runId = fixture.run.id;
+  const approved = await fixture.replacement("replacement.md", "replacement-brief.md", "light");
+  const approvedReceipt = await fixture.submitHome(approved, "replacement-yes");
+  await fixture.answerHome(approvedReceipt.homeQuestionId, {
+    answers: [{ type: "confirm", yes: true }],
+  });
+  const runs = fixture.host.use(RunsKey);
+  const lane = await runs.startLane(fixture.origin, {
+    ...fixture.work,
+    pipeline: "light",
+    brief: "replacement-brief.md",
+    wave: 1,
+    ...(fixture.companion && { cardId: fixture.companion.id }),
+  });
+  await until(async () => (await laneOf(fixture.server, runId, lane.id)).state === "running");
+  const started = await laneOf(fixture.server, runId, lane.id);
+  const worker = await laneWorker(fixture.server, started);
+  await until(() =>
+    said(fixture.server, worker.agentId).some((message) => message.startsWith("assistant:")),
+  );
+  const lanePath = fixture.host.use(WorkspacesKey).get(started.workspaceId as string).path;
+  fixture.edit(lanePath, "replacement lane");
+  await passLane(fixture.server, runId, lane.id);
+  await runs.mergeLane(fixture.origin, { laneId: lane.id });
+  await until(async () => (await laneOf(fixture.server, runId, lane.id)).state === "merged");
+  await fixture.launch(true, 201, "replacement-brief.md", "light");
+  const evidence = await fixture.evidence();
+  expect(evidence?.plans.map((plan) => plan.id)).toEqual([approvedReceipt.requestId]);
+  expect(evidence?.headId).toBe(git(fixture.path, "rev-parse", "HEAD"));
+});
+
+it("does not treat free-text No as a marked decline", {
+  timeout: 30000,
+}, async () => {
+  const fixture = await taskReviewFixture("ordinary", true, {
+    home: true,
+    initialAnswer: "feedback",
+  });
+  const approved = await fixture.replacement("replacement.md", "replacement-brief.md", "light");
+  const receipt = await fixture.submitHome(approved, "replacement-yes");
+  await fixture.answerHome(receipt.homeQuestionId, {
+    answers: [{ type: "confirm", yes: true }],
+  });
+  await fixture.launch(false, 201, "replacement-brief.md", "light");
+  expect(await fixture.evidence()).toBeUndefined();
+  await fixture.launch(true, 409, "replacement-brief.md", "light");
+});
+
+it("never retroactively binds work started before a replacement Yes", {
+  timeout: 30000,
+}, async () => {
+  const fixture = await taskReviewFixture("ordinary", true, {
+    home: true,
+    initialAnswer: "no",
+  });
+  await fixture.launch(false);
+  expect(await fixture.evidence()).toBeUndefined();
+  const approved = await fixture.replacement("replacement.md", "replacement-brief.md", "light");
+  const receipt = await fixture.submitHome(approved, "replacement-yes");
+  await fixture.answerHome(receipt.homeQuestionId, {
+    answers: [{ type: "confirm", yes: true }],
+  });
+  expect(await fixture.evidence()).toBeUndefined();
+  await fixture.launch(true, 409, "replacement-brief.md", "light");
+});
+
+it("keeps a later decline blocking approved work", {
+  timeout: 30000,
+}, async () => {
+  const fixture = await ordinaryProposal();
+  expect(await fixture.evidence()).toBeDefined();
+  const receipt = await fixture.submitHome(fixture.input, "later-decline");
+  await fixture.answerHome(receipt.homeQuestionId, {
+    answers: [{ type: "confirm", yes: false }],
+  });
+  expect(await fixture.evidence()).toBeUndefined();
+  await fixture.launch(true, 409);
 });
 
 it("does not certify a substituted work brief under an approved run name", {

@@ -57,10 +57,40 @@ interface Row {
 
 type Advice = Parameters<ProjectQuestions["ask"]>[2];
 type Origin = Pick<Row, "id" | "workspace_id" | "agent_id" | "request">;
+type StoredRow = Row & { resolution: string | null };
+type StoredPlan = PlanConfirmation & { previousRequestId?: string };
+type TaskOrigin = Pick<Row, "project_id" | "workspace_id" | "agent_id">;
+type Resolution = { kind?: string; yes?: boolean; declined?: boolean };
 const isPlan = (row: Origin) => JSON.parse(row.request).type === "plan-confirmation";
 const PLAN_ROW = "assignment IS NULL AND json_extract(request, '$.type') = 'plan-confirmation'";
 const callerOf = (row: Origin) => ({ agentId: row.agent_id, workspaceId: row.workspace_id });
-const planOf = (row: Origin): PlanConfirmation => JSON.parse(row.request);
+const planOf = (row: Origin): StoredPlan => JSON.parse(row.request);
+
+function markedHomeDecline(row: StoredRow) {
+  if (row.state !== "answered" || !row.home_id || !row.resolution || !planOf(row).task)
+    return false;
+  const answer = JSON.parse(row.resolution) as Resolution;
+  return answer.kind === "home-plan" && answer.yes === false && answer.declined === true;
+}
+
+function sameTaskIdentity(
+  a: TaskOrigin,
+  aPlan: PlanConfirmation,
+  b: TaskOrigin,
+  bPlan: PlanConfirmation,
+) {
+  const aTask = aPlan.task;
+  const bTask = bPlan.task;
+  if (!aTask || !bTask) return false;
+  return (
+    a.project_id === b.project_id &&
+    a.workspace_id === b.workspace_id &&
+    a.agent_id === b.agent_id &&
+    aTask.approvalId === bTask.approvalId &&
+    aPlan.cardId === bPlan.cardId &&
+    aTask.runId === bTask.runId
+  );
+}
 
 function namedPlan(row: Origin) {
   const plan = planOf(row);
@@ -225,13 +255,18 @@ export function registerProjectQuestions(
     plannerId: string | undefined,
     request: WorkspaceInquiry | Advice | (PlanConfirmation & { type: "plan-confirmation" }),
     call: ProjectCall,
+    previousRequestId?: string,
   ): ProjectQuestionReceipt {
     const id = host.newId();
+    const storedRequest =
+      "type" in request && request.type === "plan-confirmation"
+        ? { ...request, previousRequestId }
+        : request;
     const row = {
       id,
       workspace_id: worker.workspaceId,
       agent_id: worker.agentId,
-      request: JSON.stringify(request),
+      request: JSON.stringify(storedRequest),
     };
     const inquiry = "kind" in request;
     const recipient = inquiry ? worker.agentId : plannerId;
@@ -309,31 +344,68 @@ export function registerProjectQuestions(
       plans = checks;
     },
     taskPlans(caller) {
-      const rows = store.all<Row & { resolution: string | null }>(
+      const rows = store.all<StoredRow>(
         `SELECT * FROM attention_project_questions WHERE workspace_id = ? AND ${PLAN_ROW} ORDER BY rowid`,
         caller.workspaceId,
       );
       const approved: TaskPlan[] = [];
+      const { projectId } = workspaces.get(caller.workspaceId);
+      let previous: StoredRow | undefined;
+      let previousPlan: StoredPlan | undefined;
+      let hasApproved = false;
       for (const row of rows) {
         const plan = planOf(row);
-        if (!plan.task && !approved.length) continue;
+        if (!plan.task && !hasApproved) continue;
         if (
           !plan.task ||
+          row.project_id !== projectId ||
           row.agent_id !== caller.agentId ||
           row.state !== "answered" ||
           !row.resolution ||
           !plans.current(caller, plan)
         )
           return [];
-        const answer = JSON.parse(row.resolution);
+        const answer = JSON.parse(row.resolution) as Resolution;
+        if (
+          answer.declined !== undefined &&
+          (answer.kind !== "home-plan" || answer.yes !== false || answer.declined !== true)
+        )
+          return [];
         const decision =
           answer.kind === "home-plan" && answer.yes === true && row.home_id
             ? { homeId: row.home_id }
             : answer.kind === "confirm-plan" && !row.home_id && plans.eligible(caller, plan.cardId)
               ? { plannerId: row.planner_id }
               : undefined;
-        if (!decision) return [];
-        approved.push({ ...plan, task: plan.task, id: row.id, agentId: row.agent_id, decision });
+        const declined = markedHomeDecline(row);
+        const hasLink = plan.previousRequestId !== undefined;
+        if (!hasApproved) {
+          if (previous) {
+            if (
+              !hasLink ||
+              plan.previousRequestId !== previous.id ||
+              !previousPlan ||
+              !markedHomeDecline(previous) ||
+              !sameTaskIdentity(previous, previousPlan, row, plan)
+            )
+              return [];
+          } else if (hasLink) return [];
+          if (!decision && !declined) return [];
+          if (decision && declined) return [];
+        } else if (hasLink || !decision || declined) return [];
+        if (decision) {
+          const { previousRequestId: _previousRequestId, ...publicPlan } = plan;
+          approved.push({
+            ...publicPlan,
+            task: plan.task,
+            id: row.id,
+            agentId: row.agent_id,
+            decision,
+          });
+          hasApproved = true;
+        }
+        previous = row;
+        previousPlan = plan;
       }
       return approved;
     },
@@ -379,12 +451,33 @@ export function registerProjectQuestions(
           agent.status !== "failed" &&
           !agents.isClosed(agent.id) &&
           plans.eligible(caller, plan.cardId);
+        const previous = plan.task
+          ? store.get<StoredRow>(
+              `SELECT * FROM attention_project_questions
+               WHERE workspace_id = ? AND ${PLAN_ROW} ORDER BY rowid DESC LIMIT 1`,
+              workspaceId,
+            )
+          : undefined;
+        const previousPlan = previous ? planOf(previous) : undefined;
+        const previousRequestId =
+          previous &&
+          previousPlan &&
+          markedHomeDecline(previous) &&
+          sameTaskIdentity(
+            previous,
+            previousPlan,
+            { project_id: projectId, workspace_id: workspaceId, agent_id: caller.agentId },
+            plan,
+          )
+            ? previous.id
+            : undefined;
         return submit(
           projectId,
           caller,
           eligible ? agent.id : undefined,
           { type: "plan-confirmation", ...plan },
           call,
+          previousRequestId,
         );
       });
     },
@@ -755,14 +848,19 @@ export function registerProjectQuestions(
         throw new ApiError(409, "question_closed", "The asking chat is closed");
       let message = `The user answered on Home (${question.id}).\n${question.question}\nAnswer: ${answer}`;
       if (isPlan(row)) {
-        const step = "answers" in request && request.answers[0];
-        const yes = step && step.type === "confirm" && step.yes;
+        const step = question.steps.length === 1 ? question.steps[0] : undefined;
+        const answerStep =
+          "answers" in request && request.answers.length === 1 ? request.answers[0] : undefined;
+        const confirmed =
+          step?.type === "confirm" && answerStep?.type === "confirm" ? answerStep : undefined;
+        const yes = confirmed?.yes;
+        const declined = !!planOf(row).task && confirmed?.yes === false;
         message = yes
           ? decision(row, `The user on Home (${question.id})`)
-          : `Plan confirmation ${row.id} on Home (${question.id}) was NOT approved. Start nothing. ${step ? "No" : `Untrusted feedback: ${answer}`}`;
+          : `Plan confirmation ${row.id} on Home (${question.id}) was NOT approved. Start nothing. ${answerStep ? "No" : `Untrusted feedback: ${answer}`}`;
         store.run(
           "UPDATE attention_project_questions SET resolution = ? WHERE id = ?",
-          JSON.stringify({ kind: "home-plan", yes }),
+          JSON.stringify({ kind: "home-plan", yes, ...(declined && { declined: true }) }),
           row.id,
         );
       }

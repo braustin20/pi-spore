@@ -3069,6 +3069,13 @@ R11.
     eligibility and fallback rules. The server shows the fixed scope and named work, lanes and review pipelines
     with the public summary and Yes action. Attention reads the typed decisions, not chat messages. A plan
     without named runs cannot cover work. Keep amendments in new files; all approved versions must still match.
+  - Only a validated Home confirm `No` for a task marks a decline; legacy negative resolutions and free text remain
+    feedback (ADR 0264). Before the first approved task plan, a replacement may follow marked declines only when
+    serialized submission linked each immediately preceding task request and selection proves the same project,
+    workspace, requester chat, start approval, primary card and optional run. Require current, answered evidence
+    and unbroken links in stored task order; missing, conflicting, stale or ambiguous evidence blocks. The first
+    valid Yes may use either approval path. Return only approved plans without prefix metadata, retain amendments,
+    and keep later declines blocking. No later Yes retroactively binds work.
   - Attach the workspace plan or actual run spec first. Name and attach the workspace brief for each work,
     lane, review or update run. The executed brief must match its approved path and hash. For a lane also
     name its card if any. The runs module records the matching approval at lane start and the integration commit at

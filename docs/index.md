@@ -368,6 +368,8 @@ section, update this map in the same change.
   Accepted; amends 0219 and 0251.
 - [0263](decisions/0263-task-pr-authority.md): One revocable PR grant at a task start. Accepted;
   amends 0142, 0163–0165, 0250, 0253 and 0254.
+- [0264](decisions/0264-replacement-task-plan-binding.md): Bind only a proven approved replacement after an
+  explicit task Home decline. Accepted; supplements 0263 and excludes legacy negative evidence.
 
 ## Hermes operator docs
 
