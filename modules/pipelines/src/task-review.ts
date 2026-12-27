@@ -208,11 +208,18 @@ export function taskReviews(host: ServerHost, history: (id: string) => PriorWork
         work.push(...runs);
       }
     } else {
-      const scheduled = named.filter((item) => item.kind === "work");
+      // Every approved version of a brief must already match the same workspace file.
+      const scheduled = new Map<string, (typeof named)[number]>();
+      for (const item of named) {
+        if (item.kind !== "work") continue;
+        const prior = scheduled.get(item.name);
+        if (prior && !isDeepStrictEqual(prior, item)) throw unavailable();
+        scheduled.set(item.name, item);
+      }
       const started = work.filter(({ run }) => run.workerAgentId && !run.cuts);
       if (
-        !scheduled.length ||
-        started.length !== scheduled.length ||
+        !scheduled.size ||
+        started.length !== scheduled.size ||
         new Set(started.map(({ run }) => run.name)).size !== started.length
       )
         throw unavailable();

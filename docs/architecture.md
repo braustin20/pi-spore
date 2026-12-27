@@ -3089,6 +3089,8 @@ R11.
     eligibility and fallback rules. The server shows the fixed scope and named work, lanes and review pipelines
     with the public summary and Yes action. Attention reads the typed decisions, not chat messages. A plan
     without named runs cannot cover work. Keep amendments in new files; all approved versions must still match.
+    An amendment that repeats the same work name, pipeline and brief path counts as one scheduled run.
+    A conflicting definition blocks review. Each run stays bound to the plan recorded at launch.
   - Only a validated Home confirm `No` for a task marks a decline; legacy negative resolutions and free text remain
     feedback (ADR 0264). Before the first approved task plan, a replacement may follow marked declines only when
     serialized submission linked each immediately preceding task request and selection proves the same project,

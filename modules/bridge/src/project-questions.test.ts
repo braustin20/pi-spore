@@ -1007,6 +1007,39 @@ it("reuses only the exact delegated cumulative review and compares updates to th
   await launch(true, 409);
 });
 
+it("counts unchanged work once across amendments but rejects a different brief path", {
+  timeout: 30000,
+}, async () => {
+  const { input, writeArtifact, submitHome, answerHome, edit, path, launch, evidence } =
+    await taskReviewFixture();
+  const amend = async (file: string, brief: string) => {
+    await writeArtifact(file, "Amend the review plan");
+    const receipt = await submitHome(
+      {
+        ...input,
+        plan: {
+          ...input.plan,
+          artifacts: [file, brief].map((path) => ({ scope: "workspace", path })),
+          taskRuns: [{ ...input.plan.taskRuns[0], brief }],
+        },
+      },
+      file,
+    );
+    await answerHome(receipt.homeQuestionId, { answers: [{ type: "confirm", yes: true }] });
+  };
+  await amend("amendment.md", "brief.md");
+  edit(path, "cache");
+  await launch(false);
+  await launch(true);
+  const reviewed = await evidence();
+  expect(reviewed?.plans).toHaveLength(2);
+  expect(reviewed?.manifests[0]?.planId).toBe(reviewed?.plans[0]?.id);
+
+  await writeArtifact("other.md", "Review cache");
+  await amend("conflict.md", "other.md");
+  await launch(true, 409);
+});
+
 it("binds only the approved replacement after a linked decline prefix", {
   timeout: 30000,
 }, async () => {
