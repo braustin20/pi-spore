@@ -1,5 +1,16 @@
+// Synthetic chat tasks in Chromium. Inspect the PNGs in the printed temporary directory.
+// PI_SPORE_HOME=/dev/null npm run build -w @pi-spore/web
+// node scripts/check-workspace-viewport.mjs --tasks
+//
+// Inspected all six states at 1440×800 and 320×640. Activity and both active titles wrapped
+// without horizontal overflow. Both Lane links fit together on desktop; on the phone the list
+// scrolled to each focused link. Enter folded the list to one line with an ellipsis. Space
+// reopened it. Tab reached the scroll area, then w1 and w2. Completion folded the list and
+// returned focus to Tasks; Enter showed the four done rows again. The composer accepted a
+// draft and kept it and its controls visible throughout.
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
+import { existsSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright";
 
@@ -124,9 +135,9 @@ const snapshots = {
   },
 };
 
-export async function fixture(browser, history) {
+export async function fixture(browser, history, size = history?.viewport ?? viewport) {
   const context = await browser.newContext({
-    viewport: history?.viewport ?? viewport,
+    viewport: size,
     serviceWorkers: "block",
   });
   context.setDefaultTimeout(5000);
@@ -165,9 +176,10 @@ export async function fixture(browser, history) {
     await page.goto(`${origin}/#/workspaces/w0`);
     return { page, send };
   }
-  await page.goto(`${origin}/#/workspaces/w0?pane=details`);
+  const details = size.width >= 768;
+  await page.goto(`${origin}/#/workspaces/w0${details ? "?pane=details" : ""}`);
   await page.getByText("Earlier prompt 39", { exact: true }).waitFor();
-  await page.getByLabel("Run check-15").waitFor();
+  if (details) await page.getByLabel("Run check-15").waitFor();
   await page.getByText("Loading workspace").waitFor({ state: "hidden" });
   await page.evaluate(() => document.fonts.ready);
   return { page, send };
@@ -361,6 +373,84 @@ async function check(browser) {
   await exercise(page, "finished", idle);
 }
 
+async function checkTasks(browser, size, output) {
+  const { page, send } = await fixture(browser, undefined, size);
+  const activity =
+    "Checking the harbor map at several zoom levels while both lanes compare the route labels and navigation controls against the latest chart.";
+  const lanes = [
+    "Compare the position of every buoy label with its marker in the harbor entrance and along the main shipping channel",
+    "Check the navigation controls at each zoom level and confirm that the nearest waypoint stays visible when the map rotates",
+  ].map((title, i) => ({ title, status: "active", laneId: `lane-${i}`, workspaceId: `w${i + 1}` }));
+  const tasks = [
+    { title: "Load charts", status: "completed" },
+    ...lanes,
+    { title: "Review both maps", status: "pending" },
+  ];
+  const panel = page.getByRole("region", { name: "Chat tasks" });
+  const toggle = panel.getByRole("button");
+  const composer = page.getByLabel("Message the agent");
+  const capture = async (step, expanded) => {
+    await panel.getByRole("button", { expanded }).waitFor();
+    assert.equal(await panel.getByRole("list").isVisible(), expanded, `${step}: task visibility`);
+    const widths = await panel.evaluate((panel) =>
+      [document.documentElement, panel.parentElement, panel, ...panel.children].map(
+        (el) => el.scrollWidth - el.clientWidth,
+      ),
+    );
+    assert(
+      widths.every((extra) => extra === 0),
+      `${step}: horizontal overflow ${widths}`,
+    );
+    const box = await page.locator(boxes.composer).boundingBox();
+    assert(box && box.y > 0 && box.y + box.height <= size.height, `${step}: composer height`);
+    assert(box.x >= 0 && box.x + box.width <= size.width, `${step}: composer width`);
+    assert.equal(await composer.inputValue(), "Map draft");
+    await page.screenshot({ path: join(output, `${size.width}-${step}.png`) });
+  };
+
+  send("agent-tasks:a", { agentId: "a", tasks, activity });
+  await toggle.filter({ hasText: "1/4 done · 2 active" }).waitFor();
+  await composer.click();
+  await composer.fill("Map draft");
+  await capture("active", true);
+  for (const text of [activity, ...lanes.map((lane) => lane.title)]) {
+    const wraps = await panel
+      .getByText(text, { exact: true })
+      .evaluate((el) => el.clientHeight > Number.parseFloat(getComputedStyle(el).lineHeight));
+    assert(wraps, `Expected wrapping: ${text}`);
+  }
+
+  await toggle.focus();
+  await page.keyboard.press("Enter");
+  await capture("collapsed", false);
+  await page.keyboard.press("Space");
+  const body = panel.locator('[tabindex="0"]');
+  await body.waitFor();
+  assert(await body.evaluate((el) => el.scrollHeight > el.clientHeight), "Expected a long list");
+  await page.keyboard.press("Tab");
+  assert(await body.evaluate((el) => el.matches(":focus")), "Tab missed the task scroll area");
+  for (const { title, workspaceId } of lanes) {
+    const link = panel.getByRole("link", { name: `Lane workspace: ${title}` });
+    await page.keyboard.press("Tab");
+    assert(await link.evaluate((el) => el.matches(":focus")), `Tab missed ${workspaceId}`);
+    assert.equal(await link.getAttribute("href"), `#/workspaces/${workspaceId}`);
+    await capture(workspaceId, true);
+  }
+
+  send("agent-tasks:a", {
+    agentId: "a",
+    tasks: tasks.map((task) => ({ ...task, status: "completed" })),
+    activity: "Both maps reviewed",
+  });
+  await toggle.filter({ hasText: "4/4 done" }).waitFor();
+  await capture("complete", false);
+  assert(await toggle.evaluate((el) => el.matches(":focus")), "Completion lost keyboard focus");
+  await page.keyboard.press("Enter");
+  await capture("reopened", true);
+  assert.equal(await panel.getByText("Done", { exact: true }).count(), tasks.length);
+  await page.context().close();
+}
+
 if (import.meta.main) {
   assert(
     existsSync(join(dist, "index.html")),
@@ -371,7 +461,12 @@ if (import.meta.main) {
     throw error;
   });
   try {
-    await check(browser);
+    if (process.argv.includes("--tasks")) {
+      const output = mkdtempSync(join(tmpdir(), "chat-tasks-"));
+      console.log("Chat task screenshots:", output);
+      await checkTasks(browser, viewport, output);
+      await checkTasks(browser, { width: 320, height: 640 }, output);
+    } else await check(browser);
   } finally {
     await browser.close();
   }
