@@ -49,9 +49,10 @@ describe("revising a lane", () => {
     script: Record<string, unknown[]>,
     gates: Record<string, string> = GREEN,
     laneRequest: Partial<StartLaneRequest> = {},
+    pipeline = REVIEWED,
   ) {
     const server = await start({ script });
-    writeFileSync(join(server.paths.root, "pipelines", "rv.toml"), REVIEWED);
+    writeFileSync(join(server.paths.root, "pipelines", "rv.toml"), pipeline);
     const { projectId } = await project(server, name, gates);
     const { run, coordinator } = await createRun(server, projectId, name);
     const started = await startLane(run, coordinator, "feature", {
@@ -138,6 +139,24 @@ describe("revising a lane", () => {
     expect(await ofRole("worker")).toEqual([first.workerAgentId]);
     expect((await ofRole("reviewer")).length).toBe(reviewers.length + 1);
     expect(await ofRole("adversarial-reviewer")).toEqual([]);
+  });
+
+  it("keeps an ungated lane's extra reviewer when reusing its worker", async () => {
+    const { first, revise, untilLane, ofRole } = await passedLane(
+      "extra-review",
+      {
+        worker: [DONE, FIX],
+        reviewer: [APPROVE, APPROVE],
+        "adversarial-reviewer": [APPROVE, APPROVE],
+      },
+      GREEN,
+      {},
+      `${REVIEWED}\n[[stage]]\nname = "audit"\nrole = "adversarial-reviewer"\n`,
+    );
+    const next = await revise();
+    await untilLane("passed");
+    expect(next.workerAgentId).toBe(first.workerAgentId);
+    expect(await ofRole("adversarial-reviewer")).toHaveLength(2);
   });
 
   // A revise keeps the lane's flag, so the new run is a bug fix too.
@@ -269,14 +288,24 @@ describe("revising a lane", () => {
   );
 
   it("returns the lane for a decision after a REVISE on a single-pass revise run without opening a round-limit approval", async () => {
-    const { server, first, revise, untilLane, ofRole } = await passedLane("lastfix", {
-      worker: [DONE, FIX],
-      reviewer: [LOOKS_FINE, REVISE],
-    });
+    const { server, run, first, revise, untilLane, ofRole, coordinatorSaid } = await passedLane(
+      "lastfix",
+      {
+        worker: [DONE, FIX],
+        reviewer: [LOOKS_FINE, REVISE],
+      },
+    );
     const reviewers = await ofRole("reviewer");
 
-    await revise();
+    const pass = await revise();
     await untilLane("changes_requested");
+
+    const message = await deliveredWith(server, run.coordinatorAgentId, "Changes requested");
+    expect(message).toContain(pass.id);
+    expect(message).toContain("revise_lane");
+    expect(message).toContain("decline_lane");
+    expect(await coordinatorSaid("start_pipeline")).toEqual([]);
+    expect(await coordinatorSaid("stop_pipeline")).toEqual([]);
 
     expect((await ofRole("reviewer")).length).toBe(reviewers.length + 1);
     expect(await ofRole("worker")).toEqual([first.workerAgentId]);

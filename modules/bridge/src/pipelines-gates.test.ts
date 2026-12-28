@@ -183,6 +183,33 @@ describe("a gate stage", () => {
     expect(ran()).toEqual(["check", "test"]);
   });
 
+  it("rejects a changed pipeline that drops proof, review or mandatory gates on correction", async () => {
+    const { module, startThrough } = probe();
+    const server = await start({
+      env: scriptEnv({ worker: [REGRESSION], reviewer: [REVISE] }),
+      extraModules: [module],
+    });
+    const original = GATES.replace(IMPLEMENT, withReview());
+    const { workspaceId, runId } = await startGates(
+      server,
+      "correction",
+      original,
+      { check: "pass", test: "pass" },
+      true,
+    );
+    await untilState(server, runId, "changes_requested");
+    for (const weaker of [
+      original.replace('fail_first = "artifact"', ""),
+      GATES,
+      original.replace(', "test"', ""),
+    ]) {
+      userPipeline(server.paths.root, "p", weaker);
+      await expect(
+        startThrough(workspaceId, { pipeline: "p", brief: "Fix", previousRunId: runId }),
+      ).rejects.toMatchObject({ status: 409 });
+    }
+  });
+
   it("still needs the proof of a regression test that a later run leaves out", async () => {
     const { module, startThrough } = probe();
     const server = await start({

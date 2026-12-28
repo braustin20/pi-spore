@@ -1548,6 +1548,13 @@ export const pipelinesModule: ServerModule = {
       );
     };
 
+    const mandatoryGates = (run: RunRow) => {
+      const snapshot = snapshotOf(run);
+      return stagesOf(run)
+        .flatMap((stage) => stage.gates ?? [])
+        .filter((name) => !snapshot?.actions[name]?.localOnly);
+    };
+
     const gateSnapshot = async (run: RunRow, required: boolean): Promise<GateSnapshot | null> => {
       const names = new Set(stagesOf(run).flatMap((stage) => stage.gates ?? []));
       if (!required && !names.size) return null;
@@ -1560,6 +1567,10 @@ export const pipelinesModule: ServerModule = {
       const runGates = new Set(
         laneLookup?.(run.workspace_id)?.runGates ?? runGatesLookup?.(run.workspace_id) ?? [],
       );
+      // A switch to a user pipeline cannot turn an inherited gate into a waivable diagnostic.
+      if (run.root_id && run.previous_run_id) {
+        for (const name of mandatoryGates(requireRun(run.previous_run_id))) runGates.add(name);
+      }
       const isLocalOnly = (a: (typeof gates)[number]) =>
         !!a.localOnly && run.source === "user" && !runGates.has(a.name);
       if (!required && !gates.some((a) => a.repeatableTest || isLocalOnly(a))) return null;
@@ -3704,6 +3715,44 @@ export const pipelinesModule: ServerModule = {
       return mergeTests(merged, explicit);
     };
 
+    const requireCorrectionCoverage = (
+      previous: RunRow,
+      stages: PipelineStage[],
+      eligible: boolean,
+    ) => {
+      const saved = stagesOf(previous);
+      for (const reviewer of saved.filter(isReviewer)) {
+        const next = stages.find((stage) => stage.name === reviewer.name);
+        if (!next || next.role !== reviewer.role || modelOf(next) !== modelOf(reviewer))
+          throw new ApiError(
+            409,
+            "missing_reviewer",
+            `A correction must retain reviewer stage "${reviewer.name}" (${reviewer.role})`,
+          );
+      }
+      const gates = stages.flatMap((stage) => stage.gates ?? []);
+      for (const name of mandatoryGates(previous)) {
+        const index = gates.indexOf(name);
+        if (index < 0)
+          throw new ApiError(
+            409,
+            "missing_gate",
+            `A correction must retain mandatory gate "${name}"`,
+          );
+        gates.splice(index, 1);
+      }
+      if (
+        (saved.some((stage) => stage.fail_first === "artifact") &&
+          !stages.some((stage) => stage.fail_first === "artifact")) ||
+        (supportsReview(saved, !!previous.bug_fix) && !eligible)
+      )
+        throw new ApiError(
+          409,
+          "missing_proof",
+          "A correction must retain fail-first proof checks",
+        );
+    };
+
     const start = async (
       workspaceId: string,
       request: StartRunRequest,
@@ -3778,19 +3827,8 @@ export const pipelinesModule: ServerModule = {
       };
       validateLink();
       if (previous?.bug_fix) request.bugFix = true;
-      if (previous) {
-        const gates = new Set(entry.stages.flatMap((stage) => stage.gates ?? []));
-        const missing = stagesOf(previous)
-          .flatMap((stage) => stage.gates ?? [])
-          .find((name) => !gates.has(name) && !snapshotOf(previous)?.actions[name]?.localOnly);
-        if (missing)
-          throw new ApiError(
-            409,
-            "missing_gate",
-            `A correction must retain mandatory gate "${missing}"`,
-          );
-      }
       const eligible = supportsReview(entry.stages, !!request.bugFix);
+      if (previous) requireCorrectionCoverage(previous, entry.stages, eligible);
       const recoveryAllowed =
         eligible &&
         !only &&
@@ -4112,6 +4150,20 @@ export const pipelinesModule: ServerModule = {
                 stages: [],
               }
             : candidate;
+        const prior = previous && prOf(previous);
+        if (
+          (prior?.task && !isDeepStrictEqual(prior.task.grant, review?.task?.grant)) ||
+          (prior?.approvalId &&
+            (!review?.approvalId ||
+              review.agentId !== prior.agentId ||
+              review.line !== prior.line ||
+              review.base !== prior.base))
+        )
+          throw new ApiError(
+            409,
+            "review_scope_changed",
+            "A correction needs the same PR review scope",
+          );
         if (
           request.review &&
           (!review ||

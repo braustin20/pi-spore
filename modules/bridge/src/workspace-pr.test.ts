@@ -305,6 +305,29 @@ describe("reviewing a declined PR", () => {
     await json(await ask(call), 201);
   });
 
+  it("keeps adversarial review when a fresh worker corrects a review-only pass", async () => {
+    const { workspace, call, run, edit, covered } = await refinement({
+      worker: [DONE],
+      reviewer: [approve, approve],
+      "adversarial-reviewer": [REVISE, approve],
+    });
+    edit("scope");
+    const first = await run({ ...review, pipeline: "default" });
+    expect(first.state).toBe("changes_requested");
+    expect(first.workerAgentId).toBeUndefined();
+    const correction = { brief, previousRunId: first.id, freshWorker: true };
+    const refused = await call("POST", "pipelines", { ...correction, pipeline: "light" });
+    expect(refused.status).toBe(409);
+    expect(pipelines.runsOf(workspace.id)).toHaveLength(1);
+    expect(await covered()).toBe(false);
+
+    edit("correction");
+    const next = await run({ ...correction, pipeline: "default" });
+    expect(next.state, next.message).toBe("passed");
+    expect(kinds(next)).toEqual(["task1", "review1", "review1"]);
+    expect(await covered()).toBe(true);
+  });
+
   it("keeps four requested corrections through restart and reuses the fifth full review", {
     timeout: 25_000,
   }, async () => {

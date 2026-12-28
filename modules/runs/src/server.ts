@@ -357,7 +357,7 @@ const failedMessage = (
     ...(reviewLines.length > 0 ? ["Reviews:", ...reviewLines] : []),
     conflict
       ? freshConflict
-      : "Call revise_lane to fix findings, or call merge_lane with an attributable explanation (and diagnosticNotes for failed nonmandatory local diagnostics) if you disagree with revise findings.",
+      : "Call revise_lane to fix findings or decline_lane to stop work on this lane. To dispute findings, call merge_lane with an attributable explanation. Failed nonmandatory local diagnostics require diagnosticNotes. Mandatory checks must pass.",
   ].join("\n");
 
 const workerGoneMessage = (lane: LaneRow) =>
@@ -1409,6 +1409,14 @@ export const runsModule: ServerModule = {
       const worker = !lane.new_model ? previous?.workerAgentId : undefined;
       const reuse = worker !== undefined && workerPresent(worker);
       const workerModel = lane.new_model ?? lane.model;
+      const shortRevision =
+        reuse &&
+        previous?.stages
+          .slice(1)
+          .every(
+            (stage) =>
+              stage.name === "review" && stage.role === "reviewer" && !stage.model && !stage.tier,
+          );
       let pipelineRunId: string | undefined;
       try {
         const started = await pipelines.start(lane.workspace_id as string, {
@@ -1421,15 +1429,12 @@ export const runsModule: ServerModule = {
           ...(lane.pipeline_run_id
             ? { previousRunId: lane.pipeline_run_id, freshWorker: !reuse }
             : {}),
-          ...(reuse
-            ? {
-                pipeline:
-                  previous?.stages.some((stage) => stage.gates) &&
-                  previous.pipelineId !== REVISE_PIPELINE
-                    ? lane.pipeline
-                    : REVISE_PIPELINE,
-              }
-            : { pipeline: lane.pipeline, ...(workerModel ? { workerModel } : {}) }),
+          pipeline: shortRevision
+            ? REVISE_PIPELINE
+            : reuse && previous
+              ? previous.pipelineId
+              : lane.pipeline,
+          ...(!reuse && workerModel ? { workerModel } : {}),
         });
         pipelineRunId = started.id;
       } catch (error) {

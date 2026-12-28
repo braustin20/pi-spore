@@ -980,22 +980,23 @@ gates pass (ADR 0158, ADR 0265).
 - **Runs** (`pipelines_runs`, `pipelines_turns`). `POST /api/pipelines/workspaces/:id/runs` `{ pipeline, brief, name?, bugFix? }`
   stores the file's SHA-256, its parsed stages (an edit never changes a running run), the brief, and the asking chat
   (the active orchestrator chat). One run per workspace is `running` or `waiting_user` (409 `pipeline_running`).
-  States: `running`, `waiting_user`, `passed`, `failed`, `stopped`. `name` (1 to 80 characters, column `name`) is
+  States: `running`, `waiting_user`, `changes_requested`, `passed`, `failed`, `stopped`.
+  `name` (1 to 80 characters, column `name`) is
   the slice's label only; the run returns it when set. The orchestrator passes the slice's name from its plan; a lane
   run gets the lane's name. `bugFix` (column `bug_fix`, default false) marks a run that fixes an observed bug; the
   view shows `bugFix: true` only then (ADR 0206).
-- **From the orchestrator** (ADR 0162). The bridge route `POST /api/bridge/pipelines` `{ brief, pipeline?, name?, bugFix? }` reads
+- **From the orchestrator** (ADR 0162). The bridge route `POST /api/bridge/pipelines`
+  `{ brief, pipeline?, name?, bugFix?, previousRunId?, freshWorker?, review?, taskReview? }` reads
   `brief` as an artifact path of the caller's workspace (404 `brief_not_found`) and calls `PipelinesKey.start` with
   `pipeline` (`pr-conflict` for conflict briefs, otherwise `default`) and the caller as the asking chat.
   Side chats are refused (403 `read_only_chat`), as are planner workspaces (403 `planner_workspace` at the
   bridge and 409 `planner_workspace` in `start`).
   The tool call id is its Idempotency-Key, so a replayed call starts no second run.
-- **End message** (ADR 0162). When a run that is not a lane ends (`passed`, `failed`, or `stopped`), its asking chat
-  gets one message in the transaction that ends it: the run, its workspace, the state, the failure or stop text, and
-  under `Reviews:` each reviewer stage's last review (stage, round, verdict) with its findings. A finding a polish
-  turn or a last fix covered ends with `. Fixed`, `. Declined: <reason>`, or `. No response` (ADR 0209, ADR 0214). A passed run's message
-  says to read the diff. A lane run gets none: the
-  runs module tells its coordinator (section 9).
+- **End message** (ADR 0162). When a pass ends, its asking chat gets the pass ID, workspace, state, any
+  failure or stop text, and each reviewer's verdict and findings. A passed message says to read the diff.
+  For `changes_requested` the workspace chat can correct with `start_pipeline` and `previousRunId` or use
+  `stop_pipeline`. Integration review directs the coordinator to correct through a lane. Lane workspaces skip
+  this delivery: the runs module tells the coordinator (section 9).
 - **PR conflict repair** ([ADR 0258](decisions/0258-pinned-pr-conflict-repair.md)). A first brief line of
   `PR-conflict: {"number":42,"base":"main","baseOid":"…","headOid":"…"}` with full commit IDs requests a
   verified merge. The orchestrator and coordinator choose `pr-conflict` for new repairs. If they omit the
@@ -1172,7 +1173,10 @@ gates pass (ADR 0158, ADR 0265).
   `root_id`. An intentional correction stores that root and the newest pass as `previous_run_id`. A unique index
   prevents forks. Check the workspace, active owner or coordinator, lane launch and predecessor again at insert.
   Reuse a compatible open worker unless `freshWorker` requests a new chat. Keep tests, proofs and review context
-  across the link, not reviewer sessions. Conflict repairs have separate authorization and cannot be linked.
+  across the link, not reviewer sessions. Before dispatch compare the new definition with the saved stages, even
+  for the same pipeline ID, a fresh worker or a correction of review-only work. Keep every named reviewer, role
+  and model pin, fail-first proof checks, mandatory gates and PR review scope. A switch to a user pipeline
+  cannot make a mandatory gate waivable. Conflict repairs have separate authorization and cannot be linked.
   `pipelineHistories` follows these links for Work and Pipeline, retaining each pass's own activity, chats,
   evidence and links. The root supplies the title and start, the latest pass the outcome. Time includes waiting
   for a decision. Review history stays visible during corrections. Legacy and unrelated passes stand alone.
@@ -1411,8 +1415,10 @@ The `runs` module (not core, requires `projects`, `workspaces`, `agents`, `artif
   - `afterRunEnded` moves the lane to `passed`, `changes_requested` or `failed` in the pipeline's own transaction.
   - `revise_lane` sends a `passed`, `failed` or `changes_requested` lane back with a new brief (409
     `lane_not_revisable` otherwise). A verified PR conflict lane refuses revisions. `launch` links the lane's
-    last pass as `previousRunId`, even with a fresh worker. Keep the lane pipeline for gated work; the built-in
-    `revise` can add review and gates to worker-only work. A deleted or closed worker means a fresh worker.
+    last pass as `previousRunId`, even with a fresh worker. Keep the previous pipeline for gated or custom
+    review work. With an open worker, `revise` can add review and gates to worker-only work or a single plain
+    review. A deleted or closed worker means a fresh worker. The lane job tells the coordinator to use
+    `revise_lane` or `decline_lane` for requested changes, not the workspace pipeline tools.
   - `cut_lane { laneId, cuts }` (bridge `POST /api/bridge/lanes/cut`) sends the leftover cuts of a `passed` lane to
     that lane's worker, with no review, then the gates. It calls `PipelinesKey.cut` on the lane's last pipeline run
     (section 8), so the lane gets a linked cut run and goes back to `running` with `pipeline_run_id` set to it; the
