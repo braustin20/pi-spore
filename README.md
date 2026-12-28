@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="docs/assets/logo.svg" alt="pi-spore logo" width="120">
+<img src="docs/assets/logo.svg" alt="spore logo" width="120">
 
-# pi-spore
+# spore
 
 A local workbench for Pi coding agents.
 
@@ -11,12 +11,12 @@ A local workbench for Pi coding agents.
 
 </div>
 
-pi-spore is a local, single-user workbench. It runs [Pi](https://github.com/earendil-works/pi) coding agents across
-many Git projects. It makes the worker → reviewer → adversarial reviewer flow durable, enforced, and visible. Unity
-projects get first-class support.
+spore is a local, single-user workbench for managing coding agents across Git projects. It uses
+[Pi](https://github.com/earendil-works/pi) as its agent runtime. You can follow each change from the worker through
+review and adversarial review. Unity projects get first-class support.
 
-It is a Node server, a React web UI, and a small CLI. The server binds to `127.0.0.1` only. There are no accounts and
-no hosting.
+spore includes a Node server, a React web UI, and the `pi-spore` CLI. The server binds to `127.0.0.1` only.
+There are no accounts and no hosting.
 
 ![A workspace: the chat asks to open a PR, and the Pipeline tab shows a passed run](docs/assets/screenshot-chat.png)
 
@@ -30,7 +30,7 @@ no hosting.
   starts a workspace.
 - **Model router and usage.** The `spore/auto` model picks a model for each request. The Usage page shows plan
   windows and token use.
-- **Unity.** pi-spore opens and closes editors, copies `Library/` into new worktrees, and runs EditMode and PlayMode
+- **Unity.** spore opens and closes editors, copies `Library/` into new worktrees, and runs EditMode and PlayMode
   tests as gates.
 - **Phone.** The UI works on a phone and installs as a web app. It reaches the server through `tailscale serve`.
   The Home Screen app gets push notifications for questions, approvals, and failed or finished chats, and its icon

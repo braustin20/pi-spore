@@ -84,7 +84,7 @@ section, update this map in the same change.
 - [0018](decisions/0018-worktree-copy-list.md): Gitignored files reach new worktrees through a declared copy list.
   Accepted.
 - [0019](decisions/0019-v1-scope.md): v1 scope. Accepted.
-- [0020](decisions/0020-name-and-layout.md): Name and data layout. Accepted.
+- [0020](decisions/0020-name-and-layout.md): Name and data layout. Accepted; display name superseded by 0269.
 - [0021](decisions/0021-tooling.md): Tooling: Node 26 via .nvmrc and npm scripts, no mise. Accepted.
 - [0022](decisions/0022-usage-tracking.md): Track subscription usage and use it in routing. Accepted; Codex
   polling in 0153.
@@ -379,6 +379,8 @@ section, update this map in the same change.
 - [0267](decisions/0267-chat-artifact-links.md): Resolve artifact links in the source chat. Accepted.
 - [0268](decisions/0268-task-pr-base-recovery.md): Repeat task PR review once after a clean base advance.
   Accepted; amends 0263 and 0265.
+- [0269](decisions/0269-spore-display-name.md): Display the product name as `spore`. Accepted; supersedes only
+  the display name in 0020.
 
 ## Hermes operator docs
 

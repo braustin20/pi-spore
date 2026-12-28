@@ -73,7 +73,7 @@ const SHAPES: readonly Shape[] = [
 ];
 
 /**
- * The pi-spore logo, drawn in the text color. `working` turns it and pops its spores (the `spore-logo-*` rules in
+ * The spore logo, drawn in the text color. `working` turns it and pops its spores (the `spore-logo-*` rules in
  * styles.css), unless the user asks for reduced motion. Each circle sits in its own group, so the CSS scale goes on
  * the group and the circle keeps its matrix. The groups work in viewBox units, so `OUTER` moves into each shape.
  */
