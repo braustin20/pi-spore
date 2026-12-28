@@ -41,7 +41,16 @@ describe("links to Markdown files in a message", () => {
 
   it("never sends an unbound or malformed artifact URL to a file, image or browser link", async () => {
     expect.soft(hasArtifactScheme("\u0001artifact%3Aworkspace/x.md")).toBe(true);
-    for (const path of ["artifact.md", "artifact/x.png", "artifact/notes.md", "artifact.png"]) {
+    expect.soft(hasArtifactScheme("other%zz:workspace/x.md")).toBe(true);
+    for (const path of [
+      "artifact.md",
+      "artifact/x.png",
+      "artifact/notes.md",
+      "artifact.png",
+      "art%zzfact.md",
+      "file:///tmp/x%20y.md",
+      "https://example.org/a%20b.png",
+    ]) {
       expect(hasArtifactScheme(path), path).toBe(false);
     }
     const invalid = [
@@ -78,7 +87,8 @@ describe("links to Markdown files in a message", () => {
         "![x](%2520%2561rtifact%25253aworkspace/x.png) [x](art%09ifact%25%33%41project/a)",
         "[x](\u0000artifact%3Aworkspace/x.html) [x](artifact%zz%3Aworkspace/x.md)",
         "[x](artifact%zz%3Aworkspace/x.png) ![x](artifact%zz%3Aworkspace/image.png)",
-        "[x](art%zzifact%253Aproject/report.html)",
+        "[x](art%zzifact%253Aproject/report.html) [x](%zzrtifact%3Aworkspace/x.md)",
+        "[x](art%zzfact%3Aworkspace/x.png) ![x](art%zzfact%3Aworkspace/x.png)",
         "[x](javascript:alert) [x](data:text/html,unsafe) [ok](https://example.org)",
       ].join(" "),
       { getBlob },
