@@ -30,6 +30,7 @@ import {
   IMPLEMENT,
   LIMIT,
   REGRESSION,
+  REVISE,
   said,
   scratch,
   scriptEnv,
@@ -42,6 +43,7 @@ import {
   untilEnded,
   untilState,
   userPipeline,
+  withReview,
   workspace,
   writeTiers,
 } from "./pipelines-testing.js";
@@ -359,6 +361,22 @@ it("skips a missing planner, keeps advice quiet and reports a crash after a Home
     `${prefix} question ${question.id}`,
     `${prefix} failed ${origin.agentId}`,
   ]);
+});
+
+it("delivers review findings to the orchestrator without waking the Project Agent", async () => {
+  const server = await start({ env: scriptEnv({ worker: [DONE], reviewer: [REVISE] }) });
+  const origin = await workspace(server, "revision");
+  const adviser = await planner(server, origin.projectId, 201);
+  const card = await delegate(server, origin, adviser);
+  await deliveredWith(server, adviser.agentId, "reported");
+  userPipeline(server.paths.root, "p", withReview());
+  const { run } = await json<{ run: PipelineRun }>(await startRun(server, origin.workspaceId), 201);
+  await untilState(server, run.id, "failed");
+  await deliveredWith(server, origin.agentId, "Missing null check (a.txt:2)");
+  await until(() => servers[0]?.agents.manager().view(origin.agentId).status === "idle");
+  const next = await delegate(server, origin, adviser);
+  await deliveredWith(server, adviser.agentId, `cards ${card}, ${next} · reported`);
+  expect(await notices(server, adviser.agentId)).toHaveLength(2);
 });
 
 it("deduplicates a pipeline block across restart and re-arms after recovery", async () => {

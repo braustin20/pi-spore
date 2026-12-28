@@ -265,8 +265,9 @@ not built in v1.
   work. Keep Git authoritative. Relay only the necessary technical requirement to workers and reviewers. Stop
   for a decision if approved scope would change (ADR 0225).
 - R11.8 When a Project Agent requests a card start and the user approves an ordinary workspace or a coordinator
-  run, notify the project's active Project Agent once per distinct report, failure, pipeline block or new Home
-  decision. Group linked delegated cards in one status-only notice. Lane traffic and routine coordinator
+  run, notify the project's active Project Agent once per distinct report, owning chat failure, pipeline block or new Home
+  decision. Failed pipeline results stay with the owning chat. Group linked delegated cards in one status-only
+  notice. Lane traffic and routine coordinator
   orchestration stay with the coordinator and do not wake it. A notice grants no authority. Keep plan and PR
   decisions separate (R3.10, R9.7). Only the user decides on Home.
 
