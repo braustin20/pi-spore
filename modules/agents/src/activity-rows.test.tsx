@@ -300,6 +300,20 @@ function page(read: ReturnType<typeof inspect>) {
   };
 }
 
+it("shows privacy handoff to Home without counting an inspection page", async () => {
+  const read = inspect("private", 0);
+  await show([
+    batch(read),
+    {
+      ...result(read.id),
+      toolName: read.name,
+      isError: true,
+      details: { ...read.arguments, code: "task_pr_privacy" },
+    },
+  ]);
+  expect(summaries()[0]?.textContent).toMatch(/privacy.*Home.*0 pages read/i);
+});
+
 it("tracks inspection attempts through execution, retry and replay apart from a failed decision", async () => {
   let chat = emptyChat();
   async function step(type: string, event = {}) {

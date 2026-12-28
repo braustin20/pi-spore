@@ -317,6 +317,9 @@ const prChoice = Type.Union([
   Type.Literal("open-and-merge"),
   Type.Literal("refer"),
 ]);
+export const TASK_PR_PRIVACY =
+  "The privacy check withheld task PR evidence because it may contain a credential or private path. The user needs to review the existing approval on Home. Do not retry or file another request.";
+
 export const ReadTaskPr = Type.Object(
   { ...proposal, offset: Type.Integer({ minimum: 0 }) },
   strict,

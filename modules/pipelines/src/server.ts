@@ -1626,7 +1626,7 @@ export const pipelinesModule: ServerModule = {
           const comparison = await inventory(location, base);
           if (target && comparison.from !== base)
             throw new Error("Expected the pinned comparison commit");
-          return renderDiff(ops, location, base, comparison);
+          return renderDiff(ops, location, base, comparison, review.task?.remote.kind === "open");
         };
         const remote = review.task?.remote;
         const diff = await compare(target?.baseOid ?? remote?.baseOid ?? review.base);
@@ -1866,7 +1866,7 @@ export const pipelinesModule: ServerModule = {
           if (!configured.model || configured.model !== task.reviewers[stage.name])
             throw unavailable();
         }
-        return tasks.certify(
+        const certified = await tasks.certify(
           task,
           effectiveRun,
           snapshot,
@@ -1875,6 +1875,9 @@ export const pipelinesModule: ServerModule = {
           diff.text,
           options?.acceptance,
         );
+        // Only the rendered text belongs in the digest. Keep its line provenance for inspection.
+        if (diff.comparisonFiles) certified.evidence.comparisonFiles = diff.comparisonFiles;
+        return certified;
       }
       await verifyOmissions(run, review, inventory, "PR");
       await verifyResolution(run, review, review.headId);

@@ -29,12 +29,14 @@ import {
   type ReadTaskPr,
   type ReviewAcceptance,
   type RunPrSubject,
+  TASK_PR_PRIVACY,
   TakeOverTaskPr,
   type TaskPrGrant,
   type TaskPrProposalStatus,
   type WorkspacePrSubject,
 } from "@pi-spore/shared";
 import type { TaskPrClaim } from "./contract.js";
+import { privateComparison, privateText } from "./task-privacy.js";
 import { reviewing, taskRecovery } from "./task-recovery.js";
 
 export const TASK_PROPOSALS = `CREATE TABLE github_pr_proposals (
@@ -77,32 +79,6 @@ const status = (row: Row): TaskPrProposalStatus => ({
   ...(row.reason && { reason: row.reason }),
   ...(row.state === "manual" && row.withdrawable && { withdrawable: true }),
 });
-
-// Refuse rather than redact: a partial comparison cannot support a decision.
-function privateText(text: string, diff = false) {
-  if (
-    /\/(?:home|Users|root|tmp|private|var|opt|mnt|Volumes|etc|usr|srv|workspace)\/|\b[A-Za-z]:[\\/]|file:\/\/|:\/\/[^\s/]+@/i.test(
-      text,
-    ) ||
-    /\b(?:gh[pousr]_|github_pat_|sk-)[\w-]{12,}|-----BEGIN [\w ]*PRIVATE KEY/i.test(text)
-  )
-    return true;
-  // Only skip the labels on runtime expressions in diff lines. Still scan their contents.
-  const scan = diff
-    ? text
-        .replace(
-          /^[+ -][ \t]*const token[ \t]*=[ \t]*(?=\w+(?:\.\w+)+\([\w.,: {}]*\);?[ \t]*$)/gm,
-          "",
-        )
-        .replace(
-          /^[+ -][ \t]*authorization:[ \t]*`Bearer[ \t]+(?=\$\{\w+(?:\(\w*\))?(?:\??\.\w+)*\}`,?[ \t]*$)/gm,
-          "",
-        )
-    : text;
-  return /\bBearer\s+\S+|(?:authorization|token|password|api[_-]?key|secret)["'\\]*\s*[:=]\s*\S{4,}/i.test(
-    scan,
-  );
-}
 
 function inspectionMetadata(
   proposal: Proposal,
@@ -592,7 +568,7 @@ export function registerTaskProposals(
     }
     return { proposal, evidence };
   }
-  async function packet(row: Row) {
+  async function packet(row: Row, caller: BridgeCaller, input: ReadTaskPr) {
     const { proposal, evidence } = await verify(row);
     const attachments = await bridge.taskPrAttachments(evidence).catch(() => undefined);
     if (!attachments) {
@@ -601,17 +577,15 @@ export function registerTaskProposals(
     }
     const metadata = inspectionMetadata(proposal, evidence, attachments);
     const text = `${metadata}\n${evidence.comparison}`;
+    const workspace = workspaces.get(row.workspace_id);
     if (
       privateText(metadata) ||
-      privateText(evidence.comparison, true) ||
-      text.includes(workspaces.get(row.workspace_id).path) ||
-      text.includes(host.home.root)
+      text.includes(workspace.path) ||
+      text.includes(host.home.root) ||
+      (await privateComparison(host, workspace, evidence))
     ) {
-      finish(
-        row,
-        "The privacy check flagged a possible credential or private path in the task PR. Review it on Home.",
-      );
-      throw stale();
+      finish(pending(caller, input), TASK_PR_PRIVACY);
+      throw new ApiError(409, "task_pr_privacy", TASK_PR_PRIVACY);
     }
     return text;
   }
@@ -645,7 +619,9 @@ export function registerTaskProposals(
           manualReview(original, "The task PR destination changed during inspection.");
         if (remote.baseOid !== proposal.baseOid) await verify(original, remote.baseOid);
       }
-      const text = await packets.read(original, caller.workspaceId, () => packet(original));
+      const text = await packets.read(original, caller.workspaceId, () =>
+        packet(original, caller, input),
+      );
       return store.transaction(() => {
         const row = pending(caller, input);
         const { offset } = input;
