@@ -2413,41 +2413,58 @@ describe("runtime sessions", () => {
     expect(fake.trap).not.toHaveBeenCalled();
   });
 
-  it("refuses delivery handover in either direction across runtimes after restart", async () => {
-    const home = join(scratch, "home");
-    const probe = agentsProbe();
-    await setup({}, {}, { home }, [probe.module]);
-    const { agentId: original, workspaceId } = await makeAgent();
-    const replace = async () => {
-      const { agent } = await json<{ agent: Agent }>(
-        await server.request("POST", "/api/agents/chats", { workspaceId, kind: "worker" }),
-        201,
-      );
-      return agent.id;
-    };
-    await replace();
-    probe.agents().deliver(original, "only for Pi");
-    server.close();
-    const fake = memoryRuntime();
-    await setup(fake.options, {}, { home, firstId: 100 }, [probe.module]);
-    const inactive = await replace();
-    const active = await replace();
-    const api = probe.agents();
-    api.deliver(inactive, "only for memory");
-    const rows = () =>
-      server.store.all("SELECT agent_id, job_id, state FROM agents_deliveries ORDER BY id");
-    const jobs = () => server.services.jobs.list({ kind: "agents.delivery" });
-    const before = { rows: rows(), jobs: jobs() };
-    expect(before.rows).toHaveLength(2);
-    const move = (from: string, to: string) =>
-      server.store.transaction(() => api.moveDeliveries(from, to));
-    expect.soft(() => move(inactive, original)).toThrow(/runtime pi/);
-    expect.soft(() => move(original, active)).toThrow(/runtime pi/);
-    expect.soft(rows()).toEqual(before.rows);
-    expect.soft(jobs()).toEqual(before.jobs);
-    expect(fake.launched).toEqual([]);
-    expect(existsSync(record)).toBe(false);
-  });
+  it.each(["create", "activate"])(
+    "refuses delivery handover across runtimes after restart on worker %s",
+    async (action) => {
+      const home = join(scratch, "home");
+      const probe = agentsProbe();
+      await setup({}, {}, { home }, [probe.module]);
+      const { agentId: original, workspaceId } = await makeAgent();
+      const replace = async () => {
+        const { agent } = await json<{ agent: Agent }>(
+          await server.request("POST", "/api/agents/chats", { workspaceId, kind: "worker" }),
+          201,
+        );
+        return agent.id;
+      };
+      const temporary = await replace();
+      await json(await server.request("POST", `/api/agents/${temporary}/close`));
+      probe.agents().deliver(original, "only for Pi");
+      server.close();
+      const fake = memoryRuntime();
+      await setup(fake.options, {}, { home, firstId: 100 }, [probe.module]);
+      const active = await replace();
+      probe.agents().deliver(active, "only for memory");
+      server.close();
+      await setup({}, {}, { home, firstId: 200 }, [probe.module]);
+      const api = probe.agents();
+      const workerChanged = vi.fn();
+      api.afterWorkerChange(workerChanged);
+      const chats = api.inWorkspace(workspaceId);
+      const rows = () =>
+        server.store.all("SELECT agent_id, job_id, state FROM agents_deliveries ORDER BY id");
+      const jobs = () => server.services.jobs.list({ kind: "agents.delivery" });
+      const before = { rows: rows(), jobs: jobs() };
+      expect(before.rows).toHaveLength(2);
+      const move = (from: string, to: string) =>
+        server.store.transaction(() => api.moveDeliveries(from, to));
+      expect.soft(() => move(active, original)).toThrow(/runtime memory/);
+      expect.soft(() => move(original, active)).toThrow(/runtime memory/);
+      const response =
+        action === "activate"
+          ? await server.request("POST", `/api/agents/${original}/activate`)
+          : await server.request("POST", "/api/agents/chats", { workspaceId, kind: "worker" });
+      expect.soft(response.status).toBe(409);
+      expect.soft(await response.json()).toMatchObject({ error: { code: "runtime_unavailable" } });
+      expect.soft(workerChanged).not.toHaveBeenCalled();
+      expect.soft((await api.activeWorker(workspaceId)).id).toBe(active);
+      expect.soft(api.inWorkspace(workspaceId)).toEqual(chats);
+      expect.soft(rows()).toEqual(before.rows);
+      expect.soft(jobs()).toEqual(before.jobs);
+      expect(fake.launched).toEqual([]);
+      expect(existsSync(record)).toBe(false);
+    },
+  );
 
   it("rejects unsupported commands and busy deliveries without creating rows or jobs", async () => {
     const fake = memoryRuntime();

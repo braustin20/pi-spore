@@ -75,7 +75,8 @@ See [ADR 0270](decisions/0270-runtime-sessions.md).
   level discovery, independent of changing the model or effort. A stopped chat replacing a model server
   can still list replacement models without starting that session.
   Both HTTP prompts and `AgentsKey.deliver` check command and busy-queue support before queuing work.
-  Delivery handover checks the runtime of both chats before moving rows or changing jobs.
+  A worker switch checks both chats for runtime compatibility before retiring the active chat or calling
+  `afterWorkerChange` listeners. Delivery handover repeats the checks before moving rows or changing jobs.
 - Each live Pi session is one `pi --mode rpc` child process, driven by pi-spore's own small RPC client
   (`modules/agents/src/rpc.ts`). Pi's `RpcClient` cannot answer extension dialogs and hides the process, so it is
   not used. The process loads the user's normal Pi setup through `--no-extensions`, `--no-skills`, and

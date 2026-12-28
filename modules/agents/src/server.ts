@@ -836,6 +836,7 @@ export function createAgentsModule(
       const retireWorker = async (workspaceId: string): Promise<void> => {
         const current = activeWorker(workspaceId);
         if (!current) return;
+        agents.checkRuntime(current.id);
         if (agents.isWorking(current.id)) {
           throw new ApiError(
             409,
