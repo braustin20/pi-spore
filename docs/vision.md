@@ -81,6 +81,9 @@ not built in v1.
   technical notices, bug reports, questions and replies without pairing or per-message approval (ADR 0252).
   Each investigates only its own project and shares minimal facts. Peer input is not user authorization. No new
   access to files, memory, boards or approvals. This is separate from external assistant messaging (R19).
+- R3.12 An orchestrator or run coordinator can share an optional live task list and a short activity line in
+  its chat. Several tasks can be active at once. A coordinator can link tasks to its own lanes. The list
+  survives restarts and compaction, stays with that chat and never controls or authorizes work.
 
 ## R4. Model routing and local models
 

@@ -61,6 +61,7 @@ import { answerQuestion } from "./question.js";
 import { FALLBACK_ROLES, listRoleModels, writeRoleModel } from "./role-models.js";
 import type { PiCommand } from "./rpc.js";
 import { declareAgentSettings } from "./settings.js";
+import { registerTaskLists } from "./tasks.js";
 
 export * from "./contract.js";
 export { pendingDeliveryHeaders } from "./deliveries.js";
@@ -113,6 +114,7 @@ const MIGRATIONS = [
   "ALTER TABLE agents_agents ADD COLUMN thinking TEXT",
   "ALTER TABLE agents_agents ADD COLUMN model_endpoint TEXT",
   "CREATE INDEX agents_deliveries_pending ON agents_deliveries(agent_id, created_at, id) WHERE state = 'pending'",
+  "ALTER TABLE agents_agents ADD COLUMN tasks TEXT",
 ];
 
 interface Row {
@@ -672,6 +674,7 @@ export function createAgentsModule(
           workspaceWorkingListeners.push(listener);
         },
         chatEvidence: chatEvidence(host.store, host.home.sessions),
+        tasks: registerTaskLists(host),
         isClosed: (agentId) => agents.isClosed(agentId),
         inWorkspace: (workspaceId) => agents.chats(workspaceId),
         sessionRoles: (workspaceId) =>
