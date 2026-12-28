@@ -201,6 +201,9 @@ const hasActivity = (live: Live): boolean =>
 const hasTurn = (live: Live): boolean =>
   live.status === "busy" || live.unstarted.size > 0 || hasActivity(live);
 
+const hasWork = (live: Live): boolean =>
+  !!live.starting || live.status === "starting" || live.status === "waiting" || hasTurn(live);
+
 const canStartPrompt = (live: Live, prompt: PendingPrompt): boolean =>
   prompt.disposition !== "queued" && (!prompt.queued || live.chat.queue.followUp.length === 0);
 
@@ -419,8 +422,7 @@ export class AgentManager {
   }
 
   isWorking(id: string): boolean {
-    const live = this.get(id);
-    return hasTurn(live) || live.status === "starting" || live.status === "waiting";
+    return hasWork(this.get(id));
   }
 
   isClosed(id: string): boolean {
@@ -1145,7 +1147,8 @@ export class AgentManager {
     }
     live.starting = this.start(live, replacement).finally(() => {
       delete live.starting;
-      if (!live.session) this.releaseSlot();
+      if (live.session) this.armIdle(live);
+      else this.releaseSlot();
     });
     return live.starting;
   }
@@ -1334,7 +1337,6 @@ export class AgentManager {
       }
       if (live.status === "starting") this.setStatus(live, live.chat.busy ? "busy" : "idle");
       void this.refreshStats(live);
-      this.armIdle(live);
       return session;
     } catch (error) {
       early = undefined;
@@ -1676,7 +1678,7 @@ export class AgentManager {
   }
 
   private isIdle(live: Live): boolean {
-    if (hasTurn(live) || live.preparingContext || live.chat.compactingSince !== undefined)
+    if (hasWork(live) || live.preparingContext || live.chat.compactingSince !== undefined)
       return false;
     const queued = live.chat.queue.steering.length + live.chat.queue.followUp.length;
     if (!live.session?.alive || queued > 0 || live.dialogs.size > 0) return false;

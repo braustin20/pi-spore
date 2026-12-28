@@ -53,7 +53,8 @@ See [ADR 0270](decisions/0270-runtime-sessions.md).
   permission requests can arrive during launch or `ready`, before a start event or even prompt dispatch.
   The manager immediately marks the session busy and sets `interrupted`. A refusal, command or queued
   receipt does not clear that activity. Readiness cannot override live activity or undo settlement.
-  A pending prompt also blocks closing or replacing the chat, even before the first event arrives.
+  Even if a turn finishes during startup, the chat cannot be closed, replaced or stopped for idleness
+  until startup settles. A pending prompt also blocks closing or replacing the chat before its first event.
   Only a terminal event settles the run, not a tool result or a permission reply. The manager binds each
   structured permission to one live session and request, with a single-use handle and an offered choice ID.
   Tool IDs and labels cannot answer it. Cancellation, settlement or exit drops pending requests. This is internal only;

@@ -1914,6 +1914,57 @@ describe("runtime sessions", () => {
     },
   );
 
+  it("protects a settled worker until readiness, then allows idle eviction and timeout", async () => {
+    const fake = memoryRuntime([], { commands: async () => [] });
+    const runtime = fake.options.runtime;
+    const launch = runtime.launch;
+    const settled = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    runtime.launch = async (input, emit) => {
+      const session = await launch(input, emit);
+      const ready = session.ready;
+      session.ready = async () => {
+        emit({ kind: "started" });
+        emit({ kind: "finished", outcome: "completed" });
+        settled.resolve();
+        await release.promise;
+        return ready();
+      };
+      return session;
+    };
+    await setup({ ...fake.options, maxLive: 1, idleStopMs: 100 });
+    const { agentId: id, workspaceId } = await makeAgent();
+    const { agentId: other } = await makeAgent("other");
+    const manager = agentsModule.manager();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const starting = manager.commands(id);
+      await settled.promise;
+      expect(status(id)).toBe("idle");
+      const [close, replace] = await Promise.all([
+        server.request("POST", `/api/agents/${id}/close`),
+        server.request("POST", "/api/agents/chats", { workspaceId, kind: "worker" }),
+      ]);
+      expect.soft(close.status).toBe(409);
+      expect.soft(replace.status).toBe(409);
+      vi.advanceTimersByTime(100);
+      expect.soft(status(id)).toBe("idle");
+      const waiting = manager.commands(other);
+      expect(status(other)).toBe("waiting");
+      expect.soft(status(id)).toBe("idle");
+      release.resolve();
+      await Promise.all([starting, waiting]);
+      expect(status(id)).toBe("stopped");
+      expect(status(other)).toBe("idle");
+      vi.advanceTimersByTime(100);
+      expect(status(other)).toBe("stopped");
+      expect(manager.liveCount()).toBe(0);
+    } finally {
+      release.resolve();
+      vi.useRealTimers();
+    }
+  });
+
   it("records a launch-time permission before early exit but never revives a settled request", async () => {
     const fake = memoryRuntime();
     const runtime = fake.options.runtime;
