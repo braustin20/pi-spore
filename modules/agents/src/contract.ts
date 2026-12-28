@@ -13,6 +13,7 @@ import type {
 } from "@pi-spore/shared";
 import type { ChatEvidence } from "./chat-evidence.js";
 import type { RoleDefaults } from "./launch.js";
+import type { TaskLists } from "./tasks.js";
 
 /**
  * What changed about an agent. `chat`: its title or active flag. `helpers`: the number of running helpers.
@@ -294,6 +295,7 @@ export interface Agents {
   /** Called after a workspace's working label changes, with that workspace id. */
   onWorkspaceWorkingFor(listener: (workspaceId: string) => void): void;
   chatEvidence: ChatEvidence;
+  tasks: TaskLists;
   /** True for a chat the user closed. Throws a 404 ApiError for an unknown id. */
   isClosed(agentId: string): boolean;
   /**

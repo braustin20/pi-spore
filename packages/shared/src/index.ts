@@ -167,6 +167,7 @@ export {
   ChatTurnsQuery,
   type ChatWindow,
 } from "./chat-history.js";
+export { ChatTasks, ChatTasksSnapshot } from "./chat-tasks.js";
 export { HealthResponse } from "./health.js";
 export { HermesHistory, HermesHistoryDetail } from "./hermes.js";
 export { type ImageType, imageHeaders, imageTypeOfPath, sniffImage } from "./images.js";

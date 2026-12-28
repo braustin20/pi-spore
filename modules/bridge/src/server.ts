@@ -35,6 +35,7 @@ import {
   CARD_COLUMNS,
   type Card,
   type CardColumn,
+  ChatTasks,
   DecideTaskPrRequest,
   DeclineLaneRequest,
   defaultPipelineForBrief,
@@ -497,7 +498,7 @@ export const bridgeModule: ServerModule = {
       const request = parseJsonBody(BridgeStartPipelineRequest, await c.req.text(), "pipeline run");
       const brief = await readBrief(caller, request.brief);
       if (request.taskReview) {
-        requireAsker(caller, c.req.header("x-spore-evidence"));
+        requireChatOwner(caller, c.req.header("x-spore-evidence"));
         if (request.review) throw new ApiError(400, "bad_request", "Name one approved task review");
       }
       const decline = request.review && (await declinedPr(caller));
@@ -745,7 +746,7 @@ export const bridgeModule: ServerModule = {
       suppressReport(caller.agentId);
       return c.json(receipt);
     });
-    const requireAsker = (caller: BridgeCaller, proof: string | undefined) => {
+    const requireChatOwner = (caller: BridgeCaller, proof: string | undefined) => {
       const workspace = activeWorker(caller, "orchestrator");
       const run = runs.runOf(workspace.id);
       if (
@@ -760,10 +761,22 @@ export const bridgeModule: ServerModule = {
         throw new ApiError(
           403,
           "wrong_chat",
-          "Only the active orchestrator or current coordinator can consult the Project Agent",
+          "This requires the active orchestrator or current coordinator itself",
         );
       return workspace;
     };
+    host.routes.get("/tasks", (c) => {
+      const caller = bridgeCaller(c);
+      requireChatOwner(caller, c.req.header("x-spore-evidence"));
+      return c.json(agents.tasks.read(caller.agentId));
+    });
+    host.routes.post("/tasks", async (c) => {
+      const caller = bridgeCaller(c);
+      const body = await c.req.text();
+      requireChatOwner(caller, c.req.header("x-spore-evidence"));
+      agents.tasks.replace(caller.agentId, parseJsonBody(ChatTasks, body, "chat tasks"));
+      return c.json({ updated: true });
+    });
     const linkedCard = (workspace: Workspace, cardId?: string) => {
       const linked = cards
         .forWorkspace(workspace.id)
@@ -819,7 +832,7 @@ export const bridgeModule: ServerModule = {
       const caller = bridgeCaller(c);
       const body = await c.req.text();
       const proof = c.req.header("x-spore-evidence");
-      const workspace = requireAsker(caller, proof);
+      const workspace = requireChatOwner(caller, proof);
       const call = projectCall(caller, c.req.header("idempotency-key"), body);
       const request = parseJsonBody(AskProjectAgentRequest, body, "project question");
       const replay = projectQuestions.replayAsk(call);
@@ -906,7 +919,7 @@ export const bridgeModule: ServerModule = {
           revision: stamp,
           hashes: await hashes(caller, files),
         };
-        requireAsker(caller, proof);
+        requireChatOwner(caller, proof);
         const receipt = projectQuestions.confirm(caller, plan, call, "homeOnly" in request);
         suppressReport(caller.agentId);
         return c.json(receipt, 201);
@@ -915,7 +928,7 @@ export const bridgeModule: ServerModule = {
       const planner = await workspaces.planner(workspace.projectId);
       const agent = await agents.activeWorker(planner.id);
       // Either chat or the linked work can change while the planner is being created.
-      const origin = requireAsker(caller, proof);
+      const origin = requireChatOwner(caller, proof);
       const target = requireWorker({ agentId: agent.id, workspaceId: planner.id }, "planner");
       if (target.projectId !== origin.projectId)
         throw new ApiError(403, "wrong_project", "The Project Agent must belong to this project");

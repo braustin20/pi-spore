@@ -199,6 +199,32 @@ describe("spore-bridge", () => {
     ).toThrow('PI_SPORE_SERVER_PID must be a positive integer, not "-3"');
   });
 
+  it("offers sequential task replacement and recovery only to orchestrators and coordinators", async () => {
+    const list = { tasks: [{ title: "Build", status: "active" }] };
+    reply("POST /api/bridge/tasks", { body: { updated: true } });
+    reply("GET /api/bridge/tasks", { body: list });
+    vi.stubEnv("PI_SPORE_EVIDENCE_KEY", "parent");
+    const tool = fakePi().tool("update_tasks");
+    expect(tool.executionMode).toBe("sequential");
+    await tool.execute("replace", list);
+    expect(seen[0]).toMatchObject({ body: list, receipt: "replace", evidenceKey: "parent" });
+    expect((await tool.execute("read", {})).content[0]?.text).toBe(JSON.stringify(list));
+    expect(seen[1]).toMatchObject({ method: "GET", evidenceKey: "parent" });
+    vi.stubEnv("PI_SPORE_STAGE_ROLE", "worker");
+    for (const kind of ["planner", "side", "stage"]) {
+      vi.stubEnv("PI_SPORE_CHAT_KIND", kind);
+      expect(fakePi().tools.has("update_tasks")).toBe(false);
+    }
+    vi.stubEnv("PI_SPORE_CHAT_KIND", "worker");
+    vi.stubEnv("PI_SPORE_RUN_ID", "run");
+    vi.stubEnv("PI_SPORE_RUN_ROLE", "lane");
+    expect(fakePi().tools.has("update_tasks")).toBe(false);
+    vi.stubEnv("PI_SPORE_RUN_ROLE", "coordinator");
+    expect(fakePi().tools.has("update_tasks")).toBe(true);
+    vi.stubEnv("PI_SUBAGENT_CHILD", "1");
+    expect(fakePi().tools.has("update_tasks")).toBe(false);
+  });
+
   it("files a question with the agent token and the tool call id as receipt, and ends the turn", async () => {
     reply("POST /api/bridge/questions", { status: 201, body: { question: { id: "q1" } } });
     const result = await fakePi()
