@@ -352,7 +352,7 @@ function Shell({ pages, sidebar }: { pages: readonly ShellPage[]; sidebar?: Side
           className="flex items-center gap-2 text-[17px] font-semibold tracking-tight text-fg no-underline"
         >
           <SporeLogo className="size-6 text-accent" />
-          pi-spore
+          spore
         </a>
         <Button
           ref={toggle}
@@ -438,7 +438,7 @@ function Shell({ pages, sidebar }: { pages: readonly ShellPage[]; sidebar?: Side
       <div className="flex min-w-0 flex-1 flex-col">
         {/* biome-ignore lint/a11y/useAriaPropsSupportedByRole: top-level app shell header has implicit banner role */}
         <header
-          aria-label="pi-spore"
+          aria-label="spore"
           className="shrink-0 border-b pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]"
         >
           <div className="flex h-[55px] items-center gap-1 px-1 md:h-[54px] md:gap-2 md:px-5">
@@ -473,7 +473,7 @@ function Shell({ pages, sidebar }: { pages: readonly ShellPage[]; sidebar?: Side
                       scroll.current = event.currentTarget.scrollTop;
                     }}
                   >
-                    <Dialog.Title className="sr-only">pi-spore menu</Dialog.Title>
+                    <Dialog.Title className="sr-only">spore menu</Dialog.Title>
                     {navigation}
                   </Dialog.Content>
                 </Dialog.Portal>
@@ -497,7 +497,7 @@ function Shell({ pages, sidebar }: { pages: readonly ShellPage[]; sidebar?: Side
                 {phone && path === "/" && found ? (
                   <span className="flex min-w-0 flex-1 items-center gap-2 text-[17px] font-semibold tracking-tight">
                     <SporeLogo className="size-6 text-accent" />
-                    pi-spore
+                    spore
                   </span>
                 ) : (
                   <span className="min-w-0 flex-1 truncate font-semibold">{title}</span>

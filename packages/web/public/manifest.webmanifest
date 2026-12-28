@@ -1,6 +1,6 @@
 {
-  "name": "pi-spore",
-  "short_name": "pi-spore",
+  "name": "spore",
+  "short_name": "spore",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#101112",

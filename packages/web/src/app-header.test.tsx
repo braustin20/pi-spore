@@ -56,7 +56,8 @@ describe("the app top bar", () => {
     // The logo: one core and five spores, five arms.
     expect(logo?.querySelectorAll("circle")).toHaveLength(6);
     expect(logo?.querySelectorAll("path")).toHaveLength(5);
-    expect(brand?.textContent).toBe("pi-spore");
+    expect(brand?.textContent).toBe("spore");
+    expect(app.querySelector('header[aria-label="spore"]')).not.toBeNull();
   });
 });
 
@@ -133,11 +134,15 @@ describe("the sidebar", () => {
     ]);
     const trigger = app.querySelector<HTMLButtonElement>("header button");
     expect(app.querySelector("header")?.hasAttribute("data-hide-while-typing")).toBe(false);
-    expect(app.querySelector("header")?.textContent).toBe("pi-spore");
+    expect(app.querySelector('header[aria-label="spore"]')?.textContent).toBe("spore");
     act(() => update(123));
     expect(trigger?.getAttribute("aria-label")).toContain("123");
     expect(trigger?.textContent).toBe("99+");
     await act(async () => trigger?.click());
+    const drawer = document.querySelector('[role="dialog"]');
+    const title = drawer?.getAttribute("aria-labelledby");
+    expect(title && document.getElementById(title)?.textContent).toBe("spore menu");
+    expect(drawer?.querySelector('header a[href="#/"]')?.textContent).toBe("spore");
     const links = [...document.querySelectorAll('[role="dialog"] nav a[aria-label]')];
     expect(links.map((link) => link.getAttribute("href"))).toEqual(["#/", "#/next"]);
     expect(links[0]?.getAttribute("aria-label")).toBe("Home (123)");
