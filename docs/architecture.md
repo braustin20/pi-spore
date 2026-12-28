@@ -259,13 +259,23 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
   Subsecond spans and incomplete timing show no duration. Phones show the breakdown inside the disclosure.
   The reducer tracks the current batch by id in live state and snapshots, not in history. Calls stay queued until
   execution starts. An ended execution shows as finishing until its result arrives, never as a success. Known
-  failures stand alone immediately. The next turn or settlement clears the batch, leaving missing results visible.
+  failures break out of routine groups immediately. The next turn or settlement clears the batch, leaving
+  missing results visible.
   For `check`, `run_action` and `stop_action`, only `details.status: "succeeded"` counts as success. The page
   counts a launch for `run_action` results of `queued` or `running`, and for `start_helper`, `start_pipeline`
   or `cut_run` results with a run id.
-  A launch says nothing about completion or current progress. Open disclosures and summary focus follow calls by
-  id and Thinking by message and block position as groups change. When a focused, closed item joins a group,
-  focus moves to the group summary without opening it. Disclosure state and focus survive reconnects, not reloads.
+  A launch says nothing about completion or current progress.
+  Consecutive `read_task_pr` calls for one approval ID and version form a separate inspection disclosure.
+  It spans `toolUse` messages and paired results within one user turn. Other tools (even hidden checklist
+  updates), prose, interruptions and uncertain identities split inspections. Missing results mark the
+  inspection interrupted without splitting its attempts. Each attempt keeps its offset, arguments and
+  full output. Failed attempts stay in the summary even after a successful retry. Only matching
+  successful `TaskPrPage` results count, once per offset. Completion needs a consistent total and a chain
+  from zero through every `nextOffset` to a final page in the loaded history. Neither evidence text nor a live
+  execution preview counts. This describes reads only. `decide_task_pr` always stands alone.
+  Open disclosures and summary focus follow calls by id and Thinking by message and block position as groups
+  change. When a focused, closed item joins a group, focus moves to the group summary without opening it.
+  Disclosure state and focus survive reconnects, not reloads.
 - Extension dialogs (`extension_ui_request`) become pending prompts on the chat and on Home. The answer goes back as
   `extension_ui_response`. Dialogs with a timeout resolve on their own as Pi defines.
 - **spore-bridge** (`pi-extensions/spore-bridge/`, package `@pi-spore/spore-bridge`) is a Pi extension that adds

@@ -32,6 +32,7 @@ import {
   activityRows,
   breakdown,
   type Call,
+  inspectionProgress,
   workDuration,
 } from "./activity-rows.js";
 import { bashSummary } from "./bash-summary.js";
@@ -482,13 +483,16 @@ const activityBody = "mt-1.5 ml-1.5 flex flex-col gap-1 border-l-2 border-line p
 
 function Activity({
   items,
+  live,
   remember,
 }: {
   items: ActivityItem[];
+  live: boolean;
   remember: ReturnType<typeof useDisclosures>;
 }) {
   const calls = items.filter((item) => item.type === "call");
-  const grouped = calls.length > 1;
+  const inspecting = !!calls[0]?.inspection;
+  const grouped = inspecting || calls.length > 1;
   const children = items.map((item) => {
     const ref = remember([item.key], grouped ? undefined : `group:${item.key}`);
     return item.type === "thinking" ? (
@@ -508,8 +512,9 @@ function Activity({
   const queuedText = queued ? `${queued} queued` : "";
   const finishingText = finishing ? `${finishing} finishing` : "";
   const progress = [runningText, queuedText, finishingText].filter(Boolean).join(", ");
-  const duration = !progress && workDuration(calls);
-  const labels = !progress && breakdown(calls).join(" · ");
+  const inspection = inspecting ? inspectionProgress(calls, !!progress, live) : undefined;
+  const duration = !inspection && !progress && workDuration(calls);
+  const labels = !inspection && !progress && breakdown(calls).join(" · ");
   return (
     <>
       <details
@@ -525,8 +530,13 @@ function Activity({
           <span className="flex flex-wrap items-center gap-x-2 gap-y-1 max-md:gap-x-1.5">
             <span>
               {duration && `Worked for ${elapsed(duration)} · `}
-              <span className="font-medium text-accent-strong">{calls.length} actions</span>
+              <span className="font-medium text-accent-strong">
+                {inspection ? inspection.title : `${calls.length} actions`}
+              </span>
             </span>
+            {inspection?.failure && (
+              <span className="font-medium text-fail"> · {inspection.failure}</span>
+            )}
             {launched > 0 && <span> · {launched} launched</span>}
             {runningText && (
               <span className="inline-flex items-center gap-2 whitespace-nowrap text-run">
@@ -547,9 +557,11 @@ function Activity({
           {children}
         </div>
       </details>
-      {progress && (
+      {(inspection || progress) && (
         <span role="status" aria-live="polite" className="sr-only">
-          {progress}
+          {inspection
+            ? [inspection.title, inspection.failure, progress].filter(Boolean).join(", ")
+            : progress}
         </span>
       )}
     </>
@@ -557,7 +569,8 @@ function Activity({
 }
 
 function ToolCall({ call, ref }: { call: Call; ref: React.RefCallback<HTMLDetailsElement> }) {
-  const { name, args, state, images, routine } = call;
+  const { name, args, state, images, inspection } = call;
+  const compact = call.routine || !!inspection;
   const output = plainText(call.output);
   return (
     <div className="flex flex-col gap-2">
@@ -566,20 +579,20 @@ function ToolCall({ call, ref }: { call: Call; ref: React.RefCallback<HTMLDetail
         data-call={call.key}
         className={cn(
           "group text-sm",
-          routine ? "max-md:text-[13px]" : "rounded-lg border border-line bg-panel",
+          compact ? "max-md:text-[13px]" : "rounded-lg border border-line bg-panel",
         )}
       >
         <summary
           className={cn(
             "flex cursor-pointer list-none items-center gap-2 max-md:min-h-11 [&::-webkit-details-marker]:hidden",
-            routine ? "min-h-9 max-md:gap-1.5" : "px-3 py-1.5",
+            compact ? "min-h-9 max-md:gap-1.5" : "px-3 py-1.5",
           )}
         >
           <ChevronRight
             aria-hidden="true"
             className={cn(
               "size-3.5 shrink-0 transition-transform group-open:rotate-90",
-              routine ? "text-accent-strong" : "text-muted",
+              compact ? "text-accent-strong" : "text-muted",
             )}
           />
           <code
@@ -590,8 +603,13 @@ function ToolCall({ call, ref }: { call: Call; ref: React.RefCallback<HTMLDetail
           >
             {name}
           </code>
-          <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted">
-            {summary(name, args)}
+          <span
+            className={cn(
+              "min-w-0 flex-1 font-mono text-xs text-muted",
+              inspection ? "[overflow-wrap:anywhere]" : "truncate",
+            )}
+          >
+            {inspection ? `offset ${inspection.offset}` : summary(name, args)}
           </span>
           {call.attention && <Chip tone="warn">{call.attention}</Chip>}
           {state === "running" && <Spinner />}
@@ -599,11 +617,11 @@ function ToolCall({ call, ref }: { call: Call; ref: React.RefCallback<HTMLDetail
         </summary>
         <div
           className={
-            routine ? `${activityBody} *:bg-panel` : "flex flex-col gap-2 border-t border-line p-2"
+            compact ? `${activityBody} *:bg-panel` : "flex flex-col gap-2 border-t border-line p-2"
           }
         >
           <Pre>{typeof args === "string" ? args : json(args)}</Pre>
-          {output && <Pre>{clip(output)}</Pre>}
+          {output && <Pre>{name === "read_task_pr" ? output : clip(output)}</Pre>}
         </div>
       </details>
       <ImageRow images={images} />
@@ -654,7 +672,14 @@ function AssistantMessage({
           case "image":
             return <ImageRow key={key} images={[part.image]} />;
           default:
-            return <Activity key={part.items[0]?.key} items={part.items} remember={remember} />;
+            return (
+              <Activity
+                key={part.items[0]?.key}
+                items={part.items}
+                live={!!part.live}
+                remember={remember}
+              />
+            );
         }
       })}
       {message.stopReason === "error" && (

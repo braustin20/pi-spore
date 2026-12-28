@@ -201,8 +201,10 @@ Status colors are kept apart from the accent, so "selected" never reads as "ok" 
   indented line. Thinking opens separately and never counts as an action. Each routine call, even alone, is a
   borderless row with an accent chevron, tool name, short hint and state chip. It opens directly to arguments
   and output. Problems, questions, approvals and calls with images stay in separate panels. A warning chip
-  beside a status lookup's result flags a lane that needs attention. The working timer ticks outside the
-  announced status.
+  beside a status lookup's result flags a lane that needs attention. Task PR inspection has its own row from
+  the first read. It announces progress and shows the distinct page count and any failed attempts, even
+  after a retry. Open it to inspect each attempt by offset. The decision stays in a separate panel.
+  The working timer ticks outside the announced status.
 - **Images in messages:** thumbnails at most 192 px high with a `--line` border, under the user's text and under a
   tool call (visible while it is folded). A click opens the full-size viewer over a dimmed page; Escape closes it.
   Images the agent links by path show the same way with the path under them. A remote image is a small box with
