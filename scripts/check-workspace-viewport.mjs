@@ -102,6 +102,7 @@ const snapshots = {
   "agents:working": { type: "working", workspaces: {} },
   "attention:inbox": { type: "inbox", inbox: { items: [], interrupted: [], running: [] } },
   "usage:calls:a": { type: "snapshot", show: false, calls: [] },
+  "agent-tasks:a": { agentId: "a", tasks: [] },
   "agent-recent:a": {
     type: "snapshot",
     sequence: 0,

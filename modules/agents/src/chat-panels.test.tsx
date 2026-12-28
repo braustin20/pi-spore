@@ -77,6 +77,7 @@ describe("chat panels", () => {
     web.addChatPanel("test", () => <p data-testid="panel">Panel</p>);
     let emit!: (event: unknown) => void;
     const topics: string[] = [];
+    const taskStreams = new Map<string, (event: unknown) => void>();
     const get = vi.fn(
       async (path: string): Promise<unknown> =>
         path === "agents?workspaceId=w1"
@@ -89,6 +90,10 @@ describe("chat panels", () => {
       send: vi.fn(async () => ({})),
       subscribe: (topic: string, onEvent: (event: unknown) => void) => {
         topics.push(topic);
+        if (topic.startsWith("agent-tasks:")) {
+          taskStreams.set(topic, onEvent);
+          return () => taskStreams.delete(topic);
+        }
         if (topic === "agents:live") onEvent({ type: "snapshot", agents });
         const selected = agents.find((chat) => topic === `agent-recent:${chat.id}`);
         if (selected) {
@@ -143,6 +148,7 @@ describe("chat panels", () => {
       select,
       get,
       topics,
+      taskStreams,
       send: api.send,
     };
   }
@@ -203,6 +209,111 @@ describe("chat panels", () => {
     expect(scroller.contains(panel)).toBe(true);
     expect(message.compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect((section.lastElementChild as HTMLElement).contains(panel)).toBe(false);
+  });
+
+  it("replaces only the viewed checklist, links available lanes and folds on completion", async () => {
+    const other = { ...agent, id: "other", active: false };
+    const side = { ...agent, id: "side", kind: "side" } as const;
+    const { select, taskStreams, topics } = await renderChat([], true, [agent, other, side]);
+    const panel = () => container?.querySelector('[aria-label="Chat tasks"]');
+    const stream = taskStreams.get("agent-tasks:a1");
+    const replace = (tasks: unknown[], activity?: string) =>
+      act(() => stream?.({ agentId: agent.id, tasks, ...(activity && { activity }) }));
+    const links = () => [...(panel()?.querySelectorAll("a") ?? [])].map((a) => a.hash);
+    expect(panel()).toBeNull();
+    const one = { title: "Build", status: "active", laneId: "one", workspaceId: "w2" };
+    const two = { title: "Check", status: "active", laneId: "two" };
+    replace([one, two, { title: "Report", status: "pending" }], "Working in parallel");
+    const toggle = panel()?.querySelector("button");
+    expect(toggle?.textContent).toContain("0/3 done");
+    expect(panel()?.textContent).toMatch(
+      /Working in parallel.*Active.*Build.*Active.*Check.*Pending.*Report/,
+    );
+    expect(links()).toEqual(["#/workspaces/w2"]);
+    act(() => toggle?.click());
+    const both = [one, { ...two, workspaceId: "w3" }];
+    replace(both, "Verifying");
+    expect(panel()?.querySelector("button")).toBe(toggle);
+    expect(toggle?.getAttribute("aria-expanded")).toBe("false");
+    expect(toggle?.textContent).toContain("Verifying");
+    act(() => toggle?.click());
+    expect(panel()?.textContent).not.toContain("Report");
+    expect(links()).toEqual(["#/workspaces/w2", "#/workspaces/w3"]);
+    const complete = both.map((task) => ({ ...task, status: "completed" }));
+    panel()?.querySelector("a")?.focus();
+    replace(complete);
+    expect(document.activeElement).toBe(toggle);
+    expect(toggle?.textContent).toContain("2/2 done");
+    expect(links()).toEqual([]);
+    act(() => toggle?.click());
+    replace(complete);
+    expect(panel()?.querySelectorAll("li")).toHaveLength(2);
+    replace([]);
+    expect(panel()).toBeNull();
+    replace(both);
+    await select(other.id);
+    expect(taskStreams.has("agent-tasks:a1")).toBe(false);
+    expect(panel()).toBeNull();
+    act(() =>
+      taskStreams.get("agent-tasks:other")?.({
+        agentId: other.id,
+        tasks: [{ title: "Older", status: "pending" }],
+      }),
+    );
+    replace(complete);
+    expect(panel()?.textContent).toContain("Older");
+    await select(side.id);
+    expect(panel()).toBeNull();
+    await select(agent.id, { ...workspace, planner: true });
+    expect(topics.filter((topic) => topic.startsWith("agent-tasks:"))).toEqual([
+      "agent-tasks:a1",
+      "agent-tasks:other",
+    ]);
+  });
+
+  it("sends with absent or unfinished tasks and shows only failed task calls in the transcript", async () => {
+    const { section, scroller, send, taskStreams, emit } = await renderChat([]);
+    const box = section.querySelector("textarea") as HTMLTextAreaElement;
+    const submit = async (message: string) => {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(
+          box,
+          message,
+        );
+        box.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await act(async () => {
+        box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      });
+      expect(send).toHaveBeenCalledWith("POST", "agents/a1/prompt", { message });
+    };
+    await submit("Start");
+    const pi = (event: unknown) => act(() => emit({ type: "pi", event }));
+    const end = (message: ChatMessage) => pi({ type: "message_end", message });
+    const call = (id: string) =>
+      end({
+        role: "assistant",
+        stopReason: "toolUse",
+        content: [{ type: "toolCall", name: "update_tasks", id }],
+      });
+    pi({ type: "agent_start" });
+    call("a");
+    expect(scroller.textContent).not.toContain("update_tasks");
+    box.focus();
+    act(() =>
+      taskStreams.get("agent-tasks:a1")?.({
+        agentId: agent.id,
+        tasks: [{ title: "Check", status: "active" }],
+      }),
+    );
+    expect(document.activeElement).toBe(box);
+    end({ role: "toolResult", toolCallId: "a", content: "Updated" });
+    expect(scroller.querySelector("[data-transcript]")?.childElementCount).toBe(0);
+    call("b");
+    end({ role: "toolResult", toolCallId: "b", isError: true, content: "Invalid lane" });
+    pi({ type: "agent_settled" });
+    expect(scroller.textContent).toMatch(/update_tasks.*Invalid lane/s);
+    await submit("Continue");
   });
 
   const id = "01AAAAAAAAAAAAAAAAAAAAAAAA";
