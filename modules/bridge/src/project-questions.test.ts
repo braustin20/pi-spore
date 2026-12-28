@@ -1533,6 +1533,18 @@ async function openedFixture(integrated = false) {
   };
 }
 
+it("clears the task notice on Home after a manual GitHub merge", async () => {
+  const { gh, server, origin, ref } = await openedFixture();
+  const hasNotice = async () =>
+    (await inbox(server)).items.some(
+      (item) => item.kind === "notice" && item.source === "task-pr" && item.id === ref.approvalId,
+    );
+  expect(await hasNotice()).toBe(true);
+  gh.changed = { state: "MERGED" };
+  expect(await pollTask(server, origin)).toMatchObject({ pr: { state: "merged" } });
+  expect(await hasNotice()).toBe(false);
+});
+
 it.each([
   "failure",
   "reopened",
