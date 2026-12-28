@@ -299,7 +299,6 @@ export function activityRows(
           parts.push(part);
           if (kind) group = { kind, part };
         }
-        if (call.inspection && call.state === "waiting") endGroup();
         continue;
       }
       if (block.type === "text" || block.type === "thinking") {
@@ -349,11 +348,10 @@ export function inspectionProgress(calls: Call[], active: boolean, live: boolean
   // A history window can begin at the final page. Follow only verified forward links.
   let page = pages.get(0);
   while (page?.nextOffset !== undefined) page = pages.get(page.nextOffset);
-  const last = calls.at(-1)?.state;
   function label() {
     if (active) return "Inspecting task PR";
-    if (last === "waiting") return "Task PR inspection interrupted";
-    if (last === "error") return "Task PR inspection failed";
+    if (calls.at(-1)?.state === "error") return "Task PR inspection failed";
+    if (calls.some((call) => call.state === "waiting")) return "Task PR inspection interrupted";
     if (consistent && page) return "Task PR inspection complete";
     return live ? "Inspecting task PR" : "Task PR inspection partial";
   }

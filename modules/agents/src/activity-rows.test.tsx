@@ -372,6 +372,34 @@ it("tracks inspection attempts through execution, retry and replay apart from a 
   ]);
 });
 
+it("keeps queued inspection reads together when results are missing at settlement and replay", async () => {
+  const second = inspect("second", 8192);
+  const commit = { type: "message_end", message: batch(inspect("first", 0), second) };
+  const live = applyPiEvent(applyPiEvent(emptyChat(), { type: "agent_start" }), commit);
+  await show(live.messages, live);
+  expect(summaries().map((node) => node.textContent)).toEqual([
+    "Inspecting task PR · 0 pages read · 2 queued",
+  ]);
+  const settled = applyPiEvent(live, { type: "agent_settled", aborted: true });
+  const replayed = applyPiEvent(emptyChat(), commit);
+  for (const chat of [settled, replayed]) {
+    await show(chat.messages, chat);
+    expect(summaries().map((node) => node.textContent)).toEqual([
+      "Task PR inspection interrupted · 0 pages read",
+    ]);
+  }
+  summaries()[0]?.click();
+  expect(
+    [...container.querySelectorAll("details[open] details summary")].map(
+      (node) => node.textContent,
+    ),
+  ).toEqual(["read_task_proffset 0waiting", "read_task_proffset 8192waiting"]);
+  await show([...replayed.messages, page(second)]);
+  expect(summaries().map((node) => node.textContent)).toEqual([
+    "Task PR inspection interrupted · 1 page read",
+  ]);
+});
+
 it("requires a complete inspection chain and keeps open pages when earlier history joins", async () => {
   const first = inspect("a", 0);
   const second = inspect("b", 8192);

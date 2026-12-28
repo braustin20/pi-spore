@@ -267,8 +267,9 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
   A launch says nothing about completion or current progress.
   Consecutive `read_task_pr` calls for one approval ID and version form a separate inspection disclosure.
   It spans `toolUse` messages and paired results within one user turn. Other tools (even hidden checklist
-  updates), prose, interruptions and uncertain identities split inspections. Each attempt keeps its offset,
-  arguments and full output. Failed attempts stay in the summary even after a successful retry. Only matching
+  updates), prose, interruptions and uncertain identities split inspections. Missing results mark the
+  inspection interrupted without splitting its attempts. Each attempt keeps its offset, arguments and
+  full output. Failed attempts stay in the summary even after a successful retry. Only matching
   successful `TaskPrPage` results count, once per offset. Completion needs a consistent total and a chain
   from zero through every `nextOffset` to a final page in the loaded history. Neither evidence text nor a live
   execution preview counts. This describes reads only. `decide_task_pr` always stands alone.
