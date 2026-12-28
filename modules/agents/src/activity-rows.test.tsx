@@ -284,6 +284,175 @@ it("keeps open calls and Thinking through parallel streaming, settlement and a f
   expect(container.textContent).not.toContain("queued");
 });
 
+const proposal = { approvalId: "proposal", version: "a".repeat(64) };
+const inspect = (id: string, offset: number, identity = proposal) => ({
+  ...call(id, "read_task_pr"),
+  arguments: { ...identity, offset },
+});
+function page(read: ReturnType<typeof inspect>) {
+  const nextOffset = read.arguments.offset + 8192;
+  const text = `${"x".repeat(4096)}middle${"y".repeat(4090)}`;
+  return {
+    ...result(read.id),
+    toolName: read.name,
+    details: { ...read.arguments, total: 24576, text, ...(nextOffset < 24576 && { nextOffset }) },
+    content: [{ type: "text", text: `Final page\n${text}` }],
+  };
+}
+
+it("tracks inspection attempts through execution, retry and replay apart from a failed decision", async () => {
+  let chat = emptyChat();
+  async function step(type: string, event = {}) {
+    chat = applyPiEvent(chat, { type, ...event });
+    await show(chat.messages, chat);
+    return summaries()[0]?.textContent;
+  }
+  const read = inspect("first", 0);
+  const tool = { toolCallId: read.id, toolName: read.name, args: read.arguments };
+  await step("agent_start");
+  await step("message_start", { message: batch() });
+  expect(
+    await step("message_update", {
+      assistantMessageEvent: { type: "toolcall_end", contentIndex: 0, toolCall: read },
+    }),
+  ).toContain("Inspecting task PR · 0 pages read · 1 queued");
+  await step("message_end", { message: batch(read) });
+  await step("tool_execution_start", tool);
+  const status = container.querySelector('[role="status"][aria-live="polite"]');
+  expect(status?.closest("details")).toBeNull();
+  expect(status?.textContent).toContain("0 pages read, 1 running");
+  await step("tool_execution_end", { ...tool, result: page(read), isError: false });
+  expect(status?.textContent).toContain("0 pages read, 1 finishing");
+  expect(await step("message_end", { message: page(read) })).toContain(
+    "Inspecting task PR · 1 page read",
+  );
+  const second = inspect("second", 8192);
+  await step("message_end", { message: batch(thought, second) });
+  expect(await step("tool_execution_end", { toolCallId: second.id, isError: true })).toContain(
+    "inspection failed · 1 page read · 1 failed attempt",
+  );
+  await step("message_end", { message: { ...result(second.id), isError: true, details: {} } });
+  expect(container.querySelector("details")?.open).toBe(false);
+  summaries()[0]?.click();
+  const error = container.querySelector<HTMLElement>('[data-call="call:second"] summary');
+  error?.focus();
+  error?.click();
+  const retry = inspect("retry", 8192);
+  expect(await step("message_end", { message: batch(retry) })).toContain(
+    "1 failed attempt · 1 queued",
+  );
+  await step("message_end", { message: page(retry) });
+  const repeat = inspect("repeat", 0);
+  const last = inspect("last", 16384);
+  await step("message_end", { message: batch(repeat, last) });
+  await step("message_end", { message: page(last) });
+  await step("message_end", { message: page(repeat) });
+  await step("message_end", { message: batch(call("decision", "decide_task_pr")) });
+  await step("message_end", { message: { ...result("decision"), isError: true } });
+  await step("agent_settled");
+  await show(JSON.parse(JSON.stringify(chat.messages)));
+  expect(summaries().map((node) => node.textContent)).toEqual([
+    "Task PR inspection complete · 3 pages read · 1 failed attempt",
+    "decide_task_prdecisionerror",
+  ]);
+  expect(document.activeElement).toBe(error);
+  expect(container.querySelector("details[open] details[open]")?.textContent).toContain(
+    "output second",
+  );
+  expect(container.querySelector('[data-call="call:first"]')?.textContent).toContain("middle");
+  expect(
+    [...container.querySelectorAll("details details summary")].map((node) => node.textContent),
+  ).toEqual([
+    "read_task_proffset 0done",
+    "Thinking",
+    "read_task_proffset 8192error",
+    "read_task_proffset 8192done",
+    "read_task_proffset 0done",
+    "read_task_proffset 16384done",
+  ]);
+});
+
+it("requires a complete inspection chain and keeps open pages when earlier history joins", async () => {
+  const first = inspect("a", 0);
+  const second = inspect("b", 8192);
+  const last = inspect("c", 16384);
+  const messages = [first, second, last].flatMap((read) => [batch(read), page(read)]);
+  const history = { start: 4, total: 6, revision: "r", turnCount: 1, markerCount: 1 };
+  await show(messages.slice(4), { history });
+  expect(summaries()[0]?.textContent).toContain("inspection partial · 1 page read");
+  summaries()[0]?.click();
+  const final = container.querySelector<HTMLElement>("details details summary");
+  final?.focus();
+  final?.click();
+  await show(messages, { history: { ...history, start: 0 } });
+  expect(summaries()[0]?.textContent).toContain("inspection complete · 3 pages read");
+  expect(container.querySelector("details[open] details[open] summary")).toBe(
+    document.activeElement,
+  );
+  expect(document.activeElement?.textContent).toContain("offset 16384");
+  const changed = { ...page(last), details: { ...page(last).details, total: 30000 } };
+  await show([...messages.slice(0, -1), changed]);
+  expect(summaries()[0]?.textContent).toContain("inspection partial · 3 pages read");
+  await show([batch(first), page(first), batch(last), page(last)]);
+  expect(summaries()[0]?.textContent).toContain("inspection partial · 2 pages read");
+  await show([
+    ...messages.slice(0, 3),
+    { ...batch(), stopReason: "aborted" },
+    ...messages.slice(4),
+  ]);
+  expect(summaries().map((node) => node.textContent)).toEqual([
+    "Task PR inspection interrupted · 1 page read",
+    "Task PR inspection partial · 1 page read",
+  ]);
+});
+
+it("splits inspections at uncertain identities, other tools, prose, stops and turns", async () => {
+  const mismatch = inspect("mismatch", 0);
+  const segment = (id: string, identity = proposal) => {
+    const read = inspect(id, 0, identity);
+    return [batch(read), page(read)];
+  };
+  const other = { ...proposal, approvalId: "other" };
+  await show(
+    [
+      ...segment("a"),
+      ...segment("b", other),
+      ...segment("c", { ...other, version: "b".repeat(64) }),
+      batch(call("one"), call("two")),
+      result("one"),
+      result("two"),
+      ...segment("d"),
+      batch(call("tasks", "update_tasks")),
+      result("tasks"),
+      ...segment("e"),
+      batch({ type: "text", text: "Now checking" }),
+      ...segment("f"),
+      { ...batch(), stopReason: "stop" },
+      ...segment("g"),
+      { role: "user", content: "Continue" },
+      ...segment("h"),
+      batch(mismatch),
+      { ...page(mismatch), details: { ...page(mismatch).details, approvalId: "other" } },
+      ...segment("i"),
+      batch(call("decision", "decide_task_pr")),
+      result("decision"),
+      batch(call("three")),
+      result("three"),
+    ],
+    { checklist: true },
+  );
+  const partial = "Task PR inspection partial · 1 page read";
+  expect(summaries().map((node) => node.textContent)).toEqual([
+    ...Array(3).fill(partial),
+    "2 actions · 2 reads",
+    ...Array(5).fill(partial),
+    "read_task_prproposalunknown",
+    partial,
+    "decide_task_prdecisiondone",
+    "readthreedone",
+  ]);
+});
+
 const launch = (id: string) => ({
   ...call(id, "run_action"),
   arguments: { name: "test", background: true },

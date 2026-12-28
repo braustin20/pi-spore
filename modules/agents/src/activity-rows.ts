@@ -3,8 +3,11 @@ import {
   type ChatState,
   type ImageRef,
   isImageRef,
+  ReadTaskPr,
   type RunningTool,
+  TaskPrPage,
 } from "@pi-spore/shared";
+import { Check } from "typebox/value";
 
 type Block = Record<string, unknown>;
 
@@ -40,6 +43,7 @@ const decisionTools = new Set([
   "kanban_start_card",
   "open_pr",
   "open_run_pr",
+  "decide_task_pr",
 ]);
 
 function isDecision(name: string, args: Block | undefined, details: Block | undefined) {
@@ -92,21 +96,48 @@ export interface Call {
   images: ImageRef[];
   attention: string | undefined;
   routine: boolean;
+  inspection: (ReadTaskPr & { page?: TaskPrPage }) | undefined;
   state: ReturnType<typeof resultState> | "running" | "queued" | "waiting";
 }
 
 export type ActivityItem = Call | { type: "thinking"; key: string; text: string };
 
-type Part =
-  | { type: "text"; text: string }
-  | { type: "image"; image: ImageRef }
-  | { type: "activity"; items: ActivityItem[] };
+interface ActivityPart {
+  type: "activity";
+  items: ActivityItem[];
+  live?: boolean;
+}
+
+type Part = { type: "text"; text: string } | { type: "image"; image: ImageRef } | ActivityPart;
 
 export interface ActivityRow {
   message: ChatMessage;
   parts: Part[];
   key: string;
   position: number;
+}
+
+function inspectionRead(
+  args: unknown,
+  details: Block | undefined,
+  result: ChatMessage | undefined,
+): Call["inspection"] {
+  if (!Check(ReadTaskPr, args) || !args.approvalId.trim() || !Number.isSafeInteger(args.offset))
+    return;
+  if (result?.toolName !== undefined && result.toolName !== "read_task_pr") return;
+  for (const key of ["approvalId", "version", "offset"] as const) {
+    if (details?.[key] !== undefined && details[key] !== args[key]) return;
+  }
+  if (!result || result.isError) return args;
+  if (result.isError !== false || !Check(TaskPrPage, details)) return;
+  const { offset, nextOffset, total } = details;
+  if (!Number.isSafeInteger(total) || total <= offset) return;
+  if (
+    nextOffset !== undefined &&
+    (!Number.isSafeInteger(nextOffset) || nextOffset <= offset || nextOffset >= total)
+  )
+    return;
+  return { ...args, page: details };
 }
 
 function describeCall(
@@ -133,6 +164,11 @@ function describeCall(
   const payload = outcome ?? (partial as Block | undefined);
   const details = payload?.details as Block | undefined;
   const attention = attentionMarker(name, details);
+  const read = name === "read_task_pr";
+  const inspection =
+    read && typeof block.id === "string" && block.id.trim() && !attention && !images.length
+      ? inspectionRead(block.arguments, details, result)
+      : undefined;
   return {
     type: "call",
     key,
@@ -145,9 +181,11 @@ function describeCall(
         : block.argsText || block.arguments,
     output,
     images,
-    state,
+    state: read && !inspection && state === "done" ? "unknown" : state,
     attention,
+    inspection,
     routine:
+      !read &&
       !interrupted &&
       !attention &&
       !images.length &&
@@ -193,13 +231,16 @@ export function activityRows(
 
   const seen = new Set<string>();
   const rows: ActivityRow[] = [];
-  let group: ActivityItem[] | undefined;
-  // Thinking belongs to its original row unless another routine call follows.
+  let group: { kind: string; part: ActivityPart } | undefined;
+  // Thinking belongs to its original row unless the next call joins this group.
   const pending: { parts: Part[]; item: ActivityItem }[] = [];
   function endGroup() {
     for (const { parts, item } of pending) parts.push({ type: "activity", items: [item] });
     pending.length = 0;
     group = undefined;
+  }
+  function endInspection() {
+    if (group && group.kind !== "routine") endGroup();
   }
   const stopped = (message: ChatMessage) =>
     message.stopReason === "error" || message.stopReason === "aborted";
@@ -211,18 +252,20 @@ export function activityRows(
     const key = `${message.role}-${start + index}`;
     const parts: Part[] = [];
     if (message.role !== "assistant") {
-      if (
-        message.role === "toolResult" &&
-        ((typeof message.toolCallId === "string" && callIds.has(message.toolCallId)) ||
-          (checklist && message.toolName === "update_tasks" && !message.isError))
-      )
-        continue;
+      if (message.role === "toolResult") {
+        if (typeof message.toolCallId === "string" && callIds.has(message.toolCallId)) continue;
+        if (checklist && message.toolName === "update_tasks" && !message.isError) {
+          endInspection();
+          continue;
+        }
+      }
       endGroup();
       rows.push({ message, parts, key, position: start + index });
       continue;
     }
 
     const interrupted = stopped(message);
+    if (interrupted) endInspection();
     for (const [position, block] of blocksOf(message).entries()) {
       if (block.type === "toolCall") {
         if (message === streaming && (typeof block.name !== "string" || !block.name.trim()))
@@ -239,17 +282,24 @@ export function activityRows(
           batch.get(id),
           interrupted,
         );
-        if (checklist && call.name === "update_tasks" && call.routine) continue;
-        if (call.routine && group) {
-          for (const { item } of pending) group.push(item);
+        if (checklist && call.name === "update_tasks" && call.routine) {
+          endInspection();
+          continue;
+        }
+        const kind = call.inspection
+          ? `inspection:${call.inspection.approvalId}:${call.inspection.version}`
+          : call.routine && "routine";
+        if (group && group.kind === kind) {
+          for (const { item } of pending) group.part.items.push(item);
           pending.length = 0;
-          group.push(call);
+          group.part.items.push(call);
         } else {
           endGroup();
-          const items = [call];
-          parts.push({ type: "activity", items });
-          if (call.routine) group = items;
+          const part: ActivityPart = { type: "activity", items: [call] };
+          parts.push(part);
+          if (kind) group = { kind, part };
         }
+        if (call.inspection && call.state === "waiting") endGroup();
         continue;
       }
       if (block.type === "text" || block.type === "thinking") {
@@ -270,12 +320,47 @@ export function activityRows(
       }
     }
     if (endsReply(message)) endGroup();
+    else if (message !== streaming && message.stopReason !== "toolUse") endInspection();
     rows.push({ message, parts, key, position: start + index });
   }
+  if (busy && group) group.part.live = true;
   endGroup();
   return rows.filter(
     ({ message, parts }) => message.role !== "assistant" || parts.length || endsReply(message),
   );
+}
+
+export function inspectionProgress(calls: Call[], active: boolean, live: boolean) {
+  const pages = new Map<number, TaskPrPage>();
+  let failures = 0;
+  let consistent = true;
+  let total: number | undefined;
+  for (const call of calls) {
+    if (call.state === "error") failures++;
+    const page = call.inspection?.page;
+    if (!page) continue;
+    total ??= page.total;
+    const previous = pages.get(page.offset);
+    if (total !== page.total || (previous && previous.nextOffset !== page.nextOffset))
+      consistent = false;
+    pages.set(page.offset, page);
+  }
+
+  // A history window can begin at the final page. Follow only verified forward links.
+  let page = pages.get(0);
+  while (page?.nextOffset !== undefined) page = pages.get(page.nextOffset);
+  const last = calls.at(-1)?.state;
+  function label() {
+    if (active) return "Inspecting task PR";
+    if (last === "waiting") return "Task PR inspection interrupted";
+    if (last === "error") return "Task PR inspection failed";
+    if (consistent && page) return "Task PR inspection complete";
+    return live ? "Inspecting task PR" : "Task PR inspection partial";
+  }
+  return {
+    title: `${label()} · ${pages.size} ${pages.size === 1 ? "page" : "pages"} read`,
+    failure: failures ? `${failures} failed attempt${failures === 1 ? "" : "s"}` : "",
+  };
 }
 
 export function workDuration(calls: Call[]) {
