@@ -453,7 +453,7 @@ function ChatView({
   const [subscription, setSubscription] = useState(0);
   const refresh = useCallback(() => setSubscription((id) => id + 1), []);
   const [dismissed, setDismissed] = useState<number>();
-  const projectId = useChatProject(workspace, bar.selected.workspaceId);
+  const sourceProjectId = useChatProject(workspace, bar.selected.workspaceId);
   const [renaming, setRenaming] = useState(false);
   const [error, setError] = useState<string | undefined>();
   const [draft] = useState(() =>
@@ -808,7 +808,8 @@ function ChatView({
             workspaceId={bar.selected.workspaceId}
             speaker={bar.selected}
             checklist={checklist}
-            projectId={projectId}
+            speakerProjectId={workspace.projectId}
+            sourceProjectId={sourceProjectId}
             disclosures={draft.disclosures}
             messages={chat.messages}
             running={chat.running}

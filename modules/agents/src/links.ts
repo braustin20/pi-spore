@@ -22,6 +22,27 @@ function decodePath(text: string): string {
   }
 }
 
+// Recognize disguised schemes for rejection only. Fold nested ASCII escapes as they
+// complete rather than decoding the whole URL once per layer.
+export function hasArtifactScheme(url: string): boolean {
+  if (!/^[a%\s]/i.test(url)) return false;
+  const prefix: string[] = [];
+  for (const char of url) {
+    if (char === "/") break;
+    prefix.push(char);
+    while (prefix.at(-3) === "%") {
+      const hex = prefix.slice(-2).join("");
+      if (!/^[0-7][0-9a-f]$/i.test(hex)) break;
+      prefix.length -= 3;
+      prefix.push(String.fromCharCode(Number.parseInt(hex, 16)));
+    }
+    if (prefix.at(-1) === ":") {
+      return /^artifact:$/i.test(decodePath(prefix.join("")).replace(/[\s\p{Cc}]/gu, ""));
+    }
+  }
+  return false;
+}
+
 export function artifactReference(url: string): QuestionArtifact | undefined {
   const [, scope, encoded] = /^artifact:(project|workspace)\/(.+)$/.exec(url) ?? [];
   if ((scope !== "workspace" && scope !== "project") || !encoded) return;

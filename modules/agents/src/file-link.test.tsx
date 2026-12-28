@@ -1,9 +1,9 @@
 // @vitest-environment happy-dom
-import type { WebHost } from "@pi-spore/module-api";
+import { type ApiClient, ApiContext, type WebHost } from "@pi-spore/module-api";
 import type { ChatMessage } from "@pi-spore/shared";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { MessageList } from "./messages.js";
 import { agentsWeb } from "./web.js";
 import { type AgentsWeb, AgentsWebKey } from "./web-contract.js";
@@ -18,11 +18,13 @@ const reply = (text: string): ChatMessage => ({
 let container: HTMLElement | undefined;
 afterEach(() => container?.remove());
 
-async function show(text: string) {
+async function show(text: string, api: Partial<ApiClient> = {}) {
   container = document.body.appendChild(document.createElement("div"));
   await act(async () => {
     createRoot(container as HTMLElement).render(
-      <MessageList agentId="a1" workspaceId="w1" messages={[reply(text)]} running={[]} />,
+      <ApiContext value={api as ApiClient}>
+        <MessageList agentId="a1" workspaceId="w1" messages={[reply(text)]} running={[]} />
+      </ApiContext>,
     );
   });
   return container;
@@ -62,14 +64,19 @@ describe("links to Markdown files in a message", () => {
       },
       use: () => ({ setMain() {}, setStatus() {}, addSection() {} }),
     } as unknown as WebHost);
+    const getBlob = vi.fn().mockRejectedValue(new Error("Unexpected image request"));
     const view = await show(
       [
         ...invalid.map((path) => `[bad](artifact:${path})`),
         "![x](artifact:workspace/x.png) [x](ARTIFACT:workspace/x.md) [x](artifact%3Aworkspace/x.md)",
+        "[x](artifact%253Aworkspace/x.md) [x](artifact%253Aworkspace/x.png)",
+        "![x](%2520%2561rtifact%25253aworkspace/x.png) [x](art%09ifact%25%33%41project/a)",
         "[x](javascript:alert) [x](data:text/html,unsafe) [ok](https://example.org)",
       ].join(" "),
+      { getBlob },
     );
-    expect(view.querySelector("button, img, iframe")).toBeNull();
+    expect.soft(view.querySelector("button, img, iframe")).toBeNull();
+    expect.soft(getBlob).not.toHaveBeenCalled();
     expect([...view.querySelectorAll("[href]")].map((a) => a.getAttribute("href"))).toEqual([
       "https://example.org",
     ]);

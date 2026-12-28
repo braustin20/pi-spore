@@ -38,7 +38,13 @@ import { bashSummary } from "./bash-summary.js";
 import { cardHandoff, type Evidence } from "./card-handoff.js";
 import { agentName } from "./chats.js";
 import { ChatImages, ImageRow, LinkedImage, RemoteImage } from "./images-web.js";
-import { artifactReference, isImagePath, keepFileUrls, linkTarget } from "./links.js";
+import {
+  artifactReference,
+  hasArtifactScheme,
+  isImagePath,
+  keepFileUrls,
+  linkTarget,
+} from "./links.js";
 import { elapsed } from "./working-indicator.js";
 
 const time = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
@@ -207,7 +213,7 @@ const MARKDOWN_COMPONENTS: Components = {
 };
 
 const urlTransform: UrlTransform = (url, key, node) => {
-  if (/^(?:%20)*artifact(?::|%3a)/i.test(url)) {
+  if (hasArtifactScheme(url)) {
     return key === "href" && node.tagName === "a" && url.startsWith("artifact:") ? url : undefined;
   }
   return keepFileUrls(url, defaultUrlTransform);
@@ -667,7 +673,8 @@ export function MessageList({
   workspaceId,
   speaker,
   checklist = false,
-  projectId,
+  speakerProjectId,
+  sourceProjectId,
   disclosures,
   history,
   messages,
@@ -683,7 +690,8 @@ export function MessageList({
   workspaceId: string;
   speaker?: Agent;
   checklist?: boolean;
-  projectId?: string | undefined;
+  speakerProjectId?: string;
+  sourceProjectId?: string | undefined;
   disclosures?: { revision: string; origin: number; open: Set<string> };
   history?: ChatWindow | undefined;
   messages: readonly ChatMessage[];
@@ -695,7 +703,10 @@ export function MessageList({
   /** What to show under a reply that ends a run. */
   footer?: (message: ChatMessage) => ReactNode;
 }) {
-  const source = useMemo(() => ({ workspaceId, projectId }), [workspaceId, projectId]);
+  const source = useMemo(
+    () => ({ workspaceId, projectId: sourceProjectId }),
+    [workspaceId, sourceProjectId],
+  );
   const start = history?.start ?? 0;
   const [saved] = useState(() =>
     disclosures?.revision === (history?.revision ?? "")
@@ -706,10 +717,10 @@ export function MessageList({
     if (disclosures && history) Object.assign(disclosures, saved);
   }, [disclosures, history, saved]);
   const remember = useDisclosures(saved.open);
-  const identity = speaker && projectId && (
+  const identity = speaker && speakerProjectId && (
     <>
       <AgentSpore
-        projectId={projectId}
+        projectId={speakerProjectId}
         {...(speaker.role === "planner"
           ? { kind: "project" as const }
           : { kind: "workspace" as const, id: workspaceId })}

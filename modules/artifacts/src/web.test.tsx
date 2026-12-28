@@ -317,7 +317,8 @@ describe("a file a question links", () => {
 });
 
 describe("artifact links in conversations", () => {
-  async function chat(text: string, inspect = false) {
+  async function chat(text: string, inspectedWorkspace?: Promise<unknown>) {
+    const inspect = !!inspectedWorkspace;
     let Pane!: ComponentType<WorkspaceMainProps>;
     let agents!: AgentsWeb;
     agentsWeb.setup({
@@ -363,8 +364,7 @@ describe("artifact links in conversations", () => {
         getBlob,
         get: async (path) => {
           if (path === "agents/stage") return { agent };
-          if (path === "workspaces/lane")
-            return { workspace: { ...workspace, id: "lane", projectId: "other" } };
+          if (path === "workspaces/lane") return inspectedWorkspace;
           return { agents: [agent] };
         },
         send: async () => ({}),
@@ -374,7 +374,7 @@ describe("artifact links in conversations", () => {
               type: "snapshot",
               agent,
               chat: {
-                messages: [{ role: "assistant", content: [{ type: "text", text }] }],
+                messages: [{ role: "assistant", timestamp: 0, content: [{ type: "text", text }] }],
                 running: [],
                 busy: false,
                 queue: { steering: [], followUp: [] },
@@ -400,10 +400,27 @@ describe("artifact links in conversations", () => {
     [...document.querySelectorAll("button")].find((b) => b.textContent?.includes(name));
   const click = async (name: string) => act(async () => button(name)?.click());
 
+  it("keeps the inspected speaker but not project links while the workspace lookup is pending or failed", async () => {
+    const lookup = Promise.withResolvers<unknown>();
+    const { view } = await chat("[Plan](artifact:project/a.md)", lookup.promise);
+    const time = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+    function checkTranscript() {
+      const transcript = view.querySelector("[data-transcript]");
+      expect(transcript?.textContent).toContain("Plan");
+      expect(transcript?.querySelector("a, button")).toBeNull();
+      const speaker = transcript?.querySelector("[data-speaker]");
+      expect.soft(speaker?.querySelector("img")).toBeTruthy();
+      expect.soft(speaker?.textContent).toBe(`Worker${time.format(0)}`);
+    }
+    checkTranscript();
+    await act(async () => lookup.reject(new Error("Workspace unavailable")));
+    checkTranscript();
+  });
+
   it("opens current files from the inspected stage, not the surrounding project or workspace, and downloads only on request", async () => {
     const { view, getBlob } = await chat(
       "[Lie](artifact:workspace/reports/a%20b.html) [Lie](artifact:project/a.md)",
-      true,
+      Promise.resolve({ workspace: { ...workspace, id: "lane", projectId: "other" } }),
     );
     expect(view.textContent).not.toContain("Lie");
     expect(button("a b.html")?.textContent).toContain("Workspace artifact");
