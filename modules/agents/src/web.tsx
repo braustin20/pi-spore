@@ -36,6 +36,7 @@ import {
   useState,
 } from "react";
 import Type from "typebox";
+import { ChatChecklist } from "./chat-checklist.js";
 import { EarlierMessages, TurnRail } from "./chat-history.js";
 import { ChatPicker } from "./chat-picker.js";
 import { CHAT_WIDTHS, useChatWidth } from "./chat-width.js";
@@ -539,6 +540,8 @@ function ChatView({
   const compacting = chat.compactingSince !== undefined;
   const busy = compacting || chat.busy || agent?.status === "busy";
   const older = agent?.kind === "worker" && !agent.active;
+  const checklist =
+    !workspace.planner && bar.selected.kind === "worker" && bar.selected.role === "orchestrator";
   const active = !inspection && workspace.state === "active" && agent?.active === true;
 
   const canCompact = !busy && active;
@@ -682,6 +685,7 @@ function ChatView({
   return (
     <section aria-label="Chat" className="@container relative flex min-w-0 flex-1 flex-col">
       <AppHeader actions={phone && !renaming && actions} title={form || navigation} />
+      {checklist && <ChatChecklist agentId={agentId} className={column} style={columnStyle} />}
 
       <div
         ref={follow.ref}
@@ -781,6 +785,7 @@ function ChatView({
             agentId={agentId}
             workspaceId={bar.selected.workspaceId}
             speaker={bar.selected}
+            checklist={checklist}
             projectId={workspace.projectId}
             disclosures={draft.disclosures}
             messages={chat.messages}

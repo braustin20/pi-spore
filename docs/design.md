@@ -156,6 +156,10 @@ Status colors are kept apart from the accent, so "selected" never reads as "ok" 
   Original brief opens the full Markdown. Project context, when supplied, shows private evidence as it was
   at handoff, including coverage and limits. Each source shows its status and origin and opens to just its
   excerpt as plain text. All start closed. A queued handoff keeps its follow-up label.
+- **Chat tasks:** when an orchestrator or coordinator shares a list, it sits above that chat's transcript.
+  The summary shows completed and total tasks. Expand it for the full activity line, active count and ordered
+  tasks. Each row names its state beside an icon. Lane links open the corresponding workspaces. Long lists
+  scroll separately. The list folds when all tasks finish and can be reopened. Clearing it removes the panel.
 - **Phone chats:** a single truncated title in the app bar names the project or workspace for the main chat,
   or the selected conversation otherwise. Tap it or the chevron to open the same picker as a bottom sheet.
   Projects & agents and Workspaces follow the chats. The context percentage opens token details when known.

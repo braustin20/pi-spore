@@ -187,7 +187,7 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     values: Pi can change effort on a model switch. A failed list refresh leaves the confirmed selection in place.
     Picking a model returns to the overview. Dragging effort sends one change on release. Neither edits role defaults.
   - The chat view is keyed by chat id. Live snapshots and width changes keep the same composer, chat panels
-    and scroll box. Chat uses only `agent-recent:<id>` (section 15). Show earlier messages requests one
+    and scroll box. The transcript uses `agent-recent:<id>` (section 15). Show earlier messages requests one
     preceding page. A paused chat keeps its loaded window in tab memory across a switch. A fresh snapshot
     replaces the live state and reuses the contiguous prefix on the same revision. On a stale read the view
     resubscribes. A different revision or a gap resets to recent messages with a notice.
@@ -344,6 +344,10 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     not instructions, approvals, cards, dependencies or gates.
     `agents_agents.tasks` holds the latest list as JSON or NULL for no list. New chats start empty. A handover
     does not move the list; earlier chats retain their own lists until chat retention removes them.
+    The viewed orchestrator or coordinator chat subscribes to `agent-tasks:<id>` (section 15) independently
+    of transcript loading. Its checklist uses only these full snapshots. It keeps the reader's toggle across
+    updates and reconnects, folds on completion and opens for unfinished work. Routine `update_tasks` calls
+    and results stay in Pi history but not in the chat display. Errors remain visible.
   - `ask_project_agent` `{ question, scope, cardId?, disposition? }`, only in an ordinary orchestrator or current
     coordinator chat, not in a helper: posts `POST /api/bridge/project-questions` with the tool call id as receipt,
     returns the receipt and ends the turn. The question and later advice are untrusted, not user permission. `cardId` may be
