@@ -2,7 +2,7 @@
 import { AgentsWebKey } from "@pi-spore/mod-agents/web";
 import { type WorkspaceStatus, WorkspaceViewKey } from "@pi-spore/mod-workspaces/web";
 import { type ApiClient, ApiContext, type WebHost, type WebPage } from "@pi-spore/module-api";
-import type { Inbox, Question, RunningItem } from "@pi-spore/shared";
+import { type Inbox, type Question, type RunningItem, TASK_PR_PRIVACY } from "@pi-spore/shared";
 import { Toaster, TooltipProvider } from "@pi-spore/ui";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -575,12 +575,19 @@ it("waits for takeover of the displayed task proposal before enabling manual app
           state: "open",
           createdAt: 1,
           subject: { workspaceId: "W1", title: "New map", body: "Changes", base: "main" },
-          taskPr: { approvalId: "pr", version, state, at: 1, plannerId: "planner" },
+          taskPr: {
+            approvalId: "pr",
+            version,
+            state,
+            at: 1,
+            plannerId: "planner",
+            ...(state === "manual" && { reason: TASK_PR_PRIVACY }),
+          },
         },
       },
     ],
   });
-  const { click, choice, send, later } = await renderInbox(show("pending"));
+  const { click, choice, send, later, container } = await renderInbox(show("pending"));
   await click(choice("Publish map"));
   expect(() => choice("Approve")).toThrow();
   await click(choice("Take over"));
@@ -589,6 +596,7 @@ it("waits for takeover of the displayed task proposal before enabling manual app
   });
   expect(choice("Take over").disabled).toBe(true);
   await later(show("manual"));
+  expect(container.textContent).toContain(TASK_PR_PRIVACY);
   expect(choice("Approve").disabled).toBe(false);
   expect(() => choice("Take over")).toThrow();
 });

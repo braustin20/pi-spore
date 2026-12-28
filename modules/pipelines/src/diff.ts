@@ -24,6 +24,7 @@ export interface AddedLines {
 export interface DiffRender {
   text: string;
   added?: AddedLines;
+  comparisonFiles?: FileDiff[];
   inventory?: {
     from: string;
     to: string;
@@ -83,6 +84,7 @@ async function section(
   location: WorkspaceLocation,
   scope: ChangeScope | ChangeComparison,
   title: string,
+  comparisonFiles?: FileDiff[],
 ): Promise<Section> {
   const listed =
     "kind" in scope
@@ -99,6 +101,7 @@ async function section(
   let complete = "kind" in scope ? !listed.truncated && !shown.length : shown.length > 0;
   for (const file of shown) {
     const diff = await ops.diff(location, scope, file, LIMITS);
+    comparisonFiles?.push(diff);
     if (diff.note) notes.set(file.path, diff.note);
     else if (
       !diff.hunks.length &&
@@ -135,9 +138,17 @@ export async function renderDiff(
   location: WorkspaceLocation,
   base: string | undefined,
   comparison?: ChangeComparison,
+  keepFiles = false,
 ): Promise<DiffRender> {
+  const comparisonFiles: FileDiff[] | undefined = keepFiles ? [] : undefined;
   const committed = base
-    ? await section(ops, location, comparison ?? { kind: "line", base }, `Committed since ${base}`)
+    ? await section(
+        ops,
+        location,
+        comparison ?? { kind: "line", base },
+        `Committed since ${base}`,
+        comparisonFiles,
+      )
     : NO_COMMITS;
   const uncommitted = await section(
     ops,
@@ -155,6 +166,7 @@ export async function renderDiff(
   };
   if (comparison && committed.complete && uncommitted.complete) {
     const { from, to, files } = comparison;
+    if (comparisonFiles) result.comparisonFiles = comparisonFiles;
     result.inventory = {
       from,
       to,
