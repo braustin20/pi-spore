@@ -2130,6 +2130,78 @@ describe("runtime sessions", () => {
     },
   );
 
+  it("protects a retained receipt until its delayed queue snapshot or session exit", async () => {
+    const home = join(scratch, "home");
+    const fake = memoryRuntime();
+    const probe = agentsProbe();
+    await setup(fake.options, {}, { home }, [probe.module]);
+    const { agentId: id, workspaceId } = await makeAgent();
+    const manager = agentsModule.manager();
+    const outcomes: string[] = [];
+    probe.agents().onChange((agent, change, settled) => {
+      if (agent === id && change === "status" && settled) outcomes.push(settled);
+    });
+    await manager.prompt(id, "queued", "followUp", [], undefined, true);
+    const emit = fake.sessions.get(id);
+    if (!emit) throw new Error("Missing session");
+    emit({ kind: "started" });
+    emit({ kind: "finished", outcome: "completed", retainsQueue: true });
+    expect.soft(interruptionMark(id)).toBe(1);
+    expect.soft(manager.isWorking(id)).toBe(true);
+    emit({ kind: "queue", steering: [], followUp: ["queued"] });
+    emit({ kind: "queue", steering: [], followUp: [] });
+    emit({ kind: "started" });
+    emit({ kind: "finished", outcome: "completed", retainsQueue: true });
+    expect.soft(outcomes).toEqual(["reported", "continued"]);
+    expect(manager.isWorking(id)).toBe(false);
+    expect(interruptionMark(id)).toBe(0);
+
+    await manager.prompt(id, "queued");
+    emit({ kind: "finished", outcome: "cancelled", retainsQueue: true });
+    expect.soft(interruptionMark(id)).toBe(1);
+    await expect.soft(manager.prompt(id, "handled")).rejects.toThrow(/queue/);
+    const replace = await server.request("POST", "/api/agents/chats", {
+      workspaceId,
+      kind: "worker",
+    });
+    const close = await server.request("POST", `/api/agents/${id}/close`);
+    expect.soft(replace.status).toBe(409);
+    expect.soft(close.status).toBe(409);
+    emit({ kind: "exit", reason: "lost" });
+    server.close();
+    await setup(fake.options, {}, { home, firstId: 100 });
+    expect(agentsModule.manager().view(id)).toMatchObject({
+      status: "stopped",
+      error: expect.stringContaining("interrupted"),
+    });
+    expect(fake.prompts).toEqual(["queued", "queued"]);
+  });
+
+  it("drains retained image prompts when the queue reports only their text", async () => {
+    const fake = memoryRuntime(["images", "queue"]);
+    const probe = agentsProbe();
+    await setup(fake.options, {}, {}, [probe.module]);
+    const { agentId: id } = await makeAgent();
+    const manager = agentsModule.manager();
+    const image = { type: "image" as const, data: FAKE_PNG, mimeType: "image/png" };
+    await manager.prompt(id, "queued", "followUp", [image], undefined, true);
+    fake.accept.resolve("queued");
+    await manager.prompt(id, "pending", "followUp", [image]);
+    const emit = fake.sessions.get(id);
+    if (!emit) throw new Error("Missing session");
+    emit({ kind: "finished", outcome: "cancelled", retainsQueue: true });
+    const outcomes: string[] = [];
+    probe.agents().onChange((agent, change, settled) => {
+      if (agent === id && change === "status" && settled) outcomes.push(settled);
+    });
+    emit({ kind: "queue", steering: [], followUp: ["queued", "pending"] });
+    emit({ kind: "queue", steering: [], followUp: [] });
+    emit({ kind: "finished", outcome: "completed", retainsQueue: true });
+    expect.soft(manager.isWorking(id)).toBe(false);
+    expect.soft(interruptionMark(id)).toBe(0);
+    expect(outcomes).toEqual(["continued"]);
+  });
+
   it("records dispatch before acceptance and keeps an interrupted prompt stopped on restart", async () => {
     const home = join(scratch, "home");
     const fake = memoryRuntime(["queue"]);

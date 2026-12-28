@@ -45,8 +45,9 @@ See [ADR 0270](decisions/0270-runtime-sessions.md).
   without that mark, including a missing pre-upgrade file, blocks resume rather than starting a new chat.
   The manager sets `interrupted` before dispatch, not on acceptance. A refusal or handled command
   releases only its own pending dispatch. A queued receipt and its queue update can arrive in either
-  order. Both steering and follow-up work stay protected until settlement. If the process or server dies
-  first, the restored chat is stopped with an interruption notice. Reading history never sends another prompt.
+  order. If a turn ends but the runtime retains its queue, steering and follow-up receipts stay protected
+  even before the first queue update. If the process or server dies with work pending, the restored chat
+  is stopped with an interruption notice. Reading history never sends another prompt.
   Durable delivery is separate: a pending row can retry after restart, even if the runtime accepted it
   before the server could commit its receipt (section 6). Stages keep the pipeline's report and continuation
   protocol (section 8).

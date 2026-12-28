@@ -1369,6 +1369,7 @@ export class AgentManager {
       (prompt) => prompt.followUp === followUp && prompt.disposition !== "started",
     );
     const prompt =
+      candidates.find((candidate) => candidate.message === label) ??
       candidates.find((candidate) => candidate.queueLabel === label) ??
       (candidates.length === 1 ? candidates[0] : undefined);
     if (prompt) live.pendingPrompts.splice(live.pendingPrompts.indexOf(prompt), 1);
@@ -1499,12 +1500,17 @@ export class AgentManager {
     } else if (event.kind === "finished") {
       delete live.cancelling;
       live.permissions.clear();
-      // A terminal event can precede both the start event and the dispatch receipt.
-      if (!wasStarted || live.awaitingStartMessage) live.pendingPrompts.shift();
-      live.pendingPrompts = live.pendingPrompts.filter((prompt) => prompt.disposition !== "queued");
-      if (!event.retainsQueue && hasQueue(live)) {
+      // A finish can precede the start or receipt, but a queued receipt belongs to a later turn.
+      if (!wasStarted || live.awaitingStartMessage) {
+        const index = live.pendingPrompts.findIndex((prompt) => prompt.disposition !== "queued");
+        if (index >= 0) live.pendingPrompts.splice(index, 1);
+      }
+      if (!event.retainsQueue) {
+        live.pendingPrompts = live.pendingPrompts.filter(
+          (prompt) => prompt.disposition !== "queued",
+        );
         live.followUpContinuations.length = 0;
-        this.project(live, { kind: "queue", steering: [], followUp: [] });
+        if (hasQueue(live)) this.project(live, { kind: "queue", steering: [], followUp: [] });
       }
       live.priorInterruption = false;
       this.markInterrupted(live, live.pendingPrompts.length > 0 || hasQueue(live));
