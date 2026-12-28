@@ -1,6 +1,11 @@
 // @vitest-environment happy-dom
 import { type ApiClient, ApiContext, type WebHost } from "@pi-spore/module-api";
-import type { CalibrationResponse, RoutingDecision, TokenUseRow } from "@pi-spore/shared";
+import type {
+  CalibrationResponse,
+  RoutingDecision,
+  TokenUseRow,
+  UsagePlan,
+} from "@pi-spore/shared";
 import type { ComponentType } from "react";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
@@ -39,7 +44,7 @@ afterEach(() => {
 
 async function renderPage(
   over: Partial<CalibrationResponse>,
-  lists: { tokens?: TokenUseRow[]; decisions?: RoutingDecision[] } = {},
+  lists: { tokens?: TokenUseRow[]; decisions?: RoutingDecision[]; plans?: UsagePlan[] } = {},
 ) {
   let page: ComponentType | undefined;
   usageWeb.setup({
@@ -55,7 +60,7 @@ async function renderPage(
     get: async (path: string) => {
       if (path === "usage/plans") {
         return {
-          plans: [],
+          plans: lists.plans ?? [],
           warnings: [],
           thresholds: { weekly: 0.9, fiveHour: 0.9 },
           maxAgeMinutes: 10,
@@ -91,6 +96,35 @@ async function renderPage(
     );
   return { sent, pageButton, dialogButton };
 }
+
+it("shows Ultra without a meter before any request and separates a stale rejection from a new sign-in error", async () => {
+  await renderPage({});
+  expect(container?.textContent).toContain("Google AI Ultra");
+  expect(container?.textContent).toContain("Remaining unknown");
+  container?.remove();
+  await renderPage(
+    {},
+    {
+      plans: [
+        {
+          plan: "google-ai-ultra",
+          source: "Pi message_end",
+          seenAt: 3_700_000,
+          ageMs: 0,
+          windows: [],
+          ultra: {
+            result: "sign-in",
+            stale: false,
+            exhaustion: { seenAt: 0, estimatedResetAt: 3_600_000, stale: true },
+          },
+        },
+      ],
+    },
+  );
+  expect(container?.textContent).toContain("Exhausted (stale)");
+  expect(container?.textContent).toContain("Estimated reset");
+  expect(container?.textContent).toContain("/login google-ai-ultra");
+});
 
 describe("calibration buttons", () => {
   it("offers no Apply suggested bar when the suggestion equals the bar or is absent", async () => {

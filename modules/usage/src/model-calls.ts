@@ -9,6 +9,7 @@ import {
   type RoutingRecord,
   readRecords,
   routingFile,
+  ULTRA,
 } from "@pi-spore/router";
 import type { CallStats, PipelineRun, PipelineTurn } from "@pi-spore/shared";
 
@@ -263,7 +264,7 @@ function insertParams(host: ServerHost, call: CallValues): SqlValue[] {
     decodeTps,
     call.stopReason,
     // Code points, so a cut never splits a surrogate pair.
-    call.errorMessage === undefined
+    call.provider === ULTRA || call.errorMessage === undefined
       ? null
       : Array.from(call.errorMessage).slice(0, ERROR_LENGTH).join(""),
     call.local ? 1 : 0,

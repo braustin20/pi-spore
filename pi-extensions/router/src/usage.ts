@@ -1,7 +1,9 @@
 import { mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import Type, { type Static } from "typebox";
+import { Check } from "typebox/value";
 import { parse } from "./settings.js";
+import { ULTRA, UltraSnapshot, ultraReading } from "./ultra.js";
 
 /**
  * Plan windows seen in provider responses. One file per plan, `<home>/usage/<plan>.json`, replaced with an
@@ -28,7 +30,7 @@ export const PlanSnapshot = Type.Object({
 });
 
 export type WindowSnapshot = Static<typeof WindowSnapshot>;
-export type PlanSnapshot = Static<typeof PlanSnapshot>;
+export type PlanSnapshot = Static<typeof PlanSnapshot> & { ultra?: UltraSnapshot["ultra"] };
 
 /** Windows parsed from one response, before they are merged into the stored snapshot. */
 export interface PlanReading {
@@ -230,7 +232,23 @@ export async function readPlan(home: string, plan: string): Promise<PlanSnapshot
   } catch {
     throw new Error(`${path} is not valid JSON`);
   }
-  return parse(PlanSnapshot, value, path);
+  if (plan === ULTRA) {
+    if (!Check(UltraSnapshot, value)) throw new Error(`Invalid Google AI Ultra snapshot: ${path}`);
+    const { result, exhaustion } = value.ultra;
+    if (
+      (result === "exhausted" && exhaustion?.seenAt !== value.seenAt) ||
+      (exhaustion &&
+        (result === "success" ||
+          exhaustion.seenAt > value.seenAt ||
+          (exhaustion.estimatedResetAt !== undefined &&
+            exhaustion.estimatedResetAt <= exhaustion.seenAt)))
+    )
+      throw new Error(`Inconsistent Google AI Ultra snapshot: ${path}`);
+    return value;
+  }
+  const snapshot = parse(PlanSnapshot, value, path);
+  if (snapshot.plan !== plan) throw new Error(`Wrong plan in ${path}`);
+  return snapshot;
 }
 
 /** Every stored plan snapshot, by plan name. A file that does not read is listed in `errors` with the reason. */
@@ -280,8 +298,33 @@ export async function writeReading(
     seenAt: now,
     windows,
   };
+  return writeSnapshot(home, snapshot);
+}
+
+export async function recordUltraMessage(
+  home: string,
+  message: unknown,
+  now: number,
+): Promise<void> {
+  const ultra = ultraReading(message, now);
+  if (!ultra) return;
+  // Only another monthly rejection or a completed request changes the exhaustion clock.
+  if (ultra.result !== "success" && !ultra.exhaustion) {
+    const previous = (await readPlan(home, ULTRA))?.ultra?.exhaustion;
+    if (previous && previous.seenAt <= now) ultra.exhaustion = previous;
+  }
+  await writeSnapshot(home, {
+    plan: ULTRA,
+    source: "Pi message_end",
+    seenAt: now,
+    windows: {},
+    ultra,
+  } satisfies UltraSnapshot);
+}
+
+async function writeSnapshot(home: string, snapshot: PlanSnapshot): Promise<PlanSnapshot> {
   await mkdir(usageDir(home), { recursive: true });
-  const path = planFile(home, reading.plan);
+  const path = planFile(home, snapshot.plan);
   const temp = `${path}.${process.pid}.tmp`;
   await writeFile(temp, `${JSON.stringify(snapshot, null, 2)}\n`);
   await rename(temp, path);

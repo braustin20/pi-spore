@@ -3,7 +3,8 @@
 - Status: Accepted; changed by [0213](0213-router-reads-measured-local-speed.md) for when the local target takes a task;
   eager catalog failure superseded by [0217](0217-validate-the-selected-route.md); rung selection amended by
   [0255](0255-route-by-remaining-judgment.md); local eligibility and pinning amended by
-  [0256](0256-reviewed-local-implementation.md); reviewer tiers amended by [0257](0257-tier-independent-review.md).
+  [0256](0256-reviewed-local-implementation.md); reviewer tiers amended by [0257](0257-tier-independent-review.md);
+  Ultra plan identity and fallback amended by [0266](0266-google-ultra-allowance.md).
 - Date: 2026-11-08
 - Requirements: R4.1, R4.2, R4.3, R4.4, R4.7, R4.9, R4.10, R18
 - Supersedes: the tier list defaults of ADR 0023, the spill list of ADR 0024, and the `router.cloud` setting of

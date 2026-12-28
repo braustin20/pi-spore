@@ -17,6 +17,7 @@ import {
   ladderChoice,
   type Route,
   type Rung,
+  usageKey,
 } from "./decide.js";
 import { contentText, estimateTokens } from "./estimate.js";
 import { hasImages, reviewedInputs } from "./inputs.js";
@@ -40,12 +41,14 @@ import {
   thinkingLevelIssue,
 } from "./settings.js";
 import { measureLocal, readRouterStats } from "./stats.js";
+import { ULTRA, ultraView } from "./ultra.js";
 import {
   type PlanState,
   planState,
   readHeaders,
   readPlan,
   readStreamEvent,
+  recordUltraMessage,
   writeReading,
 } from "./usage.js";
 
@@ -114,12 +117,6 @@ function workerBrief(message: string): string {
 const errorText = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
 
-/** The first ladder's entry on a rung: where direct requests and the router's own errors go. */
-function firstLadderEntry(settings: RouterSettings, rung: Rung) {
-  const { plan, rungs } = settings.ladders[0] as RouterSettings["ladders"][number];
-  return { plan, entry: rungs[rung - 1] as LadderEntry, setting: ladderPath(0, rung - 1) };
-}
-
 /** The fields of a decision that every routing record carries. */
 function decisionFields(decision: Decision) {
   return {
@@ -145,6 +142,10 @@ function lookup(ctx: ExtensionContext, ref: string): Model<Api> | undefined {
 }
 
 const ladderPath = (i: number, j: number) => `router.ladders[${i}].rungs[${j}]`;
+function ladderEntry(settings: RouterSettings, rung: Rung, index = 0) {
+  const { plan, rungs } = settings.ladders[index] as RouterSettings["ladders"][number];
+  return { plan, entry: rungs[rung - 1] as LadderEntry, setting: ladderPath(index, rung - 1) };
+}
 const localPath = (i: number) => `router.localTargets[${i}]`;
 const missingModel = (setting: string, ref: string) =>
   `${setting}.model ${ref} is not in Pi's model catalog`;
@@ -232,6 +233,10 @@ export class Router {
     if (reading) await writeReading(this.deps.home, reading, this.deps.now());
   }
 
+  async onMessageEnd(message: unknown): Promise<void> {
+    await recordUltraMessage(this.deps.home, message, this.deps.now());
+  }
+
   /** Frees this process's local slots: the run is over, so another session may use the target. */
   async releaseAll(): Promise<void> {
     const paths = [...this.held.values()];
@@ -251,14 +256,16 @@ export class Router {
 
     if (request.reason === "direct") {
       // Compaction summaries and other side requests: stay on the model that answered last.
-      const { entry, setting } = firstLadderEntry(settings, 1);
-      if (!request.previous) return checkedRoute(ctx, setting, entry.model, entry.thinking);
+      if (!request.previous) {
+        const { entry, setting } = await this.fallbackEntry(settings, 1);
+        return checkedRoute(ctx, setting, entry.model, entry.thinking);
+      }
       const { model, thinkingLevel } = request.previous;
       return checkedRoute(
         ctx,
         "previous response",
         `${model.provider}/${model.id}`,
-        thinkingLevel ?? state?.thinking ?? entry.thinking,
+        thinkingLevel ?? state?.thinking ?? ladderEntry(settings, 1).entry.thinking,
         SESSION_HINT,
       );
     }
@@ -517,14 +524,32 @@ export class Router {
     };
   }
 
-  /** The router's own failure: send the request to the first ladder's rung 3, pin the session there, and record why. */
+  private async fallbackEntry(settings: RouterSettings, rung: Rung) {
+    let index = 0;
+    const reasons: string[] = [];
+    // Preserve first-ladder fallback unless it could bypass a confirmed Ultra rejection.
+    if (settings.ladders.some(({ rungs }) => rungs[rung - 1]?.model.startsWith(`${ULTRA}/`))) {
+      const plans = await this.planStates(settings);
+      if (plans[ULTRA]?.room === "full") {
+        const choice = ladderChoice(settings, rung, plans);
+        if (!choice.model) throw new NoRoomError(`No plan has room: ${choice.reasons.join("; ")}`);
+        index = settings.ladders.findIndex(
+          ({ plan, rungs }) => plan === choice.plan && rungs[rung - 1]?.model === choice.model,
+        );
+        reasons.push(...choice.reasons);
+      }
+    }
+    return { ...ladderEntry(settings, rung, index), reasons };
+  }
+
+  /** The router's own failure: pin the session to rung 3 and record why. */
   private async fallBack(
     request: RouterRequest,
     { ctx, settings, warnings }: Routing,
     error: unknown,
   ): Promise<ModelRoute<RouterState>> {
-    const { plan, entry, setting } = firstLadderEntry(settings, 3);
-    const reasons = [`router error: ${errorText(error)}`, ...warnings];
+    const { plan, entry, setting, reasons: skipped } = await this.fallbackEntry(settings, 3);
+    const reasons = [`router error: ${errorText(error)}`, ...skipped, ...warnings];
     const route = checkedRoute(
       ctx,
       setting,
@@ -593,7 +618,13 @@ export class Router {
   }
 
   private async planStates(settings: RouterSettings): Promise<Record<string, PlanState>> {
-    const names = [...new Set(settings.ladders.map((ladder) => ladder.plan))].sort();
+    const names = new Set<string>();
+    for (const { plan, rungs } of settings.ladders) {
+      for (const entry of rungs) {
+        const key = usageKey(plan, entry.model);
+        if (key) names.add(key);
+      }
+    }
     const options = {
       maxAgeMs: settings.usageMaxAgeMinutes * 60_000,
       weekly: settings.pressure.weekly,
@@ -601,9 +632,21 @@ export class Router {
     };
     const now = this.deps.now();
     const states: Record<string, PlanState> = {};
-    for (const plan of names) {
+    for (const plan of [...names].sort()) {
       try {
-        states[plan] = planState(plan, await readPlan(this.deps.home, plan), now, options);
+        const snapshot = await readPlan(this.deps.home, plan);
+        if (plan === ULTRA && snapshot) {
+          const view = ultraView(snapshot, now, options.maxAgeMs);
+          const full = view?.exhaustion && !view.exhaustion.stale;
+          states[plan] = {
+            plan,
+            room: full ? "full" : "unknown",
+            pressure: false,
+            notes: [`${plan}: ${full ? "monthly allowance exhausted" : "remaining unknown"}`],
+          };
+        } else {
+          states[plan] = planState(plan, snapshot, now, options);
+        }
       } catch (error) {
         states[plan] = {
           plan,

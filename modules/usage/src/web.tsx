@@ -297,6 +297,54 @@ function CalibrationPanel({
   );
 }
 
+const observationTime = (at: number) =>
+  new Date(at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+
+function UltraPanel({ plan }: { plan: UsagePlan | undefined }) {
+  const latest = plan?.ultra;
+  const exhaustion = latest?.exhaustion;
+  const reset = exhaustion?.estimatedResetAt;
+  const result =
+    latest &&
+    {
+      success: "Request succeeded",
+      exhausted: "Monthly allowance exhausted",
+      "sign-in": "Sign-in required · run /login google-ai-ultra in Pi",
+      transient: "Temporary rate limit",
+      unknown: "Allowance status unknown",
+    }[latest.result];
+  return (
+    <Panel className="md:col-span-2">
+      <PanelHeader title="Google AI Ultra" className="flex-wrap">
+        {plan && <span className="text-xs text-muted">seen {formatAge(plan.ageMs)}</span>}
+      </PanelHeader>
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        <span>Monthly coding-agent allowance · Remaining unknown</span>
+        {exhaustion && (
+          <Chip tone={exhaustion.stale ? "warn" : "fail"}>
+            {exhaustion.stale ? "Exhausted (stale)" : "Exhausted"}
+          </Chip>
+        )}
+        {reset !== undefined && <span>Estimated reset: {observationTime(reset)}</span>}
+      </div>
+      <p className="mt-2 mb-0 text-xs text-muted">
+        {latest ? (
+          <>
+            Last Pi request: {result}
+            {latest.stale && " (stale)"}.
+            {exhaustion && latest.result !== "exhausted" && (
+              <> Exhaustion reported {observationTime(exhaustion.seenAt)}.</>
+            )}
+          </>
+        ) : (
+          "No Ultra request seen by the Pi router yet."
+        )}{" "}
+        Pi does not report a balance.
+      </p>
+    </Panel>
+  );
+}
+
 function PlanPanel({
   plan,
   now,
@@ -623,14 +671,16 @@ function UsagePage() {
       {data && (
         <>
           <div className="grid gap-4 md:grid-cols-2">
-            {data.plans.plans.map((plan) => (
-              <PlanPanel
-                key={plan.plan}
-                plan={plan}
-                now={data.loadedAt}
-                thresholds={data.plans.thresholds}
-              />
-            ))}
+            {data.plans.plans
+              .filter((plan) => !plan.ultra)
+              .map((plan) => (
+                <PlanPanel
+                  key={plan.plan}
+                  plan={plan}
+                  now={data.loadedAt}
+                  thresholds={data.plans.thresholds}
+                />
+              ))}
             {["claude", "codex"]
               .filter((plan) => !knownPlans.has(plan))
               .map((plan) => (
@@ -642,10 +692,11 @@ function UsagePage() {
                   </p>
                 </Panel>
               ))}
+            <UltraPanel plan={data.plans.plans.find((plan) => plan.ultra)} />
           </div>
           <p className="m-0 text-xs text-muted">
-            Numbers older than {data.plans.maxAgeMinutes} min, or older than their window's reset,
-            are stale and not used for routing.
+            Readings older than {data.plans.maxAgeMinutes} min or past their reset are stale and not
+            used for routing.
           </p>
 
           <TokenPanel tokens={data.tokens} />

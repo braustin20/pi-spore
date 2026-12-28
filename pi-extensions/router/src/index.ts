@@ -63,6 +63,7 @@ export default function sporeRouter(pi: ExtensionAPI) {
 
   pi.on("after_provider_response", (event) => router.onResponse(event.headers));
   pi.on("provider_stream_event", (event) => router.onStreamEvent(event.data));
+  pi.on("message_end", (event) => router.onMessageEnd(event.message));
   pi.on("agent_settled", () => router.releaseAll());
   pi.on("session_shutdown", () => router.releaseAll());
 }

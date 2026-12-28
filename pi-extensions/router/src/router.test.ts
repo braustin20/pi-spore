@@ -619,6 +619,35 @@ describe("Router: first request of a session", () => {
 });
 
 describe("Router: plans with and without room", () => {
+  it("respects local and pinned routes but skips exhausted Ultra on new direct and router-error choices", async () => {
+    const { router } = harness();
+    const model = "google-ai-ultra/gemini-helium";
+    const apiKeyModel = "google/gemini-helium";
+    const rung = { model, thinking: "high" };
+    const first = { plan: "google-ai-ultra", rungs: [rung, { ...rung, model: apiKeyModel }, rung] };
+    writeSettings({ ladders: [first, DEFAULT_SETTINGS.ladders[2]] });
+    const { ctx } = fakeContext(cwd, { models: [STRATA, model, apiKeyModel, OR_LUNA, OR_SOL] });
+    await router.onMessageEnd({
+      role: "assistant",
+      provider: "google-ai-ultra",
+      stopReason: "error",
+      errorMessage:
+        "429 You’ve reached your monthly Google AI Ultra allowance in third-party apps. Learn more: https://ai.dev/connect",
+    });
+    expect(ref(await router.route(userRequest(BRIEF), ctx))).toBe(STRATA);
+    const pin = state({ route: "cloud", model, rung: 3 });
+    expect(ref(await router.route(userRequest(BRIEF, { state: pin }), ctx))).toBe(model);
+    expect(ref(await router.route(userRequest("", { reason: "direct" }), ctx))).toBe(OR_LUNA);
+    const mixed = fakeContext(cwd, { models: [apiKeyModel], classify: medium });
+    expect(ref(await router.route(userRequest(BRIEF), mixed.ctx))).toBe(apiKeyModel);
+    ctx.getSystemPrompt = () => {
+      throw new Error("prompt is gone");
+    };
+    expect(ref(await router.route(userRequest(BRIEF), ctx))).toBe(OR_SOL);
+    writeSettings({ ladders: [first] });
+    await expect(router.route(userRequest(BRIEF), ctx)).rejects.toThrow(NoRoomError);
+  });
+
   it("moves to Codex on the same rung when Claude's plan is full", async () => {
     await fillPlan("claude", NOW + 3_600_000);
     const { router } = harness();

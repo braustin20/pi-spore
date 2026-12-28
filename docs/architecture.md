@@ -694,7 +694,7 @@ export interface ServerHost {
 | Outcome | How a pipeline run with a worker ended (`usage_outcomes`, ADR 0144) | run, workspace, worker agent, state, verdict of the first reviewer stage, review rounds, fix passes, ended at |
 | ModelCall | One assistant message of an agent (`usage_model_calls`, ADR 0208); no content | agent, workspace, project, session file, role, chat kind, run, stage, turn, provider, model, requested model, router rung, thinking level, started, first token, ended, duration, tokens (input, cache read, cache write, output, reasoning), cost, prefill and decode speeds, stop reason, error (200 characters), local, backfilled |
 | ModelDay | One UTC day of one model, role, and place (`usage_model_days`, ADR 0208), summed from model calls older than `usage.modelCalls.keepDays` | day, provider, model, role, local, calls, errors, aborted, token sums, duration, cost, priced calls, timed calls, p50 and p90 of decode, prefill, and first-token time |
-| UsageSnapshot | Latest plan window numbers (a file per plan, `usage/<plan>.json`) | plan, window (5h, 7d), utilization, resets at, seen at, source |
+| UsageSnapshot | Latest plan readings (a file per plan, `usage/<plan>.json`) | plan, windows or Ultra observation, reset, seen at, source |
 | Job | A durable unit of background work (`core_jobs`) | id, kind, key, subject, state (running, waiting, interrupted, done, cancelled), step, checkpoint, run at, started at, attempts, error |
 
 ## 6. Persistence and durability
@@ -1560,8 +1560,10 @@ See [ADR 0009](decisions/0009-model-routing.md), [ADR 0010](decisions/0010-local
        regular files counted in the estimate, without symlinks or traversal. Check metadata, not file contents.
        Missing or uncertain evidence means rung 3.
   4. Pick the plan: the first ladder plan that is not full. A plan with no fresh numbers counts as having room; the
-     reason says "usage unknown". If every plan is full, the route is `wait`: the request ends with an error that
-     names the first reset, and no state is stored, so the next message routes again.
+     reason says "usage unknown". A `google-ai-ultra/…` rung uses the shared allowance regardless of the ladder's
+     name. A different provider never draws on that allowance, even on the same ladder. If every plan is full and
+     local cannot take the task, the route is `wait`: the request ends with an error naming the first known window
+     reset if available. No state is stored, so the next message routes again.
   5. Try local on rung 1 and on rung 2 with the task authorization above. For rung 2 require catalog
      support for text and, when required by the brief, declared images or attachments, image input. The estimate
      must fit the first catalog target's budget (default 50% of its context) and the queue must be short (below).
@@ -1582,7 +1584,9 @@ See [ADR 0009](decisions/0009-model-routing.md), [ADR 0010](decisions/0010-local
   the session up one rung, on the first plan with room. A `queue_wait_timeout` error (Strata busy, spike Q3) does not
   count as a failure. Rung 3 does not escalate.
 - If the router fails itself in another way, it routes to the first ladder's rung 3, pins the session there, records
-  `kind: "error"` with the message, and shows a warning.
+  `kind: "error"` with the message, and shows a warning. A direct request without a previous model normally uses
+  the first ladder's rung 1. If the fallback rung includes freshly exhausted Ultra, both paths use the first plan
+  with room instead, or wait ([ADR 0266](decisions/0266-google-ultra-allowance.md)).
 - Every decision is appended to `~/.pi-spore/usage/routing.jsonl`: time, kind (`initial`, `escalation`, `error`),
   route (`local`, `cloud`, `wait`; old lines may say `spill`), rung, plan, model, thinking level, reasons, Jev's
   probabilities (including `textInputs` and `imageInputs` when asked), the estimate and budget, `threshold` and
@@ -1662,7 +1666,10 @@ defaults apply to every key left out. Unknown `router` keys and wrong values are
 ```
 
 - `ladders` replaces the whole default list when set. A ladder's `plan` names its usage file
-  (`~/.pi-spore/usage/<plan>.json`). OpenRouter sends no plan window, so its plan always has room.
+  (`~/.pi-spore/usage/<plan>.json`) except for Ultra. OpenRouter sends no plan window, so its plan always has room.
+  To opt in to Ultra routing after login, include a three-rung ladder using `google-ai-ultra/<model-id>` from
+  Pi's catalog with supported thinking levels. Keep the other ladders you want in order, for example `codex`,
+  your Ultra ladder, `openrouter`. The last can incur per-token charges. No ladder is added on sign-in.
 - `router.cloud` and `router.spill` are gone (ADR 0141). Either key is an error that names `router.ladders`.
 - The Settings page shows each top-level `router` key as `router.<name>`, and `tiers` as one row, with the value
   the router uses. The source is `global` when the file sets the key, else `default`; `pressure`, `plans`, and
@@ -1707,6 +1714,29 @@ See [ADR 0022](decisions/0022-usage-tracking.md).
 - Headers arrive only when a request is made, so a snapshot can be old. A window is stale when its reset time has
   passed or it was seen longer ago than `router.usageMaxAgeMinutes` (default 60). Stale windows are shown as stale
   and the router ignores them (R18.5).
+- **Google AI Ultra coding-agent allowance** (R18.7). In Pi, run `/login google-ai-ultra` and choose an eligible
+  account. Use `/model` for an Ultra model. Load the router as in section 10, even for plain Pi. Sign in again
+  when prompted (Pi documents seven-day sign-in). Usage needs no extra credentials, requests or polling.
+  - [Google's guide](https://aistudio.google.com/docs/google-ai-plan-in-other-apps) and
+    [announcement](https://blog.google/innovation-and-ai/technology/developers-tools/google-ai-ultra-eligible-coding-agents/)
+    describe an inference-only pilot through January 9, 2027 for individual Ultra subscribers or paying family
+    managers. Pi shares one additional monthly allowance with other eligible apps across models. It is separate
+    from AI Studio, Gemini app, Antigravity and API keys. The guide and Pi 1.12.0 list Helium, Neon, Carbon,
+    Hydrogen and 3.5 Flash-Lite. Neither this list nor the pilot dates control routing.
+  - Pi 1.12.0's `docs/subscriptions.md` and pi-ai's `google-interactions` provider give no verified remaining or
+    per-model meter to the extension. HTTP response headers lack provider identity. The router uses assistant
+    `message_end` for physical provider `google-ai-ultra`, including under a virtual selection. It never infers
+    allowance from token counts, assistant text, generic quota failures, retry delays or Pi's appended monthly hint.
+  - Only an error starting with Google's 429 message that the monthly Google AI Ultra allowance in third-party
+    apps has been reached establishes exhaustion. A matching Pi `Resets in …` duration gives an **estimate** from
+    the observation time, since Pi rounds it. There is no assumed cycle or reset date. Other 429s can mean burst
+    limits or unsupported features. Explicit short-term limits and sign-in errors appear separately; ambiguous
+    errors are unknown. None clears or extends exhaustion. Aborts are ignored.
+  - `usage/google-ai-ultra.json` holds the latest result and time plus any exhaustion time and optional reset
+    estimate, not messages, identities or response data. A successful Ultra response clears exhaustion across
+    models. Otherwise it goes stale at the estimated reset or after `router.usageMaxAgeMinutes`, whichever comes
+    first, including when no reset is known. Stale and unknown readings allow new routes. Refresh Usage to see
+    changes. Existing pins, pipeline approvals, local eligibility and percentage thresholds do not change.
 - Claude is passive (ADR 0022). Codex is polled (ADR 0153), because the `openai` login sends no headers. The `usage`
   module's job `usage.codex-poll` asks `GET https://chatgpt.com/backend-api/wham/usage` once a minute, started in
   `onStarted`. It reads the Codex CLI login from `$CODEX_HOME/auth.json` (default `~/.codex/auth.json`) read-only and
@@ -1732,7 +1762,8 @@ See [ADR 0022](decisions/0022-usage-tracking.md).
   `(input + cache write) / (first token − start)`, decode speed `output / (end − first token)`, in tokens per
   second. A lookup that fails leaves its field null and logs the agent, the field, and the error's name; a bad
   settings file stores `local = 0` and warns once per distinct error. `error` is the provider's error text cut to 200
-  characters, so it can quote what a provider echoed. `cost` is the message's `usage.cost.total` in dollars, null
+  characters, so it can quote what a provider echoed. New and backfilled Ultra rows leave `error` null. This does
+  not change existing rows or Pi's own session history. `cost` is the message's `usage.cost.total` in dollars, null
   when the message reported no price. Writes chain on one promise, so rows land in call order; a
   failed write logs the agent and the error's name only. A write still waiting at shutdown is lost: the server exits
   without waiting for it.
@@ -1795,7 +1826,9 @@ See [ADR 0022](decisions/0022-usage-tracking.md).
     rounds, fix passes). `turns` has one entry per `turn_id` among the calls, in the order the run created them:
     stage, kind, agent, round, attempts, and the same sums. No response holds prompt, reply, or tool text.
   - `GET /api/usage/plans`: each plan's windows with age and staleness, warnings, the thresholds, and plan files that
-    did not read. A warning is a fresh window that is full, a weekly window above `router.pressure.weekly`, or a
+    did not read. An observed Ultra plan has empty `windows` and an `ultra` result with separate staleness for
+    the latest observation and any exhaustion. Usage shows unknown remaining even before a first observation.
+    A warning is a fresh window that is full, a weekly window above `router.pressure.weekly`, or a
     5-hour window at or above `router.pressure.fiveHour` (R18.4).
   - `GET /api/usage/tokens`: token use per project, workspace, role, and model, summed from the `usage` of every
     assistant message in two folders (R18.2, R18.3). Both have the layout `<folder>/<name>/*.jsonl`:

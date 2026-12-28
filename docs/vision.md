@@ -358,7 +358,7 @@ not built in v1.
 
 ## R18. Subscription usage
 
-- R18.1 A Usage screen shows each subscription plan (Claude, OpenAI Codex): 5-hour and weekly utilization, reset
+- R18.1 A Usage screen shows Claude and OpenAI Codex plan windows: 5-hour and weekly utilization, reset
   times, and when the numbers were last seen.
 - R18.2 It also shows token use per project, workspace, role, and model from Pi session files. Local models show
   as free.
@@ -366,6 +366,9 @@ not built in v1.
 - R18.4 Home warns when a window crosses a threshold. The router reads the same numbers (R4.10).
 - R18.5 Stale numbers are shown as stale and are not used for routing.
 - R18.6 Codex usage is polled with the Codex CLI login, because the `openai` login reports none (ADR 0153).
+- R18.7 Usage shows the shared Google AI Ultra coding-agent allowance from Pi observations, including unknown
+  remaining usage, sign-in or temporary limits, freshness and any estimated reset. New `spore/auto` decisions
+  skip Ultra only on fresh, explicit monthly exhaustion. Do not probe, switch credentials or change pins.
 
 ## R19. Remote peers
 

@@ -16,6 +16,8 @@ import {
   readRecords,
   readUsageEndpoint,
   resolveSettings,
+  ULTRA,
+  ultraView,
   windowViews,
   writeReading,
 } from "@pi-spore/router";
@@ -359,6 +361,7 @@ export function createUsageModule(options: UsageModuleOptions = {}): ServerModul
               ...view,
               ageMs: now - view.seenAt,
             }));
+            const ultra = snapshot.plan === ULTRA ? ultraView(snapshot, now, maxAgeMs) : undefined;
             warnings.push(...warningsFor(snapshot.plan, windows, pressure));
             return {
               plan: snapshot.plan,
@@ -367,6 +370,7 @@ export function createUsageModule(options: UsageModuleOptions = {}): ServerModul
               seenAt: snapshot.seenAt,
               ageMs: now - snapshot.seenAt,
               windows,
+              ...(ultra ? { ultra } : {}),
             };
           }),
           warnings,
