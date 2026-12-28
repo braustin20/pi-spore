@@ -641,6 +641,7 @@ export function MessageList({
   agentId,
   workspaceId,
   speaker,
+  checklist = false,
   projectId,
   disclosures,
   history,
@@ -656,6 +657,7 @@ export function MessageList({
   agentId: string;
   workspaceId: string;
   speaker?: Agent;
+  checklist?: boolean;
   projectId?: string;
   disclosures?: { revision: string; origin: number; open: Set<string> };
   history?: ChatWindow | undefined;
@@ -690,7 +692,7 @@ export function MessageList({
       {agentName(speaker)}
     </>
   );
-  const rows = activityRows(messages, streaming, running, busy, pending, start);
+  const rows = activityRows(messages, streaming, running, busy, pending, start, checklist);
   const visibleUser = ({ message }: ActivityRow) =>
     message.role === "user" && message.hidden !== true && message.display !== false;
   let turn = (history?.turnCount ?? 0) - rows.filter(visibleUser).length;

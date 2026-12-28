@@ -48,7 +48,7 @@ const MUTATING = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 const BRIDGE_PREFIX = "/api/bridge/";
 
 const AGENT_USER_ONLY_GET =
-  /^\/api\/agents\/(?:models|[^/]+\/(?:models|commands|history|turns|children\/[^/]+\/transcript))\/?$/;
+  /^\/api\/agents\/(?:models|[^/]+\/(?:models|commands|history|turns|tasks|children\/[^/]+\/transcript))\/?$/;
 const GITHUB_PR_WORKSPACE_GET = /^\/api\/github-pr\/workspaces\/[^/]+\/?$/;
 
 /** Chat history and GET routes with side effects stay user-token-only. */

@@ -62,6 +62,7 @@ export const COORDINATOR_TOOLS: readonly string[] = [
   "ls",
   "request_human_input",
   "ask_project_agent",
+  "update_tasks",
   "artifacts_list",
   "artifacts_read",
   "artifacts_write",
@@ -539,6 +540,12 @@ export const runsModule: ServerModule = {
         throw error;
       }
     };
+    agents.tasks.setLaneLookup((workspaceId, laneId) => {
+      const lane = loadLane(laneId);
+      if (!lane || lane.run_id !== runByWorkspace(workspaceId)?.id) return;
+      const id = lane.workspace_id;
+      return id && unlessGone(() => workspaces.get(id)) ? { workspaceId: id } : {};
+    });
     // Coordinators that carry a "merging" working label. In memory only, so boot sets it again.
     const labelled = new Set<string>();
     agents.beforeDeleteChat((agentId) => {
@@ -1352,12 +1359,20 @@ export const runsModule: ServerModule = {
         { overrideSource: "run" },
       );
       return {
-        commit: () =>
+        commit: () => {
           host.store.run(
             "UPDATE runs_lanes SET workspace_id = ? WHERE id = ? AND state = 'starting'",
             workspace.id,
             lane.id,
-          ),
+          );
+          queueMicrotask(() => {
+            try {
+              agents.tasks.laneChanged(run.workspace_id, lane.id);
+            } catch (error) {
+              host.log.error("Cannot refresh chat task links", { error: String(error) });
+            }
+          });
+        },
       };
     };
 

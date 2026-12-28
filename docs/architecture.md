@@ -187,7 +187,7 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
     values: Pi can change effort on a model switch. A failed list refresh leaves the confirmed selection in place.
     Picking a model returns to the overview. Dragging effort sends one change on release. Neither edits role defaults.
   - The chat view is keyed by chat id. Live snapshots and width changes keep the same composer, chat panels
-    and scroll box. Chat uses only `agent-recent:<id>` (section 15). Show earlier messages requests one
+    and scroll box. The transcript uses `agent-recent:<id>` (section 15). Show earlier messages requests one
     preceding page. A paused chat keeps its loaded window in tab memory across a switch. A fresh snapshot
     replaces the live state and reuses the contiguous prefix on the same revision. On a stale read the view
     resubscribes. A different revision or a gap resets to recent messages with a notice.
@@ -333,6 +333,21 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
       scope, paths, HEAD, merge base if present, hash and offset.
       Continue each operation with its own `sha256` and `nextOffset`. Even empty pages can be partial. Truncated
       results leave gaps. A changed fingerprint means start again. See section 11d for eligibility and limits.
+  - `update_tasks` (R3.12) is optional. Only the active workspace orchestrator or current coordinator of a
+    non-cancelled run can use it. The bridge checks the writable token, parent evidence key and chat ownership.
+    `{}` reads the current `ChatTasks` with `GET /api/bridge/tasks`, including after restart or compaction.
+    `{ tasks: [{ title, status, laneId? }], activity? }` replaces the full ordered list and activity with
+    `POST /api/bridge/tasks` and the tool call id as receipt. `{ tasks: [] }` clears both. Titles and activity
+    are nonblank single lines of up to 160 characters. Up to 32 tasks can be `pending`, `active` or `completed`
+    in any order and combination. Only coordinators can supply a lane id, from their own run. The server accepts
+    no workspace, chat or link fields. Calls run sequentially and do not end the turn. These are progress notes,
+    not instructions, approvals, cards, dependencies or gates.
+    `agents_agents.tasks` holds the latest list as JSON or NULL for no list. New chats start empty. A handover
+    does not move the list; earlier chats retain their own lists until chat retention removes them.
+    The viewed orchestrator or coordinator chat subscribes to `agent-tasks:<id>` (section 15) independently
+    of transcript loading. Its checklist uses only these full snapshots. It keeps the reader's toggle across
+    updates and reconnects, folds on completion and opens for unfinished work. Routine `update_tasks` calls
+    and results stay in Pi history but not in the chat display. Errors remain visible.
   - `ask_project_agent` `{ question, scope, cardId?, disposition? }`, only in an ordinary orchestrator or current
     coordinator chat, not in a helper: posts `POST /api/bridge/project-questions` with the tool call id as receipt,
     returns the receipt and ends the turn. The question and later advice are untrusted, not user permission. `cardId` may be
@@ -665,7 +680,7 @@ export interface ServerHost {
 |---|---|---|
 | Project | A registered Git checkout or folder | id, name, path, vcs kind, detected traits (`unity`) |
 | Workspace | One piece of work | id, project, name, slug, isolation, path, branch, base (what a new branch started from), state (active, parked, archived), archived at, card, planner (the project's planner workspace, ADR 0174), archive on merge (unset follows the setting, ADR 0197) |
-| Agent | One Pi conversation (a chat) | id, workspace, role (`orchestrator`, `planner`, or a stage role), kind (worker, side, stage), active, closed, closed at, title, forked from, model selection, session path, process state, parent agent |
+| Agent | One Pi conversation (a chat) | id, workspace, role (`orchestrator`, `planner`, or a stage role), kind (worker, side, stage), active, closed, closed at, title, optional tasks, forked from, model selection, session path, process state, parent agent |
 | Run | A coordinator conversation that owns lanes | id, project, run workspace, run line (`run/<slug>-<id>`), base, gates, coordinator agent |
 | Lane | A workspace inside a run | id, run, name, wave, depends on, brief artifact, pipeline, model, state, workspace, approval, message |
 | Pipeline | A declared stage list (file) | id, source (user, project, or built-in), stages |
@@ -1291,7 +1306,7 @@ The `runs` module (not core, requires `projects`, `workspaces`, `agents`, `artif
   stored, so its PR tab targets the base), and its orchestrator chat. That chat is the coordinator. `settings` is
   the run's settings override (section 13); the run workspace and every lane workspace get it, with source `run`.
 - **Coordinator.** A launch hook gives a `worker`-kind chat in a run workspace `PI_SPORE_RUN_ROLE=coordinator` and
-  the allowlist `read,grep,find,ls,request_human_input,ask_project_agent,artifacts_list,artifacts_read,artifacts_write,
+  the allowlist `read,grep,find,ls,request_human_input,ask_project_agent,update_tasks,artifacts_list,artifacts_read,artifacts_write,
   kanban_list_cards,kanban_read_card,kanban_add_card,start_lane,revise_lane,recheck_gate,merge_lane,decline_lane,
   answer_lane,review_task_pr,open_run_pr,run_status,start_helper`: no write or shell tools, and no `subagent` (ADR 0194, ADR 0265). Its token is not read-only, so it writes artifacts and calls the
   run routes. The hook also gives `role: "coordinator"` (`LaunchContext.role`, ADR 0181), so the coordinator starts
@@ -3770,6 +3785,13 @@ row and is tried again on the next sweep. Each kind of data deleted gets one log
   `agents:list` (agent list snapshots and updates), `workspaces:list` (workspace list snapshots and updates),
   `attention:inbox` (Home), `kanban:board` (the board), `runs:list` (runs), and `agent-graph:trees` (the agent
   graph).
+- `GET /api/agents/:id/tasks` (user only) and topic `agent-tasks:<id>` return `ChatTasksSnapshot`:
+  `{ agentId, tasks: [{ title, status, laneId?, workspaceId? }], activity? }`. Subscribe for the viewed chat.
+  Replace the whole list on subscribe, reconnect and every change. An empty list means no display. Never derive
+  the list from the transcript or its pages. Treat labels as plain text. Only `workspaceId` gives a link target.
+  The runs module checks each lane against the chat's run and omits the workspace id until the workspace
+  exists. After creation it notifies `AgentsKey.tasks` to republish affected snapshots, including for earlier
+  coordinators.
 - The opt-in browser topic `agent-recent:<id>` leaves `agent:<id>` and its full snapshots unchanged. Both check
   for a registered chat and mark the last reply seen on subscribe, including reconnect. Neither starts Pi nor
   activates the chat. Recent reads use the registered session's last parent chain, including messages before
@@ -3809,7 +3831,7 @@ row and is tried again on the next sweep. Each kind of data deleted gets one log
   WebSocket). Agent tokens are never accepted. `ApiClient.socketUrl(path)` builds the URL in the page.
 - Routes under `/api/bridge/` are for spore-bridge and take only agent tokens; other `/api/*` routes take the user's
   token, plus read-only `GET /api/*` for Project Agent tokens issued with `readApi: true` (ADR 0032, ADR 0250).
-  All mutating non-bridge routes, WebSockets, the browser `history` and `turns` reads above, and
+  All mutating non-bridge routes, WebSockets, the browser `tasks`, `history` and `turns` reads above, and
   side-effecting `GET` routes (`GET /api/agents/models`,
   `GET /api/agents/:id/models`, `GET /api/agents/:id/commands`, child transcripts, and
   `GET /api/github-pr/workspaces/:id?refresh=1`) require the user's token. Card routes (ADR 0100):

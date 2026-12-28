@@ -3,7 +3,7 @@
  * `-e`, with `PI_SPORE_URL` and an agent token in the environment. Outside pi-spore it adds nothing and says so.
  */
 import { type ExtensionAPI, getAgentDir } from "@earendil-works/pi-coding-agent";
-import { ProjectQuestionReceipt } from "@pi-spore/shared";
+import { ChatTasks, ProjectQuestionReceipt } from "@pi-spore/shared";
 import Type from "typebox";
 import { registerArtifactTools } from "./artifacts.js";
 import { registerCardTools } from "./cards.js";
@@ -295,6 +295,31 @@ export default function sporeBridge(pi: ExtensionAPI) {
   registerCardTools(pi, client, env, evidenceKey);
   registerProjectStatusTool(pi, client, env);
   registerProjectQuestionTools(pi, client, env, evidenceKey);
+  if (env.chatKind === "worker" && env.runRole !== "lane" && !env.helper) {
+    pi.registerTool({
+      name: "update_tasks",
+      label: "Update chat tasks",
+      description:
+        "Optional progress display for this chat, not a gate or a source of approval. Send {} to read the current list after a restart or compaction. Send tasks to replace the entire ordered list and optional activity line; several tasks may be active. Use {tasks: []} to clear. Only coordinators can attach laneId from run_status.",
+      promptSnippet: "Read or replace this chat's optional live task list",
+      parameters: Type.Partial(ChatTasks, { additionalProperties: false }),
+      executionMode: "sequential",
+      async execute(receipt, params, signal) {
+        if (!evidenceKey) throw new Error("Missing PI_SPORE_EVIDENCE_KEY; restart this chat");
+        const options = { evidenceKey, ...(signal ? { signal } : {}) };
+        if (!Object.keys(params).length) {
+          const list = await client.call(ChatTasks, "tasks", options);
+          return { content: text(JSON.stringify(list)), details: undefined };
+        }
+        await client.call(Type.Object({ updated: Type.Literal(true) }), "tasks", {
+          ...options,
+          body: params,
+          receipt,
+        });
+        return { content: text("Tasks updated."), details: undefined };
+      },
+    });
+  }
   if (env.chatKind === "planner" && !env.runRole && !env.helper) {
     const requireActivePlanner = registerWorkspaceEvidence(pi, client, evidenceKey);
     registerProjectCompaction(pi, requireActivePlanner);

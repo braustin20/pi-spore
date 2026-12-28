@@ -470,6 +470,7 @@ describe("Current work in the Project Agent chat", () => {
       subscribe(topic: string, listener: (event: unknown) => void) {
         events.set(topic, listener);
         if (topic === "agent-recent:a1") listener({ type: "snapshot", agent: worker });
+        else if (topic === "agent-tasks:a1") listener({ agentId: worker.id, tasks: [] });
         else if (topic !== "agents:live") listener({});
         return () => events.delete(topic);
       },

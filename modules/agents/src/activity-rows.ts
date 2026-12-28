@@ -170,7 +170,8 @@ export function activityRows(
   running: readonly RunningTool[],
   busy: boolean,
   pendingCalls: ChatState["pending"],
-  start = 0,
+  start: number,
+  checklist: boolean,
 ): ActivityRow[] {
   const transcript = streaming ? [...messages, streaming] : messages;
   const results = new Map<string, ChatMessage>();
@@ -212,8 +213,8 @@ export function activityRows(
     if (message.role !== "assistant") {
       if (
         message.role === "toolResult" &&
-        typeof message.toolCallId === "string" &&
-        callIds.has(message.toolCallId)
+        ((typeof message.toolCallId === "string" && callIds.has(message.toolCallId)) ||
+          (checklist && message.toolName === "update_tasks" && !message.isError))
       )
         continue;
       endGroup();
@@ -238,6 +239,7 @@ export function activityRows(
           batch.get(id),
           interrupted,
         );
+        if (checklist && call.name === "update_tasks" && call.routine) continue;
         if (call.routine && group) {
           for (const { item } of pending) group.push(item);
           pending.length = 0;
