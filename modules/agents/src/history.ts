@@ -1,18 +1,89 @@
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { ApiError } from "@pi-spore/module-api";
-import type {
-  ChatAppend,
-  ChatCounts,
-  ChatHistoryPage,
-  ChatMarker,
-  ChatMessage,
-  ChatTurns,
-  ChatTurnsQuery,
+import {
+  applyPiEvent,
+  type ChatAppend,
+  type ChatCounts,
+  type ChatHistoryPage,
+  type ChatMarker,
+  type ChatMessage,
+  type ChatState,
+  type ChatTurns,
+  type ChatTurnsQuery,
+  emptyChat,
 } from "@pi-spore/shared";
 import Type from "typebox";
 import { Check } from "typebox/value";
+import type { SessionEvent } from "./runtime.js";
 import { compactionMessage } from "./transcript.js";
+
+/** Keep the existing web reducer and subscription format independent of the session protocol. */
+export function projectEvent(
+  chat: ChatState,
+  event: SessionEvent,
+  strip: (raw: Record<string, unknown>) => Record<string, unknown>,
+  display = presentation(event),
+) {
+  if (!display) return;
+  const clean = strip(display);
+  return { chat: applyPiEvent(chat, clean), update: { type: "pi" as const, event: clean } };
+}
+
+function presentation(event: SessionEvent): Record<string, unknown> | undefined {
+  switch (event.kind) {
+    case "started":
+      return { type: "agent_start" };
+    case "finished":
+      return { type: "agent_settled", aborted: event.outcome === "cancelled" };
+    case "step":
+      return { type: "turn_end" };
+    case "stream":
+      return { type: "message_start", message: event.message };
+    case "text":
+      return {
+        type: "message_update",
+        assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: event.chunk },
+      };
+    case "message":
+      return { type: "message_end", message: event.message };
+    case "toolStarted":
+      return {
+        type: "tool_execution_start",
+        toolCallId: event.id,
+        toolName: event.name,
+        args: event.args,
+      };
+    case "toolProgress":
+      return { type: "tool_execution_update", toolCallId: event.id, partialResult: event.partial };
+    case "toolEnded":
+      return {
+        type: "tool_execution_end",
+        toolCallId: event.id,
+        isError: event.failed,
+        result: event.result,
+      };
+    case "queue":
+      return { type: "queue_update", steering: event.steering, followUp: event.followUp };
+    case "compacting":
+      return { type: "compaction_start", since: event.since };
+    case "compacted":
+      return { type: "compaction_end" };
+    default:
+      return undefined;
+  }
+}
+
+export function restoredMessages(messages: ChatMessage[]) {
+  return messages.reduce(
+    (chat, message) => applyPiEvent(chat, { type: "message_end", message }),
+    emptyChat(),
+  ).messages;
+}
+
+export function interruptedChat(state: ChatState) {
+  return { ...emptyChat(), messages: state.messages };
+}
 
 const PAGE_SIZE = 100;
 const Message = Type.Object({ role: Type.String() });
@@ -124,7 +195,15 @@ export class ChatHistory {
     return changed || previous !== this.messages.length;
   }
 
-  onPi(event: Record<string, unknown>): ChatAppend | undefined {
+  recent(raw: Record<string, unknown>) {
+    // A run ending can echo every message. An entry notification can contain a raw session record.
+    const { messages: _messages, entry: _entry, ...event } = raw;
+    if (event.type === "compaction_end") delete event.result;
+    const history = this.append(raw);
+    return { event, ...(history && { history }) };
+  }
+
+  private append(event: Record<string, unknown>): ChatAppend | undefined {
     let message: ChatMessage | undefined;
     if (event.type === "message_end" && Check(Message, event.message)) {
       if (event.message.role !== "system") message = event.message;

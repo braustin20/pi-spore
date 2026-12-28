@@ -30,9 +30,28 @@ Open questions are marked **[Q]** and collected in [open-questions.md](open-ques
 
 ## 2. Agent runtime
 
-See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
+See [ADR 0270](decisions/0270-runtime-sessions.md).
 
-- Each agent is one `pi --mode rpc` child process, driven by pi-spore's own small RPC client
+- **Sessions.** `modules/agents/src/runtime.ts` defines the internal contract. `AgentManager` schedules
+  sessions, applies launch and approval policy, scopes bridge tokens, tracks delivery and turn outcomes and
+  publishes chat state. `pi-runtime.ts` adapts Pi launches, commands, helpers, probes, events and history.
+  `history.ts` keeps the existing browser event format and paged history. Only Pi ships. No setting, routing
+  decision or model selection changes the runtime.
+- **Identity and recovery.** `agents_agents.runtime` defaults to `pi` for old rows. Pi keeps `session_file`;
+  `resume_ref` holds only opaque non-Pi references. Neither field is a model name. A different runtime,
+  mixed references or an incompatible session header prevents launch, including a fork from that source.
+  Pi can reserve a path before writing its first reply. A reserved path alone does not force `--session`.
+  A started chat turn sets `interrupted` until settlement. After restart the chat is stopped with an
+  interruption notice, not a new runtime failure. The manager reads history without launching or
+  resubmitting the prompt. Queued deliveries keep their own
+  receipts (section 6). Stages keep the pipeline's report and continuation protocol (section 8).
+- **Events.** Streaming, tools and requests can interleave before prompt acceptance returns. A tool ending
+  does not settle the run. Only a terminal event settles it. The manager binds a structured permission to
+  one live session and request, with a single-use handle and an offered choice ID. Tool IDs and labels
+  cannot answer it. Cancellation, settlement or exit drops pending requests. This is internal only;
+  Pi extension dialogs are separate. Neither grants model or publication approval. Operations such as
+  model changes, commands, compaction, helpers, forks and bridge access require runtime support.
+- Each live Pi session is one `pi --mode rpc` child process, driven by pi-spore's own small RPC client
   (`modules/agents/src/rpc.ts`). Pi's `RpcClient` cannot answer extension dialogs and hides the process, so it is
   not used. The process loads the user's normal Pi setup through `--no-extensions`, `--no-skills`, and
   `--no-prompt-templates` plus one explicit flag per resource, as resolved by Pi's `DefaultPackageManager`
@@ -690,7 +709,7 @@ export interface ServerHost {
 |---|---|---|
 | Project | A registered Git checkout or folder | id, name, path, vcs kind, detected traits (`unity`) |
 | Workspace | One piece of work | id, project, name, slug, isolation, path, branch, base (what a new branch started from), state (active, parked, archived), archived at, card, planner (the project's planner workspace, ADR 0174), archive on merge (unset follows the setting, ADR 0197) |
-| Agent | One Pi conversation (a chat) | id, workspace, role (`orchestrator`, `planner`, or a stage role), kind (worker, side, stage), active, closed, closed at, title, optional tasks, forked from, model selection, session path, process state, parent agent |
+| Agent | One conversation (a chat) | id, workspace, role (`orchestrator`, `planner`, or a stage role), kind (worker, side, stage), active, closed, closed at, title, optional tasks, forked from, runtime, model selection, Pi session path or opaque resume reference, interruption mark, live state, parent agent |
 | Run | A coordinator conversation that owns lanes | id, project, run workspace, run line (`run/<slug>-<id>`), base, gates, coordinator agent |
 | Lane | A workspace inside a run | id, run, name, wave, depends on, brief artifact, pipeline, model, state, workspace, approval, message |
 | Pipeline | A declared stage list (file) | id, source (user, project, or built-in), stages |

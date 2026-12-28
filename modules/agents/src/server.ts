@@ -55,11 +55,13 @@ import {
   SPORE_EXTENSIONS,
   SPORE_SKILLS,
 } from "./launch.js";
-import { AgentManager, type AgentRecord, type ManagerOptions } from "./manager.js";
+import { AgentManager, type AgentRecord } from "./manager.js";
 import { ModelCatalog } from "./model-catalog.js";
+import { type PiOptions, piRuntime } from "./pi-runtime.js";
 import { answerQuestion } from "./question.js";
 import { FALLBACK_ROLES, listRoleModels, writeRoleModel } from "./role-models.js";
 import type { PiCommand } from "./rpc.js";
+import { type Runtime, requireCapability, unsupported } from "./runtime.js";
 import { declareAgentSettings } from "./settings.js";
 import { registerTaskLists } from "./tasks.js";
 
@@ -115,6 +117,9 @@ const MIGRATIONS = [
   "ALTER TABLE agents_agents ADD COLUMN model_endpoint TEXT",
   "CREATE INDEX agents_deliveries_pending ON agents_deliveries(agent_id, created_at, id) WHERE state = 'pending'",
   "ALTER TABLE agents_agents ADD COLUMN tasks TEXT",
+  `ALTER TABLE agents_agents ADD COLUMN runtime TEXT NOT NULL DEFAULT 'pi';
+  ALTER TABLE agents_agents ADD COLUMN resume_ref TEXT;
+  ALTER TABLE agents_agents ADD COLUMN interrupted INTEGER NOT NULL DEFAULT 0;`,
 ];
 
 interface Row {
@@ -126,6 +131,9 @@ interface Row {
   title: string | null;
   forked_from: string | null;
   session_file: string | null;
+  runtime: string;
+  resume_ref: string | null;
+  interrupted: number;
   created_at: number;
   waiting_since: number | null;
   closed: number;
@@ -142,7 +150,10 @@ const toRecord = (row: Row): AgentRecord => ({
   active: row.active === 1,
   title: row.title,
   forkedFrom: row.forked_from,
-  sessionFile: row.session_file,
+  runtime: row.runtime,
+  ref: row.runtime === "pi" ? row.session_file : row.resume_ref,
+  incompatible: (row.runtime === "pi" ? row.resume_ref : row.session_file) !== null,
+  interrupted: row.interrupted === 1,
   createdAt: row.created_at,
   waitingSince: row.waiting_since,
   closed: row.closed === 1,
@@ -152,6 +163,8 @@ const toRecord = (row: Row): AgentRecord => ({
 });
 
 export interface AgentsModuleOptions {
+  /** Test seam, not a runtime selector for stored chats. */
+  runtime?: Runtime;
   pi?: PiCommand;
   /** Pi's agent folder, `~/.pi/agent` unless `PI_CODING_AGENT_DIR` says otherwise. */
   agentDir?: string;
@@ -165,8 +178,8 @@ export interface AgentsModuleOptions {
   /** How long the model list stays cached, in ms. */
   modelsCacheMs?: number;
   /** Replaces the resolution of the user's Pi setup; tests use it to keep the real one out. */
-  resourceArgs?: ManagerOptions["resourceArgs"];
-  roleDefaults?: ManagerOptions["roleDefaults"];
+  resourceArgs?: PiOptions["resourceArgs"];
+  roleDefaults?: PiOptions["roleDefaults"];
   baseEnv?: Readonly<Record<string, string | undefined>>;
   /** Largest image a message may carry, and largest linked image file the chat shows, decoded. */
   maxImageBytes?: number;
@@ -276,40 +289,73 @@ export function createAgentsModule(
         host.events.publish("agents:list", event);
         if (liveIds.has(agent.id)) host.events.publish("agents:live", event);
       };
+      if (options.runtime && (!options.runtime.id.trim() || options.runtime.id === "pi"))
+        throw new Error("Injected runtime needs its own ID");
+      const roleDefaults: PiOptions["roleDefaults"] = async (role) => {
+        const own = await baseRoleDefaults(role);
+        return FALLBACK_ROLES.has(role) && Object.keys(own).length === 0
+          ? baseRoleDefaults("orchestrator")
+          : own;
+      };
+      const runtime =
+        options.runtime ??
+        piRuntime({
+          url: host.url,
+          now: host.now,
+          startTimeoutMs: options.startTimeoutMs ?? 30_000,
+          question: async (dispatch) =>
+            answerQuestion(
+              {
+                pi,
+                agentDir,
+                home: host.home.root,
+                catalog,
+                defaults: await roleDefaults("planner"),
+                env: options.baseEnv ?? process.env,
+              },
+              dispatch,
+            ),
+          probe: async () => {
+            const env = agentEnv(options.baseEnv ?? process.env, { PI_SPORE_HOME: host.home.root });
+            delete env.PI_SPORE_URL;
+            delete env.PI_SPORE_TOKEN;
+            return {
+              cwd: host.home.root,
+              env,
+              args: [...(await resourceArgs(host.home.root)), "--no-session"],
+            };
+          },
+          pi,
+          log: host.log,
+          sessionsDir: host.home.sessions,
+          resourceArgs,
+          roleDefaults,
+          env: async (agent, workspace) => {
+            const extra: Record<string, string> = {
+              PI_SPORE_HOME: host.home.root,
+              PI_SPORE_AGENT_ID: agent.id,
+              PI_SPORE_WORKSPACE_ID: workspace.id,
+              // spore-bridge gives side chats, planner chats, and stage agents their own rules.
+              PI_SPORE_CHAT_KIND: agent.role === "planner" ? "planner" : agent.kind,
+              // pi-subagents refuses helpers deeper than this.
+              PI_SUBAGENT_MAX_DEPTH: String(resolved.get(keys.maxSubagentDepth).value),
+            };
+            if (agent.kind === "stage") extra.PI_SPORE_STAGE_ROLE = agent.role;
+            // Unity worktrees tell unity-mcp which editor is theirs.
+            const project = await projects.get(workspace.projectId);
+            if (project.traits.some((trait) => trait.id === "unity"))
+              extra.PI_SPORE_UNITY_PROJECT = workspace.path;
+            return agentEnv(options.baseEnv ?? process.env, extra);
+          },
+        });
       const agents = new AgentManager({
         catalog,
         saveEndpoint: (id, endpoint) => {
           host.store.run("UPDATE agents_agents SET model_endpoint = ? WHERE id = ?", endpoint, id);
         },
-        pi,
+        runtime,
         events: host.events,
         log: host.log,
-        sessionsDir: host.home.sessions,
-        resourceArgs,
-        // A planner or run coordinator without its own override runs on the orchestrator's model.
-        roleDefaults: async (role) => {
-          const own = await baseRoleDefaults(role);
-          return FALLBACK_ROLES.has(role) && Object.keys(own).length === 0
-            ? baseRoleDefaults("orchestrator")
-            : own;
-        },
-        env: async (agent, workspace) => {
-          const extra: Record<string, string> = {
-            PI_SPORE_HOME: host.home.root,
-            PI_SPORE_AGENT_ID: agent.id,
-            PI_SPORE_WORKSPACE_ID: workspace.id,
-            // spore-bridge gives side chats, planner chats, and stage agents their own rules.
-            PI_SPORE_CHAT_KIND: agent.role === "planner" ? "planner" : agent.kind,
-            // pi-subagents refuses helpers deeper than this.
-            PI_SUBAGENT_MAX_DEPTH: String(resolved.get(keys.maxSubagentDepth).value),
-          };
-          if (agent.kind === "stage") extra.PI_SPORE_STAGE_ROLE = agent.role;
-          // Unity worktrees tell unity-mcp which editor is theirs.
-          const project = await projects.get(workspace.projectId);
-          if (project.traits.some((trait) => trait.id === "unity"))
-            extra.PI_SPORE_UNITY_PROJECT = workspace.path;
-          return agentEnv(options.baseEnv ?? process.env, extra);
-        },
         launchContext: (agent, workspace) => {
           const merged: LaunchContext & { env: Record<string, string> } = { env: {} };
           for (const hook of launchHooks) {
@@ -328,12 +374,24 @@ export function createAgentsModule(
           }
           return merged;
         },
-        url: host.url,
         tokens: host.agentTokens,
         now: host.now,
         workspace: (id) => workspaces.get(id),
-        saveSessionFile: (agentId, file) => {
-          host.store.run("UPDATE agents_agents SET session_file = ? WHERE id = ?", file, agentId);
+        saveRef: (id, ref) => {
+          host.store.run(
+            runtime.id === "pi"
+              ? "UPDATE agents_agents SET session_file = ? WHERE id = ?"
+              : "UPDATE agents_agents SET resume_ref = ? WHERE id = ?",
+            ref,
+            id,
+          );
+        },
+        saveInterrupted: (id, value) => {
+          host.store.run(
+            "UPDATE agents_agents SET interrupted = ? WHERE id = ?",
+            Number(value),
+            id,
+          );
         },
         // A pick before the first message survives the process, so the next new session starts on it.
         saveModel: (agentId, model) => {
@@ -382,18 +440,7 @@ export function createAgentsModule(
         },
         maxLive: options.maxLive ?? resolved.get(keys.maxLive).value,
         idleStopMs: options.idleStopMs ?? resolved.get(keys.idleStopMinutes).value * 60_000,
-        startTimeoutMs: options.startTimeoutMs ?? 30_000,
         modelsCacheMs: options.modelsCacheMs ?? 60_000,
-        probe: async () => {
-          const env = agentEnv(options.baseEnv ?? process.env, { PI_SPORE_HOME: host.home.root });
-          delete env.PI_SPORE_URL;
-          delete env.PI_SPORE_TOKEN;
-          return {
-            cwd: host.home.root,
-            env,
-            args: [...(await resourceArgs(host.home.root)), "--no-session"],
-          };
-        },
         imageCacheBytes: options.imageCacheBytes ?? 64 * MIB,
       });
       const imageLimits = {
@@ -402,7 +449,10 @@ export function createAgentsModule(
       };
       manager = agents;
       const checkModelSelection = (ref: string) => {
-        catalog.selection(ref);
+        requireCapability(runtime, "models");
+        const server = catalog.selection(ref);
+        if (server) requireCapability(runtime, "catalog");
+        return server?.endpoint ?? null;
       };
       projects.registerModels(() => agents.availableModels(), checkModelSelection);
       const archived = new Set(
@@ -502,8 +552,8 @@ export function createAgentsModule(
         // A queued chat change can outlive the workspace state it was requested in.
         requireNotArchived(workspaces.get(row.workspace_id));
         host.store.run(
-          `INSERT INTO agents_agents (id, workspace_id, role, kind, active, title, forked_from, session_file, created_at, model, model_endpoint)
-           VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)`,
+          `INSERT INTO agents_agents (id, workspace_id, role, kind, active, title, forked_from, session_file, created_at, model, model_endpoint, runtime)
+           VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)`,
           row.id,
           row.workspace_id,
           row.role,
@@ -514,6 +564,7 @@ export function createAgentsModule(
           row.created_at,
           row.model,
           row.model_endpoint,
+          row.runtime,
         );
         agents.track(toRecord(row));
         liveIds.add(row.id);
@@ -551,22 +602,28 @@ export function createAgentsModule(
           role: "orchestrator",
           title: null,
         },
-      ): Row => ({
-        id: host.newId(),
-        workspace_id: workspaceId,
-        role,
-        kind,
-        active: 1,
-        title,
-        forked_from: forkedFrom?.id ?? null,
-        session_file: null,
-        created_at: host.now(),
-        waiting_since: null,
-        closed: 0,
-        model,
-        model_endpoint: forkedFrom?.model_endpoint ?? catalog.selection(model)?.endpoint ?? null,
-        thinking: null,
-      });
+      ): Row => {
+        if (kind !== "worker" || role !== "orchestrator") requireCapability(runtime, "bridge");
+        return {
+          runtime: runtime.id,
+          resume_ref: null,
+          interrupted: 0,
+          id: host.newId(),
+          workspace_id: workspaceId,
+          role,
+          kind,
+          active: 1,
+          title,
+          forked_from: forkedFrom?.id ?? null,
+          session_file: null,
+          created_at: host.now(),
+          waiting_since: null,
+          closed: 0,
+          model,
+          model_endpoint: forkedFrom?.model_endpoint ?? (model ? checkModelSelection(model) : null),
+          thinking: null,
+        };
+      };
 
       const insertWorker = (workspace: Workspace, model?: string) => {
         const agent = insert(
@@ -594,7 +651,7 @@ export function createAgentsModule(
 
       const api: Agents = {
         deliver: (agentId, message, context) => {
-          agents.view(agentId);
+          agents.checkRuntime(agentId);
           return queue.add(
             agentId,
             message,
@@ -631,22 +688,18 @@ export function createAgentsModule(
         roleDefaults: (role) => agents.roleDefaults(role),
         availableModels: (callerAgentId) => agents.availableModels(callerAgentId),
         checkModelSelection,
-        refreshModelServer: async (name) => structuredClone(await catalog.refresh(name, true)),
-        answerProjectQuestion: (checkAccess, dispatch) =>
-          agents.withQuestionSlot(async () => {
+        refreshModelServer: async (name) => {
+          requireCapability(runtime, "catalog");
+          return structuredClone(await catalog.refresh(name, true));
+        },
+        answerProjectQuestion: async (checkAccess, dispatch) => {
+          const { question } = runtime;
+          if (!question) unsupported(runtime, "isolated questions");
+          return agents.withQuestionSlot(async () => {
             await checkAccess();
-            return answerQuestion(
-              {
-                pi,
-                agentDir,
-                home: host.home.root,
-                catalog,
-                defaults: await agents.roleDefaults("planner"),
-                env: options.baseEnv ?? process.env,
-              },
-              dispatch,
-            );
-          }),
+            return question(dispatch);
+          });
+        },
         modelsUsed: (agentId) => agents.modelsUsed(agentId),
         handoff: (agentId) => agents.handoff(agentId),
         // A delivery that waits with no error starts a new run, such as the continue message of a pipeline Retry, so
@@ -680,7 +733,7 @@ export function createAgentsModule(
         sessionRoles: (workspaceId) =>
           host.store
             .all<Row>(
-              "SELECT * FROM agents_agents WHERE workspace_id = ? AND session_file IS NOT NULL ORDER BY created_at, id",
+              "SELECT * FROM agents_agents WHERE workspace_id = ? AND runtime = 'pi' AND resume_ref IS NULL AND session_file IS NOT NULL ORDER BY created_at, id",
               workspaceId,
             )
             .map((row) => ({
@@ -736,14 +789,15 @@ export function createAgentsModule(
         const old = host.store.all<Row>(
           `SELECT * FROM agents_agents AS parent WHERE closed = 1 AND closed_at < ?
              AND NOT EXISTS (SELECT 1 FROM agents_agents AS fork
-               WHERE fork.forked_from = parent.id AND fork.closed = 0 AND fork.session_file IS NULL)`,
+               WHERE fork.forked_from = parent.id AND fork.closed = 0 AND fork.session_file IS NULL AND fork.resume_ref IS NULL)`,
           cutoff,
         );
         let count = 0;
         for (const row of old) {
           try {
             for (const listener of chatDeleteListeners) listener(row.id);
-            if (row.session_file) await removeInside(host.home.sessions, row.session_file);
+            if (row.runtime === "pi" && row.resume_ref === null && row.session_file)
+              await removeInside(host.home.sessions, row.session_file);
             await dropChat(row);
             count++;
           } catch (error) {
@@ -859,7 +913,11 @@ export function createAgentsModule(
             return c.json({ agent }, 201);
           }
           const worker = request.fork ? activeWorker(workspace.id) : null;
-          if (request.fork && !worker?.session_file) {
+          if (request.fork) {
+            requireCapability(runtime, "fork");
+            if (worker) agents.checkRuntime(worker.id);
+          }
+          if (request.fork && !worker?.session_file && !worker?.resume_ref) {
             throw new ApiError(
               409,
               "nothing_to_fork",
@@ -884,6 +942,7 @@ export function createAgentsModule(
         requireActive(workspaces.get(target.workspaceId));
         return inOrder(target.workspaceId, async () => {
           if (!agents.view(target.id).active) {
+            agents.checkRuntime(target.id);
             await retireWorker(target.workspaceId);
             host.store.run("UPDATE agents_agents SET active = 1 WHERE id = ?", target.id);
             await agents.setActive(target.id, true);
@@ -938,39 +997,49 @@ export function createAgentsModule(
         c.json(await withTiers(host.home.root, catalog, await agents.availableModels())),
       );
 
-      host.routes.get("/model-servers", (c) => c.json(catalog.list()));
+      host.routes.get("/model-servers", (c) => {
+        requireCapability(runtime, "catalog");
+        return c.json(catalog.list());
+      });
       host.routes.post("/model-servers", async (c) => {
         const config = parseJsonBody(
           TrustedModelServer,
           await c.req.text(),
           "trusted model server",
         );
+        requireCapability(runtime, "catalog");
+        if (!runtime.probe) unsupported(runtime, "model discovery");
         const models = await agents.probeModels(config.name).catch((error) => {
           if (error instanceof ApiError && error.status === 409) throw error;
           throw new ApiError(502, "models_unavailable", "Cannot check Pi provider names");
         });
         return c.json(await catalog.add(config, models), 201);
       });
-      host.routes.delete("/model-servers/:name", (c) =>
-        c.json(catalog.remove(c.req.param("name"))),
-      );
+      host.routes.delete("/model-servers/:name", (c) => {
+        requireCapability(runtime, "catalog");
+        return c.json(catalog.remove(c.req.param("name")));
+      });
       host.routes.post("/model-servers/:name/refresh", async (c) => {
         const { force } = parseJsonBody(
           RefreshModelServerRequest,
           await c.req.text(),
           "model refresh",
         );
+        requireCapability(runtime, "catalog");
         return c.json(await catalog.refresh(c.req.param("name"), force));
       });
 
       // Default models of the roles and subagent types, in Pi's own settings file. Before "/:id" too.
-      const roleModels = async () => ({
-        roles: await listRoleModels(
-          agentDir,
-          options.builtinAgentsDir ??
-            (await findSubagentsRoot(agentDir).then((root) => root && join(root, "agents"))),
-        ),
-      });
+      const roleModels = async () => {
+        if (runtime.id !== "pi") unsupported(runtime, "Pi role settings");
+        return {
+          roles: await listRoleModels(
+            agentDir,
+            options.builtinAgentsDir ??
+              (await findSubagentsRoot(agentDir).then((root) => root && join(root, "agents"))),
+          ),
+        };
+      };
       host.routes.get("/role-models", async (c) => c.json(await roleModels()));
       host.routes.put("/role-models/:role", async (c) => {
         const request = parseJsonBody(
@@ -999,6 +1068,7 @@ export function createAgentsModule(
         if (request.message.trim() === "" && images.length === 0)
           throw new ApiError(400, "empty_prompt", "A message needs text or an image");
         const agent = agents.view(c.req.param("id"));
+        agents.checkPrompt(agent.id, request.message, images.length);
         // Start hooks immediately to revoke stale consent, but don't overtake a planner's file read.
         const preparing = Promise.allSettled(
           userPromptHooks.map((hook) => hook(agent, request.message)),

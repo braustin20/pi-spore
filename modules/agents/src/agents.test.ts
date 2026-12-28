@@ -34,6 +34,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FAKE_PNG } from "../test-fixtures/png.mjs";
 import type { AgentChange, Agents, LaunchHook } from "./contract.js";
+import type { Emit, Launch, Runtime, SessionHistory } from "./runtime.js";
 import type { AgentsModuleOptions } from "./server.js";
 import { type AgentEvent, AgentsKey, createAgentsModule } from "./server.js";
 import { reduceAgentList, workspaceStatus } from "./status.js";
@@ -1713,6 +1714,219 @@ function agentsProbe() {
   };
 }
 
+describe("runtime sessions", () => {
+  function memoryRuntime() {
+    const launched: Launch[] = [];
+    const prompts: string[] = [];
+    const histories = new Map<string, SessionHistory>();
+    const sessions = new Map<string, Emit>();
+    const pending = Promise.withResolvers<void>();
+    const accept = Promise.withResolvers<void>();
+    const replies: string[] = [];
+    const runtime: Runtime = {
+      id: "memory",
+      async history(ref) {
+        const saved = histories.get(ref);
+        if (!saved) throw new Error("Unknown memory session");
+        return structuredClone(saved);
+      },
+      async launch(input, emit) {
+        launched.push(input);
+        const id = input.agent.id;
+        const ref = input.resume ?? `memory:${id}`;
+        if (!input.resume) histories.set(ref, { messages: [], branch: [] });
+        sessions.set(id, emit);
+        let alive = true;
+        return {
+          get alive() {
+            return alive;
+          },
+          async ready() {
+            return { ref, model: { provider: "fake", id: "fake-1" } };
+          },
+          async prompt({ text }) {
+            prompts.push(text);
+            emit({ kind: "started" });
+            const message = { role: "user", content: text };
+            histories.get(ref)?.messages.push(message);
+            histories.get(ref)?.branch.push(text);
+            emit({ kind: "message", message });
+            if (text === "stream") {
+              emit({ kind: "stream", message: { role: "assistant" } });
+              emit({ kind: "text", chunk: "one" });
+              emit({ kind: "toolStarted", id: "7", name: "lookup", args: {} });
+              emit({
+                kind: "permission",
+                request: {
+                  requestId: "7",
+                  toolId: "7",
+                  choices: [
+                    { id: "once", label: "Allow" },
+                    { id: "session", label: "Allow" },
+                  ],
+                },
+                respond: (choice) => replies.push(`${id}:${choice}`),
+              });
+              emit({ kind: "toolProgress", id: "7", partial: "searching" });
+              emit({ kind: "text", chunk: " two" });
+              if (sessions.size === 2) pending.resolve();
+              await accept.promise;
+            }
+            return "started";
+          },
+          async cancel() {
+            emit({ kind: "finished", outcome: "cancelled" });
+          },
+          async stop() {
+            alive = false;
+            emit({ kind: "exit", reason: "closed" });
+          },
+        };
+      },
+    };
+    const trap = vi.fn(async (): Promise<never> => {
+      throw new Error("Unexpected Pi launch");
+    });
+    const options = { runtime, resourceArgs: trap, roleDefaults: trap };
+    return { options, trap, launched, prompts, sessions, pending, accept, replies };
+  }
+
+  it("streams and scopes permissions while acceptance is pending, independently of tool and run completion", async () => {
+    const fake = memoryRuntime();
+    await setup(fake.options);
+    const { agentId: id, folder } = await makeAgent();
+    const { agentId: other } = await makeAgent("other");
+    const manager = agentsModule.manager();
+    const result = manager.prompt(id, "stream");
+    const second = manager.prompt(other, "stream");
+    await fake.pending.promise;
+    const launch = fake.launched.find((input) => input.agent.id === id);
+    expect(launch?.workspace.path).toBe(folder);
+    expect(launch?.bridgeToken).toBeUndefined();
+    expect(manager.permissions(other)).toHaveLength(1);
+    expect(await chat(id)).toMatchObject({
+      busy: true,
+      streaming: { content: [{ text: "one two" }] },
+      running: [{ toolCallId: "7", partial: "searching" }],
+    });
+    const [request] = manager.permissions(id);
+    if (!request) throw new Error("Missing permission");
+    expect(request).toMatchObject({ requestId: "7", toolId: "7" });
+    expect(() => manager.answerPermission(other, request.handle, "once")).toThrow(
+      /no longer pending/,
+    );
+    expect(() => manager.answerPermission(id, request.handle, "Allow")).toThrow(/offered/);
+    manager.answerPermission(id, request.handle, "once");
+    expect(() => manager.answerPermission(id, request.handle, "once")).toThrow(/no longer pending/);
+    expect(fake.replies).toEqual([`${id}:once`]);
+    const emit = fake.sessions.get(id);
+    if (!emit) throw new Error("Missing session");
+    emit({ kind: "toolEnded", id: "7", result: "receipt", failed: false });
+    expect(await chat(id)).toMatchObject({ running: [], busy: true });
+    fake.accept.resolve();
+    await Promise.all([result, second]);
+    expect(manager.view(id).status).toBe("busy");
+    emit({
+      kind: "message",
+      message: { role: "assistant", content: [{ type: "text", text: "done" }] },
+    });
+    emit({ kind: "finished", outcome: "completed" });
+    expect(texts(await chat(id))).toEqual(["user: stream", "assistant: done"]);
+    expect(manager.view(id).status).toBe("idle");
+    expect(manager.permissions(other)).toHaveLength(1);
+    await manager.abort(other);
+    expect(manager.permissions(other)).toEqual([]);
+    expect(await chat(other)).toMatchObject({ busy: false, running: [] });
+    await manager.stopAll();
+    expect(manager.liveCount()).toBe(0);
+    expect(fake.trap).not.toHaveBeenCalled();
+    expect(existsSync(record)).toBe(false);
+  });
+
+  it("restores only the owning runtime's history after interruption without replaying the turn", async () => {
+    const home = join(scratch, "home");
+    const fake = memoryRuntime();
+    await setup(fake.options, {}, { home });
+    const { agentId: id } = await makeAgent();
+    await json(await prompt(id, "original"));
+    const stale = fake.sessions.get(id);
+    stale?.({ kind: "exit", reason: "lost" });
+    expect(agentsModule.manager().view(id)).toMatchObject({ status: "failed", error: "lost" });
+    expect(agentsModule.manager().liveCount()).toBe(0);
+    server.close();
+    await setup(fake.options, {}, { home, firstId: 100 });
+    expect(agentsModule.manager().view(id)).toMatchObject({
+      status: "stopped",
+      error: expect.stringContaining("interrupted"),
+    });
+    expect(texts(await chat(id))).toEqual(["user: original"]);
+    expect(fake.launched).toHaveLength(1);
+    await json(await prompt(id, "continue"));
+    expect(fake.launched[1]?.resume).toBe(`memory:${id}`);
+    expect(fake.prompts).toEqual(["original", "continue"]);
+    stale?.({ kind: "finished", outcome: "completed" });
+    expect(status(id)).toBe("busy");
+    fake.sessions.get(id)?.({ kind: "finished", outcome: "completed" });
+    await agentsModule.manager().stopAll();
+    server.close();
+    await setup({}, {}, { home, firstId: 200 });
+    expect(await json(await prompt(id, "wrong"), 409)).toMatchObject({
+      error: { code: "runtime_unavailable" },
+    });
+    expect(
+      await json(
+        await server.request("POST", "/api/agents/chats", {
+          workspaceId: agentsModule.manager().view(id).workspaceId,
+          kind: "side",
+          fork: true,
+        }),
+        409,
+      ),
+    ).toMatchObject({ error: { code: "runtime_unavailable" } });
+    expect(agentsModule.manager().liveCount()).toBe(0);
+    expect(existsSync(record)).toBe(false);
+    expect(fake.trap).not.toHaveBeenCalled();
+  });
+
+  it("rejects unsupported operations before launch, hooks or chat replacement", async () => {
+    const fake = memoryRuntime();
+    const probe = agentsProbe();
+    await setup(fake.options, {}, {}, [probe.module]);
+    const { agentId: id, workspaceId } = await makeAgent();
+    const hook = vi.fn(async () => undefined);
+    probe.agents().addUserPromptHook(hook);
+    const manager = agentsModule.manager();
+    for (const operation of [
+      manager.commands(id),
+      manager.models(id),
+      manager.setModel(id, "fake", "fake-1"),
+      manager.setThinking(id, "high"),
+      manager.compact(id),
+      manager.availableModels(),
+      manager.childTranscript(id, "run"),
+    ])
+      await expect(operation).rejects.toMatchObject({ code: "runtime_unsupported" });
+    expect(await json(await prompt(id, "/command"), 409)).toMatchObject({
+      error: { code: "runtime_unsupported" },
+    });
+    expect(
+      await json(
+        await server.request("POST", "/api/agents/chats", {
+          workspaceId,
+          kind: "worker",
+          model: "fake/fake-1",
+        }),
+        409,
+      ),
+    ).toMatchObject({ error: { code: "runtime_unsupported" } });
+    expect(manager.view(id)).toMatchObject({ active: true, status: "stopped" });
+    expect(hook).not.toHaveBeenCalled();
+    expect(fake.launched).toEqual([]);
+    expect(fake.trap).not.toHaveBeenCalled();
+    expect(existsSync(record)).toBe(false);
+  });
+});
+
 describe("each agent's last activity", () => {
   const activity = async (agentId: string) =>
     agentsModule
@@ -1872,6 +2086,21 @@ describe("chats", () => {
     await setup({}, {}, { home, firstId: 100 });
     return { ...agent, file, lines };
   }
+
+  it("rejects a foreign session header before resuming or copying it into a side chat", async () => {
+    const { agentId, workspaceId, file } = await stopped(users(1));
+    const foreign = JSON.stringify({ type: "conversation", id: "foreign" });
+    writeFileSync(file, foreign);
+    const { agent: side } = await json<{ agent: Agent }>(
+      await server.request("POST", "/api/agents/chats", { workspaceId, kind: "side", fork: true }),
+      201,
+    );
+    for (const id of [agentId, side.id])
+      expect(await code(await prompt(id, "hello"), 409)).toBe("incompatible_session");
+    expect(existsSync(record)).toBe(false);
+    expect(readFileSync(file, "utf8")).toBe(foreign);
+    expect(agentsModule.manager().liveCount()).toBe(0);
+  });
 
   it("requires the user's token on both chat reads even with a valid cursor and readApi", async () => {
     const { agentId, workspaceId } = await stopped(users(101));
@@ -2568,6 +2797,12 @@ describe("chats", () => {
     expect(texts(await chat(agentId))).toEqual(["user: before", "assistant: echo: before"]);
     // The title comes from the history once the chat is read.
     expect((await view(agentId)).title).toBe("before");
+    expect(
+      server.store.get("SELECT runtime, resume_ref FROM agents_agents WHERE id = ?", agentId),
+    ).toEqual({ runtime: "pi", resume_ref: null });
+    await json(await prompt(agentId, "after"));
+    await replied(agentId, 2);
+    expect(launches()[1]?.argv).toContain("--session");
     // A second worker chat is now possible.
     await json(await newChat(workspaceId, "worker"), 201);
   });
