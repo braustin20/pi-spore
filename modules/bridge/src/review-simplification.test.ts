@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { AgentsKey } from "@pi-spore/mod-agents/server";
@@ -668,6 +669,91 @@ describe("end-to-end review and delegation simplification", { timeout: 20_000 },
     });
     expect(disputedEvidence?.reviews.every((r) => r.verdict === "revise")).toBe(true);
     expect((await getRun(ordinary, ordRun.id)).state).toBe("changes_requested");
+  });
+
+  it("accepts an attributed legacy Task PR revise only with complete pinned evidence", async () => {
+    // Old runs recorded explicit successes only on retries, not on first-try passes.
+    const repeat = "repeatable_test = true\n";
+    const fx = await taskPrSetup({
+      name: "legacy-dispute",
+      script: { reviewer: [REVISE], "adversarial-reviewer": [REVISE] },
+      configToml:
+        config({ check: "fail-first" }) + repeat + config({ test: "fail-first" }) + repeat,
+    });
+    const { server, origin, workspaceId, path } = fx;
+    const call = asAgent(server, origin.agentId, workspaceId);
+    writeFileSync(join(path, "a.txt"), "direct edit\n");
+    git(path, "commit", "-qam", "direct edit");
+    await json(
+      await call("POST", "artifacts", { scope: "workspace", path: "brief.md", content: "Build" }),
+    );
+    const { run } = await json<{ run: PipelineRun }>(
+      await post(
+        server,
+        origin,
+        { pipeline: "default", brief: "brief.md", taskReview: { tests: [] } },
+        "review",
+        "pipelines",
+      ),
+      201,
+    );
+    const done = await untilEnded(server, run.id);
+    expect(done.state).toBe("changes_requested");
+    expect(
+      done.gateRuns[0]?.attempts?.filter((a) => a.retry && a.status === "succeeded"),
+    ).toHaveLength(2);
+    const explanation = "The caller already validates the input.";
+    const file = (key: string, reason?: string) =>
+      post(
+        server,
+        origin,
+        { title: "Review", body: "Summary", explanation: reason },
+        key,
+        "workspace/pr",
+      );
+    server.store.run("UPDATE pipelines_runs SET state = 'failed' WHERE id = ?", run.id);
+    await json(await file("modern-failure", explanation), 409);
+    const { content } = await json<{ content: string }>(
+      await call("GET", `artifacts/file?scope=workspace&path=pipelines/${run.id}/review-1.diff`),
+    );
+    const digest = createHash("sha256")
+      .update(
+        JSON.stringify({
+          from: git(path, "rev-parse", "main"),
+          to: done.headId,
+          omitted: [],
+        }),
+      )
+      .update(content)
+      .digest("hex");
+    server.store.run(
+      `UPDATE pipelines_runs SET root_id = NULL, head_id = NULL,
+      pr_review = json_set(pr_review, '$.digest', ?), gate_runs = json_remove(gate_runs, '$[0].attempts[3]') WHERE id = ?`,
+      digest,
+      run.id,
+    );
+    await json(await file("missing-result", explanation), 409);
+    server.store.run(
+      "UPDATE pipelines_runs SET gate_runs = ? WHERE id = ?",
+      JSON.stringify(done.gateRuns),
+      run.id,
+    );
+    await json(await file("unexplained"), 409);
+    await fx.holdPlanner();
+    try {
+      const { approval } = await json<{ approval: Approval }>(
+        await file("explained", explanation),
+        201,
+      );
+      expect(approval.taskPr?.state).toBe("pending");
+      expect((approval.subject as WorkspacePrSubject).evidence).toMatchObject({
+        state: "failed",
+        decision: { authorAgentId: origin.agentId, explanation },
+        reviews: [{ verdict: "revise" }, { verdict: "revise" }],
+      });
+    } finally {
+      await fx.releasePlanner();
+    }
   });
 
   it("lets Project Agent exercise delegated publication authority on a direct-start Task PR with documented disagreement", async () => {

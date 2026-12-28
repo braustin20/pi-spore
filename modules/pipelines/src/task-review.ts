@@ -39,7 +39,7 @@ function matchesBrief(plan: TaskPlan, path: string, brief: string) {
   return index >= 0 && plan.hashes[index] === hash(brief);
 }
 
-export function taskPlanId(
+function taskPlanId(
   plans: TaskPlan[],
   kind: "work" | "review" | "update",
   request: StartRunRequest,
@@ -372,6 +372,16 @@ export function taskReviews(host: ServerHost, history: (id: string) => PriorWork
     return { manifests, proofs, sessions };
   };
 
+  const matchesGrant = (plans: TaskPlan[], grant: TaskPrContext["grant"]) =>
+    plans.length > 0 &&
+    plans.every(
+      ({ task, decision, cardId }) =>
+        task.approvalId === grant.snapshot.approvalId &&
+        task.runId === grant.runId &&
+        cardId === grant.snapshot.card.id &&
+        (!("plannerId" in decision) || decision.plannerId === grant.snapshot.plannerId),
+    );
+
   const prepare = async (
     caller: BridgeCaller,
     request: StartRunRequest,
@@ -383,18 +393,7 @@ export function taskReviews(host: ServerHost, history: (id: string) => PriorWork
     const { snapshot } = grant;
     const direct = grant.directStart === true;
     const plans = direct ? [] : questions.taskPlans(caller);
-    if (
-      !direct &&
-      (!plans.length ||
-        plans.some(
-          ({ task, decision, cardId }) =>
-            task.approvalId !== snapshot.approvalId ||
-            task.runId !== grant.runId ||
-            cardId !== snapshot.card.id ||
-            ("plannerId" in decision && decision.plannerId !== snapshot.plannerId),
-        ))
-    )
-      throw unavailable();
+    if (!direct && !matchesGrant(plans, grant)) throw unavailable();
     const { workspaceId } = caller;
     const prior = history(workspaceId).findLast(
       ({ run, review }) =>
@@ -467,9 +466,16 @@ export function taskReviews(host: ServerHost, history: (id: string) => PriorWork
     },
     current,
     verify,
-    requiresPlan(caller: BridgeCaller) {
-      const context = reader?.context(caller);
-      return !!context && !context.grant.directStart;
+    workPlan(caller: BridgeCaller, request: StartRunRequest) {
+      const plans = questions.taskPlans(caller);
+      const planId = taskPlanId(plans, "work", request);
+      if (!planId) return;
+      const grant = reader?.context(caller)?.grant;
+      if (grant?.directStart) return;
+      return {
+        planId,
+        planGrant: grant && matchesGrant(plans, grant) ? hash(JSON.stringify(grant)) : undefined,
+      };
     },
     advanced: (advance: TaskBaseAdvance) => reader?.advanced(advance),
     recovering: (workspaceId: string) => reader?.recovering(workspaceId),

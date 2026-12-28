@@ -1157,7 +1157,8 @@ gates pass (ADR 0158, ADR 0265).
   Retrying a failed turn does not start a correction.
 - **Logical runs** ([ADR 0271](decisions/0271-linked-pipeline-passes.md)). Each new task stores its own ID as
   `root_id`. An intentional correction stores that root and the newest pass as `previous_run_id`. A unique index
-  prevents forks. Check the workspace, active owner or coordinator, lane launch and predecessor again at insert.
+  prevents forks. Before dispatch and again at insert, verify every link back to a self-rooted pass in the same
+  workspace. Check the owning chat or lane coordinator and the authorized lane launch.
   Reuse a compatible open worker unless `freshWorker` requests a new chat. Keep tests, proofs and review context
   across the link, not reviewer sessions. Before dispatch compare the new definition with the saved stages, even
   for the same pipeline ID, a fresh worker or a correction of review-only work. Keep every named reviewer, role
@@ -1167,7 +1168,9 @@ gates pass (ADR 0158, ADR 0265).
   Conflict repairs have separate authorization and cannot be linked.
   `pipelineHistories` follows these links for Work and Pipeline, retaining each pass's own activity, chats,
   evidence and links. The root supplies the title and start, the latest pass the outcome. Time includes waiting
-  for a decision. Review history stays visible during corrections. Legacy and unrelated passes stand alone.
+  for a decision. The latest completed report from each reviewer stage determines its outstanding findings.
+  Approval clears that stage even if a gate fails. Earlier reports stay visible. Legacy and unrelated passes
+  stand alone.
 - **Single-pass review and responsible-agent decisions** (R6.3, R6.4, ADR 0265, ADR 0271). Every review/gate group runs a
   single pass. Each reviewer runs in a fresh read-only chat with the brief (plus original root brief on follow-up
   passes), the complete diff artifact, test manifest and proof paths, added-line summary, and worker report summary.
@@ -1192,6 +1195,10 @@ gates pass (ADR 0158, ADR 0265).
     brief, tests and proof contents, independent reports and actual attempts for all required gates. Neither a
     passing badge nor a lane approval alone covers an integration. Missing evidence, changed scope, a different
     revision or a dirty checkout at filing requires fresh independent review and checks.
+  - Before linked passes, `revise` ended a single pass as `failed`. Only Task PRs independently pinned the
+    revisions and review inputs needed to verify that outcome. An attributed disagreement still requires all
+    the evidence above, including an explicit success for each gate. Old first-try passes without recorded
+    results require fresh review and checks.
 - **Working label.** While a run is `running`, the pipelines module marks its chat with `Agents.setWorkingFor`, and
   its workspace with `Agents.setWorkspaceWorkingFor`, so Home and the workspace list do not show them as done:
   `Pipeline: <stages of the group, joined with ", ">`, `Pipeline: <n> runs` for multiple runs,
@@ -3131,7 +3138,9 @@ R11.
     slice structure, lanes, and corrective work within the approved task scope. Pre-upgrade grants without
     `directStart` preserve their original plan-confirmation, amendment, and replacement-prefix rules (ADR 0254,
     ADR 0264). A scheduled implementation counts once across explicitly linked corrections. Every pass must
-    match the same confirmed plan, work name, pipeline and brief. Each keeps its own manifest and contributes
+    match the same confirmed plan, work name, pipeline and brief. Keep the plan ID and grant fingerprint even
+    if review evidence becomes invalid. A missing or changed grant blocks correction of planned work.
+    Each pass keeps its own manifest and contributes
     authors, tests and proofs to the cumulative review. An unlinked duplicate does not qualify.
   - `TaskPrReviewsKey.taskPrEvidence(workspaceId, expectedDigest?, acceptance?, issue?)` reports a verified base
     advance separately from usable evidence. It certifies either a clean passing

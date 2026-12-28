@@ -1274,6 +1274,36 @@ it("does not certify a substituted work brief under an approved run name", {
   expect((await propose()).state).toBe("manual");
 });
 
+it("keeps the plan binding after review invalidation when grant context changes", async () => {
+  const { server, host, origin, path, launch, edit, work, writeArtifact } =
+    await taskReviewFixture("light");
+  edit(path, "cache");
+  await writeArtifact("proofs/adds.md", "fails before, passes after");
+  const partial = await launch(false);
+  if (!partial) throw new Error("Expected a planned pass");
+  host.use(PipelinesKey).invalidateReview(origin.workspaceId);
+  const correct = (key: string) =>
+    post(
+      server,
+      origin,
+      { ...work, brief: "brief.md", previousRunId: partial.id },
+      key,
+      "pipelines",
+    );
+  server.store.run(
+    "UPDATE kanban_pr_grants SET binding = json_set(binding, '$.level', 'open-and-merge') WHERE workspace_id = ?",
+    origin.workspaceId,
+  );
+  await json(await correct("changed"), 409);
+  server.store.run(
+    "UPDATE kanban_pr_grants SET binding = json_set(binding, '$.directStart', json('true')) WHERE workspace_id = ?",
+    origin.workspaceId,
+  );
+  await json(await correct("direct"), 409);
+  server.store.run("DELETE FROM kanban_pr_grants WHERE workspace_id = ?", origin.workspaceId);
+  await json(await correct("absent"), 409);
+}, 20000);
+
 it("refuses a passed subset of review stages and invalidates a fresh review on proof drift", {
   timeout: 20000,
 }, async () => {

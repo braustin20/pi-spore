@@ -4,7 +4,7 @@ import { isDeepStrictEqual } from "node:util";
 import { ActionsKey } from "@pi-spore/mod-actions/server";
 import { AgentsKey } from "@pi-spore/mod-agents/server";
 import { ArtifactsKey } from "@pi-spore/mod-artifacts/server";
-import { ApprovalsKey, ProjectQuestionsKey } from "@pi-spore/mod-attention/server";
+import { ApprovalsKey } from "@pi-spore/mod-attention/server";
 import { ProjectsKey } from "@pi-spore/mod-projects/server";
 import { WorkspacesKey } from "@pi-spore/mod-workspaces/server";
 import {
@@ -81,6 +81,7 @@ import {
 import {
   evaluateReview,
   type GateSnapshot,
+  legacyTaskRevise,
   type PrReview,
   reviewEvidence as reviewDigest,
   sameRevision,
@@ -88,7 +89,7 @@ import {
   supportsReview,
 } from "./pr-review.js";
 
-import { TaskVerificationError, taskPlanId, taskReviews, unavailable } from "./task-review.js";
+import { TaskVerificationError, taskReviews, unavailable } from "./task-review.js";
 
 export * from "./contract.js";
 
@@ -288,7 +289,7 @@ interface RunRow {
 // The work's plan receipt survives even when a fix invalidates the review.
 const storedPr = (
   run: RunRow,
-): (Partial<PrReview> & { planId?: string; taskIssue?: string }) | undefined =>
+): (Partial<PrReview> & { planId?: string; planGrant?: string; taskIssue?: string }) | undefined =>
   run.pr_review ? JSON.parse(run.pr_review) : undefined;
 const prOf = (run: RunRow): PrReview | undefined => {
   const record = storedPr(run);
@@ -893,7 +894,6 @@ export const pipelinesModule: ServerModule = {
         row.state === "running" ? liveModelOf : undefined,
         row.state === "running" ? questionView : undefined,
       );
-    const confirmations = host.use(ProjectQuestionsKey);
     const tasks = taskReviews(host, (id) =>
       host.store
         .all<RunRow>("SELECT * FROM pipelines_runs WHERE workspace_id = ? ORDER BY rowid", id)
@@ -1730,9 +1730,11 @@ export const pipelinesModule: ServerModule = {
     };
 
     const savePr = (run: RunRow, review?: PrReview, taskIssue?: string) => {
-      const planId = storedPr(run)?.planId;
+      const { planId, planGrant } = storedPr(run) ?? {};
       run.pr_review =
-        review || planId || taskIssue ? JSON.stringify({ ...review, planId, taskIssue }) : null;
+        review || planId || taskIssue
+          ? JSON.stringify({ ...review, planId, planGrant, taskIssue })
+          : null;
       host.store.run("UPDATE pipelines_runs SET pr_review = ? WHERE id = ?", run.pr_review, run.id);
     };
 
@@ -1910,21 +1912,27 @@ export const pipelinesModule: ServerModule = {
         acceptance?: { caller: BridgeCaller; input?: ReviewAcceptance };
       },
     ) => {
+      const view = viewOf(run);
+      const legacy =
+        legacyTaskRevise(view, review) &&
+        run.previous_run_id === null &&
+        run.approval_id === null &&
+        !redsOf(run).length &&
+        !run.gate_recheck;
       if (
         run.review_invalid ||
         run.stopped_at !== null ||
         !review.digest ||
         !review.headId ||
-        review.headId !== run.head_id
+        (!legacy && review.headId !== run.head_id)
       )
         throw new Error("Missing or stale PR review evidence");
-      const view = viewOf(run);
       const effectiveRun: PipelineRun = options?.completedState
         ? { ...view, state: options.completedState }
         : view;
       const snapshot = snapshotOf(run);
       const diff = await renderChanges(run, undefined, review);
-      const { inventory, mergeBase } = reviewDigest(diff, review);
+      const { inventory, mergeBase } = reviewDigest(diff, review, legacy);
       const laneApproval = options?.laneApproval === true && effectiveRun.state === "passed";
       if (
         !snapshot ||
@@ -1958,6 +1966,19 @@ export const pipelinesModule: ServerModule = {
         const task = review.task;
         if (!diff.inventory || inventory || !snapshot || snapshot.head !== review.headId)
           throw unavailable();
+        if (legacy) {
+          const matches = (file: string, text: string) =>
+            task.versions[`pipelines/${run.id}/${file}`]?.hash ===
+            createHash("sha256").update(text).digest("hex");
+          if (
+            review.mergeBase !== mergeBase ||
+            !matches("brief.md", run.brief) ||
+            view.stages
+              .filter(isReviewer)
+              .some((stage) => !matches(`${stage.name}-1.diff`, diff.text))
+          )
+            throw unavailable();
+        }
         const material = await tasks.sources(
           { workspaceId: run.workspace_id, agentId: review.agentId },
           task,
@@ -2057,7 +2078,7 @@ export const pipelinesModule: ServerModule = {
       }
       try {
         await verifySnapshot(run);
-        if (review.task && options?.require)
+        if (review.task && (options?.require || run.root_id === null))
           await tasks.verify(caller, review.task, current.headId);
         if (!review.conflict) await checkPrAuthors(run, review);
         const checked = await verifyPr(run, review, {
@@ -3851,26 +3872,46 @@ export const pipelinesModule: ServerModule = {
           );
         if (!previous) return;
         requireNewest(previous);
-        if (prOf(previous)?.conflict) throw conflictContinuation();
-        if (
-          !lane &&
-          (previous.asking_agent_id !== askingAgentId ||
-            !ordinaryAsking(askingAgentId, workspaceId))
-        )
-          throw new ApiError(403, "not_your_run", "Only the owning chat can correct this run");
-        if (
-          !previous.root_id ||
-          previous.ended_at === null ||
-          previous.state === "stopped" ||
-          requireRun(previous.id).stopped_at !== null ||
-          only ||
-          (request.testsFrom && request.testsFrom !== previous.id)
-        )
-          throw new ApiError(
+        const invalid = () =>
+          new ApiError(
             409,
             "not_revisable",
-            "Expected a completed implementation or review pass to correct",
+            "Expected an unbroken history of completed passes to correct",
           );
+        if (!previous.root_id || only || (request.testsFrom && request.testsFrom !== previous.id))
+          throw invalid();
+        if (!lane && !ordinaryAsking(askingAgentId, workspaceId))
+          throw new ApiError(403, "not_your_run", "Only the owning chat can correct this run");
+        // Each pass had to extend the newest run, so every row back to the root must match.
+        const chain = host.store.all<RunRow>(
+          `SELECT * FROM pipelines_runs WHERE workspace_id = ? AND
+             rowid >= (SELECT rowid FROM pipelines_runs WHERE id = ?) ORDER BY rowid DESC`,
+          workspaceId,
+          previous.root_id,
+        );
+        if (!isDeepStrictEqual(chain[0], previous) || chain.at(-1)?.id !== previous.root_id)
+          throw invalid();
+        for (const [index, pass] of chain.entries()) {
+          if (
+            pass.root_id !== previous.root_id ||
+            pass.previous_run_id !== (chain[index + 1]?.id ?? null) ||
+            pass.ended_at === null ||
+            pass.stopped_at !== null ||
+            !["passed", "failed", "changes_requested"].includes(pass.state)
+          )
+            throw invalid();
+          if (prOf(pass)?.conflict) throw conflictContinuation();
+          if (pass.asking_agent_id === askingAgentId) continue;
+          // Lane ownership follows the coordinator across chat handovers.
+          const former = lane && unlessGone(() => agents.get(pass.asking_agent_id));
+          if (
+            !lane ||
+            former?.workspaceId !== lane.runWorkspaceId ||
+            former.kind !== "worker" ||
+            former.role !== "orchestrator"
+          )
+            throw new ApiError(403, "not_your_run", "Only the owning chat can correct this run");
+        }
       };
       validateLink();
       if (previous?.bug_fix) request.bugFix = true;
@@ -4198,20 +4239,20 @@ export const pipelinesModule: ServerModule = {
                 stages: [],
               }
             : candidate;
-        const planId =
+        const plan =
           source === "agent" && request.name && !only && !laneLookup?.(workspaceId)
-            ? taskPlanId(confirmations.taskPlans(caller), "work", request)
+            ? tasks.workPlan(caller, request)
             : undefined;
         const prior = previous && prOf(previous);
-        const priorPlanId = previous && storedPr(previous)?.planId;
+        const priorPlan = previous && storedPr(previous);
         if (
           (prior?.task && !isDeepStrictEqual(prior.task.grant, review?.task?.grant)) ||
           (previous &&
-            (priorPlanId || planId) &&
-            tasks.requiresPlan(caller) &&
+            (priorPlan?.planId || plan) &&
             (!previous.worker_agent_id ||
-              !planId ||
-              priorPlanId !== planId ||
+              !plan?.planGrant ||
+              priorPlan?.planId !== plan.planId ||
+              priorPlan.planGrant !== plan.planGrant ||
               previous.name !== request.name ||
               previous.pipeline_id !== request.pipeline ||
               previous.brief !== request.brief)) ||
@@ -4256,7 +4297,7 @@ export const pipelinesModule: ServerModule = {
           stageIndex,
           seedTests,
           createdAt,
-          review || planId ? JSON.stringify({ ...review, planId }) : null,
+          review || plan ? JSON.stringify({ ...review, ...plan }) : null,
           previous?.root_id ?? id,
           reuse ? 1 : 0,
         );

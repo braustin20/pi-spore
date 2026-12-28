@@ -150,6 +150,36 @@ describe("a revise run", () => {
     });
   });
 
+  it.each(["missing", "foreign"])(
+    "refuses corrections with a %s root before dispatch",
+    async (kind) => {
+      const { server, first, revise, stageAgents } = await afterFirstRun("ancestry", {
+        worker: [DONE, FIX],
+        reviewer: [LOOKS_FINE, APPROVE],
+      });
+      const second = await revise();
+      await untilState(server, second.id, "passed");
+      if (kind === "foreign") {
+        const other = await workspace(server, "foreign");
+        server.store.run(
+          "UPDATE pipelines_runs SET workspace_id = ? WHERE id = ?",
+          other.workspaceId,
+          first.id,
+        );
+      } else {
+        server.store.run(
+          "UPDATE pipelines_runs SET root_id = 'gone', previous_run_id = 'gone' WHERE id = ?",
+          second.id,
+        );
+      }
+      const before = await stageAgents();
+      await expect(revise({ previousRunId: second.id })).rejects.toMatchObject({
+        code: "not_revisable",
+      });
+      expect(await stageAgents()).toEqual(before);
+    },
+  );
+
   it("gives a failed task of a reuse stage to a fresh worker with a handoff note", async () => {
     const failure = {
       error: LIMIT,

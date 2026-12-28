@@ -57,15 +57,48 @@ export function sameRevision(a: PrReview | PrRevision, b: PrRevision) {
   return sameTarget(a, b) && a.headId === b.headId;
 }
 
+// Only Task PRs independently pinned the head, base and review inputs before linked passes.
+export function legacyTaskRevise(run: PipelineRun, review: PrReview) {
+  return (
+    !!review.task &&
+    !review.conflict &&
+    run.rootId === undefined &&
+    run.headId === undefined &&
+    run.endedAt !== undefined &&
+    review.task.initialHead === review.headId &&
+    run.state === "failed" &&
+    run.message ===
+      (review.only
+        ? "Review requested changes on the accumulated diff."
+        : "Review requested changes.") &&
+    run.turns.every((turn) => turn.round === 1) &&
+    run.turns.some(
+      (turn) => turn.kind === "review" && !turn.error && turn.report?.verdict === "revise",
+    ) &&
+    run.gateRuns.every((gate) => gate.round === 1 && gate.state === "passed")
+  );
+}
+
 // The same base name can resolve to a different fork after a fetch.
-export function reviewEvidence(diff: DiffRender, review: PrReview) {
+export function reviewEvidence(diff: DiffRender, review: PrReview, legacy = false) {
   if (!diff.inventory)
     throw new Error("PR review needs a complete, non-empty committed comparison");
   if (diff.inventory.to !== review.headId) throw new Error("The PR head changed during review");
-  const digest = createHash("sha256")
-    .update(JSON.stringify(diff.inventory))
-    .update(diff.text)
-    .digest("hex");
+  const inventoryText = JSON.stringify(
+    diff.inventory,
+    legacy ? (key, value) => (key === "baseTips" ? undefined : value) : undefined,
+  );
+  if (legacy) {
+    const remote = review.task?.remote;
+    const posted = remote?.kind === "update" ? remote.postedHead : undefined;
+    if (
+      !remote ||
+      !isDeepStrictEqual(diff.inventory.baseTips, [remote.baseOid]) ||
+      !isDeepStrictEqual(diff.inventory.original?.baseTips, posted ? [posted] : undefined)
+    )
+      throw new Error("The pinned Task PR comparison changed");
+  }
+  const digest = createHash("sha256").update(inventoryText).update(diff.text).digest("hex");
   if (review.digest && review.digest !== digest)
     throw new Error("The PR diff changed during review");
   const inventory =
@@ -209,7 +242,11 @@ export function evaluateReview(
   }
 
   if (reviews.length === 0) throw new Error("Independent review is required");
-  if (run.state === "failed" && !failedLocal.size)
+  if (
+    run.state === "failed" &&
+    !failedLocal.size &&
+    !(review && legacyTaskRevise(run, review) && reviews.some((r) => r.verdict === "revise"))
+  )
     throw new Error("A failed pipeline cannot authorize publication");
   if (run.state === "changes_requested" && !needsExplanation)
     throw new Error("Missing requested changes");
