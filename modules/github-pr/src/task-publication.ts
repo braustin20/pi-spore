@@ -51,6 +51,7 @@ interface Send {
   decision: TaskPrClaim["decision"];
   invalidated: number | null;
   number: number | null;
+  operation: string | null;
   at: number;
   detail: string;
 }
@@ -603,7 +604,12 @@ export function taskPublication(
       .all<Send>(
         `SELECT * FROM github_pr_task_sends WHERE rowid IN (SELECT max(rowid) FROM github_pr_task_sends GROUP BY workspace_id)`,
       )
-      .filter((s) => s.phase !== "manual" || pending(s.workspace_id))
+      .filter((s) => {
+        if (s.phase === "manual") return pending(s.workspace_id);
+        if (s.phase !== "opened" || s.operation || s.number === null) return true;
+        const pr = options.tracked(s.workspace_id);
+        return pr?.watch_state !== "done" || pr.url !== url(s.repository, s.number);
+      })
       .map(
         (s): HomeNotice => ({
           id: s.approval_id,

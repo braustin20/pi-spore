@@ -2421,6 +2421,7 @@ Requirements R9.
     number and canonical URL against the open same-repository non-draft PR, text, branches and both tips. Commit
     adoption, watch, card move, approval completion, requester delivery and run finish together. Only the registered
     task handler can complete that claimed version without a Home click. Home shows progress or recovery instructions.
+    The opened notice clears when the matching PR is merged or closed and no publication operation remains unresolved.
   - Restart can resume verification before push, after acknowledged push before create, or after a recorded create
     receipt before adoption. A send intent without its receipt means an unknown outcome. Check the remote read-only,
     never infer success or issue the call again. A pre-push blocker leaves the single manual approval. After dispatch,
