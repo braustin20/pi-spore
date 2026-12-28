@@ -4,6 +4,7 @@ import type { ChatMessage } from "@pi-spore/shared";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { hasArtifactScheme } from "./links.js";
 import { MessageList } from "./messages.js";
 import { agentsWeb } from "./web.js";
 import { type AgentsWeb, AgentsWebKey } from "./web-contract.js";
@@ -39,6 +40,10 @@ describe("links to Markdown files in a message", () => {
   });
 
   it("never sends an unbound or malformed artifact URL to a file, image or browser link", async () => {
+    expect.soft(hasArtifactScheme("\u0001artifact%3Aworkspace/x.md")).toBe(true);
+    for (const path of ["artifact.md", "artifact/x.png", "artifact/notes.md", "artifact.png"]) {
+      expect(hasArtifactScheme(path), path).toBe(false);
+    }
     const invalid = [
       "project/no-context.md",
       "other/a.md",
@@ -71,6 +76,9 @@ describe("links to Markdown files in a message", () => {
         "![x](artifact:workspace/x.png) [x](ARTIFACT:workspace/x.md) [x](artifact%3Aworkspace/x.md)",
         "[x](artifact%253Aworkspace/x.md) [x](artifact%253Aworkspace/x.png)",
         "![x](%2520%2561rtifact%25253aworkspace/x.png) [x](art%09ifact%25%33%41project/a)",
+        "[x](\u0000artifact%3Aworkspace/x.html) [x](artifact%zz%3Aworkspace/x.md)",
+        "[x](artifact%zz%3Aworkspace/x.png) ![x](artifact%zz%3Aworkspace/image.png)",
+        "[x](art%zzifact%253Aproject/report.html)",
         "[x](javascript:alert) [x](data:text/html,unsafe) [ok](https://example.org)",
       ].join(" "),
       { getBlob },

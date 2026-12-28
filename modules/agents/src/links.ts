@@ -22,10 +22,24 @@ function decodePath(text: string): string {
   }
 }
 
+function isArtifactPrefix(prefix: string): boolean {
+  const scheme = "artifact:";
+  let matched = 0;
+  let brokenEscape = false;
+  for (const char of decodePath(prefix).toLowerCase()) {
+    // After a broken escape, its extent is ambiguous. Reserve the scheme if
+    // its remaining letters still occur in order before the colon.
+    if (char === "%") brokenEscape = true;
+    if (char === scheme[matched]) matched++;
+    else if (!brokenEscape && !/[\s\p{Cc}\uFFFD]/u.test(char)) return false;
+  }
+  return matched === scheme.length;
+}
+
 // Recognize disguised schemes for rejection only. Fold nested ASCII escapes as they
 // complete rather than decoding the whole URL once per layer.
 export function hasArtifactScheme(url: string): boolean {
-  if (!/^[a%\s]/i.test(url)) return false;
+  if (!/^[a%\s\p{Cc}\uFFFD]/iu.test(url)) return false;
   const prefix: string[] = [];
   for (const char of url) {
     if (char === "/") break;
@@ -36,9 +50,7 @@ export function hasArtifactScheme(url: string): boolean {
       prefix.length -= 3;
       prefix.push(String.fromCharCode(Number.parseInt(hex, 16)));
     }
-    if (prefix.at(-1) === ":") {
-      return /^artifact:$/i.test(decodePath(prefix.join("")).replace(/[\s\p{Cc}]/gu, ""));
-    }
+    if (prefix.at(-1) === ":") return isArtifactPrefix(prefix.join(""));
   }
   return false;
 }
