@@ -1060,6 +1060,8 @@ export function createAgentsModule(
         // The hooks mark what they add as taken, so it commits with the delivery row (see `addPromptHook`). A prompt
         // also waits in the queue behind rows already there, so it cannot overtake them.
         const delivered = host.store.transaction(() => {
+          // Another turn may have started while the user prompt hooks were pending.
+          agents.checkPrompt(agent.id, request.message, images.length);
           // Pi runs a slash command without a model turn, so comments added to it would be lost.
           const extras = request.message.trim().startsWith("/")
             ? []

@@ -2219,6 +2219,33 @@ describe("runtime sessions", () => {
     expect(fake.prompts).toEqual(["first"]);
   });
 
+  it("rejects a prompt without consuming extras when another turn starts during a hook", async () => {
+    const fake = memoryRuntime();
+    const probe = agentsProbe();
+    await setup(fake.options, {}, {}, [probe.module]);
+    const { agentId: id } = await makeAgent();
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const commit = vi.fn(() => "staged context");
+    probe.agents().addUserPromptHook(async (_, message) => {
+      if (message !== "held") return undefined;
+      entered.resolve();
+      await release.promise;
+      return commit;
+    });
+
+    const held = prompt(id, "held");
+    await entered.promise;
+    await json(await prompt(id, "other"));
+    release.resolve();
+    const response = await held;
+    expect.soft(commit).not.toHaveBeenCalled();
+    expect.soft(server.store.all("SELECT 1 FROM agents_deliveries")).toEqual([]);
+    expect.soft(server.services.jobs.list({ kind: "agents.delivery" })).toEqual([]);
+    expect(fake.prompts).toEqual(["other"]);
+    expect(await json(response, 409)).toMatchObject({ error: { code: "runtime_unsupported" } });
+  });
+
   it("rejects model listing without effort levels before launch hooks or token issuance", async () => {
     const fake = memoryRuntime(["bridge"], {
       models: async () => [{ provider: "fake", id: "fake-1" }],

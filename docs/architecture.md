@@ -107,7 +107,8 @@ See [ADR 0270](decisions/0270-runtime-sessions.md).
   `AgentsKey.addUserPromptHook` sees the original submission before additions, including commands, never a delivery.
   It can read asynchronously and return a function to run in the prompt transaction for non-commands. The bridge
   uses it to bind a memory request to the version on disk (section 14). Planner hooks start immediately to
-  invalidate earlier consent, but their results enter the delivery queue in submission order.
+  invalidate earlier consent, but their results enter the delivery queue in submission order. The route
+  rechecks runtime support after waiting, before taking any extras, in case another turn started.
 - **Chats** (ADR 0030, ADR 0033, ADR 0120). The role of a workspace chat is `orchestrator`: a new chat starts on
   `subagents.agentOverrides.orchestrator` (model, thinking) from Pi's settings, and on Pi's own default when that
   override is missing. The `worker` role is a subagent on `spore/auto`; `worker` stays only as a chat `kind`, in
