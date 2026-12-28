@@ -7,13 +7,7 @@ import { WorkspacesKey } from "@pi-spore/mod-workspaces/server";
 import type { ServerHost } from "@pi-spore/module-api";
 import type { Agent } from "@pi-spore/shared";
 
-type Stop =
-  | "reported"
-  | "failed"
-  | "question"
-  | "approval"
-  | "pipeline-blocked"
-  | "pipeline-failed";
+type Stop = "reported" | "failed" | "question" | "approval" | "pipeline-blocked";
 
 interface Turn {
   cards: string[];
@@ -99,7 +93,7 @@ export function registerDelegatedNotices(host: ServerHost) {
     run?.state === "running" && run.blocked ? run.id : null;
   const failed = (agent: Agent) => agent.status === "failed" || agent.deliveryError !== undefined;
 
-  // Unlike filings and run ends, these conditions can be published again after restart.
+  // Unlike filings, these conditions can be published again after restart.
   delegations.onStart((workspaceId, agentId, cardId) => {
     const coordinatorRun = runs.runOf(workspaceId);
     if (coordinatorRun?.state === "cancelled" || runs.laneOf(workspaceId)) return;
@@ -146,8 +140,6 @@ export function registerDelegatedNotices(host: ServerHost) {
       transition(workspaceId, "blocked_run", blockedRun(latest(workspaceId)));
   });
   pipelines.afterRunEnded((run) => {
-    if (run.state === "failed")
-      notify(run.workspaceId, "pipeline-failed", run.id, { runId: run.id });
     store.run("DELETE FROM bridge_run_exclusions WHERE run_id = ?", run.id);
   });
 

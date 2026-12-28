@@ -3041,8 +3041,10 @@ R11.
     report while the decision remains open. For a delegated workspace or run PR, the inspection request replaces
     the generic approval notice. Replays and referrals from the Project Agent send no extra notice.
   - If a pipeline is already running or waiting for approval at enrollment, `bridge_run_exclusions` keeps
-    that card out of its block, failure and approval notices until the run ends. Pipeline failures notify in
-    the end transaction. `bridge_delegation_stops` tracks the current blocked run and failed chat per workspace,
+    that card out of its block and approval notices until the run ends. Failed pipeline results, including review
+    findings and failed checks, go to the owning chat without waking the Project Agent. The orchestrator or
+    coordinator can ask for help if it cannot proceed. A running pipeline that blocks still sends a notice.
+    `bridge_delegation_stops` tracks the current blocked run and failed chat per workspace,
     seeded at enrollment with the current coordinator. Repeated updates and restart do not repeat the notice.
     Recovery clears the corresponding mark without sending anything. A later report, decision or new block can
     notify again. Pipeline progress and success alone do not count as reports. Chat shows delegated notices
