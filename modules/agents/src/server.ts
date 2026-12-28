@@ -58,9 +58,7 @@ import {
 import { AgentManager, type AgentRecord } from "./manager.js";
 import { ModelCatalog } from "./model-catalog.js";
 import { type PiOptions, piRuntime } from "./pi-runtime.js";
-import { answerQuestion } from "./question.js";
 import { FALLBACK_ROLES, listRoleModels, writeRoleModel } from "./role-models.js";
-import type { PiCommand } from "./rpc.js";
 import { type Runtime, requireCapability, unsupported } from "./runtime.js";
 import { declareAgentSettings } from "./settings.js";
 import { registerTaskLists } from "./tasks.js";
@@ -120,6 +118,7 @@ const MIGRATIONS = [
   `ALTER TABLE agents_agents ADD COLUMN runtime TEXT NOT NULL DEFAULT 'pi';
   ALTER TABLE agents_agents ADD COLUMN resume_ref TEXT;
   ALTER TABLE agents_agents ADD COLUMN interrupted INTEGER NOT NULL DEFAULT 0;`,
+  "ALTER TABLE agents_agents ADD COLUMN session_reserved INTEGER NOT NULL DEFAULT 0",
 ];
 
 interface Row {
@@ -131,6 +130,7 @@ interface Row {
   title: string | null;
   forked_from: string | null;
   session_file: string | null;
+  session_reserved: number;
   runtime: string;
   resume_ref: string | null;
   interrupted: number;
@@ -152,6 +152,7 @@ const toRecord = (row: Row): AgentRecord => ({
   forkedFrom: row.forked_from,
   runtime: row.runtime,
   ref: row.runtime === "pi" ? row.session_file : row.resume_ref,
+  reserved: row.session_reserved === 1,
   incompatible: (row.runtime === "pi" ? row.resume_ref : row.session_file) !== null,
   interrupted: row.interrupted === 1,
   createdAt: row.created_at,
@@ -165,7 +166,7 @@ const toRecord = (row: Row): AgentRecord => ({
 export interface AgentsModuleOptions {
   /** Test seam, not a runtime selector for stored chats. */
   runtime?: Runtime;
-  pi?: PiCommand;
+  pi?: PiOptions["pi"];
   /** Pi's agent folder, `~/.pi/agent` unless `PI_CODING_AGENT_DIR` says otherwise. */
   agentDir?: string;
   /** pi-subagents' built-in agent files. Found in the installed package unless set; tests set it. */
@@ -278,7 +279,6 @@ export function createAgentsModule(
         options.roleDefaults ?? ((role: string) => readRoleDefaults(agentDir, role));
 
       const catalog = new ModelCatalog(host.home.root, host.now);
-      const pi = options.pi ?? { command: "pi", args: [] };
       const liveIds = new Set<string>();
       const interruptions = new Set<string>();
       const removeLive = (id: string) => {
@@ -303,29 +303,11 @@ export function createAgentsModule(
           url: host.url,
           now: host.now,
           startTimeoutMs: options.startTimeoutMs ?? 30_000,
-          question: async (dispatch) =>
-            answerQuestion(
-              {
-                pi,
-                agentDir,
-                home: host.home.root,
-                catalog,
-                defaults: await roleDefaults("planner"),
-                env: options.baseEnv ?? process.env,
-              },
-              dispatch,
-            ),
-          probe: async () => {
-            const env = agentEnv(options.baseEnv ?? process.env, { PI_SPORE_HOME: host.home.root });
-            delete env.PI_SPORE_URL;
-            delete env.PI_SPORE_TOKEN;
-            return {
-              cwd: host.home.root,
-              env,
-              args: [...(await resourceArgs(host.home.root)), "--no-session"],
-            };
-          },
-          pi,
+          pi: options.pi ?? { command: "pi", args: [] },
+          agentDir,
+          home: host.home.root,
+          catalog,
+          baseEnv: options.baseEnv ?? process.env,
           log: host.log,
           sessionsDir: host.home.sessions,
           resourceArgs,
@@ -377,12 +359,12 @@ export function createAgentsModule(
         tokens: host.agentTokens,
         now: host.now,
         workspace: (id) => workspaces.get(id),
-        saveRef: (id, ref) => {
+        saveRef: (id, ref, reserved) => {
+          const column = runtime.id === "pi" ? "session_file" : "resume_ref";
           host.store.run(
-            runtime.id === "pi"
-              ? "UPDATE agents_agents SET session_file = ? WHERE id = ?"
-              : "UPDATE agents_agents SET resume_ref = ? WHERE id = ?",
+            `UPDATE agents_agents SET ${column} = ?, session_reserved = ? WHERE id = ?`,
             ref,
+            Number(reserved),
             id,
           );
         },
@@ -616,6 +598,7 @@ export function createAgentsModule(
           title,
           forked_from: forkedFrom?.id ?? null,
           session_file: null,
+          session_reserved: 0,
           created_at: host.now(),
           waiting_since: null,
           closed: 0,
@@ -651,7 +634,7 @@ export function createAgentsModule(
 
       const api: Agents = {
         deliver: (agentId, message, context) => {
-          agents.checkRuntime(agentId);
+          agents.checkPrompt(agentId, message, 0);
           return queue.add(
             agentId,
             message,

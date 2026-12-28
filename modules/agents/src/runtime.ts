@@ -39,6 +39,7 @@ export type SessionEvent =
   | { kind: "stream"; message: ChatMessage }
   | { kind: "text"; chunk: string }
   | { kind: "message"; message: ChatMessage }
+  | { kind: "historyEstablished" }
   | { kind: "toolStarted"; id: string; name: string; args: unknown }
   | { kind: "toolProgress"; id: string; partial: unknown }
   | { kind: "toolEnded"; id: string; failed: boolean; result: unknown }
@@ -75,10 +76,15 @@ export interface SessionPrompt {
 
 export interface SessionState {
   ref: string;
+  /** A new path, not yet written. Cleared by historyEstablished or a successful read. */
+  reserved?: boolean;
   model?: AgentModel;
   thinkingLevel?: string;
   busy?: boolean;
 }
+
+/** Acceptance is unknown, not a definite refusal. */
+export class PromptUnconfirmed extends Error {}
 
 export interface Session {
   readonly alive: boolean;
@@ -121,6 +127,7 @@ export interface Runtime {
   history(
     ref: string,
     purpose: "read" | "page" | "resume" | "fork",
+    reserved: boolean,
   ): Promise<SessionHistory | undefined>;
   roleDefaults?(role: string): Promise<RoleDefaults>;
   probe?(candidate?: string): Promise<AgentModel[]>;

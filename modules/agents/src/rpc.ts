@@ -33,6 +33,8 @@ export class PiRequestError extends Error {
   override name = "PiRequestError";
 }
 
+export class PiRefusal extends PiRequestError {}
+
 const CatalogCommand = Type.Object({
   name: Type.Literal(CATALOG_API),
   source: Type.Literal("extension"),
@@ -218,7 +220,7 @@ export class PiProcess {
       clearTimeout(pending.timer);
       if (record.success === false) {
         pending.reject(
-          new PiRequestError(String(record.error ?? `Pi refused "${String(record.command)}"`)),
+          new PiRefusal(String(record.error ?? `Pi refused "${String(record.command)}"`)),
         );
       } else pending.resolve(record.data);
       return;

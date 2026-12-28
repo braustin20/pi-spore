@@ -1715,7 +1715,7 @@ function agentsProbe() {
 }
 
 describe("runtime sessions", () => {
-  function memoryRuntime() {
+  function memoryRuntime(capabilities: Runtime["capabilities"] = []) {
     const launched: Launch[] = [];
     const prompts: string[] = [];
     const histories = new Map<string, SessionHistory>();
@@ -1725,6 +1725,7 @@ describe("runtime sessions", () => {
     const replies: string[] = [];
     const runtime: Runtime = {
       id: "memory",
+      capabilities,
       async history(ref) {
         const saved = histories.get(ref);
         if (!saved) throw new Error("Unknown memory session");
@@ -1746,7 +1747,18 @@ describe("runtime sessions", () => {
           },
           async prompt({ text }) {
             prompts.push(text);
-            emit({ kind: "started" });
+            if (text === "refuse") throw new Error("Refused");
+            if (text === "handled" || text === "queued") return text;
+            if (text === "early finish") {
+              emit({ kind: "finished", outcome: "completed" });
+              return "started";
+            }
+            if (text === "pending") {
+              pending.resolve();
+              await accept.promise;
+              return "started";
+            }
+            if (text !== "stream") emit({ kind: "started" });
             const message = { role: "user", content: text };
             histories.get(ref)?.messages.push(message);
             histories.get(ref)?.branch.push(text);
@@ -1771,6 +1783,7 @@ describe("runtime sessions", () => {
               emit({ kind: "text", chunk: " two" });
               if (sessions.size === 2) pending.resolve();
               await accept.promise;
+              emit({ kind: "started" });
             }
             return "started";
           },
@@ -1805,7 +1818,7 @@ describe("runtime sessions", () => {
     expect(launch?.bridgeToken).toBeUndefined();
     expect(manager.permissions(other)).toHaveLength(1);
     expect(await chat(id)).toMatchObject({
-      busy: true,
+      busy: false,
       streaming: { content: [{ text: "one two" }] },
       running: [{ toolCallId: "7", partial: "searching" }],
     });
@@ -1822,7 +1835,7 @@ describe("runtime sessions", () => {
     const emit = fake.sessions.get(id);
     if (!emit) throw new Error("Missing session");
     emit({ kind: "toolEnded", id: "7", result: "receipt", failed: false });
-    expect(await chat(id)).toMatchObject({ running: [], busy: true });
+    expect(await chat(id)).toMatchObject({ running: [], busy: false });
     fake.accept.resolve();
     await Promise.all([result, second]);
     expect(manager.view(id).status).toBe("busy");
@@ -1841,6 +1854,87 @@ describe("runtime sessions", () => {
     expect(manager.liveCount()).toBe(0);
     expect(fake.trap).not.toHaveBeenCalled();
     expect(existsSync(record)).toBe(false);
+  });
+
+  it("records dispatch before acceptance and keeps an interrupted prompt stopped on restart", async () => {
+    const home = join(scratch, "home");
+    const fake = memoryRuntime(["queue"]);
+    await setup(fake.options, {}, { home });
+    const { agentId: id } = await makeAgent();
+    const manager = agentsModule.manager();
+    const interrupted = () =>
+      server.store.get<{ interrupted: number }>(
+        "SELECT interrupted FROM agents_agents WHERE id = ?",
+        id,
+      )?.interrupted;
+    await expect(manager.prompt(id, "refuse")).rejects.toThrow("Refused");
+    expect(interrupted()).toBe(0);
+    await manager.prompt(id, "handled");
+    expect(interrupted()).toBe(0);
+    await manager.prompt(id, "queued");
+    expect(interrupted()).toBe(0);
+    await manager.prompt(id, "early finish");
+    expect(interrupted()).toBe(0);
+    const result = manager.prompt(id, "pending");
+    await fake.pending.promise;
+    expect(interrupted()).toBe(1);
+    await manager.prompt(id, "handled");
+    await manager.prompt(id, "queued");
+    await expect(manager.prompt(id, "refuse")).rejects.toThrow("Refused");
+    expect(interrupted()).toBe(1);
+    fake.sessions.get(id)?.({ kind: "exit", reason: "lost" });
+    fake.accept.resolve();
+    await result;
+    server.close();
+    await setup(fake.options, {}, { home, firstId: 100 });
+    expect(agentsModule.manager().view(id)).toMatchObject({
+      status: "stopped",
+      error: expect.stringContaining("interrupted"),
+    });
+    expect(texts(await chat(id))).toEqual([]);
+    expect(fake.launched).toHaveLength(1);
+    expect(fake.prompts.filter((text) => text === "pending")).toHaveLength(1);
+    await agentsModule.manager().prompt(id, "new");
+    await agentsModule.manager().prompt(id, "handled");
+    expect(interrupted()).toBe(1);
+    fake.sessions.get(id)?.({ kind: "finished", outcome: "completed" });
+    expect(interrupted()).toBe(0);
+  });
+
+  it("drains launch events in order and releases a session that exits before ready", async () => {
+    const fake = memoryRuntime(["bridge"]);
+    const runtime = fake.options.runtime;
+    const launch = runtime.launch;
+    const ready = vi.fn();
+    runtime.launch = async (input, emit) => {
+      const session = await launch(input, emit);
+      emit({ kind: "notice", level: "info", message: "first" });
+      emit({ kind: "notice", level: "info", message: "second" });
+      if (fake.launched.length === 1) {
+        await session.stop();
+        session.ready = ready;
+      }
+      return session;
+    };
+    await setup(fake.options);
+    const { agentId: id } = await makeAgent();
+    const manager = agentsModule.manager();
+    await expect(manager.prompt(id, "first")).rejects.toMatchObject({ code: "agent_start_failed" });
+    expect(ready).not.toHaveBeenCalled();
+    expect(manager.view(id)).toMatchObject({ status: "failed", error: "closed" });
+    expect(events(id).flatMap((event) => (event.type === "notice" ? [event.message] : []))).toEqual(
+      ["first", "second"],
+    );
+    expect(manager.liveCount()).toBe(0);
+    expect(fake.launched[0]?.bridgeToken).toBeDefined();
+    expect(server.agentTokens.find(fake.launched[0]?.bridgeToken)).toBeUndefined();
+    const stale = fake.sessions.get(id);
+    await manager.prompt(id, "second");
+    stale?.({ kind: "exit", reason: "late" });
+    expect(manager.liveCount()).toBe(1);
+    expect(manager.view(id).status).toBe("busy");
+    await manager.stopAll();
+    expect(manager.liveCount()).toBe(0);
   });
 
   it("restores only the owning runtime's history after interruption without replaying the turn", async () => {
@@ -1886,6 +1980,20 @@ describe("runtime sessions", () => {
     expect(agentsModule.manager().liveCount()).toBe(0);
     expect(existsSync(record)).toBe(false);
     expect(fake.trap).not.toHaveBeenCalled();
+  });
+
+  it("rejects unsupported commands and busy deliveries without creating rows or jobs", async () => {
+    const fake = memoryRuntime();
+    const probe = agentsProbe();
+    await setup(fake.options, {}, {}, [probe.module]);
+    const { agentId: id } = await makeAgent();
+    const api = probe.agents();
+    expect(() => api.deliver(id, " /command")).toThrow(/commands/);
+    await agentsModule.manager().prompt(id, "first");
+    expect(() => api.deliver(id, "second")).toThrow(/queue/);
+    expect(server.store.all("SELECT 1 FROM agents_deliveries")).toEqual([]);
+    expect(server.services.jobs.list({ kind: "agents.delivery" })).toEqual([]);
+    expect(fake.prompts).toEqual(["first"]);
   });
 
   it("rejects unsupported operations before launch, hooks or chat replacement", async () => {
@@ -2794,6 +2902,15 @@ describe("chats", () => {
     expect(plan.map((step) => step.detail)).toEqual([
       expect.stringContaining("SEARCH agents_deliveries"),
     ]);
+    const file = sessionFile(agentId);
+    if (!file) throw new Error("Missing legacy session reference");
+    renameSync(file, `${file}.saved`);
+    expect(await json(await prompt(agentId, "missing"), 409)).toMatchObject({
+      error: { code: "session_missing" },
+    });
+    expect(sessionFile(agentId)).toBe(file);
+    expect(launches()).toHaveLength(1);
+    renameSync(`${file}.saved`, file);
     expect(texts(await chat(agentId))).toEqual(["user: before", "assistant: echo: before"]);
     // The title comes from the history once the chat is read.
     expect((await view(agentId)).title).toBe("before");
@@ -3862,20 +3979,35 @@ describe("stage agents", () => {
       expect((await api.turnError(stage.id))?.error).toContain("boom: the fake agent crashed");
     });
 
-    it("is undefined, and no models are used, while Pi has named a session file it has not written yet", async () => {
-      await setupStages();
+    it("allows unwritten Pi reservations but never replaces missing saved history", async () => {
+      const home = join(scratch, "home");
+      const env = { FAKE_PI_LAZY_SESSION: "1" };
+      await setup({}, env, { home }, [probe]);
       const { agentId } = await makeAgent();
-      await json(await prompt(agentId, "one"));
-      // The first idle is the start-up one. Wait for the turn's own end, so Pi does not write the file after rmSync.
-      await replied(agentId, 2);
-      const file = server.store.get<{ session_file: string }>(
-        "SELECT session_file FROM agents_agents WHERE id = ?",
-        agentId,
-      )?.session_file;
-      // Pi reports the path before its first reply writes the file.
-      rmSync(file as string);
+      const path = () =>
+        server.store.get<{ session_file: string }>(
+          "SELECT session_file FROM agents_agents WHERE id = ?",
+          agentId,
+        )?.session_file as string;
+      await agentsModule.manager().commands(agentId);
+      expect(existsSync(path())).toBe(false);
       expect(await api.turnError(agentId)).toBeUndefined();
       expect(await api.modelsUsed(agentId)).toEqual([]);
+      await agentsModule.manager().stopAll();
+      server.close();
+      await setup({}, env, { home, firstId: 100 }, [probe]);
+      await json(await prompt(agentId, "one"));
+      await replied(agentId, 2);
+      await agentsModule.manager().stopAll();
+      const file = path();
+      rmSync(file);
+      server.close();
+      await setup({}, env, { home, firstId: 200 }, [probe]);
+      expect(await json(await prompt(agentId, "two"), 409)).toMatchObject({
+        error: { code: "session_missing" },
+      });
+      expect(path()).toBe(file);
+      expect(launches()).toHaveLength(2);
     });
 
     it("throws a 404 for an unknown agent", async () => {

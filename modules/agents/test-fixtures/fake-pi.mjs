@@ -61,7 +61,7 @@
 // Environment: FAKE_PI_HANG=1 never answers; FAKE_PI_RECORD=<file> appends {argv, env, cwd, pid} for assertions;
 // FAKE_PI_MODELS=broken answers get_available_models with a payload that is not a model list;
 // FAKE_PI_MODELS=<provider/id,...> answers it with exactly those models, as Pi lists only models with working auth.
-// FAKE_PI_LAZY_SESSION=1 writes a new session file only at its first assistant message, as Pi does.
+// FAKE_PI_LAZY_SESSION=1 writes a new session file only at its first conversation entry, as Pi does.
 // FAKE_PI_REFUSE_FILE=<file>: while the file exists, every prompt fails with the file's text, as Pi refuses a prompt
 // for a provider with no API key. The process stays up and idle.
 // FAKE_PI_HOLD_QUEUE_REPLIES=<file>: emits queued prompt updates, then holds their RPC replies until the file is removed.
@@ -168,8 +168,7 @@ const appendEntry = (entry) => {
   lastEntryId = id;
   if (unwritten === null) return appendFileSync(sessionFile, line);
   unwritten += line;
-  // Pi writes a new session only at its first assistant message, so a process that ends before it leaves no file.
-  if (entry.type === "message" && entry.message.role === "assistant") {
+  if (entry.type === "message" && ["user", "assistant"].includes(entry.message.role)) {
     writeFileSync(sessionFile, unwritten);
     unwritten = null;
   }

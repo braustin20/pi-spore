@@ -40,17 +40,23 @@ See [ADR 0270](decisions/0270-runtime-sessions.md).
 - **Identity and recovery.** `agents_agents.runtime` defaults to `pi` for old rows. Pi keeps `session_file`;
   `resume_ref` holds only opaque non-Pi references. Neither field is a model name. A different runtime,
   mixed references or an incompatible session header prevents launch, including a fork from that source.
-  Pi can reserve a path before writing its first reply. A reserved path alone does not force `--session`.
-  A started chat turn sets `interrupted` until settlement. After restart the chat is stopped with an
-  interruption notice, not a new runtime failure. The manager reads history without launching or
-  resubmitting the prompt. Queued deliveries keep their own
-  receipts (section 6). Stages keep the pipeline's report and continuation protocol (section 8).
-- **Events.** Streaming, tools and requests can interleave before prompt acceptance returns. A tool ending
+  Pi can reserve a path before writing its first message. Only a new path confirmed absent at startup gets
+  `session_reserved`. A successful history read or the first user or assistant message clears it. A missing file
+  without that mark, including a missing pre-upgrade file, blocks resume rather than starting a new chat.
+  The manager sets `interrupted` before dispatch, not on acceptance. A refusal, command or queued receipt
+  releases only its own pending dispatch. A terminal event settles the turn. If the process or server dies
+  first, the restored chat is stopped with an interruption notice. Reading history never sends another prompt.
+  Durable delivery is separate: a pending row can retry after restart, even if the runtime accepted it
+  before the server could commit its receipt (section 6). Stages keep the pipeline's report and continuation
+  protocol (section 8).
+- **Events.** The manager drains launch events in order before calling `ready`. Streaming, tools and
+  permission requests can arrive before either a start event or prompt acceptance. A tool ending
   does not settle the run. Only a terminal event settles it. The manager binds a structured permission to
   one live session and request, with a single-use handle and an offered choice ID. Tool IDs and labels
   cannot answer it. Cancellation, settlement or exit drops pending requests. This is internal only;
   Pi extension dialogs are separate. Neither grants model or publication approval. Operations such as
   model changes, commands, compaction, helpers, forks and bridge access require runtime support.
+  Both HTTP prompts and `AgentsKey.deliver` check command and busy-queue support before queuing work.
 - Each live Pi session is one `pi --mode rpc` child process, driven by pi-spore's own small RPC client
   (`modules/agents/src/rpc.ts`). Pi's `RpcClient` cannot answer extension dialogs and hides the process, so it is
   not used. The process loads the user's normal Pi setup through `--no-extensions`, `--no-skills`, and
@@ -2860,8 +2866,8 @@ an idle chat. The consumer checks the project, grant and queued attempt before l
 then again when claiming `running`. The claim commits immediately before sending the prompt. Completion checks
 the same scope and attempt. Answering manually clears pending work. Ending a grant blocks a late result.
 
-`modules/agents/src/question.ts` runs a fresh `pi --mode rpc` with no tools, session file, bridge token,
-launch hooks, MCP, skills, templates, context files or extension discovery. Its private temporary cwd is also
+The Pi adapter uses `modules/agents/src/pi-question.ts` to run a fresh `pi --mode rpc` with no tools,
+session file, bridge token, launch hooks, MCP, skills, templates, context files or extension discovery. Its private temporary cwd is also
 its Pi and home directory. It takes read-only snapshots for the selected provider without OAuth refresh tokens.
 It rejects command-valued settings, credential environments and keyless API credentials before launching Pi.
 It disables automatic retry and compaction. Managed models use the catalog extension. The turn rejects

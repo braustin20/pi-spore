@@ -36,7 +36,9 @@ import { type RoleDefaults, withModel } from "./launch.js";
 import type { ModelCatalog } from "./model-catalog.js";
 import {
   type Capability,
+  type Emit,
   type Permission,
+  PromptUnconfirmed,
   type Runtime,
   requireCapability,
   type Session,
@@ -62,6 +64,7 @@ export interface AgentRecord {
   forkedFrom: string | null;
   runtime: string;
   ref: string | null;
+  reserved: boolean;
   incompatible: boolean;
   interrupted: boolean;
   createdAt: number;
@@ -88,7 +91,7 @@ export interface ManagerOptions {
   tokens: AgentTokens;
   now: () => number;
   workspace(id: string): Workspace;
-  saveRef(agentId: string, ref: string): void;
+  saveRef(agentId: string, ref: string, reserved: boolean): void;
   saveInterrupted(agentId: string, interrupted: boolean): void;
   /**
    * A model or thinking level the user picked while the chat had no session file on disk. The next new session
@@ -179,12 +182,10 @@ interface Live {
   routerStatus?: string;
   /** What the agent waits on while idle, from `setWorkingFor`: one label per source (module id). */
   workingFor: Map<string, string>;
-  /**
-   * One token per user prompt from just before it is sent until its run's `agent_start`: Pi may have taken it and
-   * not started. A prompt that starts no run removes only its own token. `agent_start` and `agent_settled` clear all:
-   * their line can come before the continuation of a prompt Pi answered "started", so a token kept there could stay.
-   */
-  unstarted: Set<symbol>;
+  /** From dispatch until matched with a start or ruled out by a receipt. */
+  unstarted: Set<PendingPrompt>;
+  /** A refusal or command must not erase an interruption from a previous session. */
+  priorInterruption: boolean;
   /** Prompts whose start or follow-up event has not been matched, in send order. */
   pendingPrompts: PendingPrompt[];
   /** An agent_start waiting for the user message that identifies its prompt. */
@@ -272,6 +273,7 @@ export class AgentManager {
         children: [],
         workingFor: new Map(),
         unstarted: new Set(),
+        priorInterruption: record.interrupted,
         pendingPrompts: [],
         awaitingStartMessage: false,
         followUpContinuations: [],
@@ -548,6 +550,8 @@ export class AgentManager {
       }
     }
     this.checkPrompt(id, message, images.length);
+    if (live.session !== process || !process.alive || live.stopping)
+      throw new ApiError(503, "session_stopped", "Session stopped before prompt dispatch");
     if (beforeDispatch) {
       try {
         beforeDispatch();
@@ -567,7 +571,6 @@ export class AgentManager {
         ? this.options.runtime.queueText(message, images.length)
         : message;
     const text = context ? `${body}\n\n${context.text}` : body;
-    const token = Symbol("prompt");
     const pending: PendingPrompt = {
       continuation,
       followUp: whileBusy === "followUp",
@@ -575,19 +578,21 @@ export class AgentManager {
       message: text,
       queueLabel: images.length > 0 ? `${text} [${images.length} images]` : text,
     };
+    if (!live.chat.busy && !live.unstarted.size) delete live.cancelling;
+    this.markInterrupted(live, true);
     live.pendingPrompts.push(pending);
-    live.unstarted.add(token);
+    live.unstarted.add(pending);
     let disposition: string;
     try {
       disposition = await process.prompt({ text, images, whileBusy });
     } catch (error) {
       const index = live.pendingPrompts.indexOf(pending);
       if (index >= 0) live.pendingPrompts.splice(index, 1);
-      live.unstarted.delete(token);
-      this.armIdle(live);
+      if (error instanceof PromptUnconfirmed && live.unstarted.has(pending))
+        live.priorInterruption = true;
+      this.notStarted(live, pending);
       throw error;
     }
-    if (disposition === "started" && live.unstarted.has(token)) this.markInterrupted(live, true);
     if (live.pendingPrompts.includes(pending)) {
       pending.disposition = disposition;
       if (disposition === "started") pending.queued = false;
@@ -598,11 +603,7 @@ export class AgentManager {
       const index = live.pendingPrompts.indexOf(pending);
       if (index >= 0) live.pendingPrompts.splice(index, 1);
     }
-    // Only a started run sends the `agent_start` that clears it; a command or a queued message never does.
-    if (disposition !== "started") {
-      live.unstarted.delete(token);
-      this.armIdle(live);
-    }
+    if (disposition !== "started") this.notStarted(live, pending);
     if (!continuation) return { disposition, commit: context?.commit };
     return {
       disposition,
@@ -613,6 +614,16 @@ export class AgentManager {
           this.options.onChange(id, "delivery-ended");
       },
     };
+  }
+
+  private notStarted(live: Live, pending: PendingPrompt) {
+    // Exit, settlement or a start may already have consumed this dispatch.
+    if (!live.unstarted.delete(pending)) return;
+    if (!live.chat.busy && !live.unstarted.size) {
+      this.markInterrupted(live, live.priorInterruption);
+      live.permissions.clear();
+    }
+    this.armIdle(live);
   }
 
   /**
@@ -649,10 +660,18 @@ export class AgentManager {
   private async history(record: AgentRecord, purpose: "read" | "page" | "resume" | "fork") {
     const runtime = this.runtime(record);
     if (record.ref === null) return;
-    const history = await runtime.history(record.ref, purpose);
-    if (!history && runtime.id !== "pi")
+    const ref = record.ref;
+    const history = await runtime.history(ref, purpose, record.reserved);
+    if (history && record.ref === ref) this.establishHistory(record);
+    if (!history && (!record.reserved || runtime.id !== "pi"))
       throw new ApiError(409, "incompatible_session", `Missing ${runtime.id} session`);
     return history;
+  }
+
+  private establishHistory(record: AgentRecord) {
+    if (!record.reserved || !record.ref) return;
+    this.options.saveRef(record.id, record.ref, false);
+    record.reserved = false;
   }
 
   private async writtenMessages(record: AgentRecord) {
@@ -1193,6 +1212,7 @@ export class AgentManager {
 
     const runtime = this.runtime(record);
     let session: Session | undefined;
+    let early: Parameters<Emit>[] | undefined = [];
     try {
       const previous = await this.history(record, "resume");
       await this.loadHistory(live, true);
@@ -1248,6 +1268,11 @@ export class AgentManager {
           ...(isReadOnly(record) ? { readOnly: true } : {}),
           ...(record.role === "planner" && record.kind === "worker" ? { readApi: true } : {}),
         });
+      const receive: Emit = (event, display) => {
+        if (!session || live.session !== session) return;
+        if (event.kind === "exit") this.onExit(live, event.reason);
+        else this.onEvent(live, event, display);
+      };
       session = await runtime.launch(
         {
           agent: this.view(record.id),
@@ -1258,47 +1283,65 @@ export class AgentManager {
           ...(fork && { fork }),
           ...(live.token && { bridgeToken: live.token }),
         },
-        (event, display) => {
-          if (!session || live.session !== session) return;
-          if (event.kind === "exit") this.onExit(live, event.reason);
-          else this.onEvent(live, event, display);
+        (...args) => {
+          if (early) early.push(args);
+          else receive(...args);
         },
       );
       live.session = session;
       live.stopping = false;
-      if (pick) await this.applyModel(live, session, pick);
+      for (const args of early) receive(...args);
+      early = undefined;
+      const checkAlive = () => {
+        if (!session?.alive || live.session !== session || live.stopping)
+          throw new Error(live.error ?? "Session exited during launch");
+      };
+      checkAlive();
+      if (pick) {
+        await this.applyModel(live, session, pick);
+        checkAlive();
+      }
       const state = await session.ready();
-      if (!session.alive || live.session !== session)
-        throw new Error("Session exited during launch");
+      checkAlive();
       if (pick && (state.model?.provider !== pick.provider || state.model.id !== pick.id))
         throw new Error("Runtime did not restore the selected model");
       if (resume && state.ref !== resume)
         throw new Error("Runtime did not restore the requested session");
       if (!state.ref || state.ref === fork)
         throw new Error("Runtime did not create a distinct session");
-      if (state.ref !== record.ref) {
-        this.options.saveRef(record.id, state.ref);
+      if (state.reserved && (resume || fork))
+        throw new Error("Runtime did not restore saved history");
+      if (state.ref !== record.ref || record.reserved !== !!state.reserved) {
+        this.options.saveRef(record.id, state.ref, !!state.reserved);
         record.ref = state.ref;
+        record.reserved = !!state.reserved;
       }
       if (fork) {
         live.loaded = false;
         await this.loadHistory(live);
+        checkAlive();
         this.publish(live, this.snapshotEvent(live));
       }
       if (state.model) live.model = state.model;
       if (state.thinkingLevel) live.thinkingLevel = state.thinkingLevel;
       this.publishModel(live);
-      this.setStatus(live, state.busy ? "busy" : "idle");
+      if (state.busy && live.status === "starting") {
+        live.chat = { ...live.chat, busy: true };
+        this.markInterrupted(live, true);
+      }
+      if (live.status === "starting") this.setStatus(live, live.chat.busy ? "busy" : "idle");
       void this.refreshStats(live);
       this.armIdle(live);
       return session;
     } catch (error) {
-      if (session?.alive) {
+      early = undefined;
+      if (session && live.session === session) {
         live.stopping = true;
-        await session.stop("startup-failed");
+        if (session.alive) await session.stop("startup-failed");
+        if (live.session === session) this.onExit(live, "Session exited during launch");
       }
       this.revoke(live);
-      this.setStatus(live, "failed", (error as Error).message);
+      if (live.status !== "failed") this.setStatus(live, "failed", (error as Error).message);
       if (session) throw new ApiError(503, "agent_start_failed", (error as Error).message);
       throw error;
     }
@@ -1333,8 +1376,16 @@ export class AgentManager {
       this.publish(live, projected.update);
     }
     switch (event.kind) {
+      case "historyEstablished":
+        return this.establishHistory(live.record);
       case "permission": {
-        if (live.stopping || live.cancelling || !live.session?.alive || !live.chat.busy) return;
+        if (
+          live.stopping ||
+          live.cancelling ||
+          !live.session?.alive ||
+          (!live.chat.busy && !live.unstarted.size)
+        )
+          return;
         const handle = randomUUID();
         live.permissions.set(handle, {
           request: structuredClone(event.request),
@@ -1404,7 +1455,6 @@ export class AgentManager {
     } else if (event.kind === "started") {
       this.markInterrupted(live, true);
       if (live.status !== "busy") {
-        delete live.cancelling;
         const confirmed = live.pendingPrompts.findIndex(
           (prompt) => prompt.disposition === "started",
         );
@@ -1415,6 +1465,7 @@ export class AgentManager {
         const prompt = index >= 0 ? live.pendingPrompts[index] : undefined;
         if (prompt) {
           live.continued = prompt.continuation;
+          live.unstarted.delete(prompt);
           live.pendingPrompts.splice(index, 1);
           live.awaitingStartMessage = false;
         } else {
@@ -1423,7 +1474,6 @@ export class AgentManager {
           if (live.awaitingStartMessage) live.continued = false;
         }
       }
-      live.unstarted.clear();
       this.clearIdle(live);
       if (live.status !== "busy") delete live.lastStopReason;
       this.setStatus(live, "busy");
@@ -1436,10 +1486,19 @@ export class AgentManager {
     } else if (event.kind === "finished") {
       delete live.cancelling;
       live.permissions.clear();
-      this.markInterrupted(live, false);
+      if (live.status !== "busy" || live.awaitingStartMessage) {
+        // A terminal event can precede both the start event and the dispatch receipt.
+        const index = live.pendingPrompts.findIndex((prompt) => live.unstarted.has(prompt));
+        const prompt = live.pendingPrompts[index];
+        if (prompt) {
+          live.unstarted.delete(prompt);
+          live.pendingPrompts.splice(index, 1);
+        }
+      }
+      live.priorInterruption = false;
+      this.markInterrupted(live, live.unstarted.size > 0);
       if (live.awaitingStartMessage) live.continued = false;
       live.awaitingStartMessage = false;
-      live.unstarted.clear();
       this.setRouterStatus(live, undefined);
       if (event.outcome !== "cancelled") this.setWaiting(live, this.options.now());
       const settled =
@@ -1491,6 +1550,7 @@ export class AgentManager {
       }
       if (prompt) {
         live.continued = prompt.continuation;
+        live.unstarted.delete(prompt);
         live.pendingPrompts.splice(live.pendingPrompts.indexOf(prompt), 1);
       }
       live.awaitingStartMessage = false;
@@ -1552,6 +1612,7 @@ export class AgentManager {
     delete live.cancelling;
     live.permissions.clear();
     this.clearIdle(live);
+    live.priorInterruption = live.record.interrupted;
     live.unstarted.clear();
     live.pendingPrompts.length = 0;
     live.awaitingStartMessage = false;

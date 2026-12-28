@@ -17,14 +17,24 @@ import Type, { type Static } from "typebox";
 import { Check, Clean } from "typebox/value";
 import { type InspectResult, parseChildRuns, parseInspectReply } from "./child-runs.js";
 import {
+  agentEnv,
   modelArgs,
   SIDE_CHAT_TOOLS,
   STAGE_REVIEWER_TOOLS,
   STAGE_WORKER_TOOLS,
   WORKSPACE_CHAT_TOOLS,
 } from "./launch.js";
-import { type PiCommand, PiProcess } from "./rpc.js";
-import type { Emit, Runtime, Session, SessionPrompt, SessionState } from "./runtime.js";
+import type { ModelCatalog } from "./model-catalog.js";
+import { answerQuestion } from "./pi-question.js";
+import { type PiCommand, PiProcess, PiRefusal } from "./rpc.js";
+import {
+  type Emit,
+  PromptUnconfirmed,
+  type Runtime,
+  type Session,
+  type SessionPrompt,
+  type SessionState,
+} from "./runtime.js";
 import { readTranscript } from "./transcript.js";
 
 export interface PiOptions {
@@ -36,9 +46,11 @@ export interface PiOptions {
   startTimeoutMs: number;
   resourceArgs(cwd: string): Promise<string[]>;
   env(agent: Agent, workspace: Workspace): Promise<Record<string, string>>;
-  probe(): Promise<{ cwd: string; env: Record<string, string>; args: string[] }>;
+  agentDir: string;
+  home: string;
+  baseEnv: Readonly<Record<string, string | undefined>>;
+  catalog: ModelCatalog;
   roleDefaults: NonNullable<Runtime["roleDefaults"]>;
-  question: NonNullable<Runtime["question"]>;
 }
 
 /** The fields of Pi's assistant message a model call reads. Open: Pi has more, content among them. */
@@ -149,18 +161,26 @@ export function piRuntime(options: PiOptions): Runtime {
       "dialog",
     ],
     roleDefaults: options.roleDefaults,
-    question: options.question,
+    async question(dispatch) {
+      const { pi, agentDir, home, catalog, baseEnv } = options;
+      const defaults = await options.roleDefaults("planner");
+      return answerQuestion({ pi, agentDir, home, catalog, defaults, env: baseEnv }, dispatch);
+    },
     // Pi removes a queued steer by nonempty text, even for a picture-only prompt.
     queueText: (text, images) =>
       images && !text.trim() ? (images > 1 ? "(images)" : "(image)") : text,
-    async history(ref, purpose) {
+    async history(ref, purpose, reserved) {
       const launching = purpose === "resume" || purpose === "fork";
       if (!isAbsolute(ref) || !ref.endsWith(".jsonl"))
         throw new ApiError(409, "incompatible_session", "Expected a Pi session file");
       const transcript = await readTranscript(ref, purpose === "page", launching).catch((error) => {
-        // Pi reserves a path before the first assistant reply writes the file.
-        if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-        throw error;
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+        if (reserved) return undefined;
+        throw new ApiError(
+          409,
+          "session_missing",
+          "Saved Pi session is missing. Restore its file before continuing.",
+        );
       });
       const cwd = transcript?.cwd;
       if (purpose === "resume" && cwd && !(await stat(cwd).catch(() => undefined))) {
@@ -194,11 +214,14 @@ export function piRuntime(options: PiOptions): Runtime {
       return new PiSession(options, agent.id, { cwd: workspace.path, env, args }, emit);
     },
     async probe(candidate) {
-      const { cwd, env, args } = await options.probe();
+      const cwd = options.home;
+      const env = agentEnv(options.baseEnv, { PI_SPORE_HOME: cwd });
+      delete env.PI_SPORE_URL;
+      delete env.PI_SPORE_TOKEN;
       const process = new PiProcess(options.pi, {
         cwd,
         env,
-        args,
+        args: [...(await options.resourceArgs(cwd)), "--no-session"],
         onEvent: () => {},
         onDialog: () => {},
         onNotice: () => {},
@@ -251,7 +274,7 @@ class PiSession implements Session {
   constructor(
     private readonly options: PiOptions,
     private readonly agentId: string,
-    config: Awaited<ReturnType<PiOptions["probe"]>>,
+    config: { cwd: string; env: Record<string, string>; args: string[] },
     private readonly emit: Emit,
   ) {
     this.process = new PiProcess(options.pi, {
@@ -285,8 +308,16 @@ class PiSession implements Session {
       if (!isAbsolute(state.sessionFile) || !state.sessionFile.endsWith(".jsonl"))
         throw new Error("Expected a Pi session file");
       const model = asModel(state.model);
+      const reserved = await stat(state.sessionFile).then(
+        () => false,
+        (error) => {
+          if (error.code !== "ENOENT") throw error;
+          return true;
+        },
+      );
       return {
         ref: state.sessionFile,
+        reserved,
         ...(model && { model }),
         ...(state.thinkingLevel && { thinkingLevel: state.thinkingLevel }),
         busy: state.isStreaming === true,
@@ -297,12 +328,17 @@ class PiSession implements Session {
     }
   }
   async prompt({ text, images, whileBusy }: SessionPrompt) {
-    const result = await this.process.request("prompt", {
-      message: text,
-      ...(images.length && { images }),
-      streamingBehavior: whileBusy,
-    });
-    return parse(Acceptance, result, "Pi prompt acceptance").disposition;
+    try {
+      const result = await this.process.request("prompt", {
+        message: text,
+        ...(images.length && { images }),
+        streamingBehavior: whileBusy,
+      });
+      return parse(Acceptance, result, "Pi prompt acceptance").disposition;
+    } catch (error) {
+      if (error instanceof PiRefusal) throw error;
+      throw new PromptUnconfirmed((error as Error).message, { cause: error });
+    }
   }
   async cancel() {
     await this.process.request("abort", {}, 30_000);
@@ -504,6 +540,9 @@ class PiSession implements Session {
       }
       case "message_end":
         if (Check(Message, message)) {
+          // Pi flushes the reserved file with the first conversation entry, not setup changes.
+          if (message.role === "user" || message.role === "assistant")
+            this.emit({ kind: "historyEstablished" });
           if (message.role === "assistant") this.reportModelCall(message);
           return this.emit({ kind: "message", message }, raw);
         }
