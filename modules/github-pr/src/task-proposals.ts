@@ -75,15 +75,32 @@ const status = (row: Row): TaskPrProposalStatus => ({
 });
 
 // Refuse rather than redact: a partial comparison cannot support a decision.
-const privateText = (text: string) =>
-  /\/(?:home|Users|root|tmp|private|var|opt|mnt|Volumes|etc|usr|srv|workspace)\/|\b[A-Za-z]:[\\/]|file:\/\/|:\/\/[^\s/]+@/i.test(
-    text,
-  ) ||
-  /\b(?:gh[pousr]_|github_pat_|sk-)[\w-]{12,}|-----BEGIN [\w ]*PRIVATE KEY|\bBearer\s+\S+|(?:authorization|token|password|api[_-]?key|secret)["'\\]*\s*[:=]\s*\S{4,}/i.test(
-    text,
+function privateText(text: string, diff = false) {
+  if (
+    /\/(?:home|Users|root|tmp|private|var|opt|mnt|Volumes|etc|usr|srv|workspace)\/|\b[A-Za-z]:[\\/]|file:\/\/|:\/\/[^\s/]+@/i.test(
+      text,
+    ) ||
+    /\b(?:gh[pousr]_|github_pat_|sk-)[\w-]{12,}|-----BEGIN [\w ]*PRIVATE KEY/i.test(text)
+  )
+    return true;
+  // Only skip the labels on runtime expressions in diff lines. Still scan their contents.
+  const scan = diff
+    ? text
+        .replace(
+          /^[+ -][ \t]*const token[ \t]*=[ \t]*(?=\w+(?:\.\w+)+\([\w.,: {}]*\);?[ \t]*$)/gm,
+          "",
+        )
+        .replace(
+          /^[+ -][ \t]*authorization:[ \t]*`Bearer[ \t]+(?=\$\{\w+(?:\(\w*\))?(?:\??\.\w+)*\}`,?[ \t]*$)/gm,
+          "",
+        )
+    : text;
+  return /\bBearer\s+\S+|(?:authorization|token|password|api[_-]?key|secret)["'\\]*\s*[:=]\s*\S{4,}/i.test(
+    scan,
   );
+}
 
-function inspection(
+function inspectionMetadata(
   proposal: Proposal,
   evidence: TaskPrEvidence,
   contentsByHash: Record<string, string>,
@@ -96,7 +113,6 @@ function inspection(
     proofs,
     manifests,
     gates,
-    comparison,
     mergeBase,
     implementerResponses,
     decision,
@@ -161,7 +177,7 @@ function inspection(
           : undefined),
     })),
   };
-  return `${JSON.stringify(packet, null, 2)}\n${comparison}`;
+  return JSON.stringify(packet, null, 2);
 }
 
 type PacketOwner = Pick<Row, "workspace_id" | "requester_id" | "planner_id" | "version">;
@@ -487,14 +503,22 @@ export function registerTaskProposals(
   async function packet(row: Row) {
     const { proposal, evidence } = await verify(row);
     const attachments = await bridge.taskPrAttachments(evidence).catch(() => undefined);
-    const text = attachments && inspection(proposal, evidence, attachments);
+    if (!attachments) {
+      finish(row, unavailable);
+      throw stale();
+    }
+    const metadata = inspectionMetadata(proposal, evidence, attachments);
+    const text = `${metadata}\n${evidence.comparison}`;
     if (
-      !text ||
-      privateText(text) ||
+      privateText(metadata) ||
+      privateText(evidence.comparison, true) ||
       text.includes(workspaces.get(row.workspace_id).path) ||
       text.includes(host.home.root)
     ) {
-      finish(row, unavailable);
+      finish(
+        row,
+        "The privacy check flagged a possible credential or private path in the task PR. Review it on Home.",
+      );
       throw stale();
     }
     return text;
