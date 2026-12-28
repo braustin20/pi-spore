@@ -35,12 +35,12 @@ import { ChatImages } from "./images.js";
 import { type RoleDefaults, withModel } from "./launch.js";
 import type { ModelCatalog } from "./model-catalog.js";
 import {
-  type Capability,
   type Emit,
   type Permission,
   PromptUnconfirmed,
   type Runtime,
   requireCapability,
+  requireOperation,
   type Session,
   type SessionEvent,
   unsupported,
@@ -288,7 +288,7 @@ export class AgentManager {
     }
   }
 
-  private runtime(record: AgentRecord, capability?: Capability): Runtime {
+  private runtime(record: AgentRecord): Runtime {
     const { runtime } = this.options;
     if (record.runtime !== runtime.id)
       throw new ApiError(
@@ -302,7 +302,6 @@ export class AgentManager {
         "incompatible_session",
         `Incompatible session data for runtime ${runtime.id}`,
       );
-    if (capability) requireCapability(runtime, capability);
     return runtime;
   }
 
@@ -311,9 +310,9 @@ export class AgentManager {
     const runtime = this.runtime(record);
     if (record.kind !== "worker" || record.role !== "orchestrator")
       requireCapability(runtime, "bridge");
-    if (record.model || record.modelEndpoint) requireCapability(runtime, "models");
-    if (record.modelEndpoint) requireCapability(runtime, "catalog");
-    if (record.thinking) requireCapability(runtime, "effort");
+    if (record.model || record.modelEndpoint) requireOperation(runtime, "select");
+    if (record.modelEndpoint) requireOperation(runtime, "syncCatalog");
+    if (record.thinking) requireOperation(runtime, "effort");
     if (record.forkedFrom && record.ref === null) requireCapability(runtime, "fork");
     return runtime;
   }
@@ -322,7 +321,7 @@ export class AgentManager {
     const live = this.get(id);
     const runtime = this.checkRuntime(id);
     if (images) requireCapability(runtime, "images");
-    if (text.trim().startsWith("/")) requireCapability(runtime, "commands");
+    if (text.trim().startsWith("/")) requireOperation(runtime, "commands");
     if (hasTurn(live) || live.chat.compactingSince !== undefined)
       requireCapability(runtime, "queue");
   }
@@ -417,6 +416,11 @@ export class AgentManager {
       if (live.status === "failed") this.setStatus(live, "stopped");
     }
     this.publishChat(live);
+  }
+
+  isWorking(id: string): boolean {
+    const live = this.get(id);
+    return hasTurn(live) || live.status === "starting" || live.status === "waiting";
   }
 
   isClosed(id: string): boolean {
@@ -764,21 +768,30 @@ export class AgentManager {
     };
   }
 
+  checkModelSelection(ref: string): string | null {
+    const { runtime, catalog } = this.options;
+    requireOperation(runtime, "select");
+    const server = catalog.selection(ref);
+    if (server) requireOperation(runtime, "syncCatalog");
+    return server?.endpoint ?? null;
+  }
+
   private async applyModel(
     live: Live,
     process: Session,
     { provider, id: modelId, endpoint }: ModelPick,
   ) {
     const ref = `${provider}/${modelId}`;
-    const { catalog } = this.options;
+    const { catalog, runtime } = this.options;
+    const select = requireOperation(runtime, "select");
     const server = catalog.selection(ref);
     if ((server?.endpoint ?? null) !== endpoint)
       throw new ApiError(409, "server_replaced", "Model server changed. Start a new chat.");
     if (server) {
       const idle = () => !hasTurn(live);
       if (!idle()) throw new ApiError(409, "agent_busy", "Retry when Pi is idle");
-      if (!process.syncCatalog) unsupported(this.options.runtime, "trusted model servers");
-      const generation = await process.syncCatalog(server.name);
+      const sync = requireOperation(runtime, "syncCatalog");
+      const generation = await sync(process, server.name);
       if (!idle() || generation !== catalog.list().generation || catalog.selection(ref) !== server)
         throw new ApiError(
           409,
@@ -786,8 +799,7 @@ export class AgentManager {
           "Models changed. Refresh and retry when Pi is idle.",
         );
     }
-    if (!process.select) unsupported(this.options.runtime, "model selection");
-    const model = await process.select(provider, modelId, !!server);
+    const model = await select(process, provider, modelId, !!server);
     if (live.record.modelEndpoint !== endpoint) {
       live.record.modelEndpoint = endpoint;
       this.options.saveEndpoint(live.record.id, endpoint);
@@ -805,9 +817,8 @@ export class AgentManager {
         "A pipeline stage keeps the model it started with",
       );
     }
-    this.runtime(live.record, "models");
-    const endpoint = this.options.catalog.selection(`${provider}/${modelId}`)?.endpoint ?? null;
-    if (endpoint) requireCapability(this.options.runtime, "catalog");
+    this.runtime(live.record);
+    const endpoint = this.checkModelSelection(`${provider}/${modelId}`);
     const pick = { provider, id: modelId, endpoint };
     const replacing = !live.session?.alive && !live.starting && !!live.record.modelEndpoint;
     const process = await this.ensureRunning(live, replacing ? pick : undefined);
@@ -824,10 +835,9 @@ export class AgentManager {
 
   async setThinking(id: string, level: string): Promise<void> {
     const live = this.get(id);
-    const runtime = this.runtime(live.record, "effort");
-    const session = await this.ensureRunning(live);
-    if (!session.effort) unsupported(runtime, "effort");
-    await session.effort(level);
+    const runtime = this.runtime(live.record);
+    const effort = requireOperation(runtime, "effort");
+    await effort(await this.ensureRunning(live), level);
     // Pi can clamp a request. Its change event precedes the RPC response and carries the actual level.
     if (live.thinkingLevel !== level) {
       throw new ApiError(
@@ -845,36 +855,29 @@ export class AgentManager {
 
   async compact(id: string): Promise<void> {
     const live = this.get(id);
-    const runtime = this.runtime(live.record, "compact");
-    const session = await this.ensureRunning(live);
-    if (!session.compact) unsupported(runtime, "compact");
-    await session.compact();
+    const compact = requireOperation(this.runtime(live.record), "compact");
+    await compact(await this.ensureRunning(live));
     await this.refreshStats(live);
   }
 
   async models(id: string): Promise<{ models: AgentModel[]; thinkingLevels: string[] }> {
     const live = this.get(id);
-    const runtime = this.runtime(live.record, "models");
+    const runtime = this.runtime(live.record);
     if (live.record.modelEndpoint && !live.session?.alive) {
       // A stopped chat can choose a replacement even if its last model can no longer start.
       return { models: await this.availableModels(), thinkingLevels: ["off"] };
     }
-    requireCapability(runtime, "effort");
-    const process = await this.ensureRunning(live);
-    if (!process.levels) unsupported(runtime, "effort levels");
-    const [models, thinkingLevels] = await Promise.all([
-      this.readModels(process),
-      process.levels(),
-    ]);
-    return { models: this.options.catalog.project(models), thinkingLevels };
+    const list = requireOperation(runtime, "models");
+    const levels = requireOperation(runtime, "levels");
+    const session = await this.ensureRunning(live);
+    const [models, thinkingLevels] = await Promise.all([list(session), levels(session)]);
+    return { models: this.options.catalog.project(this.cacheModels(models)), thinkingLevels };
   }
 
   async commands(id: string) {
     const live = this.get(id);
-    const runtime = this.runtime(live.record, "commands");
-    const session = await this.ensureRunning(live);
-    if (!session.commands) unsupported(runtime, "commands");
-    return session.commands();
+    const commands = requireOperation(this.runtime(live.record), "commands");
+    return commands(await this.ensureRunning(live));
   }
 
   permissions(id: string) {
@@ -901,13 +904,12 @@ export class AgentManager {
 
   answerDialog(id: string, answer: DialogAnswer): void {
     const live = this.get(id);
-    this.runtime(live.record, "dialog");
+    const respond = requireOperation(this.runtime(live.record), "answerDialog");
     const entry = live.dialogs.get(answer.dialogId);
     if (!entry || !live.session?.alive) {
       throw new ApiError(409, "dialog_gone", "That dialog is no longer waiting for an answer");
     }
-    if (!live.session.answerDialog) unsupported(this.options.runtime, "dialog");
-    live.session.answerDialog(answer);
+    respond(live.session, answer);
     this.closeDialog(live, answer.dialogId);
   }
 
@@ -937,15 +939,17 @@ export class AgentManager {
    * would wait for a slot that the caller itself holds, and a lent slot would break `maxLive`.
    */
   async availableModels(callerAgentId?: string): Promise<AgentModel[]> {
-    const { catalog } = this.options;
-    if (callerAgentId !== undefined) this.runtime(this.get(callerAgentId).record, "models");
-    requireCapability(this.options.runtime, "models");
+    const { catalog, runtime } = this.options;
+    if (callerAgentId !== undefined) this.runtime(this.get(callerAgentId).record);
     const cached = this.modelCache;
     if (cached && this.options.now() - cached.at < this.options.modelsCacheMs)
       return catalog.project(cached.models);
     const caller =
       callerAgentId === undefined ? undefined : this.agents.get(callerAgentId)?.session;
-    if (caller?.alive) return catalog.project(await this.readModels(caller));
+    if (caller?.alive) {
+      const list = requireOperation(runtime, "models");
+      return catalog.project(this.cacheModels(await list(caller)));
+    }
     this.modelsInFlight ??= this.probeModels().finally(() => {
       this.modelsInFlight = undefined;
     });
@@ -956,11 +960,6 @@ export class AgentManager {
     this.options.catalog.releaseManualNames(models);
     this.modelCache = { at: this.options.now(), models };
     return models;
-  }
-
-  private async readModels(session: Session) {
-    if (!session.models) unsupported(this.options.runtime, "models");
-    return this.cacheModels(await session.models());
   }
 
   async withQuestionSlot(run: () => Promise<string>): Promise<string> {
@@ -998,12 +997,11 @@ export class AgentManager {
    */
   async childTranscript(id: string, runId: string, childId?: string): Promise<ChildTranscript> {
     const live = this.get(id);
-    const runtime = this.runtime(live.record, "inspect");
+    const inspect = requireOperation(this.runtime(live.record), "inspect");
     const session = live.session;
     if (!session?.alive || !live.children.some((run) => run.id === runId))
       throw new ApiError(404, "child_not_found", "This agent has no helper run with that id");
-    if (!session.inspect) unsupported(runtime, "inspect");
-    return session.inspect(childId === undefined ? [runId] : [runId, childId]);
+    return inspect(session, childId === undefined ? [runId] : [runId, childId]);
   }
 
   private get(id: string): Live {
@@ -1256,7 +1254,7 @@ export class AgentManager {
           choice = { provider: defaults.provider, id: defaults.modelId };
       }
       let pick = replacement;
-      if (choice && !pick && runtime.capabilities?.includes("models")) {
+      if (choice && !pick && runtime.operations?.select) {
         const selected = this.options.catalog.selection(`${choice.provider}/${choice.id}`);
         if (selected) pick = { ...choice, endpoint: selected.endpoint };
       }
@@ -1265,7 +1263,7 @@ export class AgentManager {
         (!pick || (pick.provider === choice?.provider && record.modelEndpoint !== pick.endpoint))
       )
         throw new ApiError(409, "server_replaced", "Model server changed. Start a new chat.");
-      if (pick?.endpoint) requireCapability(runtime, "catalog");
+      if (pick?.endpoint) requireOperation(runtime, "syncCatalog");
       if (runtime.capabilities?.includes("bridge"))
         live.token = this.options.tokens.issue({
           agentId: record.id,
@@ -1656,9 +1654,10 @@ export class AgentManager {
 
   private async refreshStats(live: Live): Promise<void> {
     const session = live.session;
-    if (!session?.alive || !session.stats) return;
+    const stats = this.options.runtime.operations?.stats;
+    if (!session?.alive || !stats) return;
     try {
-      const usage = await session.stats();
+      const usage = await stats(session);
       if (session !== live.session) return;
       if (usage) live.contextUsage = usage;
       else delete live.contextUsage;

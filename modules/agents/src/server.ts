@@ -59,7 +59,7 @@ import { AgentManager, type AgentRecord } from "./manager.js";
 import { ModelCatalog } from "./model-catalog.js";
 import { type PiOptions, piRuntime } from "./pi-runtime.js";
 import { FALLBACK_ROLES, listRoleModels, writeRoleModel } from "./role-models.js";
-import { type Runtime, requireCapability, unsupported } from "./runtime.js";
+import { type Runtime, requireCapability, requireOperation, unsupported } from "./runtime.js";
 import { declareAgentSettings } from "./settings.js";
 import { registerTaskLists } from "./tasks.js";
 
@@ -430,12 +430,7 @@ export function createAgentsModule(
         maxCount: options.maxImagesPerMessage ?? resolved.get(keys.maxImagesPerMessage).value,
       };
       manager = agents;
-      const checkModelSelection = (ref: string) => {
-        requireCapability(runtime, "models");
-        const server = catalog.selection(ref);
-        if (server) requireCapability(runtime, "catalog");
-        return server?.endpoint ?? null;
-      };
+      const checkModelSelection = (ref: string) => agents.checkModelSelection(ref);
       projects.registerModels(() => agents.availableModels(), checkModelSelection);
       const archived = new Set(
         workspaces.list({ state: "archived" }).map((workspace) => workspace.id),
@@ -672,7 +667,7 @@ export function createAgentsModule(
         availableModels: (callerAgentId) => agents.availableModels(callerAgentId),
         checkModelSelection,
         refreshModelServer: async (name) => {
-          requireCapability(runtime, "catalog");
+          requireOperation(runtime, "syncCatalog");
           return structuredClone(await catalog.refresh(name, true));
         },
         answerProjectQuestion: async (checkAccess, dispatch) => {
@@ -831,8 +826,7 @@ export function createAgentsModule(
       const retireWorker = async (workspaceId: string): Promise<void> => {
         const current = activeWorker(workspaceId);
         if (!current) return;
-        const { status } = agents.view(current.id);
-        if (status === "busy" || status === "starting" || status === "waiting") {
+        if (agents.isWorking(current.id)) {
           throw new ApiError(
             409,
             "worker_busy",
@@ -947,8 +941,7 @@ export function createAgentsModule(
         const target = agents.view(id);
         return inOrder(target.workspaceId, async () => {
           if (agents.isClosed(id)) return c.json({ ok: true });
-          const { status } = agents.view(id);
-          if (status === "busy" || status === "starting" || status === "waiting") {
+          if (agents.isWorking(id)) {
             throw new ApiError(
               409,
               "chat_busy",
@@ -981,7 +974,7 @@ export function createAgentsModule(
       );
 
       host.routes.get("/model-servers", (c) => {
-        requireCapability(runtime, "catalog");
+        requireOperation(runtime, "syncCatalog");
         return c.json(catalog.list());
       });
       host.routes.post("/model-servers", async (c) => {
@@ -990,7 +983,7 @@ export function createAgentsModule(
           await c.req.text(),
           "trusted model server",
         );
-        requireCapability(runtime, "catalog");
+        requireOperation(runtime, "syncCatalog");
         if (!runtime.probe) unsupported(runtime, "model discovery");
         const models = await agents.probeModels(config.name).catch((error) => {
           if (error instanceof ApiError && error.status === 409) throw error;
@@ -999,7 +992,7 @@ export function createAgentsModule(
         return c.json(await catalog.add(config, models), 201);
       });
       host.routes.delete("/model-servers/:name", (c) => {
-        requireCapability(runtime, "catalog");
+        requireOperation(runtime, "syncCatalog");
         return c.json(catalog.remove(c.req.param("name")));
       });
       host.routes.post("/model-servers/:name/refresh", async (c) => {
@@ -1008,7 +1001,7 @@ export function createAgentsModule(
           await c.req.text(),
           "model refresh",
         );
-        requireCapability(runtime, "catalog");
+        requireOperation(runtime, "syncCatalog");
         return c.json(await catalog.refresh(c.req.param("name"), force));
       });
 

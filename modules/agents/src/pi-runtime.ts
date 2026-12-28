@@ -144,22 +144,27 @@ const State = Type.Object({
   isStreaming: Type.Optional(Type.Boolean()),
 });
 
+function piSession(session: Session): PiSession {
+  if (!(session instanceof PiSession)) throw new Error("Expected a Pi session");
+  return session;
+}
+
 export function piRuntime(options: PiOptions): Runtime {
   return {
     id: "pi",
-    capabilities: [
-      "bridge",
-      "fork",
-      "images",
-      "queue",
-      "models",
-      "catalog",
-      "effort",
-      "compact",
-      "commands",
-      "inspect",
-      "dialog",
-    ],
+    capabilities: ["bridge", "fork", "images", "queue"],
+    operations: {
+      stats: (session) => piSession(session).stats(),
+      answerDialog: (session, answer) => piSession(session).answerDialog(answer),
+      models: (session) => piSession(session).models(),
+      levels: (session) => piSession(session).levels(),
+      syncCatalog: (session, name) => piSession(session).syncCatalog(name),
+      select: (session, provider, id, managed) => piSession(session).select(provider, id, managed),
+      effort: (session, level) => piSession(session).effort(level),
+      compact: (session) => piSession(session).compact(),
+      commands: (session) => piSession(session).commands(),
+      inspect: (session, ids) => piSession(session).inspect(ids),
+    },
     roleDefaults: options.roleDefaults,
     async question(dispatch) {
       const { pi, agentDir, home, catalog, baseEnv } = options;

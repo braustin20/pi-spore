@@ -94,34 +94,27 @@ export interface Session {
   cancel(): Promise<void>;
   /** Emits exit before resolving. */
   stop(reason?: "startup-failed"): Promise<void>;
-  stats?(): Promise<ContextUsage | undefined>;
-  answerDialog?(answer: DialogAnswer): void;
-  models?(): Promise<AgentModel[]>;
-  levels?(): Promise<string[]>;
-  syncCatalog?(name: string): Promise<number>;
-  select?(provider: string, id: string, managed: boolean): Promise<AgentModel>;
-  effort?(level: string): Promise<void>;
-  compact?(): Promise<void>;
-  commands?(): Promise<{ name: string; description?: string; source: string }[]>;
-  inspect?(ids: string[]): Promise<ChildTranscript>;
 }
 
-export type Capability =
-  | "bridge"
-  | "fork"
-  | "images"
-  | "queue"
-  | "models"
-  | "catalog"
-  | "effort"
-  | "compact"
-  | "commands"
-  | "inspect"
-  | "dialog";
+interface SessionOperations {
+  stats?(session: Session): Promise<ContextUsage | undefined>;
+  answerDialog?(session: Session, answer: DialogAnswer): void;
+  models?(session: Session): Promise<AgentModel[]>;
+  levels?(session: Session): Promise<string[]>;
+  syncCatalog?(session: Session, name: string): Promise<number>;
+  select?(session: Session, provider: string, id: string, managed: boolean): Promise<AgentModel>;
+  effort?(session: Session, level: string): Promise<void>;
+  compact?(session: Session): Promise<void>;
+  commands?(session: Session): Promise<{ name: string; description?: string; source: string }[]>;
+  inspect?(session: Session, ids: string[]): Promise<ChildTranscript>;
+}
+
+type Capability = "bridge" | "fork" | "images" | "queue";
 
 export interface Runtime {
   readonly id: string;
   readonly capabilities?: readonly Capability[];
+  readonly operations?: Readonly<SessionOperations>;
   launch(input: Launch, emit: Emit): Promise<Session>;
   /** Reject incompatible references. Only a reserved, never written Pi session may return undefined. */
   history(
@@ -141,6 +134,20 @@ export function unsupported(runtime: Runtime, operation: string): never {
     "runtime_unsupported",
     `Runtime ${runtime.id} does not support ${operation}`,
   );
+}
+
+const operationLabels: Partial<Record<keyof SessionOperations, string>> = {
+  levels: "effort levels",
+  select: "model selection",
+  syncCatalog: "trusted model servers",
+  answerDialog: "dialog replies",
+};
+
+export function requireOperation<K extends keyof SessionOperations>(
+  runtime: Runtime,
+  key: K,
+): NonNullable<SessionOperations[K]> {
+  return runtime.operations?.[key] ?? unsupported(runtime, operationLabels[key] ?? key);
 }
 
 export function requireCapability(runtime: Runtime, capability: Capability): void {

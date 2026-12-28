@@ -1715,7 +1715,10 @@ function agentsProbe() {
 }
 
 describe("runtime sessions", () => {
-  function memoryRuntime(capabilities: Runtime["capabilities"] = []) {
+  function memoryRuntime(
+    capabilities: Runtime["capabilities"] = [],
+    operations: Runtime["operations"] = {},
+  ) {
     const launched: Launch[] = [];
     const prompts: string[] = [];
     const histories = new Map<string, SessionHistory>();
@@ -1726,6 +1729,7 @@ describe("runtime sessions", () => {
     const runtime: Runtime = {
       id: "memory",
       capabilities,
+      operations,
       async history(ref) {
         const saved = histories.get(ref);
         if (!saved) throw new Error("Unknown memory session");
@@ -1745,9 +1749,6 @@ describe("runtime sessions", () => {
           async ready() {
             return { ref, model: { provider: "fake", id: "fake-1" } };
           },
-          ...(capabilities.includes("models") && {
-            models: async () => [{ provider: "fake", id: "fake-1" }],
-          }),
           async prompt({ text }) {
             prompts.push(text);
             if (text === "refuse") throw new Error("Refused");
@@ -1910,6 +1911,37 @@ describe("runtime sessions", () => {
     },
   );
 
+  it.each(["close", "replace"])(
+    "refuses to %s a worker while prompt acceptance is pending",
+    async (action) => {
+      const fake = memoryRuntime();
+      await setup(fake.options);
+      const { agentId: id, workspaceId } = await makeAgent();
+      const manager = agentsModule.manager();
+      const result = manager.prompt(id, "pending");
+      await fake.pending.promise;
+      const response =
+        action === "close"
+          ? await server.request("POST", `/api/agents/${id}/close`)
+          : await server.request("POST", "/api/agents/chats", { workspaceId, kind: "worker" });
+      fake.accept.resolve("started");
+      await result;
+      expect(await json(response, 409)).toMatchObject({
+        error: { code: action === "close" ? "chat_busy" : "worker_busy" },
+      });
+      expect(
+        await json(await server.request("GET", `/api/agents?workspaceId=${workspaceId}`)),
+      ).toMatchObject({ agents: [{ id, active: true }] });
+      expect(manager.liveCount()).toBe(1);
+      expect(interruptionMark(id)).toBe(1);
+      const emit = fake.sessions.get(id);
+      emit?.({ kind: "started" });
+      expect(status(id)).toBe("busy");
+      emit?.({ kind: "finished", outcome: "completed" });
+      expect(interruptionMark(id)).toBe(0);
+    },
+  );
+
   it("records dispatch before acceptance and keeps an interrupted prompt stopped on restart", async () => {
     const home = join(scratch, "home");
     const fake = memoryRuntime(["queue"]);
@@ -2047,7 +2079,11 @@ describe("runtime sessions", () => {
   });
 
   it("rejects model listing without effort levels before launch hooks or token issuance", async () => {
-    const fake = memoryRuntime(["models", "bridge"]);
+    const fake = memoryRuntime(["bridge"], {
+      models: async () => [{ provider: "fake", id: "fake-1" }],
+      select: async () => ({ provider: "fake", id: "fake-1" }),
+      effort: async () => {},
+    });
     const probe = agentsProbe();
     await setup(fake.options, {}, {}, [probe.module]);
     const { agentId: id } = await makeAgent();

@@ -52,13 +52,16 @@ See [ADR 0270](decisions/0270-runtime-sessions.md).
 - **Events.** The manager drains launch events in order before calling `ready`. Streaming, tools and
   permission requests can arrive before either a start event or prompt acceptance. This activity keeps
   the session busy and its interruption mark set, even after a refusal, command or queued receipt.
+  A pending prompt also blocks closing or replacing the chat, even before the first event arrives.
   Only a terminal event settles the run, not a tool result or a permission reply. The manager binds each
   structured permission to one live session and request, with a single-use handle and an offered choice ID.
   Tool IDs and labels cannot answer it. Cancellation, settlement or exit drops pending requests. This is internal only;
   Pi extension dialogs are separate. Neither grants model or publication approval. Operations such as
   model changes, commands, compaction, helpers, forks and bridge access require runtime support.
-  Listing a session's models and effort levels requires both capabilities before launch. A stopped chat
-  replacing a model server can still list replacement models without starting that session.
+  Adapters expose optional session functions before launch. The manager checks the functions it needs
+  before running launch hooks or issuing a token. Listing a session's models needs both model and effort
+  level discovery, independent of changing the model or effort. A stopped chat replacing a model server
+  can still list replacement models without starting that session.
   Both HTTP prompts and `AgentsKey.deliver` check command and busy-queue support before queuing work.
 - Each live Pi session is one `pi --mode rpc` child process, driven by pi-spore's own small RPC client
   (`modules/agents/src/rpc.ts`). Pi's `RpcClient` cannot answer extension dialogs and hides the process, so it is
