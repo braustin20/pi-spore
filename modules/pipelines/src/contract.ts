@@ -80,7 +80,25 @@ export type TaskPrRemote = {
   baseAncestor: string;
 } & ({ kind: "open" } | { kind: "update"; number: number; postedHead: string });
 
+export interface TaskBaseAdvance extends BridgeCaller {
+  runId: string;
+  digest: string;
+  headId: string;
+  oldBase: string;
+  newBase: string;
+}
+
+export type TaskPrIssue = { reason: string; advance?: TaskBaseAdvance };
+
 export interface TaskPrReader {
+  checkAdvance(
+    workspaceId: string,
+    oldBase: string,
+    newBase: string,
+    head: string,
+  ): Promise<"clean" | "conflict" | "changed" | "unknown">;
+  advanced(advance: TaskBaseAdvance): void;
+  recovering(workspaceId: string): boolean;
   context(caller: BridgeCaller): TaskPrContext | undefined;
   resolve(grant: TaskPrGrant, baseAncestor: string): Promise<TaskPrRemote>;
 }
@@ -119,11 +137,14 @@ export interface PrConflictTarget extends ConflictRequest {
 
 export interface TaskPrReviews {
   setTaskPrReader(reader: TaskPrReader): void;
+  /** Recheck the source and reserve the replacement in the transaction starting review. */
+  reviewAdvance(advance: TaskBaseAdvance, started: (id: string) => void): Promise<void>;
   /** Newest exact certification only. Supply the proposal digest again before dispatch. Never permission to send. */
   taskPrEvidence(
     workspaceId: string,
     expectedDigest?: string,
     acceptance?: { caller: BridgeCaller; input?: ReviewAcceptance },
+    issue?: (issue: TaskPrIssue) => void,
   ): Promise<TaskPrEvidence | undefined>;
 }
 export const TaskPrReviewsKey = defineInterface<TaskPrReviews>("pipelines", "task-pr-reviews");

@@ -1,6 +1,6 @@
 # 0265. Simplify delegation and review to single-pass evidence
 
-- Status: Accepted.
+- Status: Accepted. Amended by [0268](0268-task-pr-base-recovery.md).
 - Date: 2026-12-27
 - Requirements: R4.4, R6, R7, R9, R11.4, R11.8
 - Supersedes: [0015](0015-review-rounds.md), [0209](0209-polish-turn-after-approved-reviews.md),

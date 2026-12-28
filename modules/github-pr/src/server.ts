@@ -40,6 +40,7 @@ import { type BotComment, Gh, type GhCommand, jobIdOf, tail } from "./gh.js";
 import { TASK_FOLLOWUP } from "./task-followup.js";
 import { TASK_PROPOSALS } from "./task-proposals.js";
 import { TASK_SENDS, taskPublication } from "./task-publication.js";
+import { TASK_RECOVERY } from "./task-recovery.js";
 
 export * from "./contract.js";
 export type { GhCommand } from "./gh.js";
@@ -112,6 +113,7 @@ const MIGRATIONS = [
   TASK_PROPOSALS,
   TASK_SENDS,
   TASK_FOLLOWUP,
+  TASK_RECOVERY,
 ];
 
 interface PrRow {
@@ -1060,6 +1062,7 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
         pending,
         declined,
         tracked: load,
+        requestWorkspacePr: (caller, request) => requestWorkspacePr(caller, request),
         mergeBlocked,
         adopt: (workspace, pr) => adopt(workspace, pr, { watch: true }),
         publish: publishStatus,

@@ -1,6 +1,7 @@
 # 0263. Let the user delegate one task PR at start
 
-- Status: Accepted. Enabled for new eligible ordinary workspaces and coordinator runs.
+- Status: Accepted. Enabled for new eligible ordinary workspaces and coordinator runs. Amended by
+  [0265](0265-simplify-delegation-and-review.md) and [0268](0268-task-pr-base-recovery.md).
 - Date: 2026-12-26
 - Requirements: R9.1–R9.3, R9.5, R9.7, R11.4, R11.8, R16.3
 - Amends: [0142](0142-merge-button.md), [0163](0163-card-work-ends-with-a-pr-by-approval.md),

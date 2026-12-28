@@ -12,7 +12,9 @@ import { BridgeKey } from "@pi-spore/mod-bridge/server";
 import { CardsKey, TaskPrGrantsKey } from "@pi-spore/mod-kanban/server";
 import {
   LatestPipelineKey,
+  type TaskBaseAdvance,
   type TaskPrEvidence,
+  type TaskPrIssue,
   type TaskPrReader,
   TaskPrReviewsKey,
 } from "@pi-spore/mod-pipelines/server";
@@ -28,10 +30,12 @@ import {
   type ReviewAcceptance,
   type RunPrSubject,
   TakeOverTaskPr,
+  type TaskPrGrant,
   type TaskPrProposalStatus,
   type WorkspacePrSubject,
 } from "@pi-spore/shared";
 import type { TaskPrClaim } from "./contract.js";
+import { reviewing, taskRecovery } from "./task-recovery.js";
 
 export const TASK_PROPOSALS = `CREATE TABLE github_pr_proposals (
   approval_id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, requester_id TEXT NOT NULL,
@@ -60,8 +64,8 @@ interface Row {
   withdrawable: number;
 }
 
-const stale = () =>
-  new ApiError(409, "task_pr_stale", "This task PR proposal is no longer pending");
+const stale = (message = "This task PR proposal is no longer pending") =>
+  new ApiError(409, "task_pr_stale", message);
 const unavailable = "Task PR evidence or eligibility is missing or changed.";
 const status = (row: Row): TaskPrProposalStatus => ({
   approvalId: row.approval_id,
@@ -196,6 +200,7 @@ export function inspectionPackets(host: ServerHost) {
   host.use(WorkspacesKey).beforeDeleteWorkspace(async ({ id }) => forget("workspaces", id));
   host.use(AgentsKey).beforeDeleteChat((id) => forget("chats", id));
   return {
+    has: (version: string) => packets.has(version),
     delete: (version: string) => packets.delete(version),
     read(owner: PacketOwner, plannerWorkspaceId: string, build: () => Promise<string>) {
       const cached = packets.get(owner.version);
@@ -228,6 +233,11 @@ export function registerTaskProposals(
     ): { number: number; url: string; watch_state: string; view: string } | undefined;
     opened(id: string): string | undefined;
     remote: TaskPrReader["resolve"];
+    canRecover(grant: TaskPrGrant): boolean;
+    requestWorkspacePr(
+      caller: BridgeCaller,
+      request: { title: string; body: string },
+    ): Promise<Approval>;
     spent(workspaceId: string): boolean;
     busy(workspaceId: string): boolean;
     invalidate(approvalId: string): void;
@@ -306,8 +316,43 @@ export function registerTaskProposals(
     if (original) integration.run.state = "running";
     return { grant, integration };
   };
+  const recovery = taskRecovery(host, {
+    remote: options.remote,
+    eligible(caller, approval) {
+      const { workspaceId } = caller;
+      const binding = context(caller, approval);
+      if (
+        !binding ||
+        options.tracked(workspaceId) ||
+        !options.canRecover(binding.grant) ||
+        agents.get(binding.grant.snapshot.plannerId).deliveryError ||
+        store.get(
+          "SELECT 1 FROM github_pr_proposals WHERE workspace_id = ? AND state NOT IN ('withdrawn', 'pending')",
+          workspaceId,
+        )
+      )
+        return;
+      return binding.grant;
+    },
+    async refile(caller, approval) {
+      const old = load(approval);
+      if (
+        old?.state !== "withdrawn" ||
+        !old.proposal ||
+        old.requester_id !== caller.agentId ||
+        old.workspace_id !== caller.workspaceId
+      )
+        throw stale();
+      const { title, body, runId }: Proposal = JSON.parse(old.proposal);
+      if (runId) await runs.requestPr(caller, { title, body });
+      else await options.requestWorkspacePr(caller, { title, body });
+    },
+  });
   reviews.setTaskPrReader({
     resolve: options.remote,
+    recovering: recovery.recovering,
+    checkAdvance: recovery.checkAdvance,
+    advanced: (advance) => recovery.queue(advance),
     context: (caller) => context(caller, checking.getStore()),
   });
 
@@ -410,6 +455,7 @@ export function registerTaskProposals(
     if (reconciling) return;
     reconciling = true;
     try {
+      recovery.reconcile(event && event !== "restart" && event.stopped ? event.ended : undefined);
       const pending = store.all<{ approval_id: string }>(
         "SELECT approval_id FROM github_pr_proposals WHERE state IN ('pending', 'claimed')",
       );
@@ -483,22 +529,68 @@ export function registerTaskProposals(
     if (!row.delivery_id || agents.deliveryState(row.delivery_id) !== "done") throw stale();
     return row;
   }
-  async function verify(row: Row) {
+  function recover(row: Row, proposal: Proposal, advance: TaskBaseAdvance) {
+    const current = load(row.approval_id);
+    const ctx = live(row);
+    if (!ctx) return false;
+    const subject = ctx.approval.subject as RunPrSubject | WorkspacePrSubject;
+    if (
+      current?.state !== "pending" ||
+      current.version !== row.version ||
+      !current.proposal ||
+      current.proposal !== row.proposal ||
+      createHash("sha256").update(current.proposal).digest("hex") !== row.version ||
+      subject.title !== proposal.title ||
+      subject.body !== proposal.body ||
+      subject.base !== proposal.base ||
+      (subject.evidence &&
+        (subject.evidence.runId !== advance.runId || subject.evidence.headId !== advance.headId)) ||
+      advance.agentId !== row.requester_id ||
+      advance.workspaceId !== row.workspace_id ||
+      advance.digest !== proposal.digest ||
+      advance.headId !== proposal.headId ||
+      advance.oldBase !== proposal.baseOid ||
+      ctx.grant.snapshot.approvalId !== proposal.grantId ||
+      ctx.grant.snapshot.plannerId !== row.planner_id ||
+      (!proposal.runId && options.pending(row.workspace_id)?.head_id !== advance.headId) ||
+      !recovery.queue(advance, row.approval_id)
+    )
+      return false;
+    withdraw(row, reviewing);
+    return true;
+  }
+  function manualReview(row: Row, reason: string): never {
+    store.transaction(() => {
+      finish(row, reason);
+      store.run(
+        "UPDATE github_pr_proposals SET withdrawable = 1 WHERE approval_id = ?",
+        row.approval_id,
+      );
+    });
+    throw stale(reason);
+  }
+  async function verify(row: Row, observedBase?: string) {
     const proposal: Proposal = JSON.parse(row.proposal as string);
+    let issue: TaskPrIssue | undefined;
     const evidence = await checking.run(row.approval_id, () =>
-      reviews.taskPrEvidence(row.workspace_id, proposal.digest),
+      reviews.taskPrEvidence(row.workspace_id, proposal.digest, undefined, (value) => {
+        issue = value;
+      }),
     );
+    const advance = issue?.advance;
+    if (observedBase && (evidence || (advance && advance.newBase !== observedBase)))
+      manualReview(row, "The base moved again during inspection. Automatic review stopped.");
     if (!evidence) {
-      store.transaction(() => {
-        finish(row, unavailable);
-        store.run(
-          "UPDATE github_pr_proposals SET withdrawable = 1 WHERE approval_id = ?",
-          row.approval_id,
-        );
-      });
-      throw stale();
+      if (advance && store.transaction(() => recover(row, proposal, advance)))
+        throw stale(reviewing);
+      manualReview(
+        row,
+        advance && recovery.attempted(row.workspace_id)
+          ? "The base moved again. Automatic review has already been attempted."
+          : (issue?.reason ?? unavailable),
+      );
     }
-    return { proposal, evidence, ceiling: evidence.grant.level };
+    return { proposal, evidence };
   }
   async function packet(row: Row) {
     const { proposal, evidence } = await verify(row);
@@ -526,6 +618,33 @@ export function registerTaskProposals(
   bridge.setTaskPrTools({
     async read(caller, input) {
       const original = pending(caller, input);
+      if (packets.has(original.version)) {
+        const proposal: Proposal = JSON.parse(original.proposal as string);
+        const binding = live(original);
+        if (!binding) throw stale();
+        const remote = await options
+          .remote(binding.grant, proposal.baseOid)
+          .catch((error) =>
+            manualReview(
+              original,
+              error instanceof ApiError &&
+                ["publication_rewind", "publication_busy"].includes(error.code)
+                ? "The task PR base or publication state changed during inspection."
+                : "Could not verify the task PR remote or publication state during inspection.",
+            ),
+          );
+        pending(caller, input);
+        if (
+          remote.kind !== "open" ||
+          remote.line !== proposal.line ||
+          remote.base !== proposal.base ||
+          remote.repository !== proposal.repository ||
+          remote.pushDestination !== proposal.pushDestination ||
+          remote.baseAncestor !== proposal.baseOid
+        )
+          manualReview(original, "The task PR destination changed during inspection.");
+        if (remote.baseOid !== proposal.baseOid) await verify(original, remote.baseOid);
+      }
       const text = await packets.read(original, caller.workspaceId, () => packet(original));
       return store.transaction(() => {
         const row = pending(caller, input);
@@ -570,12 +689,12 @@ export function registerTaskProposals(
       if (privateText(input.reason)) return finish(row, "Project Agent reason cannot be shared.");
       if (input.decision === "refer") return finish(row, input.reason, answer);
       if (row.through !== row.total) return finish(row, "Incomplete inspection.");
-      const { proposal, ceiling } = await verify(row);
+      if (input.decision === "open-and-merge" && live(row)?.grant.level !== input.decision)
+        return finish(row, "Decision exceeds the user's choice.");
+      const { proposal } = await verify(row);
       const duplicate = replay();
       if (duplicate) return duplicate;
       pending(caller, input);
-      if (input.decision === "open-and-merge" && ceiling !== input.decision)
-        return finish(row, "Decision exceeds the user's choice.");
       if (!options.receive) return finish(row, `Publication unavailable. ${input.reason}`, answer);
       return finish(row, input.reason, answer, {
         ...proposal,
@@ -588,20 +707,39 @@ export function registerTaskProposals(
   const prepare = async (caller: BridgeCaller, acceptance?: ReviewAcceptance) => {
     const { workspaceId, agentId } = caller;
     const binding = grants.status(workspaceId);
+    if (recovery.filing(workspaceId) ? !binding : recovery.recovering(workspaceId))
+      throw stale(
+        "Automatic task PR review is reserved or stopped. Check task PR status before filing.",
+      );
     if (!binding) return;
     const { grant } = binding;
     const { plannerId, approvalId: grantId, destination } = grant.snapshot;
+    let issue: TaskPrIssue | undefined;
     const evidence =
-      !binding.blocked &&
-      !options.spent(workspaceId) &&
-      (await reviews.taskPrEvidence(
-        workspaceId,
-        undefined,
-        acceptance ? { caller, input: acceptance } : undefined,
-      ));
+      !binding.blocked && !options.spent(workspaceId)
+        ? await reviews.taskPrEvidence(
+            workspaceId,
+            undefined,
+            acceptance ? { caller, input: acceptance } : undefined,
+            (value) => {
+              issue = value;
+            },
+          )
+        : undefined;
+    const advance = issue?.advance;
+    const source =
+      evidence && evidence.remote.kind === "open"
+        ? {
+            headId: evidence.headId,
+            oldBase: evidence.remote.baseOid,
+            digest: evidence.digest,
+            agentId: evidence.pipeline.askingAgentId,
+          }
+        : advance;
     return (approval: Approval) => {
-      if (options.busy(workspaceId)) throw stale();
       const { id: approvalId } = approval;
+      if (!recovery.finishFiling(workspaceId, approvalId, evidence) || options.busy(workspaceId))
+        throw stale();
       if (approval.kind !== (grant.runId ? "run-pr" : "workspace-pr"))
         throw new ApiError(
           409,
@@ -612,23 +750,22 @@ export function registerTaskProposals(
       const { title, body, base } = subject;
       const { runId, line } = grant;
       const valid =
-        evidence &&
+        source &&
         !options.spent(workspaceId) &&
         !store.get(
           "SELECT 1 FROM github_pr_proposals WHERE workspace_id = ? AND state = 'withdrawn' AND json_extract(proposal, '$.digest') = ?",
           workspaceId,
-          evidence.digest,
+          source.digest,
         ) &&
-        evidence.remote.kind === "open" &&
-        evidence.pipeline.askingAgentId === agentId &&
+        source.agentId === agentId &&
         base === destination.base &&
         ("runId" in subject
           ? subject.runId === runId && subject.head === line
           : !runId &&
             subject.workspaceId === workspaceId &&
-            options.pending(workspaceId)?.head_id === evidence.headId);
+            options.pending(workspaceId)?.head_id === source.headId);
       const proposal: Proposal | undefined =
-        valid && evidence
+        valid && source
           ? {
               approvalId,
               requesterId: agentId,
@@ -639,12 +776,12 @@ export function registerTaskProposals(
               repository: destination.repository,
               pushDestination: destination.pushDestination,
               line,
-              headId: evidence.headId,
+              headId: source.headId,
               base,
-              baseOid: evidence.remote.baseOid,
+              baseOid: source.oldBase,
               title,
               body,
-              digest: evidence.digest,
+              digest: source.digest,
             }
           : undefined;
       const version = createHash("sha256")
@@ -662,8 +799,14 @@ export function registerTaskProposals(
         host.now(),
       );
       const row = load(approvalId) as Row;
-      if (!proposal || !live(row)) {
-        approval.taskPr = finish(row, unavailable);
+      if (advance && proposal && recover(row, proposal, advance)) {
+        approval.taskPr = status(load(approvalId) as Row);
+        approval.state = "superseded";
+        return;
+      }
+      if (!proposal || !live(row) || !evidence) {
+        if (recovery.filing(workspaceId)) throw stale();
+        approval.taskPr = finish(row, issue?.reason ?? unavailable);
         return;
       }
       const delivery = agents.deliver(
@@ -747,6 +890,31 @@ export function registerTaskProposals(
       throw stale();
   }
 
+  function withdraw(row: Row, automatic?: string) {
+    const { approval_id: id, version } = row;
+    store.run(
+      "UPDATE github_pr_proposals SET state = 'withdrawn', withdrawable = 0, reason = ?, at = ? WHERE approval_id = ?",
+      automatic ?? null,
+      host.now(),
+      id,
+    );
+    complete(
+      id,
+      version,
+      "superseded",
+      automatic ?? "User withdrew for fresh review of changed tips.",
+    );
+    if (row.delivery_id) agents.cancelDelivery(row.delivery_id);
+    packets.delete(version);
+    grants.changed();
+    agents.deliver(
+      row.requester_id,
+      automatic ??
+        "Task PR withdrawn. A new proposal needs fresh cumulative review and a new decision.",
+      "chat-bound",
+    );
+  }
+
   // A stale, unsent request may be retired without recording a user decline. No permission carries over.
   host.routes.post("/proposals/:id/withdraw", async (c) => {
     const { version } = parseJsonBody(TakeOverTaskPr, await c.req.text(), "task PR withdrawal");
@@ -793,19 +961,7 @@ export function registerTaskProposals(
         options.spent(row.workspace_id)
       )
         throw stale();
-      if (row.delivery_id) agents.cancelDelivery(row.delivery_id);
-      grants.changed();
-      packets.delete(version);
-      complete(id, version, "superseded", "User withdrew for fresh review of changed tips.");
-      store.run(
-        "UPDATE github_pr_proposals SET state = 'withdrawn', withdrawable = 0 WHERE approval_id = ?",
-        id,
-      );
-      agents.deliver(
-        row.requester_id,
-        "Task PR withdrawn. A new proposal needs fresh cumulative review and a new decision.",
-        "chat-bound",
-      );
+      withdraw(row);
     });
     return c.json(status(load(id) as Row));
   });

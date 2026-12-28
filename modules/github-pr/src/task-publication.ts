@@ -18,6 +18,7 @@ import type { TaskPrClaim } from "./contract.js";
 import type { Gh } from "./gh.js";
 import { openedTask, taskFollowup } from "./task-followup.js";
 import { registerTaskProposals } from "./task-proposals.js";
+import { recovering } from "./task-recovery.js";
 
 export const TASK_SENDS = `ALTER TABLE github_pr_proposals ADD COLUMN withdrawable INTEGER NOT NULL DEFAULT 0;
 CREATE TABLE github_pr_task_sends (
@@ -68,7 +69,10 @@ const url = (repository: string, number: number) =>
 export function taskPublication(
   host: ServerHost,
   gh: Gh,
-  options: Pick<Parameters<typeof registerTaskProposals>[1], "declined" | "pending" | "tracked"> & {
+  options: Pick<
+    Parameters<typeof registerTaskProposals>[1],
+    "declined" | "pending" | "tracked" | "requestWorkspacePr"
+  > & {
     remote?: TaskPrReader["resolve"];
     receive?: ((claim: TaskPrClaim) => true) | false;
     adopt(workspace: Workspace, pr: PullRequest): void;
@@ -84,11 +88,20 @@ export function taskPublication(
   const approvals = host.use(ApprovalsKey);
   const load = (id: string) =>
     store.get<Send>("SELECT * FROM github_pr_task_sends WHERE approval_id = ?", id);
+  const reviewing = (id: string) =>
+    !!store.get(`SELECT 1 FROM github_pr_recovery WHERE workspaceId = ? AND ${recovering}`, id);
   const protectedLine = (line: string) =>
+    store.get(`SELECT 1 FROM github_pr_recovery WHERE line = ? AND ${recovering}`, line) ||
     store.get("SELECT 1 FROM github_pr_task_sends WHERE line = ? AND phase != 'manual'", line) ||
     store.get("SELECT 1 FROM github_pr_unresolved WHERE line_hash = ?", hash(line));
   const writers = new Map<string, { path: string; line: string; opaque: boolean }>();
   const reservedTarget = (repository: string, line: string) =>
+    store.get(
+      `SELECT 1 FROM github_pr_recovery WHERE repository = ? COLLATE NOCASE AND line = ? AND ${recovering}`,
+      repository,
+      line,
+    ) || sentTarget(repository, line);
+  const sentTarget = (repository: string, line: string) =>
     store.get(
       "SELECT 1 FROM github_pr_task_sends WHERE repository = ? COLLATE NOCASE AND line = ? AND phase != 'manual'",
       repository,
@@ -136,7 +149,8 @@ export function taskPublication(
     approvalId: string | undefined;
     key: string;
   }>();
-  const occupied = (id: string) =>
+  const occupied = (id: string) => reviewing(id) || publishing(id);
+  const publishing = (id: string) =>
     reserved(id) || [...writers.values()].some((w) => w.path === workspaces.get(id).path);
 
   // Keep the reservation through create and adoption, not just the provider's push.
@@ -166,7 +180,9 @@ export function taskPublication(
     if (inside ? owner.key !== key : writers.has(key)) throw busy();
     if (
       workspace &&
-      (reserved(workspace.id) || pending(workspace.id, inside ? owner.approvalId : undefined))
+      (reviewing(workspace.id) ||
+        reserved(workspace.id) ||
+        pending(workspace.id, inside ? owner.approvalId : undefined))
     )
       throw busy();
     if (
@@ -232,15 +248,17 @@ export function taskPublication(
     },
     publication(id) {
       const activity = store.all<TaskPrActivity>(
-        `SELECT at, CASE WHEN state = 'withdrawn' THEN 'user' WHEN decision IS NULL THEN 'server' ELSE planner_id END AS actor,
+        `SELECT at, CASE WHEN state = 'withdrawn' AND reason IS NULL THEN 'user' WHEN decision IS NULL THEN 'server' ELSE planner_id END AS actor,
           state || coalesce(' · ' || decision, '') AS event,
-          CASE WHEN state = 'withdrawn' THEN 'Changed tips require fresh review' ELSE coalesce(reason, 'Awaiting Project Agent inspection') END AS reason,
+          CASE WHEN state = 'withdrawn' AND reason IS NULL THEN 'Changed tips require fresh review' ELSE coalesce(reason, 'Awaiting Project Agent inspection') END AS reason,
           version AS reference
           FROM github_pr_proposals WHERE workspace_id = ?
+        UNION ALL SELECT at, 'server', 'recovery · ' || phase, detail, coalesce(review, runId) FROM github_pr_recovery WHERE workspaceId = ?
         UNION ALL SELECT at, 'server', phase, detail, version FROM github_pr_task_sends
           WHERE workspace_id = ? AND phase != 'opened'
         UNION ALL SELECT e.at, e.actor, e.event, e.detail, coalesce(e.digest, e.head, e.approval_id)
           FROM github_pr_task_events e JOIN github_pr_task_sends s USING(approval_id) WHERE s.workspace_id = ?`,
+        id,
         id,
         id,
         id,
@@ -258,7 +276,7 @@ export function taskPublication(
         });
       return {
         activity: activity.sort((a, b) => a.at - b.at),
-        reserved: reserved(id) || pending(id),
+        reserved: reserved(id) || pending(id) || reviewing(id),
       };
     },
   });
@@ -337,6 +355,23 @@ export function taskPublication(
     },
     receive: options.receive === false ? undefined : (options.receive ?? receive),
     busy: occupied,
+    canRecover({ workspaceId, snapshot, line }) {
+      const { repository } = snapshot.destination;
+      return (
+        !publishing(workspaceId) &&
+        !spent(workspaceId) &&
+        !sentTarget(repository, line) &&
+        !writers.has(target(repository, line)) &&
+        ![...writers.values()].some((w) => w.opaque && w.line === line) &&
+        !store.get("SELECT 1 FROM github_pr_task_sends WHERE workspace_id = ?", workspaceId) &&
+        !store.get(
+          `SELECT 1 FROM github_pr_recovery WHERE workspaceId != ? AND repository = ? COLLATE NOCASE AND line = ? AND ${recovering}`,
+          workspaceId,
+          repository,
+          line,
+        )
+      );
+    },
     spent,
     invalidate(id) {
       store.run(
