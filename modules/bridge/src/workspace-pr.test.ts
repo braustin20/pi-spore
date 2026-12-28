@@ -57,6 +57,7 @@ import {
   TIERS,
   untilEnded,
   userPipeline,
+  withReview,
   writeTiers,
 } from "./pipelines-testing.js";
 import { deliveredWith } from "./runs-testing.js";
@@ -303,6 +304,28 @@ describe("reviewing a declined PR", () => {
     await json(await ask(call), 409);
     expect((await run(review)).id).not.toBe(checked.id);
     await json(await ask(call), 201);
+  });
+
+  it("reuses PR evidence when check and test run in a separate group after review", async () => {
+    const { server, run, edit, call } = await refinement({ worker: [DONE], reviewer: [approve] });
+    userPipeline(
+      server.paths.root,
+      "p",
+      `${withReview()}\n[[stage]]\nname = "gates"\ngates = ["check", "test"]\n`,
+    );
+    edit("refined");
+    const checked = await run({ brief, pipeline: "p" });
+    expect(checked.state, checked.message).toBe("passed");
+    expect((await run({ ...review, pipeline: "p" })).id).toBe(checked.id);
+    const { approval } = await json<{ approval: Approval }>(await ask(call), 201);
+    expect((approval.subject as WorkspacePrSubject).evidence).toMatchObject({
+      runId: checked.id,
+      reviews: [{ stage: "review", verdict: "approve" }],
+      gates: [
+        { stage: "gates", action: "check", status: "succeeded" },
+        { stage: "gates", action: "test", status: "succeeded" },
+      ],
+    });
   });
 
   it("keeps adversarial review when a fresh worker corrects a review-only pass", async () => {

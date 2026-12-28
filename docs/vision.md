@@ -155,8 +155,8 @@ not built in v1.
 
 ## R6. Review pipelines
 
-- R6.1 A pipeline is a declared file of stages. Each stage has a role, a model or tier, a thinking level, a round
-  limit, and gates. No fixed state machine.
+- R6.1 A pipeline is a declared file of stages. Agent stages have a role, a model or tier and a thinking level.
+  Gate stages list checks. No fixed state machine.
 - R6.2 Pipeline files live in `~/.pi-spore/pipelines/` and `<project>/.pi-spore/pipelines/`. A project file with
   the same id wins.
 - R6.3 The default pipeline:

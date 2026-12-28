@@ -9,6 +9,15 @@ const SEVERITY_TONES = {
 
 /** Server-verified review, gate, and attribution evidence shown separately from editable PR text. */
 export function ReviewEvidence({ evidence }: { evidence: PrReviewEvidence }) {
+  const status = {
+    passed: { tone: "ok", text: "Passed" },
+    failed: { tone: "fail", text: "Failed" },
+    changes_requested: {
+      tone: "warn",
+      text: evidence.decision ? "Disagreement recorded" : "Changes requested",
+    },
+  } as const;
+  const { tone, text } = status[evidence.state];
   const authorLabel =
     evidence.decision?.authorRole === "coordinator"
       ? "Coordinator explanation"
@@ -20,9 +29,7 @@ export function ReviewEvidence({ evidence }: { evidence: PrReviewEvidence }) {
     >
       <div className="flex flex-wrap items-center gap-1.5">
         <SectionLabel>Review evidence</SectionLabel>
-        <Chip tone={evidence.state === "passed" ? "ok" : "fail"}>
-          {evidence.state === "passed" ? "Passed" : "Failed"}
-        </Chip>
+        <Chip tone={tone}>{text}</Chip>
         <Chip mono>{evidence.pipelineId}</Chip>
         <code className="text-xs text-muted" title={evidence.headId}>
           {evidence.headId.slice(0, 10)}

@@ -28,7 +28,7 @@ section, update this map in the same change.
   durable jobs.
 - [7. VCS providers](architecture.md#7-vcs-providers): the `VcsProvider` interface, Git, plain folders, and
   worktrees.
-- [8. Pipelines](architecture.md#8-pipelines): declared pipelines, stages, stage agents, gates, and review rounds.
+- [8. Pipelines](architecture.md#8-pipelines): declared stages, stage agents, gates, linked passes and review evidence.
 - [9. Runs and lanes](architecture.md#9-runs-and-lanes): coordinator runs, lanes in waves, the integration branch,
   and merges.
 - [10. Model routing](architecture.md#10-model-routing): the `spore/auto` router, ladders, the local queue, and
