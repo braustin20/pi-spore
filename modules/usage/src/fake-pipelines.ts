@@ -73,6 +73,8 @@ export function fakePipelines(): {
     askStage: THROWS,
     answerStage: THROWS,
     stop: THROWS,
+    stopRevision: THROWS,
+    invalidateReview: THROWS,
     setLaneLookup: THROWS,
     refreshWorking: THROWS,
     laneQuestionChanged: THROWS,

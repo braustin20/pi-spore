@@ -53,6 +53,7 @@ const STATES: NavigationRuns["states"] = {
   running: { text: "Running", tone: "run" },
   passed: { text: "Passed", tone: "ok" },
   failed: { text: "Failed", tone: "fail" },
+  changes_requested: { text: "Changes requested", tone: "warn" },
   declined: { text: "Declined", tone: "neutral" },
   merging: { text: "Merging", tone: "run" },
   merged: { text: "Merged", tone: "ok" },
@@ -85,7 +86,10 @@ function byWave(lanes: readonly Lane[]): [number, Lane[]][] {
 /** A lane the user can drop: one that is waiting, passed, or failed, in a run not cancelled. */
 const canDecline = (runState: RunState, laneState: LaneState) =>
   runState !== "cancelled" &&
-  (laneState === "waiting" || laneState === "passed" || laneState === "failed");
+  (laneState === "waiting" ||
+    laneState === "passed" ||
+    laneState === "failed" ||
+    laneState === "changes_requested");
 
 function LaneRow({ runId, runState, lane }: { runId: string; runState: RunState; lane: Lane }) {
   const api = useApi();

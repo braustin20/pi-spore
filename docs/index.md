@@ -154,14 +154,14 @@ section, update this map in the same change.
   falls back to `--force`. Accepted.
 - [0157](decisions/0157-finished-run-follows-the-active-chat.md): A finished run follows the active chat too.
   Accepted; changed by 0165 and 0253.
-- [0158](decisions/0158-revise-lane-is-a-fix-pass.md): revise_lane is a short fix pass. Accepted; amended by 0257 and 0265.
+- [0158](decisions/0158-revise-lane-is-a-fix-pass.md): revise_lane is a short fix pass. Accepted; amended by 0257, 0265 and 0271.
 - [0159](decisions/0159-phone-layout.md): A phone layout below 768 px. Accepted; changed in part by 0196.
 - [0160](decisions/0160-guard-the-server-from-agents.md): Agents cannot stop the pi-spore server, and get a dev
   server instead. Accepted.
 - [0161](decisions/0161-dev-server-for-the-user.md): The dev server keeps its home and has a sample project.
   Accepted.
 - [0162](decisions/0162-orchestrator-starts-pipeline-runs.md): The orchestrator sends each slice through the
-  workspace's pipeline. Accepted; amended by 0244 for declined PRs, 0250, 0254, 0257 and 0265.
+  workspace's pipeline. Accepted; amended by 0244 for declined PRs, 0250, 0254, 0257, 0265 and 0271.
 - [0163](decisions/0163-card-work-ends-with-a-pr-by-approval.md): Card work ends with a PR, opened on the user's
   approval. Accepted; amended by 0244 for resubmission, 0250, 0263 and 0265.
 - [0164](decisions/0164-merge-when-checks-pass.md): "Open and merge when checks pass" on the workspace PR approval.
@@ -330,7 +330,7 @@ section, update this map in the same change.
 - [0243](decisions/0243-approved-gate-recheck.md): Share one deliberate recheck of an approved test gate.
   Accepted; amends 0242; amended by 0250.
 - [0244](decisions/0244-declined-workspace-pr.md): Refine a declined workspace PR and review the accumulated
-  changes before resubmission and publication. Accepted; amended by 0250 and 0265.
+  changes before resubmission and publication. Accepted; amended by 0250, 0265 and 0271.
 - [0245](decisions/0245-supervision-plan-consent.md): Issue grants only on user approval of one fixed version.
   Superseded by 0250.
 - [0246](decisions/0246-supervised-publication.md): Bind optional publication consent to one new PR per code
@@ -373,7 +373,7 @@ section, update this map in the same change.
   (pre-upgrade grants only).
 - [0265](decisions/0265-simplify-delegation-and-review.md): Simplify delegation and review to single-pass evidence.
   Accepted; supersedes 0015, 0209, 0214, 0227 and 0254 for new work; amends 0120, 0140, 0150, 0158, 0162, 0163, 0178,
-  0244, 0250, 0253, 0263 and 0264; amended by 0268.
+  0244, 0250, 0253, 0263 and 0264; amended by 0268 and 0271.
 - [0266](decisions/0266-google-ultra-allowance.md): Route around confirmed Google AI Ultra monthly exhaustion.
   Accepted; amends 0141 and 0208.
 - [0267](decisions/0267-chat-artifact-links.md): Resolve artifact links in the source chat. Accepted.
@@ -383,6 +383,8 @@ section, update this map in the same change.
   the display name in 0020.
 - [0270](decisions/0270-runtime-sessions.md): Bind chats to a runtime and isolate Pi RPC behind a session contract.
   Accepted; supersedes 0002.
+- [0271](decisions/0271-linked-pipeline-passes.md): Keep explicit corrections in one pipeline history and reuse
+  complete review evidence. Accepted; amends 0158, 0162, 0244 and 0265.
 
 ## Hermes operator docs
 

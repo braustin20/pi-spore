@@ -252,6 +252,42 @@ async function mount(id: string, tabId = "run") {
   return { open, send, listeners, select, agents, links };
 }
 
+it("keeps the original Work title, findings and links during a fifth implementation", async () => {
+  const { send, links } = await mount("csv", "work");
+  await send("runs:list");
+  const earlier = [4, 3, 2, 1].map((i) => ({
+    ...base,
+    id: `r${i}`,
+    rootId: "r1",
+    ...(i > 1 && { previousRunId: `r${i - 1}` }),
+    createdAt: minute(i),
+    state: "changes_requested" as const,
+    endedAt: minute(i + 1),
+    turns: [task, review],
+  }));
+  const current: PipelineRun = {
+    ...base,
+    id: "r5",
+    rootId: "r1",
+    previousRunId: "r4",
+    name: "Finish quoting",
+    createdAt: minute(5),
+    stageIndex: 0,
+    turns: [{ ...openReview, kind: "task", role: "worker", stage: "implement", stageIndex: 0 }],
+  };
+  await send("pipelines:csv", current, ...earlier);
+  expect(page.textContent).toContain("CSV writer");
+  expect(page.textContent).toContain("4 revisions");
+  expect(page.textContent).toContain("Correction 4 · Finish quoting");
+  expect(page.textContent).toContain("blockingEmpty rows lose a column.");
+  expect(links()).toContain(
+    "#/workspaces/csv/chats/middle?pane=pipeline&run=r4&turn=review1&finding=2",
+  );
+  await send("pipelines:csv", { ...current, state: "passed", endedAt: minute(11) }, ...earlier);
+  expect(page.textContent).toContain("10 min elapsed");
+  expect(page.textContent).not.toContain("Outstanding findings");
+});
+
 it("separates lane failure from stage progress and inspects the linked worker in place", async () => {
   const source = "#/workspaces/export/chats/middle";
   window.location.hash = source;

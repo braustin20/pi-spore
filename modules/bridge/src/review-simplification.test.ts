@@ -621,7 +621,7 @@ describe("end-to-end review and delegation simplification", { timeout: 20_000 },
     );
   });
 
-  it("records honestly attributed disagreement for an ordinary workspace PR without hiding revise or failed state", async () => {
+  it("records honestly attributed disagreement for an ordinary workspace PR without hiding requested changes", async () => {
     const revise = { summary: "Needs refactor", verdict: "revise", findings: [FINDING] };
     const ordinary = await start({
       env: scriptEnv({ worker: [DONE], reviewer: [revise], "adversarial-reviewer": [revise] }),
@@ -644,7 +644,7 @@ describe("end-to-end review and delegation simplification", { timeout: 20_000 },
       201,
     );
     const ordDone = await untilEnded(ordinary, ordRun.id);
-    expect(ordDone.state).toBe("failed");
+    expect(ordDone.state).toBe("changes_requested");
 
     const ordCall = asAgent(ordinary, ws.agentId, ws.workspaceId);
     // Unexplained REVISE cannot file PR.
@@ -658,7 +658,7 @@ describe("end-to-end review and delegation simplification", { timeout: 20_000 },
     );
     const disputedEvidence = (disputedPr.subject as WorkspacePrSubject).evidence;
     expect(disputedEvidence).toMatchObject({
-      state: "failed",
+      state: "changes_requested",
       decision: {
         authorAgentId: ws.agentId,
         authorRole: "orchestrator",
@@ -666,9 +666,8 @@ describe("end-to-end review and delegation simplification", { timeout: 20_000 },
       },
       implementerResponses: [{ agentId: ordDone.workerAgentId, summary: "Done" }],
     });
-    // Original revise verdicts remain intact and pipeline state stays failed.
     expect(disputedEvidence?.reviews.every((r) => r.verdict === "revise")).toBe(true);
-    expect((await getRun(ordinary, ordRun.id)).state).toBe("failed");
+    expect((await getRun(ordinary, ordRun.id)).state).toBe("changes_requested");
   });
 
   it("lets Project Agent exercise delegated publication authority on a direct-start Task PR with documented disagreement", async () => {
@@ -701,7 +700,7 @@ describe("end-to-end review and delegation simplification", { timeout: 20_000 },
       201,
     );
     const revDone = await untilEnded(fx.server, revRun.id);
-    expect(revDone.state).toBe("failed");
+    expect(revDone.state).toBe("changes_requested");
 
     await fx.holdPlanner();
     try {
@@ -745,7 +744,7 @@ describe("end-to-end review and delegation simplification", { timeout: 20_000 },
     }
   }, 30000);
 
-  it("supports direct-start coordinated run with corrective lane, failed-lane merge, and separated declined lanes", async () => {
+  it("supports direct-start coordinated run with corrective lane, disputed merge, and separated declined lanes", async () => {
     const approve = { summary: "Looks good", verdict: "approve" };
     const fx = await taskPrSetup({
       name: "direct-run",
@@ -805,10 +804,10 @@ describe("end-to-end review and delegation simplification", { timeout: 20_000 },
     writeFileSync(join(lane1Path, "a.txt"), "wave1 fix\n");
     git(lane1Path, "commit", "-qam", "wave1 fix");
     await until(
-      async () => fx.host.use(RunsKey).runOf(fx.workspaceId)?.lanes[0]?.state === "failed",
+      async () =>
+        fx.host.use(RunsKey).runOf(fx.workspaceId)?.lanes[0]?.state === "changes_requested",
     );
 
-    // Unexplained merge of a failed lane is rejected; with coordinator explanation it merges cleanly.
     await json(await coord("POST", "lanes/merge", { laneId: lane1.id }), 409);
     await json(
       await coord("POST", "lanes/merge", {

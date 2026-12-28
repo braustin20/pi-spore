@@ -47,6 +47,7 @@ const Mode = Type.String({ pattern: "^[0-7]{6}$" });
 export const ChangeComparison = Type.Object({
   from: Revision,
   to: Revision,
+  baseTips: Type.Array(Revision, { minItems: 1 }),
   files: Type.Array(Type.Object({ ...ChangedFile.properties, oldMode: Mode, newMode: Mode })),
 });
 export type ChangeComparison = Static<typeof ChangeComparison>;

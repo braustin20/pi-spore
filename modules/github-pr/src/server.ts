@@ -923,6 +923,7 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
           if (checkout?.current !== line) return null;
           return (await changes.head(workspace)) ?? null;
         }
+        pipelines.invalidateReview(workspace.id);
         const listed =
           paths.length > LISTED_FILES
             ? `${paths.slice(0, LISTED_FILES).join(", ")} and ${paths.length - LISTED_FILES} more`
@@ -989,6 +990,28 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
               )
                 throw staleProposal();
               pinned = await requireReview(decline, line, request.base, headId);
+            }
+          }
+          if (approval) {
+            const filed = (approval.subject as WorkspacePrSubject).evidence;
+            if (filed || pipelines.runsOf(workspace.id).length) {
+              const headId = await cleanHead(workspace, line);
+              if (
+                !filed ||
+                headId !== filed.headId ||
+                request.base !== filed.base ||
+                request.base !== (await baseOf(workspace))
+              )
+                throw staleProposal();
+              const verified = await pipelines.reviewEvidence(
+                workspace.id,
+                { workspaceId, agentId: approval.agentId },
+                { line, base: request.base, headId },
+                undefined,
+                { require: true },
+              );
+              if (!isDeepStrictEqual(verified, filed)) throw staleProposal();
+              pinned = headId;
             }
           }
           const existing = refuseOpenPr(workspace.id);
@@ -1138,7 +1161,7 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
           );
         }
         const decline = reviewTarget(workspace.id);
-        if (decline && (!headId || decline.line !== line || decline.base !== base))
+        if (!headId || (decline && (decline.line !== line || decline.base !== base)))
           throw staleProposal();
         const changedAfterDecline = Boolean(decline && decline.headId !== headId);
         const evidence = headId

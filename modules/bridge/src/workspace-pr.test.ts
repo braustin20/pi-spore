@@ -285,6 +285,98 @@ async function refinement(script: Record<string, unknown[]>, test = "pass", home
 }
 
 describe("reviewing a declined PR", () => {
+  it("reuses a complete implementation review when preparing the same PR", async () => {
+    const { workspace, edit, run, call } = await refinement({
+      worker: [DONE],
+      reviewer: [approve, approve],
+    });
+    edit("refined");
+    const checked = await run({ brief, pipeline: "light" });
+    expect(checked.state).toBe("passed");
+    const prepared = await run(review);
+    expect(prepared.id).toBe(checked.id);
+    expect(pipelines.runsOf(workspace.id)).toHaveLength(1);
+    const dirty = join(workspace.path, "dirty");
+    writeFileSync(dirty, "edit");
+    await json(await ask(call), 409);
+    rmSync(dirty);
+    await json(await ask(call), 409);
+    expect((await run(review)).id).not.toBe(checked.id);
+    await json(await ask(call), 201);
+  });
+
+  it("keeps four requested corrections through restart and reuses the fifth full review", {
+    timeout: 25_000,
+  }, async () => {
+    const home = join(scratch, "history");
+    const script = {
+      worker: Array(5).fill(DONE),
+      reviewer: [REVISE, REVISE, REVISE, REVISE, approve],
+    };
+    const { workspace, call, run, edit, server } = await refinement(script, "pass", home);
+    const passes: PipelineRun[] = [];
+    for (let round = 1; round <= 5; round++) {
+      edit(`edit-${round}`);
+      const pass = await run({
+        brief,
+        pipeline: "light",
+        name: `Change ${round}`,
+        previousRunId: passes.at(-1)?.id,
+        freshWorker: round === 4,
+      });
+      expect(pass.state, pass.message).toBe(round === 5 ? "passed" : "changes_requested");
+      passes.push(pass);
+    }
+    const first = passes[0] as PipelineRun;
+    const last = passes[4] as PipelineRun;
+    expect(passes[1]?.workerAgentId).toBe(first.workerAgentId);
+    expect(last.workerAgentId).not.toBe(first.workerAgentId);
+    expect(new Set(passes.map((pass) => pass.turns[1]?.agentId)).size).toBe(5);
+    await json(
+      await call("POST", "pipelines", { brief, pipeline: "light", previousRunId: first.id }),
+      409,
+    );
+    expect((await run(review)).id).toBe(last.id);
+    const { approval } = await json<{ approval: Approval }>(await ask(call), 201);
+    await json(await decide(server, approval.id, "decline", {}));
+    const again = await json<{ approval: Approval }>(await ask(call, "Reworded"), 201);
+    expect((again.approval.subject as WorkspacePrSubject).evidence?.runId).toBe(last.id);
+    await stop();
+    await start({ home, script, firstId: 1000 });
+    expect(pipelines.runsOf(workspace.id).reverse()).toEqual(passes);
+    expect(last).toMatchObject({ rootId: first.id, previousRunId: passes[3]?.id });
+  });
+
+  it("rejects incomplete gate coverage and a moved base even when the merge base stays put", async () => {
+    const { server, workspace, call, run, edit } = await refinement({
+      reviewer: [approve, approve],
+    });
+    edit("scope");
+    const first = await run(review);
+    await json(
+      await call("POST", "artifacts", {
+        scope: "workspace",
+        path: brief,
+        content: "Review changed scope",
+      }),
+    );
+    const next = await run(review);
+    expect(next.id).not.toBe(first.id);
+    const { approval } = await json<{ approval: Approval }>(await ask(call), 201);
+    const path = workspace.path;
+    const base = git(path, "rev-parse", "main");
+    const moved = git(path, "commit-tree", `${base}^{tree}`, "-p", base, "-m", "advance");
+    git(path, "update-ref", "refs/heads/main", moved);
+    await json(await decide(server, approval.id, "approve", {}), 409);
+    git(path, "update-ref", "refs/heads/main", base);
+    server.store.run(
+      "UPDATE pipelines_runs SET gate_runs = json_remove(gate_runs, '$[0].attempts[0]') WHERE id = ?",
+      next.id,
+    );
+    await json(await decide(server, approval.id, "approve", {}), 409);
+    expect(prCreates()).toEqual([]);
+  });
+
   it("blocks stale reviews at filing and changed proposals at approval", {
     timeout: 15_000,
   }, async () => {
@@ -525,6 +617,7 @@ describe("reviewing a declined PR", () => {
     const checked = await run(review);
     expect(kinds(checked)).toEqual(["review1"]);
     expect(checked.gateRuns[0]?.attempts).toMatchObject([
+      { action: "check", status: "succeeded" },
       { action: "test", status: "failed" },
       { action: "test", status: "succeeded", retry: true },
     ]);
@@ -538,7 +631,7 @@ describe("reviewing a declined PR", () => {
     );
     edit("refined");
     const revised = await run(review);
-    expect(revised.state).toBe("failed");
+    expect(revised.state).toBe("changes_requested");
     expect(kinds(revised)).toEqual(["review1"]);
     await deliveredWith(server, decline.agentId, FINDING.title);
     const failed = await run(review);
@@ -588,7 +681,7 @@ describe("reviewing a declined PR", () => {
     expect((await run(review)).state).toBe("passed");
     expect(await covered()).toBe(true);
     const revised = await run({ brief });
-    expect(revised.state).toBe("failed");
+    expect(revised.state).toBe("changes_requested");
     expect(kinds(revised)).toEqual(["task1", "review1", "review1"]);
     expect(await covered()).toBe(false);
   });

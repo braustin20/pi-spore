@@ -11,6 +11,7 @@ export const LaneState = Type.Union([
   Type.Literal("running"),
   Type.Literal("passed"),
   Type.Literal("failed"),
+  Type.Literal("changes_requested"),
   Type.Literal("declined"),
   Type.Literal("merging"),
   Type.Literal("merged"),

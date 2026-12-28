@@ -27,6 +27,7 @@ export interface DiffRender {
   inventory?: {
     from: string;
     to: string;
+    baseTips: string[];
     original?: DiffRender["inventory"];
     omitted: (ChangeComparison["files"][number] & { reason: DiffNote | "overflow" })[];
   };
@@ -158,6 +159,7 @@ export async function renderDiff(
     result.inventory = {
       from,
       to,
+      baseTips: comparison.baseTips,
       omitted: files.flatMap((file, index) => {
         const reason = index >= MAX_DIFF_FILES ? "overflow" : committed.notes.get(file.path);
         return reason ? [{ ...file, reason }] : [];

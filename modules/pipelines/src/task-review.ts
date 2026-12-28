@@ -255,7 +255,11 @@ export function taskReviews(host: ServerHost, history: (id: string) => PriorWork
         const latest = runs.at(-1)?.run;
         if (
           latest?.id !== lane.pipelineRunId ||
-          (latest.state !== "passed" && !(latest.state === "failed" && latest.decision))
+          (latest.state !== "passed" &&
+            !(
+              (latest.state === "failed" || latest.state === "changes_requested") &&
+              latest.decision
+            ))
         )
           throw unavailable();
         if (!direct) {
@@ -382,7 +386,8 @@ export function taskReviews(host: ServerHost, history: (id: string) => PriorWork
     const { workspaceId } = caller;
     const prior = history(workspaceId).findLast(
       ({ run, review }) =>
-        (run.state === "passed" || (run.state === "failed" && run.decision)) &&
+        (run.state === "passed" ||
+          ((run.state === "failed" || run.state === "changes_requested") && run.decision)) &&
         review?.task?.digest,
     )?.review;
     const baseAncestor = prior?.task?.remote.baseOid ?? snapshot.destination.initialOid;

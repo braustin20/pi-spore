@@ -24,7 +24,8 @@ export interface PrDecline {
   agentId: string;
   line: string | null;
   base: string;
-  /** Only runs started strictly later can count. */
+  headId?: string | null;
+  /** Changed work needs evidence after this decision. */
   declinedAt: number;
 }
 
@@ -47,11 +48,9 @@ export interface StartRunRequest {
   askingAgentId?: string;
   /** `provider/id`. The model of the worker stage (stage 0) for this run only, instead of the stage's own. */
   workerModel?: string;
-  /**
-   * A run of the same workspace that this run continues. A pipeline whose worker stage has `worker = "reuse"` needs
-   * it and reuses that run's worker agent; other pipelines refuse it.
-   */
+  /** Exact finished pass to correct. Independent of worker reuse. */
   previousRunId?: string;
+  freshWorker?: boolean;
   /**
    * A run of the same workspace whose test manifest this run starts with, so a redo keeps the earlier tests and their
    * proofs. A missing run, or one of another workspace, is 404 `run_not_found`.
@@ -168,6 +167,8 @@ export interface Pipelines {
   setPrDeclineReader(
     read: (workspaceId: string, reviewing: boolean) => PrDecline | undefined,
   ): void;
+  /** A dirty checkout observed at filing cannot reuse its old evidence after cleanup. */
+  invalidateReview(workspaceId: string): void;
   /** Verifies and optionally records a responsible-agent decision on the newest review matching `current`. */
   reviewEvidence(
     workspaceId: string,
@@ -216,6 +217,7 @@ export interface Pipelines {
    * 409 `run_ended` when the run has ended.
    */
   stop(runId: string, message: string): void;
+  stopRevision(runId: string, caller: BridgeCaller): PipelineRun;
   /**
    * Records the report of a stage agent's turn and wakes the stage's job, in one transaction. A worker turn also keeps
    * the router's newest decision for its agent. Throws 404
@@ -258,6 +260,7 @@ export interface Pipelines {
           lane: string;
           coordinatorAgentId: string;
           runningPipelineId: string | null;
+          launchFrom?: string | null;
           runWorkspaceId: string;
           runGates: string[];
           conflictRun?: { projectId: string; line: string; base: string; fresh: boolean };

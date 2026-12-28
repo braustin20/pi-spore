@@ -82,10 +82,16 @@ export type PipelineView = Static<typeof PipelineView>;
 export const PipelineList = Type.Object({ pipelines: Type.Array(PipelineView) });
 export type PipelineList = Static<typeof PipelineList>;
 
+const Correction = {
+  previousRunId: Type.Optional(Type.String({ minLength: 1 })),
+  freshWorker: Type.Optional(Type.Boolean()),
+};
+
 const RunName = Type.Optional(Type.String({ minLength: 1, maxLength: 80 }));
 
 export const StartPipelineRequest = Type.Object(
   {
+    ...Correction,
     pipeline: Type.String(),
     brief: Type.String({ minLength: 1 }),
     name: RunName,
@@ -163,6 +169,7 @@ export const defaultPipelineForBrief = (brief: string) =>
 
 export const BridgeStartPipelineRequest = Type.Object(
   {
+    ...Correction,
     brief: Type.String({ minLength: 1 }),
     pipeline: Type.Optional(Type.String({ minLength: 1 })),
     name: RunName,
@@ -323,6 +330,7 @@ export type PipelineTurn = Static<typeof PipelineTurn>;
 export const PipelineRunState = Type.Union([
   Type.Literal("running"),
   Type.Literal("waiting_user"),
+  Type.Literal("changes_requested"),
   Type.Literal("passed"),
   Type.Literal("failed"),
   Type.Literal("stopped"),
@@ -367,6 +375,10 @@ export type GateRecheck = Static<typeof GateRecheck>;
 /** One execution of a pipeline on a workspace. `stages` and `hash` are those of the file when the run started. */
 export const PipelineRun = Type.Object({
   id: Type.String(),
+  rootId: Type.Optional(Type.String()),
+  stoppedAt: Type.Optional(Type.Integer()),
+  previousRunId: Type.Optional(Type.String()),
+  headId: Type.Optional(Type.String()),
   workspaceId: Type.String(),
   pipelineId: Type.String(),
   /** The slice's name, a label only. */
@@ -412,7 +424,11 @@ export const PrReviewEvidence = Type.Object(
   {
     runId: Type.String({ minLength: 1 }),
     pipelineId: Type.String({ minLength: 1 }),
-    state: Type.Union([Type.Literal("passed"), Type.Literal("failed")]),
+    state: Type.Union([
+      Type.Literal("passed"),
+      Type.Literal("failed"),
+      Type.Literal("changes_requested"),
+    ]),
     headId: Type.String({ minLength: 1 }),
     base: Type.String({ minLength: 1 }),
     mergeBase: Type.Optional(Type.String({ minLength: 1 })),

@@ -166,19 +166,12 @@ function inspectionMetadata(
       stage,
       state,
       round,
-      attempts:
-        attempts?.map(({ action, status, runId, exitCode }) => ({
-          action,
-          status,
-          runId,
-          exitCode,
-        })) ??
-        (state === "passed"
-          ? (pipeline.stages.find((s) => s.name === stage)?.gates ?? []).map((action) => ({
-              action,
-              status: "succeeded",
-            }))
-          : undefined),
+      attempts: attempts?.map(({ action, status, runId, exitCode }) => ({
+        action,
+        status,
+        runId,
+        exitCode,
+      })),
     })),
   };
   return JSON.stringify(packet, null, 2);

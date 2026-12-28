@@ -272,6 +272,7 @@ export {
   RefreshModelServerRequest,
   TrustedModelServer,
 } from "./model-servers.js";
+export { type PipelineHistory, pipelineElapsed, pipelineHistories } from "./pipeline-history.js";
 export {
   AnswerStageRequest,
   AskStageRequest,

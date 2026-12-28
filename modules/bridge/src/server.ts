@@ -60,6 +60,7 @@ import {
   type Workspace,
   WorkspaceInquiry,
 } from "@pi-spore/shared";
+import Type from "typebox";
 
 import { type Bridge, BridgeKey, type CachedPrReader, type TaskPrTools } from "./contract.js";
 import { registerDelegatedNotices } from "./delegated-notices.js";
@@ -509,6 +510,8 @@ export const bridgeModule: ServerModule = {
           "Only the chat of a declined PR can request review",
         );
       const run = await pipelines.start(caller.workspaceId, {
+        ...(request.previousRunId && { previousRunId: request.previousRunId }),
+        ...(request.freshWorker && { freshWorker: true }),
         ...(request.taskReview && { taskReview: request.taskReview }),
         ...(decline && request.review
           ? { review: { approvalId: decline.approvalId, tests: request.review.tests } }
@@ -521,6 +524,18 @@ export const bridgeModule: ServerModule = {
         ...(request.bugFix === undefined ? {} : { bugFix: request.bugFix }),
       });
       return c.json({ run }, 201);
+    });
+
+    host.routes.post("/pipelines/:id/stop", async (c) => {
+      const caller = bridgeCaller(c);
+      refuseReadOnly(caller, "stop a revision");
+      requireWorker(caller, "orchestrator");
+      parseJsonBody(
+        Type.Object({}, { additionalProperties: false }),
+        await c.req.text(),
+        "stop revision",
+      );
+      return c.json({ run: pipelines.stopRevision(c.req.param("id"), caller) });
     });
 
     host.routes.post("/pipelines/:id/recheck", async (c) => {

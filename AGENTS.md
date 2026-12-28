@@ -35,7 +35,7 @@ agents across Git projects, with first-class Unity support. Read these before ch
   on that PR's approval and the PR is ready (ADR 0164), or for one unchanged reviewed task PR under an explicit
   start grant and a matching Project Agent decision (ADR 0263). No grant lets an agent push or merge.
 
-## Delegation (ADR 0120, ADR 0162, ADR 0244, ADR 0250, ADR 0265)
+## Delegation (ADR 0120, ADR 0162, ADR 0244, ADR 0250, ADR 0265, ADR 0271)
 
 **Project Agents** follow `pi-extensions/spore-bridge/prompts/project-agent.md` or the override at
 `<PI_SPORE_HOME>/project-agent.md`. Prefer Kanban cards, dedicated workspaces and pipelines for substantial
@@ -56,13 +56,16 @@ evidence—and exercise engineering judgment within the user's publication ceili
   commit before opening or updating a PR.
 - Every pipeline runs one single pass of independent review and gates—no automatic fix loops, Jev early-stop,
   automatic polish turns, mandatory worker finding-response checklists, or `cut_run` / `cut_lane`.
-- When a reviewer returns `revise` or a nonmandatory local-only diagnostic fails, the pipeline ends `failed` and
-  reports the findings to the owning chat. Decide whether to fix and re-run (`revise` or a new run) or proceed with
+- A `revise` verdict with green gates means Changes requested, awaiting the owner's decision. A red gate still
+  fails the pass. To correct, use `start_pipeline` with the latest `previousRunId` or `revise_lane`. Keep the
+  original pipeline and scope; use `freshWorker` if needed. Leave unrelated work unlinked. Escalate, stop
+  (`stop_pipeline` for pending workspace changes or `decline_lane`), or proceed under the existing rules with
   a short attributable explanation (for `revise`) or pre-existing/environmental evidence (for a completed nonzero
   local-only diagnostic). Mandatory checks (`check`, `test`, tracked `.pi-spore/config.toml` actions, project or
   built-in gates, coordinator `run.gates`, and protected GitHub checks) cannot be waived.
-- Unchanged clean commits reuse valid review and gate evidence (including after a PR decline with title or body
-  edits only). Any commit change, base move, or dirty worktree requires fresh independent review and checks on the
+- One independent review of the entire accumulated diff and passing mandatory gates suffice for the same clean
+  head, base and scope, regardless of pass count or PR text edits. Never repeat them just for PR preparation.
+  Missing or partial evidence, scope or commit change, base move or dirty work requires fresh review and checks on the
   final commit before resubmission. Keep publication, model, and Unity approvals separate.
 - `scout` and `researcher` remain read-only helpers for exceptionally large investigations; investigate directly by
   default. One pipeline run per workspace at a time; wait for its end message.

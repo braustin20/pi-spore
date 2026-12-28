@@ -275,7 +275,7 @@ export function createGitChanges(exec: Exec): ChangeOps & {
     cwd: string,
     scope: ChangeScope,
     uniqueFork = false,
-  ): Promise<{ old: string | undefined; new?: string }> => {
+  ): Promise<{ old: string | undefined; new?: string; baseTips?: string[] }> => {
     switch (scope.kind) {
       case "uncommitted":
       case "staged":
@@ -300,7 +300,7 @@ export function createGitChanges(exec: Exec): ChangeOps & {
             `The branch shares no history with "${scope.base}"`,
           );
         }
-        return { old: fork, new: tip };
+        return { old: fork, new: tip, baseTips: [base, ...otherBases] };
       }
       case "record": {
         const commit = await recordCommit(cwd, scope.id);
@@ -419,7 +419,7 @@ export function createGitChanges(exec: Exec): ChangeOps & {
     },
 
     async comparison({ path }, base) {
-      const { old: from, new: to } = await scopeRevs(path, { kind: "line", base }, true);
+      const { old: from, new: to, baseTips } = await scopeRevs(path, { kind: "line", base }, true);
       if (!from || !to) throw new Error("Missing PR comparison revision");
       const args = ["diff", from, to, ...DIFF_FLAGS, "--ignore-submodules=none", "-z"];
       const [raw, numbers] = await Promise.all([
@@ -428,7 +428,7 @@ export function createGitChanges(exec: Exec): ChangeOps & {
       ]);
       return parse(
         ChangeComparison,
-        { from, to, files: comparisonFiles(raw, numbers) },
+        { from, to, baseTips, files: comparisonFiles(raw, numbers) },
         "git diff",
       );
     },

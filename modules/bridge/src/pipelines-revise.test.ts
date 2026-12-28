@@ -138,6 +138,18 @@ describe("a revise run", () => {
     expect(prompt).toContain("## Brief\n\nFix the thing");
   });
 
+  it("keeps the original task and prior review linked when a correction starts", async () => {
+    const { server, first, revise } = await afterFirstRun("history", {
+      worker: [DONE, "hang"],
+      reviewer: [LOOKS_FINE],
+    });
+    const next = await revise();
+    expect(await getRun(server, next.id)).toMatchObject({
+      rootId: first.id,
+      previousRunId: first.id,
+    });
+  });
+
   it("gives a failed task of a reuse stage to a fresh worker with a handoff note", async () => {
     const failure = {
       error: LIMIT,
@@ -235,7 +247,7 @@ describe("a revise run", () => {
     expect(ran()).toEqual(["check", "test"]);
   });
 
-  it("fails a revise run cleanly in one pass on REVISE, with no automatic fix or approval", async () => {
+  it("returns changes requested in one pass on REVISE, with no automatic fix or approval", async () => {
     const { server, revise, stageAgents } = await afterFirstRun("lastfix", {
       worker: [DONE, FIX],
       reviewer: [LOOKS_FINE, REVISE],
@@ -243,7 +255,7 @@ describe("a revise run", () => {
     const before = await stageAgents();
 
     const run = await revise();
-    await untilState(server, run.id, "failed");
+    await untilState(server, run.id, "changes_requested");
 
     const done = await getRun(server, run.id);
     expect(kinds(done)).toEqual(["task1", "review1"]);
@@ -255,7 +267,7 @@ describe("a revise run", () => {
     expect(ran()).toEqual(["check", "test"]);
   });
 
-  it("refuses a reuse with no previous run, a previous run for another pipeline, and a worker model", async () => {
+  it("refuses a reuse with no previous run, a fresh worker, or a worker model", async () => {
     const { workspaceId, revise, startThrough } = await afterFirstRun("refused", {
       worker: [DONE],
       reviewer: [LOOKS_FINE],
@@ -268,11 +280,7 @@ describe("a revise run", () => {
       code: "bad_request",
       message: expect.stringContaining('Pipeline "revise" reuses'),
     });
-    await expect(revise({ pipeline: "p" })).rejects.toMatchObject({
-      status: 400,
-      code: "bad_request",
-      message: expect.stringContaining('Pipeline "p"'),
-    });
+    await expect(revise({ freshWorker: true })).rejects.toMatchObject({ status: 400 });
     await expect(revise({ workerModel: "fake/other-1" })).rejects.toMatchObject({
       status: 400,
       code: "bad_request",
@@ -343,7 +351,31 @@ describe("starting a run from the orchestrator chat", () => {
     expect(missing.error.message).toContain("briefs/none.md");
   });
 
-  // The chat says when a slice fixes an observed bug, and the run keeps it.
+  it("lets only the owner stop pending changes without replacing the review", async () => {
+    const server = await start({ env: scriptEnv({ worker: [DONE], reviewer: [REVISE] }) });
+    const ids = await workspace(server, "pending");
+    const other = await workspace(server, "other");
+    userPipeline(server.paths.root, "p", withReview());
+    const { run } = await json<{ run: PipelineRun }>(await startRun(server, ids.workspaceId), 201);
+    await until(async () => (await getRun(server, run.id)).state === "changes_requested");
+    const path = `pipelines/${run.id}/stop`;
+    await json(await asAgent(server, other.agentId, other.workspaceId)("POST", path, {}), 403);
+    await json(await asAgent(server, ids.agentId, ids.workspaceId)("POST", path, {}));
+    const stopped = await getRun(server, run.id);
+    expect(stopped.state).toBe("stopped");
+    expect(stopped.turns[1]?.report?.verdict).toBe("revise");
+    await writeBrief(server, ids);
+    await json(
+      await startAsChat(
+        server,
+        ids,
+        { pipeline: "p", brief: "briefs/slice.md", previousRunId: run.id },
+        "stale",
+      ),
+      409,
+    );
+  });
+
   it("passes bugFix of a chat start to the run, and a run started without it has none", async () => {
     const server = await start({ env: scriptEnv({ worker: ["hang"] }) });
     const ids = await workspace(server, "chatbug");
@@ -674,7 +706,7 @@ fix_passes = 1
     expect(started).toEqual([0, 1, 3]);
   });
 
-  it("fails the run in one pass and reports findings from both reviewers without a fix turn", async () => {
+  it("requests changes in one pass and reports findings from both reviewers without a fix turn", async () => {
     const server = await start({
       env: scriptEnv({
         worker: [DONE],
@@ -685,12 +717,12 @@ fix_passes = 1
       }),
     });
 
-    const { run } = await runUntil(server, "onefix", GROUP, "failed");
+    const { run } = await runUntil(server, "onefix", GROUP, "changes_requested");
 
     expect(kinds(run)).toEqual(["task1", "review1", "review1"]);
     await until(async () =>
       (await chat(server, run.askingAgentId as string)).some(
-        (m) => m.includes("ended failed") && m.includes("A") && m.includes("B"),
+        (m) => m.includes("changes requested") && m.includes("A") && m.includes("B"),
       ),
     );
   });

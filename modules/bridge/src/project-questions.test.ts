@@ -372,7 +372,7 @@ it("delivers review findings to the orchestrator without waking the Project Agen
   await deliveredWith(server, adviser.agentId, "reported");
   userPipeline(server.paths.root, "p", withReview());
   const { run } = await json<{ run: PipelineRun }>(await startRun(server, origin.workspaceId), 201);
-  await untilState(server, run.id, "failed");
+  await untilState(server, run.id, "changes_requested");
   await deliveredWith(server, origin.agentId, "Missing null check (a.txt:2)");
   await until(() => servers[0]?.agents.manager().view(origin.agentId).status === "idle");
   const next = await delegate(server, origin, adviser);
@@ -1055,6 +1055,7 @@ it("reuses only the exact delegated cumulative review and compares updates to th
     plans: [{ decision: { plannerId: expect.any(String) } }],
   });
   expect(result?.sessions).toHaveLength(4);
+  expect((await launch(true))?.id).toBe(normal?.id);
   await launch(true, 409, "cache.md");
   advance();
   expect(await evidence()).toBeUndefined();
@@ -1102,6 +1103,7 @@ it("keeps an approved cumulative review's minor findings in the task proposal", 
   });
   edit(path, "cache");
   await launch(false);
+  edit(path, "cache expiry");
   await launch(true);
   const proposal = await propose();
   expect(await proposal.inspect()).toContain("Check cache expiry");
@@ -1112,6 +1114,7 @@ it("refuses cumulative approval with a blocking finding", { timeout: 20000 }, as
   const { server, origin, edit, path, launch, evidence } = fixture;
   edit(path, "cache");
   await launch(false);
+  edit(path, "cache expiry");
   const review = {
     name: "Final",
     pipeline: "default",
@@ -1122,7 +1125,7 @@ it("refuses cumulative approval with a blocking finding", { timeout: 20000 }, as
     await post(server, origin, review, "review", "pipelines"),
     201,
   );
-  expect((await untilEnded(server, run.id)).state).toBe("failed");
+  expect((await untilEnded(server, run.id)).state).toBe("changes_requested");
   expect(await evidence()).toBeUndefined();
 });
 
@@ -1302,7 +1305,7 @@ it("verifies a revised lane against its approved launch and includes both manife
   expect((await fixture.evidence())?.manifests.map((m) => m.pipelineId)).toEqual([
     "default",
     "default",
-    "revise",
+    "default",
   ]);
 });
 
@@ -1723,7 +1726,8 @@ it.each(["review", "page", "decision"])(
         if (!base && run?.state === "running" && run.turns.some((t) => t.kind === "review"))
           base = fx.advanceClean();
       };
-      await fx.launch(true);
+      await fx.writeArtifact("scope.md", "Review cache and integrated behavior");
+      await fx.launch(true, 201, "scope.md");
       expect(base).not.toBe("");
     } else {
       old = await fx.propose(body);

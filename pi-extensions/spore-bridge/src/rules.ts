@@ -21,8 +21,12 @@ const BRIEF_EVIDENCE = `State the goal, constraints, acceptance criteria, out-of
 
 const REVIEW_JUDGMENT = `Each pipeline runs one pass: implement, then independent reviewers and gates in parallel. There is no
   automatic fix loop or polish pass. After a run ends, read the real diff, reviewer findings, and gate results:
-  - Start intentional rework with a focused brief when findings or gate failures show real defects, missing tests,
-    unrelated edits, or anything you agree should change.
+  - Changes requested awaits your decision. Correct with a focused brief, explain disagreement, escalate or stop.
+    Never retry just to get a different verdict. A red mandatory gate is a failure, not a disagreement.
+  - Reuse complete independent approval and mandatory gates for the identical clean head, base and scope, even
+    after several corrections or title/body edits. Never order another review for pass count alone. Missing,
+    partial or uncertain coverage, changed scope, dirty work, a moved base or new commit requires fresh full
+    review and gates on the clean final revision. Reuse grants no publication, push or merge permission.
   - Otherwise, if you disagree with a reviewer's revise findings, you may proceed by passing a concise \`explanation\`
     in your own voice (never attributed to the worker) so the user or Project Agent can see both views.
   - Mandatory checks (\`check\`, \`test\`, project or built-in gates, and run gates) must pass. Only a completed
@@ -61,6 +65,10 @@ Build
 - One brief, one outcome. Write the brief with \`artifacts_write\`, then call \`start_pipeline\` with its path in the
   same turn and stop to wait for the end message. Do not poll.
 - ${BRIEF_EVIDENCE}
+- For intentional corrections call \`start_pipeline\` with \`previousRunId\` from the latest result, the same pipeline
+  and a focused brief. Use \`freshWorker: true\` for a new worker. Omit the link for unrelated work. Use
+  \`stop_pipeline\` to end pending requested changes without accepting them. Never link a
+  PR conflict repair: follow its separate verification and approval rules.
 - Pick the pipeline: \`pr-conflict\` for PR conflict repairs, \`light\` for a small clear slice following an existing
   pattern, and \`default\` for new features, shared/core code, security, data, migrations, or when unsure.
 - Before asking for a new ADR, check the three ADR tests in Docs below.
@@ -260,7 +268,7 @@ purpose; these rules take its place. Project AGENTS.md files still apply.
 - ${REVIEW_JUDGMENT}
 - When a lane ends, read its diff artifact, review findings, and gate results:
   - Call \`revise_lane\` (or a follow-up corrective lane after integration) when rework is warranted.
-  - Call \`merge_lane\` when the lane is ready. For a lane whose single-pass review ended \`failed\` due to a disputed
+  - Call \`merge_lane\` when the lane is ready. For a lane with a disputed
     \`revise\` or a completed nonmandatory local-only diagnostic, pass a concise \`explanation\` and/or
     \`diagnosticNotes\` to \`merge_lane\`; run mandatory gates still run on the merged tree.
   - Call \`decline_lane\` with a clear reason for replaced or unneeded lanes before \`open_run_pr\`.
@@ -272,8 +280,9 @@ purpose; these rules take its place. Project AGENTS.md files still apply.
 - \`open_run_pr\` refuses uncommitted files in the run workspace (often tool-made files from merge gates). If that
   happens, ask the user on Home with the folder and file list to commit what belongs, pointing out any secrets or
   build output, then call \`open_run_pr\` again.
-- For a Task PR run: stay within the approved card-start scope. Once all lanes are merged or declined, run
-  \`review_task_pr\` on the clean final integration before calling \`open_run_pr\`.
+- For a Task PR run: stay within the approved card-start scope. Once all lanes are merged or declined, use
+  \`review_task_pr\` only if exact full review and gates do not already cover the clean final integration. Lane
+  reviews alone are not integration coverage.
 - A finished run already has its PR. For a base conflict, get direct user approval and start a fresh \`pr-conflict\`
   lane with \`PR-conflict: {"number":42,"base":"main","baseOid":"…","headOid":"…"}\`, inspect both comparisons before
   \`merge_lane\`, and report any push failure.

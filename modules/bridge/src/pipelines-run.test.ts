@@ -488,7 +488,7 @@ describe("a restart in the middle of a stage", () => {
 });
 
 describe("a review stage", () => {
-  it("ends failed in one pass on a local reviewer's REVISE with no automatic fix or round-limit approval", async () => {
+  it("requests changes in one pass on a local reviewer's REVISE with no automatic fix or round-limit approval", async () => {
     const server = await start({
       env: scriptEnv({
         worker: [DONE],
@@ -501,7 +501,7 @@ describe("a review stage", () => {
       'tier = "route"',
       'model = "fake/weak"',
     );
-    const { run } = await runUntil(server, "revise", pipeline, "failed");
+    const { run } = await runUntil(server, "revise", pipeline, "changes_requested");
 
     expect(kinds(run)).toEqual(["task1", "review1"]);
     const [task, first] = run.turns as [PipelineTurn, PipelineTurn];
@@ -520,7 +520,7 @@ describe("a review stage", () => {
     expect(approvals).toEqual([]);
     await until(async () =>
       (await chat(server, run.askingAgentId as string)).some(
-        (m) => m.includes("ended failed") && m.includes("Missing null check (a.txt:2)"),
+        (m) => m.includes("changes requested") && m.includes("Missing null check (a.txt:2)"),
       ),
     );
   });
@@ -720,7 +720,12 @@ describe("each turn's model", () => {
 describe("legacy round-limit approvals", () => {
   it("resolves a pre-upgrade open pipeline-round-limit approval cleanly on accept or decline", async () => {
     const server = await start({ env: scriptEnv({ worker: [DONE], reviewer: [REVISE] }) });
-    const { workspaceId, run } = await runUntil(server, "legacy-limit", withReview(), "failed");
+    const { workspaceId, run } = await runUntil(
+      server,
+      "legacy-limit",
+      withReview(),
+      "changes_requested",
+    );
     const approvalId = "01LEGACYROUNDLIMITAPPROVAL";
     server.store.run(
       `INSERT INTO attention_approvals (id, kind, state, workspace_id, agent_id, title, reason, subject, created_at)

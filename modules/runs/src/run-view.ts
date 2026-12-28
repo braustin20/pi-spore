@@ -4,6 +4,7 @@ import {
   type Lane,
   type PipelineRun,
   type PipelineTurn,
+  pipelineHistories,
   type Run,
   stageGroups,
 } from "@pi-spore/shared";
@@ -38,6 +39,8 @@ export const roleName = {
 export function pipelineStatus(run: PipelineRun, turns = run.turns) {
   if (run.state === "passed") return "Complete";
   if (run.state === "failed") return "Failed";
+  if (run.state === "changes_requested")
+    return run.decision ? "Disagreement recorded" : "Changes requested";
   if (run.state === "stopped") return "Cancelled";
   if (run.state === "waiting_user") return "Waiting for you";
   if (run.recheck) return "Waiting for recheck";
@@ -65,6 +68,7 @@ export function laneStatus(lane: Lane, run?: PipelineRun) {
     starting: lane.launchJobId ? "Launch blocked" : "Starting",
     passed: "Passed",
     failed: "Failed",
+    changes_requested: "Changes requested",
     declined: "Declined",
     merging: "Merging",
     merged: "Merged",
@@ -169,7 +173,11 @@ export function overview(context: Context, pipelines: Pipelines) {
       latestGates(pipeline).some((gate) => gate.state === "failed")
     ) {
       notes.push(`${lane.name}: gate failed`);
-    } else if (["Waiting for you", "Waiting for answer", "Paused", "Failed"].includes(status)) {
+    } else if (
+      ["Waiting for you", "Waiting for answer", "Paused", "Failed", "Changes requested"].includes(
+        status,
+      )
+    ) {
       notes.push(`${lane.name}: ${status.toLowerCase()}`);
     }
     return status;
@@ -179,6 +187,7 @@ export function overview(context: Context, pipelines: Pipelines) {
     "Launch blocked",
     "Blocked",
     "Failed",
+    "Changes requested",
     "Paused",
     "Waiting for answer",
   ];
@@ -242,7 +251,7 @@ export function activity(context: Context, pipelines: Pipelines, links: Destinat
       events.push({
         key: `5-end:${run.id}`,
         time: run.endedAt,
-        title: `Pipeline ${run.state === "stopped" ? "cancelled" : run.state}`,
+        title: `Pipeline ${run.state === "stopped" ? "cancelled" : run.state.replaceAll("_", " ")}`,
         detail: name,
         link: { label: "Pipeline", href: links.pipeline(run) },
       });
@@ -263,10 +272,10 @@ export function activity(context: Context, pipelines: Pipelines, links: Destinat
         detail: `${lane.name} · Wave ${lane.wave}`,
       });
       if (!lane.workspaceId) continue;
-      const history = pipelines.get(lane.workspaceId)?.history;
-      for (const id of attempts.get(lane.id) ?? []) {
-        const pipeline = history?.get(id);
-        if (pipeline) execution(pipeline, lane);
+      for (const group of pipelineHistories(pipelines.get(lane.workspaceId)?.current ?? [])) {
+        if (group.passes.some((pass) => attempts.get(lane.id)?.has(pass.id))) {
+          for (const pass of group.passes) execution(pass, lane);
+        }
       }
     }
     for (const question of questions.values()) {
@@ -281,6 +290,11 @@ export function activity(context: Context, pipelines: Pipelines, links: Destinat
         }),
       });
     }
-  } else execution(context);
+  } else {
+    const group = pipelineHistories(pipelines.get(context.workspaceId)?.current ?? []).find(
+      (item) => item.current.id === context.id,
+    );
+    for (const pass of group?.passes ?? [context]) execution(pass);
+  }
   return events.sort((a, b) => a.time - b.time || a.key.localeCompare(b.key));
 }

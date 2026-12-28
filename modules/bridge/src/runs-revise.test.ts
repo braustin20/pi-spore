@@ -268,7 +268,7 @@ describe("revising a lane", () => {
     },
   );
 
-  it("fails the lane after a REVISE on a single-pass revise run without opening a round-limit approval", async () => {
+  it("returns the lane for a decision after a REVISE on a single-pass revise run without opening a round-limit approval", async () => {
     const { server, first, revise, untilLane, ofRole } = await passedLane("lastfix", {
       worker: [DONE, FIX],
       reviewer: [LOOKS_FINE, REVISE],
@@ -276,7 +276,7 @@ describe("revising a lane", () => {
     const reviewers = await ofRole("reviewer");
 
     await revise();
-    await untilLane("failed");
+    await untilLane("changes_requested");
 
     expect((await ofRole("reviewer")).length).toBe(reviewers.length + 1);
     expect(await ofRole("worker")).toEqual([first.workerAgentId]);
@@ -312,6 +312,7 @@ describe("revising a lane", () => {
     await untilLane("passed");
 
     expect(revised.pipelineId).toBe("rv");
+    expect(revised).toMatchObject({ previousRunId: first.id, rootId: first.id });
     expect(revised.workerAgentId).toBeDefined();
     expect(revised.workerAgentId).not.toBe(first.workerAgentId);
     const gone = await deliveredWith(server, run.coordinatorAgentId, "worker chat is gone");
