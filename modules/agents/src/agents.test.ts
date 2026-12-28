@@ -34,6 +34,13 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FAKE_PNG } from "../test-fixtures/png.mjs";
 import type { AgentChange, Agents, LaunchHook } from "./contract.js";
+import {
+  type Emit,
+  type Launch,
+  PromptUnconfirmed,
+  type Runtime,
+  type SessionHistory,
+} from "./runtime.js";
 import type { AgentsModuleOptions } from "./server.js";
 import { type AgentEvent, AgentsKey, createAgentsModule } from "./server.js";
 import { reduceAgentList, workspaceStatus } from "./status.js";
@@ -474,12 +481,15 @@ describe("agents", () => {
 
   it("queues a message sent while the agent works, and aborts a run", async () => {
     await setup();
-    const { agentId } = await makeAgent();
-    await json(await prompt(agentId, "slow:400"));
+    const { agentId, folder } = await makeAgent();
+    const gate = join(folder, ".fake-pi-hold-delta");
+    writeFileSync(gate, "");
+    await json(await prompt(agentId, "first"));
     await until(() => status(agentId) === "busy");
 
     expect(await json(await prompt(agentId, "also this"))).toEqual({ disposition: "queued" });
     await json(await server.request("POST", `/api/agents/${agentId}/abort`));
+    rmSync(gate);
     await until(() => status(agentId) === "idle" && statuses(agentId).length >= 4);
     const settled = events(agentId).flatMap((event) =>
       event.type === "pi" && (event.event as { type: string }).type === "agent_settled"
@@ -487,6 +497,12 @@ describe("agents", () => {
         : [],
     );
     expect(settled.at(-1)).toMatchObject({ aborted: true });
+    const manager = agentsModule.manager();
+    expect((await chat(agentId)).queue.steering).toEqual(["also this"]);
+    expect(manager.isWorking(agentId)).toBe(true);
+    await manager.stop(agentId);
+    expect(manager.isWorking(agentId)).toBe(false);
+    expect((await chat(agentId)).queue.steering).toEqual([]);
   });
 
   it("queues a follow-up after Pi accepts a prompt but before it announces the turn", async () => {
@@ -1713,6 +1729,873 @@ function agentsProbe() {
   };
 }
 
+describe("runtime sessions", () => {
+  function memoryRuntime(
+    capabilities: Runtime["capabilities"] = [],
+    operations: Runtime["operations"] = {},
+  ) {
+    const launched: Launch[] = [];
+    const prompts: string[] = [];
+    const histories = new Map<string, SessionHistory>();
+    const sessions = new Map<string, Emit>();
+    const pending = Promise.withResolvers<void>();
+    const accept = Promise.withResolvers<"handled" | "queued" | "started">();
+    const replies: string[] = [];
+    const runtime: Runtime = {
+      id: "memory",
+      capabilities,
+      operations,
+      async history(ref) {
+        const saved = histories.get(ref);
+        if (!saved) throw new Error("Unknown memory session");
+        return structuredClone(saved);
+      },
+      async launch(input, emit) {
+        launched.push(input);
+        const id = input.agent.id;
+        const ref = input.resume ?? `memory:${id}`;
+        if (!input.resume) histories.set(ref, { messages: [], branch: [] });
+        sessions.set(id, emit);
+        let alive = true;
+        return {
+          get alive() {
+            return alive;
+          },
+          async ready() {
+            return { ref, model: { provider: "fake", id: "fake-1" } };
+          },
+          async prompt({ text }) {
+            prompts.push(text);
+            if (text === "refuse") throw new Error("Refused");
+            if (text === "handled" || text === "queued" || text === "started") return text;
+            if (text === "early finish") {
+              emit({ kind: "finished", outcome: "completed" });
+              return "started";
+            }
+            if (text === "pending") {
+              pending.resolve();
+              return accept.promise;
+            }
+            if (text !== "stream") emit({ kind: "started" });
+            const message = { role: "user", content: text };
+            histories.get(ref)?.messages.push(message);
+            histories.get(ref)?.branch.push(text);
+            emit({ kind: "message", message });
+            if (text === "stream") {
+              emit({ kind: "stream", message: { role: "assistant" } });
+              emit({ kind: "text", chunk: "one" });
+              emit({ kind: "toolStarted", id: "7", name: "lookup", args: {} });
+              emit({
+                kind: "permission",
+                request: {
+                  requestId: "7",
+                  toolId: "7",
+                  choices: [
+                    { id: "once", label: "Allow" },
+                    { id: "session", label: "Allow" },
+                  ],
+                },
+                respond: (choice) => replies.push(`${id}:${choice}`),
+              });
+              emit({ kind: "toolProgress", id: "7", partial: "searching" });
+              emit({ kind: "text", chunk: " two" });
+              if (sessions.size === 2) pending.resolve();
+              await accept.promise;
+              emit({ kind: "started" });
+            }
+            return "started";
+          },
+          async cancel() {
+            emit({ kind: "finished", outcome: "cancelled" });
+          },
+          async stop() {
+            alive = false;
+            emit({ kind: "exit", reason: "closed" });
+          },
+        };
+      },
+    };
+    const trap = vi.fn(async (): Promise<never> => {
+      throw new Error("Unexpected Pi launch");
+    });
+    const options = { runtime, resourceArgs: trap, roleDefaults: trap };
+    return { options, trap, launched, prompts, sessions, pending, accept, replies };
+  }
+
+  it("streams and scopes permissions while acceptance is pending, independently of tool and run completion", async () => {
+    const fake = memoryRuntime();
+    await setup(fake.options);
+    const { agentId: id, folder } = await makeAgent();
+    const { agentId: other } = await makeAgent("other");
+    const manager = agentsModule.manager();
+    const result = manager.prompt(id, "stream");
+    const second = manager.prompt(other, "stream");
+    await fake.pending.promise;
+    const launch = fake.launched.find((input) => input.agent.id === id);
+    expect(launch?.workspace.path).toBe(folder);
+    expect(launch?.bridgeToken).toBeUndefined();
+    expect(manager.permissions(other)).toHaveLength(1);
+    expect(await chat(id)).toMatchObject({
+      busy: false,
+      streaming: { content: [{ text: "one two" }] },
+      running: [{ toolCallId: "7", partial: "searching" }],
+    });
+    const [request] = manager.permissions(id);
+    if (!request) throw new Error("Missing permission");
+    expect(request).toMatchObject({ requestId: "7", toolId: "7" });
+    expect(() => manager.answerPermission(other, request.handle, "once")).toThrow(
+      /no longer pending/,
+    );
+    expect(() => manager.answerPermission(id, request.handle, "Allow")).toThrow(/offered/);
+    manager.answerPermission(id, request.handle, "once");
+    expect(() => manager.answerPermission(id, request.handle, "once")).toThrow(/no longer pending/);
+    expect(fake.replies).toEqual([`${id}:once`]);
+    const emit = fake.sessions.get(id);
+    if (!emit) throw new Error("Missing session");
+    emit({ kind: "toolEnded", id: "7", result: "receipt", failed: false });
+    expect(await chat(id)).toMatchObject({ running: [], busy: false });
+    fake.accept.resolve("started");
+    await Promise.all([result, second]);
+    expect(manager.view(id).status).toBe("busy");
+    emit({
+      kind: "message",
+      message: { role: "assistant", content: [{ type: "text", text: "done" }] },
+    });
+    emit({ kind: "finished", outcome: "completed" });
+    expect(texts(await chat(id))).toEqual(["user: stream", "assistant: done"]);
+    expect(manager.view(id).status).toBe("idle");
+    expect(manager.permissions(other)).toHaveLength(1);
+    await manager.abort(other);
+    expect(manager.permissions(other)).toEqual([]);
+    expect(await chat(other)).toMatchObject({ busy: false, running: [] });
+    await manager.stopAll();
+    expect(manager.liveCount()).toBe(0);
+    expect(fake.trap).not.toHaveBeenCalled();
+    expect(existsSync(record)).toBe(false);
+  });
+
+  function observeSettlements(agents: Agents, id: string) {
+    const outcomes: string[] = [];
+    agents.onChange((agent, change, settled) => {
+      if (agent === id && change === "status" && settled) outcomes.push(settled);
+    });
+    return outcomes;
+  }
+
+  const interruptionMark = (id: string) =>
+    server.store.get<{ interrupted: number }>(
+      "SELECT interrupted FROM agents_agents WHERE id = ?",
+      id,
+    )?.interrupted;
+
+  it.each(["permission", "stream", "tool"])(
+    "protects a launch-time %s across idle readiness and restart",
+    async (activity) => {
+      const home = join(scratch, "home");
+      const fake = memoryRuntime();
+      const runtime = fake.options.runtime;
+      const launch = runtime.launch;
+      const respond = vi.fn();
+      runtime.launch = async (input, emit) => {
+        const session = await launch(input, emit);
+        if (activity === "permission")
+          emit({
+            kind: "permission",
+            request: { requestId: "7", toolId: "7", choices: [{ id: "once", label: "Allow" }] },
+            respond,
+          });
+        if (activity === "stream") emit({ kind: "stream", message: { role: "assistant" } });
+        const ready = session.ready;
+        session.ready = async () => {
+          if (activity === "tool") emit({ kind: "toolStarted", id: "7", name: "lookup", args: {} });
+          expect.soft(interruptionMark(input.agent.id)).toBe(1);
+          return { ...(await ready()), busy: false };
+        };
+        return session;
+      };
+      await setup(fake.options, {}, { home });
+      const { agentId: id } = await makeAgent();
+      const manager = agentsModule.manager();
+      await expect.soft(manager.prompt(id, "handled")).rejects.toThrow(/queue/);
+      expect.soft(status(id)).toBe("busy");
+      expect.soft(fake.prompts).toEqual([]);
+      if (activity === "permission") {
+        const [request] = manager.permissions(id);
+        if (!request) throw new Error("Missing launch permission");
+        manager.answerPermission(id, request.handle, "once");
+        expect(respond).toHaveBeenCalledWith("once");
+        expect(status(id)).toBe("busy");
+      }
+      fake.sessions.get(id)?.({ kind: "exit", reason: "lost" });
+      server.close();
+      await setup(fake.options, {}, { home, firstId: 100 });
+      expect(agentsModule.manager().view(id)).toMatchObject({
+        status: "stopped",
+        error: expect.stringContaining("interrupted"),
+      });
+      expect(fake.launched).toHaveLength(1);
+    },
+  );
+
+  it("protects a settled worker until readiness, then allows idle eviction and timeout", async () => {
+    const fake = memoryRuntime([], { commands: async () => [] });
+    const runtime = fake.options.runtime;
+    const launch = runtime.launch;
+    const settled = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    runtime.launch = async (input, emit) => {
+      const session = await launch(input, emit);
+      const ready = session.ready;
+      session.ready = async () => {
+        emit({ kind: "started" });
+        emit({ kind: "finished", outcome: "completed" });
+        settled.resolve();
+        await release.promise;
+        return ready();
+      };
+      return session;
+    };
+    await setup({ ...fake.options, maxLive: 1, idleStopMs: 100 });
+    const { agentId: id, workspaceId } = await makeAgent();
+    const { agentId: other } = await makeAgent("other");
+    const manager = agentsModule.manager();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const starting = manager.commands(id);
+      await settled.promise;
+      expect(status(id)).toBe("idle");
+      const [close, replace] = await Promise.all([
+        server.request("POST", `/api/agents/${id}/close`),
+        server.request("POST", "/api/agents/chats", { workspaceId, kind: "worker" }),
+      ]);
+      expect.soft(close.status).toBe(409);
+      expect.soft(replace.status).toBe(409);
+      vi.advanceTimersByTime(100);
+      expect.soft(status(id)).toBe("idle");
+      const waiting = manager.commands(other);
+      expect(status(other)).toBe("waiting");
+      expect.soft(status(id)).toBe("idle");
+      release.resolve();
+      await Promise.all([starting, waiting]);
+      expect(status(id)).toBe("stopped");
+      expect(status(other)).toBe("idle");
+      vi.advanceTimersByTime(100);
+      expect(status(other)).toBe("stopped");
+      expect(manager.liveCount()).toBe(0);
+    } finally {
+      release.resolve();
+      vi.useRealTimers();
+    }
+  });
+
+  it("records a launch-time permission before early exit but never revives a settled request", async () => {
+    const fake = memoryRuntime();
+    const runtime = fake.options.runtime;
+    const launch = runtime.launch;
+    const respond = vi.fn();
+    runtime.launch = async (input, emit) => {
+      const session = await launch(input, emit);
+      const ask = () =>
+        emit({
+          kind: "permission",
+          request: { requestId: "7", toolId: "7", choices: [{ id: "once", label: "Allow" }] },
+          respond,
+        });
+      if (fake.launched.length === 1) {
+        ask();
+        await session.stop();
+      } else {
+        const ready = session.ready;
+        session.ready = async () => {
+          ask();
+          expect.soft(agentsModule.manager().permissions(input.agent.id)).toHaveLength(1);
+          emit({ kind: "finished", outcome: "completed" });
+          ask();
+          return { ...(await ready()), busy: true };
+        };
+      }
+      return session;
+    };
+    await setup(fake.options);
+    const { agentId: id } = await makeAgent();
+    const manager = agentsModule.manager();
+    await expect(manager.prompt(id, "first")).rejects.toMatchObject({ code: "agent_start_failed" });
+    expect.soft(interruptionMark(id)).toBe(1);
+    expect(manager.permissions(id)).toEqual([]);
+    await manager.prompt(id, "handled");
+    expect(manager.permissions(id)).toEqual([]);
+    expect(respond).not.toHaveBeenCalled();
+    expect(status(id)).toBe("idle");
+    expect(interruptionMark(id)).toBe(0);
+  });
+
+  it.each(["stream", "tool", "permission"])(
+    "protects a pre-start %s from a late non-start receipt until settlement",
+    async (activity) => {
+      const fake = memoryRuntime(["queue"]);
+      await setup({ ...fake.options, maxLive: 1 });
+      const { agentId: id } = await makeAgent();
+      const { agentId: other } = await makeAgent("other");
+      const manager = agentsModule.manager();
+      const result = manager.prompt(id, "pending");
+      await fake.pending.promise;
+      const emit = fake.sessions.get(id);
+      if (!emit) throw new Error("Missing session");
+      const respond = vi.fn();
+      if (activity === "stream") {
+        emit({ kind: "stream", message: { role: "assistant" } });
+        fake.accept.resolve("handled");
+      } else if (activity === "tool") {
+        emit({ kind: "toolStarted", id: "7", name: "lookup", args: {} });
+        fake.accept.reject(new Error("Refused"));
+      } else {
+        emit({
+          kind: "permission",
+          request: { requestId: "7", toolId: "7", choices: [{ id: "once", label: "Allow" }] },
+          respond,
+        });
+        fake.accept.resolve("queued");
+      }
+      if (activity === "tool") await expect(result).rejects.toThrow("Refused");
+      else await result;
+      expect.soft(interruptionMark(id)).toBe(1);
+      if (activity === "permission") {
+        const [request] = manager.permissions(id);
+        if (!request) throw new Error("Receipt dropped the pending permission");
+        manager.answerPermission(id, request.handle, "once");
+        expect(respond).toHaveBeenCalledWith("once");
+      }
+      const waiting = manager.prompt(other, "another");
+      expect(status(other)).toBe("waiting");
+      expect.soft(status(id)).toBe("busy");
+      emit({ kind: "finished", outcome: "completed" });
+      await waiting;
+      expect(status(id)).toBe("stopped");
+      expect(interruptionMark(id)).toBe(0);
+    },
+  );
+
+  it.each(["close", "replace"])(
+    "refuses to %s a worker while prompt acceptance is pending",
+    async (action) => {
+      const fake = memoryRuntime();
+      await setup(fake.options);
+      const { agentId: id, workspaceId } = await makeAgent();
+      const manager = agentsModule.manager();
+      const result = manager.prompt(id, "pending");
+      await fake.pending.promise;
+      const response =
+        action === "close"
+          ? await server.request("POST", `/api/agents/${id}/close`)
+          : await server.request("POST", "/api/agents/chats", { workspaceId, kind: "worker" });
+      fake.accept.resolve("started");
+      await result;
+      expect(await json(response, 409)).toMatchObject({
+        error: { code: action === "close" ? "chat_busy" : "worker_busy" },
+      });
+      expect(
+        await json(await server.request("GET", `/api/agents?workspaceId=${workspaceId}`)),
+      ).toMatchObject({ agents: [{ id, active: true }] });
+      expect(manager.liveCount()).toBe(1);
+      expect(interruptionMark(id)).toBe(1);
+      const emit = fake.sessions.get(id);
+      emit?.({ kind: "started" });
+      expect(status(id)).toBe("busy");
+      emit?.({ kind: "finished", outcome: "completed" });
+      expect(interruptionMark(id)).toBe(0);
+    },
+  );
+
+  it.each([
+    { mode: "steer", order: ["snapshot", "receipt"] },
+    { mode: "followUp", order: ["receipt", "snapshot"] },
+    { mode: "followUp", order: ["finish", "receipt", "snapshot"] },
+    { mode: "followUp", order: ["finish", "snapshot", "receipt"] },
+    { mode: "followUp", order: ["snapshot", "finish", "receipt"] },
+    { mode: "followUp", order: ["unconfirmed", "finish", "snapshot"] },
+    { mode: "followUp", order: ["unconfirmed", "finish"] },
+    { mode: "followUp", order: ["finish", "unconfirmed"] },
+  ] as const)(
+    "protects a pre-start $mode through $order until settlement",
+    async ({ mode, order }) => {
+      const fake = memoryRuntime();
+      const probe = agentsProbe();
+      await setup(fake.options, {}, {}, [probe.module]);
+      const { agentId: id, workspaceId } = await makeAgent();
+      const manager = agentsModule.manager();
+      const outcomes = observeSettlements(probe.agents(), id);
+      const result = manager.prompt(id, "pending", mode, [], undefined, true);
+      await fake.pending.promise;
+      const emit = fake.sessions.get(id);
+      if (!emit) throw new Error("Missing session");
+      for (const step of order) {
+        if (step === "finish") {
+          emit({ kind: "finished", outcome: "completed", retainsQueue: true });
+        } else if (step === "snapshot") {
+          emit({
+            kind: "queue",
+            steering: mode === "steer" ? ["pending"] : [],
+            followUp: mode === "followUp" ? ["pending"] : [],
+          });
+          expect.soft(status(id)).toBe("busy");
+        } else if (step === "unconfirmed") {
+          fake.accept.reject(new PromptUnconfirmed("Lost receipt"));
+          await expect(result).rejects.toThrow("Lost receipt");
+        } else {
+          fake.accept.resolve("queued");
+          await result;
+        }
+        expect.soft(interruptionMark(id)).toBe(1);
+        expect.soft(manager.isWorking(id)).toBe(true);
+        await expect.soft(manager.prompt(id, "handled")).rejects.toThrow(/queue/);
+        if (step === "snapshot") continue;
+        const replace = await server.request("POST", "/api/agents/chats", {
+          workspaceId,
+          kind: "worker",
+        });
+        const close = await server.request("POST", `/api/agents/${id}/close`);
+        expect.soft(replace.status).toBe(409);
+        expect.soft(close.status).toBe(409);
+      }
+      if (order.some((step) => step === "snapshot")) {
+        emit({ kind: "queue", steering: [], followUp: [] });
+        expect.soft(interruptionMark(id)).toBe(1);
+      }
+      emit({ kind: "started" });
+      expect(interruptionMark(id)).toBe(1);
+      emit({ kind: "finished", outcome: "completed", retainsQueue: true });
+      if (order.some((step) => step === "finish"))
+        expect(outcomes).toEqual(["reported", "continued"]);
+      expect(manager.isWorking(id)).toBe(false);
+      expect(status(id)).toBe("idle");
+      expect(interruptionMark(id)).toBe(0);
+    },
+  );
+
+  it("protects only unconsumed dispatches with lost receipts from idle eviction until stop", async () => {
+    const fake = memoryRuntime();
+    await setup({ ...fake.options, maxLive: 1 });
+    const { agentId: id } = await makeAgent();
+    const { agentId: other } = await makeAgent("other");
+    const manager = agentsModule.manager();
+    const result = manager.prompt(id, "pending");
+    await fake.pending.promise;
+    const emit = fake.sessions.get(id);
+    if (!emit) throw new Error("Missing session");
+    emit({ kind: "started" });
+    emit({ kind: "finished", outcome: "completed" });
+    fake.accept.reject(new PromptUnconfirmed("Lost receipt"));
+    await expect(result).rejects.toThrow("Lost receipt");
+    expect(manager.isWorking(id)).toBe(false);
+    expect(interruptionMark(id)).toBe(0);
+
+    await expect(manager.prompt(id, "pending")).rejects.toThrow("Lost receipt");
+    const waiting = manager.prompt(other, "handled");
+    expect.soft(manager.liveCount()).toBe(1);
+    expect.soft(status(id)).toBe("idle");
+    expect.soft(status(other)).toBe("waiting");
+    await manager.stop(id);
+    await waiting;
+    expect(status(id)).toBe("stopped");
+    expect(manager.isWorking(id)).toBe(false);
+    expect(interruptionMark(id)).toBe(1);
+  });
+
+  it("settles a confirmed start ahead of an unresolved dispatch on early finish", async () => {
+    const fake = memoryRuntime(["queue"]);
+    const probe = agentsProbe();
+    await setup(fake.options, {}, {}, [probe.module]);
+    const { agentId: id } = await makeAgent();
+    const manager = agentsModule.manager();
+    const outcomes = observeSettlements(probe.agents(), id);
+    const result = manager.prompt(id, "pending");
+    await fake.pending.promise;
+    await manager.prompt(id, "started", "followUp", [], undefined, true);
+    fake.sessions.get(id)?.({ kind: "finished", outcome: "completed", retainsQueue: true });
+    expect.soft(outcomes).toEqual(["continued"]);
+    expect(manager.isWorking(id)).toBe(true);
+    fake.accept.resolve("handled");
+    await result;
+    expect.soft(manager.isWorking(id)).toBe(false);
+    expect.soft(interruptionMark(id)).toBe(0);
+  });
+
+  it("protects a retained receipt until its delayed queue snapshot or session exit", async () => {
+    const home = join(scratch, "home");
+    const fake = memoryRuntime();
+    const probe = agentsProbe();
+    await setup(fake.options, {}, { home }, [probe.module]);
+    const { agentId: id, workspaceId } = await makeAgent();
+    const manager = agentsModule.manager();
+    const outcomes = observeSettlements(probe.agents(), id);
+    await manager.prompt(id, "queued", "followUp", [], undefined, true);
+    const emit = fake.sessions.get(id);
+    if (!emit) throw new Error("Missing session");
+    emit({ kind: "started" });
+    emit({ kind: "finished", outcome: "completed", retainsQueue: true });
+    expect.soft(interruptionMark(id)).toBe(1);
+    expect.soft(manager.isWorking(id)).toBe(true);
+    emit({ kind: "queue", steering: [], followUp: ["queued"] });
+    emit({ kind: "queue", steering: [], followUp: [] });
+    emit({ kind: "started" });
+    emit({ kind: "finished", outcome: "completed", retainsQueue: true });
+    expect.soft(outcomes).toEqual(["reported", "continued"]);
+    expect(manager.isWorking(id)).toBe(false);
+    expect(interruptionMark(id)).toBe(0);
+
+    await manager.prompt(id, "queued");
+    emit({ kind: "finished", outcome: "cancelled", retainsQueue: true });
+    expect.soft(interruptionMark(id)).toBe(1);
+    await expect.soft(manager.prompt(id, "handled")).rejects.toThrow(/queue/);
+    const replace = await server.request("POST", "/api/agents/chats", {
+      workspaceId,
+      kind: "worker",
+    });
+    const close = await server.request("POST", `/api/agents/${id}/close`);
+    expect.soft(replace.status).toBe(409);
+    expect.soft(close.status).toBe(409);
+    emit({ kind: "exit", reason: "lost" });
+    server.close();
+    await setup(fake.options, {}, { home, firstId: 100 });
+    expect(agentsModule.manager().view(id)).toMatchObject({
+      status: "stopped",
+      error: expect.stringContaining("interrupted"),
+    });
+    expect(fake.prompts).toEqual(["queued", "queued"]);
+  });
+
+  it("drains retained image prompts when the queue reports only their text", async () => {
+    const fake = memoryRuntime(["images", "queue"]);
+    const probe = agentsProbe();
+    await setup(fake.options, {}, {}, [probe.module]);
+    const { agentId: id } = await makeAgent();
+    const manager = agentsModule.manager();
+    const image = { type: "image" as const, data: FAKE_PNG, mimeType: "image/png" };
+    await manager.prompt(id, "queued", "followUp", [image], undefined, true);
+    fake.accept.resolve("queued");
+    await manager.prompt(id, "pending", "followUp", [image]);
+    const emit = fake.sessions.get(id);
+    if (!emit) throw new Error("Missing session");
+    emit({ kind: "finished", outcome: "cancelled", retainsQueue: true });
+    const outcomes = observeSettlements(probe.agents(), id);
+    emit({ kind: "queue", steering: [], followUp: ["queued", "pending"] });
+    emit({ kind: "queue", steering: [], followUp: [] });
+    emit({ kind: "finished", outcome: "completed", retainsQueue: true });
+    expect.soft(manager.isWorking(id)).toBe(false);
+    expect.soft(interruptionMark(id)).toBe(0);
+    expect(outcomes).toEqual(["continued"]);
+  });
+
+  it("records dispatch before acceptance and keeps an interrupted prompt stopped on restart", async () => {
+    const home = join(scratch, "home");
+    const fake = memoryRuntime(["queue"]);
+    await setup(fake.options, {}, { home });
+    const { agentId: id } = await makeAgent();
+    const manager = agentsModule.manager();
+    const interrupted = () => interruptionMark(id);
+    await expect(manager.prompt(id, "refuse")).rejects.toThrow("Refused");
+    expect(interrupted()).toBe(0);
+    await manager.prompt(id, "handled");
+    expect(interrupted()).toBe(0);
+    await manager.prompt(id, "queued", "followUp", [], undefined, true);
+    expect(interrupted()).toBe(1);
+    fake.sessions.get(id)?.({ kind: "queue", steering: [], followUp: ["queued"] });
+    await manager.abort(id);
+    expect(manager.isWorking(id)).toBe(false);
+    expect((await chat(id)).queue.followUp).toEqual([]);
+    expect(interrupted()).toBe(0);
+    await manager.prompt(id, "early finish");
+    expect(interrupted()).toBe(0);
+    const result = manager.prompt(id, "pending");
+    await fake.pending.promise;
+    expect(interrupted()).toBe(1);
+    await manager.prompt(id, "handled");
+    await manager.prompt(id, "queued");
+    await expect(manager.prompt(id, "refuse")).rejects.toThrow("Refused");
+    expect(interrupted()).toBe(1);
+    fake.sessions.get(id)?.({ kind: "exit", reason: "lost" });
+    fake.accept.resolve("started");
+    await result;
+    server.close();
+    await setup(fake.options, {}, { home, firstId: 100 });
+    expect(agentsModule.manager().view(id)).toMatchObject({
+      status: "stopped",
+      error: expect.stringContaining("interrupted"),
+    });
+    expect(texts(await chat(id))).toEqual([]);
+    expect(fake.launched).toHaveLength(1);
+    expect(fake.prompts.filter((text) => text === "pending")).toHaveLength(1);
+    await agentsModule.manager().prompt(id, "new");
+    await agentsModule.manager().prompt(id, "handled");
+    expect(interrupted()).toBe(1);
+    fake.sessions.get(id)?.({ kind: "finished", outcome: "completed" });
+    expect(interrupted()).toBe(0);
+  });
+
+  it("drains launch events in order and releases a session that exits before ready", async () => {
+    const fake = memoryRuntime(["bridge"]);
+    const runtime = fake.options.runtime;
+    const launch = runtime.launch;
+    const ready = vi.fn();
+    runtime.launch = async (input, emit) => {
+      const session = await launch(input, emit);
+      emit({ kind: "notice", level: "info", message: "first" });
+      emit({ kind: "notice", level: "info", message: "second" });
+      if (fake.launched.length === 1) {
+        await session.stop();
+        session.ready = ready;
+      }
+      return session;
+    };
+    await setup(fake.options);
+    const { agentId: id } = await makeAgent();
+    const manager = agentsModule.manager();
+    await expect(manager.prompt(id, "first")).rejects.toMatchObject({ code: "agent_start_failed" });
+    expect(ready).not.toHaveBeenCalled();
+    expect(manager.view(id)).toMatchObject({ status: "failed", error: "closed" });
+    expect(events(id).flatMap((event) => (event.type === "notice" ? [event.message] : []))).toEqual(
+      ["first", "second"],
+    );
+    expect(manager.liveCount()).toBe(0);
+    expect(fake.launched[0]?.bridgeToken).toBeDefined();
+    expect(server.agentTokens.find(fake.launched[0]?.bridgeToken)).toBeUndefined();
+    const stale = fake.sessions.get(id);
+    await manager.prompt(id, "second");
+    stale?.({ kind: "exit", reason: "late" });
+    expect(manager.liveCount()).toBe(1);
+    expect(manager.view(id).status).toBe("busy");
+    await manager.stopAll();
+    expect(manager.liveCount()).toBe(0);
+  });
+
+  it("restores only the owning runtime's history after interruption without replaying the turn", async () => {
+    const home = join(scratch, "home");
+    const fake = memoryRuntime();
+    await setup(fake.options, {}, { home });
+    const { agentId: id } = await makeAgent();
+    await json(await prompt(id, "original"));
+    const stale = fake.sessions.get(id);
+    stale?.({ kind: "exit", reason: "lost" });
+    expect(agentsModule.manager().view(id)).toMatchObject({ status: "failed", error: "lost" });
+    expect(agentsModule.manager().liveCount()).toBe(0);
+    server.close();
+    await setup(fake.options, {}, { home, firstId: 100 });
+    expect(agentsModule.manager().view(id)).toMatchObject({
+      status: "stopped",
+      error: expect.stringContaining("interrupted"),
+    });
+    expect(texts(await chat(id))).toEqual(["user: original"]);
+    expect(fake.launched).toHaveLength(1);
+    await json(await prompt(id, "continue"));
+    expect(fake.launched[1]?.resume).toBe(`memory:${id}`);
+    expect(fake.prompts).toEqual(["original", "continue"]);
+    stale?.({ kind: "finished", outcome: "completed" });
+    expect(status(id)).toBe("busy");
+    fake.sessions.get(id)?.({ kind: "finished", outcome: "completed" });
+    await agentsModule.manager().stopAll();
+    server.close();
+    await setup({}, {}, { home, firstId: 200 });
+    expect(await json(await prompt(id, "wrong"), 409)).toMatchObject({
+      error: { code: "runtime_unavailable" },
+    });
+    expect(
+      await json(
+        await server.request("POST", "/api/agents/chats", {
+          workspaceId: agentsModule.manager().view(id).workspaceId,
+          kind: "side",
+          fork: true,
+        }),
+        409,
+      ),
+    ).toMatchObject({ error: { code: "runtime_unavailable" } });
+    expect(agentsModule.manager().liveCount()).toBe(0);
+    expect(existsSync(record)).toBe(false);
+    expect(fake.trap).not.toHaveBeenCalled();
+  });
+
+  it.each(["create", "activate"])(
+    "refuses delivery handover across runtimes after restart on worker %s",
+    async (action) => {
+      const home = join(scratch, "home");
+      const probe = agentsProbe();
+      await setup({}, {}, { home }, [probe.module]);
+      const { agentId: original, workspaceId } = await makeAgent();
+      const replace = async () => {
+        const { agent } = await json<{ agent: Agent }>(
+          await server.request("POST", "/api/agents/chats", { workspaceId, kind: "worker" }),
+          201,
+        );
+        return agent.id;
+      };
+      const temporary = await replace();
+      await json(await server.request("POST", `/api/agents/${temporary}/close`));
+      probe.agents().deliver(original, "only for Pi");
+      server.close();
+      const fake = memoryRuntime();
+      await setup(fake.options, {}, { home, firstId: 100 }, [probe.module]);
+      const active = await replace();
+      probe.agents().deliver(active, "only for memory");
+      server.close();
+      await setup({}, {}, { home, firstId: 200 }, [probe.module]);
+      const api = probe.agents();
+      const workerChanged = vi.fn();
+      api.afterWorkerChange(workerChanged);
+      const chats = api.inWorkspace(workspaceId);
+      const rows = () =>
+        server.store.all("SELECT agent_id, job_id, state FROM agents_deliveries ORDER BY id");
+      const jobs = () => server.services.jobs.list({ kind: "agents.delivery" });
+      const before = { rows: rows(), jobs: jobs() };
+      expect(before.rows).toHaveLength(2);
+      const move = (from: string, to: string) =>
+        server.store.transaction(() => api.moveDeliveries(from, to));
+      expect.soft(() => move(active, original)).toThrow(/runtime memory/);
+      expect.soft(() => move(original, active)).toThrow(/runtime memory/);
+      const response =
+        action === "activate"
+          ? await server.request("POST", `/api/agents/${original}/activate`)
+          : await server.request("POST", "/api/agents/chats", { workspaceId, kind: "worker" });
+      expect.soft(response.status).toBe(409);
+      expect.soft(await response.json()).toMatchObject({ error: { code: "runtime_unavailable" } });
+      expect.soft(workerChanged).not.toHaveBeenCalled();
+      expect.soft((await api.activeWorker(workspaceId)).id).toBe(active);
+      expect.soft(api.inWorkspace(workspaceId)).toEqual(chats);
+      expect.soft(rows()).toEqual(before.rows);
+      expect.soft(jobs()).toEqual(before.jobs);
+      expect(fake.launched).toEqual([]);
+      expect(existsSync(record)).toBe(false);
+    },
+  );
+
+  it("rejects unsupported commands and busy deliveries without creating rows or jobs", async () => {
+    const fake = memoryRuntime();
+    const probe = agentsProbe();
+    await setup(fake.options, {}, {}, [probe.module]);
+    const { agentId: id } = await makeAgent();
+    const api = probe.agents();
+    expect(() => api.deliver(id, " /command")).toThrow(/commands/);
+    await agentsModule.manager().prompt(id, "first");
+    expect(() => api.deliver(id, "second")).toThrow(/queue/);
+    expect(server.store.all("SELECT 1 FROM agents_deliveries")).toEqual([]);
+    expect(server.services.jobs.list({ kind: "agents.delivery" })).toEqual([]);
+    expect(fake.prompts).toEqual(["first"]);
+  });
+
+  it("rejects a prompt without consuming extras when another turn starts during a hook", async () => {
+    const fake = memoryRuntime();
+    const probe = agentsProbe();
+    await setup(fake.options, {}, {}, [probe.module]);
+    const { agentId: id } = await makeAgent();
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const commit = vi.fn(() => "staged context");
+    probe.agents().addUserPromptHook(async (_, message) => {
+      if (message !== "held") return undefined;
+      entered.resolve();
+      await release.promise;
+      return commit;
+    });
+
+    const held = prompt(id, "held");
+    await entered.promise;
+    await json(await prompt(id, "other"));
+    release.resolve();
+    const response = await held;
+    expect.soft(commit).not.toHaveBeenCalled();
+    expect.soft(server.store.all("SELECT 1 FROM agents_deliveries")).toEqual([]);
+    expect.soft(server.services.jobs.list({ kind: "agents.delivery" })).toEqual([]);
+    expect(fake.prompts).toEqual(["other"]);
+    expect(await json(response, 409)).toMatchObject({ error: { code: "runtime_unsupported" } });
+  });
+
+  it("rejects model listing without effort levels before launch hooks or token issuance", async () => {
+    const fake = memoryRuntime(["bridge"], {
+      models: async () => [{ provider: "fake", id: "fake-1" }],
+      select: async () => ({ provider: "fake", id: "fake-1" }),
+      effort: async () => {},
+    });
+    const probe = agentsProbe();
+    await setup(fake.options, {}, {}, [probe.module]);
+    const { agentId: id } = await makeAgent();
+    const hook = vi.fn(() => undefined);
+    probe.agents().addLaunchContext(hook);
+    const issue = vi.spyOn(server.agentTokens, "issue");
+    const manager = agentsModule.manager();
+    await expect(manager.models(id)).rejects.toMatchObject({
+      code: "runtime_unsupported",
+      message: expect.stringContaining("effort"),
+    });
+    expect.soft(hook.mock.calls.length).toBe(0);
+    expect.soft(issue.mock.calls.length).toBe(0);
+    expect(fake.launched.length).toBe(0);
+    expect(manager.liveCount()).toBe(0);
+  });
+
+  it("requires a bridge before launch context, prompt hooks, history defaults or worker retirement", async () => {
+    const fake = memoryRuntime();
+    fake.options.runtime.roleDefaults = vi.fn(async () => ({}));
+    const probe = agentsProbe();
+    await setup(fake.options, {}, {}, [probe.module]);
+    const { agentId: id, workspaceId } = await makeAgent();
+    const launch = vi.fn(() => ({ env: { EXAMPLE: "yes" }, tools: ["read"], role: "coordinator" }));
+    const user = vi.fn(async () => undefined);
+    probe.agents().addLaunchContext(launch);
+    probe.agents().addUserPromptHook(user);
+    const manager = agentsModule.manager();
+    await expect.soft(manager.snapshot(id)).rejects.toMatchObject({ code: "runtime_unsupported" });
+    expect(await json(await prompt(id, "hello"), 409)).toMatchObject({
+      error: { code: "runtime_unsupported", message: expect.stringContaining("bridge") },
+    });
+    const replace = await server.request("POST", "/api/agents/chats", {
+      workspaceId,
+      kind: "worker",
+    });
+    expect.soft(replace.status).toBe(409);
+    expect.soft(manager.view(id)).toMatchObject({ active: true, status: "stopped" });
+    expect.soft(user).not.toHaveBeenCalled();
+    expect.soft(launch).not.toHaveBeenCalled();
+    expect.soft(fake.options.runtime.roleDefaults).not.toHaveBeenCalled();
+    expect(fake.launched).toEqual([]);
+  });
+
+  it("rejects unsupported operations before launch, hooks or chat replacement", async () => {
+    const fake = memoryRuntime();
+    const probe = agentsProbe();
+    await setup(fake.options, {}, {}, [probe.module]);
+    const { agentId: id, workspaceId } = await makeAgent();
+    const hook = vi.fn(async () => undefined);
+    probe.agents().addUserPromptHook(hook);
+    const manager = agentsModule.manager();
+    for (const operation of [
+      manager.commands(id),
+      manager.models(id),
+      manager.setModel(id, "fake", "fake-1"),
+      manager.setThinking(id, "high"),
+      manager.compact(id),
+      manager.availableModels(),
+      manager.childTranscript(id, "run"),
+    ])
+      await expect(operation).rejects.toMatchObject({ code: "runtime_unsupported" });
+    expect(await json(await prompt(id, "/command"), 409)).toMatchObject({
+      error: { code: "runtime_unsupported" },
+    });
+    expect(
+      await json(
+        await server.request("POST", "/api/agents/chats", {
+          workspaceId,
+          kind: "worker",
+          model: "fake/fake-1",
+        }),
+        409,
+      ),
+    ).toMatchObject({ error: { code: "runtime_unsupported" } });
+    expect(manager.view(id)).toMatchObject({ active: true, status: "stopped" });
+    expect(hook).not.toHaveBeenCalled();
+    expect(fake.launched).toEqual([]);
+    expect(fake.trap).not.toHaveBeenCalled();
+    expect(existsSync(record)).toBe(false);
+  });
+});
+
 describe("each agent's last activity", () => {
   const activity = async (agentId: string) =>
     agentsModule
@@ -1872,6 +2755,21 @@ describe("chats", () => {
     await setup({}, {}, { home, firstId: 100 });
     return { ...agent, file, lines };
   }
+
+  it("rejects a foreign session header before resuming or copying it into a side chat", async () => {
+    const { agentId, workspaceId, file } = await stopped(users(1));
+    const foreign = JSON.stringify({ type: "conversation", id: "foreign" });
+    writeFileSync(file, foreign);
+    const { agent: side } = await json<{ agent: Agent }>(
+      await server.request("POST", "/api/agents/chats", { workspaceId, kind: "side", fork: true }),
+      201,
+    );
+    for (const id of [agentId, side.id])
+      expect(await code(await prompt(id, "hello"), 409)).toBe("incompatible_session");
+    expect(existsSync(record)).toBe(false);
+    expect(readFileSync(file, "utf8")).toBe(foreign);
+    expect(agentsModule.manager().liveCount()).toBe(0);
+  });
 
   it("requires the user's token on both chat reads even with a valid cursor and readApi", async () => {
     const { agentId, workspaceId } = await stopped(users(101));
@@ -2565,9 +3463,24 @@ describe("chats", () => {
     expect(plan.map((step) => step.detail)).toEqual([
       expect.stringContaining("SEARCH agents_deliveries"),
     ]);
+    const file = sessionFile(agentId);
+    if (!file) throw new Error("Missing legacy session reference");
+    renameSync(file, `${file}.saved`);
+    expect(await json(await prompt(agentId, "missing"), 409)).toMatchObject({
+      error: { code: "session_missing" },
+    });
+    expect(sessionFile(agentId)).toBe(file);
+    expect(launches()).toHaveLength(1);
+    renameSync(`${file}.saved`, file);
     expect(texts(await chat(agentId))).toEqual(["user: before", "assistant: echo: before"]);
     // The title comes from the history once the chat is read.
     expect((await view(agentId)).title).toBe("before");
+    expect(
+      server.store.get("SELECT runtime, resume_ref FROM agents_agents WHERE id = ?", agentId),
+    ).toEqual({ runtime: "pi", resume_ref: null });
+    await json(await prompt(agentId, "after"));
+    await replied(agentId, 2);
+    expect(launches()[1]?.argv).toContain("--session");
     // A second worker chat is now possible.
     await json(await newChat(workspaceId, "worker"), 201);
   });
@@ -3627,20 +4540,35 @@ describe("stage agents", () => {
       expect((await api.turnError(stage.id))?.error).toContain("boom: the fake agent crashed");
     });
 
-    it("is undefined, and no models are used, while Pi has named a session file it has not written yet", async () => {
-      await setupStages();
+    it("allows unwritten Pi reservations but never replaces missing saved history", async () => {
+      const home = join(scratch, "home");
+      const env = { FAKE_PI_LAZY_SESSION: "1" };
+      await setup({}, env, { home }, [probe]);
       const { agentId } = await makeAgent();
-      await json(await prompt(agentId, "one"));
-      // The first idle is the start-up one. Wait for the turn's own end, so Pi does not write the file after rmSync.
-      await replied(agentId, 2);
-      const file = server.store.get<{ session_file: string }>(
-        "SELECT session_file FROM agents_agents WHERE id = ?",
-        agentId,
-      )?.session_file;
-      // Pi reports the path before its first reply writes the file.
-      rmSync(file as string);
+      const path = () =>
+        server.store.get<{ session_file: string }>(
+          "SELECT session_file FROM agents_agents WHERE id = ?",
+          agentId,
+        )?.session_file as string;
+      await agentsModule.manager().commands(agentId);
+      expect(existsSync(path())).toBe(false);
       expect(await api.turnError(agentId)).toBeUndefined();
       expect(await api.modelsUsed(agentId)).toEqual([]);
+      await agentsModule.manager().stopAll();
+      server.close();
+      await setup({}, env, { home, firstId: 100 }, [probe]);
+      await json(await prompt(agentId, "one"));
+      await replied(agentId, 2);
+      await agentsModule.manager().stopAll();
+      const file = path();
+      rmSync(file);
+      server.close();
+      await setup({}, env, { home, firstId: 200 }, [probe]);
+      expect(await json(await prompt(agentId, "two"), 409)).toMatchObject({
+        error: { code: "session_missing" },
+      });
+      expect(path()).toBe(file);
+      expect(launches()).toHaveLength(2);
     });
 
     it("throws a 404 for an unknown agent", async () => {
@@ -3650,13 +4578,14 @@ describe("stage agents", () => {
   });
 
   describe("endedRun", () => {
+    const refuse = () => join(scratch, "refuse-prompt");
     /** A stage agent whose turns follow a fake Pi script, started the way a pipeline does. */
     const scripted = async (entries: unknown[]) => {
       const script = join(scratch, "script.json");
       writeFileSync(script, JSON.stringify({ worker: entries }));
       await setup(
         { roleDefaults: async () => ({ provider: "fake", modelId: "fake-1", thinking: "high" }) },
-        { FAKE_PI_SCRIPT: script },
+        { FAKE_PI_SCRIPT: script, FAKE_PI_REFUSE_FILE: refuse() },
         {},
         [probe],
       );
@@ -3744,11 +4673,11 @@ describe("stage agents", () => {
       expect(await api.endedRun(stage.id)).toBe(true);
     });
 
-    // Pi answers a command at once ("handled"), and rejects a plain prompt while it streams; neither starts a run.
     it.each([
-      ["a command it handled", "helper-clear"],
-      ["a prompt it rejected", "plain"],
-    ])("stays false for a held prompt after %s", async (_name, message) => {
+      ["a command it handled", "helper-clear", "handled"],
+      ["a prompt it rejected", "plain", "refused"],
+      ["a steer it queued", "also this", "queued"],
+    ])("stays false for a held prompt after %s", async (_name, message, disposition) => {
       const stage = await scripted(["silent", "silent"]);
       await until(() => assistantReplies(stage.id) >= 1 && status(stage.id) === "idle");
       const gate = join(scratch, "notes", ".fake-pi-hold-turn");
@@ -3761,8 +4690,11 @@ describe("stage agents", () => {
         )?.count;
       await until(() => pending() === 0);
 
-      await prompt(stage.id, message);
-      expect(status(stage.id)).toBe("idle");
+      if (disposition === "refused") writeFileSync(refuse(), "Refused");
+      const response = await prompt(stage.id, message);
+      if (disposition === "refused") expect(response.ok).toBe(false);
+      else expect(await json(response)).toEqual({ disposition });
+      expect(status(stage.id)).toBe(disposition === "queued" ? "busy" : "idle");
       expect(await api.endedRun(stage.id)).toBe(false);
 
       rmSync(gate);

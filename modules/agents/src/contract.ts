@@ -47,7 +47,7 @@ export interface AgentQueueUpdate {
   continued: boolean;
 }
 
-/** Only the idle transition after a non-aborted Pi run carries its outcome. */
+/** Only a terminal, non-cancelled session event gives the idle transition an outcome. */
 export type AgentChangeListener = (
   agentId: string,
   change: AgentChange,
@@ -299,7 +299,7 @@ export interface Agents {
   /** True for a chat the user closed. Throws a 404 ApiError for an unknown id. */
   isClosed(agentId: string): boolean;
   /**
-   * The session file, role, agent id, and kind of each agent of the workspace that has a session, oldest first, so a
+   * The file, role, agent id, and kind of each Pi session in the workspace, oldest first, so a
    * reader of session files can tell which role and agent used the tokens in each.
    */
   sessionRoles(

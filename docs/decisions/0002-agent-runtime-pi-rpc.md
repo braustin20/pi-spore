@@ -1,6 +1,6 @@
 # 0002. Agents run as `pi --mode rpc` processes, not Pi Durable
 
-- Status: Accepted
+- Status: Superseded by [0270](0270-runtime-sessions.md)
 - Date: 2026-11-06
 - Requirements: R1.4, R1.6
 

@@ -17,7 +17,7 @@ section, update this map in the same change.
 [architecture.md](architecture.md) describes how pi-spore meets the vision. Its top-level sections:
 
 - [1. Overview](architecture.md#1-overview): a diagram of the browser, the CLI, the server, and the agents.
-- [2. Agent runtime](architecture.md#2-agent-runtime): agents as `pi --mode rpc` processes, spore-bridge, chats,
+- [2. Agent runtime](architecture.md#2-agent-runtime): sessions, the Pi RPC adapter, spore-bridge, chats,
   helpers, and the agent rules.
 - [3. Repo layout](architecture.md#3-repo-layout): the packages and modules of the repo.
 - [4. Module contract](architecture.md#4-module-contract): the ServerModule and WebModule types and the host
@@ -60,7 +60,7 @@ section, update this map in the same change.
 
 - [0001](decisions/0001-full-workbench.md): Full workbench with a browser UI that replaces Orca. Accepted.
 - [0002](decisions/0002-agent-runtime-pi-rpc.md): Agents run as `pi --mode rpc` processes, not Pi Durable.
-  Accepted.
+  Superseded by 0270.
 - [0003](decisions/0003-modules.md): Features are in-repo modules with a typed contract. Accepted.
 - [0004](decisions/0004-state-in-sqlite.md): Workbench state in SQLite with durable jobs. Accepted.
 - [0005](decisions/0005-vcs-providers.md): VCS behind a provider interface. Accepted.
@@ -381,6 +381,8 @@ section, update this map in the same change.
   Accepted; amends 0263 and 0265.
 - [0269](decisions/0269-spore-display-name.md): Display the product name as `spore`. Accepted; supersedes only
   the display name in 0020.
+- [0270](decisions/0270-runtime-sessions.md): Bind chats to a runtime and isolate Pi RPC behind a session contract.
+  Accepted; supersedes 0002.
 
 ## Hermes operator docs
 

@@ -30,9 +30,54 @@ Open questions are marked **[Q]** and collected in [open-questions.md](open-ques
 
 ## 2. Agent runtime
 
-See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
+See [ADR 0270](decisions/0270-runtime-sessions.md).
 
-- Each agent is one `pi --mode rpc` child process, driven by pi-spore's own small RPC client
+- **Sessions.** `modules/agents/src/runtime.ts` defines the internal contract. `AgentManager` schedules
+  sessions, applies launch and approval policy, scopes bridge tokens, tracks delivery and turn outcomes and
+  publishes chat state. `pi-runtime.ts` adapts Pi launches, commands, helpers, probes, events and history.
+  `history.ts` keeps the existing browser event format and paged history. Only Pi ships. No setting, routing
+  decision or model selection changes the runtime.
+- **Identity and recovery.** `agents_agents.runtime` defaults to `pi` for old rows. Pi keeps `session_file`;
+  `resume_ref` holds only opaque non-Pi references. Neither field is a model name. A different runtime,
+  mixed references or an incompatible session header prevents launch, including a fork from that source.
+  Pi can reserve a path before writing its first message. Only a new path confirmed absent at startup gets
+  `session_reserved`. A successful history read or the first user or assistant message clears it. A missing file
+  without that mark, including a missing pre-upgrade file, blocks resume rather than starting a new chat.
+  The manager sets `interrupted` before dispatch, not on acceptance. A refusal or handled command
+  releases only its own pending dispatch. A queued receipt and its queue update can arrive in either
+  order. A finish without a start settles a confirmed start first. Otherwise the manager waits for
+  receipts: one late start receipt can match that finish. If acceptance is unknown (a timeout, transport
+  failure or invalid reply), the caller gets the error, but the manager keeps the dispatch until a start
+  or queue entry identifies it or the session exits. An unmatched finish cannot identify it. Explicitly
+  stopping the session releases the guard and preserves the interruption mark.
+  Retained steering and follow-up prompts stay protected
+  through the first queue update, even if the finish preceded acceptance. If the process or server dies
+  with work pending, the restored chat is stopped with an interruption notice. Reading history never
+  sends another prompt.
+  Durable delivery is separate: a pending row can retry after restart, even if the runtime accepted it
+  before the server could commit its receipt (section 6). Stages keep the pipeline's report and continuation
+  protocol (section 8).
+- **Events.** The manager drains launch events in order before calling `ready`. Streaming, tools and
+  permission requests can arrive during launch or `ready`, before a start event or even prompt dispatch.
+  The manager immediately marks the session busy and sets `interrupted`. A refusal, command or queued
+  receipt does not clear that activity. A queue drain can precede the start and is not a terminal event.
+  Pi can retain unconsumed entries even after abort. They still block eviction and chat replacement or
+  closure until drained or explicitly stopped. Readiness cannot override live activity or undo settlement.
+  Even if a turn finishes during startup, the chat cannot be closed, replaced or stopped for idleness
+  until startup settles. A pending prompt also blocks closing or replacing the chat before its first event.
+  Only a terminal event settles the run, not a tool result or a permission reply. The manager binds each
+  structured permission to one live session and request, with a single-use handle and an offered choice ID.
+  Tool IDs and labels cannot answer it. Cancellation, settlement or exit drops pending requests. This is internal only;
+  Pi extension dialogs are separate. Neither grants model or publication approval. Operations such as
+  model changes, commands, compaction, helpers, forks and bridge access require runtime support.
+  Adapters expose optional session functions before launch. The manager checks the functions it needs
+  before running launch hooks or issuing a token. Listing a session's models needs both model and effort
+  level discovery, independent of changing the model or effort. A stopped chat replacing a model server
+  can still list replacement models without starting that session.
+  Both HTTP prompts and `AgentsKey.deliver` check command and busy-queue support before queuing work.
+  A worker switch checks both chats for runtime compatibility before retiring the active chat or calling
+  `afterWorkerChange` listeners. Delivery handover repeats the checks before moving rows or changing jobs.
+- Each live Pi session is one `pi --mode rpc` child process, driven by pi-spore's own small RPC client
   (`modules/agents/src/rpc.ts`). Pi's `RpcClient` cannot answer extension dialogs and hides the process, so it is
   not used. The process loads the user's normal Pi setup through `--no-extensions`, `--no-skills`, and
   `--no-prompt-templates` plus one explicit flag per resource, as resolved by Pi's `DefaultPackageManager`
@@ -63,7 +108,9 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
 - **Launch hooks** (ADR 0150). `AgentsKey.addLaunchContext(hook)` registers a synchronous hook that the manager calls
   at each launch with the agent and its workspace. It may add `env` and replace the tool allowlist with `tools`
   (`--tools <tools> --exclude-tools mcp__*`). Two hooks that give `tools` for one agent fail the launch. A hook never
-  changes the bridge token's read-only flag.
+  changes the bridge token's read-only flag. Registering a launch hook requires bridge support even for
+  ordinary orchestrators. The manager checks before running prompt or launch hooks, looking up history
+  defaults through a hook, or replacing the active worker.
 - **Prompt hooks** (R8.3). `AgentsKey.addPromptHook(hook)` registers a synchronous hook that `POST /api/agents/:id/prompt`
   calls for each prompt, inside one transaction. A hook returns text to add to the message and marks what
   it took in that transaction. If any hook returns text, the route queues the whole message, with its images and
@@ -74,7 +121,8 @@ See [ADR 0002](decisions/0002-agent-runtime-pi-rpc.md).
   `AgentsKey.addUserPromptHook` sees the original submission before additions, including commands, never a delivery.
   It can read asynchronously and return a function to run in the prompt transaction for non-commands. The bridge
   uses it to bind a memory request to the version on disk (section 14). Planner hooks start immediately to
-  invalidate earlier consent, but their results enter the delivery queue in submission order.
+  invalidate earlier consent, but their results enter the delivery queue in submission order. The route
+  rechecks runtime support after waiting, before taking any extras, in case another turn started.
 - **Chats** (ADR 0030, ADR 0033, ADR 0120). The role of a workspace chat is `orchestrator`: a new chat starts on
   `subagents.agentOverrides.orchestrator` (model, thinking) from Pi's settings, and on Pi's own default when that
   override is missing. The `worker` role is a subagent on `spore/auto`; `worker` stays only as a chat `kind`, in
@@ -690,7 +738,7 @@ export interface ServerHost {
 |---|---|---|
 | Project | A registered Git checkout or folder | id, name, path, vcs kind, detected traits (`unity`) |
 | Workspace | One piece of work | id, project, name, slug, isolation, path, branch, base (what a new branch started from), state (active, parked, archived), archived at, card, planner (the project's planner workspace, ADR 0174), archive on merge (unset follows the setting, ADR 0197) |
-| Agent | One Pi conversation (a chat) | id, workspace, role (`orchestrator`, `planner`, or a stage role), kind (worker, side, stage), active, closed, closed at, title, optional tasks, forked from, model selection, session path, process state, parent agent |
+| Agent | One conversation (a chat) | id, workspace, role (`orchestrator`, `planner`, or a stage role), kind (worker, side, stage), active, closed, closed at, title, optional tasks, forked from, runtime, model selection, Pi session path or opaque resume reference, interruption mark, live state, parent agent |
 | Run | A coordinator conversation that owns lanes | id, project, run workspace, run line (`run/<slug>-<id>`), base, gates, coordinator agent |
 | Lane | A workspace inside a run | id, run, name, wave, depends on, brief artifact, pipeline, model, state, workspace, approval, message |
 | Pipeline | A declared stage list (file) | id, source (user, project, or built-in), stages |
@@ -2841,8 +2889,8 @@ an idle chat. The consumer checks the project, grant and queued attempt before l
 then again when claiming `running`. The claim commits immediately before sending the prompt. Completion checks
 the same scope and attempt. Answering manually clears pending work. Ending a grant blocks a late result.
 
-`modules/agents/src/question.ts` runs a fresh `pi --mode rpc` with no tools, session file, bridge token,
-launch hooks, MCP, skills, templates, context files or extension discovery. Its private temporary cwd is also
+The Pi adapter uses `modules/agents/src/pi-question.ts` to run a fresh `pi --mode rpc` with no tools,
+session file, bridge token, launch hooks, MCP, skills, templates, context files or extension discovery. Its private temporary cwd is also
 its Pi and home directory. It takes read-only snapshots for the selected provider without OAuth refresh tokens.
 It rejects command-valued settings, credential environments and keyless API credentials before launching Pi.
 It disables automatic retry and compaction. Managed models use the catalog extension. The turn rejects

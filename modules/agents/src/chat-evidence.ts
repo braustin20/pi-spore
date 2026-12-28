@@ -124,7 +124,7 @@ async function* backwards(file: FileHandle, end: number, headerEnd: number) {
   }
 }
 
-type Chat = { id: string; closed: number; session_file: string | null };
+type Chat = { id: string; closed: number; session_file: string | null; pi: number };
 class Failure extends Error {
   constructor(readonly reason: "missing" | "unavailable" | "changed") {
     super(reason);
@@ -179,7 +179,8 @@ export function chatEvidence(store: Store, root: string): ChatEvidence {
   const key = randomBytes(32);
   const chats = (workspaceId: string, chatId?: string, cursor?: string) =>
     store.all<Chat>(
-      `SELECT id, closed, session_file FROM agents_agents WHERE workspace_id = ? AND kind IN ('worker','side')
+      `SELECT id, closed, session_file, (runtime = 'pi' AND resume_ref IS NULL) AS pi
+       FROM agents_agents WHERE workspace_id = ? AND kind IN ('worker','side')
        AND (? IS NULL OR id = ?) AND (? IS NULL OR id <= ?) ORDER BY id DESC LIMIT 2`,
       workspaceId,
       chatId ?? null,
@@ -190,6 +191,7 @@ export function chatEvidence(store: Store, root: string): ChatEvidence {
   const notFound = () => new ApiError(404, "chat_not_found", "No such chat in this workspace");
 
   async function session<T>(workspaceId: string, chat: Chat, use: (source: Source) => Promise<T>) {
+    if (!chat.pi) throw new Failure("unavailable");
     const path = chat.session_file;
     if (!path) throw new Failure("missing");
     if (dirname(path) !== join(root, workspaceId) || !path.endsWith(".jsonl"))
@@ -251,7 +253,7 @@ export function chatEvidence(store: Store, root: string): ChatEvidence {
   function recheck(workspaceId: string, chat: Chat) {
     const [current] = chats(workspaceId, chat.id);
     if (!current) throw notFound();
-    if (current.session_file !== chat.session_file)
+    if (current.pi !== chat.pi || current.session_file !== chat.session_file)
       throw new ApiError(409, "chat_changed", "Chat changed; search again");
     return current.closed === 1;
   }

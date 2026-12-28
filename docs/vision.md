@@ -16,13 +16,16 @@ not built in v1.
   logins the user lists (ADR 0143). Never through Funnel. The messaging listeners are separate and off by
   default (R19.11).
 - R1.3 pi-spore replaces Orca for agent and Unity work: worktrees, setup, terminals, Unity launch, agent status.
-- R1.4 Every workbench agent is a Pi agent that loads the same auth, models, settings, skills, extensions, prompt
-  templates, AGENTS.md files, and MCP config as the `pi` CLI. Extensions that work in `pi` today (Strata
+- R1.4 Each workbench chat belongs to one runtime. Pi is the default and only production runtime. It loads
+  the same auth, models, settings, skills, extensions, prompt templates, AGENTS.md files, and MCP config
+  as the `pi` CLI. Extensions that work in `pi` today (Strata
   auto-start, claude-bridge, pi-subagents, pi-mcp-adapter) work unchanged in pi-spore. Extensions the user excludes
   for agents (R3.7; by default pi-lens) do not load in agents. A remote peer (R19) is not a workbench agent.
 - R1.5 Features beyond a small core are modules in this repo with a typed contract (see architecture).
 - R1.6 State survives a server restart: workspaces, runs, pipeline stages, questions, approvals, cards, and
-  transcripts. Work that was cut off resumes or is clearly marked as interrupted. Nothing is silently lost.
+  transcripts. Work that was cut off resumes or is clearly marked as interrupted. Never replay a cut-off
+  model turn to restore a chat. Pre-upgrade chats belong to Pi. Never resume or fork across runtimes.
+  Nothing is silently lost.
 
 ## R2. Projects and workspaces
 
@@ -49,7 +52,7 @@ not built in v1.
   workspace.
 - R3.3 A worker can start pi-subagents helpers. The UI shows them as child runs of that worker.
 - R3.4 pi-spore never changes a role's model without approval. Choosing a router model (R4) counts as approval
-  for every model that router picks.
+  for every model that router picks. Provider, model and effort choices never select or change a runtime.
 - R3.5 Lane agents ask their coordinator. Other pipeline stages ask the chat that started the pipeline (ADR 0179).
   Ordinary orchestrators and coordinators consult their Project Agent first for routine gaps in approved work
   with `ask_project_agent`. The planner uses `answer_project_question` for advice or one Home escalation. Keep

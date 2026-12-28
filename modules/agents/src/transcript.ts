@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
 import { open } from "node:fs/promises";
+import { CURRENT_SESSION_VERSION } from "@earendil-works/pi-coding-agent";
+import { ApiError } from "@pi-spore/module-api";
 import type { ChatMessage } from "@pi-spore/shared";
 import Type from "typebox";
 import { Check } from "typebox/value";
@@ -50,7 +52,11 @@ export function compactionMessage(value: unknown): ChatMessage | undefined {
  * last entry back to the root. Compactions show as a `compaction` message with the summary, so the full history
  * stays visible. Unparseable lines are skipped: a crash can leave a partial last line.
  */
-export async function readTranscript(path: string, trackBranch = false): Promise<Transcript> {
+export async function readTranscript(
+  path: string,
+  trackBranch = false,
+  requireHeader = false,
+): Promise<Transcript> {
   const file = await open(path);
   let text: string;
   const fingerprints: string[] = [];
@@ -62,6 +68,26 @@ export async function readTranscript(path: string, trackBranch = false): Promise
     text = await file.readFile("utf8");
   } finally {
     await file.close();
+  }
+  if (requireHeader) {
+    let header: unknown;
+    try {
+      header = JSON.parse(text.split("\n", 1)[0] ?? "");
+    } catch {
+      // History tolerates partial writes. Pi must not resume an unrecognized file.
+    }
+    if (
+      !Check(
+        Type.Object({
+          type: Type.Literal("session"),
+          id: Type.String({ minLength: 1 }),
+          cwd: Type.String({ minLength: 1 }),
+          version: Type.Optional(Type.Integer({ minimum: 1, maximum: CURRENT_SESSION_VERSION })),
+        }),
+        header,
+      )
+    )
+      throw new ApiError(409, "incompatible_session", "Cannot resume an unrecognized Pi session");
   }
   let cwd: string | undefined;
   let session: Entry | undefined;
