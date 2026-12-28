@@ -1179,24 +1179,32 @@ export const runsModule: ServerModule = {
             name: lane.name,
             ...(lane.message !== null && { reason: lane.message }),
           }));
-        const filed = approvals.file(caller, {
-          kind: RUN_PR,
-          title: `Open the PR of run "${workspaces.get(now.workspace_id).name}"`,
-          reason:
-            "Opening a PR sends the run's branch and this text to GitHub. Manual approval does not authorize a merge.",
-          subject: {
-            runId: now.id,
-            title: request.title,
-            body: request.body,
-            base: now.base,
-            head: now.line,
-            ...(evidence && { evidence }),
-            ...(declinedLanes.length > 0 && { declinedLanes }),
-          } satisfies RunPrSubject,
-        });
-        host.store.run("UPDATE runs_runs SET pr_approval_id = ? WHERE id = ?", filed.id, now.id);
-        propose?.(filed);
-        return filed;
+        return approvals.file(
+          caller,
+          {
+            kind: RUN_PR,
+            title: `Open the PR of run "${workspaces.get(now.workspace_id).name}"`,
+            reason:
+              "Opening a PR sends the run's branch and this text to GitHub. Manual approval does not authorize a merge.",
+            subject: {
+              runId: now.id,
+              title: request.title,
+              body: request.body,
+              base: now.base,
+              head: now.line,
+              ...(evidence && { evidence }),
+              ...(declinedLanes.length > 0 && { declinedLanes }),
+            } satisfies RunPrSubject,
+          },
+          (filed) => {
+            host.store.run(
+              "UPDATE runs_runs SET pr_approval_id = ? WHERE id = ?",
+              filed.id,
+              now.id,
+            );
+            propose?.(filed);
+          },
+        );
       });
       publish();
       return approval;

@@ -735,6 +735,7 @@ See [ADR 0004](decisions/0004-state-in-sqlite.md).
     expandable summaries. The original text stays in the queue and is available in full on expansion.
   - Pipeline, project-exchange, lane and handover messages carry a continuation flag through the durable row
     and Pi's follow-up queue, so their acknowledgements are not new delegated reports (section 12).
+    Each prompt tells Pi how to queue it if busy, even before the server receives the first turn's start event.
   - An ordinary card start opts in to `AgentsKey.setDeliveryContext` with a bounded query in the delivery's
     `options`. The message and chat title use the plain brief. After process startup, each send attempt prepares
     a fresh addition for Pi only. A refusal leaves the row pending and records no receipts. All deliveries
@@ -3019,7 +3020,8 @@ R11.
     lane status, failure or block stay with the coordinator. Direct Home filings include `run-pr`, `lane-model`
     and task plans sent straight to the user by the orchestrator or coordinator. They send one status notice
     in the filing transaction and suppress only that turn's generic finish, not a separate failure or a later
-    report while the decision remains open. Replays and referrals from the Project Agent send no extra notice.
+    report while the decision remains open. For a delegated workspace or run PR, the inspection request replaces
+    the generic approval notice. Replays and referrals from the Project Agent send no extra notice.
   - If a pipeline is already running or waiting for approval at enrollment, `bridge_run_exclusions` keeps
     that card out of its block, failure and approval notices until the run ends. Pipeline failures notify in
     the end transaction. `bridge_delegation_stops` tracks the current blocked run and failed chat per workspace,

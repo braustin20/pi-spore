@@ -489,6 +489,22 @@ describe("agents", () => {
     expect(settled.at(-1)).toMatchObject({ aborted: true });
   });
 
+  it("queues a follow-up after Pi accepts a prompt but before it announces the turn", async () => {
+    await setup();
+    const { agentId, folder } = await makeAgent();
+    const hold = join(folder, ".fake-pi-hold-turn");
+    writeFileSync(hold, "");
+    const manager = agentsModule.manager();
+    try {
+      await manager.prompt(agentId, "first", "followUp");
+      expect(piTypes(agentId)).not.toContain("agent_start");
+      expect((await manager.prompt(agentId, "second", "followUp")).disposition).toBe("queued");
+    } finally {
+      rmSync(hold);
+    }
+    await until(() => turnEnds(agentId) === 2 && status(agentId) === "idle");
+  });
+
   it("keeps each continuation when prompts overlap before the first start", async () => {
     const probe = agentsProbe();
     const hold = join(scratch, "hold-prompt");

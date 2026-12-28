@@ -852,7 +852,7 @@ export const createAttentionModule = ({
             kind,
           )
           .map(toApproval),
-      file: (caller, request) => {
+      file: (caller, request, beforeNotify) => {
         const kind = kindOf(request.kind);
         const subject = parse(kind.subject, request.subject, `${request.kind} approval`);
         const workspace = workspaces.get(caller.workspaceId);
@@ -869,6 +869,7 @@ export const createAttentionModule = ({
           created_at: host.now(),
           decided_at: null,
         };
+        const approval = toApproval(row);
         host.store.transaction(() => {
           host.store.run(
             `INSERT INTO attention_approvals (id, kind, agent_id, workspace_id, title, reason, subject, state, created_at)
@@ -882,10 +883,12 @@ export const createAttentionModule = ({
             row.subject,
             row.created_at,
           );
-          for (const listener of filed) listener(caller, "approval", row.id, request.pipelineRunId);
+          beforeNotify?.(approval);
+          const event = approval.taskPr?.state === "pending" ? "task-pr" : "approval";
+          for (const listener of filed) listener(caller, event, row.id, request.pipelineRunId);
         });
         changed();
-        return toApproval(row);
+        return approval;
       },
     };
     host.provide(ApprovalsKey, approvals);

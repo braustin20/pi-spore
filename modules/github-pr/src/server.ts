@@ -1154,8 +1154,9 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
         if (declined(workspace.id)?.approvalId !== decline?.approvalId) throw staleProposal();
         refuseOpenPr(workspace.id);
         refusePending(workspace.id);
-        return host.store.transaction(() => {
-          const filed = approvals.file(caller, {
+        return approvals.file(
+          caller,
+          {
             kind: WORKSPACE_PR,
             title: `Open the PR of workspace "${workspace.name}"`,
             reason:
@@ -1167,20 +1168,21 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
               base,
               ...(evidence && { evidence }),
             } satisfies WorkspacePrSubject,
-          });
-          host.store.run(
-            `INSERT INTO github_pr_asks (workspace_id, approval_id, agent_id, line, head_id, refines)
+          },
+          (filed) => {
+            host.store.run(
+              `INSERT INTO github_pr_asks (workspace_id, approval_id, agent_id, line, head_id, refines)
              VALUES (?, ?, ?, ?, ?, ?)`,
-            workspace.id,
-            filed.id,
-            filed.agentId,
-            line,
-            headId,
-            decline?.approvalId ?? null,
-          );
-          propose?.(filed);
-          return filed;
-        });
+              workspace.id,
+              filed.id,
+              filed.agentId,
+              line,
+              headId,
+              decline?.approvalId ?? null,
+            );
+            propose?.(filed);
+          },
+        );
       };
       const bridge = host.use(BridgeKey);
       bridge.setPrRequester(requestWorkspacePr);

@@ -657,7 +657,8 @@ export class AgentManager {
     const fields = {
       message: context ? `${piMessage}\n\n${context.text}` : piMessage,
       ...(images.length > 0 ? { images } : {}),
-      ...(queue ? { streamingBehavior: whileBusy } : {}),
+      // Pi can already be streaming before we receive agent_start.
+      streamingBehavior: whileBusy,
     };
     const token = Symbol("prompt");
     const pending: PendingPrompt = {
