@@ -320,6 +320,21 @@ describe("StepBar", () => {
     expect(labels(root)).toEqual(["implement: done", "review: failed", "verify: not started"]);
   });
 
+  it("keeps an approved review green when a parallel gate fails", async () => {
+    const failed = run({
+      state: "failed",
+      stages: [
+        { name: "implement", role: "worker" },
+        { name: "review", role: "reviewer" },
+        { name: "verify", gates: ["test"], with_previous: true },
+      ],
+      turns: [TASK, { ...REVIEW2, round: 1 }],
+      gateRuns: [{ stage: "verify", state: "failed", round: 1 }],
+    });
+    const root = await mount(<StepBar run={failed} onStep={() => {}} />);
+    expect(labels(root)).toEqual(["implement: done", "review: done", "verify: failed"]);
+  });
+
   it("counts review rounds and fixes, and reports the clicked stage", async () => {
     const clicked: number[] = [];
     const root = await mount(

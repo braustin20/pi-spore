@@ -1,4 +1,4 @@
-import type { PipelineRun } from "./pipelines.js";
+import type { PipelineRun, PipelineTurn } from "./pipelines.js";
 
 function history(passes: PipelineRun[]) {
   const root = passes[0] as PipelineRun;
@@ -7,27 +7,23 @@ function history(passes: PipelineRun[]) {
   const awaiting =
     current.state === "changes_requested" && !current.decision && current.stoppedAt === undefined;
   const title = root.name ?? root.pipelineId;
-  const reviewed = passes.findLast(
-    (pass) =>
-      pass.state === "passed" ||
-      pass.decision ||
-      pass.turns.some(
-        (t) =>
-          t.report?.verdict === "revise" ||
-          t.report?.findings?.some((f) => f.severity === "blocking"),
-      ),
+  const open = new Map<string, { run: PipelineRun; turn: PipelineTurn }>();
+  for (const run of passes) {
+    if (run.decision || run.state === "passed") {
+      open.clear();
+      continue;
+    }
+    for (const turn of run.turns) {
+      const report = turn.report;
+      if (turn.kind !== "review" || turn.error || !report?.verdict) continue;
+      if (report.verdict === "revise" || report.findings?.some((f) => f.severity === "blocking"))
+        open.set(turn.stage, { run, turn });
+      else open.delete(turn.stage);
+    }
+  }
+  const outstanding = [...open.values()].flatMap(({ run, turn }) =>
+    (turn.report?.findings ?? []).map((finding, index) => ({ finding, run, turn, index })),
   );
-  const outstanding =
-    !reviewed || reviewed.decision || reviewed.state === "passed"
-      ? []
-      : reviewed.turns.flatMap((turn) =>
-          (turn.report?.findings ?? []).map((finding, index) => ({
-            finding,
-            run: reviewed,
-            turn,
-            index,
-          })),
-        );
   return { root, current, passes, revisions, awaiting, title, outstanding };
 }
 export type PipelineHistory = ReturnType<typeof history>;

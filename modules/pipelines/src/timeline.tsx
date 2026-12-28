@@ -90,7 +90,14 @@ function stepState(run: PipelineRun, index: number): StepState {
     (turn) => turn.stageIndex === index && turn.kind === "review" && !turn.error,
   );
   const reported = live.length > 0 && live.every((turn) => turn.reportedAt !== undefined);
-  if ((groups[own]?.length ?? 0) > 1 && isActive(run) && reported) return "done";
+  if ((groups[own]?.length ?? 0) > 1 && reported) {
+    if (isActive(run)) return "done";
+    if (run.state === "failed" && run.gateRuns.some((gate) => gate.state === "failed")) {
+      const latest = live.at(-1)?.report;
+      if (latest?.verdict === "approve" && !latest.findings?.some((f) => f.severity === "blocking"))
+        return "done";
+    }
+  }
   if (run.state === "changes_requested")
     return reported ||
       run.gateRuns.some((g) => g.stage === run.stages[index]?.name && g.state === "passed")

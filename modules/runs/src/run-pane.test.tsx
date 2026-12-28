@@ -288,6 +288,69 @@ it("keeps the original Work title, findings and links during a fifth implementat
   expect(page.textContent).not.toContain("Outstanding findings");
 });
 
+it("clears only the approving stage's findings when a correction fails its gate", async () => {
+  const { send, links } = await mount("csv", "work");
+  await send("runs:list");
+  const other: PipelineTurn = {
+    ...review,
+    id: "second",
+    stage: "second",
+    agentId: "reader2",
+    stageIndex: 2,
+    report: {
+      turn: "second",
+      summary: "Revise",
+      verdict: "revise",
+      findings: [{ severity: "important", title: "Check quoting" }],
+    },
+  };
+  const first: PipelineRun = {
+    ...base,
+    rootId: base.id,
+    state: "changes_requested",
+    endedAt: minute(14),
+    stages: [
+      ...base.stages.slice(0, 2),
+      { name: "second", role: "reviewer" },
+      ...base.stages.slice(2),
+    ],
+    turns: [task, review, other],
+  };
+  const approve = (turn: PipelineTurn): PipelineTurn => ({
+    ...turn,
+    runId: "csv2",
+    id: `fixed-${turn.id}`,
+    report: { turn: `fixed-${turn.id}`, summary: "Fixed", verdict: "approve" },
+  });
+  const next: PipelineRun = {
+    ...base,
+    id: "csv2",
+    rootId: first.id,
+    previousRunId: first.id,
+    stages: first.stages,
+    stageIndex: 2,
+    createdAt: minute(15),
+    turns: [approve(review)],
+  };
+  await send("pipelines:csv", next, first);
+  expect.soft(page.textContent).not.toContain("Empty rows lose a column.");
+  expect(page.textContent).toContain("Check quoting");
+  expect(links()).toContain("#/workspaces/csv/chats/middle?pane=pipeline&run=csv1&turn=review1");
+  await send(
+    "pipelines:csv",
+    {
+      ...next,
+      state: "failed",
+      endedAt: minute(18),
+      turns: [...next.turns, approve(other)],
+      gateRuns: [{ stage: "verify", round: 1, state: "failed" }],
+    },
+    first,
+  );
+  expect(page.textContent).not.toContain("Outstanding findings");
+  expect(page.textContent).toContain("Failed");
+});
+
 it("shows current Work and the unnamed root title when the lane points to an older pass", async () => {
   const { send, links } = await mount("csv", "work");
   await send("runs:list", parent);
