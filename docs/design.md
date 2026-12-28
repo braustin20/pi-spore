@@ -122,7 +122,8 @@ Status colors are kept apart from the accent, so "selected" never reads as "ok" 
   **Current work** shows live priority counts. On desktop it opens in the collapsible Work column beside chat.
   On phones it sits first in Chat
   actions (⋯) and opens a scrollable sheet. Both show decisions, cards, prerequisites, workspaces, pipelines,
-  last-known PRs and Refresh.
+  last-known PRs and Refresh. Project artifacts appear below Current work in the Work column and open in
+  their own sheet from Chat actions on phones.
 - **Memory:** beside Chat on desktop and below Current work in phone chat actions. Chat opens first.
   From Memory, Chat returns to the selected conversation. The privacy notice explains what outside Git means and who may
   receive answers based on the notes. On wide screens the list sits beside the reader or editor. In narrow panes
@@ -145,7 +146,9 @@ Status colors are kept apart from the accent, so "selected" never reads as "ok" 
   Each shrinks to fit the pane. A check marks the current choice. Messages use 15 px text, 24 px line height
   and 20 px between turns. Replies start with a spore, agent role and recorded time when available.
   User bubbles sit at the right edge (14 px on phones). A stage’s opening prompt spans the column. Images fit the column. Wide code and tables
-  scroll within the message.
+  scroll within the message. Scoped artifact cards show the filename and scope, with a thumbnail for images
+  and HTML. Read or Open shows the file over chat. The viewer marks static HTML previews and offers
+  Download original. Closing returns focus to the file without moving the reader or clearing the draft.
   **Show earlier messages** sits above the oldest loaded message while there is more history. Press it to
   prepend one page without moving the text being read. Scrolling alone never loads a page. On desktop,
   thin marks on the right represent user turns, grouped in dense chats. The brighter mark follows the

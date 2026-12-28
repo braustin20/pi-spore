@@ -5,7 +5,7 @@ import {
   WorkspaceViewKey,
 } from "@pi-spore/mod-workspaces/web";
 import { useApi, type WebModule } from "@pi-spore/module-api";
-import { Agent, AgentList, CommandList, orderChats, parse, type Workspace } from "@pi-spore/shared";
+import { Agent, AgentList, CommandList, orderChats, parse, Workspace } from "@pi-spore/shared";
 import {
   PhoneHeader as AppHeader,
   Button,
@@ -42,9 +42,9 @@ import { ChatPicker } from "./chat-picker.js";
 import { CHAT_WIDTHS, useChatWidth } from "./chat-width.js";
 import { agentName, type ChatBarProps, group, isWorking, rowChats, TitleForm } from "./chats.js";
 import { AbortButton, type ChatDraft, Composer, createChatDraft, DialogCard } from "./composer.js";
-import { CurrentWork, PhoneProjectMenu } from "./current-work.js";
+import { CurrentWork, PhoneProjectMenu, setProjectArtifacts } from "./current-work.js";
 import { Helpers } from "./helpers.js";
-import { MessageList, setFileLink } from "./messages.js";
+import { MessageList, setArtifactLink, setFileLink } from "./messages.js";
 import { ModelServersSection } from "./model-servers-section.js";
 import { activity, emptyPage, reducePage } from "./page-state.js";
 import { ChatMenu, ConversationPicker } from "./phone-row.js";
@@ -370,7 +370,7 @@ function ChatPane({
       />
       {!phone && projectAgent && (
         <CurrentWork
-          projectId={workspace.projectId}
+          workspace={workspace}
           name={projectAgent.name}
           memoryHref={projectAgent.memoryHref(selected.id)}
         />
@@ -394,6 +394,30 @@ const chatPanels = new Map<string, ComponentType<{ chatId: string }>>();
 
 /** The chat the chat pane shows now, so attention can leave it alone. */
 let shownChat: string | undefined;
+
+// An inspected stage can belong to a different workspace, even one absent from the live list.
+function useChatProject(workspace: Workspace, sourceId: string) {
+  const api = useApi();
+  const [source, setSource] = useState<Workspace>();
+  useEffect(() => {
+    if (workspace.id === sourceId) return;
+    let current = true;
+    api
+      .get(`workspaces/${encodeURIComponent(sourceId)}`)
+      .then((body) => {
+        const result = parse(Type.Object({ workspace: Workspace }), body, "chat workspace");
+        if (current) setSource(result.workspace);
+      })
+      .catch(() => {
+        if (current) setSource(undefined);
+      });
+    return () => {
+      current = false;
+    };
+  }, [api, workspace.id, sourceId]);
+  if (sourceId === workspace.id) return workspace.projectId;
+  return source?.id === sourceId ? source.projectId : undefined;
+}
 
 /** One chat: its messages, dialogs, and composer. An older worker chat has a read-only strip in place of the composer. */
 function ChatView({
@@ -429,6 +453,7 @@ function ChatView({
   const [subscription, setSubscription] = useState(0);
   const refresh = useCallback(() => setSubscription((id) => id + 1), []);
   const [dismissed, setDismissed] = useState<number>();
+  const sourceProjectId = useChatProject(workspace, bar.selected.workspaceId);
   const [renaming, setRenaming] = useState(false);
   const [error, setError] = useState<string | undefined>();
   const [draft] = useState(() =>
@@ -613,10 +638,7 @@ function ChatView({
         </Button>
       )}
       {inspection ? null : phone && projectAgent ? (
-        <PhoneProjectMenu
-          projectId={workspace.projectId}
-          memoryHref={projectAgent.memoryHref(agentId)}
-        >
+        <PhoneProjectMenu workspace={workspace} memoryHref={projectAgent.memoryHref(agentId)}>
           {chatItems}
         </PhoneProjectMenu>
       ) : (
@@ -786,7 +808,8 @@ function ChatView({
             workspaceId={bar.selected.workspaceId}
             speaker={bar.selected}
             checklist={checklist}
-            projectId={workspace.projectId}
+            speakerProjectId={workspace.projectId}
+            sourceProjectId={sourceProjectId}
             disclosures={draft.disclosures}
             messages={chat.messages}
             running={chat.running}
@@ -983,6 +1006,8 @@ export const agentsWeb: WebModule = {
       },
       shownChat: () => shownChat,
       setFileLink,
+      setArtifactLink,
+      setProjectArtifacts,
       DialogCard,
     };
     host.provide(AgentsWebKey, web);

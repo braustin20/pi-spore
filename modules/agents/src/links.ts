@@ -1,3 +1,5 @@
+import { artifactPathError, type QuestionArtifact } from "@pi-spore/shared";
+
 /**
  * What a URL in the agent's Markdown points at:
  * - `remote`: an `http:` or `https:` address; its image loads only when the user asks;
@@ -18,6 +20,44 @@ function decodePath(text: string): string {
   } catch {
     return text;
   }
+}
+
+function isArtifactPrefix(prefix: string): boolean {
+  try {
+    const scheme = decodeURIComponent(prefix).replace(/[\s\p{Cc}\uFFFD]/gu, "");
+    return scheme.toLowerCase() === "artifact:";
+  } catch {
+    // An undecodable scheme is ambiguous. Never send it to a file or browser handler.
+    return true;
+  }
+}
+
+// Recognize disguised schemes for rejection only. Fold nested ASCII escapes as they
+// complete rather than decoding the whole URL once per layer.
+export function hasArtifactScheme(url: string): boolean {
+  const prefix: string[] = [];
+  for (const char of url) {
+    if (char === "/") break;
+    prefix.push(char);
+    while (prefix.at(-3) === "%") {
+      const hex = prefix.slice(-2).join("");
+      if (!/^[0-7][0-9a-f]$/i.test(hex)) break;
+      prefix.length -= 3;
+      prefix.push(String.fromCharCode(Number.parseInt(hex, 16)));
+    }
+    if (prefix.at(-1) === ":") return isArtifactPrefix(prefix.join(""));
+  }
+  return false;
+}
+
+export function artifactReference(url: string): QuestionArtifact | undefined {
+  const [, scope, encoded] = /^artifact:(project|workspace)\/(.+)$/.exec(url) ?? [];
+  if ((scope !== "workspace" && scope !== "project") || !encoded) return;
+  // Markdown encodes spaces and non-ASCII characters. Don't decode syntax or nested escapes.
+  if (/%(?!20|[89a-f][0-9a-f])/i.test(encoded)) return;
+  const path = decodePath(encoded);
+  if (/[%:?#\uFFFD]/.test(path) || artifactPathError(path)) return;
+  return { scope, path };
 }
 
 export function linkTarget(url: string): LinkTarget {

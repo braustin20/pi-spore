@@ -48,6 +48,9 @@ export function registerArtifactTools(pi: ExtensionAPI, client: BridgeClient): v
     description:
       "List the artifacts of this workspace and of this project: files that live outside the working copy and Git.",
     promptSnippet: "List this workspace's and this project's artifacts",
+    promptGuidelines: [
+      "Share existing files in chat as [Plan](artifact:project/plans/plan.md) or [Report](artifact:workspace/reports/report.html). Use this chat's own project or workspace and the relative artifact path, never an owner ID. Encode spaces as %20. Links show the current file, not a snapshot.",
+    ],
     parameters: Type.Object({}),
     async execute(_toolCallId, _params, signal) {
       const { workspace, project } = await client.call(ArtifactListAnswer, "artifacts", {

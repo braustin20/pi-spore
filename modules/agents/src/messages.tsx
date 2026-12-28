@@ -7,6 +7,7 @@ import {
   isImageRef,
   type KnowledgeDocument,
   type KnowledgeNote,
+  type LinkedArtifact,
   type RunningTool,
 } from "@pi-spore/shared";
 import { AgentSpore, Chip, cn, Spinner } from "@pi-spore/ui";
@@ -19,10 +20,11 @@ import {
   useCallback,
   useContext,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
-import Markdown, { type Components, defaultUrlTransform } from "react-markdown";
+import Markdown, { type Components, defaultUrlTransform, type UrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
   type ActivityItem,
@@ -36,7 +38,13 @@ import { bashSummary } from "./bash-summary.js";
 import { cardHandoff, type Evidence } from "./card-handoff.js";
 import { agentName } from "./chats.js";
 import { ChatImages, ImageRow, LinkedImage, RemoteImage } from "./images-web.js";
-import { isImagePath, keepFileUrls, linkTarget } from "./links.js";
+import {
+  artifactReference,
+  hasArtifactScheme,
+  isImagePath,
+  keepFileUrls,
+  linkTarget,
+} from "./links.js";
 import { elapsed } from "./working-indicator.js";
 
 const time = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
@@ -141,10 +149,27 @@ export function setFileLink(component: FileLink): void {
 const isMarkdownPath = (path: string) => /\.(md|markdown)$/i.test(path);
 
 /** The workspace of the chat, so a file link can name the folder a relative path is in. */
-const WorkspaceContext = createContext<string | undefined>(undefined);
+const WorkspaceContext = createContext<
+  { workspaceId: string; projectId: string | undefined } | undefined
+>(undefined);
+
+type ArtifactLink = ComponentType<{ artifact: LinkedArtifact }>;
+let ArtifactLinkView: ArtifactLink | undefined;
+
+export function setArtifactLink(component: ArtifactLink) {
+  ArtifactLinkView = component;
+}
 
 function MarkdownLink({ href, children }: { href: string; children: ReactNode }) {
-  const workspaceId = useContext(WorkspaceContext);
+  const source = useContext(WorkspaceContext);
+  const workspaceId = source?.workspaceId;
+  if (!href) return <span>{children}</span>;
+  if (href.startsWith("artifact:")) {
+    const ref = artifactReference(href);
+    const ownerId = ref?.scope === "project" ? source?.projectId : workspaceId;
+    if (!ArtifactLinkView || !workspaceId || !ownerId || !ref) return <span>{children}</span>;
+    return <ArtifactLinkView key={`${ownerId}:${href}`} artifact={{ ...ref, ownerId }} />;
+  }
   const target = linkTarget(href);
   const plain = <a href={href}>{children}</a>;
   if (target.kind !== "local") return plain;
@@ -174,8 +199,9 @@ function MarkdownLink({ href, children }: { href: string; children: ReactNode })
 const MARKDOWN_COMPONENTS: Components = {
   img: ({ src, alt }) => {
     const url = typeof src === "string" ? src : "";
-    const target = linkTarget(url);
     const label = alt ?? "";
+    if (!url) return <span>{label}</span>;
+    const target = linkTarget(url);
     const plain = <a href={url}>{label || url}</a>;
     if (target.kind === "remote")
       return <RemoteImage url={target.url} host={target.host} alt={label} />;
@@ -186,7 +212,12 @@ const MARKDOWN_COMPONENTS: Components = {
   a: ({ href, children }) => <MarkdownLink href={href ?? ""}>{children}</MarkdownLink>,
 };
 
-const urlTransform = (url: string) => keepFileUrls(url, defaultUrlTransform);
+const urlTransform: UrlTransform = (url, key, node) => {
+  if (hasArtifactScheme(url)) {
+    return key === "href" && node.tagName === "a" && url.startsWith("artifact:") ? url : undefined;
+  }
+  return keepFileUrls(url, defaultUrlTransform);
+};
 
 function MarkdownText({ text }: { text: string }) {
   // react-markdown builds React elements and skips raw HTML, so agent output cannot inject markup.
@@ -642,7 +673,8 @@ export function MessageList({
   workspaceId,
   speaker,
   checklist = false,
-  projectId,
+  speakerProjectId,
+  sourceProjectId,
   disclosures,
   history,
   messages,
@@ -658,7 +690,8 @@ export function MessageList({
   workspaceId: string;
   speaker?: Agent;
   checklist?: boolean;
-  projectId?: string;
+  speakerProjectId?: string;
+  sourceProjectId?: string | undefined;
   disclosures?: { revision: string; origin: number; open: Set<string> };
   history?: ChatWindow | undefined;
   messages: readonly ChatMessage[];
@@ -670,6 +703,10 @@ export function MessageList({
   /** What to show under a reply that ends a run. */
   footer?: (message: ChatMessage) => ReactNode;
 }) {
+  const source = useMemo(
+    () => ({ workspaceId, projectId: sourceProjectId }),
+    [workspaceId, sourceProjectId],
+  );
   const start = history?.start ?? 0;
   const [saved] = useState(() =>
     disclosures?.revision === (history?.revision ?? "")
@@ -680,10 +717,10 @@ export function MessageList({
     if (disclosures && history) Object.assign(disclosures, saved);
   }, [disclosures, history, saved]);
   const remember = useDisclosures(saved.open);
-  const identity = speaker && projectId && (
+  const identity = speaker && speakerProjectId && (
     <>
       <AgentSpore
-        projectId={projectId}
+        projectId={speakerProjectId}
         {...(speaker.role === "planner"
           ? { kind: "project" as const }
           : { kind: "workspace" as const, id: workspaceId })}
@@ -794,7 +831,7 @@ export function MessageList({
 
   return (
     <ChatImages agentId={agentId}>
-      <WorkspaceContext value={workspaceId}>
+      <WorkspaceContext value={source}>
         <div data-transcript="" className="flex flex-col gap-5 tracking-[-0.01em]">
           {rows.map((row, index) => {
             const body = renderRow(row, index);

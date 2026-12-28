@@ -288,7 +288,8 @@ not built in v1.
   specs, briefs, diffs, reports, verdicts, routing records, test proofs) and per project (decisions, spikes, notes
   shared by its workspaces). A workspace artifact can be promoted to its project (ADR 0070).
 - R14.2 Markdown is rendered. Images are shown. HTML is previewed in a sandboxed frame. The same viewer shows
-  Markdown and image files inside the repository.
+  Markdown and image files inside the repository. A chat can link to a current artifact of its workspace or
+  project. The user can preview it in place or download the original (ADR 0267).
 - R14.3 Artifacts are kept after archive.
 - R14.4 Agents write, read, and list artifacts through tools, limited to their own workspace and its project.
   Only the active Project Agent can also list and read artifacts of other retained workspaces in that project,

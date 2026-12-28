@@ -1,5 +1,18 @@
 import Type, { type Static } from "typebox";
 
+export function artifactPathError(path: string): string | undefined {
+  if (!path) return "it is empty";
+  if (path.length > 255) return "it is longer than 255 characters";
+  if (path.includes("\\")) return "use / between folders, not \\";
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are exactly what this refuses
+  if (/[\x00-\x1f\x7f]/.test(path)) return "it has a control character";
+  if (path.startsWith("/")) return "it must be relative";
+  for (const segment of path.split("/")) {
+    if (!segment) return "it has an empty folder name";
+    if (segment === "." || segment === "..") return `it has a "${segment}" folder name`;
+  }
+}
+
 /** Where an artifact lives: with one workspace, or with its project. */
 export const ArtifactScope = Type.Union([Type.Literal("workspace"), Type.Literal("project")]);
 export type ArtifactScope = Static<typeof ArtifactScope>;

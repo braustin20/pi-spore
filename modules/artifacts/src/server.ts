@@ -9,6 +9,7 @@ import { readFileInside } from "@pi-spore/module-api/node";
 import {
   type ArtifactInfo,
   type ArtifactsEvent,
+  artifactPathError,
   OpenArtifactFolderRequest,
   PromoteArtifactRequest,
   parseJsonBody,
@@ -78,8 +79,6 @@ export function createFolderOpener(platform: NodeJS.Platform): (folder: string) 
   };
 }
 
-const MAX_PATH_CHARS = 255;
-
 /** What the viewer shows: Markdown and images only, so `.env` and other repo files stay unreadable. */
 const VIEW_TYPES: Readonly<Record<string, string>> = {
   ".md": "text/markdown; charset=utf-8",
@@ -123,17 +122,8 @@ function byteHeaders(name: string, bytes: Uint8Array): Record<string, string> {
 
 /** One rule for every artifact path, so a path can never name a place outside the owner's folder. */
 function checkPath(path: string): void {
-  const bad = (why: string) => new ApiError(400, "bad_path", `Bad artifact path "${path}": ${why}`);
-  if (path === "") throw bad("it is empty");
-  if (path.length > MAX_PATH_CHARS) throw bad(`it is longer than ${MAX_PATH_CHARS} characters`);
-  if (path.includes("\\")) throw bad("use / between folders, not \\");
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are exactly what this refuses
-  if (/[\x00-\x1f\x7f]/.test(path)) throw bad("it has a control character");
-  if (path.startsWith("/")) throw bad("it must be relative");
-  for (const segment of path.split("/")) {
-    if (segment === "") throw bad("it has an empty folder name");
-    if (segment === "." || segment === "..") throw bad(`it has a "${segment}" folder name`);
-  }
+  const why = artifactPathError(path);
+  if (why) throw new ApiError(400, "bad_path", `Bad artifact path "${path}": ${why}`);
 }
 
 function evidencePath(path: string): boolean {

@@ -376,6 +376,7 @@ section, update this map in the same change.
   0244, 0250, 0253, 0263 and 0264.
 - [0266](decisions/0266-google-ultra-allowance.md): Route around confirmed Google AI Ultra monthly exhaustion.
   Accepted; amends 0141 and 0208.
+- [0267](decisions/0267-chat-artifact-links.md): Resolve artifact links in the source chat. Accepted.
 
 ## Hermes operator docs
 

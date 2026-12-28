@@ -784,7 +784,7 @@ describe("chat panels", () => {
       window.dispatchEvent(new Event("focus"));
     });
     expect(send).not.toHaveBeenCalled();
-    expect(get.mock.calls).toEqual([["agents/stage"]]);
+    expect(get.mock.calls).toEqual([["agents/stage"], ["workspaces/lane"]]);
     expect(topics).toEqual(["agent-recent:stage"]);
   });
 

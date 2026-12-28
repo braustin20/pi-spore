@@ -11,20 +11,14 @@ import {
   type Workspace,
 } from "@pi-spore/shared";
 import { Button, ContentDialog, EmptyState, ListRow, Notice, SectionLabel } from "@pi-spore/ui";
-import { FileText } from "lucide-react";
+import { ChevronRight, FileCode, FileText } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
-import { ArtifactView } from "./viewer.js";
+import { ArtifactDialog, ArtifactThumbnail, ArtifactView, formatBytes, kindOf } from "./viewer.js";
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KiB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
-}
-
 const fileUrl = (artifact: Pick<ArtifactInfo, "scope" | "ownerId" | "path">) =>
-  `artifacts/${artifact.scope === "workspace" ? "workspaces" : "projects"}/${artifact.ownerId}/file?path=${encodeURIComponent(artifact.path)}`;
+  `artifacts/${artifact.scope === "workspace" ? "workspaces" : "projects"}/${encodeURIComponent(artifact.ownerId)}/file?path=${encodeURIComponent(artifact.path)}`;
 
 function ArtifactRow({
   artifact,
@@ -256,6 +250,105 @@ function QuestionArtifactLink({
   );
 }
 
+function ChatArtifact({ artifact }: { artifact: LinkedArtifact }) {
+  const { path } = artifact;
+  const source = fileUrl(artifact);
+  const scope = artifact.scope === "project" ? "Project" : "Workspace";
+  const name = path.split("/").at(-1) ?? path;
+  const kind = kindOf(name);
+  const preview = kind === "html" || kind === "image";
+  const Icon = kind === "html" ? FileCode : FileText;
+  return (
+    <span className="relative my-2.5 block overflow-hidden rounded-[13px] border border-line bg-panel hover:border-muted">
+      {preview && <ArtifactThumbnail source={source} name={name} />}
+      <ArtifactDialog source={source} name={name} scope={scope}>
+        <button
+          type="button"
+          title={path}
+          className="flex min-h-16 w-full cursor-pointer items-center gap-2.5 px-3.5 py-2 text-left text-[13px] leading-5 text-fg after:absolute after:inset-0 focus-visible:-outline-offset-2 max-sm:px-2.5"
+        >
+          <Icon
+            aria-hidden="true"
+            className={
+              preview
+                ? "size-[17px] shrink-0 text-accent-strong"
+                : "size-[17px] shrink-0 text-muted"
+            }
+          />
+          <span className="min-w-0 flex-1">
+            <bdi className="block font-medium [overflow-wrap:anywhere]">{name}</bdi>
+            <span className="block text-xs text-muted">{scope} artifact</span>
+          </span>
+          <span className="flex items-center gap-1 font-medium text-accent-strong">
+            {preview ? "Open" : "Read"}
+            <ChevronRight aria-hidden="true" className="size-3" />
+          </span>
+        </button>
+      </ArtifactDialog>
+    </span>
+  );
+}
+
+function ProjectArtifacts({ workspace, phone }: { workspace: Workspace; phone: boolean }) {
+  const api = useApi();
+  const [files, setFiles] = useState<ArtifactInfo[]>();
+  useEffect(
+    () =>
+      api.subscribe(`artifacts:${workspace.id}`, (raw) => {
+        const { project } = parse(ArtifactsEvent, raw, "project artifacts");
+        setFiles(
+          project.filter(
+            (file) => file.scope === "project" && file.ownerId === workspace.projectId,
+          ),
+        );
+      }),
+    [api, workspace.id, workspace.projectId],
+  );
+  return (
+    <section
+      aria-label="Project artifacts"
+      className={phone ? "py-2" : "mt-5 border-t border-line pt-4"}
+    >
+      {!phone && (
+        <h3 className="m-0 mb-1 flex items-center gap-2 text-sm font-semibold">
+          Artifacts
+          {files && (
+            <span className="rounded-md bg-raised px-1.5 text-xs font-normal text-muted">
+              {files.length}
+            </span>
+          )}
+        </h3>
+      )}
+      {!files?.length && (
+        <span className="text-muted">
+          {files ? "No project artifacts yet." : "Loading artifacts…"}
+        </span>
+      )}
+      <div className={phone ? undefined : "max-h-56 overflow-y-auto [scrollbar-width:thin]"}>
+        {files?.map((file) => (
+          <ArtifactDialog
+            key={file.path}
+            source={fileUrl(file)}
+            name={file.path.split("/").at(-1) ?? file.path}
+            scope="Project"
+            back={phone ? "Back to list" : "Back to chat"}
+          >
+            <button
+              type="button"
+              title={file.path}
+              className="flex min-h-11 w-full cursor-pointer items-center gap-2 rounded-lg text-left hover:bg-raised"
+            >
+              <FileText className="size-4 shrink-0 text-accent-strong" />
+              <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{file.path}</span>
+              <ChevronRight className="size-3 shrink-0 text-muted" />
+            </button>
+          </ArtifactDialog>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 export const artifactsWeb: WebModule = {
   id: "artifacts",
   requires: ["workspaces", "agents", "attention"],
@@ -268,7 +361,10 @@ export const artifactsWeb: WebModule = {
       wide: true,
       component: ArtifactsTab,
     });
-    host.use(AgentsWebKey).setFileLink(FileLink);
+    const agents = host.use(AgentsWebKey);
+    agents.setFileLink(FileLink);
+    agents.setArtifactLink(ChatArtifact);
+    agents.setProjectArtifacts(ProjectArtifacts);
     host.use(AttentionWebKey).setArtifactLink(QuestionArtifactLink);
   },
 };
