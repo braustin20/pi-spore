@@ -1810,6 +1810,12 @@ it.each([false, true])(
     const certified = await evidence();
     const body = "Detailed scope ".repeat(700);
     const { ref, read, inspect, decide } = await propose(body);
+    const [snapshot] = (await server.events.snapshot(`agent:${adviser.agentId}`)) as {
+      chat: { queue: { followUp: string[] } };
+    }[];
+    expect(snapshot?.chat.queue.followUp.filter((text) => text.includes(ref.approvalId))).toEqual([
+      expect.stringContaining("Task PR proposal"),
+    ]);
     expect(await onlyProposal(server)).toMatchObject({ ...ref, state: "pending" });
     await launch(true, 409);
     await json(

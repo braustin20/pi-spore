@@ -161,7 +161,8 @@ export function registerDelegatedNotices(host: ServerHost) {
     if (!delegations.cardIds(workspaceId).length) return;
     if (!agents.inWorkspace(workspaceId).some((a) => a.id === agentId && worker(a))) return;
     if (!runId) suppressReport(agentId);
-    notify(workspaceId, kind, id, runId ? { runId } : turns.get(agentId));
+    // A pending task PR already sent the planner its inspection request.
+    if (kind !== "task-pr") notify(workspaceId, kind, id, runId ? { runId } : turns.get(agentId));
   });
 
   agents.onChange((agentId, change, settled, queue) => {

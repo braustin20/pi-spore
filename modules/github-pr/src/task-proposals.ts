@@ -421,8 +421,12 @@ export function registerTaskProposals(
           continue;
         }
         const delivery = row.delivery_id && agents.deliveryState(row.delivery_id);
-        if (!delivery || delivery === "failed" || delivery === "missing" || !live(row))
-          finish(row, unavailable);
+        if (!delivery || delivery === "failed" || delivery === "missing")
+          finish(
+            row,
+            "The task PR inspection request could not be delivered to the Project Agent.",
+          );
+        else if (!live(row)) finish(row, unavailable);
         else if (row.requester_id === event?.ended && event.stopped)
           finish(row, "Requesting chat stopped.");
         else if (row.planner_id === event?.ended && (event.stopped || delivery === "done"))

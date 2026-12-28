@@ -31,7 +31,7 @@ export interface Questions {
   onFiled(
     listener: (
       caller: BridgeCaller,
-      kind: "question" | "approval",
+      kind: "question" | "approval" | "task-pr",
       id: string,
       pipelineRunId?: string,
     ) => void,
@@ -169,6 +169,7 @@ export interface Approvals {
       subject: Static<S>;
       pipelineRunId?: string;
     },
+    beforeNotify?: (approval: Approval) => void,
   ): Approval;
 }
 
