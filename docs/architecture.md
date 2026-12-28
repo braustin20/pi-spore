@@ -2378,8 +2378,25 @@ Requirements R9.
   - Before a send, changed tips can require fresh review. The user can `POST /api/github-pr/proposals/:id/withdraw`
     with `{ version }` on a pending proposal or one released after failed verification. Check the same live grant,
     clean checkout, destination and forward base ancestry. Only changed tips qualify. Retire the old approval as
-    `superseded`, not declined. No review starts automatically. A new proposal needs another cumulative certificate,
-    complete inspection and its own decision. A decline, takeover, referral or sent revision cannot use this route.
+    `superseded`, not declined. User withdrawal does not start review. A new proposal needs another cumulative
+    certificate, complete inspection and its own decision. A decline, takeover, referral or sent revision cannot
+    use this route.
+  - **Automatic base recovery** ([ADR 0268](decisions/0268-task-pr-base-recovery.md)). During final review,
+    filing, inspection (including cached pages) and decision, distinguish a forward base move from unavailable
+    evidence, lookup failure or other drift. Only an unpublished, unclaimed task with the original active owner,
+    grant, scope, destination, clean head and intact evidence qualifies. Verify the old base is an ancestor of
+    the new one and use `git merge-tree --write-tree` on the pinned base and head. Require a clean result that
+    changes the base tree. Do not check out, merge or push anything.
+    - One row per task workspace in `github_pr_recovery` reserves the branch and records the attempt across
+      restart. Task PR activity shows the phase and reason. Supersede any pending proposal in the reservation
+      transaction, cancel delivery and discard the inspection. A `github-pr.task-review` job rechecks the source
+      and starts the same pipeline in review-only mode for the workspace orchestrator or run coordinator. The
+      start transaction records its ID. Keep legacy plan checks, lane integration, test manifests, proof and
+      artifact versions, reviewer settings and gate definitions. Run independent review and all gates again.
+    - On success refile through the original workspace or run request with the same text and fresh evidence.
+      Without a proposal yet, tell the owner to file normally. Require a new version, delivery, complete read
+      from offset zero and new decision. A conflict, second move, failed verification or stopped review cannot
+      trigger another automatic run. The reservation is separate from a publication claim.
   - `receiveTaskPr` records a claim in `github_pr_task_sends` and starts a durable `github-pr.task-send` job in
     the decision transaction. One target (repository and branch) can have one claim. An in-process reservation
     covers ordinary publication through adoption. The Git provider checks other pushes too, including `push_line`
@@ -3053,7 +3070,8 @@ R11.
     slice structure, lanes, and corrective work within the approved task scope. Pre-upgrade grants without
     `directStart` preserve their original plan-confirmation, amendment, and replacement-prefix rules (ADR 0254,
     ADR 0264).
-  - `TaskPrReviewsKey.taskPrEvidence(workspaceId, expectedDigest?, acceptance?)` certifies either a clean passing
+  - `TaskPrReviewsKey.taskPrEvidence(workspaceId, expectedDigest?, acceptance?, issue?)` reports a verified base
+    advance separately from usable evidence. It certifies either a clean passing
     cumulative review or a single-pass review where a `revise` verdict or completed nonzero nonmandatory local-only
     diagnostic is validly documented under the responsible agent's identity. Original verdicts, findings, worker
     summaries, responsible-agent explanations, and local diagnostic notes are included in the Project Agent's

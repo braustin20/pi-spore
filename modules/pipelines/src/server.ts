@@ -66,6 +66,7 @@ import {
   PipelinesKey,
   type PrRevision,
   type StartRunRequest,
+  type TaskBaseAdvance,
   TaskPrReviewsKey,
 } from "./contract.js";
 import { type AddedLines, type DiffRender, NO_DIFF, renderDiff } from "./diff.js";
@@ -86,7 +87,7 @@ import {
   supportsReview,
 } from "./pr-review.js";
 
-import { taskPlanId, taskReviews, unavailable } from "./task-review.js";
+import { TaskVerificationError, taskPlanId, taskReviews, unavailable } from "./task-review.js";
 
 export * from "./contract.js";
 
@@ -273,7 +274,9 @@ interface RunRow {
 }
 
 // The work's plan receipt survives even when a fix invalidates the review.
-const storedPr = (run: RunRow): (Partial<PrReview> & { planId?: string }) | undefined =>
+const storedPr = (
+  run: RunRow,
+): (Partial<PrReview> & { planId?: string; taskIssue?: string }) | undefined =>
   run.pr_review ? JSON.parse(run.pr_review) : undefined;
 const prOf = (run: RunRow): PrReview | undefined => {
   const record = storedPr(run);
@@ -1058,6 +1061,10 @@ export const pipelinesModule: ServerModule = {
         `Pipeline run ${ended.id} on ${workspaceLabel(ended.workspaceId)} ended ${ended.state}.`,
       ];
       if (ended.message) lines.push(ended.message);
+      if (prOf(requireRun(ended.id))?.task?.advancedTo)
+        lines.push(
+          "The task PR base advanced. This review cannot authorize publication. Check task recovery status before filing.",
+        );
       lines.push(...retries);
       const reviews: string[] = [];
       for (const stage of ended.stages.filter(isReviewer)) {
@@ -1541,6 +1548,11 @@ export const pipelinesModule: ServerModule = {
         if (review.only) throw unavailable();
         savePr(run);
       }
+      if (
+        review?.task?.replacementFor &&
+        JSON.stringify(snapshot) !== requireRun(review.task.replacementFor.runId).gate_snapshot
+      )
+        throw unavailable();
       if (review?.legacyRecovery && snapshot && snapshot.head !== review.headId)
         throw invalidRecovery();
       if (review?.conflict && (!snapshot || snapshot.head !== review.headId))
@@ -1658,9 +1670,10 @@ export const pipelinesModule: ServerModule = {
       return { line, base, headId };
     };
 
-    const savePr = (run: RunRow, review?: PrReview) => {
+    const savePr = (run: RunRow, review?: PrReview, taskIssue?: string) => {
       const planId = storedPr(run)?.planId;
-      run.pr_review = review || planId ? JSON.stringify({ ...review, planId }) : null;
+      run.pr_review =
+        review || planId || taskIssue ? JSON.stringify({ ...review, planId, taskIssue }) : null;
       host.store.run("UPDATE pipelines_runs SET pr_review = ? WHERE id = ?", run.pr_review, run.id);
     };
 
@@ -1681,18 +1694,23 @@ export const pipelinesModule: ServerModule = {
         if (review.conflict && (!review.headId || review.legacyRecovery))
           await verifyResolution(run, review, current.headId);
         if (review.task) {
-          await tasks.verify(
+          const moved = await tasks.verify(
             { workspaceId: run.workspace_id, agentId: review.agentId },
             review.task,
             current.headId,
+            true,
           );
           review.task.initialHead = current.headId;
+          if (moved && !review.task.advancedTo) {
+            review.task.advancedTo = moved;
+            savePr(run, review);
+          }
         }
         review.headId = current.headId;
       } catch (error) {
         if (review.only || review.conflict)
           return { next: null, commit: () => endRun(run.id, "failed", (error as Error).message) };
-        savePr(run);
+        savePr(run, undefined, error instanceof TaskVerificationError ? error.message : undefined);
       }
     };
 
@@ -1829,6 +1847,19 @@ export const pipelinesModule: ServerModule = {
           run.id,
         );
         if (!isDeepStrictEqual(task.material, material)) throw unavailable();
+        if (task.replacementFor) {
+          const source = requireRun(task.replacementFor.runId);
+          const prior = prOf(source)?.task;
+          if (
+            !prior ||
+            prior.digest !== task.replacementFor.digest ||
+            source.gate_snapshot !== run.gate_snapshot ||
+            !isDeepStrictEqual(prior.reviewers, task.reviewers) ||
+            !isDeepStrictEqual(prior.material?.proofs, material.proofs) ||
+            !isDeepStrictEqual(prior.material?.sessions, material.sessions)
+          )
+            throw unavailable();
+        }
         const settings = await loadSettings(host.home.root);
         for (const stage of stagesOf(run).filter(isReviewer)) {
           const configured = await reviewerModel(stage, settings);
@@ -2154,9 +2185,14 @@ export const pipelinesModule: ServerModule = {
           if (members.some(({ model }) => !model))
             throw new Error("Set a model for every PR reviewer");
           if (!review.conflict) await checkPrAuthors(run, review);
-          if (review.task)
-            for (const { stage, model } of members)
+          if (review.task) {
+            const previous = review.task.replacementFor;
+            const pinned = previous && prOf(requireRun(previous.runId))?.task?.reviewers;
+            for (const { stage, model } of members) {
+              if (previous && pinned?.[stage.name] !== model) throw unavailable();
               review.task.reviewers[stage.name] = model as string;
+            }
+          }
         });
         if (refused) return refused;
       }
@@ -3005,6 +3041,19 @@ export const pipelinesModule: ServerModule = {
         next: null,
         commit: () => {
           if (complete) {
+            const review = prOf(run);
+            const task = review?.task;
+            if (task?.advancedTo && task.digest && review?.headId) {
+              tasks.advanced({
+                workspaceId: run.workspace_id,
+                agentId: run.asking_agent_id,
+                runId: run.id,
+                headId: review.headId,
+                digest: task.digest,
+                oldBase: task.remote.baseOid,
+                newBase: task.advancedTo,
+              });
+            }
             endRun(run.id, "passed");
             return;
           }
@@ -3550,6 +3599,7 @@ export const pipelinesModule: ServerModule = {
       workspaceId: string,
       request: StartRunRequest,
       source: "user" | "agent",
+      recovery?: { advance: TaskBaseAdvance; started(id: string): void },
     ): Promise<PipelineRun> => {
       const workspace = workspaces.get(workspaceId);
       if (workspace.planner) {
@@ -3687,6 +3737,38 @@ export const pipelinesModule: ServerModule = {
         eligible && !conflict && !request.review && source === "agent" && !laneLookup?.(workspaceId)
           ? await tasks.prepare(caller, request, entry.stages)
           : undefined;
+      if (recovery) {
+        const { advance } = recovery;
+        const previous = latest && prOf(latest);
+        const task = candidate?.task;
+        if (
+          !latest ||
+          latest.id !== advance.runId ||
+          !previous?.task ||
+          !task ||
+          previous.task.replacementFor ||
+          previous.task.digest !== advance.digest ||
+          previous.agentId !== askingAgentId ||
+          previous.headId !== advance.headId ||
+          previous.task.remote.baseOid !== advance.oldBase ||
+          candidate.headId !== advance.headId ||
+          task.remote.kind !== "open" ||
+          task.remote.baseOid !== advance.newBase ||
+          task.remote.baseAncestor !== advance.oldBase ||
+          latest.source !== entry.source ||
+          latest.hash !== entry.hash ||
+          latest.stages !== JSON.stringify(entry.stages)
+        )
+          throw unavailable();
+        const checked = await verifyPr(latest, previous);
+        if (!("evidence" in checked) || checked.evidence.digest !== advance.digest)
+          throw unavailable();
+        await verifySnapshot(latest);
+        if ((await tasks.verify(caller, previous.task, advance.headId, true)) !== advance.newBase)
+          throw unavailable();
+        task.replacementFor = advance;
+        task.versions = { ...previous.task.versions };
+      }
       if (!conflict && latest && latest.state !== "passed") {
         const latestReview = prOf(latest);
         if (latestReview?.legacyRecovery) {
@@ -3756,6 +3838,15 @@ export const pipelinesModule: ServerModule = {
         : undefined;
       const runId = host.store.transaction(() => {
         requireNoActiveRun(workspace.id);
+        if (
+          (!recovery && tasks.recovering(workspaceId)) ||
+          (recovery && newestRun(workspaceId)?.pr_review !== latest?.pr_review)
+        )
+          throw new ApiError(
+            409,
+            "task_review_changed",
+            "The task review is reserved or changed. Check task PR recovery status.",
+          );
         if (!conflict && latest && prOf(latest)?.legacyRecovery) requireNewest(latest);
         if (legacyOffer) {
           const current = workspaces.get(workspace.id);
@@ -3849,6 +3940,7 @@ export const pipelinesModule: ServerModule = {
           review || planId ? JSON.stringify({ ...review, planId }) : null,
         );
         if (!legacyOffer) {
+          recovery?.started(id);
           host.jobs.start(STAGE_JOB, { runId: id, stageIndex }, { key: workspace.id });
           return id;
         }
@@ -3981,7 +4073,21 @@ export const pipelinesModule: ServerModule = {
     host.provide(PipelinesKey, api);
     host.provide(TaskPrReviewsKey, {
       setTaskPrReader: tasks.register,
-      async taskPrEvidence(workspaceId, expectedDigest, acceptance) {
+      async reviewAdvance(advance, started) {
+        const source = requireRun(advance.runId);
+        const task = prOf(source)?.task;
+        if (
+          !task ||
+          source.workspace_id !== advance.workspaceId ||
+          source.asking_agent_id !== advance.agentId
+        )
+          throw unavailable();
+        await start(advance.workspaceId, tasks.replacementRequest(task, viewOf(source)), "agent", {
+          advance,
+          started,
+        });
+      },
+      async taskPrEvidence(workspaceId, expectedDigest, acceptance, issue) {
         try {
           const run = newestRun(workspaceId);
           if (
@@ -3991,18 +4097,48 @@ export const pipelinesModule: ServerModule = {
           )
             return;
           const review = prOf(run);
-          if (
-            !review?.task ||
-            !review.headId ||
-            (expectedDigest !== undefined && expectedDigest !== review.task.digest) ||
-            (!acceptance && !review.task.digest)
-          )
+          if (!review?.task || !review.headId || (!acceptance && !review.task.digest)) {
+            issue?.({
+              reason:
+                storedPr(run)?.taskIssue ??
+                "Missing cumulative task PR review evidence. Review the final commit and run all gates.",
+            });
             return;
+          }
+          if (expectedDigest !== undefined && expectedDigest !== review.task.digest) {
+            issue?.({ reason: "The task PR review changed since this proposal was filed." });
+            return;
+          }
           const checked = await verifyPr(run, review, acceptance ? { acceptance } : {});
           if (!("evidence" in checked)) return;
           await verifySnapshot(run);
-          await tasks.verify({ workspaceId, agentId: review.agentId }, review.task, review.headId);
-          if (newestRun(workspaceId)?.id !== run.id) return;
+          const newBase = await tasks.verify(
+            { workspaceId, agentId: review.agentId },
+            review.task,
+            review.headId,
+            !!issue,
+          );
+          const latest = newestRun(workspaceId);
+          if (latest?.id !== run.id || latest.pr_review !== run.pr_review) return;
+          if (newBase) {
+            tasks.replacementRequest(review.task, viewOf(run));
+            issue?.({
+              reason: "The task PR base advanced. Fresh review is required.",
+              ...(review.task.digest === checked.evidence.digest &&
+                !checked.changedDecision && {
+                  advance: {
+                    workspaceId,
+                    agentId: review.agentId,
+                    runId: run.id,
+                    digest: review.task.digest,
+                    headId: review.headId,
+                    oldBase: review.task.remote.baseOid,
+                    newBase,
+                  },
+                }),
+            });
+            return;
+          }
           applyDecision(
             run,
             checked.evidence.decision,
@@ -4011,7 +4147,13 @@ export const pipelinesModule: ServerModule = {
             checked.evidence.digest,
           );
           return checked.evidence;
-        } catch {
+        } catch (error) {
+          issue?.({
+            reason:
+              error instanceof TaskVerificationError
+                ? error.message
+                : "The task PR revision, review or required evidence changed or is unavailable.",
+          });
           return undefined;
         }
       },

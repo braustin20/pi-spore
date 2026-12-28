@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { AgentsKey } from "@pi-spore/mod-agents/server";
 import type { TaskPrClaim } from "@pi-spore/mod-github-pr/server";
 import { CardsKey } from "@pi-spore/mod-kanban/server";
-import { TaskPrReviewsKey } from "@pi-spore/mod-pipelines/server";
+import { PipelinesKey, TaskPrReviewsKey } from "@pi-spore/mod-pipelines/server";
 import { RunsKey } from "@pi-spore/mod-runs/server";
 import { WorkspacesKey } from "@pi-spore/mod-workspaces/server";
 import type { BridgeCaller, Exec, ExecOptions, ServerHost } from "@pi-spore/module-api";
@@ -20,6 +20,7 @@ import type {
   TaskPrPage,
   TaskPrPreview,
   TaskPrProposalStatus,
+  TaskPrRecord,
   TaskUpdate,
 } from "@pi-spore/shared";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -460,6 +461,7 @@ function fakePublication() {
     discoveries: 0,
     views: 0,
     beforePush: () => {},
+    lookup: async () => {},
     afterPush: async () => {},
     seed(line: string, title: string, body: string, base: string): string {
       const prUrl = `${url}/pull/7`;
@@ -484,6 +486,7 @@ function fakePublication() {
     exec: (async (command: string, args: string[], options: ExecOptions) => {
       const ok = (value: unknown) => ({ code: 0, stderr: "", stdout: JSON.stringify(value) });
       if (command === "git") {
+        if (args.includes("ls-remote")) await gh.lookup();
         if (args.includes("push")) gh.beforePush();
         const result = await exec(
           command,
@@ -658,6 +661,7 @@ async function taskReviewFixture(
   receiver: boolean | ReturnType<typeof fakePublication> = true,
   options: {
     home?: boolean;
+    direct?: boolean;
     initialAnswer?: "yes" | "no" | "feedback";
     reviewFinding?: "minor" | "blocking";
   } = {},
@@ -787,7 +791,7 @@ async function taskReviewFixture(
     "SELECT binding FROM kanban_pr_grants WHERE workspace_id = ?",
     workspaceId,
   );
-  if (grantRow) {
+  if (grantRow && !options.direct) {
     const { directStart: _drop, ...legacy } = JSON.parse(grantRow.binding) as Record<
       string,
       unknown
@@ -862,7 +866,9 @@ async function taskReviewFixture(
     };
   };
   let endPlanner!: (requestId: string) => Promise<void>;
-  if (run || options.home) {
+  if (options.direct) {
+    endPlanner = await busy(server, adviser.agentId);
+  } else if (run || options.home) {
     const initial = await submitHome(input, "home");
     const answer =
       options.initialAnswer === "feedback"
@@ -1018,6 +1024,14 @@ async function taskReviewFixture(
           answers: [{ type: "confirm", yes: true }],
         }),
       );
+    },
+    advanceClean: () => {
+      writeFileSync(join(folder, "other.txt"), `${baseOid}\n`);
+      git(folder, "add", "other.txt");
+      git(folder, "commit", "-qm", "Merge unrelated work");
+      baseOid = git(folder, "rev-parse", "HEAD");
+      git(folder, "push", "-q", "origin", `${baseOid}:refs/heads/main`);
+      return baseOid;
     },
     advance: () => {
       baseOid = edit(folder, "upstream");
@@ -1674,6 +1688,238 @@ it("locks an ambiguous merge across restart without retrying", { timeout: 30000 
   expect(gh.writes).toHaveLength(3);
 });
 
+it.each(["review", "page", "decision"])(
+  "recovers a clean base advance during %s with one independent review and a fresh decision",
+  { timeout: 30000 },
+  async (window) => {
+    const gh = fakePublication();
+    const fx =
+      window === "page"
+        ? await integratedTask(gh)
+        : await taskReviewFixture("ordinary", gh, { direct: true });
+    const { server, origin, adviser, host, path } = fx;
+    const pipelines = host.use(PipelinesKey);
+    const history = () => pipelines.runsOf(origin.workspaceId);
+    const head = fx.run ? git(path, "rev-parse", "HEAD") : fx.edit(path, "cache");
+    if (!fx.run) await fx.launch(false);
+    let base = "";
+    const body = "Review these keys. ".repeat(500);
+    let old: Awaited<ReturnType<typeof fx.propose>> | undefined;
+    if (window === "review") {
+      gh.lookup = async () => {
+        const run = history()[0];
+        if (!base && run?.state === "running" && run.turns.some((t) => t.kind === "review"))
+          base = fx.advanceClean();
+      };
+      await fx.launch(true);
+      expect(base).not.toBe("");
+    } else {
+      old = await fx.propose(body);
+      if (window === "page") await json(await old.read(0));
+      else await old.inspect();
+      base = fx.advanceClean();
+      const { read, decide } = old;
+      const trigger = window === "page" ? () => read(8192) : () => decide();
+      const responses = await Promise.all([trigger(), trigger()]);
+      for (const response of responses) await json(response, 409);
+      expect(
+        (
+          await json<{ approval: Approval }>(
+            await server.request("GET", `/api/attention/approvals/${old.ref.approvalId}`),
+          )
+        ).approval.state,
+      ).toBe("superseded");
+    }
+    const count = window === "review" ? 3 : 2;
+    await until(() => history().length === count);
+    const [replacement] = history();
+    if (!replacement) throw new Error("Missing fresh review");
+    const fresh = await untilEnded(server, replacement.id);
+    expect(fresh.state, fresh.message).toBe("passed");
+    expect(fresh.workerAgentId).toBeUndefined();
+    expect(fresh.turns.map((t) => t.kind)).toEqual(["review", "review"]);
+    expect(fresh.gateRuns).toMatchObject([{ state: "passed" }]);
+    expect(fresh.stages.flatMap((s) => s.gates ?? [])).toEqual(["check", "test"]);
+    if (!old) {
+      await until(
+        async () => (await recoveryStatus(server, origin))?.event === "recovery · complete",
+      );
+      expect(await fx.evidence()).toMatchObject({
+        headId: head,
+        remote: { baseOid: base },
+        pipeline: { id: fresh.id },
+      });
+      await fx.propose(body);
+    }
+    await until(async () =>
+      (await inbox(server)).items.some(
+        (i) => i.kind === "approval" && i.approval.taskPr?.state === "pending",
+      ),
+    );
+    const { approvalId, version } = await onlyProposal(server);
+    expect(version).not.toBe(old?.ref.version);
+    await queued(server, adviser.agentId, `Task PR proposal ${approvalId}`);
+    if (old) await json(await old.decide(), 409);
+    const read = (offset: number) =>
+      post(server, adviser, { approvalId, version, offset }, "", "task-pr/read");
+    await json(await read(8192), 400);
+    expect(gh.writes).toEqual([]);
+    let offset: number | undefined = 0;
+    let packet = "";
+    while (offset !== undefined) {
+      const page: TaskPrPage = await json(await read(offset));
+      packet += page.text;
+      offset = page.nextOffset;
+    }
+    for (const expected of [body, base, fresh.id, head]) expect(packet).toContain(expected);
+    const decide = () =>
+      post(
+        server,
+        adviser,
+        { approvalId, version, decision: "open", reason: "Inspected again", callId: "fresh" },
+        "",
+        "task-pr/decide",
+      );
+    await json(await decide());
+    await json(await decide());
+    await publication(server, approvalId, "opened");
+    expect(gh.writes).toHaveLength(2);
+    expect(history()).toHaveLength(count);
+  },
+);
+
+async function recoveryStatus(server: TestServer, { workspaceId }: BridgeCaller) {
+  const { activity } = await json<TaskPrRecord>(
+    await server.request("POST", `/api/kanban/workspaces/${workspaceId}/task-pr/status`, {}),
+  );
+  return activity.find((a) => a.event.startsWith("recovery"));
+}
+
+it("resumes a reserved review once after restart and stops on another base move", {
+  timeout: 30000,
+}, async () => {
+  const gh = fakePublication();
+  const { server, home, origin, propose, advanceClean, adviser } = await ordinaryProposal(gh);
+  const old = await propose();
+  await old.inspect();
+  advanceClean();
+  server.services.jobs.stop();
+  await json(await old.decide(), 409);
+  expect(await recoveryStatus(server, origin)).toMatchObject({ event: "recovery · queued" });
+  await json(
+    await server.request("POST", `/api/github-pr/workspaces/${origin.workspaceId}/push`, {
+      confirm: true,
+    }),
+    409,
+  );
+  await servers.pop()?.agents.manager().stopAll();
+  server.close();
+  const approve = { summary: "Fresh review", verdict: "approve" };
+  const restarted = await start({
+    home,
+    firstId: 1000,
+    exec: gh.exec,
+    timer,
+    env: {
+      ...scriptEnv({ reviewer: [approve, approve], "adversarial-reviewer": [approve, approve] }),
+      FAKE_PI_RECORD: launches(),
+    },
+    roleDefaults: async (role) =>
+      role.endsWith("reviewer") ? { provider: "fake", modelId: "strong" } : {},
+  });
+  await busy(restarted, adviser.agentId);
+  await until(
+    async () => (await recoveryStatus(restarted, origin))?.event === "recovery · complete",
+    12000,
+  );
+  const { approvalId, version } = await onlyProposal(restarted);
+  expect(approvalId).not.toBe(old.ref.approvalId);
+  await queued(restarted, adviser.agentId, `Task PR proposal ${approvalId}`);
+  advanceClean();
+  await json(
+    await post(restarted, adviser, { approvalId, version, offset: 0 }, "", "task-pr/read"),
+    409,
+  );
+  expect(await onlyProposal(restarted)).toMatchObject({
+    state: "manual",
+    reason: expect.stringContaining("again"),
+  });
+  const { runs } = await json<{ runs: PipelineRun[] }>(
+    await restarted.request("GET", `/api/pipelines/workspaces/${origin.workspaceId}/runs`),
+  );
+  expect(runs).toHaveLength(2);
+  expect(gh.writes).toEqual([]);
+});
+
+it("honors revocation during the replacement review scheduled at filing", {
+  timeout: 20000,
+}, async () => {
+  const gh = fakePublication();
+  const { server, origin, host, advanceClean, propose } = await ordinaryProposal(gh);
+  const runs = () => host.use(PipelinesKey).runsOf(origin.workspaceId);
+  advanceClean();
+  gh.lookup = async () => {
+    if (runs().length !== 2) return;
+    gh.lookup = async () => {};
+    await json(
+      await server.request(
+        "POST",
+        `/api/kanban/workspaces/${origin.workspaceId}/task-pr/revoke`,
+        {},
+      ),
+    );
+  };
+  const original = await propose();
+  expect(original.state).toBe("withdrawn");
+  await until(async () => (await recoveryStatus(server, origin))?.event === "recovery · stopped");
+  expect(runs()).toMatchObject([{ state: "stopped" }, { state: "passed" }]);
+  expect((await inbox(server)).items.filter((item) => item.kind === "approval")).toEqual([]);
+  await json(await original.decide(), 409);
+  expect(gh.writes).toEqual([]);
+});
+
+it.each(["lookup", "dirty", "takeover", "revocation"])(
+  "keeps manual control when base recovery encounters %s",
+  { timeout: 20000 },
+  async (failure) => {
+    const gh = fakePublication();
+    const { server, origin, propose, advanceClean, host, path } = await ordinaryProposal(gh);
+    const stale = await propose();
+    await stale.inspect();
+    advanceClean();
+    gh.lookup = async () => {
+      gh.lookup = async () => {};
+      if (failure === "lookup") throw new Error("untrusted upstream response");
+      if (failure === "dirty") writeFileSync(join(path, "a.txt"), "different");
+      if (failure === "takeover")
+        await json(
+          await server.request(
+            "POST",
+            `/api/github-pr/proposals/${stale.ref.approvalId}/takeover`,
+            { version: stale.ref.version },
+          ),
+        );
+      if (failure === "revocation")
+        await json(
+          await server.request(
+            "POST",
+            `/api/kanban/workspaces/${origin.workspaceId}/task-pr/revoke`,
+            {},
+          ),
+        );
+    };
+    await json(await stale.decide(), 409);
+    const proposal = await onlyProposal(server);
+    expect(proposal).toMatchObject({ ...stale.ref, state: "manual" });
+    expect(proposal.reason).not.toContain("untrusted upstream response");
+    if (failure === "lookup") expect(proposal.reason).toContain("remote");
+    if (failure === "dirty") expect(proposal.reason).toContain("dirty");
+    expect(await recoveryStatus(server, origin)).toBeUndefined();
+    expect(host.use(PipelinesKey).runsOf(origin.workspaceId)).toHaveLength(1);
+    expect(gh.writes).toEqual([]);
+  },
+);
+
 it("retires an unsent stale approval for fresh review and a new decision, never a decline", {
   timeout: 30000,
 }, async () => {
@@ -1683,6 +1929,10 @@ it("retires an unsent stale approval for fresh review and a new decision, never 
   await first.inspect();
   advance();
   await json(await first.decide(), 409);
+  expect(await onlyProposal(server)).toMatchObject({
+    state: "manual",
+    reason: expect.stringContaining("conflicts"),
+  });
   const withdraw = ({ approvalId, version }: typeof first.ref) =>
     server.request("POST", `/api/github-pr/proposals/${approvalId}/withdraw`, { version });
   await json(await withdraw(first.ref));

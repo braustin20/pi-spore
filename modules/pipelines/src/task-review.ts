@@ -9,6 +9,7 @@ import { ApiError, type BridgeCaller, type ServerHost } from "@pi-spore/module-a
 import type { PipelineRun, PipelineStage, ReviewAcceptance, TestProof } from "@pi-spore/shared";
 import type {
   StartRunRequest,
+  TaskBaseAdvance,
   TaskPrContext,
   TaskPrEvidence,
   TaskPrReader,
@@ -24,6 +25,12 @@ export const unavailable = () =>
     "task_review_unavailable",
     "Missing or changed task approval, ownership, revision or review evidence",
   );
+
+export class TaskVerificationError extends Error {}
+const lookup =
+  "Could not verify the task PR remote or publication state. Check the destination before continuing.";
+const changed =
+  "Task PR destination, publication state or revision changed. Automatic review stopped.";
 
 function matchesBrief(plan: TaskPlan, path: string, brief: string) {
   const index = plan.artifacts.findIndex(
@@ -60,6 +67,8 @@ export interface TaskReview extends TaskPrContext {
   plans: TaskPlan[];
   remote: TaskPrRemote;
   initialHead: string;
+  advancedTo?: string;
+  replacementFor?: TaskBaseAdvance;
   material?: Material;
   reviewers: Record<string, string>;
   versions: Record<string, { revision: string; hash: string }>;
@@ -85,7 +94,12 @@ export function taskReviews(host: ServerHost, history: (id: string) => PriorWork
       throw unavailable();
   };
 
-  const verify = async (caller: BridgeCaller, task: TaskReview, head: string) => {
+  const verify = async (
+    caller: BridgeCaller,
+    task: TaskReview,
+    head: string,
+    allowAdvance = false,
+  ) => {
     const { grant, remote, integration } = task;
     const { destination, projectId } = grant.snapshot;
     const { workspaceId } = caller;
@@ -98,6 +112,7 @@ export function taskReviews(host: ServerHost, history: (id: string) => PriorWork
       ownership.identity !== vcs.evidence?.identity(workspace.path) ||
       (!integration && ownership.runOwner) ||
       !vcs.verifyConflict ||
+      !reader ||
       !vcs.changes?.comparison ||
       remote.repository !== destination.repository ||
       remote.pushDestination !== destination.pushDestination ||
@@ -105,13 +120,31 @@ export function taskReviews(host: ServerHost, history: (id: string) => PriorWork
       remote.base !== destination.base ||
       !oid.test(remote.baseOid) ||
       (remote.kind === "update" &&
-        (!oid.test(remote.postedHead) ||
-          !Number.isSafeInteger(remote.number) ||
-          remote.number < 1)) ||
-      !isDeepStrictEqual(remote, await reader?.resolve(grant, remote.baseAncestor))
+        (!oid.test(remote.postedHead) || !Number.isSafeInteger(remote.number) || remote.number < 1))
     )
       throw unavailable();
-    await vcs.verifyConflict(project, workspace, head);
+    const actual = await reader.resolve(grant, remote.baseAncestor).catch((error) => {
+      throw new TaskVerificationError(
+        error instanceof ApiError && ["publication_busy", "publication_rewind"].includes(error.code)
+          ? changed
+          : lookup,
+      );
+    });
+    const moved = actual.baseOid !== remote.baseOid;
+    if (
+      !isDeepStrictEqual(actual, { ...remote, baseOid: actual.baseOid }) ||
+      !oid.test(actual.baseOid)
+    )
+      throw new TaskVerificationError(changed);
+    if ((task.advancedTo && actual.baseOid !== task.advancedTo) || (moved && task.replacementFor))
+      throw new TaskVerificationError("The task PR base changed again. Automatic review stopped.");
+    if (moved && (!allowAdvance || remote.kind !== "open"))
+      throw new TaskVerificationError(changed);
+    await vcs.verifyConflict(project, workspace, head).catch(() => {
+      throw new TaskVerificationError(
+        "The task PR checkout is dirty or its branch or head changed.",
+      );
+    });
     const ancestors = new Set([task.initialHead, destination.initialOid]);
     for (const lane of integration?.lanes ?? []) {
       const liveLane = integration?.run.lanes.find((item) => item.id === lane.id);
@@ -133,7 +166,23 @@ export function taskReviews(host: ServerHost, history: (id: string) => PriorWork
         if (hash(bytes) !== plan.hashes[index]) throw unavailable();
       }
     }
-    if ((await vcs.changes.head(workspace)) !== head) throw unavailable();
+    if (moved) {
+      const result = await reader.checkAdvance(workspaceId, remote.baseOid, actual.baseOid, head);
+      if (result === "conflict")
+        throw new TaskVerificationError(
+          "The new base conflicts with the task head. Resolve manually and review again.",
+        );
+      if (result === "changed") throw new TaskVerificationError(changed);
+      if (result !== "clean") throw new TaskVerificationError(lookup);
+      await vcs.verifyConflict(project, workspace, head);
+    }
+    if (
+      (await vcs.changes.head(workspace)) !== head ||
+      (moved &&
+        (vcs.evidence?.identity(workspace.path) !== ownership.identity ||
+          !isDeepStrictEqual(ownership, workspaces.conflictOwnership(workspaceId))))
+    )
+      throw new TaskVerificationError(changed);
     for (const proof of task.material?.proofs ?? []) {
       if (version(proof.workspaceId, proof.path) !== proof.revision) throw unavailable();
     }
@@ -141,6 +190,7 @@ export function taskReviews(host: ServerHost, history: (id: string) => PriorWork
       if (version(workspaceId, path) !== stamp.revision) throw unavailable();
     }
     current(caller, task);
+    return moved ? actual.baseOid : undefined;
   };
 
   const version = (id: string, path: string) => {
@@ -400,6 +450,35 @@ export function taskReviews(host: ServerHost, history: (id: string) => PriorWork
     },
     current,
     verify,
+    advanced: (advance: TaskBaseAdvance) => reader?.advanced(advance),
+    recovering: (workspaceId: string) => reader?.recovering(workspaceId),
+    replacementRequest(task: TaskReview, run: PipelineRun): StartRunRequest {
+      const legacy = task.plans.flatMap((plan) =>
+        plan.task.runs.filter(
+          (item) =>
+            item.kind === "review" &&
+            item.pipeline === run.pipelineId &&
+            (!run.name || run.workerAgentId || item.name === run.name) &&
+            matchesBrief(plan, item.brief, run.brief),
+        ),
+      );
+      const [approved] = legacy;
+      if (
+        !task.grant.directStart &&
+        (!approved || legacy.some((item) => !isDeepStrictEqual(item, approved)))
+      )
+        throw unavailable();
+      const name = approved?.name ?? run.name;
+      return {
+        askingAgentId: run.askingAgentId,
+        pipeline: run.pipelineId,
+        brief: run.brief,
+        ...(name && { name }),
+        ...(approved && { briefPath: approved.brief }),
+        bugFix: !!run.bugFix,
+        taskReview: { tests: run.tests },
+      };
+    },
     sources,
     pin(task: TaskReview, path: string, text: string) {
       task.versions[path] ??= { revision: version(task.grant.workspaceId, path), hash: hash(text) };

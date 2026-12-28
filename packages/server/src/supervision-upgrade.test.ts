@@ -348,7 +348,7 @@ it("retires legacy supervision state cleanly across repeated restarts while pres
       }
     ).count;
   expect(migrationCount("attention")).toBe(14);
-  expect(migrationCount("github-pr")).toBe(21);
+  expect(migrationCount("github-pr")).toBe(22);
   expect(migrationCount("pipelines")).toBe(36);
 
   db.exec(`

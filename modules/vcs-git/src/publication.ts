@@ -124,7 +124,12 @@ export function inspectGit(exec: Exec): GitPublication["inspect"] {
           baseOid,
         );
       if ((await git(...object)) !== "commit\n") throw refused();
-      if (ancestor) await git("merge-base", "--is-ancestor", oid(ancestor), baseOid);
+      if (ancestor) {
+        const check = await run("merge-base", "--is-ancestor", oid(ancestor), baseOid);
+        if (check.code === 1)
+          throw new ApiError(409, "publication_rewind", "The remote base is not a forward move");
+        if (check.code !== 0) throw refused();
+      }
       return {
         repository: name,
         baseOid,
@@ -174,7 +179,8 @@ export function inspectGit(exec: Exec): GitPublication["inspect"] {
             throw refused();
         },
       };
-    } catch {
+    } catch (error) {
+      if (error instanceof ApiError && error.code === "publication_rewind") throw error;
       // Git errors can contain the full remote URL, including credentials.
       throw refused();
     }
